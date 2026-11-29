@@ -5,6 +5,7 @@ on:
     branches: [original-base]
     paths:
       - .github/workflows/federated-provider-pilot.yml
+      - .github/actions/drop-checkout-credentials/**
       - .github/actions/setup-ci-deps/**
       - package.json
       - pnpm-lock.yaml
@@ -59,12 +60,15 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
-          persist-credentials: false
           sparse-checkout: |
             /*
             !/.repos/
             !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
           sparse-checkout-cone-mode: false
+
+      # checkout's immediate cleanup fails on vendored gitlinks; remove credentials before scripts.
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
 
       # Uses the repository's Node, pnpm, and Vite+ pins without changing install policy.
       - name: Set up the pinned toolchain and dependencies
