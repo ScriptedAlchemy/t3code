@@ -1,0 +1,167 @@
+name: Federated Provider Pilot
+
+on:
+  pull_request:
+    branches: [original-base]
+    paths:
+      - .github/workflows/federated-provider-pilot.yml
+      - .github/actions/setup-ci-deps/**
+      - package.json
+      - pnpm-lock.yaml
+      - pnpm-workspace.yaml
+      - tsconfig*.json
+      - vite.config.ts
+      - patches/**
+      - apps/server/package.json
+      - apps/server/tsconfig.json
+      - apps/server/vite.config.ts
+      - apps/server/scripts/check-grok-federation.ts
+      - apps/server/src/provider/**
+      - apps/server/src/usage/**
+      - apps/server/src/server.ts
+      - apps/server/src/terminal/Manager.ts
+      - apps/web/package.json
+      - apps/web/tsconfig.json
+      - apps/web/vite.config.ts
+      - apps/web/src/bootstrap*
+      - apps/web/src/main*
+      - apps/web/src/federation/**
+      - apps/web/src/vite-env.d.ts
+      - apps/web/test/federation.*
+      - packages/client-runtime/package.json
+      - packages/client-runtime/vite.config.ts
+      - packages/client-runtime/src/providerClients*
+      - packages/provider-grok/**
+      - packages/provider-core/**
+      - packages/provider-acp/**
+      - packages/provider-testing/**
+      - packages/effect-acp/**
+      - packages/contracts/**
+      - packages/shared/src/HostProcess.ts
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: federated-provider-pilot-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    name: Build and verify Grok federation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      T3CODE_GROK_NODE_REMOTE: ""
+      VITE_T3CODE_GROK_CLIENT_REMOTE: ""
+    steps:
+      - name: Checkout
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      # Uses the repository's Node, pnpm, and Vite+ pins without changing install policy.
+      - name: Set up the pinned toolchain and dependencies
+        uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok...
+
+      - name: Typecheck the affected packages
+        run: >-
+          vp run --concurrency-limit 1
+          --filter t3
+          --filter @t3tools/web
+          --filter @t3tools/client-runtime
+          --filter @t3tools/provider-grok
+          typecheck
+
+      - name: Build the Node and browser remotes
+        run: vp run --filter @t3tools/provider-grok build:federation
+
+      - name: Stage the complete browser artifact subtree
+        working-directory: packages/provider-grok
+        run: node scripts/stage-federation.ts
+
+      - name: Test server catalog, hydration, installation, and usage
+        working-directory: apps/server
+        run: >-
+          vp test run --maxWorkers=2
+          src/provider/ProviderDriverCatalog.test.ts
+          src/provider/ProviderInstanceRegistryHydration.test.ts
+          src/provider/providerInstallation.test.ts
+          src/usage/UsageService.test.ts
+
+      - name: Test the shared client catalog
+        working-directory: packages/client-runtime
+        run: vp test run src/providerClients.test.ts
+
+      - name: Test browser bootstrap and unavailable remotes
+        working-directory: apps/web
+        run: >-
+          vp test run --project unit --maxWorkers=2
+          src/bootstrap.federation.test.ts
+          src/bootstrap.test.ts
+          src/main.test.ts
+
+      - name: Install Chromium for the real browser artifact check
+        run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+
+      - name: Load the real browser artifact in Chromium
+        working-directory: apps/web
+        timeout-minutes: 3
+        run: vp test run --config test/federation.vite.config.ts
+
+      - name: Load the real Node artifact and verify host module identity
+        timeout-minutes: 3
+        shell: bash
+        run: |
+          set -euo pipefail
+          artifact_tmp="$(mktemp -d)"
+          artifact_fifo="$artifact_tmp/output"
+          mkfifo "$artifact_fifo"
+          exec 3<>"$artifact_fifo"
+          artifact_pid=""
+          drain_pid=""
+          cleanup() {
+            if [[ -n "$artifact_pid" ]]; then
+              kill "$artifact_pid" 2>/dev/null || true
+              wait "$artifact_pid" 2>/dev/null || true
+            fi
+            if [[ -n "$drain_pid" ]]; then
+              kill "$drain_pid" 2>/dev/null || true
+              wait "$drain_pid" 2>/dev/null || true
+            fi
+            exec 3>&-
+            rm -f "$artifact_fifo"
+            rmdir "$artifact_tmp"
+          }
+          trap cleanup EXIT
+          trap 'exit 130' INT
+          trap 'exit 143' TERM
+
+          node packages/provider-grok/scripts/serve-federation.ts 3101 >"$artifact_fifo" 2>&1 &
+          artifact_pid=$!
+          artifact_ready=false
+          while IFS= read -r -t 30 artifact_line <&3; do
+            printf '%s\n' "$artifact_line"
+            if [[ "$artifact_line" == 'Grok Node artifact: http://127.0.0.1:3101/mf-manifest.json' ]]; then
+              artifact_ready=true
+              break
+            fi
+          done
+          if [[ "$artifact_ready" != true ]]; then
+            printf '%s\n' 'The Grok artifact server did not become ready.' >&2
+            exit 1
+          fi
+
+          # Keep diagnostics drained until cleanup closes the owned server and reader.
+          cat <&3 &
+          drain_pid=$!
+          node apps/server/scripts/check-grok-federation.ts \
+            --entry http://127.0.0.1:3101/mf-manifest.json

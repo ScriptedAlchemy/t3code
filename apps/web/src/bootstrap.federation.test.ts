@@ -1,0 +1,231 @@
+import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+const mocks = vi.hoisted(() => ({
+  createInstance: vi.fn(),
+  loadRemote: vi.fn<() => Promise<unknown>>(),
+  mainCatalog: vi.fn<(definitions: ReadonlyArray<ProviderClientDefinition>) => void>(),
+  showBootError: vi.fn(),
+}));
+
+vi.mock("@module-federation/runtime", () => ({
+  createInstance: (options: unknown) => {
+    mocks.createInstance(options);
+    return { loadRemote: mocks.loadRemote };
+  },
+}));
+vi.mock("./lib/bootError", () => ({ showBootError: mocks.showBootError }));
+
+async function setup(
+  entry = "https://plugins.example.test/grok/web/mf-manifest.json",
+  pageUrl = "https://t3.example.test/",
+) {
+  vi.resetModules();
+  mocks.createInstance.mockClear();
+  mocks.loadRemote.mockReset();
+  mocks.mainCatalog.mockClear();
+  mocks.showBootError.mockClear();
+  vi.doMock("./main", async () => {
+    const { providerClients } = await import("@t3tools/client-runtime/provider-clients");
+    // Settings modules take their provider options at import time, before React renders.
+    mocks.mainCatalog([...providerClients.definitions]);
+    return { startup: Promise.resolve() };
+  });
+  vi.stubEnv("VITE_T3CODE_GROK_CLIENT_REMOTE", entry);
+  vi.stubGlobal(
+    "window",
+    Object.assign(new EventTarget(), {
+      sessionStorage: { getItem: () => null, setItem: () => {}, removeItem: () => {} },
+      location: { href: pageUrl, reload: vi.fn() },
+    }),
+  );
+  const error = vi.spyOn(console, "error").mockImplementation(() => {});
+  const clients = await import("@t3tools/client-runtime/provider-clients");
+  const original = clients.providerClients.definitions;
+  const grok = original.find((definition) => definition.driverKind === "grok")!;
+  return {
+    clients,
+    original,
+    grok,
+    error,
+    [Symbol.dispose]() {
+      error.mockRestore();
+      vi.unstubAllGlobals();
+      vi.unstubAllEnvs();
+    },
+  };
+}
+
+describe("federated provider bootstrap", () => {
+  it("loads the configured definition before application modules snapshot the catalog", async () => {
+    using harness = await setup();
+    const started = Promise.withResolvers<void>();
+    const remote = Promise.withResolvers<unknown>();
+    const replacement = { ...harness.grok, label: "Grok from the remote artifact" };
+    mocks.loadRemote.mockImplementation(() => {
+      started.resolve();
+      return remote.promise;
+    });
+
+    const { boot } = await import("./bootstrap");
+    await started.promise;
+    const importedBeforeRemote = mocks.mainCatalog.mock.calls.length > 0;
+    remote.resolve({ grokClient: replacement });
+    await boot;
+
+    expect(importedBeforeRemote).toBe(false);
+    expect(mocks.mainCatalog).toHaveBeenCalledExactlyOnceWith(
+      harness.original.map((definition) =>
+        definition === harness.grok ? replacement : definition,
+      ),
+    );
+    expect(harness.clients.getProviderClient("grok")).toBe(replacement);
+    expect(harness.error).not.toHaveBeenCalled();
+    expect(mocks.showBootError).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    "unreachable",
+    "missing export",
+    "wrong driver",
+    "invalid schema",
+    "malformed model families",
+    "malformed icon",
+    "malformed environment fields",
+    "malformed flags",
+  ])(
+    "keeps other providers usable without bundled Grok when the remote has %s",
+    async (failure) => {
+      using harness = await setup();
+      switch (failure) {
+        case "unreachable":
+          mocks.loadRemote.mockRejectedValue(new Error("Remote unavailable"));
+          break;
+        case "missing export":
+          mocks.loadRemote.mockResolvedValue(null);
+          break;
+        case "wrong driver":
+          mocks.loadRemote.mockResolvedValue({
+            grokClient: { ...harness.grok, driverKind: "codex" },
+          });
+          break;
+        case "invalid schema":
+          mocks.loadRemote.mockResolvedValue({
+            grokClient: { ...harness.grok, settingsSchema: { fields: {} } },
+          });
+          break;
+        case "malformed model families":
+          mocks.loadRemote.mockResolvedValue({
+            grokClient: { ...harness.grok, modelFamilies: 42 },
+          });
+          break;
+        case "malformed icon":
+          mocks.loadRemote.mockResolvedValue({
+            grokClient: { ...harness.grok, icon: { ...harness.grok.icon, paths: "invalid" } },
+          });
+          break;
+        case "malformed environment fields":
+          mocks.loadRemote.mockResolvedValue({
+            grokClient: { ...harness.grok, environmentFields: [{ name: "GROK_HOME" }] },
+          });
+          break;
+        case "malformed flags":
+          mocks.loadRemote.mockResolvedValue({
+            grokClient: { ...harness.grok, featured: "false" },
+          });
+          break;
+      }
+
+      const { boot } = await import("./bootstrap");
+      await boot;
+
+      expect(mocks.mainCatalog).toHaveBeenCalledExactlyOnceWith(
+        harness.original.filter((definition) => definition !== harness.grok),
+      );
+      expect(harness.clients.getProviderClient("grok")).toBeUndefined();
+      expect(harness.error).toHaveBeenCalledOnce();
+      expect(mocks.showBootError).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    [
+      "https://t3.example.test/settings",
+      "https://t3.example.test/federation/grok/mf-manifest.json",
+    ],
+    ["t3code://app/settings", "t3code://app/federation/grok/mf-manifest.json"],
+    ["t3code-dev://app/settings", "t3code-dev://app/federation/grok/mf-manifest.json"],
+  ])("resolves installed browser artifacts from %s", async (pageUrl, resolvedEntry) => {
+    using harness = await setup("/federation/grok/mf-manifest.json", pageUrl);
+    mocks.loadRemote.mockResolvedValue({ grokClient: harness.grok });
+
+    const { boot } = await import("./bootstrap");
+    await boot;
+
+    expect(mocks.createInstance).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({ remotes: [{ name: "t3_grok_web", entry: resolvedEntry }] }),
+    );
+    expect(harness.error).not.toHaveBeenCalled();
+    expect(harness.clients.getProviderClient("grok")).toBe(harness.grok);
+  });
+
+  it.each([
+    "file:///plugins/grok/mf-manifest.json",
+    "javascript:void(0)",
+    "https://user:password@plugins.example.test/mf-manifest.json",
+    "t3code://another-host/mf-manifest.json",
+  ])("rejects an unsupported or credentialed entry before loading: %s", async (entry) => {
+    using harness = await setup(entry, "t3code://app/");
+    const { boot } = await import("./bootstrap");
+    await boot;
+
+    expect(mocks.createInstance).not.toHaveBeenCalled();
+    expect(mocks.loadRemote).not.toHaveBeenCalled();
+    expect(harness.clients.getProviderClient("grok")).toBeUndefined();
+    expect(mocks.mainCatalog).toHaveBeenCalledExactlyOnceWith(
+      harness.original.filter((definition) => definition !== harness.grok),
+    );
+    expect(harness.error).toHaveBeenCalledOnce();
+  });
+
+  it("does not publish a remote that finishes after the startup deadline", async () => {
+    using harness = await setup();
+    vi.useFakeTimers();
+    const started = Promise.withResolvers<void>();
+    const remote = Promise.withResolvers<unknown>();
+    mocks.loadRemote.mockImplementation(() => {
+      started.resolve();
+      return remote.promise;
+    });
+    try {
+      const { boot } = await import("./bootstrap");
+      await started.promise;
+      await vi.runAllTimersAsync();
+      await boot;
+      const unavailableCatalog = harness.clients.providerClients;
+
+      remote.resolve({ grokClient: harness.grok });
+      await remote.promise;
+
+      expect(harness.clients.providerClients).toBe(unavailableCatalog);
+      expect(harness.clients.getProviderClient("grok")).toBeUndefined();
+      expect(mocks.mainCatalog).toHaveBeenCalledExactlyOnceWith(
+        harness.original.filter((definition) => definition !== harness.grok),
+      );
+      expect(harness.error).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("uses the existing catalog without loading federation when the pilot is not configured", async () => {
+    using harness = await setup("");
+    const { boot } = await import("./bootstrap");
+    await boot;
+
+    expect(mocks.loadRemote).not.toHaveBeenCalled();
+    expect(mocks.mainCatalog).toHaveBeenCalledExactlyOnceWith(harness.original);
+    expect(harness.clients.getProviderClient("grok")).toBe(harness.grok);
+    expect(harness.error).not.toHaveBeenCalled();
+  });
+});

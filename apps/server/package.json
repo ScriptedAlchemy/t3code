@@ -32,7 +32,8 @@
     "record:kiro-replay": "node scripts/record-kiro-acp-replay-fixture.ts",
     "record:muse-replay": "node scripts/record-muse-msp-replay-fixture.ts",
     "generate": "graphqlgen",
-    "generate:expo-schema": "node scripts/fetch-expo-schema.ts"
+    "generate:expo-schema": "node scripts/fetch-expo-schema.ts",
+    "check:federation:grok": "node scripts/check-grok-federation.ts"
   },
   "dependencies": {
     "@anthropic-ai/claude-agent-sdk": "^0.3.321",
@@ -40,6 +41,7 @@
     "@effect/platform-node": "catalog:",
     "@effect/platform-node-shared": "catalog:",
     "@ff-labs/fff-node": "0.11.0",
+    "@module-federation/runtime": "2.9.4",
     "@muse-code/sdk": "1.4.6",
     "@t3tools/issue-tracker-jira": "workspace:*",
     "@t3tools/issue-tracker-linear": "workspace:*",

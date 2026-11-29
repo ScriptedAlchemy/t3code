@@ -33,7 +33,8 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
+import type { BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
+import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
 import type { ProviderDriver } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 import type {
@@ -88,24 +89,6 @@ const STALE_TEMP_DIRECTORY_MS = 60 * 60 * 1000;
 
 const TRANSCRIPT_READ_CONCURRENCY = 4;
 
-const transcriptReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
-  driver.usage?.kind === "transcripts" ? [{ driver, reader: driver.usage }] : [],
-);
-
-const scanReaders = BUILT_IN_USAGE_DRIVERS.flatMap((driver) =>
-  driver.usage?.kind === "scan" ? [{ driver, reader: driver.usage }] : [],
-);
-
-const providerRateModels = new Map(
-  BUILT_IN_USAGE_DRIVERS.flatMap(({ usage }) =>
-    usage?.rateModel === undefined ? [] : [[usage.provider, usage.rateModel] as const],
-  ),
-);
-
-const transcriptFormats = new Map(
-  transcriptReaders.map(({ reader }) => [reader.provider, reader.format] as const),
-);
-
 interface TranscriptSource {
   readonly provider: UsageProviderKind;
   readonly format: TranscriptUsageFormat<unknown>;
@@ -131,15 +114,10 @@ function isLaterRead(a: CachedFile, b: CachedFile): boolean {
   return a.mtimeMs > b.mtimeMs || (a.mtimeMs === b.mtimeMs && a.size > b.size);
 }
 
-const sharedSessionProviders: ReadonlySet<UsageProviderKind> = new Set(
-  transcriptReaders.flatMap(({ reader }) =>
-    reader.format.sharedSessionsAcrossFiles ? [reader.provider] : [],
-  ),
-);
-
 // Only shared sessions need cross-file dedupe; per-file occurrence counts make other keys unique.
 function sharedSessions(
   files: readonly { readonly records: readonly UsageRecord[] }[],
+  sharedSessionProviders: ReadonlySet<UsageProviderKind>,
 ): ReadonlySet<string> {
   const firstFile = new Map<string, number>();
   const shared = new Set<string>();
@@ -172,6 +150,26 @@ export class UsageService extends Context.Service<
 >()("t3/usage/UsageService") {}
 
 export const make = Effect.gen(function* () {
+  const { usageDrivers } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
+  const transcriptReaders = usageDrivers.flatMap((driver) =>
+    driver.usage?.kind === "transcripts" ? [{ driver, reader: driver.usage }] : [],
+  );
+  const scanReaders = usageDrivers.flatMap((driver) =>
+    driver.usage?.kind === "scan" ? [{ driver, reader: driver.usage }] : [],
+  );
+  const providerRateModels = new Map(
+    usageDrivers.flatMap(({ usage }) =>
+      usage?.rateModel === undefined ? [] : [[usage.provider, usage.rateModel] as const],
+    ),
+  );
+  const transcriptFormats = new Map(
+    transcriptReaders.map(({ reader }) => [reader.provider, reader.format] as const),
+  );
+  const sharedSessionProviders: ReadonlySet<UsageProviderKind> = new Set(
+    transcriptReaders.flatMap(({ reader }) =>
+      reader.format.sharedSessionsAcrossFiles ? [reader.provider] : [],
+    ),
+  );
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const config = yield* ServerConfig.ServerConfig;
@@ -408,7 +406,7 @@ export const make = Effect.gen(function* () {
     settings: ServerSettingsValue,
   ) {
     const requests: Array<UsageAccessRequest> = [];
-    for (const driver of BUILT_IN_USAGE_DRIVERS) {
+    for (const driver of usageDrivers) {
       const reader = driver.usage;
       if (reader === undefined) continue;
       for (const instance of yield* usageInstances(driver, settings, "unasked")) {
@@ -1108,7 +1106,7 @@ export const make = Effect.gen(function* () {
         cacheDirty = true;
       }
     }
-    const crossFileSessions = sharedSessions(filesByDir.flat());
+    const crossFileSessions = sharedSessions(filesByDir.flat(), sharedSessionProviders);
 
     for (const [
       index,
