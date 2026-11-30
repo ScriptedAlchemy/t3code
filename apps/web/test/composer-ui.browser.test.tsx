@@ -285,7 +285,8 @@ it("composes independent UI artifacts around the real composer without replacing
   await expect.element(validation).toBeVisible();
   expect(messages()).toHaveLength(0);
 
-  await userEvent.click(editor);
+  // Focus the editor itself; clicking its center can open the inline image preview.
+  await act(() => editor.element().focus());
   await userEvent.keyboard("{Control>}a{/Control}");
   await cdp().send("Input.insertText", { text: "Approved federated draft" });
   // Retention is proven above; clear the attachment fixture before the text-only dispatch.
