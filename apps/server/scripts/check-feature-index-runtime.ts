@@ -560,8 +560,7 @@ const command = Command.make(
 if (import.meta.main) {
   Command.run(command, { version: "0.0.0" }).pipe(
     Effect.scoped,
-    Effect.provide(ProcessRunner.layer),
-    Effect.provide(NodeServices.layer),
+    Effect.provide(ProcessRunner.layer.pipe(Layer.provideMerge(NodeServices.layer))),
     NodeRuntime.runMain,
   );
 }
