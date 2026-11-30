@@ -7,6 +7,7 @@ import {
   ThreadPolicyBinding,
   ThreadPolicyHistoryInput,
   threadPolicyBindingOf,
+  threadPolicySummaryOf,
 } from "./threadPolicy.ts";
 import { OrchestrationV2AppThreadJson, OrchestrationV2DomainEventJson } from "./orchestrationV2.ts";
 
@@ -53,7 +54,14 @@ describe("thread policy wire compatibility", () => {
     });
     expect(event.type).toBe("thread.created");
     expect(thread.policyBinding).toBeUndefined();
-    expect(threadPolicyBindingOf(thread)).toEqual(BUILTIN_CHAT_POLICY_BINDING);
+    for (const legacy of [thread, { policyBinding: undefined }]) {
+      expect(threadPolicyBindingOf(legacy)).toEqual(BUILTIN_CHAT_POLICY_BINDING);
+      expect(threadPolicySummaryOf(legacy)).toEqual({
+        kind: BUILTIN_CHAT_POLICY_BINDING.kind,
+        configVersion: 1,
+        revision: 1,
+      });
+    }
     expect(Object.isFrozen(BUILTIN_CHAT_POLICY_BINDING.config)).toBe(true);
   });
 

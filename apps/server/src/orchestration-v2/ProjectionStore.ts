@@ -8,6 +8,7 @@ import {
   ThreadPolicyBinding,
   ThreadPolicyHistoryEntry,
   ThreadPolicyRefusal,
+  type ThreadPolicyHistoryInput,
   type ThreadPolicyHistoryPage,
 } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
@@ -692,7 +693,7 @@ export interface ProjectionStoreV2Shape {
   ) => Effect.Effect<OrchestrationV2AppThread, ProjectionStoreV2Error>;
   readonly getThreadPolicyHistory: (
     threadId: ThreadId,
-    options?: { readonly beforeRevision?: number; readonly limit?: number },
+    options?: Pick<ThreadPolicyHistoryInput, "beforeRevision" | "limit">,
   ) => Effect.Effect<
     {
       readonly binding: ThreadPolicyBinding;

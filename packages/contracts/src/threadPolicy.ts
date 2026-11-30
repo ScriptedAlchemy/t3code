@@ -65,11 +65,11 @@ export const BUILTIN_CHAT_POLICY_BINDING: ThreadPolicyBinding = Object.freeze({
 });
 
 export const threadPolicyBindingOf = (thread: {
-  readonly policyBinding?: ThreadPolicyBinding;
+  readonly policyBinding?: ThreadPolicyBinding | undefined;
 }): ThreadPolicyBinding => thread.policyBinding ?? BUILTIN_CHAT_POLICY_BINDING;
 
 export const threadPolicySummaryOf = (thread: {
-  readonly policyBinding?: ThreadPolicyBinding;
+  readonly policyBinding?: ThreadPolicyBinding | undefined;
 }): ThreadPolicySummary => {
   const { kind, configVersion, revision } = threadPolicyBindingOf(thread);
   return { kind, configVersion, revision };
