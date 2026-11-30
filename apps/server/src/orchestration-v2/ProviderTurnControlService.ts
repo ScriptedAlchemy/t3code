@@ -23,6 +23,12 @@ import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
+import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
+import {
+  handoffBudget,
+  DEFAULT_HANDOFF_TOKEN_CAP,
+} from "@t3tools/provider-core/server/handoffBudget";
+import { withInlineContext } from "./ContextHandoffDelivery.ts";
 
 const yieldToRuntime = Effect.yieldNow.pipe(
   Effect.andThen(
@@ -125,6 +131,7 @@ export const layer: Layer.Layer<
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
+    const featureContext = yield* Effect.serviceOption(ContextCoordinator.ContextCoordinator);
 
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
       readonly threadId: ThreadId;
@@ -452,8 +459,16 @@ export const layer: Layer.Layer<
             mcpAppModelContext,
             input.threadId,
           );
-          yield* loaded.session.value
-            .steerTurn({
+          const text = withMessageSenderNote(
+            message,
+            projectComposerContextForProvider({
+              text: message.text,
+              records: message.context?.records ?? [],
+            }),
+          );
+          const session = loaded.session.value;
+          const send = (context: string) =>
+            session.steerTurn({
               threadId: input.threadId,
               runId: run.id,
               providerThread: loaded.providerThread,
@@ -464,13 +479,7 @@ export const layer: Layer.Layer<
               ...(appContext.length === 0 ? {} : { appContext }),
               message: {
                 messageId: message.id,
-                text: withMessageSenderNote(
-                  message,
-                  projectComposerContextForProvider({
-                    text: message.text,
-                    records: message.context?.records ?? [],
-                  }),
-                ),
+                text: withInlineContext(context, text),
                 attachments: message.attachments,
                 createdBy: message.createdBy,
                 creationSource: message.creationSource,
@@ -481,38 +490,102 @@ export const layer: Layer.Layer<
                   ? {}
                   : { senderThreadId: message.senderThreadId }),
               },
-            })
-            .pipe(
-              Effect.catchTags({
-                ProviderAdapterSteerDeclinedError: (cause) =>
-                  Effect.fail(
-                    new ProviderTurnControlError({
+            });
+          const operation = Option.isSome(featureContext)
+            ? Effect.gen(function* () {
+                const thread = yield* projections.getThread(input.threadId);
+                const attemptId = run.activeAttemptId;
+                if (attemptId === null)
+                  return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
+                if (thread.deletedAt !== null)
+                  return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
+                return yield* featureContext.value.deliver(
+                  {
+                    turn: {
                       threadId: input.threadId,
-                      operation: "steer",
-                      providerTurnId: input.providerTurnId,
-                      steerDeclined: true,
-                      cause,
-                    }),
-                  ),
-              }),
-              Effect.catch((cause) =>
-                Effect.gen(function* () {
-                  if (isProviderTurnControlError(cause)) return yield* cause;
-                  const current = yield* projections.getProviderControlContext(
-                    input.threadId,
-                    input,
-                  );
-                  const status = current.providerTurn?.status;
-                  return yield* new ProviderTurnControlError({
+                      projectId: thread.projectId,
+                      runId: run.id,
+                      attemptId,
+                      messageId: message.id,
+                      providerThreadId: loaded.providerThread.id,
+                      ...(loaded.providerThread.nativeThreadRef?.nativeId == null
+                        ? {}
+                        : { nativeThreadId: loaded.providerThread.nativeThreadRef.nativeId }),
+                      phase: "steer",
+                      text,
+                    },
+                    budgetBytes: Math.max(
+                      0,
+                      handoffBudget({
+                        tokenCap: DEFAULT_HANDOFF_TOKEN_CAP,
+                        userText: text,
+                        attachments: message.attachments,
+                        providerThread: loaded.providerThread,
+                        nativeContextEstimate: 0,
+                      }) - 32,
+                    ),
+                    isCurrent: Effect.gen(function* () {
+                      const current = yield* projections.getProviderControlContext(
+                        input.threadId,
+                        input,
+                      );
+                      const currentThread = yield* projections.getThread(input.threadId);
+                      return (
+                        currentThread.deletedAt === null &&
+                        currentThread.projectId === thread.projectId &&
+                        current.run?.id === run.id &&
+                        current.run.activeAttemptId === run.activeAttemptId &&
+                        current.run.status === "running" &&
+                        current.providerThread?.id === loaded.providerThread.id &&
+                        current.providerThread.providerSessionId ===
+                          loaded.providerThread.providerSessionId &&
+                        current.providerThread.nativeThreadRef?.nativeId ===
+                          loaded.providerThread.nativeThreadRef?.nativeId &&
+                        current.message?.id === message.id &&
+                        current.message.text === message.text &&
+                        JSON.stringify(current.message.context ?? null) ===
+                          JSON.stringify(message.context ?? null) &&
+                        JSON.stringify(current.message.attachments) ===
+                          JSON.stringify(message.attachments) &&
+                        JSON.stringify(current.message.delegatedCompletion ?? null) ===
+                          JSON.stringify(message.delegatedCompletion ?? null)
+                      );
+                    }).pipe(Effect.catchCause(() => Effect.succeed(false))),
+                  },
+                  send,
+                  (error) =>
+                    error._tag === "ProviderAdapterSteerDeclinedError" ? "unsent" : "uncertain",
+                );
+              })
+            : send("");
+          yield* operation.pipe(
+            Effect.catchTags({
+              ProviderAdapterSteerDeclinedError: (cause) =>
+                Effect.fail(
+                  new ProviderTurnControlError({
                     threadId: input.threadId,
                     operation: "steer",
                     providerTurnId: input.providerTurnId,
-                    turnCompleted: status === "completed",
+                    steerDeclined: true,
                     cause,
-                  });
-                }),
-              ),
-            );
+                  }),
+                ),
+            }),
+            Effect.catch((cause) =>
+              Effect.gen(function* () {
+                if (isProviderTurnControlError(cause)) return yield* cause;
+                const current = yield* projections.getProviderControlContext(input.threadId, input);
+                const status = current.providerTurn?.status;
+                return yield* new ProviderTurnControlError({
+                  threadId: input.threadId,
+                  operation: "steer",
+                  providerTurnId: input.providerTurnId,
+                  turnCompleted: status === "completed",
+                  cause,
+                });
+              }),
+            ),
+          );
         },
         (effect, input) =>
           effect.pipe(

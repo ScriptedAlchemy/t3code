@@ -34,6 +34,7 @@ import {
   OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -46,6 +47,7 @@ import * as PlatformError from "effect/PlatformError";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as ServerConfig from "../config.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
@@ -71,6 +73,10 @@ import * as ContextHandoffService from "./ContextHandoffService.ts";
 import { withInlineContext } from "./ContextHandoffDelivery.ts";
 import * as EventSink from "./EventSink.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
+import * as ContextDeliveryStore from "../plugins/ContextDeliveryStore.ts";
+import * as ContextRegistry from "../plugins/ContextRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
@@ -81,6 +87,7 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import { attachmentTokenAllowance } from "@t3tools/provider-core/server/handoffBudget";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -476,6 +483,7 @@ it.each([
 
 function makeLocalCommandHarness(input: {
   readonly text: string;
+  readonly featureContext?: ContextCoordinator.ContextCoordinator["Service"];
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
   readonly steeringRestart?: boolean;
@@ -603,6 +611,7 @@ function makeLocalCommandHarness(input: {
       id: threadId,
       activeProviderThreadId: providerThreadId,
       projectId: ProjectId.make("project-native-account-command"),
+      deletedAt: null,
       runtimeMode: "full-access",
       interactionMode: "default",
       branch: input.worktreePath === undefined ? null : "feature/restore",
@@ -1354,9 +1363,23 @@ function makeLocalCommandHarness(input: {
     ),
   );
   const recreatedBeforeDispatch = { pending: input.recreatedBeforeDispatch === true };
+  const getTurnStartHistory = vi.fn<ProjectionStore.ProjectionStoreV2Shape["getTurnStartHistory"]>(
+    () =>
+      input.sideChat !== undefined || input.previousTurn !== undefined
+        ? Effect.succeed([])
+        : Effect.fail(
+            new ProjectionStore.ProjectionStoreReadError({
+              threadId,
+              cause: input.historyReadFailureAfterFallback,
+            }),
+          ),
+  );
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        input.featureContext === undefined
+          ? Layer.empty
+          : Layer.succeed(ContextCoordinator.ContextCoordinator, input.featureContext),
         Layer.mock(ContextHandoffService.ContextHandoffServiceV2)({
           prepareProviderHandoff,
         }),
@@ -1414,15 +1437,7 @@ function makeLocalCommandHarness(input: {
           getTurnItem: () => Effect.succeed(null),
           getRuntimeRecoveryProjection,
           getRun,
-          getTurnStartHistory: () =>
-            input.sideChat !== undefined || input.previousTurn !== undefined
-              ? Effect.succeed([])
-              : Effect.fail(
-                  new ProjectionStore.ProjectionStoreReadError({
-                    threadId,
-                    cause: input.historyReadFailureAfterFallback,
-                  }),
-                ),
+          getTurnStartHistory,
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
           open,
@@ -1458,6 +1473,7 @@ function makeLocalCommandHarness(input: {
     interruptRun,
     settledRuns,
     getThreadRecords,
+    getTurnStartHistory,
     getTurnStartContext,
     getRuntimeRecoveryProjection,
     getRun,
@@ -1492,6 +1508,267 @@ function makeLocalCommandHarness(input: {
     }).pipe(Effect.provide(layer)),
   };
 }
+
+effectIt.effect("prepares federated context at the real provider start boundary", () =>
+  Effect.gen(function* () {
+    const captured: ContextCoordinator.ContextDeliveryInput[] = [];
+    const coordinator = ContextCoordinator.ContextCoordinator.of({
+      hasContributors: () => Effect.succeed(true),
+      checkReplay: () => Effect.void,
+      deliver: (input, send) =>
+        Effect.gen(function* () {
+          captured.push(input);
+          expect(yield* input.isCurrent).toBe(true);
+          return yield* send("FEDERATED_CONTEXT");
+        }),
+      dropped: () => Effect.void,
+    });
+    const harness = makeLocalCommandHarness({
+      text: "Review the source.",
+      sideChat: { contextRun: "current" },
+      featureContext: coordinator,
+    });
+    yield* harness.start;
+    const projection = harness.projection();
+    expect(captured).toHaveLength(1);
+    expect(captured[0]?.turn).toMatchObject({
+      threadId: projection.thread.id,
+      projectId: projection.thread.projectId,
+      runId: projection.runs.at(-1)?.id,
+      attemptId: harness.attemptId,
+      messageId: projection.runs.at(-1)?.userMessageId,
+      phase: "start",
+      text: "Review the source.",
+    });
+    expect(captured[0]!.budgetBytes).toBeGreaterThan(0);
+    expect(harness.startTurn).toHaveBeenCalledTimes(1);
+    const text = harness.startTurn.mock.calls[0]![0].message.text;
+    expect(text).toContain("SIDE_CHAT_CONTEXT");
+    expect(text).toContain("FEDERATED_CONTEXT");
+    expect(text).toContain("Review the source.");
+  }),
+);
+
+effectIt.effect(
+  "reserves missed image attachments before offering a federated context budget",
+  () =>
+    Effect.gen(function* () {
+      const image = {
+        type: "image" as const,
+        id: "missed-image",
+        name: "missed.png",
+        mimeType: "image/png",
+        sizeBytes: 4,
+      };
+      const budgets: number[] = [];
+      for (const attachments of [[], [image]]) {
+        const coordinator = ContextCoordinator.ContextCoordinator.of({
+          hasContributors: () => Effect.succeed(true),
+          checkReplay: () => Effect.void,
+          deliver: (input, send) => {
+            budgets.push(input.budgetBytes);
+            return send("FEDERATED_CONTEXT");
+          },
+          dropped: () => Effect.void,
+        });
+        const harness = makeLocalCommandHarness({
+          text: "Review the source.",
+          sideChat: { contextRun: "current" },
+          featureContext: coordinator,
+        });
+        const projection = harness.projection();
+        const run = projection.runs.at(-1)!;
+        const previous = {
+          ...run,
+          id: RunId.make("missed-federated-run"),
+          userMessageId: MessageId.make("missed-federated-message"),
+          activeAttemptId: RunAttemptId.make("missed-federated-attempt"),
+          ordinal: 1,
+          status: "failed" as const,
+        };
+        harness.setProjection({
+          ...projection,
+          runs: [previous, { ...run, ordinal: 2 }],
+        });
+        harness.getTurnStartHistory.mockReturnValue(
+          Effect.succeed([
+            {
+              type: "user_message",
+              id: TurnItemId.make("missed-federated-item"),
+              threadId: projection.thread.id,
+              runId: previous.id,
+              nodeId: null,
+              providerThreadId: previous.providerThreadId,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              status: "completed",
+              title: null,
+              startedAt: projection.updatedAt,
+              completedAt: projection.updatedAt,
+              updatedAt: projection.updatedAt,
+              createdBy: "user",
+              creationSource: "web",
+              messageId: previous.userMessageId,
+              text: "Earlier request.",
+              inputIntent: "turn_start",
+              attachments,
+            },
+          ]),
+        );
+        harness.prepareProviderHandoff.mockImplementation((handoff) =>
+          Effect.succeed({
+            ...handoff,
+            id: ContextHandoffId.make("missed-federated-handoff"),
+            createdByProviderInstanceId: handoff.toProviderInstanceId,
+            status: "ready",
+            summaryMessageId: null,
+            summaryText: "MISSED_CONTEXT",
+            updatedAt: handoff.createdAt,
+          }),
+        );
+        yield* harness.start;
+        expect(harness.startTurn).toHaveBeenCalledTimes(1);
+        expect(harness.startTurn.mock.calls[0]![0].message.attachments).toEqual(attachments);
+      }
+      expect(budgets).toHaveLength(2);
+      expect(budgets[1]!).toBeGreaterThan(0);
+      expect(budgets[0]! - budgets[1]!).toBe(attachmentTokenAllowance([image]));
+    }),
+);
+
+effectIt.effect.each([
+  "required-source",
+  "project-moved",
+  "thread-deleted",
+  "message-edited",
+  "attempt-replaced",
+] as const)("prevents provider start when federated preparation loses %s", (change) =>
+  Effect.gen(function* () {
+    let changeOwner = () => {};
+    let invoked = 0;
+    let current: boolean | undefined;
+    const coordinator = ContextCoordinator.ContextCoordinator.of({
+      hasContributors: () => Effect.succeed(true),
+      checkReplay: () => Effect.void,
+      deliver: (input) =>
+        Effect.gen(function* () {
+          invoked += 1;
+          changeOwner();
+          current = yield* input.isCurrent;
+          return yield* new ContextCoordinator.ContextPreparationError({
+            reason: change === "required-source" ? "unavailable" : "stale",
+            pluginId: "example/required-policy",
+          });
+        }),
+      dropped: () => Effect.void,
+    });
+    const harness = makeLocalCommandHarness({
+      text: "Review the source.",
+      sideChat: { contextRun: "current" },
+      featureContext: coordinator,
+    });
+    changeOwner = () => {
+      const projection = harness.projection();
+      harness.setProjection({
+        ...projection,
+        thread: {
+          ...projection.thread,
+          ...(change === "project-moved" ? { projectId: ProjectId.make("other-project") } : {}),
+          ...(change === "thread-deleted" ? { deletedAt: projection.updatedAt } : {}),
+        },
+        messages:
+          change === "message-edited"
+            ? projection.messages.map((message) => ({
+                ...message,
+                text: "Changed while preparing.",
+              }))
+            : projection.messages,
+        runs:
+          change === "attempt-replaced"
+            ? projection.runs.map((run) => ({
+                ...run,
+                activeAttemptId: RunAttemptId.make("replacement-attempt"),
+              }))
+            : projection.runs,
+      });
+    };
+    yield* harness.start;
+    expect(invoked).toBe(1);
+    expect(current).toBe(change === "required-source");
+    expect(harness.startTurn).not.toHaveBeenCalled();
+  }),
+);
+
+effectIt.effect.each(["accepted", "uncertain"] as const)(
+  "keeps a prior %s context receipt authoritative at provider start after plugins are disabled",
+  (status) =>
+    Effect.gen(function* () {
+      const environmentId = EnvironmentId.make("environment:disabled-context-start");
+      const context = yield* Layer.build(
+        ContextCoordinator.layer.pipe(
+          Layer.provideMerge(
+            Layer.mergeAll(
+              ContextRegistry.layer,
+              ContextDeliveryStore.layer.pipe(
+                Layer.provideMerge(SqlitePersistence.layerMemory),
+                Layer.provide(SecureRandom.layerWebCrypto),
+              ),
+              Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+                getEnvironmentId: Effect.succeed(environmentId),
+              }),
+            ),
+          ),
+        ),
+      );
+      const registry = Context.get(context, ContextRegistry.ContextRegistry);
+      const journal = Context.get(context, ContextDeliveryStore.ContextDeliveryStore);
+      yield* registry.configure({ format: 1, plugins: [] });
+      yield* registry.finish;
+      const harness = makeLocalCommandHarness({
+        text: "Review the source.",
+        sideChat: { contextRun: "current" },
+        featureContext: Context.get(context, ContextCoordinator.ContextCoordinator),
+      });
+      const projection = harness.projection();
+      const run = projection.runs.at(-1)!;
+      const receiptScope = {
+        environmentId,
+        projectId: projection.thread.projectId,
+        threadId: projection.thread.id,
+      };
+      const deliveryId = yield* journal.begin(
+        {
+          scope: receiptScope,
+          runId: run.id,
+          attemptId: run.activeAttemptId!,
+          messageId: run.userMessageId,
+          providerThreadId: run.providerThreadId!,
+          phase: "start",
+          text: "Review the source.",
+        },
+        [
+          {
+            pluginId: "example/previous-context",
+            releaseId: "v1",
+            generation: "previous-generation",
+            contributorId: "policy",
+            contributorVersion: 1,
+            items: [
+              { localId: "policy", sourceId: "policy", sourceRevision: "1", text: "Prior policy." },
+            ],
+          },
+        ],
+      );
+      yield* journal.settle(deliveryId, status);
+      yield* harness.start;
+      expect(harness.startTurn).not.toHaveBeenCalled();
+      expect((yield* journal.read(receiptScope)).map((receipt) => receipt.status)).toEqual([
+        status,
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 function layerStartEffectWorker(
   harness: ReturnType<typeof makeLocalCommandHarness>,

@@ -1,0 +1,467 @@
+import type { ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  FeatureContextInvocation,
+  FeatureContextItems,
+  FeatureContextRequest,
+  FeatureContextItem,
+} from "@t3tools/plugin-api/feature-context";
+import * as Cause from "effect/Cause";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ContextRegistry from "./ContextRegistry.ts";
+import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
+
+export class ContextPreparationError extends Schema.TaggedError<
+  ContextPreparationError,
+  { readonly brand: unique symbol }
+>()("ContextPreparationError", {
+  reason: Schema.Literals([
+    "unavailable",
+    "invalid-source",
+    "budget",
+    "stale",
+    "deadline",
+    "invalid-input",
+  ]),
+  pluginId: Schema.optionalKey(Schema.String),
+}) {}
+
+class ContextCallbackError extends Schema.TaggedError<
+  ContextCallbackError,
+  { readonly brand: unique symbol }
+>()("ContextCallbackError", { cause: Schema.Defect() }) {}
+
+const invoke = <Args extends ReadonlyArray<unknown>, A>(
+  callback: (...args: Args) => Effect.Effect<A, unknown, FeatureContextInvocation | Scope.Scope>,
+  ...args: Args
+) =>
+  // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- Remote callbacks have an unknown failure ABI; normalize it immediately at the host boundary.
+  Effect.suspend(() => callback(...args)).pipe(
+    Effect.mapError((cause) => new ContextCallbackError({ cause })),
+  );
+
+export interface ContextTurn extends Omit<FeatureContextRequest, "scope"> {
+  readonly threadId: ThreadId;
+  readonly projectId: ProjectId;
+}
+export interface ContextDeliveryInput {
+  readonly turn: ContextTurn;
+  /** Remaining UTF-8 byte allowance after native history, built-in handoffs, prompt and attachments. */
+  readonly budgetBytes: number;
+  readonly isCurrent: Effect.Effect<boolean>;
+  readonly onPrepared?: (deliveryId: string) => void;
+}
+export type ContextDeliveryFailure =
+  | ContextPreparationError
+  | ContextDeliveryStore.ContextDeliveryError;
+
+export class ContextCoordinator extends Context.Service<
+  ContextCoordinator,
+  {
+    readonly checkReplay: (turn: ContextTurn) => Effect.Effect<void, ContextDeliveryFailure>;
+    readonly hasContributors: (phase: FeatureContextRequest["phase"]) => Effect.Effect<boolean>;
+    readonly deliver: <A, E, R>(
+      input: ContextDeliveryInput,
+      send: (context: string) => Effect.Effect<A, E, R>,
+      classifyFailure: (error: E) => "unsent" | "uncertain",
+    ) => Effect.Effect<A, E | ContextDeliveryFailure, R>;
+    readonly dropped: (deliveryId: string) => Effect.Effect<void>;
+  }
+>()("t3/plugins/ContextCoordinator") {}
+
+interface Collected {
+  readonly registration: ContextRegistry.ContextRegistration;
+  readonly items: ReadonlyArray<FeatureContextItem>;
+  readonly reads: Map<string, ContextDeliveryStore.ContextSourceRevision>;
+}
+
+const decodeItems = Schema.decodeEffect(FeatureContextItems);
+const decodeRequest = Schema.decodeEffect(FeatureContextRequest);
+const isPreparationError = Schema.is(ContextPreparationError);
+const encodeItem = Schema.encodeSync(Schema.fromJsonString(FeatureContextItem));
+const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
+const renderItem = (pluginId: string, contributorId: string, item: FeatureContextItem) =>
+  `[Plugin context: ${pluginId}/${contributorId}/${item.localId}]\n${item.text}`;
+const render = (entries: ReadonlyArray<Collected>) =>
+  entries
+    .flatMap(({ registration, items }) =>
+      items.map((item) =>
+        renderItem(registration.pluginId, registration.declaration.localId, item),
+      ),
+    )
+    .join("\n\n");
+const byteLength = (value: string) => new TextEncoder().encode(value).byteLength;
+
+export const layer = Layer.effect(
+  ContextCoordinator,
+  Effect.gen(function* () {
+    const registry = yield* ContextRegistry.ContextRegistry;
+    const deliveries = yield* ContextDeliveryStore.ContextDeliveryStore;
+    const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
+    const environmentId = yield* environment.getEnvironmentId;
+    const makeRequest = Effect.fn("ContextCoordinator.makeRequest")(function* (input: ContextTurn) {
+      const { threadId, projectId, ...turn } = input;
+      const request = yield* decodeRequest({
+        ...turn,
+        scope: { environmentId, projectId, threadId },
+      }).pipe(Effect.mapError(() => new ContextPreparationError({ reason: "invalid-input" })));
+      Object.freeze(request.scope);
+      return Object.freeze(request);
+    });
+
+    const call = <A>(
+      registration: ContextRegistry.ContextRegistration,
+      request: FeatureContextRequest,
+      effect: Effect.Effect<A, ContextCallbackError, FeatureContextInvocation | Scope.Scope>,
+      reads: Map<string, ContextDeliveryStore.ContextSourceRevision>,
+    ) => {
+      const invocation = registration.invocation(request);
+      // A contributor cannot hide changes to host-owned snapshots behind another slow contributor.
+      const bound = {
+        ...invocation,
+        readDomainSnapshot: (domainId: string) =>
+          invocation.readDomainSnapshot(domainId).pipe(
+            Effect.tap((snapshot) =>
+              Effect.sync(() => {
+                reads.set(domainId, {
+                  pluginId: registration.pluginId,
+                  domainId,
+                  threadId: request.scope.threadId,
+                  revision: snapshot.revision,
+                  stateVersion: snapshot.stateVersion,
+                  relations: snapshot.relations,
+                });
+              }),
+            ),
+          ),
+      };
+      return effect.pipe(
+        Effect.provideService(FeatureContextInvocation, bound),
+        Effect.scoped,
+        Effect.raceFirst(
+          Deferred.await(registration.closed).pipe(
+            Effect.andThen(
+              Effect.fail(
+                new ContextPreparationError({
+                  reason: "unavailable",
+                  pluginId: registration.pluginId,
+                }),
+              ),
+            ),
+          ),
+        ),
+        // Divide a bounded preparation allowance across the selected catalog. Optional timeouts stay optional.
+        Effect.timeoutOrElse({
+          duration: Math.max(
+            1,
+            Math.min(5_000, Math.floor(3_000 / Math.max(1, registry.declarations().length))),
+          ),
+          orElse: () =>
+            Effect.fail(
+              new ContextPreparationError({ reason: "deadline", pluginId: registration.pluginId }),
+            ),
+        }),
+        Effect.catchCause((cause) => {
+          if (Cause.hasInterrupts(cause)) return Effect.interrupt;
+          const error = Cause.findErrorOption(cause);
+          return Effect.fail(
+            Option.isSome(error) && isPreparationError(error.value)
+              ? error.value
+              : new ContextPreparationError({
+                  reason: "invalid-source",
+                  pluginId: registration.pluginId,
+                }),
+          );
+        }),
+      );
+    };
+
+    const prepare = Effect.fn("ContextCoordinator.prepare")(function* (
+      input: ContextDeliveryInput,
+    ) {
+      yield* registry.ready.pipe(
+        Effect.timeoutOrElse({
+          duration: 30_000,
+          orElse: () => Effect.fail(new ContextPreparationError({ reason: "deadline" })),
+        }),
+      );
+      if (!Number.isFinite(input.budgetBytes) || input.budgetBytes < 0)
+        return yield* new ContextPreparationError({ reason: "invalid-input" });
+      const request = yield* makeRequest(input.turn);
+      const collected: Collected[] = [];
+      for (const entry of registry.declarations()) {
+        if (!entry.declaration.phases.includes(request.phase)) continue;
+        const registration = registry.get(entry.pluginId, entry.declaration.localId);
+        const reads = new Map<string, ContextDeliveryStore.ContextSourceRevision>();
+        const contribution =
+          registration === undefined || registration.releaseId !== entry.releaseId
+            ? Effect.fail(
+                new ContextPreparationError({ reason: "unavailable", pluginId: entry.pluginId }),
+              )
+            : call(
+                registration,
+                request,
+                invoke(
+                  registration.implementation.collect.bind(registration.implementation),
+                  request,
+                ),
+                reads,
+              ).pipe(
+                Effect.flatMap(decodeItems),
+                Effect.flatMap((items) =>
+                  Effect.try({
+                    try: () => {
+                      const ids = new Set<string>();
+                      for (const item of items) {
+                        if (ids.has(item.localId)) throw new Error("Duplicate context item.");
+                        ids.add(item.localId);
+                      }
+                      return Object.freeze(
+                        items
+                          .map((item) => Object.freeze({ ...item }))
+                          .sort((a, b) => compareText(a.localId, b.localId)),
+                      );
+                    },
+                    catch: () =>
+                      new ContextPreparationError({
+                        reason: "invalid-source",
+                        pluginId: entry.pluginId,
+                      }),
+                  }),
+                ),
+                Effect.map((items) => ({ registration, items, reads })),
+              );
+        const result = yield* Effect.result(contribution);
+        if (result._tag === "Failure") {
+          if (entry.declaration.policy === "required")
+            return yield* new ContextPreparationError({
+              reason: "unavailable",
+              pluginId: entry.pluginId,
+            });
+          yield* Effect.logWarning("Optional plugin context could not be prepared", {
+            pluginId: entry.pluginId,
+            contributorId: entry.declaration.localId,
+          });
+        } else collected.push(result.success);
+      }
+      // Reserve required contributors first so an optional source cannot starve mandatory policy.
+      const selected = new Map<Collected, ReadonlyArray<FeatureContextItem>>();
+      let remaining = Math.min(65_536, Math.floor(input.budgetBytes));
+      let remainingPlanBytes = 262_144 - collected.length * 1024;
+      for (const required of [true, false]) {
+        for (const entry of collected) {
+          if ((entry.registration.declaration.policy === "required") !== required) continue;
+          const items: FeatureContextItem[] = [];
+          let allowance = entry.registration.declaration.maxTokens * 4;
+          for (const item of entry.items) {
+            // Include separators and attribution in both per-contributor and global accounting.
+            const bytes =
+              byteLength(
+                renderItem(
+                  entry.registration.pluginId,
+                  entry.registration.declaration.localId,
+                  item,
+                ),
+              ) + 2;
+            const planBytes = byteLength(encodeItem(item)) + 2;
+            if (bytes > allowance || bytes > remaining || planBytes > remainingPlanBytes) {
+              if (required)
+                return yield* new ContextPreparationError({
+                  reason: "budget",
+                  pluginId: entry.registration.pluginId,
+                });
+              continue;
+            }
+            items.push(item);
+            remainingPlanBytes -= planBytes;
+            allowance -= bytes;
+            remaining -= bytes;
+          }
+          selected.set(entry, Object.freeze(items));
+        }
+      }
+      const valid: Collected[] = [];
+      for (const entry of collected) {
+        const items = selected.get(entry)!;
+        const { registration } = entry;
+        const result = yield* call(
+          registration,
+          request,
+          invoke(
+            registration.implementation.revalidate.bind(registration.implementation),
+            request,
+            items,
+          ),
+          entry.reads,
+        ).pipe(Effect.result);
+        if (result._tag === "Failure" || result.success !== true || !registration.isCurrent()) {
+          if (registration.declaration.policy === "required")
+            return yield* new ContextPreparationError({
+              reason: "stale",
+              pluginId: registration.pluginId,
+            });
+          continue;
+        }
+        valid.push({ registration, items, reads: entry.reads });
+      }
+      if (!(yield* input.isCurrent)) return yield* new ContextPreparationError({ reason: "stale" });
+      return { request, valid, context: render(valid) };
+    });
+
+    const quietSettle = (
+      deliveryId: string,
+      status: Exclude<ContextDeliveryStore.DeliveryStatus, "pending">,
+    ) =>
+      deliveries.settle(deliveryId, status).pipe(
+        Effect.catchCause(() =>
+          Effect.logWarning("Plugin context delivery bookkeeping remains uncertain", {
+            deliveryId,
+          }),
+        ),
+      );
+
+    return ContextCoordinator.of({
+      checkReplay: Effect.fn("ContextCoordinator.checkReplay")((turn) =>
+        makeRequest(turn).pipe(Effect.flatMap(deliveries.assertReplayable)),
+      ),
+      hasContributors: Effect.fn("ContextCoordinator.hasContributors")((phase) =>
+        registry.ready.pipe(
+          Effect.map(() =>
+            registry.declarations().some(({ declaration }) => declaration.phases.includes(phase)),
+          ),
+        ),
+      ),
+      deliver: Effect.fn("ContextCoordinator.deliver")(
+        <A, E, R>(
+          input: ContextDeliveryInput,
+          send: (context: string) => Effect.Effect<A, E, R>,
+          classifyFailure: (error: E) => "unsent" | "uncertain",
+        ) =>
+          Effect.scoped(
+            Effect.gen(function* () {
+              const prepared = yield* prepare(input);
+              // A disabled/empty source must not bypass a prior accepted or uncertain delivery.
+              if (
+                !registry
+                  .declarations()
+                  .some(({ declaration }) => declaration.phases.includes(prepared.request.phase)) &&
+                !(yield* deliveries.hasPrior(prepared.request))
+              )
+                return yield* send("");
+              let valid = prepared.valid;
+              for (let pass = 0; pass < 3; pass++) {
+                let dispatched = false;
+                const outcome = yield* Effect.acquireUseRelease(
+                  deliveries.begin(
+                    prepared.request,
+                    valid.map(({ registration, items }) => ({
+                      pluginId: registration.pluginId,
+                      releaseId: registration.releaseId,
+                      generation: registration.generation,
+                      contributorId: registration.declaration.localId,
+                      contributorVersion: registration.declaration.version,
+                      items,
+                    })),
+                  ),
+                  (deliveryId) =>
+                    Effect.gen(function* () {
+                      input.onPrepared?.(deliveryId);
+                      const admitted: Collected[] = [];
+                      for (const entry of valid) {
+                        const { registration, items, reads } = entry;
+                        const result = yield* call(
+                          registration,
+                          prepared.request,
+                          invoke(
+                            registration.implementation.revalidate.bind(
+                              registration.implementation,
+                            ),
+                            prepared.request,
+                            items,
+                          ),
+                          reads,
+                        ).pipe(Effect.result);
+                        if (
+                          result._tag === "Failure" ||
+                          result.success !== true ||
+                          !registration.isCurrent()
+                        ) {
+                          if (registration.declaration.policy === "required")
+                            return yield* new ContextPreparationError({
+                              reason: "stale",
+                              pluginId: registration.pluginId,
+                            });
+                        } else admitted.push(entry);
+                      }
+                      // One SQLite snapshot checks the host target and every domain read after all plugin callbacks.
+                      const changed = yield* deliveries
+                        .checkSources(
+                          admitted.flatMap(({ reads }) => [...reads.values()]),
+                          input.isCurrent,
+                        )
+                        .pipe(
+                          Effect.mapError((error) =>
+                            error.reason === "stale"
+                              ? new ContextPreparationError({ reason: "stale" })
+                              : error,
+                          ),
+                        );
+                      const final = admitted.filter(
+                        (entry) =>
+                          entry.registration.isCurrent() &&
+                          !changed.some(
+                            (source) =>
+                              source.pluginId === entry.registration.pluginId &&
+                              entry.reads.has(source.domainId),
+                          ),
+                      );
+                      for (const entry of admitted) {
+                        if (
+                          !final.includes(entry) &&
+                          entry.registration.declaration.policy === "required"
+                        )
+                          return yield* new ContextPreparationError({
+                            reason: "stale",
+                            pluginId: entry.registration.pluginId,
+                          });
+                      }
+                      if (final.length !== valid.length) {
+                        valid = final;
+                        return Option.none<A>();
+                      }
+                      // No plugin work follows the final source fence. Later source edits belong to a later turn.
+                      dispatched = true;
+                      return Option.some(yield* send(render(valid)));
+                    }),
+                  (deliveryId, exit) => {
+                    if (!dispatched) return quietSettle(deliveryId, "unsent");
+                    if (Exit.isSuccess(exit)) return quietSettle(deliveryId, "accepted");
+                    const error = Cause.findErrorOption(exit.cause);
+                    return quietSettle(
+                      deliveryId,
+                      Option.isSome(error) && !Cause.hasInterrupts(exit.cause)
+                        ? classifyFailure(error.value as E)
+                        : "uncertain",
+                    );
+                  },
+                );
+                if (Option.isSome(outcome)) return outcome.value;
+              }
+              return yield* new ContextPreparationError({ reason: "stale" });
+            }),
+          ),
+      ),
+      dropped: Effect.fn("ContextCoordinator.dropped")((deliveryId) =>
+        quietSettle(deliveryId, "dropped"),
+      ),
+    });
+  }),
+);

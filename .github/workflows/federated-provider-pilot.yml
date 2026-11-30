@@ -12,6 +12,7 @@ on:
         codex/federated-feature-state,
         codex/federated-domain-transactions,
         codex/federated-feature-operations,
+        codex/federated-feature-subscriptions,
       ]
     paths:
       - .github/workflows/federated-provider-pilot.yml
@@ -34,6 +35,7 @@ on:
       - apps/server/scripts/check-feature-domain-runtime.ts
       - apps/server/scripts/check-feature-scoring-runtime.ts
       - apps/server/scripts/check-feature-index-runtime.ts
+      - apps/server/scripts/check-feature-context-runtime.ts
       - apps/server/scripts/seed-feature-scoring-smoke.ts
       - apps/server/src/mcp/**
       - apps/server/src/auth/RpcAuthorization*
@@ -44,6 +46,10 @@ on:
       - apps/server/src/persistence/Migrations/121_FeaturePluginState.ts
       - apps/server/src/persistence/Migrations/122_FeatureDomainTransactions.ts
       - apps/server/src/persistence/Migrations/123_FeatureFinalizationContributions.ts
+      - apps/server/src/persistence/Migrations/124_FeatureContextDeliveries.ts
+      - apps/server/src/orchestration-v2/ContextHandoffDelivery*
+      - apps/server/src/orchestration-v2/ProviderTurnStartService*
+      - apps/server/src/orchestration-v2/ProviderTurnControlService*
       - apps/server/src/orchestration-v2/Domain*
       - apps/server/src/orchestration-v2/EffectOutbox*
       - apps/server/src/orchestration-v2/EffectWorker*
@@ -94,6 +100,7 @@ on:
       - packages/provider-grok/**
       - packages/provider-fixture/**
       - packages/plugin-api/**
+      - evals/mcp-tool-use/**
       - packages/plugin-composer-layout/**
       - packages/plugin-draft-action/**
       - packages/plugin-thread-context/**
@@ -157,7 +164,7 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/evals...
 
       - name: Typecheck the affected packages
         run: >-
@@ -175,6 +182,7 @@ jobs:
           --filter @t3tools/plugin-thread-context
           --filter @t3tools/plugin-index-progress
           --filter @t3tools/contracts
+          --filter @t3tools/evals
           typecheck --pretty false
 
       - name: Build the Node and browser remotes
@@ -205,6 +213,11 @@ jobs:
           src/plugins/DomainStore.test.ts
           src/plugins/FeatureSubscriptions.test.ts
           src/plugins/FeatureResources.test.ts
+          src/plugins/ContextCoordinator.test.ts
+          src/plugins/ContextDeliveryStore.test.ts
+          src/orchestration-v2/ProviderTurnStartService.test.ts
+          src/orchestration-v2/ProviderTurnControlService.test.ts
+          src/orchestration-v2/ContextHandoffDelivery.test.ts
           src/processRunner.test.ts
           src/plugins/GenerationPort.test.ts
           src/plugins/FinalizationContributions.test.ts
@@ -219,6 +232,13 @@ jobs:
           src/provider/ProviderInstanceRegistryHydration.test.ts
           src/provider/providerInstallation.test.ts
           src/usage/UsageService.test.ts
+
+      - name: Verify federated model-choice evaluation fixtures without model calls
+        working-directory: evals
+        run: |
+          vp test run --config ../vite.config.ts mcp-tool-use/features.test.ts mcp-tool-use/run.test.ts --maxWorkers=1
+          node mcp-tool-use/run.ts --cases mcp-tool-use/cases/federated-features.ndjson --dry-run
+          node mcp-tool-use/run.ts --cases mcp-tool-use/cases/federated-features.ndjson --model gpt-6.1-sol --dry-run
 
       - name: Test the shared client catalog
         working-directory: packages/client-runtime
@@ -322,6 +342,10 @@ jobs:
       - name: Run a packaged helper through the emitted plugin and resume committed progress
         timeout-minutes: 3
         run: node apps/server/scripts/check-feature-index-runtime.ts
+
+      - name: Load independent context contributors and revalidate their scoped sources
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-feature-context-runtime.ts
 
       - name: Load the real Node artifact and verify host module identity
         timeout-minutes: 3
