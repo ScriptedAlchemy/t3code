@@ -28,7 +28,7 @@ it("loads the built browser remote and uses its settings with the host Schema ru
     }
 
     const settings = remote!.settingsSchema as typeof grokClient.settingsSchema;
-    expect(Schema.decodeUnknownSync(settings)({})).toEqual({
+    expect(Schema.decodeSync(settings)({})).toEqual({
       enabled: false,
       binaryPath: "grok",
       customModels: [],
