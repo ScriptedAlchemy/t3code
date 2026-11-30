@@ -68,6 +68,10 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import * as DomainCommit from "../plugins/DomainCommit.ts";
+import * as DomainRegistry from "../plugins/DomainRegistry.ts";
+import * as DomainStore from "../plugins/DomainStore.ts";
+import * as TaskRegistry from "../plugins/TaskRegistry.ts";
 
 export const layerEventInfrastructure = Layer.mergeAll(
   OrchestrationEventStore.layer,
@@ -97,12 +101,19 @@ const layerStores = Layer.mergeAll(
   ProjectStore.layer,
   layerCommandReceiptStoreProvided,
   EffectOutbox.layer,
+  DomainStore.layer,
   TurnItemPositionStore.layer,
 );
 
+// Reuse these layer objects for admission, command execution, and task dispatch.
+export const layerFeatureDomainRegistries = Layer.merge(DomainRegistry.layer, TaskRegistry.layer);
+
 // The server provides this same layer to thread subscriptions; memoized, they share one registry.
-export const layerEventSink = EventSink.layerFromStores.pipe(
+export const layerEventSink = EventSink.layerFromStoresWithDomains.pipe(
   Layer.provide(Layer.merge(layerStores, ThreadViewers.layer)),
+);
+export const layerDomainCommit = DomainCommit.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerFeatureDomainRegistries, layerStores, layerEventSink)),
 );
 const layerProjectionMaintenanceProvided = ProjectionMaintenance.layer.pipe(
   Layer.provide(layerStores),
@@ -391,8 +402,15 @@ const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
     ),
   ),
 );
-const layerEffectWorkerProvided = EffectWorker.layer.pipe(
-  Layer.provide(Layer.merge(layerStores, layerEffectExecutorProvided)),
+const layerEffectWorkerProvided = EffectWorker.layerWithTasks.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerStores,
+      layerEffectExecutorProvided,
+      layerFeatureDomainRegistries,
+      layerDomainCommit,
+    ),
+  ),
 );
 const layerProviderRuntimeRecoveryProvided = ProviderRuntimeRecoveryService.layer.pipe(
   Layer.provide(
@@ -422,6 +440,7 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
 );
 
 export const layer = Layer.mergeAll(
+  layerDomainCommit,
   layerCommandOutputHubProvided,
   layerOrchestratorProvided,
   layerMcpAppRequestsProvided,

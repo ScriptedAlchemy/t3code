@@ -18,11 +18,19 @@
     "./client": {
       "types": "./src/client.tsx",
       "import": "./src/client.tsx"
+    },
+    "./transaction-metadata": {
+      "types": "./src/transactionMetadata.ts",
+      "import": "./src/transactionMetadata.ts"
+    },
+    "./transaction-server": {
+      "types": "./src/transactionServer.ts",
+      "import": "./src/transactionServer.ts"
     }
   },
   "scripts": {
     "typecheck": "effect-tsgo tsrs --noEmit",
-    "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts",
+    "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts && rslib build --config rslib.transaction-node.config.ts && rslib build --config rslib.transaction-web.config.ts",
     "serve:federation": "node scripts/serve-federation.ts"
   },
   "dependencies": {

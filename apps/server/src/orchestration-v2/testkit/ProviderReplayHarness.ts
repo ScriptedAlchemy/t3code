@@ -21,6 +21,7 @@ import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as CheckpointStore from "../../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
+import * as DomainStore from "../../plugins/DomainStore.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 import * as ThreadManagementService from "../ThreadManagementService.ts";
@@ -376,6 +377,7 @@ export function layerWithRegistry<Error>(
           }),
         ).pipe(Layer.provide(ProjectionStore.layer));
   const layerStores = Layer.mergeAll(
+    DomainStore.layer,
     EventStore.layer,
     layerProjectionStore,
     ProjectStore.layer,
@@ -383,7 +385,7 @@ export function layerWithRegistry<Error>(
     layerEffectOutboxProvided,
     TurnItemPositionStore.layer,
   ).pipe(Layer.provide(Layer.merge(layerDatabase, NodeCrypto.layer)));
-  const layerEventSinkProvided = EventSink.layerFromStores.pipe(
+  const layerEventSinkProvided = EventSink.layerFromStoresWithDomains.pipe(
     Layer.provide(Layer.mergeAll(layerStores, layerDatabase, ThreadViewers.layer)),
   );
   const layerRuntime = RuntimePolicy.layerEnforcingCeiling.pipe(

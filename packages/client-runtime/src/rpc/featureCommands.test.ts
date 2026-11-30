@@ -1,0 +1,418 @@
+import { describe, expect, it } from "@effect/vitest";
+import {
+  CommandId,
+  DEFAULT_SERVER_SETTINGS,
+  EnvironmentId,
+  PluginCommandError,
+  WS_METHODS,
+  type PluginCommandInput,
+  type PluginCommandResult,
+  type ServerConfig,
+  type ServerFeaturePlugin,
+} from "@t3tools/contracts";
+import { defineFeatureCommand } from "@t3tools/plugin-api/feature-domain";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as TestClock from "effect/testing/TestClock";
+
+import {
+  AVAILABLE_CONNECTION_STATE,
+  PrimaryConnectionTarget,
+  type PreparedConnection,
+} from "../connection/model.ts";
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import type { WsRpcProtocolClient } from "./protocol.ts";
+import type { RpcSession } from "./session.ts";
+import { RpcPermissionGuard } from "./client.ts";
+import { executeFeatureCommand, resolveFeatureCommand } from "./featureCommands.ts";
+
+const identity = { pluginId: "test/context", releaseId: "v1", hostApiVersion: "1" };
+const scope = { environmentId: "environment-a", projectId: "project-a", threadId: "thread-a" };
+const command = defineFeatureCommand({
+  localId: "context",
+  version: "1",
+  input: Schema.Struct({ limit: Schema.NumberFromString.check(Schema.isFinite()) }),
+  output: Schema.Struct({ total: Schema.NumberFromString.check(Schema.isFinite()) }),
+  error: Schema.Struct({ reason: Schema.Literal("missing-context") }),
+});
+const plugin: ServerFeaturePlugin = {
+  ...identity,
+  available: true,
+  generation: "generation-a",
+  operations: [],
+  domains: [
+    { localId: "counter", stateVersion: 1, commands: [{ localId: "context", version: "1" }] },
+  ],
+};
+const config: ServerConfig = {
+  environment: {
+    environmentId: EnvironmentId.make(scope.environmentId),
+    label: "Environment A",
+    platform: { os: "linux", arch: "x64" },
+    serverVersion: "0.0.0-test",
+    capabilities: { repositoryIdentity: true, connectionProbe: true },
+  },
+  auth: {
+    policy: "loopback-browser",
+    bootstrapMethods: ["one-time-token"],
+    sessionMethods: ["browser-session-cookie", "bearer-access-token"],
+    sessionCookieName: "t3_session",
+  },
+  cwd: "/workspace",
+  keybindingsConfigPath: "/workspace/keybindings.json",
+  keybindings: [],
+  issues: [],
+  providers: [],
+  availableEditors: [],
+  observability: {
+    logsDirectoryPath: "/logs",
+    localTracingEnabled: false,
+    otlpTracesEnabled: false,
+    otlpMetricsEnabled: false,
+    otlpLogsEnabled: false,
+  },
+  settings: DEFAULT_SERVER_SETTINGS,
+  featurePlugins: [plugin],
+};
+const options = { scope, requestId: "request-a", commandId: CommandId.make("command-a") };
+
+function session(
+  handler: (input: PluginCommandInput) => Effect.Effect<PluginCommandResult, PluginCommandError>,
+  initialConfig: Effect.Effect<ServerConfig> = Effect.succeed(config),
+): RpcSession {
+  return {
+    client: { [WS_METHODS.pluginsCommand]: handler } as unknown as WsRpcProtocolClient,
+    initialConfig,
+    subscribeServerConfig: () => Stream.empty,
+    ready: Effect.void,
+    probe: Effect.void,
+    inboundFrames: Effect.succeed(0),
+    awaitingReply: Effect.succeed(false),
+    closed: Effect.never,
+  };
+}
+
+const makeHarness = Effect.fn("FeatureOperationsTest.makeHarness")(function* (initial: RpcSession) {
+  const activeSession = yield* SubscriptionRef.make(Option.some(initial));
+  const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+    target: new PrimaryConnectionTarget({
+      environmentId: config.environment.environmentId,
+      label: "A",
+      httpBaseUrl: "https://a.example.test",
+      wsBaseUrl: "wss://a.example.test",
+    }),
+    state: yield* SubscriptionRef.make(AVAILABLE_CONNECTION_STATE),
+    session: activeSession,
+    prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+    connect: Effect.void,
+    disconnect: Effect.void,
+    retryNow: Effect.void,
+  });
+  return { activeSession, supervisor };
+});
+
+describe("feature command client", () => {
+  it.effect("encodes the command once and returns the durable receipt identity and revision", () =>
+    Effect.gen(function* () {
+      const requests: PluginCommandInput[] = [];
+      const current = session((request) => {
+        requests.push(request);
+        return Effect.succeed({
+          requestId: request.requestId,
+          commandId: request.commandId,
+          value: { total: "7" },
+          revision: 3,
+          replayed: false,
+        });
+      });
+      const { supervisor } = yield* makeHarness(current);
+      const result = yield* executeFeatureCommand(
+        identity,
+        "counter",
+        command,
+        { limit: 3 },
+        { ...options, expectedSession: current, expectedRevision: 2 },
+      ).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
+      );
+      expect(result).toEqual({
+        ok: true,
+        commandId: "command-a",
+        value: { total: 7 },
+        revision: 3,
+        replayed: false,
+      });
+      expect(requests).toEqual(
+        [
+          {
+            ...identity,
+            generation: "generation-a",
+            domainId: "counter",
+            commandName: "context",
+            commandVersion: "1",
+            requestId: "request-a",
+            commandId: "command-a",
+            scope,
+            input: { limit: "3" },
+            deadlineMs: 10_000,
+            expectedRevision: 2,
+          },
+        ].map(({ hostApiVersion: _version, ...request }) => request),
+      );
+    }),
+  );
+
+  it.effect(
+    "recovers the same command ID after a lost response even when the plugin is absent",
+    () =>
+      Effect.gen(function* () {
+        const requests: PluginCommandInput[] = [];
+        let activeConfig = config;
+        const current = session(
+          (request) => {
+            requests.push(request);
+            return requests.length === 1
+              ? Effect.fail(
+                  new PluginCommandError({
+                    requestId: request.requestId,
+                    commandId: request.commandId,
+                    code: "deadline",
+                    retryable: true,
+                  }),
+                )
+              : Effect.succeed({
+                  requestId: request.requestId,
+                  commandId: request.commandId,
+                  value: { total: "7" },
+                  revision: 1,
+                  replayed: true,
+                });
+          },
+          Effect.sync(() => activeConfig),
+        );
+        const { supervisor } = yield* makeHarness(current);
+        const execute = (requestId: string) =>
+          executeFeatureCommand(
+            identity,
+            "counter",
+            command,
+            { limit: 3 },
+            { ...options, requestId },
+          ).pipe(
+            Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+            Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
+          );
+        expect(yield* execute("first")).toEqual({
+          ok: false,
+          commandId: "command-a",
+          code: "deadline",
+          retryable: true,
+          uncertain: true,
+        });
+        expect(requests).toHaveLength(1);
+        activeConfig = { ...config, featurePlugins: [] };
+        expect(yield* execute("retry")).toEqual({
+          ok: true,
+          commandId: "command-a",
+          value: { total: 7 },
+          revision: 1,
+          replayed: true,
+        });
+        expect(requests.map((request) => request.commandId)).toEqual(["command-a", "command-a"]);
+        expect(requests[1]?.generation).toBe("unavailable");
+      }),
+  );
+
+  it.effect(
+    "rejects invalid scope, stale sessions, invalid input and unbounded deadlines before dispatch",
+    () =>
+      Effect.gen(function* () {
+        let calls = 0;
+        const current = session((request) => {
+          calls++;
+          return Effect.succeed({
+            requestId: request.requestId,
+            commandId: request.commandId,
+            value: { total: "7" },
+            revision: 1,
+            replayed: false,
+          });
+        });
+        const { supervisor } = yield* makeHarness(current);
+        for (const [extra, input, code] of [
+          [{ scope: { ...scope, environmentId: "environment-b" } }, { limit: 3 }, "invalid-scope"],
+          [{ scope: { ...scope, projectId: "" } }, { limit: 3 }, "invalid-scope"],
+          [{ expectedSession: session(() => Effect.never) }, { limit: 3 }, "unavailable"],
+          [{}, { limit: "invalid" } as unknown as { limit: number }, "invalid-input"],
+          [{ deadlineMs: 30_001 }, { limit: 3 }, "invalid-input"],
+        ] as const) {
+          expect(
+            yield* executeFeatureCommand(identity, "counter", command, input, {
+              ...options,
+              ...extra,
+            }).pipe(
+              Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+              Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
+            ),
+          ).toMatchObject({ ok: false, code, commandId: "command-a", uncertain: false });
+        }
+        expect(calls).toBe(0);
+      }),
+  );
+
+  it.effect("never replays automatically after a connection is replaced", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      let calls = 0;
+      const current = session(() => {
+        calls++;
+        return Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never));
+      });
+      const { activeSession, supervisor } = yield* makeHarness(current);
+      const request = yield* executeFeatureCommand(
+        identity,
+        "counter",
+        command,
+        { limit: 3 },
+        options,
+      ).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(started);
+      yield* SubscriptionRef.set(activeSession, Option.some(session(() => Effect.never)));
+      expect(yield* Fiber.join(request)).toEqual({
+        ok: false,
+        commandId: "command-a",
+        code: "unavailable",
+        retryable: true,
+        uncertain: true,
+      });
+      expect(calls).toBe(1);
+    }),
+  );
+
+  it.effect("marks timed out in-flight commands uncertain without changing their IDs", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const current = session(() =>
+        Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never)),
+      );
+      const { supervisor } = yield* makeHarness(current);
+      const request = yield* executeFeatureCommand(
+        identity,
+        "counter",
+        command,
+        { limit: 3 },
+        { ...options, deadlineMs: 100 },
+      ).pipe(
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+        Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
+        Effect.forkChild,
+      );
+      yield* Deferred.await(started);
+      yield* TestClock.adjust(100);
+      expect(yield* Fiber.join(request)).toEqual({
+        ok: false,
+        commandId: "command-a",
+        code: "deadline",
+        retryable: true,
+        uncertain: true,
+      });
+    }),
+  );
+
+  it.effect("checks correlation and output codecs and preserves declared refusals", () =>
+    Effect.gen(function* () {
+      for (const [response, expected] of [
+        [
+          Effect.succeed({
+            requestId: "another-request",
+            commandId: options.commandId,
+            value: { total: "7" },
+            revision: 1,
+            replayed: false,
+          }),
+          { code: "internal", uncertain: true },
+        ],
+        [
+          Effect.succeed({
+            requestId: options.requestId,
+            commandId: CommandId.make("another-command"),
+            value: { total: "7" },
+            revision: 1,
+            replayed: false,
+          }),
+          { code: "internal", uncertain: true },
+        ],
+        [
+          Effect.succeed({
+            requestId: options.requestId,
+            commandId: options.commandId,
+            value: { total: "invalid" },
+            revision: 1,
+            replayed: false,
+          }),
+          { code: "internal", uncertain: true },
+        ],
+        [
+          Effect.fail(
+            new PluginCommandError({
+              requestId: options.requestId,
+              commandId: options.commandId,
+              code: "refused",
+              retryable: false,
+              pluginError: { reason: "missing-context" },
+            }),
+          ),
+          { code: "refused", uncertain: false, pluginError: { reason: "missing-context" } },
+        ],
+        [
+          Effect.fail(
+            new PluginCommandError({
+              requestId: options.requestId,
+              commandId: options.commandId,
+              code: "forbidden",
+              retryable: false,
+            }),
+          ),
+          { code: "forbidden", uncertain: false },
+        ],
+      ] as const) {
+        const { supervisor } = yield* makeHarness(session(() => response));
+        expect(
+          yield* executeFeatureCommand(identity, "counter", command, { limit: 3 }, options).pipe(
+            Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+            Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
+          ),
+        ).toMatchObject({ ok: false, commandId: "command-a", ...expected });
+      }
+    }),
+  );
+
+  it("advertises only matching commands on the current environment", () => {
+    expect(resolveFeatureCommand(config, identity, "counter", command, scope)).toEqual({
+      available: true,
+      generation: "generation-a",
+    });
+    expect(
+      resolveFeatureCommand(config, identity, "counter", { ...command, version: "2" }, scope),
+    ).toEqual({ available: false, code: "incompatible" });
+    expect(
+      resolveFeatureCommand({ ...config, featurePlugins: [] }, identity, "counter", command, scope),
+    ).toEqual({ available: false, code: "unavailable" });
+    expect(
+      resolveFeatureCommand(config, identity, "counter", command, {
+        ...scope,
+        environmentId: "environment-b",
+      }),
+    ).toEqual({ available: false, code: "invalid-scope" });
+  });
+});

@@ -9,10 +9,23 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
-import { chromium, type Browser, type Response as BrowserResponse } from "playwright-core";
+import {
+  chromium,
+  type Browser,
+  type Page,
+  type Response as BrowserResponse,
+} from "playwright-core";
+import {
+  transactionIdentity,
+  transactionDomain,
+} from "@t3tools/plugin-thread-context/transaction-metadata";
 
-import { serveThreadContextArtifacts } from "../packages/plugin-thread-context/scripts/artifacts.ts";
+import {
+  serveThreadContextArtifacts,
+  serveTransactionArtifacts,
+} from "../packages/plugin-thread-context/scripts/artifacts.ts";
 import { featurePluginSmokeSelection } from "./feature-plugin-smoke-selection.ts";
+import { readFeatureTransactionSmokeEvidence } from "./lib/featureTransactionSmokeEvidence.ts";
 
 import { serveFixtureArtifacts } from "../packages/provider-fixture/scripts/artifacts.ts";
 import { packagedProviderSelection } from "./provider-plugin-smoke-selection.ts";
@@ -36,6 +49,7 @@ const { values } = NodeUtil.parseArgs({
     "provider-release-mismatch": { type: "boolean", default: false },
     "composer-plugins": { type: "boolean", default: false },
     "feature-plugins": { type: "boolean", default: false },
+    "feature-transaction-smoke": { type: "boolean", default: false },
     "feature-server-unavailable": { type: "boolean", default: false },
     "feature-release-mismatch": { type: "boolean", default: false },
   },
@@ -48,7 +62,8 @@ if (!executable)
 const checksFixture = values["federated-provider-fixture"];
 const checksFederation = values["federated-grok"] || checksFixture;
 const checksComposer = values["composer-plugins"];
-const checksFeature = values["feature-plugins"];
+const checksTransaction = values["feature-transaction-smoke"];
+const checksFeature = values["feature-plugins"] || checksTransaction;
 if (checksFeature && !checksFederation) {
   throw new Error("--feature-plugins requires a packaged provider scenario.");
 }
@@ -57,6 +72,12 @@ if (
   !checksFeature
 ) {
   throw new Error("Feature compatibility scenarios require --feature-plugins.");
+}
+if (
+  checksTransaction &&
+  (values["feature-server-unavailable"] || values["feature-release-mismatch"])
+) {
+  throw new Error("--feature-transaction-smoke requires matching feature releases.");
 }
 if (checksComposer && !checksFederation) {
   throw new Error("--composer-plugins requires a packaged provider scenario.");
@@ -74,6 +95,57 @@ if (values["federated-grok"] && checksFixture) {
   throw new Error("Select one provider scenario per packaged launch.");
 }
 const artifactsDir = NodePath.resolve(values["artifacts-dir"] ?? "desktop-launch-check");
+
+async function readComposerLayout(page: Page, itemTestId: string) {
+  const layout = await page.waitForFunction((targetId) => {
+    const footer = document.querySelector('[data-chat-composer-footer="true"]');
+    const target = document.querySelector(`[data-testid="${targetId}"]`);
+    if (!(footer instanceof HTMLElement) || !(target instanceof HTMLElement)) return false;
+    const items = Array.from(
+      footer.querySelectorAll(
+        '[data-testid="federated-thread-context-item"], [data-testid="federated-transaction-item"]',
+      ),
+    ).filter((item) => item.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
+    const elements = [
+      ...Array.from(footer.querySelectorAll("button")).filter(
+        (button) =>
+          !items.some((item) => item.contains(button)) &&
+          button.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }),
+      ),
+      ...items,
+    ];
+    const bounds = elements.map((element) => {
+      const rect = element.getBoundingClientRect();
+      return {
+        label: element.getAttribute("aria-label") ?? element.textContent?.trim() ?? "",
+        x: rect.x,
+        y: rect.y,
+        width: rect.width,
+        height: rect.height,
+      };
+    });
+    const overlaps = bounds.some((left, index) =>
+      bounds
+        .slice(index + 1)
+        .some(
+          (right) =>
+            Math.min(left.x + left.width, right.x + right.width) - Math.max(left.x, right.x) > 1 &&
+            Math.min(left.y + left.height, right.y + right.height) - Math.max(left.y, right.y) > 1,
+        ),
+    );
+    const footerBounds = footer.getBoundingClientRect();
+    const contained = items.every((item) => {
+      const rect = item.getBoundingClientRect();
+      return rect.left >= footerBounds.left - 1 && rect.right <= footerBounds.right + 1;
+    });
+    return !overlaps && contained ? { bounds, controlsDoNotOverlap: true } : false;
+  }, itemTestId);
+  try {
+    return await layout.jsonValue();
+  } finally {
+    await layout.dispose();
+  }
+}
 
 const home = NodeFS.mkdtempSync(NodePath.join(NodeOS.tmpdir(), "t3-desktop-launch-"));
 const t3Home = NodePath.join(home, "t3");
@@ -136,10 +208,12 @@ let child: NodeChildProcess.ChildProcess | undefined;
 let browser: Browser | undefined;
 let fixtureArtifacts: Awaited<ReturnType<typeof serveFixtureArtifacts>> | undefined;
 let featureArtifacts: Awaited<ReturnType<typeof serveThreadContextArtifacts>> | undefined;
+let transactionArtifacts: Awaited<ReturnType<typeof serveTransactionArtifacts>> | undefined;
 const rendererErrors: string[] = [];
 try {
   if (checksFederation) fixtureArtifacts = await serveFixtureArtifacts(3102);
   if (checksFeature) featureArtifacts = await serveThreadContextArtifacts(3103);
+  if (checksTransaction) transactionArtifacts = await serveTransactionArtifacts(3104);
   child = NodeChildProcess.spawn(
     executable,
     [
@@ -165,7 +239,13 @@ try {
                 values["feature-server-unavailable"]
                   ? "http://127.0.0.1:3103/missing.json"
                   : featureArtifacts?.entry,
-                { mismatch: values["feature-release-mismatch"] },
+                {
+                  mismatch: values["feature-release-mismatch"],
+                  transaction: checksTransaction,
+                  ...(transactionArtifacts === undefined
+                    ? {}
+                    : { transactionNodeEntry: transactionArtifacts.entry }),
+                },
               )
             : { format: 1, plugins: [] },
         ),
@@ -453,50 +533,7 @@ try {
           NodeAssert.equal(await status.textContent(), expectedStatus);
           NodeAssert.equal(await editor.textContent(), before);
         }
-        const layout = await page.waitForFunction(() => {
-          const footer = document.querySelector('[data-chat-composer-footer="true"]');
-          const item = document.querySelector('[data-testid="federated-thread-context-item"]');
-          if (!(footer instanceof HTMLElement) || !(item instanceof HTMLElement)) return false;
-          const elements = [
-            ...Array.from(footer.querySelectorAll("button")).filter(
-              (button) =>
-                !item.contains(button) &&
-                button.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }),
-            ),
-            item,
-          ];
-          const bounds = elements.map((element) => {
-            const rect = element.getBoundingClientRect();
-            return {
-              label: element.getAttribute("aria-label") ?? element.textContent?.trim() ?? "",
-              x: rect.x,
-              y: rect.y,
-              width: rect.width,
-              height: rect.height,
-            };
-          });
-          const overlaps = bounds.some((left, index) =>
-            bounds
-              .slice(index + 1)
-              .some(
-                (right) =>
-                  Math.min(left.x + left.width, right.x + right.width) - Math.max(left.x, right.x) >
-                    1 &&
-                  Math.min(left.y + left.height, right.y + right.height) -
-                    Math.max(left.y, right.y) >
-                    1,
-              ),
-          );
-          const footerBounds = footer.getBoundingClientRect();
-          const itemBounds = item.getBoundingClientRect();
-          return !overlaps &&
-            itemBounds.left >= footerBounds.left - 1 &&
-            itemBounds.right <= footerBounds.right + 1
-            ? { bounds, controlsDoNotOverlap: true }
-            : false;
-        });
-        const layoutEvidence = await layout.jsonValue();
-        await layout.dispose();
+        const layoutEvidence = await readComposerLayout(page, "federated-thread-context-item");
         await page.screenshot({ path: NodePath.join(artifactsDir, "feature-after.png") });
         NodeFS.writeFileSync(
           NodePath.join(artifactsDir, "feature-operation.json"),
@@ -523,6 +560,84 @@ try {
         );
         console.log(
           `Packaged feature check passed: ${expectedAvailable ? "federated UI invoked the scoped Node query" : "incompatible server remained unavailable"}.`,
+        );
+      }
+
+      if (checksTransaction) {
+        step = "verifying the emitted transaction UI and its durable task result";
+        const manifestUrl = "t3code://app/federation/transaction-fixture/mf-manifest.json";
+        const manifest = (await (await requireResponse(manifestUrl)).json()) as {
+          metaData: { remoteEntry: { path: string; name: string } };
+          exposes: Array<{
+            path: string;
+            assets: { js: { sync: string[] }; css: { sync: string[] } };
+          }>;
+        };
+        const contribution = manifest.exposes.find((entry) => entry.path === "./transaction");
+        NodeAssert.ok(contribution?.assets.js.sync.length);
+        NodeAssert.ok(contribution.assets.css.sync.length);
+        const assets = [
+          manifest.metaData.remoteEntry.path + manifest.metaData.remoteEntry.name,
+          ...contribution.assets.js.sync,
+          ...contribution.assets.css.sync,
+        ].map((asset) => new URL(asset, manifestUrl).href);
+        for (const asset of assets) {
+          NodeAssert.ok(asset.startsWith("t3code://app/federation/transaction-fixture/"));
+          await requireResponse(asset);
+        }
+        const action = page.getByRole("button", { name: "Publish fixture notice", exact: true });
+        const editor = page.getByTestId("composer-editor");
+        await action.waitFor({ state: "visible" });
+        NodeAssert.equal(await action.isEnabled(), true);
+        const before = await editor.textContent();
+        NodeAssert.ok(before?.trim(), "The transaction must preserve an existing composer draft.");
+        await readComposerLayout(page, "federated-transaction-item");
+        await action.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: NodePath.join(artifactsDir, "transaction-before.png") });
+        await action.click();
+        await page
+          .getByTestId("federated-transaction-status")
+          .filter({ hasText: "Notice 1 published." })
+          .waitFor();
+        await page.getByText("Transaction 1 committed", { exact: true }).waitFor();
+        const completedNotice = page.getByText("Transaction 1 completed", { exact: true });
+        await completedNotice.waitFor();
+        NodeAssert.equal(await editor.textContent(), before);
+        if (checksComposer) {
+          await page
+            .getByRole("img", { name: "retained.png", exact: true })
+            .waitFor({ state: "visible" });
+        }
+        const durable = readFeatureTransactionSmokeEvidence(
+          NodePath.join(t3Home, "userdata/statev2.sqlite"),
+          transactionIdentity.pluginId,
+          transactionDomain.localId,
+        );
+        const layout = await readComposerLayout(page, "federated-transaction-item");
+        const primaryControlsRetained = await page
+          .getByRole("button", { name: "Submit message", exact: true })
+          .isVisible();
+        NodeAssert.equal(primaryControlsRetained, true);
+        await completedNotice.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: NodePath.join(artifactsDir, "transaction-after.png") });
+        NodeFS.writeFileSync(
+          NodePath.join(artifactsDir, "feature-transaction.json"),
+          JSON.stringify(
+            {
+              identity: transactionIdentity,
+              assets: [manifestUrl, ...assets],
+              existingDraftRetained: true,
+              attachmentRetained: checksComposer,
+              primaryControlsRetained,
+              layout,
+              durable,
+            },
+            null,
+            2,
+          ),
+        );
+        console.log(
+          "Packaged transaction check passed: emitted UI committed attributed notices, one command, and one successful durable task while retaining the draft.",
         );
       }
 
@@ -645,6 +760,19 @@ try {
           JSON.stringify({ expectedAvailable, calls: featureCalls, reads: featureReads }, null, 2),
         );
       }
+      if (checksTransaction) {
+        const commands = serverSpans.filter((span) => span.name === "DomainCommit.execute");
+        const executions = serverSpans.filter((span) => span.name === "TransactionFixture.settle");
+        const completions = serverSpans.filter((span) => span.name === "DomainCommit.completeTask");
+        NodeFS.writeFileSync(
+          NodePath.join(artifactsDir, "feature-transaction-trace.json"),
+          JSON.stringify({ commands, executions, completions }, null, 2),
+        );
+        for (const spans of [commands, executions, completions]) {
+          NodeAssert.equal(spans.length, 1, "The fixture command and task must each execute once.");
+          NodeAssert.equal(spans[0]?.exit._tag, "Success");
+        }
+      }
       const releaseLoads = serverSpans.filter(
         (span) => span.name === "ProviderPlugins.loadRelease",
       );
@@ -747,4 +875,5 @@ try {
   NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   await fixtureArtifacts?.close();
   await featureArtifacts?.close();
+  await transactionArtifacts?.close();
 }

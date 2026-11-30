@@ -183,6 +183,10 @@
       "types": "./src/errors/index.ts",
       "default": "./src/errors/index.ts"
     },
+    "./rpc/feature-commands": {
+      "types": "./src/rpc/featureCommands.ts",
+      "import": "./src/rpc/featureCommands.ts"
+    },
     "./rpc/feature-operations": {
       "types": "./src/rpc/featureOperations.ts",
       "default": "./src/rpc/featureOperations.ts"

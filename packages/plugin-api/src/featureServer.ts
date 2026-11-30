@@ -8,6 +8,10 @@ import type * as Scope from "effect/Scope";
 import type { FeatureOperation, FeaturePluginIdentity } from "./feature.ts";
 import { FeaturePluginRelease } from "./featureRelease.ts";
 import {
+  validateFeatureDomainImplementation,
+  type FeatureDomainImplementation,
+} from "./featureDomain.ts";
+import {
   validateFeatureStateImplementation,
   type FeatureState,
   type FeatureStateImplementation,
@@ -48,6 +52,7 @@ export function implementFeatureOperation<Input, Output, Error>(
 export interface ServerFeaturePlugin extends FeaturePluginIdentity {
   readonly target: "node";
   readonly state?: FeatureStateImplementation;
+  readonly domains?: ReadonlyArray<FeatureDomainImplementation>;
   readonly activate: Effect.Effect<
     ReadonlyArray<FeatureOperationHandler>,
     unknown,
@@ -62,6 +67,7 @@ const ServerFeatureModule = Schema.Struct({
     hostApiVersion: FeaturePluginRelease.fields.hostApiVersion,
     target: Schema.Literal("node"),
     state: Schema.optionalKey(Schema.Unknown),
+    domains: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     activate: Schema.declare((value): value is ServerFeaturePlugin["activate"] =>
       Effect.isEffect(value),
     ),
@@ -81,15 +87,26 @@ export function validateServerFeaturePluginIdentity(
   ) {
     throw new Error(`Feature plugin '${release.pluginId}' exported a different release.`);
   }
+  const { domains: exportedDomains, ...base } = featurePlugin;
+  if (release.domains === undefined && exportedDomains !== undefined) {
+    throw new Error("A feature exported undeclared domains.");
+  }
+  if (release.domains !== undefined && exportedDomains?.length !== release.domains.length) {
+    throw new Error("A feature exported a different domain catalog.");
+  }
+  const domains = release.domains?.map((declaration, index) =>
+    validateFeatureDomainImplementation(exportedDomains![index], declaration),
+  );
+  const validated = { ...base, ...(domains === undefined ? {} : { domains }) };
   if (release.state === undefined) {
     if (featurePlugin.state !== undefined) {
       throw new Error("A stateless release exported an undeclared state implementation.");
     }
-    const { state: _, ...stateless } = featurePlugin;
+    const { state: _, ...stateless } = validated;
     return stateless;
   }
   return {
-    ...featurePlugin,
+    ...validated,
     state: validateFeatureStateImplementation(featurePlugin.state, release.state),
   };
 }

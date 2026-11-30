@@ -1,0 +1,243 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Pure planners derive command-stable identities without introducing asynchronous work into decisions.
+import * as NodeCrypto from "node:crypto";
+import {
+  CommandId,
+  EventId,
+  PluginOperationJson,
+  TurnItemId,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2AppThread,
+} from "@t3tools/contracts";
+import {
+  FeatureDomainPlan,
+  FeatureDomainSnapshot,
+  type FeatureDomainImplementation,
+  type FeatureTaskClaim,
+} from "@t3tools/plugin-api/feature-domain";
+import * as DateTime from "effect/DateTime";
+import * as Schema from "effect/Schema";
+
+import type * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import type * as DomainRegistry from "./DomainRegistry.ts";
+import * as DomainStore from "./DomainStore.ts";
+
+function canonicalValue(value: unknown): unknown {
+  if (Array.isArray(value)) return value.map(canonicalValue);
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(
+      Object.entries(value)
+        .sort(([left], [right]) => (left < right ? -1 : left > right ? 1 : 0))
+        .map(([key, entry]) => [key, canonicalValue(entry)]),
+    );
+  }
+  return value;
+}
+
+export const canonicalJson = (value: unknown): string => JSON.stringify(canonicalValue(value));
+export const stableId = (...parts: ReadonlyArray<string>): string =>
+  `feature-${NodeCrypto.createHash("sha256").update(JSON.stringify(parts)).digest("hex")}`;
+export const allocateIds = (seed: string): ReadonlyArray<string> =>
+  Object.freeze(Array.from({ length: 96 }, (_, index) => stableId(seed, String(index))));
+
+function freezeValue(value: unknown, seen = new WeakSet<object>()): void {
+  if (value === null || typeof value !== "object") return;
+  const prototype = Object.getPrototypeOf(value);
+  if (!Array.isArray(value) && prototype !== Object.prototype && prototype !== null) return;
+  if (seen.has(value)) return;
+  seen.add(value);
+  for (const nested of Object.values(value)) freezeValue(nested, seen);
+  Object.freeze(value);
+}
+
+const snapshotCodec = Schema.fromJsonString(FeatureDomainSnapshot);
+const encodeSnapshot = Schema.encodeSync(snapshotCodec);
+const decodeSnapshot = Schema.decodeSync(snapshotCodec);
+const planCodec = Schema.fromJsonString(FeatureDomainPlan);
+const decodeUnknownPlan = Schema.decodeUnknownSync(FeatureDomainPlan);
+const encodePlan = Schema.encodeSync(planCodec);
+const decodePlan = Schema.decodeSync(planCodec);
+const inputCodec = Schema.fromJsonString(PluginOperationJson);
+const encodeInput = Schema.encodeSync(inputCodec);
+const decodeInput = Schema.decodeSync(inputCodec);
+const compileValidators = (domain: FeatureDomainImplementation) => ({
+  state: Schema.decodeSync(domain.state),
+  events: new Map(
+    domain.events.map((event) => [
+      `${event.localId}\0${event.version}`,
+      Schema.decodeSync(event.payload),
+    ]),
+  ),
+  tasks: new Map(
+    domain.tasks.map((task) => [
+      `${task.localId}\0${task.version}`,
+      Schema.decodeSync(task.payload),
+    ]),
+  ),
+});
+const validators = new WeakMap<FeatureDomainImplementation, ReturnType<typeof compileValidators>>();
+const validatorsFor = (domain: FeatureDomainImplementation) => {
+  const current = validators.get(domain);
+  if (current !== undefined) return current;
+  const compiled = compileValidators(domain);
+  validators.set(domain, compiled);
+  return compiled;
+};
+
+export function freezeSnapshot(snapshot: FeatureDomainSnapshot): FeatureDomainSnapshot {
+  const copy = decodeSnapshot(encodeSnapshot(snapshot));
+  freezeValue(copy);
+  return copy;
+}
+
+export function copyCommandInput(
+  input: typeof PluginOperationJson.Type,
+): typeof PluginOperationJson.Type {
+  const copy = decodeInput(encodeInput(input));
+  freezeValue(copy);
+  return copy;
+}
+
+/** Transformed values are decoded afresh on retries; ordinary data is immutable within a decision. */
+export function freezeDecodedInput<Input>(input: Input): Input {
+  freezeValue(input);
+  return input;
+}
+
+export interface CompiledDomainPlan {
+  readonly write: DomainStore.DomainWrite;
+  readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
+  readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
+  readonly isCurrent: () => boolean;
+  readonly taskClaim?: FeatureTaskClaim;
+}
+
+export interface DomainPlanInput {
+  readonly registration: DomainRegistry.PinnedDomainRegistration;
+  readonly snapshot: FeatureDomainSnapshot;
+  readonly thread: OrchestrationV2AppThread;
+  readonly coreRevisions: ReadonlyArray<DomainStore.CoreRevision>;
+  readonly commandId: string;
+  readonly commandName: string;
+  readonly commandVersion: string;
+  readonly fingerprint: string;
+  readonly logicalTime: string;
+  readonly plan: unknown;
+  readonly taskClaim?: FeatureTaskClaim;
+}
+
+export function compile(input: DomainPlanInput): CompiledDomainPlan {
+  const plan = decodePlan(encodePlan(decodeUnknownPlan(input.plan)));
+  freezeValue(plan);
+  const { registration, snapshot } = input;
+  const implementation = registration.domain;
+  const validate = validatorsFor(implementation);
+  validate.state(plan.state);
+  for (const event of plan.events) {
+    const decode = validate.events.get(`${event.localId}\0${event.version}`);
+    if (!decode) throw new Error("A domain plan contains an undeclared event.");
+    decode(event.payload);
+  }
+  const jobKeys = new Set<string>();
+  const effects = plan.jobs.map((task): EffectOutbox.PendingOrchestrationEffectV2 => {
+    const decode = validate.tasks.get(`${task.localId}\0${task.version}`);
+    if (!decode || jobKeys.has(task.key)) {
+      throw new Error("A domain plan contains an undeclared or duplicate task.");
+    }
+    jobKeys.add(task.key);
+    decode(task.payload);
+    const policy = implementation.declaration.tasks.find(
+      (candidate) => candidate.localId === task.localId && candidate.version === task.version,
+    )!;
+    return {
+      id: stableId(
+        registration.pluginId,
+        snapshot.domainId,
+        snapshot.scope.threadId,
+        "task",
+        task.key,
+      ),
+      commandId: CommandId.make(input.commandId),
+      threadId: snapshot.scope.threadId,
+      request: {
+        type: "plugin.task",
+        pluginId: registration.pluginId,
+        releaseId: registration.releaseId,
+        domainId: snapshot.domainId,
+        stateVersion: implementation.declaration.stateVersion,
+        scope: snapshot.scope,
+        task,
+        policy,
+      },
+    };
+  });
+  const occurredAt = DateTime.makeUnsafe(input.logicalTime);
+  const events: OrchestrationV2DomainEvent[] = [];
+  for (const [index, intent] of plan.intents.entries()) {
+    if (intent.type !== "notice.publish") continue;
+    events.push({
+      type: "turn-item.updated",
+      id: EventId.make(
+        stableId(
+          input.commandId,
+          registration.pluginId,
+          snapshot.domainId,
+          "core-event",
+          String(index),
+        ),
+      ),
+      threadId: snapshot.scope.threadId,
+      providerInstanceId: input.thread.providerInstanceId,
+      occurredAt,
+      payload: {
+        type: "system_notice",
+        id: TurnItemId.make(
+          stableId(
+            input.commandId,
+            registration.pluginId,
+            snapshot.domainId,
+            "notice",
+            String(index),
+          ),
+        ),
+        threadId: snapshot.scope.threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 0,
+        status: "completed",
+        title: registration.pluginId,
+        startedAt: occurredAt,
+        completedAt: occurredAt,
+        updatedAt: occurredAt,
+        message: intent.text,
+        level: "info",
+      },
+    });
+  }
+  return {
+    write: {
+      pluginId: registration.pluginId,
+      domainId: snapshot.domainId,
+      scope: snapshot.scope,
+      commandId: input.commandId,
+      commandName: input.commandName,
+      commandVersion: input.commandVersion,
+      fingerprint: input.fingerprint,
+      stateVersion: implementation.declaration.stateVersion,
+      expectedRevision: snapshot.revision,
+      coreRevisions: input.coreRevisions,
+      logicalTime: input.logicalTime,
+      eventIds: plan.events.map((_, index) =>
+        stableId(input.commandId, registration.pluginId, snapshot.domainId, "event", String(index)),
+      ),
+      plan,
+    },
+    events,
+    effects,
+    isCurrent: registration.isCurrent,
+    ...(input.taskClaim === undefined ? {} : { taskClaim: input.taskClaim }),
+  };
+}

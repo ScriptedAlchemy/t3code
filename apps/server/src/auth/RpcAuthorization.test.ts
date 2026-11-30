@@ -40,6 +40,55 @@ import {
 import * as RpcAuthorization from "./RpcAuthorization.ts";
 
 describe("RPC authorization scopes", () => {
+  it.effect(
+    "rejects feature commands for read-only sessions before any receipt or handler runs",
+    () =>
+      Effect.gen(function* () {
+        let invoked = false;
+        const group = WsRpcGroup.omit(
+          ...[...WsRpcGroup.requests.keys()].filter(
+            (
+              tag,
+            ): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof WS_METHODS.pluginsCommand> =>
+              tag !== WS_METHODS.pluginsCommand,
+          ),
+        );
+        const handlers = group.toLayer({
+          [WS_METHODS.pluginsCommand]: ({ requestId, commandId }) =>
+            Effect.sync(() => {
+              invoked = true;
+              return { requestId, commandId, value: null, revision: 1, replayed: false };
+            }),
+        });
+        const client = yield* RpcTest.makeClient(group).pipe(
+          Effect.provide(
+            Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope])),
+          ),
+        );
+        const error = yield* client[WS_METHODS.pluginsCommand]({
+          pluginId: "example/context",
+          releaseId: "v1",
+          generation: "generation",
+          domainId: "counter",
+          commandName: "record",
+          commandVersion: "1",
+          commandId: CommandId.make("command:scope"),
+          requestId: "request:scope",
+          scope: {
+            environmentId: EnvironmentId.make("environment:scope"),
+            projectId: ProjectId.make("project:scope"),
+            threadId: ThreadId.make("thread:scope"),
+          },
+          input: {},
+        }).pipe(Effect.flip);
+        expect(error).toMatchObject({
+          _tag: "EnvironmentAuthorizationError",
+          requiredPermission: AuthOrchestrationOperateScope,
+        });
+        expect(invoked).toBe(false);
+      }).pipe(Effect.scoped),
+  );
+
   it("declares exactly one scope for every RPC in the server group", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
   });

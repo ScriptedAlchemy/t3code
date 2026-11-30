@@ -51,6 +51,10 @@
       "types": "./src/featureState.ts",
       "import": "./src/featureState.ts"
     },
+    "./feature-domain": {
+      "types": "./src/featureDomain.ts",
+      "import": "./src/featureDomain.ts"
+    },
     "./feature-client": {
       "types": "./src/featureClient.ts",
       "import": "./src/featureClient.ts"

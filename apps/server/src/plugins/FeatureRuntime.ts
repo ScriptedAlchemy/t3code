@@ -41,6 +41,8 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
 import { loadNodePluginArtifact, validateNodePluginArtifact } from "./nodeArtifact.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
+import * as DomainRegistry from "./DomainRegistry.ts";
+import * as TaskRegistry from "./TaskRegistry.ts";
 
 export const FEATURE_PLUGIN_STARTUP_TIMEOUT_MS = 10_000;
 
@@ -107,10 +109,16 @@ interface Activation {
   readonly operations: ReadonlyMap<string, ReturnType<typeof compileOperation>>;
 }
 
+interface DomainServices {
+  readonly registry: DomainRegistry.DomainRegistry["Service"];
+  readonly tasks: TaskRegistry.TaskRegistry["Service"];
+}
+
 const make = Effect.fn("FeatureRuntime.make")(function* (
   input: unknown,
   remoteLoader: FeatureRemoteLoader,
   providerPlugins: ReadonlyArray<FeaturePluginIdentity>,
+  domainServices?: DomainServices,
 ) {
   const selected = yield* Effect.try({
     try: () => decodeFeaturePluginSelection(input),
@@ -145,6 +153,21 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       operations: Object.freeze(
         release.operations.map((operation) => Object.freeze({ ...operation })),
       ),
+      ...(release.domains === undefined
+        ? {}
+        : {
+            domains: Object.freeze(
+              release.domains.map((domain) =>
+                Object.freeze({
+                  localId: domain.localId,
+                  stateVersion: domain.stateVersion,
+                  commands: Object.freeze(
+                    domain.commands.map((command) => Object.freeze({ ...command })),
+                  ),
+                }),
+              ),
+            ),
+          }),
     };
     const providerConflict = providerIdentities.some(
       (provider) =>
@@ -162,6 +185,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       continue;
     }
     const scope = yield* Scope.fork(activationScope, "sequential");
+    let admitted = false;
     const candidate = Effect.gen(function* () {
       yield* Effect.try({
         try: () => {
@@ -181,6 +205,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         try: () => validateServerFeaturePluginIdentity(module, release),
         catch: (cause) => new FeatureActivationError({ cause }),
       });
+      if (plugin.domains !== undefined && domainServices === undefined) {
+        return yield* new FeatureActivationError({ cause: "Feature domains are unavailable." });
+      }
       if (closed) return yield* new FeatureActivationError({ cause: "Feature host closed." });
       const state =
         plugin.state === undefined
@@ -208,6 +235,20 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         catch: (cause) => new FeatureActivationError({ cause }),
       });
       const generation = yield* random.uuidV4();
+      if (domainServices !== undefined) {
+        for (const domain of plugin.domains ?? []) {
+          const registration = yield* domainServices.registry
+            .register({
+              pluginId: release.pluginId,
+              releaseId: release.releaseId,
+              generation,
+              domain,
+              isAdmitted: () => admitted && !closed,
+            })
+            .pipe(Scope.provide(scope));
+          yield* domainServices.tasks.register(registration).pipe(Scope.provide(scope));
+        }
+      }
       return { releaseId: release.releaseId, generation, scope, operations };
     }).pipe(Effect.timeout(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS));
     const result = yield* Effect.exit(candidate);
@@ -217,10 +258,12 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       continue;
     }
     if (Exit.isSuccess(result)) {
+      admitted = true;
       activations.set(release.pluginId, result.value);
       catalog.push(
         Object.freeze({ ...advertised, available: true, generation: result.value.generation }),
       );
+      if (domainServices !== undefined) yield* domainServices.tasks.notifyAvailable;
     } else {
       yield* Scope.close(scope, result).pipe(
         Effect.catchCause(() =>
@@ -348,16 +391,43 @@ export const layerFromSelection = (
   providerPlugins: ReadonlyArray<FeaturePluginIdentity> = [],
 ) => Layer.effect(FeatureRuntime, make(selection, remoteLoader, providerPlugins));
 
+export const layerFromSelectionWithDomains = (
+  selection: unknown,
+  remoteLoader: FeatureRemoteLoader = loadRemote,
+  providerPlugins: ReadonlyArray<FeaturePluginIdentity> = [],
+) =>
+  Layer.effect(
+    FeatureRuntime,
+    Effect.gen(function* () {
+      const registry = yield* DomainRegistry.DomainRegistry;
+      const tasks = yield* TaskRegistry.TaskRegistry;
+      return yield* make(selection, remoteLoader, providerPlugins, { registry, tasks });
+    }),
+  );
+
+const configuredSelection = Effect.gen(function* () {
+  const environment = yield* HostProcess.Environment;
+  const providerCatalog = yield* ProviderDriverCatalog.ProviderDriverCatalog;
+  const configured = environment.T3CODE_FEATURE_PLUGINS?.trim();
+  const selection = configured
+    ? yield* decodeSelectionJson(configured).pipe(
+        Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })),
+      )
+    : { format: 1, plugins: [] };
+  return { selection, providerPlugins: providerCatalog.providerPlugins ?? [] };
+});
+
 export const layer = Layer.unwrap(
-  Effect.gen(function* () {
-    const environment = yield* HostProcess.Environment;
-    const providerCatalog = yield* ProviderDriverCatalog.ProviderDriverCatalog;
-    const configured = environment.T3CODE_FEATURE_PLUGINS?.trim();
-    const selection = configured
-      ? yield* decodeSelectionJson(configured).pipe(
-          Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })),
-        )
-      : { format: 1, plugins: [] };
-    return layerFromSelection(selection, loadRemote, providerCatalog.providerPlugins ?? []);
-  }),
+  configuredSelection.pipe(
+    Effect.map(({ selection, providerPlugins }) =>
+      layerFromSelection(selection, loadRemote, providerPlugins),
+    ),
+  ),
+).pipe(Layer.provide(FeatureStateStore.layer));
+export const layerWithDomains = Layer.unwrap(
+  configuredSelection.pipe(
+    Effect.map(({ selection, providerPlugins }) =>
+      layerFromSelectionWithDomains(selection, loadRemote, providerPlugins),
+    ),
+  ),
 ).pipe(Layer.provide(FeatureStateStore.layer));

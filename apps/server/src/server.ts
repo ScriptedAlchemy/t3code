@@ -743,7 +743,9 @@ const layerServerRestart = Layer.effect(
 );
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
-  FeatureRuntime.layer.pipe(Layer.provide(ProjectionStoreV2.layer)),
+  FeatureRuntime.layerWithDomains.pipe(
+    Layer.provide(Layer.merge(ProjectionStoreV2.layer, RuntimeLayer.layerFeatureDomainRegistries)),
+  ),
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
   HeldHooksWaker.layer,

@@ -3,6 +3,7 @@ import * as NodeSqlite from "node:sqlite";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  EnvironmentId,
   MessageId,
   EventId,
   NodeId,
@@ -91,6 +92,72 @@ const makeTestLayer = (
     ),
   );
 const layerTest = makeTestLayer();
+
+it.effect(
+  "stops plugin-only work on an idle thread and preserves later work on receipt replay",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const threadId = ThreadId.make("thread:plugin-only-stop");
+      const projectId = ProjectId.make("project:plugin-only-stop");
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("create-plugin-only-stop"),
+        threadId,
+        projectId,
+        title: "Idle thread with plugin work",
+        modelSelection,
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        createdBy: "user",
+        creationSource: "web",
+      });
+      const enqueue = (key: string) =>
+        outbox.enqueue([
+          {
+            id: key,
+            commandId: CommandId.make(`enqueue-${key}`),
+            threadId,
+            request: {
+              type: "plugin.task",
+              pluginId: "example/absent",
+              releaseId: "absent-v1",
+              domainId: "work",
+              stateVersion: 1,
+              scope: {
+                environmentId: EnvironmentId.make("environment:plugin-only-stop"),
+                projectId,
+                threadId,
+              },
+              task: { localId: "maintain", version: 1, key, serializationKey: "work", payload: {} },
+              policy: {
+                localId: "maintain",
+                version: 1,
+                lane: "maintenance",
+                recovery: "replay-safe",
+                maxAttempts: 3,
+                timeoutMs: 5_000,
+                retryDelayMs: 0,
+              },
+            },
+          },
+        ]);
+      yield* enqueue("before-stop");
+      const stop = {
+        type: "thread.stop" as const,
+        commandId: CommandId.make("stop-plugin-only-work"),
+        threadId,
+      };
+      yield* orchestrator.dispatch(stop);
+      assert.equal(Option.getOrThrow(yield* outbox.get("before-stop")).status, "cancelled");
+      yield* enqueue("after-stop");
+      yield* orchestrator.dispatch(stop);
+      assert.equal(Option.getOrThrow(yield* outbox.get("after-stop")).status, "pending");
+    }).pipe(Effect.provide(layerTest)),
+);
 
 it.effect.each(
   (["provider.switch", "thread.model-selection.set"] as const).flatMap((type) =>

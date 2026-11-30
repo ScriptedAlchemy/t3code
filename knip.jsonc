@@ -181,9 +181,13 @@
     },
     "packages/plugin-thread-context": {
       "includeEntryExports": true,
-      "entry": ["src/{client,client-state-v1,server,server-v2,server-state-v1}.{ts,tsx}!"],
+      "entry": [
+        "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer}.{ts,tsx}!",
+      ],
       "ignoreIssues": {
-        "src/{client,client-state-v1,server,server-v2,server-state-v1}.{ts,tsx}": ["exports"],
+        "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer}.{ts,tsx}": [
+          "exports",
+        ],
       },
     },
     "packages/plugin-draft-action": {

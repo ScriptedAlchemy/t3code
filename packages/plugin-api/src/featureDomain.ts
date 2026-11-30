@@ -1,0 +1,312 @@
+import { PluginOperationJson, PluginOperationScope, ThreadId } from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import type * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
+import type * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+
+import { FeatureStateJson } from "./featureState.ts";
+
+export const FeatureDomainIdentifier = Schema.String.check(
+  Schema.isNonEmpty(),
+  Schema.isTrimmed(),
+  Schema.isMaxLength(128),
+  Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/),
+);
+const Version = Schema.Int.check(Schema.isGreaterThan(0));
+const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const bounded = <S extends Schema.Top>(schema: S) =>
+  Schema.Array(schema).check(Schema.isMaxLength(32));
+
+export const FeatureDomainCommandDeclaration = Schema.Struct({
+  localId: FeatureDomainIdentifier,
+  version: FeatureDomainIdentifier,
+});
+export type FeatureDomainCommandDeclaration = typeof FeatureDomainCommandDeclaration.Type;
+
+export const FeatureDomainEventDeclaration = Schema.Struct({
+  localId: FeatureDomainIdentifier,
+  version: Version,
+});
+export type FeatureDomainEventDeclaration = typeof FeatureDomainEventDeclaration.Type;
+
+export const FeatureTaskDeclaration = Schema.Struct({
+  localId: FeatureDomainIdentifier,
+  version: Version,
+  lane: Schema.Literal("maintenance"),
+  recovery: Schema.Literals(["replay-safe", "process-bound"]),
+  maxAttempts: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 })),
+  timeoutMs: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 30_000 })),
+  retryDelayMs: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 30_000 })),
+});
+export type FeatureTaskDeclaration = typeof FeatureTaskDeclaration.Type;
+
+export const FeatureDomainDeclaration = Schema.Struct({
+  localId: FeatureDomainIdentifier,
+  stateVersion: Version,
+  commands: Schema.NonEmptyArray(FeatureDomainCommandDeclaration).check(Schema.isMaxLength(32)),
+  events: bounded(FeatureDomainEventDeclaration),
+  tasks: bounded(FeatureTaskDeclaration),
+});
+export type FeatureDomainDeclaration = typeof FeatureDomainDeclaration.Type;
+
+export const FeatureTaskRequest = Schema.Struct({
+  localId: FeatureDomainIdentifier,
+  version: Version,
+  key: FeatureDomainIdentifier,
+  serializationKey: FeatureDomainIdentifier,
+  payload: PluginOperationJson,
+});
+export type FeatureTaskRequest = typeof FeatureTaskRequest.Type;
+
+export const FeatureDomainEvent = Schema.Struct({
+  ...FeatureDomainEventDeclaration.fields,
+  payload: PluginOperationJson,
+});
+export type FeatureDomainEvent = typeof FeatureDomainEvent.Type;
+
+export const FeatureHostIntent = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literal("notice.publish"),
+    text: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(16_384)),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("relation.put"),
+    localId: FeatureDomainIdentifier,
+    targetThreadId: ThreadId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("relation.remove"),
+    localId: FeatureDomainIdentifier,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("work.cancel"),
+    key: Schema.optionalKey(FeatureDomainIdentifier),
+  }),
+]);
+export type FeatureHostIntent = typeof FeatureHostIntent.Type;
+
+export const FeatureDomainPlan = Schema.Struct({
+  state: FeatureStateJson,
+  events: bounded(FeatureDomainEvent),
+  intents: bounded(FeatureHostIntent),
+  jobs: bounded(FeatureTaskRequest),
+  result: PluginOperationJson,
+}).check(
+  Schema.makeFilter(
+    (value) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= 524_288,
+    { message: "Feature domain plan exceeds the size limit." },
+  ),
+);
+export type FeatureDomainPlan = typeof FeatureDomainPlan.Type;
+export const FeatureTaskResult = FeatureDomainPlan;
+export type FeatureTaskResult = typeof FeatureTaskResult.Type;
+
+export const FeatureDomainRelation = Schema.Struct({
+  localId: FeatureDomainIdentifier,
+  targetThreadId: ThreadId,
+});
+export type FeatureDomainRelation = typeof FeatureDomainRelation.Type;
+
+export const FeatureDomainSnapshot = Schema.Struct({
+  pluginId: FeatureDomainIdentifier,
+  domainId: FeatureDomainIdentifier,
+  scope: PluginOperationScope,
+  stateVersion: Version,
+  revision: Revision,
+  state: FeatureStateJson,
+  relations: Schema.Array(FeatureDomainRelation),
+});
+export type FeatureDomainSnapshot = typeof FeatureDomainSnapshot.Type;
+
+export const FeatureTaskClaim = Schema.Struct({
+  taskId: FeatureDomainIdentifier,
+  workerId: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(256)),
+  attempt: Version,
+  pluginId: FeatureDomainIdentifier,
+  domainId: FeatureDomainIdentifier,
+  generation: FeatureDomainIdentifier,
+  scope: PluginOperationScope,
+});
+export type FeatureTaskClaim = typeof FeatureTaskClaim.Type;
+
+export interface FeatureDomainDecisionInput<Input = unknown> {
+  readonly command: Input;
+  readonly snapshot: FeatureDomainSnapshot;
+  readonly logicalTime: string;
+  readonly allocatedIds: ReadonlyArray<string>;
+}
+
+export interface FeatureDomainCommandDefinition<
+  Input,
+  Output,
+  Error,
+> extends FeatureDomainCommandDeclaration {
+  readonly input: Schema.Codec<Input, unknown>;
+  readonly output: Schema.Codec<Output, unknown>;
+  readonly error: Schema.Codec<Error, unknown>;
+}
+
+export function defineFeatureCommand<Input, Output, Error>(
+  definition: FeatureDomainCommandDefinition<Input, Output, Error>,
+): FeatureDomainCommandDefinition<Input, Output, Error> {
+  return Object.freeze(definition);
+}
+
+export interface FeatureDomainCommand<Input, Error> extends FeatureDomainCommandDefinition<
+  Input,
+  unknown,
+  Error
+> {
+  readonly decide: (
+    input: FeatureDomainDecisionInput<Input>,
+  ) => Result.Result<FeatureDomainPlan, Error>;
+}
+
+export interface FeatureDomainCommandHandler extends FeatureDomainCommandDeclaration {
+  readonly input: Schema.Codec<unknown, unknown>;
+  readonly output: Schema.Codec<unknown, unknown>;
+  readonly error: Schema.Codec<unknown, unknown>;
+  readonly decide: (input: FeatureDomainDecisionInput) => Result.Result<FeatureDomainPlan, unknown>;
+}
+
+export function defineFeatureDomainCommand<Input, Error>(
+  command: FeatureDomainCommand<Input, Error>,
+): FeatureDomainCommandHandler {
+  return Object.freeze({
+    ...command,
+    decide: (input: FeatureDomainDecisionInput) =>
+      command.decide({ ...input, command: input.command as Input }),
+  });
+}
+
+export function implementFeatureDomainCommand<Input, Output, Error>(
+  definition: FeatureDomainCommandDefinition<Input, Output, Error>,
+  decide: (input: FeatureDomainDecisionInput<Input>) => Result.Result<FeatureDomainPlan, Error>,
+): FeatureDomainCommandHandler {
+  return defineFeatureDomainCommand({ ...definition, decide });
+}
+
+export class FeatureTaskContext extends Context.Service<
+  FeatureTaskContext,
+  {
+    readonly claim: FeatureTaskClaim;
+    readonly snapshot: FeatureDomainSnapshot;
+    readonly logicalTime: string;
+    readonly allocatedIds: ReadonlyArray<string>;
+  }
+>()("@t3tools/plugin-api/featureDomain/FeatureTaskContext") {}
+
+export interface FeatureTaskDefinition<Input, Error> extends FeatureTaskDeclaration {
+  readonly payload: Schema.Codec<Input, unknown>;
+  readonly error: Schema.Codec<Error, unknown>;
+  readonly run: (
+    payload: Input,
+  ) => Effect.Effect<FeatureDomainPlan, Error, FeatureTaskContext | Scope.Scope>;
+}
+
+export interface FeatureTaskHandler extends FeatureTaskDeclaration {
+  readonly payload: Schema.Codec<unknown, unknown>;
+  readonly error: Schema.Codec<unknown, unknown>;
+  readonly run: (
+    payload: unknown,
+  ) => Effect.Effect<FeatureDomainPlan, unknown, FeatureTaskContext | Scope.Scope>;
+}
+
+export function defineFeatureTask<Input, Error>(
+  task: FeatureTaskDefinition<Input, Error>,
+): FeatureTaskHandler {
+  return Object.freeze({ ...task, run: (payload: unknown) => task.run(payload as Input) });
+}
+
+export interface FeatureDomainEventDefinition extends FeatureDomainEventDeclaration {
+  readonly payload: Schema.Codec<unknown, unknown>;
+}
+
+export interface FeatureDomainImplementation {
+  readonly declaration: FeatureDomainDeclaration;
+  readonly state: Schema.Codec<unknown, unknown>;
+  readonly initialState: FeatureStateJson;
+  readonly commands: ReadonlyArray<FeatureDomainCommandHandler>;
+  readonly events: ReadonlyArray<FeatureDomainEventDefinition>;
+  readonly tasks: ReadonlyArray<FeatureTaskHandler>;
+}
+
+const Codec = Schema.declare((value): value is Schema.Codec<unknown, unknown> =>
+  Schema.isSchema(value),
+);
+const Implementation = Schema.Struct({
+  declaration: FeatureDomainDeclaration,
+  state: Codec,
+  initialState: FeatureStateJson,
+  commands: Schema.Array(
+    Schema.Struct({
+      ...FeatureDomainCommandDeclaration.fields,
+      input: Codec,
+      output: Codec,
+      error: Codec,
+      decide: Schema.declare((value): value is FeatureDomainCommandHandler["decide"] =>
+        Predicate.isFunction(value),
+      ),
+    }),
+  ),
+  events: Schema.Array(Schema.Struct({ ...FeatureDomainEventDeclaration.fields, payload: Codec })),
+  tasks: Schema.Array(
+    Schema.Struct({
+      ...FeatureTaskDeclaration.fields,
+      payload: Codec,
+      error: Codec,
+      run: Schema.declare((value): value is FeatureTaskHandler["run"] =>
+        Predicate.isFunction(value),
+      ),
+    }),
+  ),
+});
+const decodeDeclaration = Schema.decodeSync(FeatureDomainDeclaration);
+const decodeImplementation = Schema.decodeUnknownSync(Implementation);
+const encodeDeclaration = Schema.encodeSync(FeatureDomainDeclaration);
+
+export function validateFeatureDomainDeclaration(declaration: FeatureDomainDeclaration): void {
+  decodeDeclaration(declaration);
+  for (const entries of [declaration.commands, declaration.events, declaration.tasks]) {
+    if (new Set(entries.map((entry) => entry.localId)).size !== entries.length) {
+      throw new Error("A feature domain declares a contribution more than once.");
+    }
+  }
+}
+
+export function validateFeatureDomainImplementation(
+  input: unknown,
+  declaration: FeatureDomainDeclaration,
+): FeatureDomainImplementation {
+  validateFeatureDomainDeclaration(declaration);
+  const implementation = decodeImplementation(input);
+  if (
+    JSON.stringify(encodeDeclaration(implementation.declaration)) !==
+    JSON.stringify(encodeDeclaration(declaration))
+  ) {
+    throw new Error("Feature domain implementation differs from its release declaration.");
+  }
+  const catalogs = [
+    [implementation.commands, declaration.commands, FeatureDomainCommandDeclaration],
+    [implementation.events, declaration.events, FeatureDomainEventDeclaration],
+    [implementation.tasks, declaration.tasks, FeatureTaskDeclaration],
+  ] as const;
+  for (const [actual, expected, schema] of catalogs) {
+    const encode = Schema.decodeUnknownSync(schema);
+    if (
+      actual.length !== expected.length ||
+      new Set(actual.map((entry) => entry.localId)).size !== actual.length ||
+      actual.some((entry) => {
+        const declared = expected.find((candidate) => candidate.localId === entry.localId);
+        return declared === undefined || JSON.stringify(encode(entry)) !== JSON.stringify(declared);
+      })
+    ) {
+      throw new Error("A feature domain exported an undeclared or incompatible contribution.");
+    }
+  }
+  const decodeInitialState = Schema.decodeSync(implementation.state);
+  decodeInitialState(implementation.initialState);
+  return implementation;
+}

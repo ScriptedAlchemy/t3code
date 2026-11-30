@@ -1,7 +1,8 @@
-import type { PluginOperationError } from "@t3tools/contracts";
+import type { PluginCommandError, PluginOperationError } from "@t3tools/contracts";
 import { createContext, createElement, useContext, type ReactNode } from "react";
 
 import type { FeatureOperation, FeaturePluginIdentity } from "./feature.ts";
+import type { FeatureDomainCommandDefinition } from "./featureDomain.ts";
 
 export interface FeatureScope {
   readonly environmentId: string;
@@ -33,7 +34,44 @@ export interface FeatureInvocationOptions {
   readonly deadlineMs?: number;
 }
 
+export interface FeatureCommandOptions extends FeatureInvocationOptions {
+  /** Reuse this ID after an uncertain response. A new ID represents a new mutation. */
+  readonly commandId: string;
+  readonly expectedRevision?: number;
+}
+
+export type FeatureCommandResult<Output, Error> =
+  | {
+      readonly ok: true;
+      readonly commandId: string;
+      readonly value: Output;
+      readonly revision: number;
+      readonly replayed: boolean;
+    }
+  | {
+      readonly ok: false;
+      readonly commandId: string;
+      readonly code: PluginCommandError["code"];
+      readonly retryable: boolean;
+      /** The host may have committed; recover the receipt using the same command ID and input. */
+      readonly uncertain: boolean;
+      readonly pluginError?: Error;
+    };
+
 export interface FeatureClient {
+  readonly commandAvailability: (
+    identity: FeaturePluginIdentity,
+    domainId: string,
+    command: Pick<FeatureDomainCommandDefinition<unknown, unknown, unknown>, "localId" | "version">,
+    scope: FeatureScope,
+  ) => FeatureAvailability;
+  readonly command: <Input, Output, Error>(
+    identity: FeaturePluginIdentity,
+    domainId: string,
+    command: FeatureDomainCommandDefinition<Input, Output, Error>,
+    input: Input,
+    options: FeatureCommandOptions,
+  ) => Promise<FeatureCommandResult<Output, Error>>;
   readonly availability: (
     identity: FeaturePluginIdentity,
     operation: Pick<

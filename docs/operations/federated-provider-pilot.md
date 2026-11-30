@@ -176,8 +176,26 @@ Explicit cleanup is host maintenance for a stopped or absent plugin. It removes 
 
 The packaged job adds `--feature-plugins` to the matching launch, `--feature-server-unavailable` to the missing-artifact launch, and `--feature-release-mismatch` to the mismatch launch. It verifies real browser chunks and the real authenticated server query in the matching case, and a disabled action with a retained draft in the other cases. Its evidence includes feature screenshots and operation/activation server spans alongside the existing provider and composer checks.
 
+### Transactional commands and durable tasks
+
+The independent transaction fixture uses a format-3 release and separate Node and browser containers. It adds a composer action through the same authenticated environment connection. A command requires `orchestration:operate`; current environment, project and thread ownership are checked before even returning a saved receipt. If a response is lost, retry the same command ID and input to recover that receipt. Generating a new ID requests a new mutation. Reconnection never automatically resends a command.
+
+The host commits the feature snapshot, versioned extension events, attributed notices, same-project relations, owned-work cancellation, queued tasks and command receipt in the existing event sink's transaction. Deciders receive immutable snapshots, a fixed logical time and stable allocated IDs; a revision race can rerun a decision without changing those inputs. Mutable domain state remains separate from the immutable environment configuration prepared during activation. An unsupported state version is retained and rejected rather than rewritten by an older handler.
+
+Task handlers are pinned to one admitted activation. Missing or incompatible handlers leave work parked without spending attempts or blocking ordinary turns. Task completion and its outbox settlement share a transaction and require the current worker, attempt and activation. Host Stop and thread deletion cancel owned work without loading the plugin. Extension observations are retained in a separate journal; this is not a promise that the bounded core event log can reconstruct every historical projection. Live replacement, general generation ports and extension streaming remain later work.
+
+After building and staging the package's federation outputs, run the real artifact and browser proofs:
+
+```sh
+node apps/server/scripts/check-feature-domain-runtime.ts
+cd apps/web
+vp test run --config test/feature-ui.vite.config.ts test/feature-transaction.browser.test.tsx
+```
+
+For the packaged check, generate the browser selection with `node scripts/feature-plugin-smoke-selection.ts --transaction` before the application build, then add `--feature-transaction-smoke` to the matching launch. The Node proof reopens activation scopes and one temporary SQLite database, including a claimed task before simulated process loss. The packaged check exercises the emitted UI, the authenticated server command, persisted receipt and completed task, and captures the retained draft and before/after layout.
+
 ## Legacy Grok pilot and remaining limits
 
 With no generic selection, the original Grok-only variables still support the earlier experiment. With neither generic nor legacy selection, built-in behavior remains active. Legacy and generic selection cannot be combined in one host. The legacy bootstrap and artifact checks remain in CI, while packaged checks use coordinated generic releases.
 
-These proofs cover Node, HTTP Chromium, and packaged Linux Electron. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The provider contribution supplies metadata and settings schemas; the UI fixtures prove a bounded composer footer and client draft hook; the paired feature proves scoped activation, a read-only unary query, and environment-owned state with migration and adoption. Full editor replacement, per-entity state capabilities, domain mutations, streams, durable work, tool adapters, and native UI composition remain separate increments. This pilot does not add plugin installation or updates, signatures, offline artifact management, code isolation, or a marketplace.
+These proofs cover Node, HTTP Chromium, and packaged Linux Electron. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The provider contribution supplies metadata and settings schemas; the UI fixtures prove a bounded composer footer and client draft hook; the paired features prove scoped activation, a read-only unary query, environment-owned state with migration and adoption, and thread-scoped transactional commands with durable maintenance work. Full editor replacement, streams, general generation ports, tool adapters, thread-kind policies and native UI composition remain separate increments. This pilot does not add plugin installation or updates, signatures, offline artifact management, code isolation, or a marketplace.
