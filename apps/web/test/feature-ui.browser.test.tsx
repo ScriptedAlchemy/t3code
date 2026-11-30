@@ -6,18 +6,31 @@ import {
   type PluginOperationResult,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import { useFeatureClient } from "@t3tools/plugin-api/feature-client";
-import { ComposerParts, useComposerController, type UiPlugin } from "@t3tools/plugin-api/ui";
+import {
+  FeatureClientProvider,
+  useFeatureClient,
+  type FeatureClient,
+} from "@t3tools/plugin-api/feature-client";
+import {
+  ComposerExtensionSurface,
+  ComposerParts,
+  createComposerController,
+  useComposerController,
+  type ComposerActionButtonProps,
+  type UiPlugin,
+} from "@t3tools/plugin-api/ui";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { threadContextRelease } from "@t3tools/plugin-thread-context/release";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
+import { ComposerControl } from "~/components/chat/ComposerControl";
 import { initializeFederatedFeaturePlugins } from "~/federation/featurePlugins";
 import { uiClientShares } from "~/federation/uiShares";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
@@ -74,6 +87,92 @@ async function loadFixture(release: UiPluginRelease) {
   expect(remote?.runtimeIdentity.useFeatureClient).toBe(useFeatureClient);
   return remote;
 }
+
+function FixtureActionButton(props: ComposerActionButtonProps) {
+  return <ComposerControl {...props} />;
+}
+
+it("keeps a pending context read when only composer submission status changes", async () => {
+  const release = threadContextRelease("file:///unused-node-fixture/mf-manifest.json");
+  const installed = await initializeFederatedFeaturePlugins(
+    undefined,
+    { format: 1, plugins: [{ enabled: true, release }] },
+    loadFixture,
+  );
+  using _plugins = { [Symbol.dispose]: () => installed.dispose() };
+  const response = Promise.withResolvers<unknown>();
+  const started = Promise.withResolvers<AbortSignal | undefined>();
+  const client: FeatureClient = {
+    availability: () => ({ available: true }),
+    invoke: async (_identity, operation, _input, options) => {
+      started.resolve(options.signal);
+      const decodeOutput = Schema.decodeUnknownSync(operation.output);
+      return { ok: true, value: decodeOutput(await response.promise) };
+    },
+  };
+  const appended: string[] = [];
+  const owner = createComposerController(
+    {
+      environmentId: "status-environment",
+      projectId: "status-project",
+      threadId: "status-thread",
+      draftKey: "status-draft",
+      revision: 0,
+      text: "Retained draft",
+      attachmentCount: 1,
+      canEdit: true,
+      canSubmit: false,
+      disabledReason: "Provider is loading",
+      isRunning: false,
+    },
+    {
+      appendText: (text) => {
+        appended.push(text);
+        return true;
+      },
+      replaceText: () => false,
+      requestSubmit: () => false,
+    },
+  );
+  using _owner = { [Symbol.dispose]: () => owner.dispose() };
+  await using screen = await render(
+    <FeatureClientProvider client={client}>
+      <ComposerExtensionSurface
+        registry={installed.registry}
+        controller={owner.controller}
+        ActionButton={FixtureActionButton}
+      />
+    </FeatureClientProvider>,
+    // This exercises the emitted contribution against public controller and client boundaries.
+    { router: false },
+  );
+  await screen.getByTestId("federated-thread-context").click();
+  const signal = await started.promise;
+  expect(signal).toBeDefined();
+  await act(() =>
+    owner.publish({
+      ...owner.controller.getSnapshot(),
+      revision: 1,
+      canSubmit: true,
+      disabledReason: null,
+      isRunning: true,
+    }),
+  );
+  expect(signal?.aborted).toBe(false);
+  await act(() =>
+    response.resolve({
+      environmentId: "status-environment",
+      projectId: "status-project",
+      threadId: "status-thread",
+      projectTitle: "Status project",
+      threadTitle: "Status thread",
+    }),
+  );
+  await expect
+    .element(screen.getByTestId("federated-thread-context-status"))
+    .toHaveTextContent("Thread context inserted.");
+  expect(appended).toEqual(["Project: Status project\nThread: Status thread"]);
+});
 
 it("runs the emitted feature UI through the host client and prevents stale edits after editing, navigation and unmount", async () => {
   const release = threadContextRelease("file:///unused-node-fixture/mf-manifest.json");
@@ -147,6 +246,7 @@ it("runs the emitted feature UI through the host client and prevents stale edits
     operationVersion: "1",
     scope: { environmentId: ENVIRONMENT_ID, threadId: first.id },
   });
+  expect(pending[0]!.finished).toBe(false);
   await act(() => pending[0]!.reply("First thread"));
   await expect.element(editor).toMatchTextContent(/Project: Shared project\s*Thread: First thread/);
   await expect

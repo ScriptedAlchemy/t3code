@@ -56,7 +56,7 @@ on:
       - apps/web/test/federation.*
       - apps/web/test/provider-plugin*
       - apps/web/test/composer-ui*
-      - apps/web/test/feature-ui*
+      - apps/web/test/feature-*
       - apps/desktop/**
       - packages/client-runtime/package.json
       - packages/client-runtime/vite.config.ts
@@ -236,7 +236,9 @@ jobs:
       - name: Call a scoped feature from an independent browser artifact
         working-directory: apps/web
         timeout-minutes: 5
-        run: vp test run --config test/feature-ui.vite.config.ts
+        run: |
+          vp test run --config test/feature-ui.vite.config.ts test/feature-ui.browser.test.tsx
+          vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.test.tsx
 
       - name: Load the real feature Node artifact and verify its activation lifetime
         timeout-minutes: 3

@@ -160,7 +160,8 @@ The focused Node proof co-loads the real provider and feature containers, checks
 ```sh
 node apps/server/scripts/check-feature-federation.ts
 cd apps/web
-vp test run --config test/feature-ui.vite.config.ts
+vp test run --config test/feature-ui.vite.config.ts test/feature-ui.browser.test.tsx
+vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.test.tsx
 ```
 
 The packaged job adds `--feature-plugins` to the matching launch, `--feature-server-unavailable` to the missing-artifact launch, and `--feature-release-mismatch` to the mismatch launch. It verifies real browser chunks and the real authenticated server query in the matching case, and a disabled action with a retained draft in the other cases. Its evidence includes feature screenshots and operation/activation server spans alongside the existing provider and composer checks.

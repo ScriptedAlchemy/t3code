@@ -67,6 +67,7 @@ function InsertThreadContext() {
     pending.current = abort;
     setBusyOwner(controller);
     setFeedback(null);
+    // Submission readiness also advances revision without changing the editable draft.
     const unchanged = () => {
       const current = controller.getSnapshot();
       return (
@@ -74,7 +75,8 @@ function InsertThreadContext() {
         current.projectId === captured.projectId &&
         current.threadId === captured.threadId &&
         current.draftKey === captured.draftKey &&
-        current.revision === captured.revision &&
+        current.text === captured.text &&
+        current.attachmentCount === captured.attachmentCount &&
         current.canEdit
       );
     };
