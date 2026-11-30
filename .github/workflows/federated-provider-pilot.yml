@@ -237,6 +237,8 @@ jobs:
 
       - name: Verify packaged federation and unavailable-provider startup
         timeout-minutes: 8
+        env:
+          NODE_OPTIONS: ""
         shell: bash
         run: |
           set -euo pipefail

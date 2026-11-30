@@ -16,6 +16,8 @@ export default defineConfig({
         distPath: { root: "./dist/federation/node" },
         autoExternal: false,
       },
+      // Rslib's MF format otherwise looks up Node built-ins as globals.
+      tools: { rspack: { externalsType: "commonjs" } },
     },
   ],
   plugins: [

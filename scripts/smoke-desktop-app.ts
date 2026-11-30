@@ -190,15 +190,21 @@ try {
         await requireResponse(asset);
       }
 
-      step = "opening the federated Grok settings form";
-      await page.goto("t3code://app/settings/providers", { timeout: STEP_TIMEOUT_MS });
-      await page.getByRole("button", { name: "Add provider", exact: true }).first().click();
-      const dialog = page.getByRole("dialog");
+      step = "navigating to provider settings through desktop hash history";
+      await page.goto("t3code://app/#/settings/providers", { timeout: STEP_TIMEOUT_MS });
+      const settings = page.getByRole("dialog", { name: "Settings", exact: true });
+      await settings.waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
+      step = "opening the add-provider dialog";
+      await settings.getByRole("button", { name: "Add provider", exact: true }).first().click();
+      const dialog = page.getByRole("dialog", { name: "Add provider", exact: true });
+      await dialog.waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
+      step = "selecting the federated Grok client definition";
       const grokOption = dialog.getByRole("radio", { name: "Grok", exact: true });
       if (!(await grokOption.isVisible())) {
         await dialog.getByRole("button", { name: "Show more", exact: true }).click();
       }
       await grokOption.click();
+      step = "opening the federated Grok settings form";
       await dialog.getByRole("button", { name: "Next", exact: true }).click();
       await dialog.getByRole("button", { name: "Next", exact: true }).click();
       const binaryPath = dialog.getByRole("textbox", { name: "Binary path", exact: true });
@@ -214,17 +220,44 @@ try {
       }
 
       step = "verifying the packaged server federation outcome";
-      const serverLog = NodeFS.readFileSync(
-        NodePath.join(t3Home, "userdata/logs/server-child.log"),
+      const serverSpans = NodeFS.readFileSync(
+        NodePath.join(t3Home, "userdata/logs/server.trace.ndjson"),
         "utf8",
+      )
+        .split("\n")
+        // The server can be appending its next record while this read takes place.
+        .slice(0, -1)
+        .filter(Boolean)
+        .map(
+          (line) =>
+            JSON.parse(line) as {
+              readonly type: string;
+              readonly name: string;
+              readonly exit: { readonly _tag: string; readonly cause?: string };
+            },
+        )
+        .filter((record) => record.type === "effect-span");
+      const catalogLoads = serverSpans.filter((span) => span.name === "ProviderDriverCatalog.load");
+      const grokCreations = serverSpans.filter((span) => span.name === "GrokDriver.create");
+      const remoteDefects = serverSpans.filter(
+        ({ exit }) =>
+          exit._tag === "Failure" &&
+          /\b(?:TypeError|ReferenceError):/.test(exit.cause ?? "") &&
+          /remoteEntry\.js|__federation_expose_/.test(exit.cause ?? ""),
       );
-      const loaded = serverLog.includes("Loaded federated Grok provider");
-      const unavailable = serverLog.includes(
-        "Configured Grok remote is unavailable; bundled Grok will not be used",
+      const loaded =
+        catalogLoads.length === 1 &&
+        catalogLoads[0]?.exit._tag === "Success" &&
+        grokCreations.length > 0 &&
+        grokCreations.every((span) => span.exit._tag === "Success");
+      const unavailable =
+        catalogLoads.length === 1 &&
+        catalogLoads[0]?.exit._tag === "Failure" &&
+        catalogLoads[0].exit.cause?.includes("The configured Grok remote failed during load.") &&
+        grokCreations.length === 0;
+      const serverTrace = [...new Set([...catalogLoads, ...grokCreations, ...remoteDefects])].map(
+        ({ name, exit }) => ({ name, exit }),
       );
-      if (values["grok-server-unavailable"] ? !unavailable || loaded : !loaded || unavailable) {
-        throw new Error("The packaged server did not report the expected federation outcome.");
-      }
       NodeFS.mkdirSync(artifactsDir, { recursive: true });
       NodeFS.writeFileSync(
         NodePath.join(artifactsDir, "federated-grok.json"),
@@ -234,12 +267,24 @@ try {
             assets,
             scriptPolicy,
             settingsField: "Binary path",
-            server: values["grok-server-unavailable"] ? "unavailable" : "loaded",
+            settingsUrl: page.url(),
+            server: loaded ? "loaded" : unavailable ? "unavailable" : "unexpected",
+            serverTrace,
           },
           null,
           2,
         ),
       );
+      if (remoteDefects.length > 0) {
+        throw new Error(
+          "The packaged server recorded a remote execution defect; see federated-grok.json.",
+        );
+      }
+      if (values["grok-server-unavailable"] ? !unavailable : !loaded) {
+        throw new Error(
+          "The packaged server did not report the expected federation outcome; see federated-grok.json.",
+        );
+      }
       await page.screenshot({ path: NodePath.join(artifactsDir, "federated-grok.png") });
       console.log(
         `Packaged federation check passed: browser assets and Grok settings loaded; server ${values["grok-server-unavailable"] ? "remained usable without Grok" : "loaded federated Grok"}.`,
@@ -247,6 +292,7 @@ try {
     }
   } catch (error) {
     NodeFS.mkdirSync(artifactsDir, { recursive: true });
+    console.error(`Renderer URL: ${page.url()}`);
     await page
       .screenshot({ path: NodePath.join(artifactsDir, "window.png"), timeout: 10_000 })
       .catch(() => {});
