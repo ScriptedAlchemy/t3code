@@ -1,14 +1,15 @@
 import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
+const builtin = JSON.stringify({
+  kind: { pluginId: "t3.chat", localId: "chat", contractVersion: "1" },
+  configVersion: 1,
+  config: {},
+  revision: 1,
+});
+
 export default Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
-  const builtin = JSON.stringify({
-    kind: { pluginId: "t3.chat", localId: "chat", contractVersion: "1" },
-    configVersion: 1,
-    config: {},
-    revision: 1,
-  });
   yield* sql`
     UPDATE orchestration_v2_projection_threads
     SET payload_json = json_set(payload_json, '$.policyBinding', json(${builtin}))

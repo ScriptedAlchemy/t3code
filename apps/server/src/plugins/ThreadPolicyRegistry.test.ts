@@ -8,6 +8,7 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as SchemaTransformation from "effect/SchemaTransformation";
 import * as Scope from "effect/Scope";
 
 import * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
@@ -162,5 +163,25 @@ describe("selected thread policy registrations", () => {
       expect(Result.isFailure(yield* Effect.result(registry.resolve(binding)))).toBe(true);
       yield* Scope.close(scope, Exit.void);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["decode", "encode"] as const)(
+    "refuses an asynchronous configuration %s through the typed error channel",
+    (phase) =>
+      Effect.gen(function* () {
+        const registry = yield* harness();
+        const config = Schema.Unknown.pipe(
+          Schema.decodeTo(
+            Schema.Unknown,
+            SchemaTransformation.transformEffect({
+              decode: (value) => (phase === "decode" ? Effect.never : Effect.succeed(value)),
+              encode: (value) => (phase === "encode" ? Effect.never : Effect.succeed(value)),
+            }),
+          ),
+        );
+        yield* install(registry, "asynchronous", config);
+        const result = yield* Effect.result(registry.resolve(binding));
+        expect(Result.isFailure(result) && result.failure.reason).toBe("invalid-config");
+      }).pipe(Effect.scoped),
   );
 });

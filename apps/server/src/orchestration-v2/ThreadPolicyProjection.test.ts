@@ -20,10 +20,10 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Scheduler from "effect/Scheduler";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
-import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
@@ -443,10 +443,12 @@ it.layer(layerTest)("thread policy persistence", (it) => {
       const threadId = created.threadId;
       const history = yield* store.getThreadPolicyHistory(threadId);
       const readCompleted = yield* Deferred.make<void>();
+      const generationChecked = yield* Deferred.make<void>();
       const resumeRead = yield* Deferred.make<void>();
       const publicationHeld = yield* Deferred.make<void>();
       const resumePublication = yield* Deferred.make<void>();
       let holdPublication = pauseAt !== "final SQL read";
+      let tentativeRead = false;
       const pausedStore = ProjectionStore.ProjectionStoreV2.of({
         ...store,
         findThread: Effect.fn("ThreadPolicyProjection.test.pausedRead")(function* (
@@ -454,6 +456,7 @@ it.layer(layerTest)("thread policy persistence", (it) => {
         ) {
           const thread = yield* store.findThread(requestedId);
           if (requestedId === threadId && thread?.title === "Tentative policy title") {
+            tentativeRead = true;
             yield* Deferred.succeed(readCompleted, undefined);
             if (pauseAt === "final SQL read") yield* Deferred.await(resumeRead);
           }
@@ -501,63 +504,103 @@ it.layer(layerTest)("thread policy persistence", (it) => {
         ],
         effects: [],
       } satisfies Parameters<EventSink.EventSinkV2Shape["commitCommand"]>[0];
-      const first = yield* sink.commitCommand(accepted).pipe(Effect.forkScoped);
-      if (pauseAt !== "final SQL read") yield* Deferred.await(publicationHeld);
-      else yield* Fiber.join(first);
-      const sequence = yield* sink.latestSequence({ threadId });
-      const commandId = CommandId.make(`${id}:refused`);
-      const effectId = `${id}:tentative-effect`;
-      const second = yield* sink
-        .commitCommand({
-          ...accepted,
-          commandId,
-          events: [
-            {
-              ...created,
-              id: EventId.make(`${id}:tentative`),
-              type: "thread.metadata-updated",
-              payload: { ...created.payload, title: "Tentative policy title" },
-            },
-          ],
-          effects: [
-            {
-              id: effectId,
-              commandId,
-              threadId,
-              request: { type: "thread-title.generate", kind: { type: "regenerate" } },
-            },
-          ],
-        })
-        .pipe(
-          (commit) =>
-            pauseAt === "provider-batch publication lane" ? sink.withProviderBatch(commit) : commit,
-          Effect.result,
-          Effect.forkScoped,
+      yield* Effect.gen(function* () {
+        const first = yield* sink.commitCommand(accepted).pipe(Effect.forkScoped);
+        if (pauseAt !== "final SQL read") {
+          yield* Deferred.await(publicationHeld).pipe(
+            Effect.raceFirst(
+              Fiber.join(first).pipe(
+                Effect.andThen(
+                  Effect.dieMessage("First command completed before publication paused."),
+                ),
+              ),
+            ),
+          );
+        } else yield* Fiber.join(first);
+        const sequence = yield* sink.latestSequence({ threadId });
+        const commandId = CommandId.make(`${id}:refused`);
+        const effectId = `${id}:tentative-effect`;
+        const observedPin = {
+          ...pin,
+          isCurrent: () => {
+            const current = pin.isCurrent();
+            if (tentativeRead && current) Deferred.doneUnsafe(generationChecked, Effect.void);
+            return current;
+          },
+        };
+        const second = yield* sink
+          .commitCommand({
+            ...accepted,
+            commandId,
+            threadPolicyPins: [{ threadId, pin: observedPin }],
+            events: [
+              {
+                ...created,
+                id: EventId.make(`${id}:tentative`),
+                type: "thread.metadata-updated",
+                payload: { ...created.payload, title: "Tentative policy title" },
+              },
+            ],
+            effects: [
+              {
+                id: effectId,
+                commandId,
+                threadId,
+                request: { type: "thread-title.generate", kind: { type: "regenerate" } },
+              },
+            ],
+          })
+          .pipe(
+            (commit) =>
+              pauseAt === "provider-batch publication lane"
+                ? sink.withProviderBatch(commit)
+                : commit,
+            // In-memory SQL is synchronous; after the checked-generation signal,
+            // this writer must reach the held lane before the test fiber can resume.
+            Effect.provideService(Scheduler.PreventSchedulerYield, true),
+            Effect.result,
+            Effect.forkScoped,
+          );
+        yield* Deferred.await(
+          pauseAt === "final SQL read" ? readCompleted : generationChecked,
+        ).pipe(
+          Effect.raceFirst(
+            Fiber.join(second).pipe(
+              Effect.andThen(
+                Effect.dieMessage("Policy writer completed before its admission paused."),
+              ),
+            ),
+          ),
         );
-      yield* Deferred.await(readCompleted);
-      if (pauseAt !== "final SQL read") yield* TestClock.adjust(0);
-      yield* Scope.close(scope, Exit.void);
-      assert.isFalse(pin.isCurrent());
-      yield* Deferred.succeed(resumeRead, undefined);
-      yield* Deferred.succeed(resumePublication, undefined);
-      const committed = yield* Fiber.join(first);
-      assert.isTrue(committed.committed);
-      assert.strictEqual((yield* Fiber.join(second))._tag, "Failure");
-      assert.strictEqual(yield* sink.latestSequence({ threadId }), sequence);
-      assert.strictEqual((yield* store.getThread(threadId)).title, "Committed policy title");
-      assert.deepEqual(yield* store.getThreadPolicyHistory(threadId), history);
-      assert.deepEqual(
-        yield* sql`SELECT 1 FROM orchestration_command_receipts WHERE command_id = ${commandId}`,
-        [],
+        yield* Scope.close(scope, Exit.void);
+        assert.isFalse(pin.isCurrent());
+        yield* Deferred.succeed(resumeRead, undefined);
+        yield* Deferred.succeed(resumePublication, undefined);
+        const committed = yield* Fiber.join(first);
+        assert.isTrue(committed.committed);
+        assert.strictEqual((yield* Fiber.join(second))._tag, "Failure");
+        assert.strictEqual(yield* sink.latestSequence({ threadId }), sequence);
+        assert.strictEqual((yield* store.getThread(threadId)).title, "Committed policy title");
+        assert.deepEqual(yield* store.getThreadPolicyHistory(threadId), history);
+        assert.deepEqual(
+          yield* sql`SELECT 1 FROM orchestration_command_receipts WHERE command_id = ${commandId}`,
+          [],
+        );
+        assert.deepEqual(
+          yield* sql`SELECT 1 FROM orchestration_v2_effect_outbox WHERE effect_id = ${effectId}`,
+          [],
+        );
+        const replayed = yield* sink.commitCommand(accepted);
+        assert.isFalse(replayed.committed);
+        assert.deepEqual(replayed.receipt, committed.receipt);
+        assert.strictEqual(yield* sink.latestSequence({ threadId }), sequence);
+      }).pipe(
+        Effect.ensuring(
+          Deferred.succeed(resumeRead, undefined).pipe(
+            Effect.andThen(Deferred.succeed(resumePublication, undefined)),
+          ),
+        ),
       );
-      assert.deepEqual(
-        yield* sql`SELECT 1 FROM orchestration_v2_effect_outbox WHERE effect_id = ${effectId}`,
-        [],
-      );
-      const replayed = yield* sink.commitCommand(accepted);
-      assert.isFalse(replayed.committed);
-      assert.deepEqual(replayed.receipt, committed.receipt);
-      assert.strictEqual(yield* sink.latestSequence({ threadId }), sequence);
     }).pipe(Effect.scoped),
   );
 });

@@ -14,6 +14,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
@@ -86,7 +87,7 @@ const keyOf = (pluginId: string, localId: string) => `${pluginId}\0${localId}`;
 const bindingCodec = Schema.fromJsonString(ThreadPolicyBinding);
 const encodeBinding = Schema.encodeSync(bindingCodec);
 const decodeBinding = Schema.decodeSync(bindingCodec);
-const decodeJson = Schema.decodeUnknownSync(PluginOperationJson);
+const decodeJson = Schema.decodeUnknownResult(PluginOperationJson);
 const sameJson = Schema.toEquivalence(PluginOperationJson);
 
 function freezeJson(value: unknown): void {
@@ -135,7 +136,10 @@ const make = Effect.gen(function* () {
   const registrations = new Map<string, ThreadKindRegistration>();
   const validators = new WeakMap<
     ThreadKindRegistration,
-    { readonly decode: (input: unknown) => unknown; readonly encode: (input: unknown) => unknown }
+    {
+      readonly decode: (input: unknown) => Result.Result<unknown, Schema.SchemaError>;
+      readonly encode: (input: unknown) => Result.Result<unknown, Schema.SchemaError>;
+    }
   >();
 
   const resolve = Effect.fn("ThreadPolicyRegistry.resolve")(function* (input: ThreadPolicyBinding) {
@@ -154,14 +158,18 @@ const make = Effect.gen(function* () {
     )
       return yield* new ThreadPolicyResolutionError({ reason: "incompatible" });
     const validation = validators.get(registration)!;
-    yield* Effect.try({
-      try: () => {
-        const normalized = decodeJson(validation.encode(validation.decode(binding.config)));
-        if (!sameJson(normalized, binding.config))
-          throw new Error("Thread policy configuration requires an explicit migration.");
-      },
+    const normalized = yield* Effect.try({
+      try: () =>
+        validation
+          .decode(binding.config)
+          .pipe(Result.flatMap(validation.encode), Result.flatMap(decodeJson)),
       catch: () => new ThreadPolicyResolutionError({ reason: "invalid-config" }),
-    });
+    }).pipe(
+      Effect.flatMap(Effect.fromResult),
+      Effect.mapError(() => new ThreadPolicyResolutionError({ reason: "invalid-config" })),
+    );
+    if (!sameJson(normalized, binding.config))
+      return yield* new ThreadPolicyResolutionError({ reason: "invalid-config" });
     if (!registration.isCurrent())
       return yield* new ThreadPolicyResolutionError({ reason: "unavailable" });
     return Object.freeze({
@@ -227,8 +235,8 @@ const make = Effect.gen(function* () {
       if (registrations.has(key))
         return yield* new ThreadPolicyRegistryError({ reason: "duplicate" });
       validators.set(registration, {
-        decode: Schema.decodeUnknownSync(input.implementation.config),
-        encode: Schema.encodeSync(input.implementation.config),
+        decode: Schema.decodeUnknownResult(input.implementation.config),
+        encode: Schema.encodeResult(input.implementation.config),
       });
       registrations.set(key, registration);
     }),

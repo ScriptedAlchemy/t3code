@@ -199,12 +199,17 @@ jobs:
             details_status=$?
           fi
           printf 'Task detail command exit status: %s\n\n' "$details_status" >> "$diagnostic_log"
-          if node_modules/.bin/effect-tsgo tsc@7.1.0-beta --noEmit --pretty false -p evals/tsconfig.json >> "$diagnostic_log" 2>&1; then
-            compiler_status=0
-          else
-            compiler_status=$?
-          fi
-          printf '\nSibling compiler exit status: %s\n' "$compiler_status" >> "$diagnostic_log"
+          compiler_status=0
+          for project in evals apps/server; do
+            printf '\nSibling compiler project: %s\n' "$project" >> "$diagnostic_log"
+            if node_modules/.bin/effect-tsgo tsc@7.1.0-beta --noEmit --pretty false -p "$project/tsconfig.json" >> "$diagnostic_log" 2>&1; then
+              project_status=0
+            else
+              project_status=$?
+              compiler_status=$project_status
+            fi
+            printf '\nSibling compiler exit status: %s\n' "$project_status" >> "$diagnostic_log"
+          done
           cat "$diagnostic_log"
           if [ "$compiler_status" -ne 0 ]; then
             exit "$compiler_status"
