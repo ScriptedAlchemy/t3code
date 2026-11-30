@@ -4,6 +4,7 @@ import {
   type OrchestrationV2ThreadShell,
   ProviderInstanceId,
   ThreadId,
+  ThreadPolicyRefusal,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -11,7 +12,7 @@ import * as Layer from "effect/Layer";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
-import { assertTargetWithinLimits, readThread } from "./threadAccess.ts";
+import { assertTargetWithinLimits, dispatchFailure, readThread } from "./threadAccess.ts";
 
 const bareId = ThreadId.make("5d0b4a3e-8c1f-4a52-9d37-2f6c7e1b9a04");
 const claudeCode: McpInvocationContext.McpClientCaller = {
@@ -30,6 +31,26 @@ const client: McpInvocationContext.McpInvocationScope = {
 
 const linksHint =
   "Thread ids belong to one environment: for a thread on a linked one, find it with `t3_environment_links` and pass its `environmentId` to a tool that takes one.";
+
+it.each([
+  { reason: "unavailable", guidance: "Restore its plugin" },
+  { reason: "incompatible", guidance: "compatible plugin version" },
+  { reason: "invalid-config", guidance: "Correct it before sending" },
+  { reason: "stale-binding", guidance: "Refresh the thread" },
+  { reason: "busy", guidance: "Finish or cancel queued and active work" },
+] as const)(
+  "preserves actionable policy refusal guidance for MCP: $reason",
+  ({ reason, guidance }) => {
+    const refusal = Object.assign(new ThreadPolicyRefusal({ threadId: bareId, reason }), {
+      cause: new Error("private-plugin-config"),
+    });
+    const failure = dispatchFailure(refusal);
+
+    expect(failure.code).toBe("invalid_request");
+    expect(failure.message).toContain(guidance);
+    expect(failure.message).not.toContain("private-plugin-config");
+  },
+);
 
 const readBare = (
   existing: ReadonlyArray<OrchestrationV2ThreadShell | ThreadId>,
