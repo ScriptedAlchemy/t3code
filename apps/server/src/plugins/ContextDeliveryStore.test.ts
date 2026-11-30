@@ -60,6 +60,8 @@ const plan = (
   },
 ];
 
+const planDigest = "feature-7bd4d7412ad8a3f457e4189c1bca39790699211689290183430ceb9dc2ad6e62";
+
 function storageLayer(filename = ":memory:", initialize = true) {
   const database = NodeSqliteClient.layer({ filename });
   return ContextDeliveryStore.layer.pipe(
@@ -84,6 +86,7 @@ describe("context delivery journal", () => {
           deliveryId,
           request: original,
           plan: selected,
+          planDigest,
           status: "uncertain",
         },
       ]);
@@ -96,6 +99,7 @@ describe("context delivery journal", () => {
       });
       expect((yield* store.read(scope))[0]).toMatchObject({
         status: "accepted",
+        planDigest,
         plan: [{ items: [{ sourceRevision: "revision:1" }] }],
       });
     }).pipe(Effect.provide(storageLayer())),
@@ -200,6 +204,7 @@ describe("context delivery journal", () => {
             deliveryId: deliveryIds[index],
             request: request("same-turn", owner),
             plan: plan(),
+            planDigest,
             status: "accepted",
           },
         ]);
