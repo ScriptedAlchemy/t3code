@@ -9,6 +9,7 @@ import {
   expandAssistantCitationsForProvider,
   serializeAssistantCitation,
 } from "@t3tools/shared/assistantCitations";
+import type { ComposerIntent, ComposerSnapshot } from "@t3tools/plugin-api/ui";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { isComposerSubmissionBlocked, submitComposerDraft } from "./composerSubmission";
@@ -24,6 +25,19 @@ const assistantCitation = {
   prefix: "",
   suffix: "",
 };
+
+const extensionSnapshot: ComposerSnapshot = Object.freeze({
+  environmentId: "origin-environment",
+  threadId: "origin-thread",
+  draftKey: "origin-draft",
+  revision: 3,
+  text: "Original draft",
+  attachmentCount: 1,
+  canEdit: true,
+  canSubmit: true,
+  disabledReason: null,
+  isRunning: false,
+});
 
 describe("submitComposerDraft", () => {
   it("keeps an oversized draft editable and sends a corrected follow-up", () => {
@@ -206,6 +220,134 @@ describe("submitComposerDraft", () => {
 
     expect(result).toEqual({ validationMessage: null, didDispatch: true });
     expect(onSend).toHaveBeenCalledOnce();
+  });
+
+  it("retains a rejected draft and dispatches its corrected text once", () => {
+    let draft = "[fixture-block] Keep the attached file.";
+    const sent: string[] = [];
+    const preventDefault = vi.fn();
+    const extension = {
+      snapshot: extensionSnapshot,
+      registry: {
+        validate: (intent: ComposerIntent) =>
+          intent.snapshot.text.includes("[fixture-block]")
+            ? ({ decision: "reject", message: "Remove the test marker." } as const)
+            : ({ decision: "allow" } as const),
+      },
+    };
+    const submit = () =>
+      submitComposerDraft({
+        prompt: draft,
+        submissionTarget: "provider-turn",
+        event: { preventDefault },
+        extension,
+        onSend: () => {
+          sent.push(draft);
+          draft = "";
+        },
+      });
+
+    expect(submit()).toEqual({
+      validationMessage: "Remove the test marker.",
+      didDispatch: false,
+    });
+    expect(draft).toBe("[fixture-block] Keep the attached file.");
+    expect(sent).toEqual([]);
+    expect(preventDefault).toHaveBeenCalledOnce();
+
+    draft = "Keep the attached file.";
+    expect(submit()).toEqual({ validationMessage: null, didDispatch: true });
+    expect(sent).toEqual(["Keep the attached file."]);
+  });
+
+  it.each(["unavailable", "throws"])(
+    "blocks a provider turn when the required extension %s, while permitting question answers",
+    (failure) => {
+      const onSend = vi.fn();
+      const validate = vi.fn(() => {
+        if (failure === "throws") throw new Error("The selected policy failed.");
+        return { decision: "reject", message: "The selected policy is unavailable." } as const;
+      });
+      const extension = { snapshot: extensionSnapshot, registry: { validate } };
+      const result = submitComposerDraft({
+        prompt: "Send this draft",
+        submissionTarget: "provider-turn",
+        event: undefined,
+        extension,
+        onSend,
+      });
+      expect(result.didDispatch).toBe(false);
+      expect(result.validationMessage).toBe(
+        failure === "throws"
+          ? "A composer extension could not validate this message."
+          : "The selected policy is unavailable.",
+      );
+      expect(onSend).not.toHaveBeenCalled();
+
+      expect(
+        submitComposerDraft({
+          prompt: "An answer to an existing request",
+          submissionTarget: "pending-user-input",
+          event: undefined,
+          extension,
+          onSend,
+        }),
+      ).toEqual({ validationMessage: null, didDispatch: true });
+      expect(onSend).toHaveBeenCalledOnce();
+      expect(validate).toHaveBeenCalledOnce();
+    },
+  );
+
+  it("validates detached text with its captured origin and an immutable current snapshot", () => {
+    const validated: ComposerIntent[] = [];
+    const sent: string[] = [];
+    const extension = {
+      snapshot: extensionSnapshot,
+      dispatchMode: "queue" as const,
+      registry: {
+        validate: (intent: ComposerIntent) => {
+          validated.push(intent);
+          return { decision: "allow" } as const;
+        },
+      },
+    };
+    const transcript = "A transcript completed after navigating away.";
+    const result = submitComposerDraft({
+      prompt: transcript,
+      submissionTarget: "provider-turn",
+      event: undefined,
+      extension,
+      onSend: () => {
+        sent.push(transcript);
+      },
+    });
+    expect(result).toEqual({ validationMessage: null, didDispatch: true });
+    expect(validated).toEqual([
+      {
+        snapshot: { ...extensionSnapshot, text: transcript, revision: 4 },
+        dispatchMode: "queue",
+        submissionTarget: "provider-turn",
+      },
+    ]);
+    expect(Object.isFrozen(validated[0]?.snapshot)).toBe(true);
+    expect(extensionSnapshot.text).toBe("Original draft");
+    expect(sent).toEqual([transcript]);
+  });
+
+  it("keeps the host input limit authoritative before extension validation", () => {
+    const validate = vi.fn(() => ({ decision: "allow" }) as const);
+    const onSend = vi.fn();
+    const result = submitComposerDraft({
+      prompt: "x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS + 1),
+      submissionTarget: "provider-turn",
+      event: undefined,
+      extension: { snapshot: extensionSnapshot, registry: { validate } },
+      onSend,
+    });
+    expect(result.didDispatch).toBe(false);
+    expect(result.validationMessage).toContain("over the 120,000-character limit");
+    expect(validate).not.toHaveBeenCalled();
+    expect(onSend).not.toHaveBeenCalled();
   });
 });
 

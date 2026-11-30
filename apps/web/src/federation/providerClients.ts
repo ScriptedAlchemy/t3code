@@ -20,24 +20,9 @@ import { providerClientShares } from "./shares";
 
 type RemoteLoader = (release: ProviderPluginRelease, index: number) => Promise<unknown>;
 
-export function providerBrowserEntry(entry: string, pageHref: string): string {
-  const page = new URL(pageHref);
-  const remote = new URL(entry, page);
-  const desktopOrigin =
-    (page.protocol === "t3code:" || page.protocol === "t3code-dev:") &&
-    remote.protocol === page.protocol &&
-    remote.host === page.host;
-  if (
-    (remote.protocol !== "http:" && remote.protocol !== "https:" && !desktopOrigin) ||
-    remote.username !== "" ||
-    remote.password !== ""
-  ) {
-    throw new Error(
-      "Provider artifacts must use HTTP, HTTPS, or the desktop origin without credentials.",
-    );
-  }
-  return remote.href;
-}
+import { pluginBrowserEntry as providerBrowserEntry } from "./browserEntry";
+
+export { providerBrowserEntry };
 
 const loadRemoteProvider: RemoteLoader = async (release, index) => {
   const name = `t3_provider_${index}`;

@@ -1,4 +1,6 @@
 import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts";
+import type { ComposerIntent, ComposerSnapshot } from "@t3tools/plugin-api/ui";
+import type { ComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { msg } from "gt-react";
 
@@ -11,6 +13,35 @@ type ComposerSubmissionInput = {
   providerInput?: string;
   submissionTarget: "provider-turn" | "pending-user-input";
 };
+
+// These validators admit new composer drafts. Resume and queued-message dispatch remain
+// separate host actions, and server authorization still applies at dispatch.
+export type ComposerExtensionValidation = {
+  readonly snapshot: ComposerSnapshot;
+  readonly registry: Pick<ComposerUiRegistry, "validate">;
+  readonly dispatchMode?: ComposerIntent["dispatchMode"];
+};
+
+function getComposerExtensionValidationMessage(
+  input: ComposerSubmissionInput,
+  extension: ComposerExtensionValidation | undefined,
+): string | null {
+  if (!extension || input.submissionTarget === "pending-user-input") return null;
+  try {
+    const result = extension.registry.validate({
+      snapshot: Object.freeze({
+        ...extension.snapshot,
+        text: input.prompt,
+        revision: extension.snapshot.revision + (extension.snapshot.text === input.prompt ? 0 : 1),
+      }),
+      submissionTarget: input.submissionTarget,
+      ...(extension.dispatchMode !== undefined ? { dispatchMode: extension.dispatchMode } : {}),
+    });
+    return result.decision === "allow" ? null : result.message;
+  } catch {
+    return m(msg("A composer extension could not validate this message."));
+  }
+}
 
 export function getComposerPromptLengthValidationMessage(
   prompt: string,
@@ -64,9 +95,12 @@ export function submitComposerDraft(
   options: ComposerSubmissionInput & {
     event: ComposerSubmitEvent | undefined;
     onSend: (event?: ComposerSubmitEvent) => boolean | void;
+    extension?: ComposerExtensionValidation;
   },
 ): { validationMessage: string | null; didDispatch: boolean } {
-  const validationMessage = getComposerSubmissionValidationMessage(options);
+  const validationMessage =
+    getComposerSubmissionValidationMessage(options) ??
+    getComposerExtensionValidationMessage(options, options.extension);
   if (validationMessage) {
     options.event?.preventDefault();
     return { validationMessage, didDispatch: false };

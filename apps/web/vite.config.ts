@@ -41,6 +41,7 @@ const configuredRelayTracingToken = repoEnv.VITE_RELAY_OTLP_TRACES_TOKEN?.trim()
 const configuredHostedAppChannel = process.env.VITE_HOSTED_APP_CHANNEL?.trim() || "";
 const configuredGrokClientRemote = process.env.VITE_T3CODE_GROK_CLIENT_REMOTE?.trim() || "";
 const configuredProviderPlugins = process.env.T3CODE_PROVIDER_PLUGINS?.trim() || "";
+const configuredUiPlugins = process.env.T3CODE_UI_PLUGINS?.trim() || "";
 if (configuredGrokClientRemote && configuredProviderPlugins) {
   throw new Error("Configure provider plugins or the legacy Grok pilot, not both.");
 }
@@ -358,6 +359,7 @@ export default defineConfig(({ command }) => {
       "import.meta.env.VITE_HOSTED_APP_CHANNEL": JSON.stringify(configuredHostedAppChannel),
       "import.meta.env.VITE_T3CODE_GROK_CLIENT_REMOTE": JSON.stringify(configuredGrokClientRemote),
       "import.meta.env.VITE_T3CODE_PROVIDER_PLUGINS": JSON.stringify(configuredProviderPlugins),
+      "import.meta.env.VITE_T3CODE_UI_PLUGINS": JSON.stringify(configuredUiPlugins),
       "import.meta.env.T3CODE_DESKTOP_UPDATE_REPOSITORY": JSON.stringify(
         configuredDesktopUpdateRepository,
       ),

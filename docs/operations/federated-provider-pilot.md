@@ -57,7 +57,7 @@ There is no hot replacement. A new selection requires a server restart and a cor
 
 ## Automated verification
 
-[The workflow](../../.github/workflows/federated-provider-pilot.yml) runs on PRs targeting `original-base` and `codex/federated-provider-pilot`, including changes to the public API, fixture, registries, handshake, and packaged checks.
+[The workflow](../../.github/workflows/federated-provider-pilot.yml) runs on PRs targeting `original-base`, `codex/federated-provider-pilot`, and `codex/provider-contributions-release-selection`, including changes to the public API, fixture, registries, handshake, and packaged checks.
 
 The first job typechecks affected packages, builds and stages both producers, and runs focused compatibility, ownership, server registry, usage, client registry, and bootstrap tests. Its real Chromium checks load manifests, entries, and chunks through the normal browser loader. The fixture check proves the provider is absent before loading, registers its new ID, and gives the host a schema it can decode. The Grok check continues to cover replacing an existing contribution.
 
@@ -101,8 +101,34 @@ Every launch opens a copied historical thread database, confirms the seeded thre
 
 Screenshots of the saved account and the available Add flow, plus JSON asset, settings, and server-trace evidence, are uploaded as `federated-provider-packaged-linux`. The smoke modes are `--federated-grok`, `--federated-grok --grok-server-unavailable`, `--federated-provider-fixture`, and `--federated-provider-fixture --provider-release-mismatch`. The smoke helper owns the fixture artifact server on port `3102`; keep the Grok server on port `3101` running separately.
 
+## Composer UI composition
+
+The two optional UI fixtures use the existing public API package and independently built web artifacts. They do not claim a provider ID or need a Node artifact. Build and select them before starting or rebuilding the web app:
+
+```sh
+vp run --concurrency-limit 1 --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action build:federation
+node scripts/stage-composer-federation.ts
+export T3CODE_UI_PLUGINS="$(node scripts/composer-plugin-smoke-selection.ts)"
+vp run dev --home-dir /tmp/t3-composer-plugin-pilot
+```
+
+This selects the layout's `compact` replacement and `frame` decorator together with an independent draft action. In an editable composer, **Insert fixture draft** changes the existing host draft. Adding `[fixture-block]` demonstrates a rejected submission; removing it restores the normal send path. Adding `[fixture-crash]` deliberately fails the decorator, retaining the host draft, attachments, primary controls, and the other plugin's validator.
+
+Only the auxiliary footer is replaceable in this slice. Send, Stop, pending-question behavior, editor state, and authorization remain in the host. The public parts carry existing auxiliary controls and a toolbar slot; replacement declarations must include both. This is a contract for trusted React code, not inspection or isolation of arbitrary output. The exact React version and UI API version are checked before loading; the producers consume the host's actual React, JSX runtime, and public controller context without a bundled fallback. Build host and artifacts from the same revision.
+
+`composer.intent.validate` is a synchronous admission hook for a new client draft, including a queued draft or captured dictation completion after navigation. Missing required validators, thrown errors, and asynchronous results reject that draft without clearing it. It does not govern empty-draft Resume, already queued work, pending-question answers, or server authorization. UI selection changes require a browser rebuild or development-server restart; runtime hot replacement is not supported.
+
+After staging, run the real-artifact browser proof separately from ordinary tests:
+
+```sh
+cd apps/web
+vp test run --config test/composer-ui.vite.config.ts
+```
+
+The packaged Linux job additionally checks the real composer with `--composer-plugins` in its available-provider launch. Its evidence includes independently requested JS/CSS, the desktop CSP, button and keyboard rejection, and draft/attachment retention after a view failure. The browser check also verifies exact shared module identities and exactly one valid dispatch through the existing host send path.
+
 ## Legacy Grok pilot and remaining limits
 
 With no generic selection, the original Grok-only variables still support the earlier experiment. With neither generic nor legacy selection, built-in behavior remains active. Legacy and generic selection cannot be combined in one host. The legacy bootstrap and artifact checks remain in CI, while packaged checks use coordinated generic releases.
 
-These proofs cover Node, HTTP Chromium, and packaged Linux Electron. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The browser contribution supplies provider metadata and settings schemas; remote React views, component composition, and typed application hooks remain separate work. This pilot does not add plugin installation or updates, signatures, offline artifact management, code isolation, or a marketplace.
+These proofs cover Node, HTTP Chromium, and packaged Linux Electron. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The provider contribution supplies metadata and settings schemas; the UI fixtures prove a bounded composer footer and client draft hook. Full editor replacement, cross-runtime feature operations, durable work, and native UI composition remain separate increments. This pilot does not add plugin installation or updates, signatures, offline artifact management, code isolation, or a marketplace.

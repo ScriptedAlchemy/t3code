@@ -1,12 +1,18 @@
-name: Federated Provider Pilot
+name: Federated Plugin Stack
 
 on:
   pull_request:
-    branches: [original-base, codex/federated-provider-pilot]
+    branches:
+      [
+        original-base,
+        codex/federated-provider-pilot,
+        codex/provider-contributions-release-selection,
+      ]
     paths:
       - .github/workflows/federated-provider-pilot.yml
       - .github/actions/drop-checkout-credentials/**
       - .github/actions/setup-ci-deps/**
+      - knip.jsonc
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
@@ -33,6 +39,9 @@ on:
       - apps/web/src/main*
       - apps/web/src/federation/**
       - apps/web/src/components/chat/ProviderInstanceIcon*
+      - apps/web/src/components/chat/ChatComposer*
+      - apps/web/src/components/chat/ComposerExtension*
+      - apps/web/src/components/chat/composerSubmission*
       - apps/web/src/components/settings/ProviderSettingsPanel*
       - apps/web/src/components/settings/AddProviderInstanceDialog*
       - apps/web/src/components/settings/ProviderInstanceCard*
@@ -41,6 +50,7 @@ on:
       - apps/web/src/vite-env.d.ts
       - apps/web/test/federation.*
       - apps/web/test/provider-plugin*
+      - apps/web/test/composer-ui*
       - apps/desktop/**
       - packages/client-runtime/package.json
       - packages/client-runtime/vite.config.ts
@@ -52,6 +62,8 @@ on:
       - packages/provider-grok/**
       - packages/provider-fixture/**
       - packages/plugin-api/**
+      - packages/plugin-composer-layout/**
+      - packages/plugin-draft-action/**
       - packages/provider-core/**
       - packages/provider-acp/**
       - packages/provider-testing/**
@@ -59,10 +71,13 @@ on:
       - packages/contracts/**
       - packages/shared/src/HostProcess.ts
       - scripts/package.json
+      - scripts/tsconfig.json
       - scripts/lib/**
       - scripts/build-desktop-artifact.ts
       - scripts/smoke-desktop-app.ts
       - scripts/provider-plugin-smoke-selection.ts
+      - scripts/composer-plugin-smoke-selection.ts
+      - scripts/stage-composer-federation.ts
       - native/resource-monitor/**
       - native/kde-snap-shot/**
       - native/hyprland-snap-shot/**
@@ -77,12 +92,13 @@ concurrency:
 
 jobs:
   verify:
-    name: Build and verify provider contributions
+    name: Build and verify provider and UI contributions
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
       T3CODE_GROK_NODE_REMOTE: ""
       T3CODE_PROVIDER_PLUGINS: ""
+      T3CODE_UI_PLUGINS: ""
       VITE_T3CODE_GROK_CLIENT_REMOTE: ""
     steps:
       - name: Checkout
@@ -102,7 +118,7 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/scripts...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/scripts...
 
       - name: Typecheck the affected packages
         run: >-
@@ -113,13 +129,19 @@ jobs:
           --filter @t3tools/provider-grok
           --filter @t3tools/provider-fixture
           --filter @t3tools/plugin-api
+          --filter @t3tools/scripts
+          --filter @t3tools/plugin-composer-layout
+          --filter @t3tools/plugin-draft-action
           typecheck --pretty false
 
       - name: Build the Node and browser remotes
-        run: vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture build:federation
+        run: vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action build:federation
 
       - name: Stage the complete browser artifact subtree
         run: vp run --filter @t3tools/provider-grok --filter @t3tools/provider-fixture stage:federation
+
+      - name: Stage composer UI artifacts
+        run: node scripts/stage-composer-federation.ts
 
       - name: Test provider release compatibility and ownership
         run: vp run --filter @t3tools/plugin-api test
@@ -153,9 +175,18 @@ jobs:
           vp test run --project unit --maxWorkers=2
           src/bootstrap.federation.test.ts
           src/federation/providerClients.test.ts
+          src/federation/uiPlugins.test.ts
+          src/components/chat/composerSubmission.test.ts
           src/components/settings/providerStatus.test.ts
           src/bootstrap.test.ts
           src/main.test.ts
+
+      - name: Verify the changed composer still compiles with React Compiler
+        working-directory: apps/web
+        run: >-
+          vp test run --project unit --maxWorkers=1
+          src/reactCompilerCoverage.test.ts
+          -t 'ChatComposer|ComposerExtensionSurface|federation/ui'
 
       - name: Install Chromium for the real browser artifact check
         run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
@@ -172,6 +203,11 @@ jobs:
         working-directory: apps/web
         timeout-minutes: 3
         run: vp test run --config test/federation.vite.config.ts
+
+      - name: Compose the actual chat composer from independent UI artifacts
+        working-directory: apps/web
+        timeout-minutes: 5
+        run: vp test run --config test/composer-ui.vite.config.ts
 
       - name: Register an independent provider and retain its account across restarts
         timeout-minutes: 3
@@ -251,7 +287,7 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
 
       - name: Set up Rust for packaged native helpers
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
@@ -270,13 +306,16 @@ jobs:
 
       - name: Build and stage the federation artifacts
         run: |
-          vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture build:federation
+          vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action build:federation
           vp run --filter @t3tools/provider-grok --filter @t3tools/provider-fixture stage:federation
+          node scripts/stage-composer-federation.ts
 
       - name: Select matching browser and Node plugin releases
         shell: bash
         run: |
           provider_selection="$(node scripts/provider-plugin-smoke-selection.ts)"
+          ui_selection="$(node scripts/composer-plugin-smoke-selection.ts)"
+          printf 'T3CODE_UI_PLUGINS=%s\n' "$ui_selection" >> "$GITHUB_ENV"
           printf 'T3CODE_PROVIDER_PLUGINS=%s\n' "$provider_selection" >> "$GITHUB_ENV"
 
       - name: Build the actual Linux application package
@@ -333,7 +372,7 @@ jobs:
           drain_pid=$!
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
-              --federated-grok --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/available"
+              --federated-grok --composer-plugins --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/available"
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
               --federated-grok --grok-server-unavailable \
