@@ -103,12 +103,22 @@ const checkRestart = Effect.fn("checkProviderFederation.restart")(function* (inp
     "Saving settings discarded an unavailable provider's configuration.",
   );
 
-  // No fixture implementation is linked into the host: this type-only narrowing is valid
-  // after the generic loader has checked the independently built contribution's identity.
-  const drivers = catalog.drivers.filter(
-    (driver) => driver.driverKind === driverKind,
-  ) as ReadonlyArray<typeof import("@t3tools/provider-fixture/server").FixtureDriver>;
-  const { registry } = yield* makeProviderInstanceRegistry({
+  // The catalog erases each contribution's service requirements. After validating the fixture
+  // identity, check that it has no usage reader before narrowing its creation context. The
+  // implementation remains loaded only from the artifact, not linked into this checker.
+  const drivers = yield* Effect.forEach(
+    catalog.drivers.filter((driver) => driver.driverKind === driverKind),
+    ({ usage, ...driver }) =>
+      assert(
+        () => NodeAssert.equal(usage, undefined),
+        "The fixture unexpectedly contributed a usage reader.",
+      ).pipe(
+        Effect.as(
+          driver as Omit<typeof import("@t3tools/provider-fixture/server").FixtureDriver, "usage">,
+        ),
+      ),
+  );
+  const { registry } = yield* makeProviderInstanceRegistry<ProviderHost.ProviderHost>({
     drivers,
     configMap: afterWrite.providerInstances,
   });

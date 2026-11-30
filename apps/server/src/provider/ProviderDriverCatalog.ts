@@ -1,9 +1,6 @@
 import type { AnyProviderDriver } from "@t3tools/provider-core/server/driver";
 import type { ServerProviderPlugin } from "@t3tools/contracts";
-import {
-  decodeProviderPluginSelection,
-  type ProviderPluginSelection,
-} from "@t3tools/plugin-api/release";
+import { ProviderPluginSelection } from "@t3tools/plugin-api/release";
 import type { GrokDriver } from "@t3tools/provider-grok/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
@@ -65,6 +62,7 @@ const RemoteModule = Schema.Struct({
   }),
 });
 const decodeRemoteModule = Schema.decodeUnknownSync(RemoteModule);
+const decodeSelection = Schema.decodeEffect(Schema.fromJsonString(ProviderPluginSelection));
 
 export class ProviderDriverCatalog extends Context.Reference<{
   readonly drivers: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv>>;
@@ -173,13 +171,15 @@ export const layer = Layer.unwrap(
     const entry = environment.T3CODE_GROK_NODE_REMOTE?.trim();
     const configured = environment.T3CODE_PROVIDER_PLUGINS?.trim();
     if (configured) {
-      const selection = yield* Effect.try({
-        try: () => {
-          if (entry) throw new Error("Select either provider plugins or the legacy Grok pilot.");
-          return decodeProviderPluginSelection(JSON.parse(configured));
-        },
-        catch: (cause) => new ProviderPluginError({ stage: "selection", cause }),
-      });
+      if (entry) {
+        return yield* new ProviderPluginError({
+          stage: "selection",
+          cause: new Error("Select either provider plugins or the legacy Grok pilot."),
+        });
+      }
+      const selection = yield* decodeSelection(configured).pipe(
+        Effect.mapError((cause) => new ProviderPluginError({ stage: "selection", cause })),
+      );
       const owners = yield* reserveProviderOwnership(selection);
       return Layer.effect(ProviderDriverCatalog, loadProviderPlugins(selection, undefined, owners));
     }

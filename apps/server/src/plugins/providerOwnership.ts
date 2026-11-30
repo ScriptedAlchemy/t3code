@@ -14,7 +14,9 @@ import * as ServerConfig from "../config.ts";
 import { BUILT_IN_DRIVERS } from "../provider/builtInDrivers.ts";
 import { ProviderPluginError } from "./providerPlugins.ts";
 
-const decodeOwners = Schema.decodeUnknownSync(Schema.Array(ProviderOwnership));
+const OwnersJson = Schema.fromJsonString(Schema.Array(ProviderOwnership));
+const decodeOwners = Schema.decodeEffect(OwnersJson);
+const encodeOwners = Schema.encodeEffect(OwnersJson);
 
 export const reserveProviderOwnership = Effect.fn("ProviderPlugins.reserveOwnership")(function* (
   selection: ProviderPluginSelection,
@@ -44,7 +46,7 @@ export const reserveProviderOwnership = Effect.fn("ProviderPlugins.reserveOwners
             }),
           catch: (cause) => new ProviderPluginError({ stage: "ownership", cause }),
         }),
-        (release) => Effect.promise(release).pipe(Effect.ignore({ log: true })),
+        (release) => Effect.promise(() => release()).pipe(Effect.ignore({ log: true })),
       );
       const previous = yield* fs.readFileString(filePath).pipe(
         Effect.catchIf(
@@ -53,11 +55,14 @@ export const reserveProviderOwnership = Effect.fn("ProviderPlugins.reserveOwners
         ),
         Effect.mapError((cause) => new ProviderPluginError({ stage: "ownership", cause })),
       );
+      const retainedOwners = yield* decodeOwners(previous).pipe(
+        Effect.mapError((cause) => new ProviderPluginError({ stage: "ownership", cause })),
+      );
       const owners = yield* Effect.try({
         try: () =>
           planProviderOwnership(
             selection,
-            decodeOwners(JSON.parse(previous)),
+            retainedOwners,
             BUILT_IN_DRIVERS.map((driver) => driver.driverKind),
           ),
         catch: (cause) => new ProviderPluginError({ stage: "ownership", cause }),
@@ -67,7 +72,10 @@ export const reserveProviderOwnership = Effect.fn("ProviderPlugins.reserveOwners
           stage: "ownership",
           cause: new Error("Provider ownership lease was lost."),
         });
-      const contents = `${JSON.stringify(owners)}\n`;
+      const encoded = yield* encodeOwners(owners).pipe(
+        Effect.mapError((cause) => new ProviderPluginError({ stage: "ownership", cause })),
+      );
+      const contents = `${encoded}\n`;
       if (contents !== previous) {
         yield* writeFileStringAtomically({ filePath, contents }).pipe(
           Effect.mapError((cause) => new ProviderPluginError({ stage: "ownership", cause })),
