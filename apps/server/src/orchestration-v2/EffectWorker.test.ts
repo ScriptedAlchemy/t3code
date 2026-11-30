@@ -3,6 +3,7 @@ import {
   CheckpointId,
   CheckpointScopeId,
   CommandId,
+  MessageId,
   NodeId,
   ProjectId,
   ProviderInstanceId,
@@ -44,6 +45,7 @@ import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 
 const threadId = ThreadId.make("thread:effect-worker-restart");
 const oldSessionId = ProviderSessionId.make("provider-session:effect-worker-restart:old");
@@ -88,6 +90,8 @@ function restartEffect(
 
 function layerExecutorFor(input: {
   readonly events: Ref.Ref<ReadonlyArray<string>>;
+  readonly startFailure?: ProviderTurnStartService.ProviderTurnStartError;
+  readonly steerFailure?: ProviderTurnControlService.ProviderTurnControlError;
   readonly failFirstStart?: Ref.Ref<boolean>;
   readonly threads?: Partial<ThreadManagementService.ThreadManagementService["Service"]>;
   readonly continueAfterRestart?: boolean;
@@ -101,7 +105,10 @@ function layerExecutorFor(input: {
       ProviderTurnControlService.ProviderTurnControlServiceV2,
       ProviderTurnControlService.ProviderTurnControlServiceV2.of({
         interrupt: input.interrupt ?? (() => Effect.void),
-        steer: () => Effect.void,
+        steer: () =>
+          input.steerFailure === undefined
+            ? Effect.void
+            : record("steer").pipe(Effect.andThen(input.steerFailure)),
         applyModelSelection: () => Effect.void,
         applyThreadTitle: () => Effect.void,
         interruptAndAwaitTerminal: (request) =>
@@ -132,10 +139,11 @@ function layerExecutorFor(input: {
     Layer.succeed(
       ProviderTurnStartService.ProviderTurnStartServiceV2,
       ProviderTurnStartService.ProviderTurnStartServiceV2.of({
-        failStartingRun: () => Effect.void,
+        failStartingRun: () => record("fail-start"),
         start: () =>
           Effect.gen(function* () {
             yield* record("start");
+            if (input.startFailure !== undefined) return yield* input.startFailure;
             if (
               input.failFirstStart !== undefined &&
               (yield* Ref.getAndSet(input.failFirstStart, false))
@@ -408,6 +416,86 @@ it.effect("requeues a claim when a pre-execution worker check fails", () =>
     assert.equal(retry.delayMs, 0);
     assert.include(retry.error, "simulated cancellation-state read failure");
   }),
+);
+
+it.effect.each([
+  { reason: "unavailable", operation: "start" },
+  { reason: "stale", operation: "start" },
+  { reason: "stale", operation: "steer" },
+] as const)(
+  "parks a policy-blocked provider $operation without exhausting its last attempt: $reason",
+  ({ reason, operation }) =>
+    Effect.gen(function* () {
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const workerId = "worker:policy-blocked";
+      const effect: EffectOutbox.OrchestrationEffectV2 = {
+        id: "effect:policy-blocked",
+        commandId: CommandId.make("command:policy-blocked"),
+        threadId,
+        request:
+          operation === "start"
+            ? { type: "provider-turn.start", runId }
+            : {
+                type: "provider-turn.steer",
+                providerSessionId: oldSessionId,
+                providerThreadId,
+                providerTurnId,
+                messageId: MessageId.make("message:policy-steer"),
+              },
+        status: "running",
+        attemptCount: 5,
+        availableAt: now,
+        leaseOwner: workerId,
+        createdAt: now,
+        updatedAt: now,
+        completedAt: null,
+        lastError: null,
+      };
+      const events = yield* Ref.make<ReadonlyArray<string>>([]);
+      const deferred: Parameters<EffectOutbox.EffectOutboxV2Shape["deferFenced"]>[0][] = [];
+      const executor = layerExecutorFor({
+        events,
+        steerFailure: new ProviderTurnControlService.ProviderTurnControlError({
+          threadId,
+          operation: "steer",
+          providerTurnId,
+          turnCompleted: true,
+          cause: new ThreadPolicyRegistry.ThreadPolicyResolutionError({ reason }),
+        }),
+        startFailure: new ProviderTurnStartService.ProviderTurnStartError({
+          runId,
+          attemptId,
+          rootNodeId: NodeId.make("node:policy-blocked"),
+          cause: new ThreadPolicyRegistry.ThreadPolicyResolutionError({ reason }),
+        }),
+      });
+      const outbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
+        claimNext: () => Effect.succeedSome(effect),
+        get: () => Effect.succeedSome(effect),
+        awaitCancellation: () => Effect.never,
+        deferFenced: (fence) =>
+          Effect.sync(() => {
+            deferred.push(fence);
+            return true;
+          }),
+        retry: () => Effect.die("Policy availability must not spend retry attempts."),
+        fail: () => Effect.die("Unavailable policy must keep pending work."),
+        succeed: () => Effect.die("Unavailable policy must not complete pending work."),
+      });
+      const worker = EffectWorker.layerWithOptions({ workerId, maxAttempts: 5 }).pipe(
+        Layer.provide(Layer.merge(outbox, executor)),
+      );
+      assert.isTrue(
+        yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(
+          Effect.flatMap((service) => service.runOnce()),
+          Effect.provide(worker),
+        ),
+      );
+      assert.deepEqual(yield* Ref.get(events), [operation]);
+      assert.deepEqual(deferred, [
+        { effectId: effect.id, workerId, attemptCount: 5, delayMs: 30_000 },
+      ]);
+    }),
 );
 
 it.effect("keeps requeueing a failed claim while the database is locked", () =>

@@ -19,6 +19,9 @@ import { WS_METHODS } from "./rpc.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
+  [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: AuthOrchestrationOperateScope,
+  [ORCHESTRATION_V2_WS_METHODS.launchThread]: AuthOrchestrationOperateScope,
+  [ORCHESTRATION_V2_WS_METHODS.getThreadPolicy]: AuthOrchestrationReadScope,
   [WS_METHODS.pluginsCommand]: AuthOrchestrationOperateScope,
   [WS_METHODS.providerAuthRemoveMethod]: AuthProvidersManageScope,
   // An MCP sign-in stores a credential for the agent, as an account sign-in does.
@@ -112,11 +115,31 @@ export type ClientGuardedRpcTag = keyof typeof CLIENT_GUARDED_RPC_SCOPES;
 const decodePrepareThread = Schema.decodeUnknownSync(GitPreparePullRequestThreadInput);
 const decodeStackedAction = Schema.decodeUnknownSync(GitRunStackedActionInput);
 const decodeLinkPairing = Schema.decodeUnknownSync(PeerLinkLinkPairingInput);
+const hasPolicySelection = Schema.is(Schema.Struct({ policySelection: Schema.Unknown }));
+const isThreadPolicyMutation = Schema.is(
+  Schema.Union([
+    Schema.Struct({ type: Schema.Literal("thread.policy.rebind") }),
+    Schema.Struct({ type: Schema.Literal("thread.create"), policySelection: Schema.Unknown }),
+  ]),
+);
 
 export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  // Policy mutations join the incremental client guard without changing legacy dispatch flows.
+  if (
+    method === ORCHESTRATION_V2_WS_METHODS.dispatchCommand &&
+    input !== undefined &&
+    !isThreadPolicyMutation(input)
+  )
+    return [];
+  if (
+    method === ORCHESTRATION_V2_WS_METHODS.launchThread &&
+    input !== undefined &&
+    !hasPolicySelection(input)
+  )
+    return [];
   if (method === WS_METHODS.gitPreparePullRequestThread && input !== undefined) {
     const payload = decodePrepareThread(input);
     if (payload.mode === "worktree" && payload.threadId !== undefined)

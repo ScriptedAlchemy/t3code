@@ -311,6 +311,11 @@ export function applyOrchestrationV2ProjectionEvent(
   const partialTimeline = options?.partialTimeline === true;
   const latestLocalTurnOrdinal = options?.latestLocalTurnOrdinal;
   const base = { ...projection, updatedAt: event.occurredAt };
+  // Only policy-bound can change this identity; background metadata may carry an older copy.
+  const preservePolicy = (thread: OrchestrationV2ThreadProjection["thread"]) =>
+    projection.thread.policyBinding === undefined
+      ? thread
+      : { ...thread, policyBinding: projection.thread.policyBinding };
   switch (event.type) {
     case "thread.pull-request-link-updated":
       return {
@@ -335,18 +340,27 @@ export function applyOrchestrationV2ProjectionEvent(
     case "thread.model-selection-updated":
     case "thread.provider-switched":
     case "thread.guest-share-updated":
-      return { ...base, thread: event.payload };
+      return { ...base, thread: preservePolicy(event.payload) };
+    case "thread.policy-bound":
+      return {
+        ...base,
+        thread: {
+          ...base.thread,
+          policyBinding: event.payload.binding,
+          updatedAt: event.occurredAt,
+        },
+      };
     // Reordering and PR refreshes keep the orchestrator's activity time, as the server does.
     case "thread.active-reordered":
     case "thread.pull-request-synced":
     case "thread.issue-synced":
-      return { ...base, thread: event.payload, updatedAt: event.payload.updatedAt };
+      return { ...base, thread: preservePolicy(event.payload), updatedAt: event.payload.updatedAt };
     // Visited tracking, tags and tool overrides are not activity: skip the updatedAt bump.
     case "thread.visited":
     case "thread.tags-updated":
     case "thread.tool-overrides-updated":
     case "thread.marked-unread":
-      return { ...projection, thread: event.payload };
+      return { ...projection, thread: preservePolicy(event.payload) };
     case "thread.visit-recorded":
       return {
         ...projection,

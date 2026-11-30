@@ -1,0 +1,90 @@
+import { describe, expect, it } from "@effect/vitest";
+import * as Schema from "effect/Schema";
+
+import {
+  BUILTIN_CHAT_POLICY_BINDING,
+  ThreadKindDeclaration,
+  ThreadPolicyBinding,
+  ThreadPolicyHistoryInput,
+  threadPolicyBindingOf,
+} from "./threadPolicy.ts";
+import { OrchestrationV2AppThreadJson, OrchestrationV2DomainEventJson } from "./orchestrationV2.ts";
+
+const decodeThread = Schema.decodeUnknownSync(OrchestrationV2AppThreadJson);
+const encodeThread = Schema.encodeSync(OrchestrationV2AppThreadJson);
+const decodeEvent = Schema.decodeUnknownSync(OrchestrationV2DomainEventJson);
+const decodeBinding = Schema.decodeUnknownSync(ThreadPolicyBinding);
+const bindingJson = Schema.fromJsonString(ThreadPolicyBinding);
+const encodeBindingJson = Schema.encodeSync(bindingJson);
+const decodeBindingJson = Schema.decodeUnknownSync(bindingJson);
+const decodeHistoryInput = Schema.decodeUnknownSync(ThreadPolicyHistoryInput);
+const decodeDeclaration = Schema.decodeUnknownSync(ThreadKindDeclaration, {
+  onExcessProperty: "error",
+});
+
+describe("thread policy wire compatibility", () => {
+  it("decodes retained ordinary thread events without changing their kind identity", () => {
+    const thread = decodeThread({
+      id: "legacy-thread",
+      projectId: "project",
+      title: "Existing conversation",
+      createdBy: "user",
+      creationSource: "web",
+      providerInstanceId: "codex",
+      modelSelection: { instanceId: "codex", model: "gpt-5.4" },
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: null,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: "legacy-thread" },
+      forkedFrom: null,
+      createdAt: "2026-11-30T00:00:00.000Z",
+      updatedAt: "2026-11-30T00:00:00.000Z",
+      archivedAt: null,
+      deletedAt: null,
+    });
+    const event = decodeEvent({
+      id: "legacy-created",
+      threadId: thread.id,
+      occurredAt: "2026-11-30T00:00:00.000Z",
+      type: "thread.created",
+      payload: encodeThread(thread),
+    });
+    expect(event.type).toBe("thread.created");
+    expect(thread.policyBinding).toBeUndefined();
+    expect(threadPolicyBindingOf(thread)).toEqual(BUILTIN_CHAT_POLICY_BINDING);
+    expect(Object.isFrozen(BUILTIN_CHAT_POLICY_BINDING.config)).toBe(true);
+  });
+
+  it("retains a selected identity and rejects unbounded configuration or invalid revisions", () => {
+    const binding = {
+      kind: { pluginId: "fixture.workflow", localId: "review", contractVersion: "1" },
+      configVersion: 2,
+      config: { threshold: 4, nested: { enabled: true } },
+      revision: 7,
+    };
+    expect(decodeBindingJson(encodeBindingJson(binding))).toEqual(binding);
+    expect(() => decodeBinding({ ...binding, revision: 0 })).toThrow();
+    expect(() => decodeBinding({ ...binding, config: "😀".repeat(17_000) })).toThrow();
+    expect(() => decodeHistoryInput({ threadId: "thread", limit: 101 })).toThrow();
+  });
+
+  it("refuses unsupported policy implementations instead of silently treating them as builtin", () => {
+    const builtin = { type: "builtin", localId: "chat", contractVersion: "1" };
+    const declaration = {
+      localId: "review",
+      contractVersion: "1",
+      configVersion: 1,
+      routing: builtin,
+      continuation: builtin,
+    };
+    expect(decodeDeclaration(declaration)).toEqual(declaration);
+    expect(() =>
+      decodeDeclaration({
+        ...declaration,
+        routing: { ...builtin, handler: "custom-routing" },
+      }),
+    ).toThrow();
+  });
+});

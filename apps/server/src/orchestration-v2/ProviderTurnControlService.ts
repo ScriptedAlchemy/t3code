@@ -8,6 +8,8 @@ import {
   ProviderTurnId,
   RunAttemptId,
   ThreadId,
+  ThreadPolicyBinding,
+  threadPolicyBindingOf,
   withMessageSenderNote,
 } from "@t3tools/contracts";
 import type * as DateTime from "effect/DateTime";
@@ -24,6 +26,7 @@ import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
+import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import {
   handoffBudget,
   DEFAULT_HANDOFF_TOKEN_CAP,
@@ -56,6 +59,7 @@ export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnCon
 ) {}
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlError);
+const sameThreadPolicyBinding = Schema.toEquivalence(ThreadPolicyBinding);
 
 export interface ProviderTurnControlServiceV2Shape {
   readonly interrupt: (input: {
@@ -132,6 +136,7 @@ export const layer: Layer.Layer<
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
     const featureContext = yield* Effect.serviceOption(ContextCoordinator.ContextCoordinator);
+    const threadPolicies = yield* Effect.serviceOption(ThreadPolicyRegistry.ThreadPolicyRegistry);
 
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
       readonly threadId: ThreadId;
@@ -427,6 +432,24 @@ export const layer: Layer.Layer<
       ),
       steer: Effect.fn("ProviderTurnControlService.steer")(
         function* (input) {
+          const thread = yield* projections.getThread(input.threadId);
+          const policy = yield* ThreadPolicyRegistry.resolveThreadPolicy(
+            threadPolicyBindingOf(thread),
+            Option.getOrUndefined(threadPolicies),
+          );
+          const assertPolicy = Effect.fn("ProviderTurnControlService.assertThreadPolicy")(
+            function* () {
+              const current = yield* projections.getThread(input.threadId);
+              if (
+                current.deletedAt !== null ||
+                !sameThreadPolicyBinding(threadPolicyBindingOf(current), policy.binding) ||
+                !policy.isCurrent()
+              )
+                return yield* new ThreadPolicyRegistry.ThreadPolicyResolutionError({
+                  reason: "stale",
+                });
+            },
+          );
           const context = yield* projections.getProviderControlContext(input.threadId, input);
           const ownership = context.message?.delegatedCompletion;
           if (ownership !== undefined) {
@@ -467,8 +490,11 @@ export const layer: Layer.Layer<
             }),
           );
           const session = loaded.session.value;
-          const send = (context: string) =>
-            session.steerTurn({
+          const send = Effect.fn("ProviderTurnControlService.sendWithPolicy")(function* (
+            context: string,
+          ) {
+            yield* assertPolicy();
+            return yield* session.steerTurn({
               threadId: input.threadId,
               runId: run.id,
               providerThread: loaded.providerThread,
@@ -491,9 +517,9 @@ export const layer: Layer.Layer<
                   : { senderThreadId: message.senderThreadId }),
               },
             });
+          });
           const operation = Option.isSome(featureContext)
             ? Effect.gen(function* () {
-                const thread = yield* projections.getThread(input.threadId);
                 const attemptId = run.activeAttemptId;
                 if (attemptId === null)
                   return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
@@ -532,6 +558,11 @@ export const layer: Layer.Layer<
                       const currentThread = yield* projections.getThread(input.threadId);
                       return (
                         currentThread.deletedAt === null &&
+                        sameThreadPolicyBinding(
+                          threadPolicyBindingOf(currentThread),
+                          policy.binding,
+                        ) &&
+                        policy.isCurrent() &&
                         currentThread.projectId === thread.projectId &&
                         current.run?.id === run.id &&
                         current.run.activeAttemptId === run.activeAttemptId &&
@@ -550,7 +581,10 @@ export const layer: Layer.Layer<
                   },
                   send,
                   (error) =>
-                    error._tag === "ProviderAdapterSteerDeclinedError" ? "unsent" : "uncertain",
+                    error._tag === "ProviderAdapterSteerDeclinedError" ||
+                    error._tag === "ThreadPolicyResolutionError"
+                      ? "unsent"
+                      : "uncertain",
                 );
               })
             : send("");

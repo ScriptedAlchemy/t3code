@@ -1104,6 +1104,26 @@ export function createEnvironmentRpcSubscriptionAtomFamily<
   });
 }
 
+export const withEnvironmentRpcPermissions =
+  <R, ER>(
+    runtime: Atom.AtomRuntime<EnvironmentRegistry.EnvironmentRegistry | R, ER>,
+    registry: AtomRegistry.AtomRegistry,
+    environmentId: EnvironmentIdType,
+    method: EnvironmentUnaryRpcTag,
+    input: unknown,
+  ) =>
+  <A, E, R2>(operation: Effect.Effect<A, E, R2>) =>
+    createCommandPermissions(runtime, method)
+      .authorize(registry, environmentId, input)
+      .pipe(
+        Effect.andThen(operation),
+        // Routing requires consent on the origin as well as the actual destination.
+        Effect.provideService(RpcPermissionGuard, {
+          authorize: (id, tag, payload) =>
+            createCommandPermissions(runtime, tag).authorize(registry, id, payload),
+        }),
+      );
+
 export function createEnvironmentRpcCommand<
   R,
   ER,
@@ -1167,19 +1187,13 @@ export function createEnvironmentRpcCommand<
         input,
       };
       let started: Started | undefined;
-      // Routing requires consent on the origin as well as the actual destination.
-      // The transport check below deliberately checks the destination again.
-      return permissions.authorize(registry, environmentId, input).pipe(
-        Effect.andThen(() => {
-          started = options.onStart?.(target, registry);
-          return (
-            options.execute?.(input, registry, environmentId) ?? requestGuarded(options.tag, input)
-          );
-        }),
-        Effect.provideService(RpcPermissionGuard, {
-          authorize: (id, method, payload) =>
-            createCommandPermissions(runtime, method).authorize(registry, id, payload),
-        }),
+      return Effect.suspend(() => {
+        started = options.onStart?.(target, registry);
+        return (
+          options.execute?.(input, registry, environmentId) ?? requestGuarded(options.tag, input)
+        );
+      }).pipe(
+        withEnvironmentRpcPermissions(runtime, registry, environmentId, options.tag, input),
         Effect.tap(
           (result) => options.onSuccess?.(target, registry, result, started) ?? Effect.void,
         ),

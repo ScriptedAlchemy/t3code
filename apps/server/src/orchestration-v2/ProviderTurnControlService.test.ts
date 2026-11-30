@@ -6,6 +6,7 @@ import {
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
+  type ThreadPolicyBinding,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -27,6 +28,7 @@ import * as Stream from "effect/Stream";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
+import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -154,6 +156,8 @@ function layerProjectionStore(
       getThreadLinkMetadata: () => Effect.die("unused getThreadLinkMetadata"),
       findGuestShareThreadId: () => Effect.die("unused findGuestShareThreadId"),
       getThread,
+      getThreadPolicyHistory: () => Effect.die("unused policy history"),
+      assertThreadPolicyRebindAllowed: () => Effect.die("unused policy rebind"),
       findThread: () => Effect.die("unused findThread"),
       getSettlementCandidates: () => Effect.die("unused getSettlementCandidates"),
       getThreadsWithPullRequests: () => Effect.die("unused getThreadsWithPullRequests"),
@@ -410,27 +414,29 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
     const layerControl = ProviderTurnControlService.layer.pipe(
       Layer.provide(
         Layer.mergeAll(
-          layerProjectionStore(() =>
-            Effect.succeed({
-              providerThread,
-              providerTurn: projection.providerTurns[0],
-              attempt: projection.attempts[0],
-              message: {
-                id: MessageId.make("message:steer-app-context"),
-                text: "What did the app report?",
-                attachments: [],
-                createdBy: "agent",
-                creationSource: "mcp",
-                senderThreadId: ThreadId.make("thread:steer-sender"),
-              } as unknown as NonNullable<
-                ProjectionStore.ProjectionProviderControlContext["message"]
-              >,
-              run: {
-                id: RunId.make("run:steer-app-context"),
-                status: "running",
-                activeAttemptId: attemptId,
-              } as OrchestrationV2Run,
-            }),
+          layerProjectionStore(
+            () =>
+              Effect.succeed({
+                providerThread,
+                providerTurn: projection.providerTurns[0],
+                attempt: projection.attempts[0],
+                message: {
+                  id: MessageId.make("message:steer-app-context"),
+                  text: "What did the app report?",
+                  attachments: [],
+                  createdBy: "agent",
+                  creationSource: "mcp",
+                  senderThreadId: ThreadId.make("thread:steer-sender"),
+                } as unknown as NonNullable<
+                  ProjectionStore.ProjectionProviderControlContext["message"]
+                >,
+                run: {
+                  id: RunId.make("run:steer-app-context"),
+                  status: "running",
+                  activeAttemptId: attemptId,
+                } as OrchestrationV2Run,
+              }),
+            () => Effect.succeed(projection.thread),
           ),
           layerSessions(sessionId, runtime),
           Layer.mock(EventSink.EventSinkV2)({}),
@@ -486,6 +492,9 @@ it.effect.each([
   "attempt-replaced",
   "provider-rebound",
   "scope-read-failed",
+  "policy-unloaded",
+  "policy-rebound",
+  "policy-missing",
 ] as const)("checks federated context at the real steering boundary: %s", (change) =>
   Effect.gen(function* () {
     const now = yield* DateTime.now;
@@ -502,7 +511,27 @@ it.effect.each([
       nativeThreadRef: { driver, nativeId: "native-thread:federated-steer", strength: "strong" },
     } as OrchestrationV2ProviderThread;
     const projection = makeProjection({ now, threadId, providerThread, providerTurnId, attemptId });
-    let thread = projection.thread;
+    const binding: ThreadPolicyBinding = {
+      kind: { pluginId: "example/thread-kind", localId: "review", contractVersion: "1" },
+      configVersion: 1,
+      config: { label: "review" },
+      revision: 3,
+    };
+    let thread = { ...projection.thread, policyBinding: binding };
+    let policyLive = true;
+    const registry = ThreadPolicyRegistry.ThreadPolicyRegistry.of({
+      configure: () => Effect.void,
+      ready: Effect.void,
+      finish: Effect.void,
+      register: () => Effect.void,
+      resolve: (selected) =>
+        Effect.succeed({
+          binding: selected,
+          releaseId: "review-1",
+          generation: "review-generation-1",
+          isCurrent: () => policyLive,
+        }),
+    });
     let current: ProjectionStore.ProjectionProviderControlContext = {
       providerThread,
       providerTurn: projection.providerTurns[0],
@@ -581,9 +610,15 @@ it.effect.each([
             case "scope-read-failed":
               failScopeRead = true;
               break;
+            case "policy-unloaded":
+              policyLive = false;
+              break;
+            case "policy-rebound":
+              thread = { ...thread, policyBinding: { ...binding, revision: 4 } };
+              break;
           }
           assert.equal(yield* input.isCurrent, change === "ready" || change === "required-source");
-          if (change !== "ready")
+          if (change !== "ready" && change !== "policy-unloaded" && change !== "policy-rebound")
             return yield* new ContextCoordinator.ContextPreparationError({
               reason: change === "required-source" ? "unavailable" : "stale",
               pluginId: "example/required-policy",
@@ -605,6 +640,9 @@ it.effect.each([
             forThread: () => Effect.succeed([]),
           }),
           Layer.succeed(ContextCoordinator.ContextCoordinator, coordinator),
+          change === "policy-missing"
+            ? Layer.empty
+            : Layer.succeed(ThreadPolicyRegistry.ThreadPolicyRegistry, registry),
         ),
       ),
     );
@@ -617,7 +655,12 @@ it.effect.each([
         messageId,
       });
     }).pipe(Effect.provide(layerControl), Effect.result);
-    assert.equal(captured.length, 1);
+    assert.equal(captured.length, change === "policy-missing" ? 0 : 1);
+    if (change === "policy-missing") {
+      assert.equal(result._tag, "Failure");
+      assert.deepEqual(steered, []);
+      return;
+    }
     assert.deepEqual(captured[0]!.turn, {
       threadId,
       projectId: projection.thread.projectId,

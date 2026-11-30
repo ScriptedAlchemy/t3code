@@ -17,6 +17,9 @@ import {
   AuthProvidersManageScope,
   AuthSettingsWriteScope,
   AuthSourceControlWriteScope,
+  BUILTIN_CHAT_POLICY_BINDING,
+  CommandId,
+  MessageId,
   ThreadId,
   EnvironmentId,
   ORCHESTRATION_V2_WS_METHODS,
@@ -24,6 +27,10 @@ import {
   WS_METHODS,
   type AuthSessionState,
   type PeerLinkSummary,
+  type OrchestrationV2Command,
+  type OrchestrationV2ShellSnapshot,
+  type OrchestrationV2ThreadLaunchInput,
+  type ThreadPolicyHistoryInput,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -36,6 +43,10 @@ import { createCommandPermissions } from "./commandPermissions.ts";
 import { createEnvironmentRpcCommand, runAtomCommand } from "./runtime.ts";
 import { AVAILABLE_CONNECTION_STATE, BearerConnectionTarget } from "../connection/model.ts";
 import { createPeerLinkEnvironmentAtoms } from "./peerLinks.ts";
+import { createThreadEnvironmentAtoms } from "./threadCommands.ts";
+import type { EnvironmentShellStatus } from "./shell.ts";
+import type { CreateThreadInput, StartThreadTurnInput } from "../operations/commands.ts";
+import { v2Projection } from "./orchestrationV2TestFixtures.ts";
 
 vi.mock("./session.ts", () => ({
   createEnvironmentSessionAtoms: () => ({ sessionStateAtom: sessions }),
@@ -70,6 +81,203 @@ const setup = Effect.gen(function* () {
 });
 
 describe("command permissions", () => {
+  it.effect(
+    "guards policy selection and rebinding while keeping unavailable history readable",
+    () =>
+      Effect.gen(function* () {
+        const registry = yield* setup;
+        const writes: OrchestrationV2Command[] = [];
+        const launches: OrchestrationV2ThreadLaunchInput[] = [];
+        const reads: ThreadPolicyHistoryInput[] = [];
+        let uploads = 0;
+        const policyBinding = {
+          ...BUILTIN_CHAT_POLICY_BINDING,
+          kind: { pluginId: "example/thread-kind", localId: "review", contractVersion: "1" },
+          revision: 3,
+        };
+        const session = {
+          client: {
+            [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: (command: OrchestrationV2Command) =>
+              Effect.sync(() => {
+                writes.push(command);
+                return { sequence: 7 };
+              }),
+            [ORCHESTRATION_V2_WS_METHODS.getThreadPolicy]: (input: ThreadPolicyHistoryInput) =>
+              Effect.sync(() => {
+                reads.push(input);
+                return {
+                  binding: policyBinding,
+                  availability: { available: false as const, reason: "unavailable" as const },
+                  history: { entries: [], nextBeforeRevision: null },
+                };
+              }),
+            [ORCHESTRATION_V2_WS_METHODS.launchThread]: (input: OrchestrationV2ThreadLaunchInput) =>
+              Effect.sync(() => {
+                launches.push(input);
+                return { threadId: input.threadId, projection: v2Projection, resumed: false };
+              }),
+            [WS_METHODS.assetsPersistChatAttachments]: () =>
+              Effect.sync(() => {
+                uploads += 1;
+                return { attachments: [] };
+              }),
+          },
+        } as unknown as RpcSession;
+        const supervisor = {
+          target: { environmentId: other, label: "routed destination" },
+          session: yield* SubscriptionRef.make(Option.some(session)),
+        } as unknown as EnvironmentSupervisor["Service"];
+        const commandRuntime = Atom.runtime(
+          Layer.succeed(EnvironmentRegistry, {
+            run: (_id: EnvironmentId, effect: Effect.Effect<unknown>) =>
+              Effect.provideService(effect, EnvironmentSupervisor, supervisor),
+          } as unknown as EnvironmentRegistry["Service"]),
+        );
+        const commands = createThreadEnvironmentAtoms(
+          commandRuntime,
+          Atom.family((_id: EnvironmentId) => Atom.make<OrchestrationV2ShellSnapshot | null>(null)),
+          Atom.family((_id: EnvironmentId) => Atom.make<EnvironmentShellStatus>("live")),
+        );
+        const read = { threadId: ThreadId.make("thread:policy"), beforeRevision: 4, limit: 10 };
+        const rebind = {
+          type: "thread.policy.rebind" as const,
+          commandId: CommandId.make("command:policy-rebind"),
+          threadId: read.threadId,
+          expectedBindingRevision: 3,
+          selection: BUILTIN_CHAT_POLICY_BINDING,
+        };
+        const create: CreateThreadInput = {
+          commandId: CommandId.make("command:policy-create"),
+          threadId: v2Projection.thread.id,
+          projectId: v2Projection.thread.projectId,
+          title: "Review",
+          modelSelection: v2Projection.thread.modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+          policySelection: policyBinding,
+        };
+        const launch: StartThreadTurnInput = {
+          commandId: CommandId.make("command:policy-launch"),
+          threadId: create.threadId,
+          runtimeMode: create.runtimeMode,
+          interactionMode: create.interactionMode,
+          resendAfterSocketLoss: false,
+          bootstrap: { createThread: { ...create, createdAt: "2026-11-30T00:00:00.000Z" } },
+          message: {
+            messageId: MessageId.make("message:policy-launch"),
+            role: "user",
+            text: "Review these changes",
+            attachments: [
+              {
+                type: "image",
+                name: "sample.png",
+                mimeType: "image/png",
+                sizeBytes: 1,
+                dataUrl: "data:image/png;base64,AA==",
+              },
+            ],
+          },
+        };
+        const readOnly = {
+          ...grant(false),
+          scopes: [AuthOrchestrationReadScope],
+          permissions: [AuthOrchestrationReadScope],
+        };
+        registry.set(sessions(env), AsyncResult.success(readOnly));
+        registry.set(sessions(other), AsyncResult.success(readOnly));
+        const state = yield* commands.readPolicy.run(registry, { environmentId: env, input: read });
+        expect(state.availability).toEqual({ available: false, reason: "unavailable" });
+        expect(state.binding).toEqual(policyBinding);
+        expect(reads).toEqual([read]);
+        expect(
+          (yield* commands.rebindPolicy
+            .run(registry, { environmentId: env, input: rebind })
+            .pipe(Effect.flip))._tag,
+        ).toBe("EnvironmentAuthorizationError");
+        expect(writes).toEqual([]);
+        expect(
+          (yield* commands.create
+            .run(registry, { environmentId: env, input: create })
+            .pipe(Effect.flip))._tag,
+        ).toBe("EnvironmentAuthorizationError");
+        expect(
+          (yield* commands.startTurn
+            .run(registry, { environmentId: env, input: launch })
+            .pipe(Effect.flip))._tag,
+        ).toBe("EnvironmentAuthorizationError");
+        expect(writes).toEqual([]);
+        expect(launches).toEqual([]);
+        expect(uploads).toBe(0);
+        registry.set(sessions(env), AsyncResult.success(grant(true)));
+        // Origin permission cannot authorize a routed destination on its own.
+        expect(
+          (yield* commands.create
+            .run(registry, { environmentId: env, input: create })
+            .pipe(Effect.flip))._tag,
+        ).toBe("EnvironmentAuthorizationError");
+        expect(
+          (yield* commands.startTurn
+            .run(registry, {
+              environmentId: env,
+              input: { ...launch, message: { ...launch.message, attachments: [] } },
+            })
+            .pipe(Effect.flip))._tag,
+        ).toBe("EnvironmentAuthorizationError");
+        expect(
+          (yield* commands.rebindPolicy
+            .run(registry, { environmentId: env, input: rebind })
+            .pipe(Effect.flip))._tag,
+        ).toBe("EnvironmentAuthorizationError");
+        expect(writes).toEqual([]);
+        expect(launches).toEqual([]);
+        registry.set(sessions(other), AsyncResult.success(grant(true)));
+        expect(
+          yield* commands.rebindPolicy.run(registry, { environmentId: env, input: rebind }),
+        ).toEqual({ sequence: 7 });
+        expect(writes).toEqual([rebind]);
+        yield* commands.create.run(registry, { environmentId: env, input: create });
+        yield* commands.startTurn.run(registry, { environmentId: env, input: launch });
+        expect(writes[1]).toMatchObject({
+          type: "thread.create",
+          commandId: create.commandId,
+          policySelection: policyBinding,
+        });
+        expect(launches).toHaveLength(1);
+        expect(launches[0]).toMatchObject({
+          commandId: launch.commandId,
+          policySelection: policyBinding,
+        });
+        expect(uploads).toBe(1);
+        registry.set(sessions(env), AsyncResult.success(grant(false)));
+        expect(
+          (yield* commands.rebindPolicy
+            .run(registry, { environmentId: env, input: rebind })
+            .pipe(Effect.flip))._tag,
+        ).toBe("EnvironmentAuthorizationError");
+        expect(
+          (yield* commands.readPolicy
+            .run(registry, { environmentId: env, input: read })
+            .pipe(Effect.flip))._tag,
+        ).toBe("EnvironmentAuthorizationError");
+        expect(
+          (yield* commands.create
+            .run(registry, { environmentId: env, input: create })
+            .pipe(Effect.flip))._tag,
+        ).toBe("EnvironmentAuthorizationError");
+        expect(
+          (yield* commands.startTurn
+            .run(registry, { environmentId: env, input: launch })
+            .pipe(Effect.flip))._tag,
+        ).toBe("EnvironmentAuthorizationError");
+        expect(writes).toHaveLength(2);
+        expect(reads).toHaveLength(1);
+        expect(launches).toHaveLength(1);
+        expect(uploads).toBe(1);
+      }),
+  );
+
   it.effect("requires the destination read grant to refresh providers", () =>
     Effect.gen(function* () {
       const registry = yield* setup;

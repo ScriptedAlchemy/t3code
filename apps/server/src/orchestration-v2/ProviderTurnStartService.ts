@@ -23,6 +23,8 @@ import {
   RunAttemptId,
   NodeId,
   ThreadId,
+  threadPolicyBindingOf,
+  ThreadPolicyBinding,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -79,6 +81,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
+import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
@@ -116,6 +119,9 @@ class WorktreeSetupScriptFailedError extends Schema.TaggedError<WorktreeSetupScr
     return `Setup script exited with ${this.exitCode ?? "no exit code"} in '${this.worktreePath}'.`;
   }
 }
+
+const sameThreadPolicyBinding = Schema.toEquivalence(ThreadPolicyBinding);
+const isThreadPolicyResolutionError = Schema.is(ThreadPolicyRegistry.ThreadPolicyResolutionError);
 
 /** Runs that ended without completing: their provider turn may still project as running. */
 const NON_COMPLETING_TERMINAL_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
@@ -265,6 +271,7 @@ const PROMPT_REFUSAL_TAGS = [
 ] as const;
 
 const refusedBeforePrompt = (error: unknown): boolean =>
+  isThreadPolicyResolutionError(error) ||
   PROMPT_REFUSAL_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
   (isProviderAdapterTurnStartError(error) && error.refusedBeforePrompt === true) ||
   (isProviderAdapterProtocolError(error) &&
@@ -425,12 +432,50 @@ export const layer: Layer.Layer<
     const providerAuth = yield* ProviderAuthService.ProviderAuthService;
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const featureContext = yield* Effect.serviceOption(ContextCoordinator.ContextCoordinator);
+    const threadPolicies = yield* Effect.serviceOption(ThreadPolicyRegistry.ThreadPolicyRegistry);
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
     const restoreMissingWorktree = yield* makeRestoreMissingWorktree;
     const worktreeRestore = yield* ThreadWorktreeRestore;
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+
+    const checkThreadPolicy = Effect.fn("ProviderTurnStartService.assertThreadPolicy")(
+      function* (input: {
+        readonly threadId: ThreadId;
+        readonly policy: ThreadPolicyRegistry.ThreadPolicyPin;
+      }) {
+        const { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
+        if (
+          thread.deletedAt !== null ||
+          !sameThreadPolicyBinding(threadPolicyBindingOf(thread), input.policy.binding) ||
+          !input.policy.isCurrent()
+        )
+          return yield* new ThreadPolicyRegistry.ThreadPolicyResolutionError({ reason: "stale" });
+      },
+    );
+    const checkProviderThreadPolicy = Effect.fn("ProviderTurnStartService.assertProviderPolicy")(
+      (input: {
+        readonly threadId: ThreadId;
+        readonly policy: ThreadPolicyRegistry.ThreadPolicyPin;
+        readonly runId: RunId;
+        readonly providerThreadId: OrchestrationV2ProviderThread["id"];
+        readonly driver: OrchestrationV2ProviderThread["driver"];
+      }) =>
+        checkThreadPolicy(input).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderAdapter.ProviderAdapterTurnStartError({
+                driver: input.driver,
+                threadId: input.threadId,
+                providerThreadId: input.providerThreadId,
+                runId: input.runId,
+                cause,
+                refusedBeforePrompt: true,
+              }),
+          ),
+        ),
+    );
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -525,18 +570,22 @@ export const layer: Layer.Layer<
         input: Parameters<ProviderAdapter.ProviderAdapterV2SessionRuntime["startTurn"]>[0],
         compact?: boolean,
       ) => ReturnType<ProviderAdapter.ProviderAdapterV2SessionRuntime["startTurn"]>,
+      assertPolicy: Effect.Effect<void, ProviderAdapter.ProviderAdapterTurnStartError>,
     ) => {
       let deliver: typeof startWithHandoffs | undefined = startWithHandoffs;
       const start = (
         input: Parameters<ProviderAdapter.ProviderAdapterV2SessionRuntime["startTurn"]>[0],
         compact = false,
       ) =>
-        Effect.suspend(() => {
-          if (deliver !== undefined) return deliver(input, compact);
-          return compact && session.compactThread !== undefined
-            ? session.compactThread(input)
-            : session.startTurn(input);
-        }).pipe(
+        assertPolicy.pipe(
+          Effect.andThen(
+            Effect.suspend(() => {
+              if (deliver !== undefined) return deliver(input, compact);
+              return compact && session.compactThread !== undefined
+                ? session.compactThread(input)
+                : session.startTurn(input);
+            }),
+          ),
           Effect.ensuring(
             Effect.sync(() => {
               deliver = undefined;
@@ -548,20 +597,24 @@ export const layer: Layer.Layer<
         startTurn: (input: Parameters<typeof session.startTurn>[0]) => start(input),
         // Pending context can prompt a resume, so even a session without native resume takes one.
         resumeTurn: (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
-          session.resumeTurn === undefined && deliver === undefined
-            ? Effect.fail(
-                new ProviderAdapter.ProviderAdapterTurnStartError({
-                  driver: session.driver,
-                  threadId: input.threadId,
-                  providerThreadId: input.providerThread.id,
-                  runId: input.runId,
-                  cause: new ProviderAdapter.ProviderResumeUnsupportedError({
-                    driver: session.driver,
-                    providerThreadId: input.providerThread.id,
-                  }),
-                }),
-              )
-            : start(ProviderAdapter.resumeTurnInput(input)),
+          Effect.suspend(() =>
+            deliver === undefined
+              ? session.resumeTurn !== undefined
+                ? assertPolicy.pipe(Effect.andThen(() => session.resumeTurn!(input)))
+                : Effect.fail(
+                    new ProviderAdapter.ProviderAdapterTurnStartError({
+                      driver: session.driver,
+                      threadId: input.threadId,
+                      providerThreadId: input.providerThread.id,
+                      runId: input.runId,
+                      cause: new ProviderAdapter.ProviderResumeUnsupportedError({
+                        driver: session.driver,
+                        providerThreadId: input.providerThread.id,
+                      }),
+                    }),
+                  )
+              : start(ProviderAdapter.resumeTurnInput(input)),
+          ),
         ...(session.compactThread === undefined
           ? {}
           : {
@@ -676,6 +729,7 @@ export const layer: Layer.Layer<
         readonly willRetry?: boolean;
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
+      policy: ThreadPolicyRegistry.ThreadPolicyPin,
     ) {
       const { runId, threadId } = input;
       const projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
@@ -687,6 +741,8 @@ export const layer: Layer.Layer<
         return;
       }
       captureStartingRun(run);
+      const assertPolicy = checkThreadPolicy({ threadId, policy });
+      yield* assertPolicy;
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
       const providerThread = projection.providerThreads.find(
@@ -2464,6 +2520,7 @@ export const layer: Layer.Layer<
       };
       const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
         function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
+          yield* assertPolicy;
           const { providerThread: targetThread, retryHandoff } = deliveryTarget;
           const featureTurn: ContextCoordinator.ContextTurn = {
             threadId: projection.thread.id,
@@ -2493,10 +2550,14 @@ export const layer: Layer.Layer<
               ? {}
               : {
                   inject: (history: ProviderAdapter.ProviderAdapterV2HistoricalContext) =>
-                    session.injectHistory!({
-                      providerThread: targetThread,
-                      ...history,
-                    }),
+                    assertPolicy.pipe(
+                      Effect.andThen(() =>
+                        session.injectHistory!({
+                          providerThread: targetThread,
+                          ...history,
+                        }),
+                      ),
+                    ),
                 }),
             persist: persistHandoff,
           });
@@ -2530,9 +2591,10 @@ export const layer: Layer.Layer<
                   (missed) =>
                     !turnInput.message.attachments.some((current) => current.id === missed.id),
                 );
-          const sendWithContext = Effect.fn("ProviderTurnStartService.sendWithContext")((
+          const sendWithContext = Effect.fn("ProviderTurnStartService.sendWithContext")(function* (
             pluginContext: string,
-          ) => {
+          ) {
+            yield* assertPolicy;
             const context = [builtinContext, pluginContext]
               .filter((part) => part !== "")
               .join("\n\n");
@@ -2566,7 +2628,7 @@ export const layer: Layer.Layer<
                       ? {}
                       : { inlineContextLength: text.length - userText.length }),
                   });
-            return operation;
+            return yield* operation;
           });
           const operation =
             !compact && !slashCommand && Option.isSome(featureContext)
@@ -2600,6 +2662,11 @@ export const layer: Layer.Layer<
                       );
                       return (
                         current.thread.deletedAt === null &&
+                        sameThreadPolicyBinding(
+                          threadPolicyBindingOf(current.thread),
+                          policy.binding,
+                        ) &&
+                        policy.isCurrent() &&
                         current.thread.projectId === projection.thread.projectId &&
                         currentRun?.activeAttemptId === attempt.id &&
                         currentRun.status === "running" &&
@@ -2797,10 +2864,17 @@ export const layer: Layer.Layer<
               }),
         ),
       );
-      const deliverySession =
-        carriesPendingContext || Option.isSome(featureContext)
-          ? makeDeliverySession(session, startWithHandoffs)
-          : session;
+      const deliverySession = makeDeliverySession(
+        session,
+        startWithHandoffs,
+        checkProviderThreadPolicy({
+          driver: session.driver,
+          threadId,
+          providerThreadId: providerThread.id,
+          runId,
+          policy,
+        }),
+      );
       return runExecution.startRootRun({
         commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
         appThread: projection.thread,
@@ -2879,16 +2953,20 @@ export const layer: Layer.Layer<
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
           const { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
+          const policy = yield* ThreadPolicyRegistry.resolveThreadPolicy(
+            threadPolicyBindingOf(thread),
+            Option.getOrUndefined(threadPolicies),
+          );
           const cwd =
             thread.worktreePath ??
             (yield* projects
               .getById(thread.projectId, { includeDeleted: true })
               .pipe(Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot)));
           // Settling a turn a restart cut off changes what a start reads, so it starts once more.
-          const startSettled = start(input, captureStartingRun).pipe(
+          const startSettled = start(input, captureStartingRun, policy).pipe(
             Effect.filterOrElse(
               (started) => started !== CUT_TURN_SETTLED,
-              () => start(input, captureStartingRun),
+              () => start(input, captureStartingRun, policy),
             ),
             Effect.map((started) => (started === CUT_TURN_SETTLED ? undefined : started)),
           );

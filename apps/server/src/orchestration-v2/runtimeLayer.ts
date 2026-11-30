@@ -3,6 +3,7 @@ import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Layer from "effect/Layer";
+import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -114,6 +115,7 @@ const layerStores = Layer.mergeAll(
 // Reuse these layer objects for admission, command execution, and task dispatch.
 export const layerFeatureDomainRegistries = Layer.merge(DomainRegistry.layer, TaskRegistry.layer);
 export const layerFeatureContextRegistry = ContextRegistry.layer;
+export const layerThreadPolicyRegistry = ThreadPolicyRegistry.layer;
 export const layerFeatureContextDeliveries = ContextDeliveryStore.layer;
 const layerFeatureContext = ContextCoordinator.layer.pipe(
   Layer.provide(Layer.merge(layerFeatureContextRegistry, layerFeatureContextDeliveries)),
@@ -214,6 +216,7 @@ const layerRunExecutionServiceProvided = RunExecutionService.layer.pipe(
 const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      layerThreadPolicyRegistry,
       layerContextHandoffServiceProvided,
       layerFeatureContext,
       layerEventSink,
@@ -233,6 +236,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
 const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      layerThreadPolicyRegistry,
       layerEventSink,
       McpAppModelContext.layer,
       layerFeatureContext,
@@ -276,6 +280,7 @@ const layerRunFinalizationServiceProvided = RunFinalizationService.layer.pipe(
 const layerOrchestratorProvided = Orchestrator.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      layerThreadPolicyRegistry,
       layerCheckpointServiceProvided,
       CommandPolicy.layer,
       layerStores,
@@ -408,6 +413,7 @@ const layerThreadTitleRegenerationProvided = ThreadTitleRegenerationService.laye
 const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
   Layer.provide(
     Layer.mergeAll(
+      layerThreadPolicyRegistry,
       layerRunFinalizationServiceProvided,
       layerCheckpointRollbackServiceProvided,
       layerProviderSessionManagerProvided,

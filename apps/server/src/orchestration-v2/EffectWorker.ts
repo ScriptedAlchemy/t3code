@@ -1,4 +1,9 @@
-import { CommandId, type RunId } from "@t3tools/contracts";
+import {
+  CommandId,
+  ThreadPolicyRefusal,
+  threadPolicyBindingOf,
+  type RunId,
+} from "@t3tools/contracts";
 import { FeatureTaskContext, type FeatureTaskClaim } from "@t3tools/plugin-api/feature-domain";
 import { FeatureGeneration, FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
 import { FeatureResources, FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
@@ -38,6 +43,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as DomainCommit from "../plugins/DomainCommit.ts";
 import * as TaskRegistry from "../plugins/TaskRegistry.ts";
 import * as GenerationPort from "../plugins/GenerationPort.ts";
+import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlService.ProviderTurnControlError);
@@ -52,6 +58,22 @@ export class OrchestrationEffectExecutionError extends Schema.TaggedError<Orches
 ) {}
 
 const isOrchestrationEffectExecutionError = Schema.is(OrchestrationEffectExecutionError);
+const isThreadPolicyResolutionError = Schema.is(ThreadPolicyRegistry.ThreadPolicyResolutionError);
+const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
+
+function isThreadPolicyFailure(error: unknown): boolean {
+  if (isThreadPolicyResolutionError(error) || isThreadPolicyRefusal(error)) return true;
+  if (
+    isOrchestrationEffectExecutionError(error) ||
+    ProviderTurnStartService.isProviderTurnStartError(error) ||
+    isProviderTurnControlError(error)
+  )
+    return isThreadPolicyFailure(error.cause);
+  return false;
+}
+
+const hasThreadPolicyFailure = (cause: Cause.Cause<unknown>) =>
+  Option.exists(Cause.findErrorOption(cause), isThreadPolicyFailure);
 
 /**
  * Do not apply this to `provider-turn.restart`: that compound effect also runs
@@ -128,14 +150,34 @@ export const layerExecutor: Layer.Layer<
     const projectionStore = yield* ProjectionStore.ProjectionStoreV2;
     const projectionMaintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
     const settings = yield* ServerSettings.ServerSettingsService;
+    const threadPolicies = yield* Effect.serviceOption(ThreadPolicyRegistry.ThreadPolicyRegistry);
+    const preflightPolicy = Effect.fn("OrchestrationEffectExecutorV2.preflightPolicy")(function* (
+      effect: EffectOutbox.OrchestrationEffectV2,
+    ) {
+      if (
+        Option.isNone(threadPolicies) ||
+        (!ownsStartingRun(effect.request) &&
+          effect.request.type !== "provider-turn.steer" &&
+          effect.request.type !== "provider-runtime.continue")
+      )
+        return;
+      const thread = yield* projectionStore.getThread(effect.threadId);
+      yield* threadPolicies.value.resolve(threadPolicyBindingOf(thread));
+    });
+    const withPolicy =
+      (effect: EffectOutbox.OrchestrationEffectV2) =>
+      <A, E, R>(operation: Effect.Effect<A, E, R>) =>
+        preflightPolicy(effect).pipe(Effect.andThen(operation));
     const startRun = (
       effect: EffectOutbox.OrchestrationEffectV2,
       runId: RunId,
       willRetry: boolean,
     ) =>
       providerTurnStart.start({ threadId: effect.threadId, runId, willRetry }).pipe(
+        withPolicy(effect),
         Effect.catchCauseIf(
-          (cause) => !willRetry && !Cause.hasInterruptsOnly(cause),
+          (cause) =>
+            !willRetry && !Cause.hasInterruptsOnly(cause) && !hasThreadPolicyFailure(cause),
           (cause) =>
             Effect.logWarning(
               "Last run start attempt failed",
@@ -189,11 +231,12 @@ export const layerExecutor: Layer.Layer<
             }).pipe(
               Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
               Effect.provideService(ServerSettings.ServerSettingsService, settings),
-              Effect.tapError(() =>
-                willRetry
+              Effect.tapError((error) =>
+                willRetry || isThreadPolicyFailure(error)
                   ? Effect.void
                   : threads.recoverDelegatedTask(effect.threadId, { sourceRunId }),
               ),
+              withPolicy(effect),
               Effect.mapError(
                 (cause) =>
                   new OrchestrationEffectExecutionError({
@@ -246,6 +289,7 @@ export const layerExecutor: Layer.Layer<
                 ),
               );
             }).pipe(
+              withPolicy(effect),
               Effect.mapError(
                 (cause) =>
                   new OrchestrationEffectExecutionError({
@@ -413,6 +457,7 @@ export const layerExecutor: Layer.Layer<
                 Effect.catch((error) =>
                   Effect.gen(function* () {
                     if (
+                      isThreadPolicyFailure(error) ||
                       !isProviderTurnControlError(error) ||
                       (!error.turnCompleted && !error.steerDeclined) ||
                       effect.request.type !== "provider-turn.steer"
@@ -493,6 +538,7 @@ export const layerExecutor: Layer.Layer<
                       );
                   }),
                 ),
+                withPolicy(effect),
                 Effect.mapError(
                   (cause) =>
                     new OrchestrationEffectExecutionError({
@@ -537,6 +583,7 @@ export const layerExecutor: Layer.Layer<
                   // Failed interruption or detach must not report the old process stopped.
                   startRun(effect, effect.request.runId, willRetry),
                 ),
+                withPolicy(effect),
                 Effect.mapError(
                   (cause) =>
                     new OrchestrationEffectExecutionError({
@@ -1230,6 +1277,23 @@ const layerWorkerWithOptions = (
               }
               return true;
             }).pipe(Effect.onError((cause) => recoverPostSuccessSettlement(effect, cause)));
+          }
+
+          if (hasThreadPolicyFailure(exit.cause)) {
+            const deferred = yield* outbox
+              .deferFenced({
+                effectId: effect.id,
+                workerId,
+                attemptCount: effect.attemptCount,
+                delayMs: 30_000,
+              })
+              .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
+            if (deferred || (yield* wasCancelled(effect.id))) return true;
+            return yield* new OrchestrationEffectWorkerError({
+              operation: "defer-policy",
+              effectId: effect.id,
+              cause: "The worker no longer owns the effect lease.",
+            });
           }
 
           const error =

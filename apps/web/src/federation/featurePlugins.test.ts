@@ -37,6 +37,24 @@ const contextFeature: FeaturePluginRelease = {
   ],
   artifacts: { node: feature.artifacts.node },
 };
+const threadKindFeature: FeaturePluginRelease = {
+  ...feature,
+  format: 7,
+  pluginId: "example/thread-kinds",
+  releaseId: "thread-kinds-v1",
+  operations: [],
+  contributions: [],
+  threadKinds: [
+    {
+      localId: "review",
+      contractVersion: "1",
+      configVersion: 1,
+      routing: { type: "builtin", localId: "chat", contractVersion: "1" },
+      continuation: { type: "builtin", localId: "chat", contractVersion: "1" },
+    },
+  ],
+  artifacts: { node: feature.artifacts.node },
+};
 const ui: UiPluginRelease = {
   format: 1,
   pluginId: "example/ui",
@@ -93,18 +111,18 @@ describe("feature UI startup", () => {
     "rejects Node-only ownership overlap before loading: feature=%s UI=%s",
     (featureEnabled, uiEnabled) => {
       const loader = vi.fn(async (release: UiPluginRelease) => moduleFor(release));
-      expect(() =>
-        initializeFederatedFeaturePlugins(
-          {
-            format: 1,
-            plugins: [
-              { enabled: uiEnabled, release: { ...ui, pluginId: contextFeature.pluginId } },
-            ],
-          },
-          { format: 1, plugins: [{ enabled: featureEnabled, release: contextFeature }] },
-          loader,
-        ),
-      ).toThrow("selected as both a UI and feature release");
+      for (const nodeFeature of [contextFeature, threadKindFeature]) {
+        expect(() =>
+          initializeFederatedFeaturePlugins(
+            {
+              format: 1,
+              plugins: [{ enabled: uiEnabled, release: { ...ui, pluginId: nodeFeature.pluginId } }],
+            },
+            { format: 1, plugins: [{ enabled: featureEnabled, release: nodeFeature }] },
+            loader,
+          ),
+        ).toThrow("selected as both a UI and feature release");
+      }
       expect(loader).not.toHaveBeenCalled();
     },
   );
@@ -117,6 +135,7 @@ describe("feature UI startup", () => {
         format: 1,
         plugins: [
           { enabled: true, release: contextFeature },
+          { enabled: true, release: threadKindFeature },
           { enabled: true, release: feature },
         ],
       },

@@ -1,4 +1,5 @@
 import {
+  threadPolicyBindingOf,
   ContextTransferId,
   OrchestrationV2Actor,
   OrchestrationV2AppThread,
@@ -108,6 +109,7 @@ export const layer: Layer.Layer<ThreadForkServiceV2> = Layer.succeed(
       } = input.sourceProjection.thread;
       const targetThread: OrchestrationV2AppThread = {
         ...inherited,
+        policyBinding: { ...threadPolicyBindingOf(input.sourceProjection.thread), revision: 1 },
         // PR context follows the conversation; watching remains the source thread's responsibility.
         pullRequests: input.sourceProjection.thread.pullRequests?.map(
           ({ watch: _watch, ...link }) => link,

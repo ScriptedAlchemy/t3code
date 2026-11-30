@@ -59,6 +59,7 @@ import * as FeatureSubscriptions from "./FeatureSubscriptions.ts";
 import * as FeatureResources from "./FeatureResources.ts";
 import * as ContextRegistry from "./ContextRegistry.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
+import * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
 import { toolName } from "./featureToolNames.ts";
 import { freezeSnapshot } from "./DomainPlanner.ts";
 
@@ -170,6 +171,7 @@ interface DomainServices {
   readonly resources?: FeatureResources.FeatureResources["Service"];
   readonly contexts?: ContextRegistry.ContextRegistry["Service"];
   readonly contextDeliveries?: ContextDeliveryStore.ContextDeliveryStore["Service"];
+  readonly threadPolicies?: ThreadPolicyRegistry.ThreadPolicyRegistry["Service"];
 }
 
 const make = Effect.fn("FeatureRuntime.make")(function* (
@@ -183,6 +185,10 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     catch: (cause) => new FeaturePluginSelectionError({ cause }),
   });
   if (domainServices?.contexts !== undefined) yield* domainServices.contexts.configure(selected);
+  if (domainServices?.threadPolicies !== undefined)
+    yield* domainServices.threadPolicies
+      .configure(selected)
+      .pipe(Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })));
   if (domainServices?.finalizations !== undefined) {
     yield* domainServices.finalizations
       .reconcile(selected)
@@ -218,6 +224,19 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       operations: Object.freeze(
         release.operations.map((operation) => Object.freeze({ ...operation })),
       ),
+      ...(release.threadKinds === undefined
+        ? {}
+        : {
+            threadKinds: Object.freeze(
+              release.threadKinds.map((kind) =>
+                Object.freeze({
+                  ...kind,
+                  routing: Object.freeze({ ...kind.routing }),
+                  continuation: Object.freeze({ ...kind.continuation }),
+                }),
+              ),
+            ),
+          }),
       ...(release.subscriptions === undefined
         ? {}
         : {
@@ -303,6 +322,10 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       }
       if (release.contexts !== undefined && domainServices?.contexts === undefined)
         return yield* new FeatureActivationError({ cause: "Feature context is unavailable." });
+      if (release.threadKinds !== undefined && domainServices?.threadPolicies === undefined)
+        return yield* new FeatureActivationError({
+          cause: "Feature thread policies are unavailable.",
+        });
       const resources =
         release.resources === undefined
           ? undefined
@@ -350,6 +373,17 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         catch: (cause) => new FeatureActivationError({ cause }),
       });
       const generation = yield* random.uuidV4();
+      for (const implementation of plugin.threadKinds ?? []) {
+        yield* domainServices!
+          .threadPolicies!.register({
+            pluginId: release.pluginId,
+            releaseId: release.releaseId,
+            generation,
+            implementation,
+            isCurrent: () => admitted && live && !closed,
+          })
+          .pipe(Scope.provide(scope));
+      }
       if (domainServices !== undefined) {
         for (const domain of plugin.domains ?? []) {
           const registration = yield* domainServices.registry
@@ -510,6 +544,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   }
 
   if (domainServices?.contexts !== undefined) yield* domainServices.contexts.finish;
+  if (domainServices?.threadPolicies !== undefined) yield* domainServices.threadPolicies.finish;
 
   const invoke = Effect.fn("FeatureRuntime.invoke")(function* (
     input: PluginOperationInput,
@@ -785,6 +820,7 @@ export const layerFromSelectionWithDomains = (
       const contextDeliveries = yield* Effect.serviceOption(
         ContextDeliveryStore.ContextDeliveryStore,
       );
+      const threadPolicies = yield* Effect.serviceOption(ThreadPolicyRegistry.ThreadPolicyRegistry);
       return yield* make(selection, remoteLoader, providerPlugins, {
         registry,
         tasks,
@@ -794,6 +830,7 @@ export const layerFromSelectionWithDomains = (
         ...(Option.isSome(resources) ? { resources: resources.value } : {}),
         ...(Option.isSome(contexts) ? { contexts: contexts.value } : {}),
         ...(Option.isSome(contextDeliveries) ? { contextDeliveries: contextDeliveries.value } : {}),
+        ...(Option.isSome(threadPolicies) ? { threadPolicies: threadPolicies.value } : {}),
       });
     }),
   );
