@@ -9,11 +9,7 @@ import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
-import {
-  loadProviderPlugins,
-  ProviderPluginError,
-  type ProviderRemoteLoader,
-} from "../plugins/providerPlugins.ts";
+import { loadProviderPlugins, ProviderPluginError } from "../plugins/providerPlugins.ts";
 import { reserveProviderOwnership } from "../plugins/providerOwnership.ts";
 
 import {
@@ -159,11 +155,6 @@ export const layerFromRemote = (
       ),
     ),
   );
-
-export const layerFromSelection = (
-  selection: ProviderPluginSelection,
-  loadRemote?: ProviderRemoteLoader,
-) => Layer.effect(ProviderDriverCatalog, loadProviderPlugins(selection, loadRemote));
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {

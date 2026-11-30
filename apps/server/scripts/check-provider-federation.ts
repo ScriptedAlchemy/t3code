@@ -213,10 +213,13 @@ export const checkProviderFederation = Effect.gen(function* () {
 
 if (import.meta.main) {
   checkProviderFederation.pipe(
-    Effect.provide(TestProviderHost.layer({ runBackgroundWork: false })),
-    Effect.provide(SecretResolver.layer({ drivers: [], secretProviders: Effect.succeed({}) })),
     Effect.scoped,
-    Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    Effect.provide(
+      Layer.mergeAll(
+        TestProviderHost.layer({ runBackgroundWork: false }),
+        SecretResolver.layer({ drivers: [], secretProviders: Effect.succeed({}) }),
+      ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
+    ),
     NodeRuntime.runMain,
   );
 }

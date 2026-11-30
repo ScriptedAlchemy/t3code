@@ -32,7 +32,6 @@
   "devDependencies": {
     "@module-federation/rsbuild-plugin": "2.9.4",
     "@rslib/core": "1.1.0",
-    "@types/node": "catalog:",
-    "vite-plus": "catalog:"
+    "@types/node": "catalog:"
   }
 }

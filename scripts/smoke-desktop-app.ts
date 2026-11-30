@@ -260,12 +260,14 @@ try {
           const field = settings.getByRole("textbox", { name, exact: true });
           await field.waitFor({ state: "visible" });
           NodeAssert.equal(await field.inputValue(), expectedValues[index]);
+          await field.scrollIntoViewIfNeeded();
         }
       } else {
         const reason = checksFixture
           ? "The client and device need the same provider plugin release."
           : "This provider's plugin is unavailable on this device.";
         await settings.getByText(reason).first().waitFor({ state: "visible" });
+        await settings.getByText(reason).last().scrollIntoViewIfNeeded();
         for (const name of fieldNames) {
           NodeAssert.equal(await settings.getByRole("textbox", { name, exact: true }).count(), 0);
         }

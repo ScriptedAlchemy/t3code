@@ -34,6 +34,8 @@ on:
       - apps/web/src/federation/**
       - apps/web/src/components/settings/ProviderSettingsPanel*
       - apps/web/src/components/settings/AddProviderInstanceDialog*
+      - apps/web/src/components/settings/ProviderInstanceCard*
+      - apps/web/src/components/settings/providerStatus*
       - apps/web/src/connection/runtime.ts
       - apps/web/src/vite-env.d.ts
       - apps/web/test/federation.*
@@ -150,6 +152,7 @@ jobs:
           vp test run --project unit --maxWorkers=2
           src/bootstrap.federation.test.ts
           src/federation/providerClients.test.ts
+          src/components/settings/providerStatus.test.ts
           src/bootstrap.test.ts
           src/main.test.ts
 

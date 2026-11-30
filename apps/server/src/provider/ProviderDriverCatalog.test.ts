@@ -5,6 +5,7 @@ import { GrokDriver } from "@t3tools/provider-grok/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
 
@@ -25,9 +26,12 @@ describe("ProviderDriverCatalog", () => {
       expect(catalog.drivers).toBe(builtIn.drivers);
       expect(catalog.usageDrivers).toBe(builtIn.usageDrivers);
     }).pipe(
-      Effect.provide(layer),
-      Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-default-" })),
-      Effect.provide(NodeServices.layer),
+      Effect.provide(
+        layer.pipe(
+          Layer.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-default-" })),
+          Layer.provide(NodeServices.layer),
+        ),
+      ),
       Effect.provideService(HostProcess.Environment, {}),
     ),
   );
@@ -84,7 +88,7 @@ describe("ProviderDriverCatalog", () => {
       "invalid defaults",
       { GrokDriver: { ...GrokDriver, defaultConfig: () => ({ binaryPath: 42 }) } },
     ],
-  ])("rejects %s without restoring the bundled driver", (_name, remote) =>
+  ] as const)("rejects %s without restoring the bundled driver", ([, remote]) =>
     Effect.gen(function* () {
       const catalog = yield* ProviderDriverCatalog;
       expect(catalog.drivers.some((driver) => driver.driverKind === "grok")).toBe(false);

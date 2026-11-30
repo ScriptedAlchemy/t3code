@@ -254,43 +254,67 @@ async function setup() {
 }
 
 describe("EnvironmentProviderSettings routing", () => {
-  it("preserves a saved plugin account without activating its incompatible editor", async () => {
-    await setup();
-    const original = getProviderPluginClients();
-    const instanceId = ProviderInstanceId.make("grok_work");
-    const driver = ProviderDriverKind.make("grok");
-    const saved = {
-      driver,
-      enabled: true,
-      displayName: "Grok work",
-      config: { binaryPath: "/saved/grok" },
-    };
-    state.settings = {
-      ...DEFAULT_UNIFIED_SETTINGS,
-      providerInstances: { [instanceId]: saved },
-    };
-    initializeProviderPluginClients([
-      {
-        pluginId: "t3/builtin",
-        releaseId: "grok-v1",
-        hostApiVersion: "1",
-        driverKinds: [driver],
-        available: true,
-      },
-    ]);
-    try {
-      await using _screen = await render(panel({ targetInstanceId: instanceId }));
-      await expect.element(page.getByRole("switch", { name: "Enable Grok work" })).toBeDisabled();
-      await expect.element(page.getByText(/Its configuration is preserved/)).toBeVisible();
-      await expect
-        .element(page.getByRole("textbox", { name: "Binary path" }))
-        .not.toBeInTheDocument();
-      expect(state.settings.providerInstances[instanceId]).toBe(saved);
-      expect(state.mutateProviderInstance).not.toHaveBeenCalled();
-    } finally {
-      initializeProviderPluginClients(original);
-    }
-  });
+  it.each([false, true])(
+    "explains a parked plugin without activating its editor (saved enabled=%s)",
+    async (enabled) => {
+      await setup();
+      const original = getProviderPluginClients();
+      const instanceId = ProviderInstanceId.make("grok_work");
+      const driver = ProviderDriverKind.make("grok");
+      const saved = {
+        driver,
+        enabled,
+        displayName: "Grok work",
+        config: { binaryPath: "/saved/grok" },
+      };
+      state.settings = {
+        ...DEFAULT_UNIFIED_SETTINGS,
+        providerInstances: { [instanceId]: saved },
+      };
+      const reason = "This provider's plugin is unavailable on this device.";
+      await setProviders([
+        {
+          ...provider(),
+          instanceId,
+          driver,
+          displayName: saved.displayName,
+          enabled: false,
+          installed: false,
+          status: "disabled",
+          availability: "unavailable",
+          unavailableReason: reason,
+          message: reason,
+          auth: { status: "authenticated", email: "previous@example.test" },
+        },
+      ]);
+      initializeProviderPluginClients([
+        {
+          pluginId: "t3/builtin",
+          releaseId: "grok-v1",
+          hostApiVersion: "1",
+          driverKinds: [driver],
+          available: true,
+        },
+      ]);
+      try {
+        await using _screen = await render(panel({ targetInstanceId: instanceId }));
+        await expect.element(page.getByRole("switch", { name: "Enable Grok work" })).toBeDisabled();
+        await expect.element(page.getByText(/Its configuration is preserved/)).toBeVisible();
+        const status = page.getByRole("heading", { name: "Status", exact: true });
+        await expect.element(status).toBeVisible();
+        const statusRow = page.elementLocator(status.element().parentElement!);
+        await expect.element(statusRow.getByText("Unavailable", { exact: true })).toBeVisible();
+        await expect.element(statusRow.getByText(reason, { exact: false })).toBeVisible();
+        await expect
+          .element(page.getByRole("textbox", { name: "Binary path" }))
+          .not.toBeInTheDocument();
+        expect(state.settings.providerInstances[instanceId]).toBe(saved);
+        expect(state.mutateProviderInstance).not.toHaveBeenCalled();
+      } finally {
+        initializeProviderPluginClients(original);
+      }
+    },
+  );
 
   it("does not substitute another account when the requested instance was removed", async () => {
     await setup();
