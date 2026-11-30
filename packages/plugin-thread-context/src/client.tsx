@@ -9,6 +9,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { threadContextIdentity } from "./identity.ts";
 import { threadContextOperation } from "./operation.ts";
+import styles from "./thread-context.module.css";
 
 function InsertThreadContext() {
   const client = useFeatureClient();
@@ -124,7 +125,7 @@ function InsertThreadContext() {
   };
 
   return (
-    <>
+    <div className={styles.action} data-testid="federated-thread-context-item">
       <ComposerParts.ActionButton
         data-testid="federated-thread-context"
         disabled={busy || !snapshot.canEdit || !available}
@@ -133,11 +134,11 @@ function InsertThreadContext() {
         {busy ? "Reading thread…" : "Insert thread context"}
       </ComposerParts.ActionButton>
       {message !== null && (
-        <span role="status" data-testid="federated-thread-context-status">
+        <span className={styles.status} role="status" data-testid="federated-thread-context-status">
           {message}
         </span>
       )}
-    </>
+    </div>
   );
 }
 

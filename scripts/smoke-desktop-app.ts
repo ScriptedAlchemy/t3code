@@ -403,16 +403,21 @@ try {
         const featureManifestUrl = "t3code://app/federation/thread-context/mf-manifest.json";
         const manifest = (await (await requireResponse(featureManifestUrl)).json()) as {
           metaData: { remoteEntry: { path: string; name: string } };
-          exposes: Array<{ path: string; assets: { js: { sync: string[] } } }>;
+          exposes: Array<{
+            path: string;
+            assets: { js: { sync: string[] }; css: { sync: string[] } };
+          }>;
         };
         const featureUi = manifest.exposes.find((entry) => entry.path === "./ui");
         NodeAssert.ok(
           featureUi?.assets.js.sync.length,
           "The feature must load its emitted UI chunks.",
         );
+        NodeAssert.ok(featureUi.assets.css.sync.length, "The feature must load its emitted CSS.");
         const featureAssets = [
           manifest.metaData.remoteEntry.path + manifest.metaData.remoteEntry.name,
           ...featureUi.assets.js.sync,
+          ...featureUi.assets.css.sync,
         ].map((asset) => new URL(asset, featureManifestUrl).href);
         for (const asset of featureAssets) {
           NodeAssert.ok(asset.startsWith("t3code://app/federation/thread-context/"));
@@ -448,6 +453,50 @@ try {
           NodeAssert.equal(await status.textContent(), expectedStatus);
           NodeAssert.equal(await editor.textContent(), before);
         }
+        const layout = await page.waitForFunction(() => {
+          const footer = document.querySelector('[data-chat-composer-footer="true"]');
+          const item = document.querySelector('[data-testid="federated-thread-context-item"]');
+          if (!(footer instanceof HTMLElement) || !(item instanceof HTMLElement)) return false;
+          const elements = [
+            ...Array.from(footer.querySelectorAll("button")).filter(
+              (button) =>
+                !item.contains(button) &&
+                button.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }),
+            ),
+            item,
+          ];
+          const bounds = elements.map((element) => {
+            const rect = element.getBoundingClientRect();
+            return {
+              label: element.getAttribute("aria-label") ?? element.textContent?.trim() ?? "",
+              x: rect.x,
+              y: rect.y,
+              width: rect.width,
+              height: rect.height,
+            };
+          });
+          const overlaps = bounds.some((left, index) =>
+            bounds
+              .slice(index + 1)
+              .some(
+                (right) =>
+                  Math.min(left.x + left.width, right.x + right.width) - Math.max(left.x, right.x) >
+                    1 &&
+                  Math.min(left.y + left.height, right.y + right.height) -
+                    Math.max(left.y, right.y) >
+                    1,
+              ),
+          );
+          const footerBounds = footer.getBoundingClientRect();
+          const itemBounds = item.getBoundingClientRect();
+          return !overlaps &&
+            itemBounds.left >= footerBounds.left - 1 &&
+            itemBounds.right <= footerBounds.right + 1
+            ? { bounds, controlsDoNotOverlap: true }
+            : false;
+        });
+        const layoutEvidence = await layout.jsonValue();
+        await layout.dispose();
         await page.screenshot({ path: NodePath.join(artifactsDir, "feature-after.png") });
         NodeFS.writeFileSync(
           NodePath.join(artifactsDir, "feature-operation.json"),
@@ -466,6 +515,7 @@ try {
                 .getByRole("button", { name: "Submit message", exact: true })
                 .isVisible(),
               existingDraftRetained: true,
+              layout: layoutEvidence,
             },
             null,
             2,
