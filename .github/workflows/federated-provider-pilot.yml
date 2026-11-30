@@ -10,6 +10,7 @@ on:
       - package.json
       - pnpm-lock.yaml
       - pnpm-workspace.yaml
+      - third-party-licenses.config.json
       - tsconfig*.json
       - vite.config.ts
       - patches/**
@@ -112,6 +113,10 @@ jobs:
       - name: Test the shared client catalog
         working-directory: packages/client-runtime
         run: vp test run src/providerClients.test.ts
+
+      - name: Test workspace ownership and third-party notices
+        working-directory: scripts
+        run: vp test run --config ../vite.config.ts lib/third-party-licenses.test.ts --maxWorkers=1
 
       - name: Test browser bootstrap and unavailable remotes
         working-directory: apps/web

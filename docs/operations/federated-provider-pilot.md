@@ -50,7 +50,7 @@ The existing Effect services are supplied by the host. Module Federation shares 
 
 ## Failure checks and changes
 
-With both variables absent, the ordinary built-in Grok path remains active. With a configured remote that fails to load or exports invalid data, that host omits Grok and continues startup. It does not silently substitute bundled Grok. Explicit saved provider-instance settings are retained. A loading deadline prevents startup from waiting indefinitely; a late result cannot publish a replacement catalog.
+With both variables absent, the ordinary built-in Grok path remains active. With a configured remote that fails to load or exports invalid data, that host omits Grok and continues startup. It does not silently substitute bundled Grok. Explicit saved provider-instance settings and retained usage history survive the unavailable interval. A loading deadline prevents startup from waiting indefinitely; a late result cannot publish a replacement catalog. The deadline does not undo module evaluation, so this pilot expects trusted exports that acquire resources through the existing provider instance scope.
 
 The server and browser settings are independent in this pilot. Set both for the full experiment; a mixed configuration or failure can leave Grok available on only one side. There is no discovery or cross-side compatibility handshake yet.
 
@@ -58,7 +58,9 @@ To exercise failure handling, stop the artifact server and restart T3, or config
 
 ## Automated verification
 
-[The pilot workflow](../../.github/workflows/federated-provider-pilot.yml) typechecks the four affected packages one at a time, builds both artifacts, stages the browser subtree, runs the focused catalog and bootstrap tests, and loads both actual remotes. The Node check validates the driver's default configuration and exercises provider construction until it resolves an isolated host service; guards prevent CLI spawning and provider HTTP calls.
+[The pilot workflow](../../.github/workflows/federated-provider-pilot.yml) has two jobs. The first typechecks the four affected packages one at a time, builds both artifacts, stages the browser subtree, runs the focused catalog, usage-retention and bootstrap tests, and loads both actual remotes. Its Node check validates the driver's default configuration and exercises provider construction until it resolves an isolated host service; guards prevent CLI spawning and provider HTTP calls.
+
+The second job uses the normal Linux release packager to build an unsigned application directory with its actual archive and native dependencies. It opens a copied historical database in an isolated home, checks browser manifest/entry/chunk delivery through `t3code://app` under the desktop CSP, opens the existing Grok settings form, and requires the bundled server's successful federation message. A second launch points the Node loader at a missing manifest and verifies that the application still opens the seeded thread. The browser artifact remains available in that case, exercising the pilot's independently configured sides. Screenshots and loading evidence are uploaded with the workflow run.
 
 To run the actual browser artifact check locally, build and stage the browser artifact as above, then install Chromium from the repository root:
 
@@ -74,6 +76,6 @@ vp test run --config test/federation.vite.config.ts
 
 This check uses the real browser loader and staged manifest, remote entry, and chunks. It verifies that the remote replaces bundled Grok, preserves the other providers and their order, and supplies a settings schema that the host can decode and inspect. Only this explicit configuration selects the artifact test; ordinary web tests do not require a federation build.
 
-The Chromium check covers HTTP delivery. Packaged Electron still requires validation of its custom protocol and content security policy in the packaged application.
+The dedicated Chromium check covers HTTP delivery. The packaged job covers the bundled Node server and Linux Electron application; the standalone SEA executable, macOS, Windows and native/Expo targets still need their own runtime evidence.
 
-This pilot loads browser provider metadata, not a remote React view. It does not establish packaged Electron or native/Expo runtime support, third-party code isolation, installation/update management, or compatibility across independently released T3 versions.
+This pilot loads browser provider metadata. A remote React view, component composition and typed application hooks require separate validation. It does not provide third-party code isolation, installation/update management, or compatibility across independently released T3 versions.
