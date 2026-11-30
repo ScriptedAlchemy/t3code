@@ -218,7 +218,7 @@ For the packaged proof, build with `node scripts/feature-plugin-smoke-selection.
 
 The format-5 index fixture starts bounded durable tasks through the existing command boundary. Each task runs one declared Node helper and commits a progress event together with the updated domain snapshot. The authenticated subscription delivers those committed records, so reconnecting a browser does not restart work. The feed registers its wakeup before its first database read; snapshots, events and the replay position come from one SQLite transaction. An expired cursor or an oversized replay explicitly requests a fresh snapshot. Clients acknowledge a cursor only after their update callback completes, and old connection attempts cannot apply to a replacement session.
 
-Build and stage both feature packages with the command above. The emitted Node proof runs the real helper and reopens SQLite and activation scopes to resume progress:
+Build and stage both feature packages with the command above. The emitted Node proof commits the first helper result, closes the producing runtime, and starts a separate Node process against the same SQLite database and staged resources. That process loads the emitted remote with a fresh federation cache and activation generation, resumes the saved cursor, completes the remaining tasks, and checks cancellation and helper failure/recovery. This proves recovery after a clean runtime shutdown; abrupt process loss and lease-expiry recovery need a separate proof:
 
 ```sh
 node apps/server/scripts/check-feature-index-runtime.ts

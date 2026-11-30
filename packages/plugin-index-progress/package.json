@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@effect/platform-node": "catalog:",
+    "@t3tools/contracts": "workspace:*",
     "@t3tools/plugin-api": "workspace:*",
     "effect": "catalog:",
     "react": "catalog:"

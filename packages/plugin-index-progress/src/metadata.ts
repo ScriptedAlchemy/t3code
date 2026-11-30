@@ -1,3 +1,4 @@
+import type { PluginSubscriptionDeclaration } from "@t3tools/contracts";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import {
   defineFeatureCommand,
@@ -83,7 +84,7 @@ export const indexSubscription = {
   localId: "progress",
   version: "1",
   domainId: indexDomain.localId,
-} as const;
+} as const satisfies PluginSubscriptionDeclaration;
 export const indexHelper = {
   localId: "index-source",
   kind: "node-script",

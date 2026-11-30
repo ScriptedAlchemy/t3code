@@ -25,6 +25,7 @@ import * as FeatureSubscriptions from "../src/plugins/FeatureSubscriptions.ts";
 import * as ProcessRunner from "../src/processRunner.ts";
 import { FeatureInvocation } from "@t3tools/plugin-api/feature-server";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
+import { resolveSelfInvocation, selfInvocationArgs } from "@t3tools/shared/nodeRuntime";
 import {
   IndexState,
   indexDomain,
@@ -43,6 +44,7 @@ import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as Schema from "effect/Schema";
 import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
 
 import { acquireIndexArtifacts } from "../../../packages/plugin-index-progress/scripts/artifacts.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
@@ -243,6 +245,7 @@ export const checkFeatureIndexRuntime = Effect.gen(function* () {
     return loaded;
   };
   let cursor = "";
+  let previousGeneration = "";
   yield* Effect.gen(function* () {
     const runtime = yield* FeatureRuntime.FeatureRuntime;
     const domain = yield* DomainCommit.DomainCommit;
@@ -256,6 +259,7 @@ export const checkFeatureIndexRuntime = Effect.gen(function* () {
       NodeAssert.equal(remote?.runtimeIdentity.contextService, Context.Service);
     });
     const generation = runtime.catalog[0]!.generation!;
+    previousGeneration = generation;
     yield* seed;
     yield* domain.execute(
       {
@@ -333,11 +337,80 @@ export const checkFeatureIndexRuntime = Effect.gen(function* () {
     Effect.scoped,
   );
 
+  // A new OS process must load its own remote/runtime cache and reopen the persisted
+  // SQLite state. Rebuilding Effect layers in this process would not prove that boundary.
+  const runner = yield* ProcessRunner.ProcessRunner;
+  const invocation = yield* resolveSelfInvocation();
+  const recovered = yield* runner.run({
+    command: invocation.command,
+    args: selfInvocationArgs(invocation, [
+      "recover",
+      "--database",
+      filename,
+      "--resource-root",
+      root,
+      "--artifact-entry",
+      artifact.entry,
+      "--cursor",
+      cursor,
+      "--previous-generation",
+      previousGeneration,
+    ]),
+    timeout: "60 seconds",
+    maxOutputBytes: 65_536,
+  });
+  yield* assert("fresh-process-recovery", () => {
+    NodeAssert.equal(recovered.code, 0, recovered.stderr || recovered.stdout);
+    NodeAssert.match(recovered.stdout, /Fresh-process index recovery passed/);
+  });
+  yield* Console.log(
+    "Independent index artifact: exact host capabilities, verified helper, durable progress, absent-code and missing-helper parking, fresh-process cursor and task recovery, explicit cancellation and committed helper failure/recovery passed.",
+  );
+});
+
+const checkRecoveredIndexRuntime = Effect.fn("checkFeatureIndexRuntime.recover")(function* ({
+  filename,
+  root,
+  entry,
+  cursor,
+  previousGeneration,
+}: {
+  readonly filename: string;
+  readonly root: string;
+  readonly entry: string;
+  readonly cursor: string;
+  readonly previousGeneration: string;
+}) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const release = indexRelease(entry);
+  let remote: RemoteModule | undefined;
+  const loader: FeatureRuntime.FeatureRemoteLoader = async (selected) => {
+    const loaded = await loadNodePluginArtifact(
+      {
+        pluginId: selected.pluginId,
+        releaseId: selected.releaseId,
+        artifact: selected.artifacts.node,
+      },
+      featureNodeShares,
+    );
+    remote = loaded as RemoteModule;
+    return loaded;
+  };
   yield* Effect.gen(function* () {
     const runtime = yield* FeatureRuntime.FeatureRuntime;
     const domain = yield* DomainCommit.DomainCommit;
     const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
     const generation = runtime.catalog[0]!.generation!;
+    yield* assert("fresh-process-identity", () => {
+      NodeAssert.equal(runtime.catalog[0]?.available, true);
+      NodeAssert.notEqual(generation, previousGeneration);
+      NodeAssert.equal(remote?.runtimeIdentity.FeatureResources, PublicFeatureResources);
+      NodeAssert.equal(remote?.runtimeIdentity.FeatureTaskContext, FeatureTaskContext);
+      NodeAssert.equal(remote?.runtimeIdentity.FeatureInvocation, FeatureInvocation);
+      NodeAssert.equal(remote?.runtimeIdentity.effectGen, Effect.gen);
+      NodeAssert.equal(remote?.runtimeIdentity.contextService, Context.Service);
+    });
     const resumed = yield* runtime
       .subscribe(
         {
@@ -465,15 +538,29 @@ export const checkFeatureIndexRuntime = Effect.gen(function* () {
     Effect.provide(Layer.fresh(runtimeLayer(filename, root, release, loader))),
     Effect.scoped,
   );
-  yield* Console.log(
-    "Independent index artifact: exact host capabilities, verified helper, durable progress, absent-code and missing-helper parking, cursor recovery, explicit cancellation and committed helper failure/recovery passed.",
-  );
+  yield* Console.log("Fresh-process index recovery passed.");
 });
 
-const command = Command.make("check-feature-index-runtime", {}, () => checkFeatureIndexRuntime);
+const recoveryCommand = Command.make(
+  "recover",
+  {
+    filename: Flag.String("database"),
+    root: Flag.String("resource-root"),
+    entry: Flag.String("artifact-entry"),
+    cursor: Flag.String("cursor"),
+    previousGeneration: Flag.String("previous-generation"),
+  },
+  checkRecoveredIndexRuntime,
+);
+const command = Command.make(
+  "check-feature-index-runtime",
+  {},
+  () => checkFeatureIndexRuntime,
+).pipe(Command.withSubcommands([recoveryCommand]));
 if (import.meta.main) {
   Command.run(command, { version: "0.0.0" }).pipe(
     Effect.scoped,
+    Effect.provide(ProcessRunner.layer),
     Effect.provide(NodeServices.layer),
     NodeRuntime.runMain,
   );
