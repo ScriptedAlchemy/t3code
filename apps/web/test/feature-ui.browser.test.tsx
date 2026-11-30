@@ -103,6 +103,8 @@ it("keeps a pending context read when only composer submission status changes", 
   const response = Promise.withResolvers<unknown>();
   const started = Promise.withResolvers<AbortSignal | undefined>();
   const client: FeatureClient = {
+    subscriptionAvailability: () => ({ available: false, code: "unavailable" }),
+    watch: async () => ({ ok: false, code: "unavailable", retryable: false }),
     commandAvailability: () => ({ available: false, code: "unavailable" }),
     command: async (_identity, _domain, _command, _input, options) => ({
       ok: false,

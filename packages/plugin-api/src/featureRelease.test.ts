@@ -45,6 +45,51 @@ const release: FeaturePluginRelease = {
 };
 
 describe("paired feature release admission", () => {
+  it("binds resumable feeds and packaged resources to a format-5 release", () => {
+    const domain = {
+      localId: "index",
+      stateVersion: 1,
+      commands: [{ localId: "start", version: "1" }],
+      events: [],
+      tasks: [],
+    } as const;
+    const subscription = { localId: "progress", version: "1", domainId: domain.localId };
+    const resource = {
+      localId: "index-source",
+      kind: "node-script",
+      path: "helpers/index.mjs",
+      sha256: "a".repeat(64),
+      platforms: ["linux"],
+      architectures: ["x64"],
+      maxInputBytes: 1024,
+      maxOutputBytes: 1024,
+      timeoutMs: 1000,
+    } as const;
+    const extended = {
+      ...release,
+      format: 5,
+      domains: [domain],
+      subscriptions: [subscription],
+      resources: [resource],
+    } satisfies FeaturePluginRelease;
+    const decode = (value: unknown) =>
+      decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release: value }] });
+    expect(decode(extended).plugins[0]?.release).toEqual(extended);
+    for (const invalid of [
+      { ...extended, format: 4 },
+      { ...extended, subscriptions: [subscription, subscription] },
+      { ...extended, subscriptions: [{ ...subscription, domainId: "missing" }] },
+      { ...extended, resources: [resource, resource] },
+      { ...extended, resources: [{ ...resource, path: "../escape.mjs" }] },
+      { ...extended, resources: [{ ...resource, path: "/absolute.mjs" }] },
+      { ...extended, resources: [{ ...resource, sha256: "unverified" }] },
+      { ...extended, resources: [{ ...resource, timeoutMs: 30_001 }] },
+      { ...extended, resources: [{ ...resource, maxOutputBytes: 65_537 }] },
+    ]) {
+      expect(() => decode(invalid)).toThrow();
+    }
+  });
+
   it("binds format-4 tools and finalizations to declared operations and exact task versions", () => {
     const domain = {
       localId: "scores",

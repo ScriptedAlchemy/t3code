@@ -17,6 +17,7 @@
     "@t3tools/plugin-api": "workspace:*",
     "@t3tools/plugin-composer-layout": "workspace:*",
     "@t3tools/plugin-draft-action": "workspace:*",
+    "@t3tools/plugin-index-progress": "workspace:*",
     "@t3tools/plugin-thread-context": "workspace:*",
     "@t3tools/provider-fixture": "workspace:*",
     "@t3tools/provider-grok": "workspace:*",

@@ -135,6 +135,102 @@ export const ServerFeatureDomain = Schema.Struct({
 });
 export type ServerFeatureDomain = typeof ServerFeatureDomain.Type;
 
+export const PLUGIN_SUBSCRIPTION_MAX_EVENTS = 64;
+export const PLUGIN_SUBSCRIPTION_MAX_BYTES = 1_048_576;
+
+export const PluginSubscriptionDeclaration = Schema.Struct({
+  localId: PluginOperationDeclaration.fields.localId,
+  version: Identifier,
+  domainId: Identifier,
+});
+export type PluginSubscriptionDeclaration = typeof PluginSubscriptionDeclaration.Type;
+
+export const PluginSubscriptionInput = Schema.Struct({
+  pluginId: Identifier,
+  releaseId: Identifier,
+  generation: Identifier,
+  subscriptionId: PluginSubscriptionDeclaration.fields.localId,
+  subscriptionVersion: Identifier,
+  requestId: Identifier,
+  scope: PluginOperationScope,
+  cursor: Schema.optionalKey(Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2048))),
+});
+export type PluginSubscriptionInput = typeof PluginSubscriptionInput.Type;
+
+export const PluginSubscriptionSnapshot = Schema.Struct({
+  pluginId: Identifier,
+  domainId: Identifier,
+  scope: PluginOperationScope,
+  stateVersion: Schema.Int.check(Schema.isGreaterThan(0)),
+  revision: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  state: Schema.Json.check(
+    Schema.makeFilter(
+      (value) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= 262_144,
+      { message: "Feature state exceeds the size limit." },
+    ),
+  ),
+  relations: Schema.Array(Schema.Struct({ localId: Identifier, targetThreadId: ThreadId })),
+});
+export type PluginSubscriptionSnapshot = typeof PluginSubscriptionSnapshot.Type;
+
+export const PluginSubscriptionObservation = Schema.Struct({
+  pluginId: Identifier,
+  domainId: Identifier,
+  scope: PluginOperationScope,
+  cursor: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  eventId: Schema.String,
+  commandId: CommandId,
+  revision: Schema.Int.check(Schema.isGreaterThan(0)),
+  coreSequence: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  occurredAt: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128)),
+  event: Schema.Struct({
+    localId: Identifier,
+    version: Schema.Int.check(Schema.isGreaterThan(0)),
+    payload: PluginOperationJson,
+  }),
+});
+export type PluginSubscriptionObservation = typeof PluginSubscriptionObservation.Type;
+
+export const PluginSubscriptionFrame = Schema.Union([
+  Schema.Struct({
+    type: Schema.Literals(["snapshot", "resume", "update"]),
+    requestId: Identifier,
+    cursor: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2048)),
+    snapshot: PluginSubscriptionSnapshot,
+    events: Schema.Array(PluginSubscriptionObservation).check(
+      Schema.isMaxLength(PLUGIN_SUBSCRIPTION_MAX_EVENTS),
+    ),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("resync"),
+    requestId: Identifier,
+    reason: Schema.Literals(["expired", "overflow", "invalid-cursor"]),
+  }),
+]).check(
+  Schema.makeFilter(
+    (frame) =>
+      new TextEncoder().encode(JSON.stringify(frame)).byteLength <= PLUGIN_SUBSCRIPTION_MAX_BYTES,
+    { message: "Feature subscription frame exceeds the size limit." },
+  ),
+);
+export type PluginSubscriptionFrame = typeof PluginSubscriptionFrame.Type;
+
+export class PluginSubscriptionError extends Schema.TaggedError<
+  PluginSubscriptionError,
+  { readonly brand: unique symbol }
+>()("PluginSubscriptionError", {
+  requestId: Identifier,
+  code: Schema.Literals([
+    "unavailable",
+    "incompatible",
+    "invalid-input",
+    "invalid-scope",
+    "forbidden",
+    "internal",
+  ]),
+  retryable: Schema.Boolean,
+}) {}
+
 export const ServerFeaturePlugin = Schema.Struct({
   pluginId: Identifier,
   releaseId: Identifier,
@@ -143,5 +239,6 @@ export const ServerFeaturePlugin = Schema.Struct({
   generation: Schema.optionalKey(Identifier),
   operations: Schema.Array(PluginOperationDeclaration),
   domains: Schema.optionalKey(Schema.Array(ServerFeatureDomain)),
+  subscriptions: Schema.optionalKey(Schema.Array(PluginSubscriptionDeclaration)),
 });
 export type ServerFeaturePlugin = typeof ServerFeaturePlugin.Type;

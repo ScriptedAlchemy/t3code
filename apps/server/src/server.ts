@@ -238,6 +238,8 @@ import * as WorkflowForge from "./workflows/WorkflowForge.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
 import * as DomainStore from "./plugins/DomainStore.ts";
+import * as FeatureSubscriptions from "./plugins/FeatureSubscriptions.ts";
+import * as FeatureResources from "./plugins/FeatureResources.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
@@ -751,6 +753,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
         RuntimeLayer.layerFeatureDomainRegistries,
         RuntimeLayer.layerFeatureFinalizations,
         DomainStore.layer,
+        FeatureSubscriptions.layer.pipe(Layer.provide(DomainStore.layer)),
+        FeatureResources.layer,
       ),
     ),
   ),

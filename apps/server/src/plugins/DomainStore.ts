@@ -1,4 +1,9 @@
-import { PluginOperationJson, PluginOperationScope, ThreadId } from "@t3tools/contracts";
+import {
+  PLUGIN_SUBSCRIPTION_MAX_EVENTS,
+  PluginOperationJson,
+  PluginOperationScope,
+  ThreadId,
+} from "@t3tools/contracts";
 import {
   FeatureDomainDeclaration,
   FeatureDomainEvent,
@@ -8,10 +13,13 @@ import {
   FeatureTaskDeclaration,
   type FeatureDomainImplementation,
 } from "@t3tools/plugin-api/feature-domain";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 
 export class DomainError extends Schema.TaggedError<
@@ -70,6 +78,20 @@ export interface CoreRevision {
   readonly revision: number;
 }
 
+export interface DomainFeedPosition {
+  readonly position: number;
+  readonly revision: number;
+  readonly coreRevision: number;
+}
+
+export interface DomainFeedRead {
+  readonly snapshot: FeatureDomainSnapshot;
+  readonly position: number;
+  readonly coreRevision: number;
+  readonly events: ReadonlyArray<DomainObservation>;
+  readonly resync?: "expired" | "overflow" | "invalid-cursor";
+}
+
 export interface DomainWrite extends DomainIdentity {
   readonly commandId: string;
   readonly commandName: string;
@@ -103,6 +125,14 @@ export interface DomainStoreShape {
   readonly readCommitted: (
     input: DomainIdentity & { readonly afterCursor?: number; readonly limit?: number },
   ) => Effect.Effect<ReadonlyArray<DomainObservation>, DomainError>;
+  readonly readFeed: (
+    identity: DomainIdentity,
+    domain: FeatureDomainImplementation,
+    after?: DomainFeedPosition,
+  ) => Effect.Effect<DomainFeedRead, DomainError>;
+  readonly watchChanges: (
+    identity: DomainIdentity,
+  ) => Effect.Effect<Effect.Effect<void>, never, Scope.Scope>;
   readonly coreRevisions: (
     threadIds: ReadonlyArray<ThreadId>,
   ) => Effect.Effect<ReadonlyArray<CoreRevision>, DomainError>;
@@ -120,6 +150,7 @@ export interface DomainStoreShape {
   ) => Effect.Effect<ReadonlyArray<string>, DomainError>;
   readonly cancelThreadWork: (
     threadId: ThreadId,
+    options?: { readonly deleted?: boolean },
   ) => Effect.Effect<ReadonlyArray<string>, DomainError>;
 }
 
@@ -146,6 +177,27 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
   DomainStore,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const watches = new Map<
+      string,
+      { readonly threadId: ThreadId; readonly queues: Set<Queue.Queue<void>> }
+    >();
+    const watchKey = ({ pluginId, domainId, scope }: DomainIdentity) =>
+      JSON.stringify([pluginId, domainId, scope.environmentId, scope.projectId, scope.threadId]);
+    // Wakeups coalesce; consumers recover every durable observation from the journal.
+    const notify = Effect.fnUntraced(function* (identity: DomainIdentity) {
+      yield* Effect.sync(() => {
+        for (const queue of watches.get(watchKey(identity))?.queues ?? [])
+          Queue.offerUnsafe(queue, undefined);
+      });
+    });
+    const notifyThreads = Effect.fnUntraced(function* (threadIds: ReadonlySet<ThreadId>) {
+      yield* Effect.sync(() => {
+        for (const watch of watches.values()) {
+          if (!threadIds.has(watch.threadId)) continue;
+          for (const queue of watch.queues) Queue.offerUnsafe(queue, undefined);
+        }
+      });
+    });
     const receipt: DomainStoreShape["receipt"] = Effect.fn("DomainStore.receipt")(
       function* (pluginId, domainId, commandId) {
         const rows = yield* sql<{ receipt_json: string }>`
@@ -182,6 +234,7 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
           })),
         };
       },
+      (effect) => sql.withTransaction(effect).pipe(NodeSqliteClient.readOnly),
       Effect.mapError(storageError("inspect")),
     );
     const coreRevisions: DomainStoreShape["coreRevisions"] = Effect.fn("DomainStore.coreRevisions")(
@@ -200,6 +253,27 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
       receipt,
       inspect,
       coreRevisions,
+      watchChanges: Effect.fn("DomainStore.watchChanges")(function* (identity) {
+        const key = watchKey(identity);
+        const queue = yield* Queue.sliding<void>(1);
+        yield* Effect.acquireRelease(
+          Effect.sync(() => {
+            const watch = watches.get(key) ?? {
+              threadId: identity.scope.threadId,
+              queues: new Set(),
+            };
+            watch.queues.add(queue);
+            watches.set(key, watch);
+            return watch;
+          }),
+          (watch) =>
+            Effect.sync(() => {
+              watch.queues.delete(queue);
+              if (watch.queues.size === 0 && watches.get(key) === watch) watches.delete(key);
+            }).pipe(Effect.andThen(Queue.shutdown(queue))),
+        );
+        return Queue.take(queue);
+      }),
       install: Effect.fn("DomainStore.install")(
         function* (pluginId, declaration) {
           yield* sql`
@@ -267,6 +341,56 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
           );
         },
         Effect.mapError(storageError("read-committed")),
+      ),
+      readFeed: Effect.fn("DomainStore.readFeed")(
+        function* (identity, domain, after) {
+          const snapshot = yield* service.snapshot(identity, domain);
+          const bounds = yield* sql<{ position: number }>`
+            SELECT COALESCE(MAX(cursor), 0) AS position FROM plugin_domain_events
+            WHERE plugin_id = ${identity.pluginId} AND domain_id = ${identity.domainId}
+              AND thread_id = ${identity.scope.threadId}
+          `;
+          const position = bounds[0]?.position ?? 0;
+          const coreRevision = (yield* coreRevisions([identity.scope.threadId]))[0]?.revision ?? 0;
+          const base = { snapshot, position, coreRevision, events: [] };
+          if (after === undefined) return base;
+          if (
+            after.position > position ||
+            after.revision > snapshot.revision ||
+            after.coreRevision > coreRevision
+          )
+            return { ...base, resync: "invalid-cursor" as const };
+          if (after.position !== 0) {
+            const anchors = yield* sql<{ cursor: number }>`
+              SELECT cursor FROM plugin_domain_events
+              WHERE plugin_id = ${identity.pluginId} AND domain_id = ${identity.domainId}
+                AND thread_id = ${identity.scope.threadId} AND cursor = ${after.position}
+            `;
+            if (anchors.length === 0) return { ...base, resync: "expired" as const };
+          }
+          const rows = yield* sql<{ cursor: number; observation_json: string }>`
+            SELECT cursor, observation_json FROM plugin_domain_events
+            WHERE plugin_id = ${identity.pluginId} AND domain_id = ${identity.domainId}
+              AND thread_id = ${identity.scope.threadId} AND cursor > ${after.position}
+            ORDER BY cursor LIMIT ${PLUGIN_SUBSCRIPTION_MAX_EVENTS + 1}
+          `;
+          if (rows.length > PLUGIN_SUBSCRIPTION_MAX_EVENTS)
+            return { ...base, resync: "overflow" as const };
+          const events = yield* Effect.forEach(rows, (row) =>
+            decodeObservation(row.observation_json).pipe(
+              Effect.flatMap((event) =>
+                sameScope(event.scope, identity.scope)
+                  ? Effect.succeed({ ...event, cursor: row.cursor })
+                  : Effect.fail(
+                      new DomainError({ operation: "read-feed", reason: "invalid-scope" }),
+                    ),
+              ),
+            ),
+          );
+          return { ...base, events };
+        },
+        (effect) => sql.withTransaction(effect).pipe(NodeSqliteClient.readOnly),
+        Effect.mapError(storageError("read-feed")),
       ),
       bumpCoreRevisions: Effect.fn("DomainStore.bumpCoreRevisions")(
         function* (threadIds) {
@@ -388,6 +512,7 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
             INSERT INTO plugin_domain_commands (plugin_id, domain_id, command_id, receipt_json)
             VALUES (${write.pluginId}, ${write.domainId}, ${write.commandId}, ${encodeReceipt(committed)})
           `;
+          yield* sql.afterCommit(notify(write));
           return committed;
         },
         Effect.mapError(storageError("persist")),
@@ -416,11 +541,19 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
         Effect.mapError(storageError("cancel-owned-work")),
       ),
       cancelThreadWork: Effect.fn("DomainStore.cancelThreadWork")(
-        function* (threadId) {
-          yield* service.bumpCoreRevisions([threadId]);
-          yield* sql`
-            UPDATE plugin_domain_relations SET status = 'cancelled' WHERE thread_id = ${threadId}
+        function* (threadId, options) {
+          const changed = yield* sql<{ thread_id: string }>`
+            UPDATE plugin_domain_relations SET status = 'cancelled'
+            WHERE status = 'active' AND (
+              thread_id = ${threadId}
+              ${options?.deleted === true ? sql`OR target_thread_id = ${threadId}` : sql``}
+            ) RETURNING thread_id
           `;
+          const affectedThreads = new Set([
+            threadId,
+            ...changed.map((row) => ThreadId.make(row.thread_id)),
+          ]);
+          yield* service.bumpCoreRevisions([...affectedThreads]);
           const rows = yield* sql<{ effect_id: string }>`
             UPDATE orchestration_v2_effect_outbox SET status = 'cancelled', lease_owner = NULL,
               completed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),
@@ -429,6 +562,7 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
             WHERE thread_id = ${threadId} AND effect_type = 'plugin.task'
               AND status IN ('pending', 'running') RETURNING effect_id
           `;
+          yield* sql.afterCommit(notifyThreads(affectedThreads));
           return rows.map((row) => row.effect_id);
         },
         Effect.mapError(storageError("cancel-thread-work")),

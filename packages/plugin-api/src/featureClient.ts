@@ -3,6 +3,7 @@ import { createContext, createElement, useContext, type ReactNode } from "react"
 
 import type { FeatureOperation, FeaturePluginIdentity } from "./feature.ts";
 import type { FeatureDomainCommandDefinition } from "./featureDomain.ts";
+import type { FeatureSubscription, FeatureSubscriptionOptions } from "./featureSubscription.ts";
 
 export interface FeatureScope {
   readonly environmentId: string;
@@ -59,6 +60,16 @@ export type FeatureCommandResult<Output, Error> =
     };
 
 export interface FeatureClient {
+  readonly subscriptionAvailability: (
+    identity: FeaturePluginIdentity,
+    subscription: Pick<FeatureSubscription<unknown>, "localId" | "version" | "domainId">,
+    scope: FeatureScope,
+  ) => FeatureAvailability;
+  readonly watch: <State>(
+    identity: FeaturePluginIdentity,
+    subscription: FeatureSubscription<State>,
+    options: FeatureSubscriptionOptions<State>,
+  ) => Promise<FeatureResult<void, never>>;
   readonly commandAvailability: (
     identity: FeaturePluginIdentity,
     domainId: string,
