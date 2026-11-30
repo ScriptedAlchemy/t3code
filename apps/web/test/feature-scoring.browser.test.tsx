@@ -157,7 +157,7 @@ it("reads the emitted scoring result through the authenticated client on mobile 
   await expect.element(action).toBeDisabled();
   await expect.element(editor).toHaveFocus();
   await expect
-    .element(screen.container.querySelector('[data-chat-composer-footer="true"]'))
+    .element(screen.container.querySelector<HTMLDivElement>('[data-chat-composer-footer="true"]'))
     .toBeVisible();
   await page.screenshot({ path: "__screenshots__/scoring-mobile-pending.png" });
   expect(pending[0]!.input).toMatchObject({
