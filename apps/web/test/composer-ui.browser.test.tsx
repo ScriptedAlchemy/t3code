@@ -180,7 +180,7 @@ it("contains a suspended contribution and resumes it against the retained compos
   await act(() => pending.resolve({ default: ResolvedComposerFooter }));
   await expect
     .element(screen.getByTestId("resolved-composer-footer"))
-    .toHaveTextContent("Edited while waiting");
+    .toHaveTextContent("Edited while waitingHost controls");
   await expect.element(screen.getByTestId("retained-host-controls")).toBeVisible();
   expect(owner.controller.getSnapshot().attachmentCount).toBe(1);
   expect(registry.getSnapshot().diagnostics).toEqual([]);
@@ -225,7 +225,7 @@ it("composes independent UI artifacts around the real composer without replacing
   await expect.element(editor).toHaveTextContent("Federated draft action");
   await expect
     .element(page.getByTestId("federated-composer-summary"))
-    .toHaveTextContent("22 characters");
+    .toHaveTextContent("22 characters · 0 attachments");
 
   await userEvent.click(editor);
   await cdp().send("Input.insertText", { text: " [fixture-block]" });
@@ -243,15 +243,10 @@ it("composes independent UI artifacts around the real composer without replacing
   await userEvent.keyboard("{Enter}");
   await expect.element(validation).toBeVisible();
   expect(messages()).toHaveLength(0);
-  await expect.element(editor).toHaveTextContent("[fixture-block]");
-
-  await userEvent.keyboard("{Control>}a{/Control}");
-  await cdp().send("Input.insertText", { text: "Approved federated draft" });
-  await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(messages()).toHaveLength(1));
-  expect(messages()[0]).toMatchObject({ text: "Approved federated draft" });
+  await expect.element(editor).toHaveTextContent(/\[fixture-block\]/);
 
   await userEvent.click(editor);
+  await userEvent.keyboard("{Control>}a{/Control}");
   await cdp().send("Input.insertText", { text: "Retained draft" });
   using _uploads = acceptAttachmentUploads();
   const bytes = Uint8Array.from(
@@ -268,13 +263,16 @@ it("composes independent UI artifacts around the real composer without replacing
   await expect.element(page.getByRole("img", { name: "retained.png" })).toBeVisible();
   await expect
     .element(page.getByTestId("federated-composer-summary"))
-    .toHaveTextContent("1 attachments");
+    .toHaveTextContent(/^\d+ characters · 1 attachments$/);
   const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   const before = useComposerDraftStore.getState().getComposerDraft(ref);
   expect(before?.images).toHaveLength(1);
+  await userEvent.keyboard("{End}");
   await cdp().send("Input.insertText", { text: " [fixture-crash] [fixture-block]" });
   await expect.element(layout).not.toBeInTheDocument();
-  await expect.element(editor).toHaveTextContent("Retained draft");
+  await expect
+    .element(editor)
+    .toHaveTextContent(/Retained draft[\s\S]*\[fixture-crash\] \[fixture-block\]/);
   await expect.element(page.getByRole("img", { name: "retained.png" })).toBeVisible();
   expect(useComposerDraftStore.getState().getComposerDraft(ref)?.images).toEqual(before?.images);
   await expect
@@ -282,5 +280,16 @@ it("composes independent UI artifacts around the real composer without replacing
     .toBeVisible();
   await page.getByRole("button", { name: "Submit message", exact: true }).click();
   await expect.element(validation).toBeVisible();
-  expect(messages()).toHaveLength(1);
+  expect(messages()).toHaveLength(0);
+
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Control>}a{/Control}");
+  await cdp().send("Input.insertText", { text: "Approved federated draft" });
+  await page.getByRole("button", { name: "Remove retained.png", exact: true }).click();
+  await expect.element(page.getByRole("img", { name: "retained.png" })).not.toBeInTheDocument();
+  expect(useComposerDraftStore.getState().getComposerDraft(ref)?.images).toHaveLength(0);
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(messages()).toHaveLength(1));
+  expect(messages()[0]).toMatchObject({ text: "Approved federated draft", attachments: [] });
 });
