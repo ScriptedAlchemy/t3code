@@ -210,7 +210,13 @@ it("runs the emitted feature UI through the host client and prevents stale edits
           resume(
             Effect.succeed({
               requestId: input.requestId,
-              value: { ...input.scope, projectTitle: "Shared project", threadTitle: title },
+              value: {
+                ...input.scope,
+                projectTitle: "Shared project",
+                threadTitle: title,
+                projectLabel: "Workspace",
+                threadLabel: "Conversation",
+              },
             }),
           ),
         finished: false,
@@ -248,7 +254,9 @@ it("runs the emitted feature UI through the host client and prevents stale edits
   });
   expect(pending[0]!.finished).toBe(false);
   await act(() => pending[0]!.reply("First thread"));
-  await expect.element(editor).toMatchTextContent(/Project: Shared project\s*Thread: First thread/);
+  await expect
+    .element(editor)
+    .toMatchTextContent(/Workspace: Shared project\s*Conversation: First thread/);
   await expect
     .element(page.getByTestId("federated-thread-context-status"))
     .toHaveTextContent("Thread context inserted.");

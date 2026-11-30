@@ -14,6 +14,8 @@ export const threadContextOperation = defineFeatureOperation({
     threadId: ThreadId,
     projectTitle: Schema.String,
     threadTitle: Schema.String,
+    projectLabel: Schema.optionalKey(Schema.String),
+    threadLabel: Schema.optionalKey(Schema.String),
   }),
   error: Schema.Never,
 });

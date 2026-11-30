@@ -181,8 +181,10 @@
     },
     "packages/plugin-thread-context": {
       "includeEntryExports": true,
-      "entry": ["src/{client,server,server-v2}.{ts,tsx}!"],
-      "ignoreIssues": { "src/{client,server,server-v2}.{ts,tsx}": ["exports"] },
+      "entry": ["src/{client,client-state-v1,server,server-v2,server-state-v1}.{ts,tsx}!"],
+      "ignoreIssues": {
+        "src/{client,client-state-v1,server,server-v2,server-state-v1}.{ts,tsx}": ["exports"],
+      },
     },
     "packages/plugin-draft-action": {
       "includeEntryExports": true,
