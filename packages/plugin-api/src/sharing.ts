@@ -1,15 +1,21 @@
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
-const grokEffectVersion = effectPackageJson.version;
+import { PROVIDER_PLUGIN_API_VERSION } from "./release.ts";
 
-export const grokClientShareKeys = [
+export const providerHostCompatibility = {
+  hostApiVersion: PROVIDER_PLUGIN_API_VERSION,
+  effectVersion: effectPackageJson.version,
+} as const;
+
+export const providerClientShareKeys = [
   "@t3tools/contracts",
+  "@t3tools/plugin-api/release",
   "effect/Effect",
   "effect/Schema",
 ] as const;
 
-export const grokNodeShareKeys = [
-  ...grokClientShareKeys,
+export const providerNodeShareKeys = [
+  ...providerClientShareKeys,
   "@effect/platform-node/NodeServices",
   "@t3tools/provider-acp/server/AcpSessionRuntime",
   "@t3tools/provider-core/server/IdAllocator",
@@ -67,22 +73,23 @@ export const grokNodeShareKeys = [
   "effect/process/ChildProcessSpawner",
 ] as const;
 
-export const grokShareConfig = (key: string) => ({
+export const providerShareConfig = (key: string) => ({
   singleton: true,
   strictVersion: true,
-  // Workspace bindings are coordinated with the host build.
   requiredVersion:
-    key.startsWith("effect/") || key.startsWith("@effect/") ? grokEffectVersion : (false as const),
+    key.startsWith("effect/") || key.startsWith("@effect/")
+      ? providerHostCompatibility.effectVersion
+      : (false as const),
 });
 
-export const makeGrokHostShares = (modules: Readonly<Record<string, object>>) =>
+export const makeProviderHostShares = (modules: Readonly<Record<string, object>>) =>
   Object.fromEntries(
     Object.entries(modules).map(([key, module]) => {
-      const shareConfig = grokShareConfig(key);
+      const shareConfig = providerShareConfig(key);
       return [
         key,
         {
-          // Federation still needs a semver value when workspace version matching is disabled.
+          // Workspace compatibility is checked against the release's API before loading.
           version: shareConfig.requiredVersion || "0.0.0",
           lib: () => module,
           shareConfig,

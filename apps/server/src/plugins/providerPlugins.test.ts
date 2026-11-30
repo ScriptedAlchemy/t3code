@@ -1,0 +1,366 @@
+import { describe, expect, it } from "@effect/vitest";
+import { ProviderDriverKind } from "@t3tools/contracts";
+import {
+  BUILT_IN_PROVIDER_PLUGIN_ID,
+  type ProviderOwnership,
+  type ProviderPluginRelease,
+  type ProviderPluginSelection,
+} from "@t3tools/plugin-api/release";
+import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
+import { GrokDriver } from "@t3tools/provider-grok/server";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Schema from "effect/Schema";
+import * as TestClock from "effect/testing/TestClock";
+
+import { BUILT_IN_DRIVERS, BUILT_IN_USAGE_DRIVERS } from "../provider/builtInDrivers.ts";
+import { loadProviderPlugins } from "./providerPlugins.ts";
+
+const fixtureKind = ProviderDriverKind.make("fixtureProvider");
+const fixtureDriver = { ...GrokDriver, driverKind: fixtureKind };
+const entry = "https://plugins.example.test/fixture/v1/mf-manifest.json";
+
+const release = (overrides: Partial<ProviderPluginRelease> = {}): ProviderPluginRelease => ({
+  format: 1,
+  pluginId: "example/provider",
+  releaseId: "fixture-v1",
+  ...providerHostCompatibility,
+  providers: [{ localId: "fixture", driverKind: fixtureKind, driverOrder: 50 }],
+  artifacts: {
+    node: { entry, expose: "./provider" },
+    web: { entry: "/federation/fixture/v1/mf-manifest.json", expose: "./provider" },
+  },
+  ...overrides,
+});
+
+const selection = (...releases: ReadonlyArray<ProviderPluginRelease>): ProviderPluginSelection => ({
+  format: 1,
+  plugins: releases.map((selected) => ({ enabled: true, release: selected })),
+});
+
+const remote = (
+  selected: ProviderPluginRelease,
+  providers: ReadonlyArray<{
+    readonly localId: string;
+    readonly driverKind: ProviderDriverKind;
+    readonly driver: unknown;
+  }> = [{ localId: "fixture", driverKind: fixtureKind, driver: fixtureDriver }],
+) => ({
+  providerPlugin: {
+    pluginId: selected.pluginId,
+    releaseId: selected.releaseId,
+    hostApiVersion: selected.hostApiVersion,
+    target: "node",
+    providers,
+  },
+});
+
+describe("provider plugin loading", () => {
+  it.effect(
+    "adds a new provider through its declared contribution and preserves built-in order",
+    () =>
+      Effect.gen(function* () {
+        const selected = release();
+        const catalog = yield* loadProviderPlugins(selection(selected), () =>
+          Promise.resolve(remote(selected)),
+        );
+        expect(catalog.drivers).toEqual([...BUILT_IN_DRIVERS, fixtureDriver]);
+        expect(catalog.drivers.at(-1)).toBe(fixtureDriver);
+        expect(catalog.usageDrivers).toEqual(BUILT_IN_USAGE_DRIVERS);
+        expect(catalog.providerPlugins).toEqual([
+          {
+            pluginId: selected.pluginId,
+            releaseId: selected.releaseId,
+            hostApiVersion: selected.hostApiVersion,
+            driverKinds: [fixtureKind],
+            available: true,
+          },
+        ]);
+        expect(catalog.owners).toContainEqual({
+          pluginId: selected.pluginId,
+          localId: "fixture",
+          driverKind: fixtureKind,
+        });
+      }),
+  );
+
+  it.effect.each([
+    ["provider API", release({ hostApiVersion: "0.0.0" })],
+    ["Effect version", release({ effectVersion: "0.0.0" })],
+    [
+      "unsupported protocol",
+      release({
+        artifacts: {
+          ...release().artifacts,
+          node: { entry: "file:///provider.js", expose: "./provider" },
+        },
+      }),
+    ],
+    [
+      "credential-bearing URL",
+      release({
+        artifacts: {
+          ...release().artifacts,
+          node: {
+            entry: "https://user:password@example.test/mf-manifest.json",
+            expose: "./provider",
+          },
+        },
+      }),
+    ],
+  ] as const)("rejects incompatible %s before executing the remote", ([, selected]) =>
+    Effect.gen(function* () {
+      let loaded = false;
+      const catalog = yield* loadProviderPlugins(selection(selected), () => {
+        loaded = true;
+        return Promise.resolve(remote(selected));
+      });
+      expect(loaded).toBe(false);
+      expect(catalog.drivers).toEqual(BUILT_IN_DRIVERS);
+      expect(catalog.providerPlugins[0]?.available).toBe(false);
+    }),
+  );
+
+  it.effect.each([
+    ["missing export", {}],
+    ["null module", null],
+    ["wrong target", { providerPlugin: { ...remote(release()).providerPlugin, target: "web" } }],
+    [
+      "wrong release",
+      { providerPlugin: { ...remote(release()).providerPlugin, releaseId: "different-release" } },
+    ],
+    [
+      "undeclared provider",
+      remote(release(), [
+        { localId: "undeclared", driverKind: fixtureKind, driver: fixtureDriver },
+      ]),
+    ],
+    [
+      "missing factory",
+      remote(release(), [
+        {
+          localId: "fixture",
+          driverKind: fixtureKind,
+          driver: { ...fixtureDriver, create: undefined },
+        },
+      ]),
+    ],
+    [
+      "invalid config schema",
+      remote(release(), [
+        {
+          localId: "fixture",
+          driverKind: fixtureKind,
+          driver: { ...fixtureDriver, configSchema: {} },
+        },
+      ]),
+    ],
+    [
+      "unsupported usage identity",
+      remote(release(), [
+        {
+          localId: "fixture",
+          driverKind: fixtureKind,
+          driver: {
+            ...fixtureDriver,
+            usage: { ...GrokDriver.usage, provider: "undeclared-usage-provider" },
+          },
+        },
+      ]),
+    ],
+  ] as const)("marks a %s remote unavailable and keeps other providers usable", ([, module]) =>
+    Effect.gen(function* () {
+      const catalog = yield* loadProviderPlugins(selection(release()), () =>
+        Promise.resolve(module),
+      );
+      expect(catalog.drivers).toEqual(BUILT_IN_DRIVERS);
+      expect(catalog.usageDrivers).toEqual(BUILT_IN_USAGE_DRIVERS);
+      expect(catalog.providerPlugins[0]?.available).toBe(false);
+    }),
+  );
+
+  it.effect("validates default configuration before publishing the contribution", () =>
+    Effect.gen(function* () {
+      const selected = release();
+      const invalid = {
+        ...fixtureDriver,
+        configSchema: Schema.Struct({ requiredValue: Schema.String }),
+        defaultConfig: () => ({ requiredValue: 42 }),
+      };
+      const catalog = yield* loadProviderPlugins(selection(selected), () =>
+        Promise.resolve(
+          remote(selected, [{ localId: "fixture", driverKind: fixtureKind, driver: invalid }]),
+        ),
+      );
+      expect(catalog.drivers).toEqual(BUILT_IN_DRIVERS);
+      expect(catalog.providerPlugins[0]?.available).toBe(false);
+    }),
+  );
+
+  it.effect("rejects duplicate ownership before any remote executes", () =>
+    Effect.gen(function* () {
+      let loaded = false;
+      const outcome = yield* loadProviderPlugins(
+        selection(release(), release({ pluginId: "other/provider" })),
+        () => {
+          loaded = true;
+          return Promise.resolve(remote(release()));
+        },
+      ).pipe(Effect.result);
+      expect(loaded).toBe(false);
+      expect(outcome).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "ProviderPluginError", stage: "selection" },
+      });
+    }),
+  );
+
+  it.effect("reserves retained ownership before loading a different plugin", () =>
+    Effect.gen(function* () {
+      const retained: ReadonlyArray<ProviderOwnership> = [
+        { pluginId: "example/provider", localId: "fixture", driverKind: fixtureKind },
+      ];
+      let loaded = false;
+      const outcome = yield* loadProviderPlugins(
+        selection(release({ pluginId: "other/provider" })),
+        () => {
+          loaded = true;
+          return Promise.resolve(remote(release()));
+        },
+        retained,
+      ).pipe(Effect.result);
+      expect(loaded).toBe(false);
+      expect(outcome._tag).toBe("Failure");
+    }),
+  );
+
+  it.effect("publishes no contribution from a release when its second provider is invalid", () =>
+    Effect.gen(function* () {
+      const secondKind = ProviderDriverKind.make("secondFixture");
+      const selected = release({
+        providers: [
+          { localId: "fixture", driverKind: fixtureKind, driverOrder: 50 },
+          { localId: "second", driverKind: secondKind, driverOrder: 51 },
+        ],
+      });
+      const catalog = yield* loadProviderPlugins(selection(selected), () =>
+        Promise.resolve(
+          remote(selected, [
+            { localId: "fixture", driverKind: fixtureKind, driver: fixtureDriver },
+            {
+              localId: "second",
+              driverKind: secondKind,
+              driver: {
+                ...fixtureDriver,
+                driverKind: secondKind,
+                defaultConfig: () => ({ binaryPath: 42 }),
+              },
+            },
+          ]),
+        ),
+      );
+      expect(catalog.drivers).toEqual(BUILT_IN_DRIVERS);
+      expect(catalog.providerPlugins[0]).toMatchObject({
+        driverKinds: [fixtureKind, secondKind],
+        available: false,
+      });
+    }),
+  );
+
+  it.effect("replaces a selected built-in at independent provider and usage orders", () =>
+    Effect.gen(function* () {
+      const replacement = {
+        ...GrokDriver,
+        metadata: { ...GrokDriver.metadata, displayName: "Federated Grok" },
+      };
+      const selected = release({
+        pluginId: BUILT_IN_PROVIDER_PLUGIN_ID,
+        providers: [
+          { localId: "grok", driverKind: GrokDriver.driverKind, driverOrder: 3, usageOrder: 2 },
+        ],
+      });
+      const catalog = yield* loadProviderPlugins(selection(selected), () =>
+        Promise.resolve(
+          remote(selected, [
+            { localId: "grok", driverKind: GrokDriver.driverKind, driver: replacement },
+          ]),
+        ),
+      );
+      expect(catalog.drivers).toEqual(
+        BUILT_IN_DRIVERS.map((driver) => (driver.driverKind === "grok" ? replacement : driver)),
+      );
+      expect(catalog.usageDrivers).toEqual(
+        BUILT_IN_USAGE_DRIVERS.map((driver) =>
+          driver.driverKind === "grok" ? replacement : driver,
+        ),
+      );
+      expect(catalog.drivers[3]).toBe(replacement);
+      expect(catalog.usageDrivers[2]).toBe(replacement);
+    }),
+  );
+
+  it.effect(
+    "omits a disabled selected built-in and preserves every other provider and usage order",
+    () =>
+      Effect.gen(function* () {
+        const selected = release({
+          pluginId: BUILT_IN_PROVIDER_PLUGIN_ID,
+          providers: [
+            { localId: "grok", driverKind: GrokDriver.driverKind, driverOrder: 3, usageOrder: 2 },
+          ],
+        });
+        let loaded = false;
+        const catalog = yield* loadProviderPlugins(
+          { format: 1, plugins: [{ enabled: false, release: selected }] },
+          () => {
+            loaded = true;
+            return Promise.resolve({});
+          },
+        );
+        expect(loaded).toBe(false);
+        expect(catalog.drivers).toEqual(
+          BUILT_IN_DRIVERS.filter((driver) => driver.driverKind !== "grok"),
+        );
+        expect(catalog.usageDrivers).toEqual(
+          BUILT_IN_USAGE_DRIVERS.filter((driver) => driver.driverKind !== "grok"),
+        );
+        expect(catalog.providerPlugins[0]?.available).toBe(false);
+      }),
+  );
+
+  it.effect("requires a usage reader when its release declares usage participation", () =>
+    Effect.gen(function* () {
+      const selected = release({
+        providers: [
+          { localId: "fixture", driverKind: fixtureKind, driverOrder: 50, usageOrder: 50 },
+        ],
+      });
+      const { usage: _usage, ...withoutUsage } = fixtureDriver;
+      const catalog = yield* loadProviderPlugins(selection(selected), () =>
+        Promise.resolve(
+          remote(selected, [{ localId: "fixture", driverKind: fixtureKind, driver: withoutUsage }]),
+        ),
+      );
+      expect(catalog.drivers).toEqual(BUILT_IN_DRIVERS);
+      expect(catalog.providerPlugins[0]?.available).toBe(false);
+    }),
+  );
+
+  it.effect("finishes a stalled activation and never publishes its late provider", () =>
+    Effect.gen(function* () {
+      const selected = release();
+      const pending = Promise.withResolvers<unknown>();
+      const loading = yield* loadProviderPlugins(selection(selected), () => pending.promise).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      yield* TestClock.adjust("10 seconds");
+      const catalog = yield* Fiber.join(loading);
+      expect(catalog.drivers).toEqual(BUILT_IN_DRIVERS);
+      expect(catalog.providerPlugins[0]?.available).toBe(false);
+      pending.resolve(remote(selected));
+      yield* Effect.promise(() => pending.promise);
+      expect(catalog.drivers).toEqual(BUILT_IN_DRIVERS);
+      expect(catalog.providerPlugins[0]?.available).toBe(false);
+    }),
+  );
+});

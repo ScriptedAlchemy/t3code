@@ -1,4 +1,6 @@
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { providerPluginUnavailableReason } from "@t3tools/client-runtime/provider-plugins";
+import { useAtomValue } from "@effect/atom-react";
 import { m as resolveMessage } from "~/i18n/messages";
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
 
@@ -33,6 +35,8 @@ import { cn } from "../../lib/utils";
 import { normalizeProviderAccentColor } from "../../providerInstances";
 import { managedInstanceLocks, useManagedPolicy } from "../../state/managedPolicy";
 import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { serverEnvironment } from "../../state/server";
+import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { Button } from "../ui/button";
 import { ChatGptConnectionButton } from "./ChatGptConnectionButton";
 import { Dialog } from "../ui/dialog";
@@ -174,13 +178,23 @@ export function AddProviderInstanceDialog({
   const [addingChatGptAccount, setAddingChatGptAccount] = useState(false);
   // Drivers the administrator's policy leaves out are not offered at all.
   const managedPolicy = useManagedPolicy(environmentId);
-  const featuredDriverOptions = FEATURED_DRIVER_OPTIONS.filter((option) =>
-    isManagedDriverAllowed(managedPolicy, option.driverKind),
+  const serverConfig = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const featuredDriverOptions = FEATURED_DRIVER_OPTIONS.filter(
+    (option) =>
+      isManagedDriverAllowed(managedPolicy, option.driverKind) &&
+      providerPluginUnavailableReason(option.driverKind, serverConfig?.providerPlugins) ===
+        undefined,
   );
-  const moreDriverOptions = MORE_DRIVER_OPTIONS.filter((option) =>
-    isManagedDriverAllowed(managedPolicy, option.driverKind),
+  const moreDriverOptions = MORE_DRIVER_OPTIONS.filter(
+    (option) =>
+      isManagedDriverAllowed(managedPolicy, option.driverKind) &&
+      providerPluginUnavailableReason(option.driverKind, serverConfig?.providerPlugins) ===
+        undefined,
   );
-  const acpRegistryAllowed = isManagedDriverAllowed(managedPolicy, ACP_REGISTRY_DRIVER_KIND);
+  const acpRegistryAllowed =
+    isManagedDriverAllowed(managedPolicy, ACP_REGISTRY_DRIVER_KIND) &&
+    providerPluginUnavailableReason(ACP_REGISTRY_DRIVER_KIND, serverConfig?.providerPlugins) ===
+      undefined;
   const [driver, setDriver] = useState<ProviderDriverKind>(
     () =>
       (featuredDriverOptions[0] ?? moreDriverOptions[0])?.driverKind ??
@@ -209,6 +223,12 @@ export function AddProviderInstanceDialog({
   ]);
 
   const driverOption = providerClients.get(driver) ?? DEFAULT_DRIVER_OPTION;
+  const pluginUnavailable = providerPluginUnavailableReason(
+    driver,
+    serverConfig?.providerPlugins,
+    undefined,
+    m,
+  );
   const isAcpRegistry = driver === ACP_REGISTRY_DRIVER_KIND;
   const showRegistrySearch =
     !createdInstanceId &&
@@ -236,7 +256,8 @@ export function AddProviderInstanceDialog({
       label,
       existingIds,
     );
-  const driverSettingsFields = deriveProviderSettingsFields(driverOption, undefined, m);
+  const driverSettingsFields =
+    pluginUnavailable === undefined ? deriveProviderSettingsFields(driverOption, undefined, m) : [];
   const instanceIdError = validateInstanceId(instanceId, existingIds, m);
   const showInstanceIdError = hasAttemptedSubmit && instanceIdError !== null;
   const identityStep = 1;
@@ -273,6 +294,7 @@ export function AddProviderInstanceDialog({
     });
   };
   const selectDriver = (value: string) => {
+    if (providerPluginUnavailableReason(value, serverConfig?.providerPlugins) !== undefined) return;
     setDriver(ProviderDriverKind.make(value));
     setIsManualAcpConfiguration(false);
     setHasAttemptedSubmit(false);
@@ -297,6 +319,7 @@ export function AddProviderInstanceDialog({
   };
 
   const navigateToStep = (requestedStep: number) => {
+    if (pluginUnavailable !== undefined) return;
     applyWizardNavigation(
       isAcpRegistry
         ? isLocalAcp
@@ -384,6 +407,13 @@ export function AddProviderInstanceDialog({
 
   const handleSave = async () => {
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
+    if (
+      providerPluginUnavailableReason(
+        driver,
+        appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId))?.providerPlugins,
+      ) !== undefined
+    )
+      return;
     if (isSaving || createdInstanceId) return;
     setHasAttemptedSubmit(true);
     if (instanceIdError !== null || (isAcpRegistry && acpSelectionError !== null)) return;
@@ -501,6 +531,7 @@ export function AddProviderInstanceDialog({
         ) : (
           <>
             <WizardPanel className={cn(isAcpRegistry && wizardStep === identityStep && "min-h-72")}>
+              {pluginUnavailable !== undefined ? <p role="alert">{pluginUnavailable}</p> : null}
               <div className={cn("grid gap-2", wizardStep !== 0 && "hidden")}>
                 <div id="add-instance-driver-label" className="text-sm font-medium text-foreground">
                   {gt("Provider", { $context: "wizard step" })}
@@ -545,7 +576,9 @@ export function AddProviderInstanceDialog({
                           <div aria-hidden className="flex-1 border-t border-border/70" />
                         </div>
                       )}
-                      {!acpRegistryAllowed ? null : isAcpRegistry && isManualAcpConfiguration ? (
+                      {!acpRegistryAllowed ? null : isAcpRegistry &&
+                        isManualAcpConfiguration &&
+                        pluginUnavailable === undefined ? (
                         <div className="grid gap-4">
                           <div className="flex items-start justify-between gap-3">
                             <div>
@@ -742,7 +775,9 @@ export function AddProviderInstanceDialog({
                 />
               </SettingsGroup>
 
-              {!isAcpRegistry && driverSettingsFields.length > 0 ? (
+              {!isAcpRegistry &&
+              pluginUnavailable === undefined &&
+              driverSettingsFields.length > 0 ? (
                 <SettingsGroup variant="plain" className={cn(wizardStep !== 2 && "hidden")}>
                   <ProviderSettingsForm
                     definition={driverOption}
@@ -756,7 +791,7 @@ export function AddProviderInstanceDialog({
                     environmentId={environmentId}
                   />
                 </SettingsGroup>
-              ) : !isAcpRegistry && wizardStep === 2 ? (
+              ) : !isAcpRegistry && pluginUnavailable === undefined && wizardStep === 2 ? (
                 <div className="grid gap-2">
                   <p className="text-sm text-muted-foreground">
                     <T>This driver has no required configuration. You can add the instance now.</T>
@@ -782,10 +817,16 @@ export function AddProviderInstanceDialog({
               </Button>
               {wizardStep === 0 && driver === "codex" ? (
                 <>
-                  <Button variant="outline" size="sm" onClick={() => navigateToStep(1)}>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={pluginUnavailable !== undefined}
+                    onClick={() => navigateToStep(1)}
+                  >
                     <T>Configure manually</T>
                   </Button>
-                  {driverLocks?.configKeys.has("setupMode") ? null : (
+                  {driverLocks?.configKeys.has("setupMode") ||
+                  pluginUnavailable !== undefined ? null : (
                     <ChatGptConnectionButton
                       size="sm"
                       onClick={() => setAddingChatGptAccount(true)}
@@ -795,7 +836,7 @@ export function AddProviderInstanceDialog({
               ) : wizardStep < (isAcpRegistry ? 1 : 2) ? (
                 <Button
                   size="sm"
-                  disabled={isPreparingRegistryAgent}
+                  disabled={isPreparingRegistryAgent || pluginUnavailable !== undefined}
                   onClick={() => navigateToStep(wizardStep + 1)}
                 >
                   <T>Next</T>
@@ -803,7 +844,7 @@ export function AddProviderInstanceDialog({
               ) : (
                 <Button
                   size="sm"
-                  disabled={isSaving || !canManageProviders}
+                  disabled={isSaving || !canManageProviders || pluginUnavailable !== undefined}
                   onClick={() => void handleSave()}
                 >
                   {isSaving

@@ -32,6 +32,7 @@ async function setup(
     return { startup: Promise.resolve() };
   });
   vi.stubEnv("VITE_T3CODE_GROK_CLIENT_REMOTE", entry);
+  vi.stubEnv("VITE_T3CODE_PROVIDER_PLUGINS", "");
   vi.stubGlobal(
     "window",
     Object.assign(new EventTarget(), {
@@ -57,6 +58,55 @@ async function setup(
 }
 
 describe("federated provider bootstrap", () => {
+  it("initializes a selected plugin before application modules capture the provider catalog", async () => {
+    using harness = await setup("");
+    const { providerHostCompatibility } = await import("@t3tools/plugin-api/sharing");
+    const started = Promise.withResolvers<void>();
+    const remote = Promise.withResolvers<unknown>();
+    const definition = {
+      ...harness.grok,
+      driverKind: "bootstrapFixture",
+      label: "Bootstrap fixture",
+    };
+    const release = {
+      format: 1,
+      pluginId: "test/bootstrap-provider",
+      releaseId: "bootstrap-v1",
+      ...providerHostCompatibility,
+      providers: [{ localId: "fixture", driverKind: definition.driverKind, driverOrder: 100 }],
+      artifacts: {
+        node: { entry: "https://plugins.example.test/node/mf-manifest.json", expose: "./provider" },
+        web: { entry: "/plugins/bootstrap/mf-manifest.json", expose: "./provider" },
+      },
+    };
+    vi.stubEnv(
+      "VITE_T3CODE_PROVIDER_PLUGINS",
+      JSON.stringify({
+        format: 1,
+        plugins: [{ enabled: true, release }],
+      }),
+    );
+    mocks.loadRemote.mockImplementation(() => {
+      started.resolve();
+      return remote.promise;
+    });
+    const { boot } = await import("./bootstrap");
+    await started.promise;
+    expect(mocks.mainCatalog).not.toHaveBeenCalled();
+    remote.resolve({
+      providerPlugin: {
+        pluginId: release.pluginId,
+        releaseId: release.releaseId,
+        hostApiVersion: release.hostApiVersion,
+        target: "web",
+        providers: [{ localId: "fixture", driverKind: definition.driverKind, client: definition }],
+      },
+    });
+    await boot;
+    expect(mocks.mainCatalog).toHaveBeenCalledExactlyOnceWith([...harness.original, definition]);
+    expect(mocks.showBootError).not.toHaveBeenCalled();
+  });
+
   it("loads the configured definition before application modules snapshot the catalog", async () => {
     using harness = await setup();
     const started = Promise.withResolvers<void>();

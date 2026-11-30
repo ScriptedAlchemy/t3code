@@ -54,11 +54,17 @@ import * as Observability from "effect/observability";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { grokClientModules } from "./clientShares.ts";
-import { grokNodeShareKeys, makeGrokHostShares } from "./sharedKeys.ts";
+import * as Contracts from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as ProviderPluginRelease from "@t3tools/plugin-api/release";
+import { providerNodeShareKeys, makeProviderHostShares } from "@t3tools/plugin-api/sharing";
 
-const grokNodeModules = {
-  ...grokClientModules,
+const providerNodeModules = {
+  "@t3tools/contracts": Contracts,
+  "@t3tools/plugin-api/release": ProviderPluginRelease,
+  "effect/Effect": Effect,
+  "effect/Schema": Schema,
   "@effect/platform-node/NodeServices": NodeServices,
   "@t3tools/provider-acp/server/AcpSessionRuntime": AcpSessionRuntime,
   "@t3tools/provider-core/server/IdAllocator": IdAllocator,
@@ -114,6 +120,6 @@ const grokNodeModules = {
   "effect/observability": Observability,
   "effect/process/ChildProcess": ChildProcess,
   "effect/process/ChildProcessSpawner": ChildProcessSpawner,
-} satisfies Record<(typeof grokNodeShareKeys)[number], object>;
+} satisfies Record<(typeof providerNodeShareKeys)[number], object>;
 
-export const grokNodeShares = makeGrokHostShares(grokNodeModules);
+export const providerNodeShares = makeProviderHostShares(providerNodeModules);

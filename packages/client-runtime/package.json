@@ -678,6 +678,10 @@
     "./pull-request-references": {
       "types": "./src/pullRequestReferences.ts",
       "default": "./src/pullRequestReferences.ts"
+    },
+    "./provider-plugins": {
+      "types": "./src/providerPlugins.ts",
+      "import": "./src/providerPlugins.ts"
     }
   },
   "scripts": {

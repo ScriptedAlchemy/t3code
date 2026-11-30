@@ -161,6 +161,18 @@
       // These workspace packages are private to this monorepo.
       "includeEntryExports": true,
     },
+    "packages/provider-grok": {
+      "includeEntryExports": true,
+      // Rslib's MF plugin loads exposes by path; Knip only discovers source.entry.
+      "entry": ["src/federation/{client,server}.ts!"],
+      "ignoreIssues": { "src/federation/{client,server}.ts": ["exports"] },
+    },
+    "packages/provider-fixture": {
+      "includeEntryExports": true,
+      // These module envelopes are consumed from independently built federation artifacts.
+      "entry": ["src/{client,server,server-v2}.ts!"],
+      "ignoreIssues": { "src/{client,server,server-v2}.ts": ["exports"] },
+    },
     "packages/effect-acp": {
       "includeEntryExports": true,
       "entry": ["test/fixtures/*.ts"],

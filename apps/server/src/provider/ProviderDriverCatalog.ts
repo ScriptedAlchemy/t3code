@@ -1,4 +1,9 @@
 import type { AnyProviderDriver } from "@t3tools/provider-core/server/driver";
+import type { ServerProviderPlugin } from "@t3tools/contracts";
+import {
+  decodeProviderPluginSelection,
+  type ProviderPluginSelection,
+} from "@t3tools/plugin-api/release";
 import type { GrokDriver } from "@t3tools/provider-grok/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
@@ -6,6 +11,13 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+
+import {
+  loadProviderPlugins,
+  ProviderPluginError,
+  type ProviderRemoteLoader,
+} from "../plugins/providerPlugins.ts";
+import { reserveProviderOwnership } from "../plugins/providerOwnership.ts";
 
 import {
   BUILT_IN_DRIVERS,
@@ -59,6 +71,7 @@ export class ProviderDriverCatalog extends Context.Reference<{
   readonly usageDrivers: ReadonlyArray<
     AnyProviderDriver<BuiltInDriversEnv, BuiltInUsageReadersEnv>
   >;
+  readonly providerPlugins?: ReadonlyArray<ServerProviderPlugin>;
 }>("t3/provider/ProviderDriverCatalog", {
   defaultValue: () => ({ drivers: BUILT_IN_DRIVERS, usageDrivers: BUILT_IN_USAGE_DRIVERS }),
 }) {}
@@ -88,14 +101,14 @@ export function replaceGrokDriver(
 }
 
 async function loadRemoteGrok(entry: string): Promise<unknown> {
-  const [{ createInstance }, { grokNodeShares }] = await Promise.all([
+  const [{ createInstance }, { providerNodeShares }] = await Promise.all([
     import("@module-federation/runtime"),
-    import("@t3tools/provider-grok/federation/nodeShares"),
+    import("../plugins/providerShares.ts"),
   ]);
   const federation = createInstance({
     name: "t3_provider_host",
     remotes: [{ name: "t3_grok_node", entry }],
-    shared: grokNodeShares,
+    shared: providerNodeShares,
     shareStrategy: "loaded-first",
   });
   return federation.loadRemote("t3_grok_node/provider");
@@ -149,10 +162,29 @@ export const layerFromRemote = (
     ),
   );
 
+export const layerFromSelection = (
+  selection: ProviderPluginSelection,
+  loadRemote?: ProviderRemoteLoader,
+) => Layer.effect(ProviderDriverCatalog, loadProviderPlugins(selection, loadRemote));
+
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const environment = yield* HostProcess.Environment;
     const entry = environment.T3CODE_GROK_NODE_REMOTE?.trim();
+    const configured = environment.T3CODE_PROVIDER_PLUGINS?.trim();
+    if (configured) {
+      const selection = yield* Effect.try({
+        try: () => {
+          if (entry) throw new Error("Select either provider plugins or the legacy Grok pilot.");
+          return decodeProviderPluginSelection(JSON.parse(configured));
+        },
+        catch: (cause) => new ProviderPluginError({ stage: "selection", cause }),
+      });
+      const owners = yield* reserveProviderOwnership(selection);
+      return Layer.effect(ProviderDriverCatalog, loadProviderPlugins(selection, undefined, owners));
+    }
+    // A newer host must not adopt an account ID reserved by an absent plugin.
+    yield* reserveProviderOwnership({ format: 1, plugins: [] });
     return entry
       ? layerFromRemote(entry)
       : Layer.succeed(ProviderDriverCatalog, ProviderDriverCatalog.defaultValue());

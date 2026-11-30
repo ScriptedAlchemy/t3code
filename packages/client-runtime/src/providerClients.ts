@@ -4,6 +4,7 @@ import {
   CodexSettings,
   isProviderDriverKind,
   ProviderDriverKind,
+  type ServerProviderPlugin,
 } from "@t3tools/contracts";
 import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
 import {
@@ -19,6 +20,7 @@ import { kiroClient } from "@t3tools/provider-kiro/client";
 import { museClient } from "@t3tools/provider-muse/client";
 import { openCodeClient } from "@t3tools/provider-opencode/client";
 import { piClient } from "@t3tools/provider-pi/client";
+import { initializeProviderPluginClients } from "./providerPlugins.ts";
 
 // OpenRouter's Ink and Cloud glyphs from https://openrouter.ai/brand.
 export const openRouterIcon: ProviderIcon = {
@@ -64,8 +66,13 @@ export let providerClients = makeProviderClientRegistry([
 ]);
 
 // Initialize before importing UI modules that snapshot the catalog at module scope.
-export function initializeProviderClients(definitions: ReadonlyArray<ProviderClientDefinition>) {
-  providerClients = makeProviderClientRegistry(definitions);
+export function initializeProviderClients(
+  definitions: ReadonlyArray<ProviderClientDefinition>,
+  plugins: ReadonlyArray<ServerProviderPlugin> = [],
+) {
+  const registry = makeProviderClientRegistry(definitions);
+  initializeProviderPluginClients(plugins);
+  providerClients = registry;
 }
 
 export function getProviderClient(driver: string | null | undefined) {

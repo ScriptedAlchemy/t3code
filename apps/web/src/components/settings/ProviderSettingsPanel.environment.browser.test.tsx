@@ -1,5 +1,9 @@
 import { RegistryContext } from "@effect/atom-react";
 import {
+  getProviderPluginClients,
+  initializeProviderPluginClients,
+} from "@t3tools/client-runtime/provider-plugins";
+import {
   DEFAULT_UNIFIED_SETTINGS,
   EnvironmentId,
   ProviderDriverKind,
@@ -250,6 +254,44 @@ async function setup() {
 }
 
 describe("EnvironmentProviderSettings routing", () => {
+  it("preserves a saved plugin account without activating its incompatible editor", async () => {
+    await setup();
+    const original = getProviderPluginClients();
+    const instanceId = ProviderInstanceId.make("grok_work");
+    const driver = ProviderDriverKind.make("grok");
+    const saved = {
+      driver,
+      enabled: true,
+      displayName: "Grok work",
+      config: { binaryPath: "/saved/grok" },
+    };
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: { [instanceId]: saved },
+    };
+    initializeProviderPluginClients([
+      {
+        pluginId: "t3/builtin",
+        releaseId: "grok-v1",
+        hostApiVersion: "1",
+        driverKinds: [driver],
+        available: true,
+      },
+    ]);
+    try {
+      await using _screen = await render(panel({ targetInstanceId: instanceId }));
+      await expect.element(page.getByRole("switch", { name: "Enable Grok work" })).toBeDisabled();
+      await expect.element(page.getByText(/Its configuration is preserved/)).toBeVisible();
+      await expect
+        .element(page.getByRole("textbox", { name: "Binary path" }))
+        .not.toBeInTheDocument();
+      expect(state.settings.providerInstances[instanceId]).toBe(saved);
+      expect(state.mutateProviderInstance).not.toHaveBeenCalled();
+    } finally {
+      initializeProviderPluginClients(original);
+    }
+  });
+
   it("does not substitute another account when the requested instance was removed", async () => {
     await setup();
     await setProviders([provider()]);

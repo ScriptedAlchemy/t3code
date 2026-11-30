@@ -13238,5 +13238,8 @@
   "9a0d4e2bbb72187d": "Tryck på blanksteg eller Retur för att plocka upp ett block. Flytta det med piltangenterna, släpp det med blanksteg eller Retur och avbryt med Escape.",
   "e4ed2fe1630d8098": "{item} är över {target}.",
   "b0fd34adb523d69c": "{item} släpptes vid {target}.",
-  "f8dbc1bf18416476": "{item} är tillbaka på sin plats."
+  "f8dbc1bf18416476": "{item} är tillbaka på sin plats.",
+  "c92ca6d427aa7a3f": "This provider's plugin is unavailable in this client.",
+  "af3f8662f74980d2": "This provider's plugin is unavailable on this device.",
+  "77933cfe309bee66": "The client and device need the same provider plugin release."
 }

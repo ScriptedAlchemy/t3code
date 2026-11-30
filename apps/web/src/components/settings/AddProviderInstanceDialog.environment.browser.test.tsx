@@ -1,4 +1,8 @@
 import { EnvironmentId, ProviderDriverKind, type AcpRegistrySearchAgent } from "@t3tools/contracts";
+import {
+  getProviderPluginClients,
+  initializeProviderPluginClients,
+} from "@t3tools/client-runtime/provider-plugins";
 import { userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
@@ -149,6 +153,36 @@ function setup() {
 }
 
 describe("AddProviderInstanceDialog environment routing", () => {
+  it("keeps other drivers available while a selected plugin awaits a compatible device", async () => {
+    setup();
+    const original = getProviderPluginClients();
+    initializeProviderPluginClients([
+      {
+        pluginId: "t3/builtin",
+        releaseId: "grok-v1",
+        hostApiVersion: "1",
+        driverKinds: [ProviderDriverKind.make("grok")],
+        available: true,
+      },
+    ]);
+    try {
+      await using _screen = await render(dialog());
+      expect(radio("Grok")).toBeUndefined();
+      expect(radio("Codex")).toBeDefined();
+      await click("Configure manually");
+      await click("Next");
+      await click("Add instance");
+      expect(settingsHooks.mutate).toHaveBeenCalledWith(
+        expect.objectContaining({
+          operation: "create",
+          instance: expect.objectContaining({ driver: "codex" }),
+        }),
+      );
+    } finally {
+      initializeProviderPluginClients(original);
+    }
+  });
+
   it("chooses an unused identity for another account without replacing configured instances", async () => {
     setup();
     settingsHooks.read.mockReturnValue({

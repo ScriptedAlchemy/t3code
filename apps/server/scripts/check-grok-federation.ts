@@ -10,7 +10,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import { grokNodeShares } from "@t3tools/provider-grok/federation/nodeShares";
+import { providerNodeShares } from "../src/plugins/providerShares.ts";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -56,7 +56,7 @@ const testHostLayer = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
 export const checkGrokFederation = Effect.fn("checkGrokFederation")(function* (entry: string) {
   const observedExports = new Map<string, unknown>();
   const shared = Object.fromEntries(
-    Object.entries(grokNodeShares).map(
+    Object.entries(providerNodeShares).map(
       ([key, share]) =>
         [
           key,

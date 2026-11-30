@@ -1,6 +1,8 @@
 import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  ProviderDriverKind,
+  ProviderInstanceId,
   ServerConfig,
   type ServerConfig as ServerConfigType,
   ServerConfigStreamEvent,
@@ -292,6 +294,100 @@ const publishConfigEvents = Effect.fn("TestRpcSessionFactory.publishConfigEvents
 });
 
 describe("RpcSessionFactory", () => {
+  it.effect.each([false, true])(
+    "parks only mismatched plugin providers through initial config, updates and replay (custom=%s)",
+    (custom) =>
+      Effect.gen(function* () {
+        const fixture = {
+          ...PROVIDER,
+          driver: ProviderDriverKind.make("federationFixture"),
+          instanceId: ProviderInstanceId.make("fixture_work"),
+        };
+        const selected = {
+          pluginId: "test/provider",
+          releaseId: "client-release",
+          hostApiVersion: "1",
+          driverKinds: [fixture.driver],
+          available: true,
+        };
+        const config: ServerConfigType = {
+          ...SERVER_CONFIG,
+          providers: [PROVIDER, fixture],
+          providerPlugins: [{ ...selected, releaseId: "server-release" }],
+        };
+        const { factory, sockets } = yield* makeFactory({ providerPlugins: [selected] });
+        const session = yield* factory.connect(PREPARED);
+        const ready = yield* session.ready.pipe(Effect.forkChild);
+        const socket = yield* awaitSocket(sockets);
+        socket.open();
+        yield* completeInitialConfig(socket, encodeServerConfig(config));
+        yield* Fiber.join(ready);
+        const initial = yield* session.initialConfig;
+        expect(initial.providers[0]).toEqual(PROVIDER);
+        expect(initial.providers[1]).toMatchObject({
+          availability: "unavailable",
+          enabled: false,
+          installed: false,
+          status: "disabled",
+        });
+
+        const observed = yield* Queue.unbounded<ServerConfigStreamEventType>();
+        yield* session.subscribeServerConfig(custom ? { environmentThemes: true } : {}).pipe(
+          Stream.runForEach((event) => Queue.offer(observed, event)),
+          Effect.forkChild,
+        );
+        const request = yield* awaitRequest(socket, custom ? 1 : 0);
+        if (custom) {
+          socket.serverMessage(
+            encodeJson({
+              _tag: "Chunk",
+              requestId: request.id,
+              values: [{ version: 1, type: "snapshot", config: encodeServerConfig(config) }],
+            }),
+          );
+        }
+        expect(yield* Queue.take(observed)).toMatchObject({
+          type: "snapshot",
+          config: { providers: [PROVIDER, { availability: "unavailable" }] },
+        });
+        for (const type of ["providerStatuses", "providerStatusDeltas"] as const) {
+          socket.serverMessage(
+            encodeJson({
+              _tag: "Chunk",
+              requestId: request.id,
+              values: [
+                {
+                  version: 1,
+                  type,
+                  payload: { providers: [PROVIDER, { ...fixture, status: "ready" }] },
+                },
+              ],
+            }),
+          );
+          expect(yield* Queue.take(observed)).toMatchObject({
+            type,
+            payload: {
+              providers: [
+                PROVIDER,
+                { availability: "unavailable", enabled: false, installed: false },
+              ],
+            },
+          });
+        }
+        const replay = yield* session.subscribeServerConfig({}).pipe(Stream.runHead);
+        expect(replay).toMatchObject({
+          _tag: "Some",
+          value: {
+            type: "snapshot",
+            config: { providers: [PROVIDER, { availability: "unavailable" }] },
+          },
+        });
+        expect(config.providers[1]).toBe(fixture);
+        expect(fixture.availability).toBeUndefined();
+        socket.close();
+      }).pipe(Effect.scoped),
+  );
+
   it.effect.each([
     { established: false, closedWith: { _tag: "ConnectionBlockedError", reason: "unsupported" } },
     {

@@ -1,10 +1,12 @@
 import { describe, expect, it } from "@effect/vitest";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ProviderDriverKind } from "@t3tools/contracts";
 import { GrokDriver } from "@t3tools/provider-grok/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as TestClock from "effect/testing/TestClock";
+import * as ServerConfig from "../config.ts";
 
 import {
   ProviderDriverCatalog,
@@ -22,7 +24,12 @@ describe("ProviderDriverCatalog", () => {
       const builtIn = ProviderDriverCatalog.defaultValue();
       expect(catalog.drivers).toBe(builtIn.drivers);
       expect(catalog.usageDrivers).toBe(builtIn.usageDrivers);
-    }).pipe(Effect.provide(layer), Effect.provideService(HostProcess.Environment, {})),
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-default-" })),
+      Effect.provide(NodeServices.layer),
+      Effect.provideService(HostProcess.Environment, {}),
+    ),
   );
 
   it.effect("replaces the driver and usage reader at their independently ordered slots", () => {
