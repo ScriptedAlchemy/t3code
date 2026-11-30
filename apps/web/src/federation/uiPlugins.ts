@@ -1,5 +1,5 @@
 import { createInstance } from "@module-federation/runtime";
-import { uiHostCompatibility } from "@t3tools/plugin-api/sharing";
+import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import {
   decodeUiPluginSelection,
   validateUiPluginIdentity,

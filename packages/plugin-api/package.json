@@ -30,6 +30,10 @@
     "./ui-registry": {
       "types": "./src/uiRegistry.ts",
       "import": "./src/uiRegistry.ts"
+    },
+    "./ui-sharing": {
+      "types": "./src/uiSharing.ts",
+      "import": "./src/uiSharing.ts"
     }
   },
   "scripts": {

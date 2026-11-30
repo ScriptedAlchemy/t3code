@@ -1,5 +1,5 @@
 import * as PluginUi from "@t3tools/plugin-api/ui";
-import { makeUiHostShares, uiClientShareKeys } from "@t3tools/plugin-api/sharing";
+import { makeUiHostShares, uiClientShareKeys } from "@t3tools/plugin-api/ui-sharing";
 import * as React from "react";
 import * as JsxRuntime from "react/jsx-runtime";
 import * as JsxDevRuntime from "react/jsx-dev-runtime";

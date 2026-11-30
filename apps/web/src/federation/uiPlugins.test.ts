@@ -1,4 +1,4 @@
-import { uiHostCompatibility } from "@t3tools/plugin-api/sharing";
+import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import type { ComposerIntent } from "@t3tools/plugin-api/ui";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { describe, expect, it, vi } from "vite-plus/test";
