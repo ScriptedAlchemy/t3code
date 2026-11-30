@@ -228,6 +228,7 @@ it("composes independent UI artifacts around the real composer without replacing
     .toHaveTextContent("22 characters · 0 attachments");
 
   await userEvent.click(editor);
+  await userEvent.keyboard("{End}");
   await cdp().send("Input.insertText", { text: " [fixture-block]" });
   await page.getByRole("button", { name: "Submit message", exact: true }).click();
   const validation = page.getByText("Remove [fixture-block] before sending this fixture draft.", {
@@ -238,7 +239,9 @@ it("composes independent UI artifacts around the real composer without replacing
     dispatchedCommands().filter((command) => command.type === "message.dispatch");
   expect(messages()).toHaveLength(0);
   await userEvent.click(editor);
+  await userEvent.keyboard("{End}");
   await cdp().send("Input.insertText", { text: " keyboard" });
+  await expect.element(editor).toHaveTextContent("Federated draft action [fixture-block] keyboard");
   await expect.element(validation).not.toBeInTheDocument();
   await userEvent.keyboard("{Enter}");
   await expect.element(validation).toBeVisible();
