@@ -81,7 +81,12 @@ async function loadFixture(release: UiPluginRelease) {
   return remote;
 }
 
-it("reads the emitted scoring result through the authenticated client and discards responses after navigation or unmount", async () => {
+it("reads the emitted scoring result through the authenticated client on mobile and discards responses after navigation or unmount", async () => {
+  const previousViewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(414, 896);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(previousViewport.width, previousViewport.height),
+  };
   const release = scoringRelease("file:///unused-node-fixture/mf-manifest.json");
   const installed = await initializeFederatedFeaturePlugins(
     undefined,
@@ -145,8 +150,16 @@ it("reads the emitted scoring result through the authenticated client and discar
   await expect.element(action).toBeEnabled();
   await userEvent.click(editor);
   await cdp().send("Input.insertText", { text: "Keep the result review draft" });
+  await expect.element(editor).toMatchTextContent(/Keep the result review draft/);
+  await page.screenshot({ path: "__screenshots__/scoring-mobile-before.png" });
   await action.click();
   await vi.waitFor(() => expect(pending).toHaveLength(1));
+  await expect.element(action).toBeDisabled();
+  await expect.element(editor).toHaveFocus();
+  await expect
+    .element(screen.container.querySelector('[data-chat-composer-footer="true"]'))
+    .toBeVisible();
+  await page.screenshot({ path: "__screenshots__/scoring-mobile-pending.png" });
   expect(pending[0]!.input).toMatchObject({
     pluginId: release.pluginId,
     releaseId: release.releaseId,
@@ -158,6 +171,7 @@ it("reads the emitted scoring result through the authenticated client and discar
   });
   await act(() => pending[0]!.reply(null));
   await expect.element(status).toHaveTextContent("No completed result score yet.");
+  await expect.element(editor).toHaveFocus();
   await expect.element(editor).toMatchTextContent(/Keep the result review draft/);
 
   const result = {
@@ -177,6 +191,7 @@ it("reads the emitted scoring result through the authenticated client and discar
   await act(() => pending[1]!.reply(result));
   await expect.element(status).toHaveTextContent("Score 87/100: The result is clear and complete.");
   await expect.element(editor).toMatchTextContent(/Keep the result review draft with a later edit/);
+  await page.screenshot({ path: "__screenshots__/scoring-mobile-after.png" });
 
   await action.click();
   await vi.waitFor(() => expect(pending).toHaveLength(3));

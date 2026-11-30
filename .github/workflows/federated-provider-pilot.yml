@@ -272,6 +272,14 @@ jobs:
           vp test run --config test/feature-ui.vite.config.ts test/feature-transaction.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-scoring.browser.test.tsx
 
+      - name: Upload federated browser evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: federated-plugin-browser
+          path: apps/web/**/__screenshots__/*.png
+          if-no-files-found: ignore
+
       - name: Verify real feature artifacts, state upgrades, adoption, and retained data
         timeout-minutes: 3
         run: node apps/server/scripts/check-feature-federation.ts

@@ -1,3 +1,4 @@
+import { mergeProps } from "@base-ui/react/merge-props";
 import {
   ComposerExtensionSurface as PublicComposerExtensionSurface,
   createComposerController,
@@ -8,6 +9,7 @@ import { useLayoutEffect, useState, type ReactNode } from "react";
 
 import { getUiComposition } from "../../federation/uiComposition";
 import { HostFeatureClientProvider } from "../../federation/featureClient";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { ComposerControl } from "./ComposerControl";
 
@@ -67,7 +69,20 @@ function createHostComposerController(
 }
 
 function ComposerExtensionActionButton(props: ComposerActionButtonProps) {
-  return <ComposerControl {...props} />;
+  const isMobileViewport = useMediaQuery("max-sm");
+  return (
+    <ComposerControl
+      {...mergeProps<"button">(
+        {
+          onPointerDown: (event) => {
+            // Disabling a pending action must not blur the editor and collapse its mobile footer.
+            if (isMobileViewport && !event.defaultPrevented) event.preventDefault();
+          },
+        },
+        props,
+      )}
+    />
+  );
 }
 
 function reportComposerExtensionError(error: unknown, contributionId: string) {
