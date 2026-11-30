@@ -482,6 +482,7 @@ it.effect.each([
   "project-moved",
   "thread-deleted",
   "message-edited",
+  "sender-replaced",
   "attempt-replaced",
   "provider-rebound",
   "scope-read-failed",
@@ -508,12 +509,19 @@ it.effect.each([
       attempt: projection.attempts[0],
       message: {
         id: messageId,
+        threadId,
+        runId: RunId.make("run:federated-steer"),
+        nodeId: null,
+        role: "user",
         text: "Apply the new constraint.",
         attachments: [],
+        streaming: false,
         createdBy: "agent",
         creationSource: "mcp",
         senderThreadId: ThreadId.make("thread:steering-sender"),
-      } as NonNullable<ProjectionStore.ProjectionProviderControlContext["message"]>,
+        createdAt: now,
+        updatedAt: now,
+      },
       run: {
         id: RunId.make("run:federated-steer"),
         status: "running",
@@ -545,6 +553,15 @@ it.effect.each([
               break;
             case "message-edited":
               current = { ...current, message: { ...current.message!, text: "Newer message." } };
+              break;
+            case "sender-replaced":
+              current = {
+                ...current,
+                message: {
+                  ...current.message!,
+                  senderThreadId: ThreadId.make("thread:replacement-sender"),
+                },
+              };
               break;
             case "attempt-replaced":
               current = {

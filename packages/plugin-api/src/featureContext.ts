@@ -81,7 +81,11 @@ export class FeatureContextInvocation extends Context.Service<
   FeatureContextInvocation,
   {
     readonly scope: PluginOperationScope;
-    /** The most recent 100 scoped delivery attempts, filtered to this plugin's entries. */
+    /**
+     * This plugin's entries in the most recent 100 scoped delivery attempts.
+     * The window is bounded before plugin filtering; absence does not prove non-delivery.
+     * Acceptance records transport delivery, not current native-session context retention.
+     */
     readonly readDeliveries: Effect.Effect<
       ReadonlyArray<FeatureContextReceipt>,
       FeatureDomainReadError

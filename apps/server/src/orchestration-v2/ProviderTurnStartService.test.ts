@@ -1643,6 +1643,7 @@ effectIt.effect.each([
   "project-moved",
   "thread-deleted",
   "message-edited",
+  "sender-replaced",
   "attempt-replaced",
 ] as const)("prevents provider start when federated preparation loses %s", (change) =>
   Effect.gen(function* () {
@@ -1668,6 +1669,7 @@ effectIt.effect.each([
       text: "Review the source.",
       sideChat: { contextRun: "current" },
       featureContext: coordinator,
+      ...(change === "sender-replaced" ? { createdBy: "agent" } : {}),
     });
     changeOwner = () => {
       const projection = harness.projection();
@@ -1684,7 +1686,12 @@ effectIt.effect.each([
                 ...message,
                 text: "Changed while preparing.",
               }))
-            : projection.messages,
+            : change === "sender-replaced"
+              ? projection.messages.map((message) => ({
+                  ...message,
+                  senderThreadId: ThreadId.make("replacement-sender"),
+                }))
+              : projection.messages,
         runs:
           change === "attempt-replaced"
             ? projection.runs.map((run) => ({

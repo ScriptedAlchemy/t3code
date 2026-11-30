@@ -69,6 +69,7 @@ import {
   latestNativeContextUsage,
 } from "@t3tools/provider-core/server/handoffBudget";
 import {
+  contextMessageFingerprint,
   deliverContextHandoffs,
   isSlashCommandMessage,
   withInlineContext,
@@ -2529,7 +2530,9 @@ export const layer: Layer.Layer<
                   (missed) =>
                     !turnInput.message.attachments.some((current) => current.id === missed.id),
                 );
-          const sendWithContext = (pluginContext: string) => {
+          const sendWithContext = Effect.fn("ProviderTurnStartService.sendWithContext")((
+            pluginContext: string,
+          ) => {
             const context = [builtinContext, pluginContext]
               .filter((part) => part !== "")
               .join("\n\n");
@@ -2564,7 +2567,7 @@ export const layer: Layer.Layer<
                       : { inlineContextLength: text.length - userText.length }),
                   });
             return operation;
-          };
+          });
           const operation =
             !compact && !slashCommand && Option.isSome(featureContext)
               ? featureContext.value.deliver(
@@ -2604,12 +2607,8 @@ export const layer: Layer.Layer<
                         currentTarget?.nativeThreadRef?.nativeId ===
                           targetThread.nativeThreadRef?.nativeId &&
                         currentMessage?.text === message.text &&
-                        JSON.stringify(currentMessage.context ?? null) ===
-                          JSON.stringify(message.context ?? null) &&
-                        JSON.stringify(currentMessage.attachments) ===
-                          JSON.stringify(message.attachments) &&
-                        JSON.stringify(currentMessage.delegatedCompletion ?? null) ===
-                          JSON.stringify(message.delegatedCompletion ?? null)
+                        (yield* contextMessageFingerprint(currentMessage)) ===
+                          (yield* contextMessageFingerprint(message))
                       );
                     }).pipe(Effect.catchCause(() => Effect.succeed(false))),
                     onPrepared: (deliveryId) => {

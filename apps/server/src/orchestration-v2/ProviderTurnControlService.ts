@@ -28,7 +28,7 @@ import {
   handoffBudget,
   DEFAULT_HANDOFF_TOKEN_CAP,
 } from "@t3tools/provider-core/server/handoffBudget";
-import { withInlineContext } from "./ContextHandoffDelivery.ts";
+import { contextMessageFingerprint, withInlineContext } from "./ContextHandoffDelivery.ts";
 
 const yieldToRuntime = Effect.yieldNow.pipe(
   Effect.andThen(
@@ -543,12 +543,8 @@ export const layer: Layer.Layer<
                           loaded.providerThread.nativeThreadRef?.nativeId &&
                         current.message?.id === message.id &&
                         current.message.text === message.text &&
-                        JSON.stringify(current.message.context ?? null) ===
-                          JSON.stringify(message.context ?? null) &&
-                        JSON.stringify(current.message.attachments) ===
-                          JSON.stringify(message.attachments) &&
-                        JSON.stringify(current.message.delegatedCompletion ?? null) ===
-                          JSON.stringify(message.delegatedCompletion ?? null)
+                        (yield* contextMessageFingerprint(current.message)) ===
+                          (yield* contextMessageFingerprint(message))
                       );
                     }).pipe(Effect.catchCause(() => Effect.succeed(false))),
                   },

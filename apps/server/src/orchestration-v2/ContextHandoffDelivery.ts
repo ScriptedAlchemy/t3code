@@ -1,5 +1,6 @@
 import type {
   OrchestrationV2ContextHandoff,
+  OrchestrationV2ConversationMessage,
   OrchestrationV2ProviderThread,
 } from "@t3tools/contracts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -24,6 +25,34 @@ export const isSlashCommandMessage = (message: {
 /** The provider prompt for a turn that carries inline context ahead of the user's text. */
 export const withInlineContext = (context: string, userText: string): string =>
   context === "" ? userText : `${context}\n\nUser message:\n${userText}`;
+
+// Preserve raw forward-compatible payloads and their order without schema transformations.
+const encodeMessageFingerprint = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+export const contextMessageFingerprint = Effect.fn("orchestrationV2.contextMessageFingerprint")(
+  (
+    message: Pick<
+      OrchestrationV2ConversationMessage,
+      | "context"
+      | "attachments"
+      | "delegatedCompletion"
+      | "createdBy"
+      | "creationSource"
+      | "scheduledTaskId"
+      | "senderThreadId"
+      | "linkedSender"
+    >,
+  ) =>
+    encodeMessageFingerprint([
+      message.context ?? null,
+      message.attachments,
+      message.delegatedCompletion ?? null,
+      message.createdBy,
+      message.creationSource,
+      message.scheduledTaskId ?? null,
+      message.senderThreadId ?? null,
+      message.linkedSender ?? null,
+    ]),
+);
 
 /** Persist around injection; ambiguous delivery requires a fresh native thread. Call unsent if refused before prompt consumption. */
 export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextHandoffs")(
