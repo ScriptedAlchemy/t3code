@@ -340,7 +340,9 @@ describe("feature activation and operations", () => {
                             value: upgradedValue,
                           });
                           if (failure === "activation") {
-                            return yield* Effect.fail(new Error("Fixture activation failed"));
+                            return yield* Effect.fail({
+                              _tag: "FixtureActivationFailure" as const,
+                            });
                           }
                           return [readContext];
                         }),
