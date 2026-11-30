@@ -881,6 +881,61 @@ describe("durable domain tasks", () => {
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
+  it.effect("commits a finalization task before the domain has received any user command", () =>
+    Effect.gen(function* () {
+      const commits = yield* DomainCommit.DomainCommit;
+      const registry = yield* TaskRegistry.TaskRegistry;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sql = yield* SqlClient.SqlClient;
+      yield* registry.register(yield* register());
+      yield* seedThreads;
+      expect(yield* sql`SELECT * FROM plugin_domain_namespaces`).toEqual([]);
+      yield* outbox.enqueue([
+        {
+          id: "first-finalization-task",
+          commandId: CommandId.make("first-finalization-task"),
+          threadId,
+          request: {
+            type: "plugin.task",
+            pluginId,
+            releaseId: "domain-v1",
+            domainId,
+            stateVersion: 1,
+            scope,
+            task: {
+              localId: taskDeclaration.localId,
+              version: taskDeclaration.version,
+              key: "first-finalization-task",
+              serializationKey: "counter-maintenance",
+              payload: { text: "Completed result" },
+            },
+            policy: taskDeclaration,
+          },
+        },
+      ]);
+      const claim = yield* claimTask();
+      const preparation = yield* commits.prepareTask(claim);
+      expect(preparation.snapshot.revision).toBe(0);
+      expect(
+        yield* commits.completeTask({
+          ...preparation,
+          claim,
+          plan: completionPlan(preparation.snapshot, "First task completed"),
+        }),
+      ).toBe(true);
+      expect(Option.getOrThrow(yield* outbox.get(claim.taskId)).status).toBe("succeeded");
+      expect(yield* commits.snapshot({ pluginId, domainId, scope })).toMatchObject({
+        revision: 1,
+        state: { count: 1 },
+      });
+      const receipts = yield* sql<{
+        receipt_json: string;
+      }>`SELECT receipt_json FROM plugin_domain_commands`;
+      expect(receipts).toHaveLength(1);
+      expect(JSON.parse(receipts[0]!.receipt_json)).toMatchObject({ commandName: "task.complete" });
+    }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
+
   it.effect(
     "fences stale leases and generations and atomically settles a task with its outcome",
     () =>

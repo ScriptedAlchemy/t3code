@@ -12,6 +12,7 @@ import * as McpAppRequests from "../mcpApps/McpAppRequests.ts";
 import * as McpSignIn from "../mcpApps/McpSignIn.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
@@ -72,6 +73,8 @@ import * as DomainCommit from "../plugins/DomainCommit.ts";
 import * as DomainRegistry from "../plugins/DomainRegistry.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 import * as TaskRegistry from "../plugins/TaskRegistry.ts";
+import * as FinalizationContributions from "../plugins/FinalizationContributions.ts";
+import * as GenerationPort from "../plugins/GenerationPort.ts";
 
 export const layerEventInfrastructure = Layer.mergeAll(
   OrchestrationEventStore.layer,
@@ -107,10 +110,16 @@ const layerStores = Layer.mergeAll(
 
 // Reuse these layer objects for admission, command execution, and task dispatch.
 export const layerFeatureDomainRegistries = Layer.merge(DomainRegistry.layer, TaskRegistry.layer);
+export const layerFeatureFinalizations = FinalizationContributions.layer.pipe(
+  Layer.provide(layerStores),
+);
+const layerFeatureGeneration = GenerationPort.layer.pipe(
+  Layer.provide(Layer.merge(layerStores, TextGenerators.layer)),
+);
 
 // The server provides this same layer to thread subscriptions; memoized, they share one registry.
-export const layerEventSink = EventSink.layerFromStoresWithDomains.pipe(
-  Layer.provide(Layer.merge(layerStores, ThreadViewers.layer)),
+export const layerEventSink = EventSink.layerFromStoresWithFeatures.pipe(
+  Layer.provide(Layer.mergeAll(layerStores, ThreadViewers.layer, layerFeatureFinalizations)),
 );
 export const layerDomainCommit = DomainCommit.layer.pipe(
   Layer.provide(Layer.mergeAll(layerFeatureDomainRegistries, layerStores, layerEventSink)),
@@ -402,13 +411,14 @@ const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
     ),
   ),
 );
-const layerEffectWorkerProvided = EffectWorker.layerWithTasks.pipe(
+const layerEffectWorkerProvided = EffectWorker.layerWithFeatures.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerStores,
       layerEffectExecutorProvided,
       layerFeatureDomainRegistries,
       layerDomainCommit,
+      layerFeatureGeneration,
     ),
   ),
 );

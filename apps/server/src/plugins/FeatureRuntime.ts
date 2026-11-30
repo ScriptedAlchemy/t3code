@@ -1,3 +1,4 @@
+import * as NodeCrypto from "node:crypto";
 import {
   AuthOrchestrationReadScope,
   PLUGIN_OPERATION_DEFAULT_DEADLINE_MS,
@@ -5,8 +6,10 @@ import {
   PluginOperationInput,
   PluginOperationJson,
   type AuthEnvironmentScope,
+  type EnvironmentId,
   type PluginOperationResult,
   type ServerFeaturePlugin,
+  type ThreadId,
 } from "@t3tools/contracts";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import {
@@ -14,8 +17,10 @@ import {
   decodeFeaturePluginSelection,
   validateFeatureReleaseCompatibility,
   type FeaturePluginRelease,
+  type FeatureToolDeclaration,
 } from "@t3tools/plugin-api/feature-release";
 import {
+  FeatureDomainReadError,
   FeatureInvocation,
   validateFeatureOperationHandlers,
   validateServerFeaturePluginIdentity,
@@ -42,13 +47,34 @@ import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
 import { loadNodePluginArtifact, validateNodePluginArtifact } from "./nodeArtifact.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
+import * as DomainStore from "./DomainStore.ts";
+import * as FinalizationContributions from "./FinalizationContributions.ts";
 import * as TaskRegistry from "./TaskRegistry.ts";
+import { freezeSnapshot } from "./DomainPlanner.ts";
 
 export const FEATURE_PLUGIN_STARTUP_TIMEOUT_MS = 10_000;
 
 export interface FeaturePrincipal {
   readonly sessionId: string;
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+}
+
+export interface FeatureToolBinding extends FeaturePluginIdentity {
+  readonly name: string;
+  readonly generation: string;
+  readonly declaration: FeatureToolDeclaration;
+  readonly operationVersion: string;
+  readonly input: Schema.Codec<unknown, unknown>;
+  readonly output: Schema.Codec<unknown, unknown>;
+  readonly isCurrent: () => boolean;
+}
+
+export interface FeatureToolInput {
+  readonly name: string;
+  readonly environmentId: EnvironmentId;
+  readonly threadId: ThreadId;
+  readonly requestId: string;
+  readonly input: unknown;
 }
 
 export class FeaturePluginSelectionError extends Schema.TaggedError<FeaturePluginSelectionError>()(
@@ -69,8 +95,13 @@ export class FeatureRuntime extends Context.Service<
   FeatureRuntime,
   {
     readonly catalog: ReadonlyArray<ServerFeaturePlugin>;
+    readonly tools: ReadonlyArray<FeatureToolBinding>;
     readonly invoke: (
       input: PluginOperationInput,
+      principal: FeaturePrincipal,
+    ) => Effect.Effect<PluginOperationResult, PluginOperationError>;
+    readonly invokeTool: (
+      input: FeatureToolInput,
       principal: FeaturePrincipal,
     ) => Effect.Effect<PluginOperationResult, PluginOperationError>;
   }
@@ -91,10 +122,21 @@ const decodeRequest = Schema.decodeUnknownEffect(PluginOperationInput);
 const isRequestId = Schema.is(PluginOperationInput.fields.requestId);
 const decodeSelectionJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const isPluginOperationError = Schema.is(PluginOperationError);
+const isFeatureDomainReadError = Schema.is(FeatureDomainReadError);
+
+const toolName = (pluginId: string, localId: string) => {
+  const key = NodeCrypto.createHash("sha256")
+    .update(JSON.stringify([pluginId, localId]))
+    .digest("hex")
+    .slice(0, 16);
+  return `t3_plugin_${key}_${localId}`;
+};
 
 function compileOperation(handler: FeatureOperationHandler) {
   return {
     version: handler.definition.version,
+    input: handler.definition.input,
+    output: handler.definition.output,
     handle: handler.handle,
     decode: Schema.decodeUnknownEffect(handler.definition.input),
     encode: Schema.encodeEffect(handler.definition.output),
@@ -112,6 +154,8 @@ interface Activation {
 interface DomainServices {
   readonly registry: DomainRegistry.DomainRegistry["Service"];
   readonly tasks: TaskRegistry.TaskRegistry["Service"];
+  readonly store: DomainStore.DomainStore["Service"];
+  readonly finalizations?: FinalizationContributions.FinalizationContributions["Service"];
 }
 
 const make = Effect.fn("FeatureRuntime.make")(function* (
@@ -124,6 +168,11 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     try: () => decodeFeaturePluginSelection(input),
     catch: (cause) => new FeaturePluginSelectionError({ cause }),
   });
+  if (domainServices?.finalizations !== undefined) {
+    yield* domainServices.finalizations
+      .reconcile(selected)
+      .pipe(Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })));
+  }
   const stateStore = yield* FeatureStateStore.FeatureStateStore;
   yield* stateStore.reserve(selected);
   const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
@@ -134,6 +183,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const environmentId = yield* identity.getEnvironmentId;
   const activations = new Map<string, Activation>();
   const catalog: ServerFeaturePlugin[] = [];
+  const tools: FeatureToolBinding[] = [];
   const providerIdentities = providerPlugins.map(({ pluginId, releaseId, hostApiVersion }) =>
     Object.freeze({ pluginId, releaseId, hostApiVersion }),
   );
@@ -208,6 +258,11 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       if (plugin.domains !== undefined && domainServices === undefined) {
         return yield* new FeatureActivationError({ cause: "Feature domains are unavailable." });
       }
+      if (release.finalizations !== undefined && domainServices?.finalizations === undefined) {
+        return yield* new FeatureActivationError({
+          cause: "Feature finalizations are unavailable.",
+        });
+      }
       if (closed) return yield* new FeatureActivationError({ cause: "Feature host closed." });
       const state =
         plugin.state === undefined
@@ -234,6 +289,20 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           ),
         catch: (cause) => new FeatureActivationError({ cause }),
       });
+      yield* Effect.try({
+        try: () => {
+          const names = new Set(tools.map(({ name }) => name));
+          for (const tool of release.tools ?? []) {
+            const name = toolName(release.pluginId, tool.localId);
+            if (names.has(name)) throw new Error("A feature tool name is already registered.");
+            names.add(name);
+            const operation = operations.get(tool.operationId)!;
+            Schema.toJsonSchemaDocument(Schema.toEncoded(operation.input));
+            Schema.toJsonSchemaDocument(Schema.toEncoded(operation.output));
+          }
+        },
+        catch: (cause) => new FeatureActivationError({ cause }),
+      });
       const generation = yield* random.uuidV4();
       if (domainServices !== undefined) {
         for (const domain of plugin.domains ?? []) {
@@ -249,6 +318,13 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           yield* domainServices.tasks.register(registration).pipe(Scope.provide(scope));
         }
       }
+      if (closed) return yield* new FeatureActivationError({ cause: "Feature host closed." });
+      if (domainServices?.finalizations !== undefined) {
+        yield* domainServices.finalizations
+          .install(release, () => !closed)
+          .pipe(Effect.mapError((cause) => new FeatureActivationError({ cause })));
+      }
+      if (closed) return yield* new FeatureActivationError({ cause: "Feature host closed." });
       return { releaseId: release.releaseId, generation, scope, operations };
     }).pipe(Effect.timeout(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS));
     const result = yield* Effect.exit(candidate);
@@ -263,6 +339,23 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       catalog.push(
         Object.freeze({ ...advertised, available: true, generation: result.value.generation }),
       );
+      for (const declaration of release.tools ?? []) {
+        const operation = result.value.operations.get(declaration.operationId)!;
+        tools.push(
+          Object.freeze({
+            pluginId: release.pluginId,
+            releaseId: release.releaseId,
+            hostApiVersion: release.hostApiVersion,
+            generation: result.value.generation,
+            name: toolName(release.pluginId, declaration.localId),
+            declaration: Object.freeze({ ...declaration }),
+            operationVersion: operation.version,
+            input: operation.input,
+            output: operation.output,
+            isCurrent: () => !closed && activations.get(release.pluginId) === result.value,
+          }),
+        );
+      }
       if (domainServices !== undefined) yield* domainServices.tasks.notifyAvailable;
     } else {
       yield* Scope.close(scope, result).pipe(
@@ -331,6 +424,33 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           threadTitle: thread.title.slice(0, 2048),
         }),
       );
+      const readDomainSnapshot = Effect.fn("FeatureInvocation.readDomainSnapshot")(function* (
+        domainId: string,
+      ) {
+        const registration = domainServices?.registry.get(request.pluginId, domainId);
+        if (
+          closed ||
+          domainServices === undefined ||
+          registration === undefined ||
+          registration.generation !== activation.generation
+        ) {
+          return yield* new FeatureDomainReadError({ reason: "unavailable" });
+        }
+        const snapshot = yield* domainServices.store
+          .snapshot({ pluginId: request.pluginId, domainId, scope }, registration.domain)
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new FeatureDomainReadError({
+                  reason: error.reason === "incompatible" ? "incompatible" : "internal",
+                }),
+            ),
+          );
+        if (closed || !registration.isCurrent()) {
+          return yield* new FeatureDomainReadError({ reason: "unavailable" });
+        }
+        return freezeSnapshot(snapshot);
+      });
       // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The admitted remote's error is validated with its declared codec below.
       const value = yield* Effect.suspend(() => operation.handle(decoded)).pipe(
         Effect.mapError((cause) => new FeatureHandlerError({ cause })),
@@ -338,23 +458,26 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           scope,
           principal: Object.freeze({ sessionId: principal.sessionId }),
           readThreadContext,
+          readDomainSnapshot,
         }),
         Effect.catchTags({
           FeatureHandlerError: (error) =>
-            operation.encodeError(error.cause).pipe(
-              Effect.flatMap(decodeJson),
-              Effect.mapError(() => failure("internal")),
-              Effect.flatMap((pluginError) =>
-                Effect.fail(
-                  new PluginOperationError({
-                    requestId: request.requestId,
-                    code: "plugin-error",
-                    retryable: false,
-                    pluginError,
-                  }),
+            isFeatureDomainReadError(error.cause)
+              ? Effect.fail(failure(error.cause.reason))
+              : operation.encodeError(error.cause).pipe(
+                  Effect.flatMap(decodeJson),
+                  Effect.mapError(() => failure("internal")),
+                  Effect.flatMap((pluginError) =>
+                    Effect.fail(
+                      new PluginOperationError({
+                        requestId: request.requestId,
+                        code: "plugin-error",
+                        retryable: false,
+                        pluginError,
+                      }),
+                    ),
+                  ),
                 ),
-              ),
-            ),
         }),
       );
       const encoded = yield* operation.encode(value).pipe(
@@ -382,7 +505,45 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       Fiber.interrupt,
     );
   });
-  return FeatureRuntime.of({ catalog: Object.freeze(catalog), invoke });
+  const invokeTool = Effect.fn("FeatureRuntime.invokeTool")(function* (
+    input: FeatureToolInput,
+    principal: FeaturePrincipal,
+  ) {
+    const requestId = isRequestId(input.requestId) ? input.requestId : "invalid-request";
+    const failure = (code: PluginOperationError["code"]) =>
+      new PluginOperationError({ requestId, code, retryable: false });
+    if (!principal.scopes.includes(AuthOrchestrationReadScope)) return yield* failure("forbidden");
+    if (closed) return yield* failure("unavailable");
+    if (input.environmentId !== environmentId) return yield* failure("invalid-scope");
+    const tool = tools.find((entry) => entry.name === input.name);
+    if (tool === undefined || !tool.isCurrent()) return yield* failure("unavailable");
+    const thread = yield* threads
+      .findThread(input.threadId)
+      .pipe(Effect.mapError(() => failure("internal")));
+    if (thread === null || thread.deletedAt !== null) return yield* failure("invalid-scope");
+    const value = yield* decodeJson(input.input).pipe(
+      Effect.mapError(() => failure("invalid-input")),
+    );
+    return yield* invoke(
+      {
+        pluginId: tool.pluginId,
+        releaseId: tool.releaseId,
+        generation: tool.generation,
+        operationId: tool.declaration.operationId,
+        operationVersion: tool.operationVersion,
+        requestId,
+        scope: { environmentId, projectId: thread.projectId, threadId: thread.id },
+        input: value,
+      },
+      principal,
+    );
+  });
+  return FeatureRuntime.of({
+    catalog: Object.freeze(catalog),
+    tools: Object.freeze(tools),
+    invoke,
+    invokeTool,
+  });
 });
 
 export const layerFromSelection = (
@@ -401,7 +562,16 @@ export const layerFromSelectionWithDomains = (
     Effect.gen(function* () {
       const registry = yield* DomainRegistry.DomainRegistry;
       const tasks = yield* TaskRegistry.TaskRegistry;
-      return yield* make(selection, remoteLoader, providerPlugins, { registry, tasks });
+      const store = yield* DomainStore.DomainStore;
+      const finalizations = yield* Effect.serviceOption(
+        FinalizationContributions.FinalizationContributions,
+      );
+      return yield* make(selection, remoteLoader, providerPlugins, {
+        registry,
+        tasks,
+        store,
+        ...(Option.isSome(finalizations) ? { finalizations: finalizations.value } : {}),
+      });
     }),
   );
 

@@ -1,0 +1,410 @@
+import { assert, it } from "@effect/vitest";
+import {
+  CommandId,
+  EnvironmentId,
+  ProjectId,
+  ProviderInstanceId,
+  TextGenerationError,
+  ThreadId,
+} from "@t3tools/contracts";
+import type { FeatureTaskClaim, FeatureTaskDeclaration } from "@t3tools/plugin-api/feature-domain";
+import type { FeatureGenerationPolicy } from "@t3tools/plugin-api/feature-generation";
+import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as SchemaGetter from "effect/SchemaGetter";
+import * as Scope from "effect/Scope";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
+
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as TextGenerators from "../textGeneration/TextGenerators.ts";
+import * as GenerationPort from "./GenerationPort.ts";
+
+const account = ProviderInstanceId.make("scoring-http");
+const pluginId = "example/scoring";
+const domainId = "scores";
+const generation = "generation-1";
+const scope = {
+  environmentId: EnvironmentId.make("environment:generation"),
+  projectId: ProjectId.make("project:generation"),
+  threadId: ThreadId.make("thread:generation"),
+};
+const policy: FeatureTaskDeclaration = {
+  localId: "score",
+  version: 1,
+  lane: "maintenance",
+  recovery: "replay-safe",
+  maxAttempts: 2,
+  timeoutMs: 30_000,
+  retryDelayMs: 0,
+};
+const request = {
+  modelSelection: { instanceId: account, model: "exact-score-model" },
+  prompt: "Score only the checkpoint evidence supplied here.",
+  output: Schema.Struct({
+    score: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+  }),
+  policy: { tools: "none", history: "isolated", workspace: "none" } as const,
+};
+const layerOutbox = EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
+
+const claimTask = Effect.fn("GenerationPort.test.claimTask")(function* (taskId = "scoring-task") {
+  const outbox = yield* EffectOutbox.EffectOutboxV2;
+  const workerId = "scoring-worker";
+  yield* outbox.enqueue([
+    {
+      id: taskId,
+      commandId: CommandId.make(`command:${taskId}`),
+      threadId: scope.threadId,
+      request: {
+        type: "plugin.task",
+        pluginId,
+        releaseId: "release-1",
+        domainId,
+        stateVersion: 1,
+        scope,
+        policy,
+        task: {
+          localId: policy.localId,
+          version: 1,
+          key: taskId,
+          serializationKey: taskId,
+          payload: null,
+        },
+      },
+    },
+  ]);
+  const claimed = yield* outbox.claimNext({
+    workerId,
+    pluginTasks: [{ pluginId, domainId, stateVersion: 1, generation, policy }],
+  });
+  assert.isTrue(Option.isSome(claimed));
+  if (Option.isNone(claimed)) return yield* Effect.die("Expected a real task claim.");
+  return {
+    taskId,
+    workerId,
+    attempt: claimed.value.attemptCount,
+    pluginId,
+    domainId,
+    generation,
+    scope,
+  } satisfies FeatureTaskClaim;
+});
+
+const mockLayer = (run: TextGenerationOperations.Runner) =>
+  GenerationPort.layer.pipe(
+    Layer.provideMerge(layerOutbox),
+    Layer.provide(Layer.mock(TextGenerators.TextGenerators)({ runner: () => Effect.succeed(run) })),
+  );
+
+it.effect(
+  "uses the exact configured HTTP model with only supplied evidence and structured output",
+  () =>
+    Effect.gen(function* () {
+      const upstream = vi.fn<typeof fetch>(async (url, init) => {
+        assert.equal(String(url), "https://generation.test/v1/chat/completions");
+        assert.equal(init?.redirect, "error");
+        assert.isNull(new Headers(init?.headers).get("authorization"));
+        const body = JSON.parse(String(init?.body));
+        assert.deepEqual(Object.keys(body).sort(), ["messages", "model"]);
+        assert.equal(body.model, "exact-score-model");
+        assert.equal(body.messages.length, 1);
+        assert.equal(body.messages[0].role, "user");
+        assert.match(
+          body.messages[0].content,
+          /^Score only the checkpoint evidence supplied here\./,
+        );
+        assert.match(body.messages[0].content, /"score"/);
+        return Response.json({
+          choices: [{ finish_reason: "stop", message: { content: '{"score":73}' } }],
+        });
+      });
+      const generators = Layer.effect(TextGenerators.TextGenerators, TextGenerators.make).pipe(
+        Layer.provide(
+          ServerSettings.layerTest({
+            textGenerators: {
+              [account]: {
+                kind: "openaiCompatible",
+                baseUrl: "https://generation.test/v1",
+                apiKey: "",
+                enabled: true,
+              },
+            },
+          }),
+        ),
+        Layer.provide(FetchHttpClient.layer),
+        Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+      );
+      const layer = GenerationPort.layer.pipe(
+        Layer.provideMerge(layerOutbox),
+        Layer.provide(generators),
+      );
+      yield* Effect.gen(function* () {
+        const port = yield* GenerationPort.GenerationPort;
+        const claim = yield* claimTask();
+        const capability = yield* port.forTask({ claim, isCurrent: () => true });
+        assert.deepEqual(yield* capability.generate(request), { score: 73 });
+        const unsupported = yield* capability
+          .generate({
+            ...request,
+            modelSelection: {
+              instanceId: ProviderInstanceId.make("codex"),
+              model: "exact-score-model",
+            },
+          })
+          .pipe(Effect.flip);
+        assert.equal(unsupported.code, "unsupported");
+        assert.equal(upstream.mock.calls.length, 1);
+        upstream.mockResolvedValueOnce(
+          Response.json({ choices: [{ message: { content: "private invalid output" } }] }),
+        );
+        const malformed = yield* capability.generate(request).pipe(Effect.flip);
+        assert.equal(malformed.code, "invalid-output");
+        assert.isFalse(JSON.stringify(malformed).includes("private invalid output"));
+      }).pipe(Effect.provide(layer), Effect.provideService(FetchHttpClient.Fetch, upstream));
+    }).pipe(Effect.scoped),
+);
+
+it.effect("rejects unsupported isolation and model options before dispatching", () => {
+  let calls = 0;
+  const run: TextGenerationOperations.Runner = (input) =>
+    Effect.sync(() => {
+      calls++;
+      return { score: 1 };
+    }).pipe(
+      Effect.flatMap((value) =>
+        TextGenerationOperations.decodeJsonReply(
+          input,
+          "Generation fixture",
+          JSON.stringify(value),
+        ),
+      ),
+    );
+  return Effect.gen(function* () {
+    const port = yield* GenerationPort.GenerationPort;
+    const claim = yield* claimTask();
+    const capability = yield* port.forTask({ claim, isCurrent: () => true });
+    const unsupported: ReadonlyArray<FeatureGenerationPolicy> = [
+      { ...request.policy, tools: "read-only" },
+      { ...request.policy, history: "thread" },
+      { ...request.policy, workspace: "read-only" },
+    ];
+    for (const isolation of unsupported) {
+      const error = yield* capability.generate({ ...request, policy: isolation }).pipe(Effect.flip);
+      assert.equal(error.code, "unsupported");
+    }
+    const options = yield* capability
+      .generate({
+        ...request,
+        modelSelection: {
+          ...request.modelSelection,
+          options: [{ id: "reasoningEffort", value: "high" }],
+        },
+      })
+      .pipe(Effect.flip);
+    assert.equal(options.code, "unsupported");
+    const invalid = yield* capability.generate({ ...request, timeoutMs: 30_001 }).pipe(Effect.flip);
+    assert.equal(invalid.code, "invalid-input");
+    assert.equal(calls, 0);
+  }).pipe(Effect.provide(mockLayer(run)), Effect.scoped);
+});
+
+it.effect("rejects a lost task claim before dispatch and after the provider returns", () => {
+  let calls = 0;
+  return Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const finish = yield* Deferred.make<unknown>();
+    const run: TextGenerationOperations.Runner = (input) =>
+      Effect.sync(() => {
+        calls++;
+      }).pipe(
+        Effect.andThen(Deferred.succeed(started, undefined)),
+        Effect.andThen(Deferred.await(finish)),
+        Effect.flatMap((value) =>
+          TextGenerationOperations.decodeJsonReply(
+            input,
+            "Generation fixture",
+            JSON.stringify(value),
+          ),
+        ),
+      );
+    yield* Effect.gen(function* () {
+      const port = yield* GenerationPort.GenerationPort;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const claim = yield* claimTask();
+      const old = yield* port.forTask({
+        claim: { ...claim, attempt: claim.attempt + 1 },
+        isCurrent: () => true,
+      });
+      assert.equal((yield* old.generate(request).pipe(Effect.flip)).code, "stale");
+      assert.equal(calls, 0);
+      const capability = yield* port.forTask({ claim, isCurrent: () => true });
+      const pending = yield* capability.generate(request).pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      assert.isTrue(
+        yield* outbox.succeedFenced({
+          effectId: claim.taskId,
+          workerId: claim.workerId,
+          attemptCount: claim.attempt,
+        }),
+      );
+      yield* Deferred.succeed(finish, { score: 42 });
+      assert.equal((yield* Fiber.join(pending).pipe(Effect.flip)).code, "stale");
+      assert.equal(calls, 1);
+    }).pipe(Effect.provide(mockLayer(run)));
+  }).pipe(Effect.scoped);
+});
+
+it.effect(
+  "fences activation changes and closes retained and in-flight capabilities with their task",
+  () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const interrupted = yield* Deferred.make<void>();
+      const finish = yield* Deferred.make<unknown>();
+      const run: TextGenerationOperations.Runner = (input) =>
+        Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Deferred.await(finish)),
+          Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+          Effect.flatMap((value) =>
+            TextGenerationOperations.decodeJsonReply(
+              input,
+              "Generation fixture",
+              JSON.stringify(value),
+            ),
+          ),
+        );
+      yield* Effect.gen(function* () {
+        const port = yield* GenerationPort.GenerationPort;
+        const claim = yield* claimTask();
+        let live = true;
+        const capability = yield* port.forTask({ claim, isCurrent: () => live });
+        const pending = yield* capability.generate(request).pipe(Effect.forkChild);
+        yield* Deferred.await(started);
+        live = false;
+        yield* Deferred.succeed(finish, { score: 42 });
+        assert.equal((yield* Fiber.join(pending).pipe(Effect.flip)).code, "unavailable");
+
+        const taskScope = yield* Scope.fork(yield* Effect.scope);
+        const blocked = yield* Deferred.make<void>();
+        const never: TextGenerationOperations.Runner = () =>
+          Deferred.succeed(blocked, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+          );
+        const boundPort = yield* GenerationPort.GenerationPort.pipe(
+          Effect.provide(
+            Layer.fresh(GenerationPort.layer).pipe(
+              Layer.provide(
+                Layer.mock(TextGenerators.TextGenerators)({ runner: () => Effect.succeed(never) }),
+              ),
+            ),
+          ),
+        );
+        const bound = yield* boundPort
+          .forTask({ claim, isCurrent: () => true })
+          .pipe(Scope.provide(taskScope));
+        const running = yield* bound.generate(request).pipe(Effect.forkChild);
+        yield* Deferred.await(blocked);
+        yield* Scope.close(taskScope, Exit.void);
+        yield* Deferred.await(interrupted);
+        assert.isTrue(Exit.hasInterrupts(yield* Fiber.await(running)));
+        assert.equal((yield* bound.generate(request).pipe(Effect.flip)).code, "unavailable");
+      }).pipe(Effect.provide(mockLayer(run)));
+    }).pipe(Effect.scoped),
+);
+
+it.effect("bounds provider execution and interrupts it at the declared deadline", () =>
+  Effect.gen(function* () {
+    const started = yield* Deferred.make<void>();
+    const interrupted = yield* Deferred.make<void>();
+    const run: TextGenerationOperations.Runner = () =>
+      Deferred.succeed(started, undefined).pipe(
+        Effect.andThen(Effect.never),
+        Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+      );
+    yield* Effect.gen(function* () {
+      const port = yield* GenerationPort.GenerationPort;
+      const claim = yield* claimTask();
+      const capability = yield* port.forTask({ claim, isCurrent: () => true });
+      const pending = yield* capability
+        .generate({ ...request, timeoutMs: 20 })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("20 millis");
+      assert.equal((yield* Fiber.join(pending).pipe(Effect.flip)).code, "deadline");
+      yield* Deferred.await(interrupted);
+    }).pipe(Effect.provide(mockLayer(run)));
+  }).pipe(Effect.scoped),
+);
+
+it.effect("keeps output validation inside the deadline and hides provider failure details", () =>
+  Effect.gen(function* () {
+    const decoding = yield* Deferred.make<void>();
+    const interrupted = yield* Deferred.make<void>();
+    const output = Schema.Struct({ score: Schema.Int }).pipe(
+      Schema.decodeTo(Schema.Struct({ score: Schema.Int }), {
+        decode: SchemaGetter.checkEffect(() =>
+          Deferred.succeed(decoding, undefined).pipe(
+            Effect.andThen(Effect.never),
+            Effect.onInterrupt(() => Deferred.succeed(interrupted, undefined)),
+          ),
+        ),
+        encode: SchemaGetter.passthrough(),
+      }),
+    );
+    const run: TextGenerationOperations.Runner = (input) =>
+      TextGenerationOperations.decodeJsonReply(input, "Generation fixture", '{"score":42}');
+    yield* Effect.gen(function* () {
+      const port = yield* GenerationPort.GenerationPort;
+      const claim = yield* claimTask();
+      const capability = yield* port.forTask({ claim, isCurrent: () => true });
+      const invalidOutput = yield* capability
+        .generate({ ...request, output: Schema.Struct({ score: Schema.String }) })
+        .pipe(Effect.flip);
+      assert.equal(invalidOutput.code, "invalid-output");
+      const pending = yield* capability
+        .generate({ ...request, output, timeoutMs: 20 })
+        .pipe(Effect.forkChild);
+      yield* Deferred.await(decoding);
+      yield* TestClock.adjust("20 millis");
+      assert.equal((yield* Fiber.join(pending).pipe(Effect.flip)).code, "deadline");
+      yield* Deferred.await(interrupted);
+      const failed = yield* Effect.gen(function* () {
+        const port = yield* GenerationPort.GenerationPort;
+        const capability = yield* port.forTask({ claim, isCurrent: () => true });
+        return yield* capability.generate(request).pipe(Effect.flip);
+      }).pipe(
+        Effect.provide(
+          Layer.fresh(GenerationPort.layer).pipe(
+            Layer.provide(
+              Layer.mock(TextGenerators.TextGenerators)({
+                runner: () =>
+                  Effect.succeed(() =>
+                    Effect.fail(
+                      new TextGenerationError({
+                        operation: "generateFeature",
+                        detail: "private provider response and credential",
+                      }),
+                    ),
+                  ),
+              }),
+            ),
+          ),
+        ),
+      );
+      assert.equal(failed.code, "provider");
+      assert.isFalse(JSON.stringify(failed).includes("private provider response"));
+    }).pipe(Effect.provide(mockLayer(run)));
+  }).pipe(Effect.scoped),
+);

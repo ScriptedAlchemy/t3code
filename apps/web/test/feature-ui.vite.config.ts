@@ -16,6 +16,7 @@ export default defineConfig(async (environment) => {
         "test/feature-ui.browser.test.tsx",
         "test/feature-layout.browser.test.tsx",
         "test/feature-transaction.browser.test.tsx",
+        "test/feature-scoring.browser.test.tsx",
       ],
     },
   };

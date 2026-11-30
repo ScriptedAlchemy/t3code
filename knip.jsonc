@@ -182,10 +182,10 @@
     "packages/plugin-thread-context": {
       "includeEntryExports": true,
       "entry": [
-        "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer}.{ts,tsx}!",
+        "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer,scoringClient,scoringServer}.{ts,tsx}!",
       ],
       "ignoreIssues": {
-        "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer}.{ts,tsx}": [
+        "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer,scoringClient,scoringServer}.{ts,tsx}": [
           "exports",
         ],
       },

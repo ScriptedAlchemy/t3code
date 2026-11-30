@@ -19,13 +19,24 @@ import {
   transactionIdentity,
   transactionDomain,
 } from "@t3tools/plugin-thread-context/transaction-metadata";
+import {
+  scoringIdentity,
+  scoringModelSelection,
+} from "@t3tools/plugin-thread-context/scoring-metadata";
 
 import {
   serveThreadContextArtifacts,
   serveTransactionArtifacts,
+  serveScoringArtifacts,
 } from "../packages/plugin-thread-context/scripts/artifacts.ts";
+import {
+  serveScoringModel,
+  scoringFixtureReply,
+} from "../packages/plugin-thread-context/scripts/scoring-model.ts";
+import { seedFeatureScoringSmoke } from "../apps/server/scripts/seed-feature-scoring-smoke.ts";
 import { featurePluginSmokeSelection } from "./feature-plugin-smoke-selection.ts";
 import { readFeatureTransactionSmokeEvidence } from "./lib/featureTransactionSmokeEvidence.ts";
+import { readFeatureScoringSmokeEvidence } from "./lib/featureScoringSmokeEvidence.ts";
 
 import { serveFixtureArtifacts } from "../packages/provider-fixture/scripts/artifacts.ts";
 import { packagedProviderSelection } from "./provider-plugin-smoke-selection.ts";
@@ -50,6 +61,7 @@ const { values } = NodeUtil.parseArgs({
     "composer-plugins": { type: "boolean", default: false },
     "feature-plugins": { type: "boolean", default: false },
     "feature-transaction-smoke": { type: "boolean", default: false },
+    "feature-scoring-smoke": { type: "boolean", default: false },
     "feature-server-unavailable": { type: "boolean", default: false },
     "feature-release-mismatch": { type: "boolean", default: false },
   },
@@ -63,7 +75,8 @@ const checksFixture = values["federated-provider-fixture"];
 const checksFederation = values["federated-grok"] || checksFixture;
 const checksComposer = values["composer-plugins"];
 const checksTransaction = values["feature-transaction-smoke"];
-const checksFeature = values["feature-plugins"] || checksTransaction;
+const checksScoring = values["feature-scoring-smoke"];
+const checksFeature = values["feature-plugins"] || checksTransaction || checksScoring;
 if (checksFeature && !checksFederation) {
   throw new Error("--feature-plugins requires a packaged provider scenario.");
 }
@@ -74,10 +87,10 @@ if (
   throw new Error("Feature compatibility scenarios require --feature-plugins.");
 }
 if (
-  checksTransaction &&
+  (checksTransaction || checksScoring) &&
   (values["feature-server-unavailable"] || values["feature-release-mismatch"])
 ) {
-  throw new Error("--feature-transaction-smoke requires matching feature releases.");
+  throw new Error("Feature transaction and scoring smoke checks require matching releases.");
 }
 if (checksComposer && !checksFederation) {
   throw new Error("--composer-plugins requires a packaged provider scenario.");
@@ -103,7 +116,7 @@ async function readComposerLayout(page: Page, itemTestId: string) {
     if (!(footer instanceof HTMLElement) || !(target instanceof HTMLElement)) return false;
     const items = Array.from(
       footer.querySelectorAll(
-        '[data-testid="federated-thread-context-item"], [data-testid="federated-transaction-item"]',
+        '[data-testid="federated-thread-context-item"], [data-testid="federated-transaction-item"], [data-testid="federated-scoring-item"]',
       ),
     ).filter((item) => item.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
     const elements = [
@@ -209,11 +222,33 @@ let browser: Browser | undefined;
 let fixtureArtifacts: Awaited<ReturnType<typeof serveFixtureArtifacts>> | undefined;
 let featureArtifacts: Awaited<ReturnType<typeof serveThreadContextArtifacts>> | undefined;
 let transactionArtifacts: Awaited<ReturnType<typeof serveTransactionArtifacts>> | undefined;
+let scoringArtifacts: Awaited<ReturnType<typeof serveScoringArtifacts>> | undefined;
+let scoringModel: Awaited<ReturnType<typeof serveScoringModel>> | undefined;
+let scoringSeed: Awaited<ReturnType<typeof seedFeatureScoringSmoke>> | undefined;
 const rendererErrors: string[] = [];
 try {
   if (checksFederation) fixtureArtifacts = await serveFixtureArtifacts(3102);
   if (checksFeature) featureArtifacts = await serveThreadContextArtifacts(3103);
   if (checksTransaction) transactionArtifacts = await serveTransactionArtifacts(3104);
+  if (checksScoring) {
+    scoringArtifacts = await serveScoringArtifacts(3105);
+    scoringModel = await serveScoringModel(3106);
+    NodeFS.writeFileSync(
+      NodePath.join(t3Home, "userdata/settings.json"),
+      JSON.stringify({
+        providerInstances: seededAccounts,
+        textGenerators: {
+          [scoringModelSelection.instanceId]: {
+            kind: "openaiCompatible",
+            baseUrl: scoringModel.baseUrl,
+            apiKey: "",
+            enabled: true,
+          },
+        },
+      }),
+    );
+    scoringSeed = await seedFeatureScoringSmoke(NodePath.join(t3Home, "userdata/statev2.sqlite"));
+  }
   child = NodeChildProcess.spawn(
     executable,
     [
@@ -242,9 +277,13 @@ try {
                 {
                   mismatch: values["feature-release-mismatch"],
                   transaction: checksTransaction,
+                  scoring: checksScoring,
                   ...(transactionArtifacts === undefined
                     ? {}
                     : { transactionNodeEntry: transactionArtifacts.entry }),
+                  ...(scoringArtifacts === undefined
+                    ? {}
+                    : { scoringNodeEntry: scoringArtifacts.entry }),
                 },
               )
             : { format: 1, plugins: [] },
@@ -641,6 +680,95 @@ try {
         );
       }
 
+      if (checksScoring) {
+        step = "reading the checkpoint score from the emitted UI and production worker";
+        NodeAssert.ok(scoringModel);
+        NodeAssert.ok(scoringSeed);
+        const manifestUrl = "t3code://app/federation/result-scoring-fixture/mf-manifest.json";
+        const manifest = (await (await requireResponse(manifestUrl)).json()) as {
+          metaData: { remoteEntry: { path: string; name: string } };
+          exposes: Array<{
+            path: string;
+            assets: { js: { sync: string[] }; css: { sync: string[] } };
+          }>;
+        };
+        const contribution = manifest.exposes.find((entry) => entry.path === "./scoring");
+        NodeAssert.ok(contribution?.assets.js.sync.length);
+        NodeAssert.ok(contribution.assets.css.sync.length);
+        const assets = [
+          manifest.metaData.remoteEntry.path + manifest.metaData.remoteEntry.name,
+          ...contribution.assets.js.sync,
+          ...contribution.assets.css.sync,
+        ].map((asset) => new URL(asset, manifestUrl).href);
+        for (const asset of assets) {
+          NodeAssert.ok(asset.startsWith("t3code://app/federation/result-scoring-fixture/"));
+          await requireResponse(asset);
+        }
+        const action = page.getByRole("button", { name: "Read fixture score", exact: true });
+        const editor = page.getByTestId("composer-editor");
+        await action.waitFor({ state: "visible" });
+        NodeAssert.equal(await action.isEnabled(), true);
+        const before = await editor.textContent();
+        NodeAssert.ok(before?.trim());
+        await readComposerLayout(page, "federated-scoring-item");
+        await action.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: NodePath.join(artifactsDir, "scoring-before.png") });
+        await page
+          .getByText(`Result scored: ${scoringFixtureReply.score}/100`, { exact: true })
+          .waitFor();
+        await action.click();
+        await page
+          .getByTestId("federated-scoring-status")
+          .filter({
+            hasText: `Score ${scoringFixtureReply.score}/100: ${scoringFixtureReply.summary}`,
+          })
+          .waitFor();
+        NodeAssert.equal(await editor.textContent(), before);
+        const requests = scoringModel.requests();
+        NodeAssert.equal(
+          requests.length,
+          1,
+          "The production worker must make one explicit model request.",
+        );
+        NodeAssert.ok(requests[0]?.messages[0].content.includes(scoringSeed.resultText));
+        const durable = readFeatureScoringSmokeEvidence(
+          NodePath.join(t3Home, "userdata/statev2.sqlite"),
+        );
+        const layout = await readComposerLayout(page, "federated-scoring-item");
+        const primaryControlsRetained = await page
+          .getByRole("button", {
+            name: "Submit message",
+            exact: true,
+          })
+          .isVisible();
+        NodeAssert.equal(primaryControlsRetained, true);
+        if (checksComposer)
+          await page.getByRole("img", { name: "retained.png", exact: true }).waitFor();
+        await page.screenshot({ path: NodePath.join(artifactsDir, "scoring-after.png") });
+        NodeFS.writeFileSync(
+          NodePath.join(artifactsDir, "feature-scoring.json"),
+          JSON.stringify(
+            {
+              identity: scoringIdentity,
+              assets: [manifestUrl, ...assets],
+              seed: scoringSeed,
+              model: scoringModelSelection,
+              requests,
+              durable,
+              layout,
+              existingDraftRetained: true,
+              attachmentRetained: checksComposer,
+              primaryControlsRetained,
+            },
+            null,
+            2,
+          ),
+        );
+        console.log(
+          "Packaged scoring check passed: checkpoint work recovered through controlled HTTP generation and the emitted UI read the persisted score.",
+        );
+      }
+
       step = "opening the saved provider account through desktop hash history";
       await page.goto("t3code://app/#/settings/providers", { timeout: STEP_TIMEOUT_MS });
       const settings = page.getByRole("dialog", { name: "Settings", exact: true });
@@ -768,10 +896,25 @@ try {
           NodePath.join(artifactsDir, "feature-transaction-trace.json"),
           JSON.stringify({ commands, executions, completions }, null, 2),
         );
-        for (const spans of [commands, executions, completions]) {
+        for (const spans of [commands, executions]) {
           NodeAssert.equal(spans.length, 1, "The fixture command and task must each execute once.");
           NodeAssert.equal(spans[0]?.exit._tag, "Success");
         }
+        NodeAssert.equal(completions.length, checksScoring ? 2 : 1);
+        NodeAssert.ok(completions.every((span) => span.exit._tag === "Success"));
+      }
+      if (checksScoring) {
+        const generations = serverSpans.filter((span) => span.name === "GenerationPort.generate");
+        const executions = serverSpans.filter((span) => span.name === "ScoringFixture.scoreResult");
+        const reads = serverSpans.filter((span) => span.name === "ScoringFixture.readResult");
+        for (const spans of [generations, executions, reads]) {
+          NodeAssert.equal(spans.length, 1);
+          NodeAssert.equal(spans[0]?.exit._tag, "Success");
+        }
+        NodeFS.writeFileSync(
+          NodePath.join(artifactsDir, "feature-scoring-trace.json"),
+          JSON.stringify({ generations, executions, reads }, null, 2),
+        );
       }
       const releaseLoads = serverSpans.filter(
         (span) => span.name === "ProviderPlugins.loadRelease",
@@ -876,4 +1019,6 @@ try {
   await fixtureArtifacts?.close();
   await featureArtifacts?.close();
   await transactionArtifacts?.close();
+  await scoringArtifacts?.close();
+  await scoringModel?.close();
 }

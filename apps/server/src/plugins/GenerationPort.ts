@@ -1,0 +1,174 @@
+import { ModelSelection, PluginOperationJson } from "@t3tools/contracts";
+import type { FeatureTaskClaim } from "@t3tools/plugin-api/feature-domain";
+import {
+  FeatureGeneration,
+  FeatureGenerationError,
+  FeatureGenerationPolicy,
+  type FeatureGenerationRequest,
+} from "@t3tools/plugin-api/feature-generation";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as TextGenerators from "../textGeneration/TextGenerators.ts";
+
+export interface GenerationTaskBinding {
+  readonly claim: FeatureTaskClaim;
+  readonly isCurrent: () => boolean;
+}
+
+export class GenerationPort extends Context.Service<
+  GenerationPort,
+  {
+    readonly forTask: (
+      binding: GenerationTaskBinding,
+    ) => Effect.Effect<FeatureGeneration["Service"], never, Scope.Scope>;
+  }
+>()("t3/plugins/GenerationPort") {}
+
+const Request = Schema.Struct({
+  modelSelection: ModelSelection,
+  prompt: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(32_768)),
+  policy: FeatureGenerationPolicy,
+  timeoutMs: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 30_000 })),
+  ),
+});
+const decodeRequest = Schema.decodeUnknownEffect(Request);
+const decodeJson = Schema.decodeUnknownEffect(PluginOperationJson);
+
+const make = Effect.gen(function* () {
+  const generators = yield* TextGenerators.TextGenerators;
+  const outbox = yield* EffectOutbox.EffectOutboxV2;
+
+  return GenerationPort.of({
+    forTask: Effect.fn("GenerationPort.forTask")(function* (binding) {
+      const scope = yield* Effect.scope;
+      const fence = Object.freeze({
+        effectId: binding.claim.taskId,
+        workerId: binding.claim.workerId,
+        attemptCount: binding.claim.attempt,
+      });
+      const isCurrent = binding.isCurrent;
+      let active = true;
+      yield* Scope.addFinalizer(
+        scope,
+        Effect.sync(() => {
+          active = false;
+        }),
+      );
+
+      const assertCurrent = Effect.fn("GenerationPort.assertCurrent")(function* () {
+        if (!active || !isCurrent())
+          return yield* new FeatureGenerationError({ code: "unavailable", retryable: true });
+        const current = yield* outbox
+          .isClaimCurrent(fence)
+          .pipe(
+            Effect.mapError(
+              () => new FeatureGenerationError({ code: "internal", retryable: true }),
+            ),
+          );
+        if (!current) return yield* new FeatureGenerationError({ code: "stale", retryable: false });
+        if (!active || !isCurrent())
+          return yield* new FeatureGenerationError({ code: "unavailable", retryable: true });
+      });
+
+      const generate = Effect.fn("GenerationPort.generate")(function* <Output>(
+        request: FeatureGenerationRequest<Output>,
+      ) {
+        const input = yield* decodeRequest(request).pipe(
+          Effect.mapError(
+            () => new FeatureGenerationError({ code: "invalid-input", retryable: false }),
+          ),
+        );
+        if (
+          input.policy.tools !== "none" ||
+          input.policy.history !== "isolated" ||
+          input.policy.workspace !== "none" ||
+          Object.keys(input.modelSelection.options ?? {}).length !== 0
+        )
+          return yield* new FeatureGenerationError({ code: "unsupported", retryable: false });
+        if (!Schema.isSchema(request.output))
+          return yield* new FeatureGenerationError({ code: "invalid-input", retryable: false });
+        const output = request.output;
+        const schema = yield* Effect.try({
+          try: () => {
+            const document = Schema.toJsonSchemaDocument(Schema.toEncoded(output), {
+              onExcessProperty: "error",
+            });
+            return JSON.stringify({
+              ...document.schema,
+              ...(document.definitions ? { $defs: document.definitions } : {}),
+            });
+          },
+          catch: () => new FeatureGenerationError({ code: "invalid-input", retryable: false }),
+        });
+        const prompt = `${input.prompt}\n\nReturn only JSON matching this schema:\n${schema}`;
+        if (new TextEncoder().encode(prompt).byteLength > 65_536)
+          return yield* new FeatureGenerationError({ code: "invalid-input", retryable: false });
+        const selection = Object.freeze({
+          instanceId: input.modelSelection.instanceId,
+          model: input.modelSelection.model,
+        });
+        const execution = Effect.gen(function* () {
+          yield* assertCurrent();
+          const runner = yield* generators.runner(selection.instanceId);
+          if (runner === undefined)
+            return yield* new FeatureGenerationError({ code: "unsupported", retryable: false });
+          yield* assertCurrent();
+          // Only API text generators can promise no tools, history or workspace access.
+          const result = yield* runner({
+            operation: "generateFeature",
+            cwd: "",
+            modelSelection: selection,
+            prompt,
+            outputSchema: PluginOperationJson,
+          }).pipe(
+            Effect.mapError(
+              (error) =>
+                new FeatureGenerationError({
+                  code: Schema.isSchemaError(error.cause) ? "invalid-output" : "provider",
+                  retryable: !Schema.isSchemaError(error.cause),
+                }),
+            ),
+          );
+          yield* assertCurrent();
+          const json = yield* decodeJson(result).pipe(
+            Effect.mapError(
+              () => new FeatureGenerationError({ code: "invalid-output", retryable: false }),
+            ),
+          );
+          const value = yield* Schema.decodeUnknownEffect(output)(json).pipe(
+            Effect.mapError(
+              () => new FeatureGenerationError({ code: "invalid-output", retryable: false }),
+            ),
+          );
+          yield* assertCurrent();
+          return value;
+        }).pipe(
+          Effect.timeoutOrElse({
+            duration: input.timeoutMs ?? 30_000,
+            orElse: () =>
+              Effect.fail(new FeatureGenerationError({ code: "deadline", retryable: true })),
+          }),
+        );
+        yield* assertCurrent();
+        const result = yield* Effect.acquireUseRelease(
+          Effect.forkIn(execution, scope),
+          Fiber.join,
+          Fiber.interrupt,
+        );
+        yield* assertCurrent();
+        return result;
+      });
+
+      return FeatureGeneration.of({ generate });
+    }),
+  });
+});
+
+export const layer = Layer.effect(GenerationPort, make);

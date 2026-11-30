@@ -45,6 +45,64 @@ const release: FeaturePluginRelease = {
 };
 
 describe("paired feature release admission", () => {
+  it("binds format-4 tools and finalizations to declared operations and exact task versions", () => {
+    const domain = {
+      localId: "scores",
+      stateVersion: 1,
+      commands: [{ localId: "clear", version: "1" }],
+      events: [],
+      tasks: [
+        {
+          localId: "score",
+          version: 1,
+          lane: "maintenance",
+          recovery: "replay-safe",
+          maxAttempts: 1,
+          timeoutMs: 1_000,
+          retryDelayMs: 0,
+        },
+      ],
+    } as const;
+    const tool = {
+      localId: "summary",
+      operationId: "summary",
+      title: "Read summary",
+      description: "Read the saved summary for a thread.",
+      access: "read",
+    } as const;
+    const finalization = {
+      localId: "score",
+      version: 1,
+      phase: "checkpoint-ready",
+      domainId: domain.localId,
+      taskId: "score",
+      taskVersion: 1,
+      statuses: ["completed"],
+    } as const;
+    const extended = {
+      ...release,
+      format: 4,
+      domains: [domain],
+      tools: [tool],
+      finalizations: [finalization],
+    } satisfies FeaturePluginRelease;
+    const decode = (value: unknown) =>
+      decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release: value }] });
+    expect(decode(extended).plugins[0]?.release).toEqual(extended);
+    for (const invalid of [
+      { ...extended, format: 3 },
+      { ...extended, tools: [tool, tool] },
+      { ...extended, tools: [{ ...tool, operationId: "clear" }] },
+      { ...extended, tools: [{ ...tool, access: "operate" }] },
+      { ...extended, finalizations: [finalization, finalization] },
+      { ...extended, finalizations: [{ ...finalization, domainId: "other" }] },
+      { ...extended, finalizations: [{ ...finalization, taskVersion: 2 }] },
+      { ...extended, finalizations: [{ ...finalization, statuses: ["completed", "completed"] }] },
+    ]) {
+      expect(() => decode(invalid)).toThrow();
+    }
+  });
+
   it("requires the domain manifest format and exact versioned server capabilities", () => {
     const declaration = {
       localId: "counter",

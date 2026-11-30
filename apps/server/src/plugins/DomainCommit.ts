@@ -385,6 +385,8 @@ export const layer = Layer.effect(
         const registration = yield* registrationFor(claim.pluginId, claim.domainId);
         if (registration.generation !== claim.generation)
           return yield* fail("prepare-task", "stale");
+        // Finalization can enqueue the first task before any user command installs its domain.
+        yield* store.install(claim.pluginId, registration.domain.declaration);
         const snapshot = yield* readSnapshot(claim);
         return {
           snapshot,

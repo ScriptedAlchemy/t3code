@@ -894,7 +894,9 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(DocumentText.DocumentText)({}),
   Layer.succeed(FeatureRuntime.FeatureRuntime, {
     catalog: [],
+    tools: [],
     invoke: () => Effect.die("Unexpected feature operation in this test."),
+    invokeTool: () => Effect.die("Unexpected feature tool in this test."),
   }),
   Layer.mock(ServerSecretStore.ServerSecretStore)({}),
   Layer.mock(SecretCheck.SecretCheck)({}),
