@@ -2457,10 +2457,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             snapshot: latestDraft
               ? {
                   ...capturedExtension.snapshot,
-                  attachmentCount:
-                    latestDraft.images.length +
-                    latestDraft.files.length +
-                    latestDraft.persistedAttachments.length,
+                  attachmentCount: latestDraft.images.length + latestDraft.files.length,
                 }
               : capturedExtension.snapshot,
           },

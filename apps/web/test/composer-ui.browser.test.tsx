@@ -243,7 +243,7 @@ it("composes independent UI artifacts around the real composer without replacing
   await userEvent.keyboard("{Enter}");
   await expect.element(validation).toBeVisible();
   expect(messages()).toHaveLength(0);
-  await expect.element(editor).toHaveTextContent(/\[fixture-block\]/);
+  await expect.element(editor).toMatchTextContent(/\[fixture-block\]/);
 
   await userEvent.click(editor);
   await userEvent.keyboard("{Control>}a{/Control}");
@@ -263,7 +263,7 @@ it("composes independent UI artifacts around the real composer without replacing
   await expect.element(page.getByRole("img", { name: "retained.png" })).toBeVisible();
   await expect
     .element(page.getByTestId("federated-composer-summary"))
-    .toHaveTextContent(/^\d+ characters · 1 attachments$/);
+    .toMatchTextContent(/^\d+ characters · 1 attachments$/);
   const ref = scopeThreadRef(ENVIRONMENT_ID, thread.id);
   const before = useComposerDraftStore.getState().getComposerDraft(ref);
   expect(before?.images).toHaveLength(1);
@@ -272,7 +272,7 @@ it("composes independent UI artifacts around the real composer without replacing
   await expect.element(layout).not.toBeInTheDocument();
   await expect
     .element(editor)
-    .toHaveTextContent(/Retained draft[\s\S]*\[fixture-crash\] \[fixture-block\]/);
+    .toMatchTextContent(/Retained draft[\s\S]*\[fixture-crash\] \[fixture-block\]/);
   await expect.element(page.getByRole("img", { name: "retained.png" })).toBeVisible();
   expect(useComposerDraftStore.getState().getComposerDraft(ref)?.images).toEqual(before?.images);
   await expect
