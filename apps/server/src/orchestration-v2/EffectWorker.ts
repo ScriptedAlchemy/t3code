@@ -914,10 +914,11 @@ const layerPluginTaskExecution = Layer.effect(
             const generation =
               generationPort === undefined
                 ? FeatureGeneration.of({
-                    generate: () =>
+                    generate: Effect.fn("FeatureGeneration.generate")(() =>
                       Effect.fail(
                         new FeatureGenerationError({ code: "unavailable", retryable: true }),
                       ),
+                    ),
                   })
                 : yield* generationPort.forTask({ claim, isCurrent: registered.isCurrent });
             // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The remote task's unknown failure is wrapped at this executor boundary.

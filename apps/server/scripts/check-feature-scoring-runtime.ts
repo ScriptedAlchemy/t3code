@@ -321,8 +321,9 @@ const seedProject = Effect.gen(function* () {
 const gitCapture = Layer.mock(CheckpointService.CheckpointServiceV2)({
   repositoryScopes: () => Effect.succeed([]),
   capturesSoFar: () => Effect.succeed(0),
-  capture: ({ scope, runId, nodeId, ordinalWithinScope, appRunOrdinal, capturedAt }) =>
-    Effect.succeed({
+  capture: ({ scope, runId, nodeId, ordinalWithinScope, appRunOrdinal, capturedAt }) => {
+    if (runId === null) return Effect.die("The scoring proof captures only completed runs.");
+    return Effect.succeed({
       id: checkpointIdFor(runId),
       threadId: scope.threadId,
       scopeId: scope.id,
@@ -335,7 +336,8 @@ const gitCapture = Layer.mock(CheckpointService.CheckpointServiceV2)({
       status: "ready",
       files: [],
       capturedAt,
-    }),
+    });
+  },
 });
 
 function runtimeLayer(
@@ -343,6 +345,7 @@ function runtimeLayer(
   selection: FeaturePluginSelection,
   loader: FeatureRuntime.FeatureRemoteLoader,
   baseUrl: string,
+  featureScope?: Scope.Closeable,
 ) {
   const database = SqlitePersistence.layerFromPath(filename);
   const stores = Layer.mergeAll(
@@ -376,7 +379,12 @@ function runtimeLayer(
       getEnvironmentId: Effect.succeed(environmentId),
     }),
   );
-  const features = FeatureRuntime.layerFromSelectionWithDomains(selection, loader).pipe(
+  const featureRuntime = FeatureRuntime.layerFromSelectionWithDomains(selection, loader);
+  const ownedRuntime =
+    featureScope === undefined
+      ? featureRuntime
+      : Layer.effectContext(Layer.buildWithScope(featureRuntime, featureScope));
+  const features = ownedRuntime.pipe(
     Layer.provideMerge(infrastructure),
     Layer.provide(SecureRandom.layerWebCrypto),
   );
@@ -466,7 +474,7 @@ const checkMcp = Effect.fn("ScoringProof.checkMcp")(function* (target: Fixture) 
   }).pipe(
     Effect.provideService(McpInvocationContext.McpInvocationContext, {
       environmentId,
-      capabilities: new Set(["orchestration"]),
+      capabilities: new Set<McpInvocationContext.McpCapability>(["orchestration"]),
       issuedAt: 0,
       requestNamespace: "scoring-proof-mcp",
       thread: undefined,
@@ -555,7 +563,8 @@ const checkFeatureScoringRuntime = Effect.gen(function* () {
     Effect.fromNullishOr(remote).pipe(
       Effect.mapError((cause) => new ScoringProofError({ stage: "artifact", cause })),
     );
-  const active = () => Layer.fresh(runtimeLayer(filename, selection(true), loader, model.baseUrl));
+  const active = (featureScope?: Scope.Closeable) =>
+    Layer.fresh(runtimeLayer(filename, selection(true), loader, model.baseUrl, featureScope));
   const first = fixture("first");
   const absent = fixture("absent");
   const disabled = fixture("disabled");
@@ -759,6 +768,7 @@ const checkFeatureScoringRuntime = Effect.gen(function* () {
   gates.delete(clearing.run.id);
 
   const closing = fixture("closing");
+  const activationScope = yield* Scope.fork(yield* Effect.scope);
   const closeGate = {
     started: yield* Deferred.make<void>(),
     finish: yield* Deferred.make<void>(),
@@ -779,8 +789,7 @@ const checkFeatureScoringRuntime = Effect.gen(function* () {
     closingTaskId = (yield* receipts).find((row) => row.run_id === closing.run.id)!.task_id;
     const running = yield* worker.runOnce().pipe(Effect.forkChild);
     yield* Deferred.await(closeGate.started).pipe(Effect.timeout("10 seconds"));
-    const registration = registry.get(scoringIdentity.pluginId, scoringDomain.localId)!;
-    yield* Scope.close(registration.scope, Exit.void);
+    yield* Scope.close(activationScope, Exit.void);
     yield* Deferred.succeed(closeGate.finish, undefined);
     yield* Fiber.await(running);
     const task = yield* outbox.get(closingTaskId);
@@ -792,7 +801,7 @@ const checkFeatureScoringRuntime = Effect.gen(function* () {
       NodeAssert.equal(tasks.available().length, 0);
       NodeAssert.equal(registry.get(scoringIdentity.pluginId, scoringDomain.localId), undefined);
     });
-  }).pipe(Effect.provide(active()), Effect.scoped);
+  }).pipe(Effect.provide(active(activationScope)), Effect.scoped);
   gates.delete(closing.run.id);
 
   yield* Effect.gen(function* () {
