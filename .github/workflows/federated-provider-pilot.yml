@@ -32,6 +32,7 @@ on:
       - apps/web/src/bootstrap*
       - apps/web/src/main*
       - apps/web/src/federation/**
+      - apps/web/src/components/chat/ProviderInstanceIcon*
       - apps/web/src/components/settings/ProviderSettingsPanel*
       - apps/web/src/components/settings/AddProviderInstanceDialog*
       - apps/web/src/components/settings/ProviderInstanceCard*

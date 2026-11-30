@@ -3,7 +3,7 @@ import {
   getProviderPluginClients,
   initializeProviderPluginClients,
 } from "@t3tools/client-runtime/provider-plugins";
-import { userEvent } from "vite-plus/test/browser";
+import { page, userEvent } from "vite-plus/test/browser";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { act, render } from "../../../test/render";
@@ -31,6 +31,29 @@ const preparedAgent = vi.hoisted((): AcpRegistrySearchAgent => ({
   distribution: "binary",
   integrity: "sha256",
 }));
+
+// The Add dialog captures its options at import time, as it does after plugin bootstrap.
+vi.mock(import("./providerDriverMeta"), async (original) => {
+  const actual = await original();
+  const { ProviderDriverKind } = await import("@t3tools/contracts");
+  const { makeProviderClientRegistry } = await import("@t3tools/provider-core/client");
+  const Schema = await import("effect/Schema");
+  return {
+    ...actual,
+    providerClients: makeProviderClientRegistry([
+      ...actual.providerClients.definitions,
+      {
+        driverKind: ProviderDriverKind.make("federationFixture"),
+        label: "Federation fixture",
+        settingsSchema: Schema.Struct({
+          endpoint: Schema.String.pipe(Schema.annotateKey({ title: "Endpoint" })),
+        }),
+        hasDefaultInstance: false,
+        featured: false,
+      },
+    ]),
+  };
+});
 
 vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
   ...(await original()),
@@ -153,6 +176,21 @@ function setup() {
 }
 
 describe("AddProviderInstanceDialog environment routing", () => {
+  it("selects an unknown provider by its exact accessible label and opens its schema", async () => {
+    setup();
+    await using _screen = await render(dialog());
+    await click("Show more");
+    const option = page.getByRole("radio", { name: "Federation fixture", exact: true });
+    await expect.element(option).toBeVisible();
+    await userEvent.click(option);
+    await click("Next");
+    await click("Next");
+    const endpoint = page.getByRole("textbox", { name: "Endpoint", exact: true });
+    await expect.element(endpoint).toBeVisible();
+    await userEvent.fill(endpoint, "fixture://account");
+    await expect.element(endpoint).toHaveValue("fixture://account");
+  });
+
   it("keeps other drivers available while a selected plugin awaits a compatible device", async () => {
     setup();
     const original = getProviderPluginClients();
