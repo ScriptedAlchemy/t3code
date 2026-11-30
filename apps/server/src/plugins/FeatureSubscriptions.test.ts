@@ -139,7 +139,7 @@ describe("FeatureSubscriptions", () => {
                   Effect.tap(() => {
                     if (!inject) return Effect.void;
                     inject = false;
-                    return persist(1);
+                    return persist(1).pipe(Effect.orDie);
                   }),
                 ),
             }),

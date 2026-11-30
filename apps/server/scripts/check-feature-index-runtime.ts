@@ -201,7 +201,7 @@ function runtimeLayer(
     Layer.provideMerge(DomainCommit.layer.pipe(Layer.provideMerge(features))),
     Layer.provide(
       Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
-        execute: (effect) =>
+        execute: Effect.fn("EffectWorker.OrchestrationEffectExecutorV2.execute")((effect) =>
           Effect.fail(
             new EffectWorker.OrchestrationEffectExecutionError({
               effectId: effect.id,
@@ -209,6 +209,7 @@ function runtimeLayer(
               cause: "Unexpected built-in work.",
             }),
           ),
+        ),
       }),
     ),
   );
