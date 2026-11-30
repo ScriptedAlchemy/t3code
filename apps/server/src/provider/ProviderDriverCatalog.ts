@@ -1,6 +1,6 @@
 import type { AnyProviderDriver } from "@t3tools/provider-core/server/driver";
 import type { ServerProviderPlugin } from "@t3tools/contracts";
-import { ProviderPluginSelection } from "@t3tools/plugin-api/release";
+import { BUILT_IN_PROVIDER_PLUGIN_ID, ProviderPluginSelection } from "@t3tools/plugin-api/release";
 import type { GrokDriver } from "@t3tools/provider-grok/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
@@ -11,6 +11,7 @@ import * as Schema from "effect/Schema";
 
 import { loadProviderPlugins, ProviderPluginError } from "../plugins/providerPlugins.ts";
 import { reserveProviderOwnership } from "../plugins/providerOwnership.ts";
+import { loadNodePluginArtifact, validateNodePluginArtifact } from "../plugins/nodeArtifact.ts";
 
 import {
   BUILT_IN_DRIVERS,
@@ -95,17 +96,15 @@ export function replaceGrokDriver(
 }
 
 async function loadRemoteGrok(entry: string): Promise<unknown> {
-  const [{ createInstance }, { providerNodeShares }] = await Promise.all([
-    import("@module-federation/runtime"),
-    import("../plugins/providerShares.ts"),
-  ]);
-  const federation = createInstance({
-    name: "t3_provider_host",
-    remotes: [{ name: "t3_grok_node", entry }],
-    shared: providerNodeShares,
-    shareStrategy: "loaded-first",
-  });
-  return federation.loadRemote("t3_grok_node/provider");
+  const { providerNodeShares } = await import("../plugins/providerShares.ts");
+  return loadNodePluginArtifact(
+    {
+      pluginId: BUILT_IN_PROVIDER_PLUGIN_ID,
+      releaseId: "legacy-grok",
+      artifact: { entry, expose: "./provider" },
+    },
+    providerNodeShares,
+  );
 }
 
 const load = Effect.fn("ProviderDriverCatalog.load")(function* (
@@ -113,12 +112,7 @@ const load = Effect.fn("ProviderDriverCatalog.load")(function* (
   loadRemote: (entry: string) => Promise<unknown>,
 ) {
   yield* Effect.try({
-    try: () => {
-      const url = new URL(entry);
-      if (url.protocol !== "http:" && url.protocol !== "https:") {
-        throw new Error("The remote entry must be an HTTP or HTTPS URL.");
-      }
-    },
+    try: () => validateNodePluginArtifact({ entry, expose: "./provider" }),
     catch: (cause) => new FederatedProviderError({ stage: "configuration", cause }),
   });
   const remote = yield* Effect.tryPromise({

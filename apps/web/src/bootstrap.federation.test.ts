@@ -5,6 +5,7 @@ const mocks = vi.hoisted(() => ({
   createInstance: vi.fn(),
   loadRemote: vi.fn<() => Promise<unknown>>(),
   mainCatalog: vi.fn<(definitions: ReadonlyArray<ProviderClientDefinition>) => void>(),
+  mainUi: vi.fn<(ids: ReadonlyArray<string>) => void>(),
   showBootError: vi.fn(),
 }));
 
@@ -24,15 +25,24 @@ async function setup(
   mocks.createInstance.mockClear();
   mocks.loadRemote.mockReset();
   mocks.mainCatalog.mockClear();
+  mocks.mainUi.mockClear();
   mocks.showBootError.mockClear();
   vi.doMock("./main", async () => {
     const { providerClients } = await import("@t3tools/client-runtime/provider-clients");
     // Settings modules take their provider options at import time, before React renders.
     mocks.mainCatalog([...providerClients.definitions]);
+    const { getUiComposition } = await import("./federation/uiComposition");
+    mocks.mainUi(
+      getUiComposition()
+        .getSnapshot()
+        .toolbar.map((entry) => entry.id),
+    );
     return { startup: Promise.resolve() };
   });
   vi.stubEnv("VITE_T3CODE_GROK_CLIENT_REMOTE", entry);
   vi.stubEnv("VITE_T3CODE_PROVIDER_PLUGINS", "");
+  vi.stubEnv("VITE_T3CODE_UI_PLUGINS", "");
+  vi.stubEnv("VITE_T3CODE_FEATURE_PLUGINS", "");
   vi.stubGlobal(
     "window",
     Object.assign(new EventTarget(), {
@@ -58,6 +68,48 @@ async function setup(
 }
 
 describe("federated provider bootstrap", () => {
+  it("publishes selected feature UI before importing the application", async () => {
+    using _harness = await setup("");
+    const { featureHostCompatibility } = await import("@t3tools/plugin-api/feature-sharing");
+    const started = Promise.withResolvers<void>();
+    const pending = Promise.withResolvers<unknown>();
+    const release = {
+      format: 1,
+      pluginId: "test/bootstrap-feature",
+      releaseId: "v1",
+      ...featureHostCompatibility,
+      operations: [{ localId: "read", version: "1", scope: "thread", access: "read" }],
+      contributions: [{ localId: "action", kind: "toolbar", order: 0 }],
+      artifacts: {
+        node: { entry: "file:///plugins/feature/mf-manifest.json", expose: "./feature" },
+        web: { entry: "/federation/feature/mf-manifest.json", expose: "./ui" },
+      },
+    };
+    vi.stubEnv(
+      "VITE_T3CODE_FEATURE_PLUGINS",
+      JSON.stringify({ format: 1, plugins: [{ enabled: true, release }] }),
+    );
+    mocks.loadRemote.mockImplementation(() => {
+      started.resolve();
+      return pending.promise;
+    });
+    const { boot } = await import("./bootstrap");
+    await started.promise;
+    expect(mocks.mainUi).not.toHaveBeenCalled();
+    pending.resolve({
+      uiPlugin: {
+        pluginId: release.pluginId,
+        releaseId: release.releaseId,
+        hostApiVersion: release.hostApiVersion,
+        target: "web",
+        contributions: [{ localId: "action", kind: "toolbar", Component: () => null }],
+      },
+    });
+    await boot;
+    expect(mocks.mainUi).toHaveBeenCalledExactlyOnceWith(["test/bootstrap-feature/action"]);
+    expect(mocks.showBootError).not.toHaveBeenCalled();
+  });
+
   it("initializes a selected plugin before application modules capture the provider catalog", async () => {
     using harness = await setup("");
     const { providerHostCompatibility } = await import("@t3tools/plugin-api/sharing");

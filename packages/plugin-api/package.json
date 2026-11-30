@@ -34,6 +34,26 @@
     "./ui-sharing": {
       "types": "./src/uiSharing.ts",
       "import": "./src/uiSharing.ts"
+    },
+    "./feature": {
+      "types": "./src/feature.ts",
+      "import": "./src/feature.ts"
+    },
+    "./feature-release": {
+      "types": "./src/featureRelease.ts",
+      "import": "./src/featureRelease.ts"
+    },
+    "./feature-server": {
+      "types": "./src/featureServer.ts",
+      "import": "./src/featureServer.ts"
+    },
+    "./feature-client": {
+      "types": "./src/featureClient.ts",
+      "import": "./src/featureClient.ts"
+    },
+    "./feature-sharing": {
+      "types": "./src/featureSharing.ts",
+      "import": "./src/featureSharing.ts"
     }
   },
   "scripts": {

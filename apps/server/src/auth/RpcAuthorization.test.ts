@@ -44,6 +44,49 @@ describe("RPC authorization scopes", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
   });
 
+  it.effect("requires read permission before dispatching a plugin operation", () =>
+    Effect.gen(function* () {
+      let invoked = false;
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (
+            tag,
+          ): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof WS_METHODS.pluginsInvoke> =>
+            tag !== WS_METHODS.pluginsInvoke,
+        ),
+      );
+      const handlers = group.toLayer({
+        [WS_METHODS.pluginsInvoke]: ({ requestId }) =>
+          Effect.sync(() => {
+            invoked = true;
+            return { requestId, value: null };
+          }),
+      });
+      const client = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthSettingsWriteScope]))),
+      );
+      const error = yield* client[WS_METHODS.pluginsInvoke]({
+        pluginId: "example/context",
+        releaseId: "v1",
+        generation: "generation",
+        operationId: "read-context",
+        operationVersion: "1",
+        requestId: "request:scope",
+        scope: {
+          environmentId: EnvironmentId.make("environment:scope"),
+          projectId: ProjectId.make("project:scope"),
+          threadId: ThreadId.make("thread:scope"),
+        },
+        input: {},
+      }).pipe(Effect.flip);
+      expect(error).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthOrchestrationReadScope,
+      });
+      expect(invoked).toBe(false);
+    }).pipe(Effect.scoped),
+  );
+
   it("keeps webhook delivery logs, which hold request bodies, behind operate scope", () => {
     for (const method of [
       WS_METHODS.scheduledTasksListWebhookDeliveries,

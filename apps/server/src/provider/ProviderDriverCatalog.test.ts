@@ -104,7 +104,11 @@ describe("ProviderDriverCatalog", () => {
     ).toThrow("Duplicate provider driver identifier");
   });
 
-  it.effect("rejects an invalid entry before executing its loader", () => {
+  it.effect.each([
+    "file:///unconfigured/provider.js",
+    "https://user:secret@plugins.example.test/mf-manifest.json",
+    "https://plugins.example.test/mf-manifest.json#fragment",
+  ])("rejects invalid entry %s before executing its loader", (invalidEntry) => {
     let loaded = false;
     return Effect.gen(function* () {
       const catalog = yield* ProviderDriverCatalog;
@@ -112,7 +116,7 @@ describe("ProviderDriverCatalog", () => {
       expect(catalog.drivers.some((driver) => driver.driverKind === "grok")).toBe(false);
     }).pipe(
       Effect.provide(
-        layerFromRemote("file:///unconfigured/provider.js", () => {
+        layerFromRemote(invalidEntry, () => {
           loaded = true;
           return Promise.resolve({ GrokDriver });
         }),

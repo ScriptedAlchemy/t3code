@@ -2122,6 +2122,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     !speechInput.freezesEditor;
   const extensionSnapshot = useComposerExtensionSnapshot({
     environmentId,
+    projectId: activeProjectId,
     threadId: activeThreadId,
     draftKey: attachmentTargetKey,
     text: activePendingProgress?.customAnswer ?? prompt,

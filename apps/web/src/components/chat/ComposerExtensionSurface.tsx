@@ -7,6 +7,7 @@ import {
 import { useLayoutEffect, useState, type ReactNode } from "react";
 
 import { getUiComposition } from "../../federation/uiComposition";
+import { HostFeatureClientProvider } from "../../federation/featureClient";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { ComposerControl } from "./ComposerControl";
 
@@ -26,6 +27,7 @@ export function useComposerExtensionSnapshot(input: Omit<ComposerSnapshot, "revi
   );
   if (
     snapshot.environmentId !== input.environmentId ||
+    snapshot.projectId !== input.projectId ||
     snapshot.threadId !== input.threadId ||
     snapshot.draftKey !== input.draftKey ||
     snapshot.text !== input.text ||
@@ -96,13 +98,23 @@ export function ComposerExtensionSurface({
   useLayoutEffect(() => owner.publish(snapshot), [owner, snapshot]);
 
   return (
-    <PublicComposerExtensionSurface
-      registry={getUiComposition()}
-      controller={owner.controller}
-      ActionButton={ComposerExtensionActionButton}
-      onError={reportComposerExtensionError}
+    <HostFeatureClientProvider
+      key={JSON.stringify([
+        snapshot.environmentId,
+        snapshot.projectId,
+        snapshot.threadId,
+        snapshot.draftKey,
+      ])}
+      snapshot={snapshot}
     >
-      {children}
-    </PublicComposerExtensionSurface>
+      <PublicComposerExtensionSurface
+        registry={getUiComposition()}
+        controller={owner.controller}
+        ActionButton={ComposerExtensionActionButton}
+        onError={reportComposerExtensionError}
+      >
+        {children}
+      </PublicComposerExtensionSurface>
+    </HostFeatureClientProvider>
   );
 }

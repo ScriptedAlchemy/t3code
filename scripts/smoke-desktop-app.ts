@@ -11,6 +11,9 @@ import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
 import { chromium, type Browser, type Response as BrowserResponse } from "playwright-core";
 
+import { serveThreadContextArtifacts } from "../packages/plugin-thread-context/scripts/artifacts.ts";
+import { featurePluginSmokeSelection } from "./feature-plugin-smoke-selection.ts";
+
 import { serveFixtureArtifacts } from "../packages/provider-fixture/scripts/artifacts.ts";
 import { packagedProviderSelection } from "./provider-plugin-smoke-selection.ts";
 
@@ -32,6 +35,9 @@ const { values } = NodeUtil.parseArgs({
     "federated-provider-fixture": { type: "boolean", default: false },
     "provider-release-mismatch": { type: "boolean", default: false },
     "composer-plugins": { type: "boolean", default: false },
+    "feature-plugins": { type: "boolean", default: false },
+    "feature-server-unavailable": { type: "boolean", default: false },
+    "feature-release-mismatch": { type: "boolean", default: false },
   },
 });
 const executable = values.executable;
@@ -42,6 +48,16 @@ if (!executable)
 const checksFixture = values["federated-provider-fixture"];
 const checksFederation = values["federated-grok"] || checksFixture;
 const checksComposer = values["composer-plugins"];
+const checksFeature = values["feature-plugins"];
+if (checksFeature && !checksFederation) {
+  throw new Error("--feature-plugins requires a packaged provider scenario.");
+}
+if (
+  (values["feature-server-unavailable"] || values["feature-release-mismatch"]) &&
+  !checksFeature
+) {
+  throw new Error("Feature compatibility scenarios require --feature-plugins.");
+}
 if (checksComposer && !checksFederation) {
   throw new Error("--composer-plugins requires a packaged provider scenario.");
 }
@@ -119,9 +135,11 @@ let step = "launching the app";
 let child: NodeChildProcess.ChildProcess | undefined;
 let browser: Browser | undefined;
 let fixtureArtifacts: Awaited<ReturnType<typeof serveFixtureArtifacts>> | undefined;
+let featureArtifacts: Awaited<ReturnType<typeof serveThreadContextArtifacts>> | undefined;
 const rendererErrors: string[] = [];
 try {
   if (checksFederation) fixtureArtifacts = await serveFixtureArtifacts(3102);
+  if (checksFeature) featureArtifacts = await serveThreadContextArtifacts(3103);
   child = NodeChildProcess.spawn(
     executable,
     [
@@ -141,6 +159,16 @@ try {
         T3CODE_HOME: t3Home,
         T3CODE_TELEMETRY_ENABLED: "false",
         T3CODE_DISABLE_AUTO_UPDATE: "true",
+        T3CODE_FEATURE_PLUGINS: JSON.stringify(
+          checksFeature
+            ? featurePluginSmokeSelection(
+                values["feature-server-unavailable"]
+                  ? "http://127.0.0.1:3103/missing.json"
+                  : featureArtifacts?.entry,
+                { mismatch: values["feature-release-mismatch"] },
+              )
+            : { format: 1, plugins: [] },
+        ),
         ...(checksFederation
           ? {
               T3CODE_GROK_NODE_REMOTE: "",
@@ -370,6 +398,84 @@ try {
         );
       }
 
+      if (checksFeature) {
+        step = "verifying the paired feature artifact and authenticated thread query";
+        const featureManifestUrl = "t3code://app/federation/thread-context/mf-manifest.json";
+        const manifest = (await (await requireResponse(featureManifestUrl)).json()) as {
+          metaData: { remoteEntry: { path: string; name: string } };
+          exposes: Array<{ path: string; assets: { js: { sync: string[] } } }>;
+        };
+        const featureUi = manifest.exposes.find((entry) => entry.path === "./ui");
+        NodeAssert.ok(
+          featureUi?.assets.js.sync.length,
+          "The feature must load its emitted UI chunks.",
+        );
+        const featureAssets = [
+          manifest.metaData.remoteEntry.path + manifest.metaData.remoteEntry.name,
+          ...featureUi.assets.js.sync,
+        ].map((asset) => new URL(asset, featureManifestUrl).href);
+        for (const asset of featureAssets) {
+          NodeAssert.ok(asset.startsWith("t3code://app/federation/thread-context/"));
+          await requireResponse(asset);
+        }
+        const action = page.getByTestId("federated-thread-context");
+        const editor = page.getByTestId("composer-editor");
+        await action.waitFor({ state: "visible" });
+        const expectedAvailable =
+          !values["feature-server-unavailable"] && !values["feature-release-mismatch"];
+        const before = await editor.textContent();
+        NodeFS.mkdirSync(artifactsDir, { recursive: true });
+        await page.screenshot({ path: NodePath.join(artifactsDir, "feature-before.png") });
+        if (expectedAvailable) {
+          NodeAssert.equal(await action.isEnabled(), true);
+          await action.click();
+          await page
+            .getByTestId("federated-thread-context-status")
+            .filter({ hasText: "Thread context inserted." })
+            .waitFor();
+          NodeAssert.ok((await editor.textContent())?.includes(`Thread: ${THREAD_TITLE}`));
+          NodeAssert.ok((await editor.textContent())?.includes("Project: "));
+          if (before) NodeAssert.ok((await editor.textContent())?.includes(before));
+        } else {
+          NodeAssert.equal(await action.isDisabled(), true);
+          // Incompatible is advertised only after the server admits a live generation;
+          // a broken v2 artifact must not pass by merely disabling the feature.
+          const expectedStatus = values["feature-server-unavailable"]
+            ? "Thread context is unavailable for this environment."
+            : "Thread context needs a matching plugin release on this environment.";
+          const status = page.getByTestId("federated-thread-context-status");
+          await status.filter({ hasText: expectedStatus }).waitFor();
+          NodeAssert.equal(await status.textContent(), expectedStatus);
+          NodeAssert.equal(await editor.textContent(), before);
+        }
+        await page.screenshot({ path: NodePath.join(artifactsDir, "feature-after.png") });
+        NodeFS.writeFileSync(
+          NodePath.join(artifactsDir, "feature-operation.json"),
+          JSON.stringify(
+            {
+              assets: [featureManifestUrl, ...featureAssets],
+              expectedAvailable,
+              server: values["feature-server-unavailable"]
+                ? "unavailable"
+                : values["feature-release-mismatch"]
+                  ? "release-mismatch"
+                  : "matching",
+              canonicalThreadTitle: THREAD_TITLE,
+              authenticatedReadReachedServer: expectedAvailable,
+              primaryControlsRetained: await page
+                .getByRole("button", { name: "Submit message", exact: true })
+                .isVisible(),
+              existingDraftRetained: true,
+            },
+            null,
+            2,
+          ),
+        );
+        console.log(
+          `Packaged feature check passed: ${expectedAvailable ? "federated UI invoked the scoped Node query" : "incompatible server remained unavailable"}.`,
+        );
+      }
+
       step = "opening the saved provider account through desktop hash history";
       await page.goto("t3code://app/#/settings/providers", { timeout: STEP_TIMEOUT_MS });
       const settings = page.getByRole("dialog", { name: "Settings", exact: true });
@@ -462,6 +568,33 @@ try {
             },
         )
         .filter((record) => record.type === "effect-span");
+      if (checksFeature) {
+        const featureCalls = serverSpans.filter((span) => span.name === "FeatureRuntime.invoke");
+        const featureReads = serverSpans.filter(
+          (span) => span.name === "ThreadContextFeature.read",
+        );
+        const expectedAvailable =
+          !values["feature-server-unavailable"] && !values["feature-release-mismatch"];
+        if (expectedAvailable) {
+          NodeAssert.ok(featureCalls.some((span) => span.exit._tag === "Success"));
+          NodeAssert.ok(featureReads.some((span) => span.exit._tag === "Success"));
+        } else {
+          NodeAssert.equal(
+            featureCalls.length,
+            0,
+            "Unavailable features must not send an invocation.",
+          );
+          NodeAssert.equal(
+            featureReads.length,
+            0,
+            "Unavailable features must not enter the handler.",
+          );
+        }
+        NodeFS.writeFileSync(
+          NodePath.join(artifactsDir, "feature-server-trace.json"),
+          JSON.stringify({ expectedAvailable, calls: featureCalls, reads: featureReads }, null, 2),
+        );
+      }
       const releaseLoads = serverSpans.filter(
         (span) => span.name === "ProviderPlugins.loadRelease",
       );
@@ -563,4 +696,5 @@ try {
   }
   NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   await fixtureArtifacts?.close();
+  await featureArtifacts?.close();
 }

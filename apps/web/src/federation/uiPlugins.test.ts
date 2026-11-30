@@ -41,6 +41,7 @@ const intent: ComposerIntent = {
   submissionTarget: "provider-turn",
   snapshot: {
     environmentId: "env",
+    projectId: "project-a",
     threadId: "thread",
     draftKey: "env/thread",
     revision: 0,

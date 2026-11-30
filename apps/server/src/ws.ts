@@ -255,6 +255,7 @@ import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
+import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as DefectReporter from "./observability/DefectReporter.ts";
@@ -1473,6 +1474,7 @@ export const layerWsRpc = (
       const currentSessionId = currentSession.sessionId;
       const sql = yield* SqlClient.SqlClient;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const featureRuntime = yield* FeatureRuntime.FeatureRuntime;
       const intakeContext = yield* Effect.context<
         | ThreadManagementService.ThreadManagementService
         | ThreadLaunchService.ThreadLaunchService
@@ -1930,6 +1932,7 @@ export const layerWsRpc = (
           issues: keybindingsConfig.issues,
           providers,
           ...(providerPlugins === undefined ? {} : { providerPlugins }),
+          featurePlugins: featureRuntime.catalog,
           ...discovery,
           observability: {
             logsDirectoryPath: config.logsDir,
@@ -2050,6 +2053,7 @@ export const layerWsRpc = (
       });
 
       const handlers = ServerWsRpcGroup.of({
+        [WS_METHODS.pluginsInvoke]: (input) => featureRuntime.invoke(input, currentSession),
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
         [WS_METHODS.issuesComments]: (input) => issues.comments(input),

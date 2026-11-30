@@ -139,6 +139,7 @@ it("contains a suspended contribution and resumes it against the retained compos
   const owner = createComposerController(
     {
       environmentId: "suspense-environment",
+      projectId: "project-a",
       threadId: "suspense-thread",
       draftKey: "suspense-draft",
       revision: 0,

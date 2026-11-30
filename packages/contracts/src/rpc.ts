@@ -491,8 +491,10 @@ import {
 } from "./sourceControl.ts";
 import { VcsError } from "./vcs.ts";
 import { Project, ProjectMutation, ProjectMutationError } from "./project.ts";
+import { PluginOperationError, PluginOperationInput, PluginOperationResult } from "./plugins.ts";
 
 export const WS_METHODS = {
+  pluginsInvoke: "plugins.invoke",
   projectsListEntries: "projects.listEntries",
   projectsListIgnoredFiles: "projects.listIgnoredFiles",
   projectsReadFile: "projects.readFile",
@@ -2513,6 +2515,11 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
 ) {}
 
 export const WsRpcGroup = RpcGroup.make(
+  Rpc.make(WS_METHODS.pluginsInvoke, {
+    payload: PluginOperationInput,
+    success: PluginOperationResult,
+    error: Schema.Union([PluginOperationError, EnvironmentAuthorizationError]),
+  }),
   WsIssuesListRpc,
   WsIssuesDetailRpc,
   WsIssuesCommentsRpc,
