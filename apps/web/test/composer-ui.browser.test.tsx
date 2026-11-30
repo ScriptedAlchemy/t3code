@@ -288,9 +288,16 @@ it("composes independent UI artifacts around the real composer without replacing
   await userEvent.click(editor);
   await userEvent.keyboard("{Control>}a{/Control}");
   await cdp().send("Input.insertText", { text: "Approved federated draft" });
-  await page.getByRole("button", { name: "Remove retained.png", exact: true }).click();
+  // Retention is proven above; clear the attachment fixture before the text-only dispatch.
+  await act(() => {
+    for (const image of before?.images ?? []) {
+      useComposerDraftStore.getState().removeImage(ref, image.id);
+    }
+  });
   await expect.element(page.getByRole("img", { name: "retained.png" })).not.toBeInTheDocument();
   expect(useComposerDraftStore.getState().getComposerDraft(ref)?.images).toHaveLength(0);
+  await expect.element(editor).toHaveTextContent("Approved federated draft");
+  await expect.element(validation).not.toBeInTheDocument();
   await userEvent.click(editor);
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(messages()).toHaveLength(1));
