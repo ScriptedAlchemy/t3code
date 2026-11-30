@@ -51,6 +51,7 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as AntigravityUsage from "../provider/Drivers/AntigravityUsage.ts";
 import * as ProviderHostLive from "../provider/ProviderHostLive.ts";
+import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
 import { totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
 import * as UsageService from "./UsageService.ts";
 import { DESKTOP_HOST_SCOPE_ENV, physicalSourceIdOf } from "./usageTranscriptReader.ts";
@@ -4007,6 +4008,77 @@ describe("UsageService", () => {
             ratesDocument: {
               "claude-fable-5": { input_cost_per_token: 1e-5, output_cost_per_token: 5e-5 },
             },
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("preserves retained Grok usage while its remote is unavailable", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      const grokTranscript = NodePath.join(home, "grok", "sessions", "session", "updates.jsonl");
+      yield* Effect.promise(async () => {
+        await NodeFSP.writeFile(transcript, claudeLine(1, 5));
+        await NodeFSP.mkdir(NodePath.dirname(grokTranscript), { recursive: true });
+        await NodeFSP.writeFile(
+          grokTranscript,
+          encodeUnknownJsonString({
+            timestamp: Date.parse("2026-08-01T10:00:00Z") / 1000,
+            method: "_x.ai/session/update",
+            params: {
+              sessionId: "retained-grok-session",
+              update: {
+                sessionUpdate: "turn_completed",
+                prompt_id: "prompt-1",
+                usage: { inputTokens: 10, outputTokens: 13 },
+              },
+            },
+          }) + "\n",
+        );
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const first = yield* service.readSummary(WINDOW);
+        const grokBuckets = first.buckets.filter((bucket) => bucket.provider === "grok");
+        assert.strictEqual(grokBuckets[0]?.totals.outputTokens, 13);
+        yield* service.awaitPersisted;
+
+        yield* Effect.promise(async () => {
+          await NodeFSP.rm(grokTranscript);
+          await NodeFSP.appendFile(transcript, claudeLine(2, 7));
+        });
+        const unavailable = yield* UsageService.make.pipe(
+          Effect.provideService(
+            ProviderDriverCatalog.ProviderDriverCatalog,
+            ProviderDriverCatalog.replaceGrokDriver(
+              ProviderDriverCatalog.ProviderDriverCatalog.defaultValue(),
+              undefined,
+            ),
+          ),
+        );
+        const otherProviders = yield* unavailable.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(otherProviders), 12);
+        assert.isFalse(otherProviders.buckets.some((bucket) => bucket.provider === "grok"));
+        assert.isFalse(
+          otherProviders.sources.some((source) => source.fingerprint.provider === "grok"),
+        );
+        yield* unavailable.awaitPersisted;
+
+        const restored = yield* UsageService.make;
+        const afterRestart = yield* restored.readSummary(WINDOW);
+        assert.deepStrictEqual(
+          afterRestart.buckets.filter((bucket) => bucket.provider === "grok"),
+          grokBuckets,
+        );
+        assert.strictEqual(totalOutputTokens(afterRestart), 25);
+        yield* restored.awaitPersisted;
+      }).pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-unavailable-provider",
+            home,
+            settings: withDefaultInstances(settings, "grok"),
           }),
         ),
       );

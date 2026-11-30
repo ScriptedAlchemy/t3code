@@ -33,7 +33,7 @@ import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { formatMalformedUsageWarning } from "@t3tools/shared/usageFormat";
 import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import type { BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
+import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
 import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
 import type { ProviderDriver } from "@t3tools/provider-core/server/driver";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
@@ -165,6 +165,13 @@ export const make = Effect.gen(function* () {
   const transcriptFormats = new Map(
     transcriptReaders.map(({ reader }) => [reader.provider, reader.format] as const),
   );
+  // Unavailable remotes stop scans, but retained usage must survive other providers' cache writes.
+  const cacheFormats = new Map([
+    ...BUILT_IN_USAGE_DRIVERS.flatMap(({ usage }) =>
+      usage?.kind === "transcripts" ? [[usage.provider, usage.format] as const] : [],
+    ),
+    ...transcriptFormats,
+  ]);
   const sharedSessionProviders: ReadonlySet<UsageProviderKind> = new Set(
     transcriptReaders.flatMap(({ reader }) =>
       reader.format.sharedSessionsAcrossFiles ? [reader.provider] : [],
@@ -506,7 +513,7 @@ export const make = Effect.gen(function* () {
         cacheDirty = document !== null;
       }
       if (document === null) return;
-      const decoded = decodeScanCache(document, transcriptFormats);
+      const decoded = decodeScanCache(document, cacheFormats);
       for (const [path, entry] of decoded) fileCache.set(path, entry);
       const saved = (document as { readonly files?: unknown }).files;
       const complete =

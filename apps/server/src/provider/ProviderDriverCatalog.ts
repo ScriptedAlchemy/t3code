@@ -26,7 +26,7 @@ class FederatedProviderError extends Schema.TaggedError<FederatedProviderError>(
   }
 }
 
-const Callable = Schema.declare<(...args: ReadonlyArray<never>) => unknown>(Predicate.isFunction);
+const Callable = Schema.declare(Predicate.isFunction);
 const RemoteModule = Schema.Struct({
   GrokDriver: Schema.Struct({
     driverKind: Schema.Literal("grok"),
@@ -124,11 +124,13 @@ const load = Effect.fn("ProviderDriverCatalog.load")(function* (
       // The coordinated artifact uses the existing driver ABI; keep its original object and methods.
       const { GrokDriver: driver } = remote as { GrokDriver: typeof GrokDriver };
       // oxlint-disable-next-line t3code/no-inline-schema-compile -- This schema arrives from the remote and is compiled once during startup validation.
-      Schema.decodeUnknownSync(driver.configSchema)(driver.defaultConfig());
-      return replaceGrokDriver(ProviderDriverCatalog.defaultValue(), driver);
+      return Schema.decodeEffect(driver.configSchema)(driver.defaultConfig()).pipe(
+        Effect.mapError((cause) => new FederatedProviderError({ stage: "exports", cause })),
+        Effect.as(replaceGrokDriver(ProviderDriverCatalog.defaultValue(), driver)),
+      );
     },
     catch: (cause) => new FederatedProviderError({ stage: "exports", cause }),
-  });
+  }).pipe(Effect.flatten);
 }, Effect.timeout("10 seconds"));
 
 export const layerFromRemote = (
