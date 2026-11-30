@@ -167,23 +167,32 @@ jobs:
           install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/evals...
 
       - name: Typecheck the affected packages
-        run: >-
-          vp run --concurrency-limit 1
-          --filter t3
-          --filter @t3tools/web
-          --filter @t3tools/desktop
-          --filter @t3tools/client-runtime
-          --filter @t3tools/provider-grok
-          --filter @t3tools/provider-fixture
-          --filter @t3tools/plugin-api
-          --filter @t3tools/scripts
-          --filter @t3tools/plugin-composer-layout
-          --filter @t3tools/plugin-draft-action
-          --filter @t3tools/plugin-thread-context
-          --filter @t3tools/plugin-index-progress
-          --filter @t3tools/contracts
-          --filter @t3tools/evals
-          typecheck --pretty false
+        run: |
+          typecheck_packages=(
+            t3
+            @t3tools/web
+            @t3tools/desktop
+            @t3tools/client-runtime
+            @t3tools/provider-grok
+            @t3tools/provider-fixture
+            @t3tools/plugin-api
+            @t3tools/scripts
+            @t3tools/plugin-composer-layout
+            @t3tools/plugin-draft-action
+            @t3tools/plugin-thread-context
+            @t3tools/plugin-index-progress
+            @t3tools/contracts
+            @t3tools/evals
+          )
+          # Each typecheck reads source and emits no prerequisite artifacts. Report every package's
+          # diagnostics in one run while retaining a failed gate if any compiler rejects the change.
+          typecheck_status=0
+          for task_package in "${typecheck_packages[@]}"; do
+            if ! vp run --ignore-depends-on --concurrency-limit 1 --filter "$task_package" typecheck --pretty false; then
+              typecheck_status=1
+            fi
+          done
+          exit "$typecheck_status"
 
       - name: Build the Node and browser remotes
         run: vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
