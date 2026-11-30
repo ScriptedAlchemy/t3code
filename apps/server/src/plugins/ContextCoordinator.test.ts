@@ -653,7 +653,7 @@ describe("coordinated plugin context", () => {
                 validations++;
                 if (validations === 2) {
                   yield* Deferred.succeed(reserved, undefined);
-                  yield* Effect.never;
+                  return yield* Effect.never;
                 }
                 return true;
               }),
