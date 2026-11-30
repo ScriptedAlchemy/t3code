@@ -1,4 +1,3 @@
-import * as NodeCrypto from "node:crypto";
 import {
   AuthOrchestrationReadScope,
   PLUGIN_OPERATION_DEFAULT_DEADLINE_MS,
@@ -50,7 +49,7 @@ import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
 import * as FinalizationContributions from "./FinalizationContributions.ts";
 import * as TaskRegistry from "./TaskRegistry.ts";
-import { freezeSnapshot } from "./DomainPlanner.ts";
+import { freezeSnapshot, stableId } from "./DomainPlanner.ts";
 
 export const FEATURE_PLUGIN_STARTUP_TIMEOUT_MS = 10_000;
 
@@ -125,10 +124,7 @@ const isPluginOperationError = Schema.is(PluginOperationError);
 const isFeatureDomainReadError = Schema.is(FeatureDomainReadError);
 
 const toolName = (pluginId: string, localId: string) => {
-  const key = NodeCrypto.createHash("sha256")
-    .update(JSON.stringify([pluginId, localId]))
-    .digest("hex")
-    .slice(0, 16);
+  const key = stableId(pluginId, localId).slice("feature-".length, "feature-".length + 16);
   return `t3_plugin_${key}_${localId}`;
 };
 

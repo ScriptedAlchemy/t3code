@@ -82,6 +82,7 @@ export class FinalizationContributions extends Context.Service<
 const decodeBinding = Schema.decodeUnknownEffect(Schema.fromJsonString(Binding));
 const validateBinding = Schema.decodeUnknownSync(Binding);
 const decodePayload = Schema.decodeUnknownSync(FeatureFinalizationInput);
+const encodePayload = Schema.encodeEffect(Schema.fromJsonString(FeatureFinalizationInput));
 const utf8 = new TextEncoder();
 
 function truncateResult(text: string, limit: number): string {
@@ -292,6 +293,7 @@ export const layer = Layer.effect(
                 resultTruncated: resultText.length < text.length,
               }),
             );
+            const payloadJson = yield* encodePayload(payload);
             for (const binding of trigger.bindings) {
               const { declaration } = binding;
               const taskId = stableId(
@@ -308,7 +310,7 @@ export const layer = Layer.effect(
                 INSERT INTO plugin_finalization_receipts
                   (plugin_id, local_id, version, thread_id, run_id, phase, task_id, payload_json)
                 VALUES (${binding.pluginId}, ${declaration.localId}, ${declaration.version}, ${thread.id},
-                  ${trigger.run.id}, ${trigger.phase}, ${taskId}, ${JSON.stringify(payload)})
+                  ${trigger.run.id}, ${trigger.phase}, ${taskId}, ${payloadJson})
                 ON CONFLICT DO NOTHING RETURNING task_id
               `;
               if (inserted.length === 0) continue;

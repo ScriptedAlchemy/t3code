@@ -33,10 +33,12 @@ import {
   serveScoringModel,
   scoringFixtureReply,
 } from "../packages/plugin-thread-context/scripts/scoring-model.ts";
-import { seedFeatureScoringSmoke } from "../apps/server/scripts/seed-feature-scoring-smoke.ts";
 import { featurePluginSmokeSelection } from "./feature-plugin-smoke-selection.ts";
 import { readFeatureTransactionSmokeEvidence } from "./lib/featureTransactionSmokeEvidence.ts";
-import { readFeatureScoringSmokeEvidence } from "./lib/featureScoringSmokeEvidence.ts";
+import {
+  readFeatureScoringSmokeEvidence,
+  type FeatureScoringSmokeSeed,
+} from "./lib/featureScoringSmokeEvidence.ts";
 
 import { serveFixtureArtifacts } from "../packages/provider-fixture/scripts/artifacts.ts";
 import { packagedProviderSelection } from "./provider-plugin-smoke-selection.ts";
@@ -224,7 +226,7 @@ let featureArtifacts: Awaited<ReturnType<typeof serveThreadContextArtifacts>> | 
 let transactionArtifacts: Awaited<ReturnType<typeof serveTransactionArtifacts>> | undefined;
 let scoringArtifacts: Awaited<ReturnType<typeof serveScoringArtifacts>> | undefined;
 let scoringModel: Awaited<ReturnType<typeof serveScoringModel>> | undefined;
-let scoringSeed: Awaited<ReturnType<typeof seedFeatureScoringSmoke>> | undefined;
+let scoringSeed: FeatureScoringSmokeSeed | undefined;
 const rendererErrors: string[] = [];
 try {
   if (checksFederation) fixtureArtifacts = await serveFixtureArtifacts(3102);
@@ -247,7 +249,19 @@ try {
         },
       }),
     );
-    scoringSeed = await seedFeatureScoringSmoke(NodePath.join(t3Home, "userdata/statev2.sqlite"));
+    const seedOutput = NodePath.join(home, "feature-scoring-seed.json");
+    NodeChildProcess.execFileSync(
+      process.execPath,
+      [
+        NodePath.join(import.meta.dirname, "../apps/server/scripts/seed-feature-scoring-smoke.ts"),
+        "--database",
+        NodePath.join(t3Home, "userdata/statev2.sqlite"),
+        "--output",
+        seedOutput,
+      ],
+      { stdio: ["ignore", "inherit", "inherit"], timeout: STEP_TIMEOUT_MS },
+    );
+    scoringSeed = JSON.parse(NodeFS.readFileSync(seedOutput, "utf8")) as FeatureScoringSmokeSeed;
   }
   child = NodeChildProcess.spawn(
     executable,

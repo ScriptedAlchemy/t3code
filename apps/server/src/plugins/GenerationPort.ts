@@ -40,6 +40,7 @@ const Request = Schema.Struct({
 });
 const decodeRequest = Schema.decodeUnknownEffect(Request);
 const decodeJson = Schema.decodeUnknownEffect(PluginOperationJson);
+const encodeJsonSchema = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Json));
 
 const make = Effect.gen(function* () {
   const generators = yield* TextGenerators.TextGenerators;
@@ -100,13 +101,18 @@ const make = Effect.gen(function* () {
             const document = Schema.toJsonSchemaDocument(Schema.toEncoded(output), {
               onExcessProperty: "error",
             });
-            return JSON.stringify({
+            return {
               ...document.schema,
               ...(document.definitions ? { $defs: document.definitions } : {}),
-            });
+            };
           },
           catch: () => new FeatureGenerationError({ code: "invalid-input", retryable: false }),
-        });
+        }).pipe(
+          Effect.flatMap(encodeJsonSchema),
+          Effect.mapError(
+            () => new FeatureGenerationError({ code: "invalid-input", retryable: false }),
+          ),
+        );
         const prompt = `${input.prompt}\n\nReturn only JSON matching this schema:\n${schema}`;
         if (new TextEncoder().encode(prompt).byteLength > 65_536)
           return yield* new FeatureGenerationError({ code: "invalid-input", retryable: false });
@@ -142,7 +148,7 @@ const make = Effect.gen(function* () {
               () => new FeatureGenerationError({ code: "invalid-output", retryable: false }),
             ),
           );
-          const value = yield* Schema.decodeUnknownEffect(output)(json).pipe(
+          const value = yield* Schema.decodeEffect(output)(json).pipe(
             Effect.mapError(
               () => new FeatureGenerationError({ code: "invalid-output", retryable: false }),
             ),

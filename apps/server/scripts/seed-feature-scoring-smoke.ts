@@ -23,6 +23,7 @@ import { scoringIdentity, scoringRelease } from "@t3tools/plugin-thread-context/
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -277,12 +278,11 @@ const seed = Effect.gen(function* () {
   } satisfies FeatureScoringSmokeSeed;
 });
 
-export function seedFeatureScoringSmoke(filename: string): Promise<FeatureScoringSmokeSeed> {
+function seedFeatureScoringSmoke(filename: string): Promise<FeatureScoringSmokeSeed> {
   const { databasePath, baseDir } = isolatedPaths(filename);
   return Effect.runPromise(
     seed.pipe(
-      Effect.provide(seedLayer(databasePath, baseDir)),
-      Effect.provide(NodeServices.layer),
+      Effect.provide(seedLayer(databasePath, baseDir).pipe(Layer.provideMerge(NodeServices.layer))),
       Effect.scoped,
     ),
   );
@@ -292,12 +292,23 @@ const command = Command.make(
   "seed-feature-scoring-smoke",
   {
     database: Flag.String("database"),
+    output: Flag.String("output").pipe(Flag.optional),
   },
-  ({ database }) =>
+  ({ database, output }) =>
     Effect.tryPromise({
       try: () => seedFeatureScoringSmoke(database),
       catch: (cause) => new ScoringSmokeSeedError({ stage: "seed", cause }),
-    }).pipe(Effect.flatMap((result) => Console.log(JSON.stringify(result)))),
+    }).pipe(
+      Effect.flatMap((result) =>
+        Option.match(output, {
+          onNone: () => Console.log(JSON.stringify(result)),
+          onSome: (filename) =>
+            Effect.flatMap(FileSystem.FileSystem, (fs) =>
+              fs.writeFileString(filename, JSON.stringify(result)),
+            ),
+        }),
+      ),
+    ),
 );
 
 if (import.meta.main) {
