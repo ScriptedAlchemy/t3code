@@ -91,15 +91,13 @@ export const checkGrokFederation = Effect.fn("checkGrokFederation")(function* (e
     catch: (cause) => new GrokFederationCheckError({ detail: "Remote load failed.", cause }),
   }).pipe(Effect.timeout("10 seconds"));
   if (remote?.GrokDriver?.driverKind !== "grok") {
-    return yield* Effect.fail(
-      new GrokFederationCheckError({ detail: "The artifact did not export GrokDriver." }),
-    );
+    return yield* new GrokFederationCheckError({
+      detail: "The artifact did not export GrokDriver.",
+    });
   }
   const { GrokDriver } = remote;
   // oxlint-disable-next-line t3code/no-inline-schema-compile -- This schema arrives from the remote and is compiled once after loading.
-  const config = yield* Schema.decodeUnknownEffect(GrokDriver.configSchema)(
-    GrokDriver.defaultConfig(),
-  );
+  const config = yield* Schema.decodeEffect(GrokDriver.configSchema)(GrokDriver.defaultConfig());
   const host = yield* ProviderHost.ProviderHost;
   const hostReached = new Error("Federated Grok reached the host's ProviderHost service.");
   const outcome = yield* GrokDriver.create({
@@ -125,19 +123,17 @@ export const checkGrokFederation = Effect.fn("checkGrokFederation")(function* (e
     Effect.exit,
   );
   if (!Exit.isFailure(outcome) || Cause.squash(outcome.cause) !== hostReached) {
-    return yield* Effect.fail(
-      new GrokFederationCheckError({ detail: "The driver did not resolve the host service." }),
-    );
+    return yield* new GrokFederationCheckError({
+      detail: "The driver did not resolve the host service.",
+    });
   }
   if (
     observedExports.get("effect/Effect") !== Effect.fn ||
     observedExports.get("@t3tools/provider-core/server/ProviderHost") !== ProviderHost.ProviderHost
   ) {
-    return yield* Effect.fail(
-      new GrokFederationCheckError({
-        detail: "The artifact used different host module identities.",
-      }),
-    );
+    return yield* new GrokFederationCheckError({
+      detail: "The artifact used different host module identities.",
+    });
   }
   yield* Console.log("Federated Grok loaded with the host Effect and ProviderHost identities.");
 });

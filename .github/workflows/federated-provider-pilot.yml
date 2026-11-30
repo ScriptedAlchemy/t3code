@@ -39,6 +39,8 @@ on:
       - packages/effect-acp/**
       - packages/contracts/**
       - packages/shared/src/HostProcess.ts
+      - scripts/package.json
+      - scripts/lib/**
   workflow_dispatch:
 
 permissions:
@@ -74,7 +76,7 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/scripts...
 
       - name: Typecheck the affected packages
         run: >-
