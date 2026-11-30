@@ -153,7 +153,9 @@ it("recovers an uncertain command through the authenticated host client without 
   await expect.element(action).toHaveTextContent("Confirm notice");
   await expect
     .element(page.getByTestId("federated-transaction-status"))
-    .toHaveTextContent("The notice may have been saved.");
+    .toHaveTextContent(
+      "The notice may have been saved. Confirm the result to avoid publishing twice.",
+    );
   expect(requests).toHaveLength(1);
   expect(receipts.size).toBe(1);
   expect(requests[0]).toMatchObject({
