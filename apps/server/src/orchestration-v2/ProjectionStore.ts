@@ -411,6 +411,8 @@ export interface ProjectionRecordFilter {
   readonly providerThreadIds?: ReadonlyArray<ProviderThreadId>;
   readonly providerTurnIds?: ReadonlyArray<ProviderTurnId>;
   readonly providerTurnAttemptIds?: ReadonlyArray<RunAttemptId>;
+  readonly providerTurnStatuses?: ReadonlyArray<OrchestrationV2ProviderTurn["status"]>;
+  readonly providerTurnLimit?: number;
   readonly attemptIds?: ReadonlyArray<RunAttemptId>;
   readonly checkpointIds?: ReadonlyArray<CheckpointId>;
   readonly messageRoles?: ReadonlyArray<OrchestrationV2ConversationMessage["role"]>;
@@ -4778,6 +4780,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               filter?.providerTurnIds,
               filter?.providerTurnAttemptIds,
               filter?.providerTurnThreadIds,
+              filter?.providerTurnStatuses,
             ))
             ? Effect.succeed([])
             : window === undefined
@@ -4795,6 +4798,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               }
               ${filter?.providerTurnAttemptIds === undefined ? sql`` : sql`AND run_attempt_id IN (SELECT value FROM json_each(${encodeIdList(filter.providerTurnAttemptIds)}))`}
               ${filter?.providerTurnThreadIds === undefined ? sql`` : sql`AND provider_thread_id IN (SELECT value FROM json_each(${encodeIdList(filter.providerTurnThreadIds)}))`}
+              ${filter?.providerTurnStatuses === undefined ? sql`` : sql`AND status IN (SELECT value FROM json_each(${JSON.stringify(filter.providerTurnStatuses)}))`}
               ${
                 filter?.latestProviderTurnUsageOnly === true
                   ? sql`AND json_extract(payload_json, '$.tokenUsage') IS NOT NULL
@@ -4803,6 +4807,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             LIMIT 1`
                   : sql`ORDER BY provider_thread_id ASC, ordinal ASC`
               }
+              ${filter?.latestProviderTurnUsageOnly === true || filter?.providerTurnLimit === undefined ? sql`` : sql`LIMIT ${filter.providerTurnLimit}`}
           `
               : sql<PayloadRow>`
             SELECT payload_json FROM orchestration_v2_projection_provider_turns
@@ -6859,6 +6864,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             JOIN orchestration_v2_projection_turn_items AS request
               ON request.thread_id = run.thread_id AND request.turn_item_id = ${target.requestId}
             WHERE run.thread_id = ${threadId} AND run.run_id = ${target.runId}
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_provider_turns AS other
+                WHERE other.thread_id = run.thread_id
+                  AND other.run_attempt_id = ${target.attemptId}
+                  AND other.provider_thread_id = ${target.providerThreadId}
+                  AND other.status = 'running'
+                  AND other.provider_turn_id <> ${target.providerTurnId}
+              )
           `;
           const row = rows[0];
           if (row === undefined) return undefined;
@@ -6883,7 +6896,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             attempt.runId !== run.id ||
             attempt.status !== "running" ||
             attempt.providerThreadId !== target.providerThreadId ||
-            attempt.providerTurnId !== target.providerTurnId ||
+            (attempt.providerTurnId !== null && attempt.providerTurnId !== target.providerTurnId) ||
             attempt.rootNodeId !== run.rootNodeId ||
             attempt.providerInstanceId !== run.providerInstanceId ||
             (attempt.nativeThreadId !== undefined &&

@@ -137,28 +137,42 @@ export const captureRelatedWork = Effect.fn("ThreadPolicyRelatedWork.capture")(f
           providerThreadIds: candidates.flatMap((execution) =>
             execution.providerThreadId === null ? [] : [execution.providerThreadId],
           ),
-          providerTurnIds: attempts.flatMap((attempt) =>
-            attempt.providerTurnId === null ? [] : [attempt.providerTurnId],
+          providerTurnAttemptIds: attempts.map((attempt) => attempt.id),
+          providerTurnThreadIds: candidates.flatMap((execution) =>
+            execution.providerThreadId === null ? [] : [execution.providerThreadId],
           ),
+          providerTurnStatuses: ["running"],
+          providerTurnLimit: FEATURE_THREAD_RELATED_EXECUTION_LIMIT + 1,
         })
         .pipe(Effect.mapError(unavailable));
+      if (providerTurns.length > FEATURE_THREAD_RELATED_EXECUTION_LIMIT)
+        return yield* refusal("invalid-decision");
       for (const execution of candidates) {
         const attempt = attempts.find((entry) => entry.id === execution.activeAttemptId);
         const providerThread = providerThreads.find(
           (entry) => entry.id === execution.providerThreadId,
         );
-        const turn = providerTurns.find((entry) => entry.id === attempt?.providerTurnId);
+        const turns = providerTurns.filter(
+          (entry) =>
+            entry.runAttemptId === execution.activeAttemptId &&
+            entry.providerThreadId === execution.providerThreadId &&
+            entry.status === "running",
+        );
+        const turn = turns.length === 1 ? turns[0] : undefined;
         if (
           attempt === undefined ||
           attempt.runId !== execution.id ||
           attempt.status !== "running" ||
           attempt.providerThreadId !== execution.providerThreadId ||
           attempt.providerInstanceId !== execution.providerInstanceId ||
+          attempt.rootNodeId !== execution.rootNodeId ||
           providerThread === undefined ||
           providerThread.appThreadId !== task.childThreadId ||
           providerThread.providerInstanceId !== execution.providerInstanceId ||
           providerThread.providerSessionId === null ||
           turn === undefined ||
+          (attempt.providerTurnId !== null && attempt.providerTurnId !== turn.id) ||
+          turn.nodeId !== execution.rootNodeId ||
           turn.status !== "running" ||
           turn.runAttemptId !== attempt.id ||
           turn.providerThreadId !== providerThread.id

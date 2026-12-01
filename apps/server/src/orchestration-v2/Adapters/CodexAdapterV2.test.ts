@@ -1918,10 +1918,44 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         const nativeThreadId = `exact-interrupt-thread-${outcome}`;
         const nativeTurnId = `exact-interrupt-turn-${outcome}`;
         const prompt = "Work on this execution.";
+        const progress = "Working on the captured execution.";
         const requested = yield* Deferred.make<void>();
         const calls: Array<unknown> = [];
         const entries: Array<CodexReplay.CodexAppServerReplayEntry> = [
           ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+          {
+            type: "emit_inbound",
+            frame: {
+              method: "item/started",
+              params: {
+                threadId: nativeThreadId,
+                turnId: nativeTurnId,
+                startedAtMs: 1782622441000,
+                item: {
+                  type: "userMessage",
+                  id: `exact-interrupt-prompt-${outcome}`,
+                  content: [{ type: "text", text: prompt }],
+                },
+              },
+            },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              method: "item/completed",
+              params: {
+                threadId: nativeThreadId,
+                turnId: nativeTurnId,
+                completedAtMs: 1782622442000,
+                item: {
+                  type: "agentMessage",
+                  id: `exact-interrupt-progress-${outcome}`,
+                  text: progress,
+                  phase: "commentary",
+                },
+              },
+            },
+          },
           {
             type: "expect_outbound",
             frame: {
@@ -1964,6 +1998,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           text: prompt,
         });
         yield* harness.runtime.startTurn(turn);
+        // Exact interruption waits until Codex records the prompt, after turn/start acknowledges it.
+        yield* harness.until(() =>
+          harness.events.some(
+            (event) => event.type === "message.updated" && event.message.text === progress,
+          ),
+        );
         const providerTurnId = (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
           driver: CodexAdapterV2.CODEX_DRIVER_KIND,
           nativeTurnId,

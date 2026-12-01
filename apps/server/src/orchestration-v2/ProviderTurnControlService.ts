@@ -287,7 +287,10 @@ export const layer: Layer.Layer<
               runIds: [input.runId],
               attemptIds: [input.attemptId],
               providerThreadIds: [input.providerThreadId],
-              providerTurnIds: [input.providerTurnId],
+              providerTurnAttemptIds: [input.attemptId],
+              providerTurnThreadIds: [input.providerThreadId],
+              providerTurnStatuses: ["running"],
+              providerTurnLimit: 2,
             },
           );
           const run = records.runs.find((row) => row.id === input.runId);
@@ -306,12 +309,13 @@ export const layer: Layer.Layer<
             attempt?.runId !== run.id ||
             attempt.status !== "running" ||
             attempt.providerThreadId !== input.providerThreadId ||
-            attempt.providerTurnId !== input.providerTurnId ||
+            (attempt.providerTurnId !== null && attempt.providerTurnId !== input.providerTurnId) ||
             attempt.rootNodeId !== run.rootNodeId ||
             attempt.providerInstanceId !== run.providerInstanceId ||
             providerThread?.appThreadId !== input.threadId ||
             providerThread.providerInstanceId !== run.providerInstanceId ||
             providerThread.providerSessionId === null ||
+            records.providerTurns.length !== 1 ||
             providerTurn?.status !== "running" ||
             providerTurn.providerThreadId !== providerThread.id ||
             providerTurn.runAttemptId !== attempt.id ||

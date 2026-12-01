@@ -637,10 +637,39 @@ const seedActivePolicyExecution = Effect.fn("ThreadPolicyChildWork.integration.s
     yield* awaitRunStatus(seeded.childId, execution.id, "starting", afterSequence);
     yield* worker.drain();
     yield* awaitRunStatus(seeded.childId, execution.id, "running", afterSequence);
+    const started = yield* orchestrator.getThreadProjection(seeded.childId);
+    const startedRun = started.runs.find((run) => run.id === execution.id)!;
+    const turnStarted = yield* sink
+      .stream({
+        threadId: seeded.childId,
+        afterSequence,
+        eventType: "provider-turn.updated",
+      })
+      .pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "provider-turn.updated" &&
+            event.payload.runAttemptId === startedRun.activeAttemptId &&
+            event.payload.providerThreadId === startedRun.providerThreadId &&
+            event.payload.nodeId === startedRun.rootNodeId &&
+            event.payload.status === "running",
+        ),
+        Stream.runHead,
+      );
+    assert.isTrue(Option.isSome(turnStarted));
     const active = yield* orchestrator.getThreadProjection(seeded.childId);
     const run = active.runs.find((run) => run.id === execution.id)!;
     const attempt = active.attempts.find((attempt) => attempt.id === run.activeAttemptId)!;
-    const providerTurn = active.providerTurns.find((turn) => turn.id === attempt.providerTurnId)!;
+    assert.isNull(attempt.providerTurnId);
+    const providerTurns = active.providerTurns.filter(
+      (turn) =>
+        turn.runAttemptId === attempt.id &&
+        turn.providerThreadId === run.providerThreadId &&
+        turn.nodeId === run.rootNodeId &&
+        turn.status === "running",
+    );
+    assert.strictEqual(providerTurns.length, 1);
+    const providerTurn = providerTurns[0]!;
     assert.strictEqual(providerTurn.status, "running");
     return { ...seeded, run, attempt, providerTurn };
   },
@@ -744,36 +773,76 @@ it.effect("refuses cancellation after the exact policy execution has started or 
     const domains = yield* DomainStore.DomainStore;
     const sink = yield* EventSink.EventSinkV2;
     const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
-    yield* activate();
-    const { parentId, childId } = yield* seed("child-work-started");
+    let cancellation: Extract<FeatureHostIntent, { type: "related-work.cancel" }> | undefined;
+    yield* activate((input) => {
+      if (input.command.text === "cancel") {
+        const work = input.relatedWork?.find((entry) => entry.target.key === "review");
+        const execution = work?.executions.find((entry) => entry.key === "follow-up");
+        if (work !== undefined && execution !== undefined)
+          cancellation = {
+            type: "related-work.cancel",
+            target: work.target,
+            key: execution.key,
+            runId: execution.runId,
+          };
+        if (cancellation !== undefined)
+          return {
+            type: "augment",
+            plan: plan(decodeState(input.snapshot.state).count + 1, [cancellation]),
+          };
+      }
+      return route(input);
+    });
+    const { parentId, childId, task } = yield* seed("child-work-started");
     yield* orchestrator.dispatch(send(parentId, "child-work:started-enqueue", "enqueue"));
     const original = yield* orchestrator.getThreadProjection(childId);
     const policyRun = original.runs.find((run) => run.policyWork !== undefined)!;
+    const afterSequence = yield* sink.latestSequence({ threadId: childId });
     yield* settleRun(childId, original.runs[0]!.id);
+    yield* awaitRunStatus(childId, policyRun.id, "starting", afterSequence);
+    const promoted = yield* orchestrator.getThreadProjection(childId);
+    const promotedRun = promoted.runs.find((run) => run.id === policyRun.id)!;
     const now = yield* DateTime.now;
     for (const status of ["running", "completed"] as const) {
-      yield* sink.write({
-        events: [
-          {
-            id: EventId.make(`child-work:execution-${status}`),
-            type: "run.updated",
-            threadId: childId,
-            runId: policyRun.id,
-            occurredAt: now,
-            payload: {
-              ...policyRun,
-              status,
-              startedAt: now,
-              completedAt: status === "completed" ? now : null,
+      if (status === "running") {
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make(`child-work:execution-${status}`),
+              type: "run.updated",
+              threadId: childId,
+              runId: policyRun.id,
+              occurredAt: now,
+              payload: { ...promotedRun, status, startedAt: now, completedAt: null },
             },
-          },
-        ],
-      });
+          ],
+        });
+      } else {
+        const parentSequence = yield* sink.latestSequence({ threadId: parentId });
+        yield* settleRun(childId, policyRun.id);
+        const completedTask = yield* sink
+          .stream({
+            threadId: parentId,
+            afterSequence: parentSequence,
+            eventType: "subagent.updated",
+          })
+          .pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "subagent.updated" &&
+                event.payload.id === task.id &&
+                event.payload.status === "completed",
+            ),
+            Stream.runHead,
+          );
+        assert.isTrue(Option.isSome(completedTask));
+      }
       const before = yield* orchestrator.getThreadProjection(childId);
       const command = send(parentId, `child-work:cancel-${status}`, "cancel");
       const error = yield* orchestrator.dispatch(command).pipe(Effect.flip);
       assert.strictEqual(error._tag, "ThreadPolicyRefusal");
-      if (error._tag === "ThreadPolicyRefusal") assert.strictEqual(error.reason, "busy");
+      if (error._tag === "ThreadPolicyRefusal")
+        assert.strictEqual(error.reason, status === "running" ? "busy" : "invalid-decision");
       assert.deepEqual(yield* orchestrator.getThreadProjection(childId), before);
       assert.deepEqual((yield* domains.inspect(identity(parentId)))?.state, { count: 2 });
       assert.isTrue(Option.isNone(yield* receipts.getByCommandId(command.commandId)));
@@ -825,7 +894,7 @@ it.effect("ordinary child follow-ups do not inherit ownership or revive an old t
     const command = send(parentId, "child-work:stale-target", "enqueue");
     const error = yield* orchestrator.dispatch(command).pipe(Effect.flip);
     assert.strictEqual(error._tag, "ThreadPolicyRefusal");
-    if (error._tag === "ThreadPolicyRefusal") assert.strictEqual(error.reason, "busy");
+    if (error._tag === "ThreadPolicyRefusal") assert.strictEqual(error.reason, "invalid-decision");
     assert.deepEqual(yield* orchestrator.getThreadProjection(childId), afterUser);
     assert.deepEqual(yield* orchestrator.getThreadProjection(parentId), parent);
     assert.deepEqual((yield* domains.inspect(identity(parentId)))?.state, { count: 1 });
