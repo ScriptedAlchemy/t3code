@@ -58,10 +58,17 @@ describe("deriveProviderInstanceConfigMap", () => {
 
     expect(merged[grok]).toBeUndefined();
     expect(merged[ProviderInstanceId.make("codex")]).toEqual({ driver: "codex" });
-    expect(merged[work]).toBe(custom);
-    expect(settings.providerInstances).toEqual({ [work]: custom });
+    expect(merged[work]).toEqual({
+      driver: "grok",
+      displayName: "Work account",
+      enabled: false,
+      config: { binaryPath: "/custom/grok", retained: "future setting" },
+    });
+    expect(deriveProviderInstanceConfigMap(settings)[grok]).toEqual({ driver: "grok" });
     const explicitDefault = settingsWith({ providerInstances: { [grok]: custom } });
-    expect(deriveProviderInstanceConfigMap(explicitDefault, catalog.drivers)[grok]).toBe(custom);
+    expect(deriveProviderInstanceConfigMap(explicitDefault, catalog.drivers)[grok]).toEqual(
+      merged[work],
+    );
   });
 
   it("turns a machine-disabled instance on when a project enables it", () => {
