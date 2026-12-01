@@ -27,6 +27,7 @@ on:
         codex/federated-composition-recovery,
         codex/federated-policy-defaults,
         codex/federated-platform-composition,
+        codex/federated-policy-approval-visibility,
       ]
     paths:
       - .github/workflows/federated-provider-pilot.yml
@@ -127,6 +128,7 @@ on:
       - apps/web/src/components/chat/ProviderInstanceIcon*
       - apps/web/src/components/chat/ChatComposer*
       - apps/web/src/components/chat/ThreadPolicyApprovalCard*
+      - apps/web/src/components/chat/MessagesTimeline.logic*
       - apps/web/src/components/chat/TimelineWorkEntryRow*
       - apps/web/src/state/threadPolicyApprovals.ts
       - apps/mobile/src/features/threads/ThreadPolicyApprovalCard*
@@ -408,6 +410,7 @@ jobs:
           src/federation/featureClientLifetime.test.ts
           src/federation/hostThreadPolicyClient.test.ts
           src/components/chat/composerSubmission.test.ts
+          src/components/chat/MessagesTimeline.logic.test.ts
           src/components/settings/providerStatus.test.ts
           src/bootstrap.test.ts
           src/main.test.ts

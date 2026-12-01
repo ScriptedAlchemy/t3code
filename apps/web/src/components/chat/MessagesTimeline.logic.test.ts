@@ -1,7 +1,11 @@
 import { ThreadId, type WorktreeSetupSnapshot } from "@t3tools/contracts";
 import {
+  BUILTIN_CHAT_POLICY_BINDING,
   CheckpointRef,
+  CommandId,
+  EnvironmentId,
   NodeId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderTurnId,
@@ -399,27 +403,30 @@ describe("deriveMessagesTimelineRows", () => {
       expect(rows.some((row) => row.kind === "event")).toBe(false);
       expect(workRows[0]).not.toMatchObject({ expanded: true });
       expect(workRows[0]).not.toMatchObject({ isExpandedToolGroup: true });
-      const pendingRows = deriveMessagesTimelineRows({
-        timelineEntries: entries,
-        pendingApprovalRequestIds: new Set([RuntimeRequestId.make("approval-request")]),
-        isWorking: status === "waiting",
-        runningRunId: fixture.runId,
-        activeTurnStartedAt: fixture.time(0),
-        turnDiffSummaries: [],
-        supportsConversationRollback: false,
-      });
-      expect(pendingRows.filter((row) => row.kind === "work")).toContainEqual(
-        expect.objectContaining({
-          groupedEntries: [expect.objectContaining({ itemType: "approval_request" })],
-          isExpandedToolGroup: false,
-        }),
-      );
-      expect(
-        pendingRows
-          .filter((row) => row.kind === "work-live")
-          .flatMap((row) => row.groupedEntries)
-          .some((entry) => entry.itemType === "approval_request"),
-      ).toBe(false);
+      for (const toolCallVisibility of ["showAll", "hideSuccessful", "hideAll", "zen"] as const) {
+        const pendingRows = deriveMessagesTimelineRows({
+          timelineEntries: entries,
+          pendingApprovalRequestIds: new Set([RuntimeRequestId.make("approval-request")]),
+          isWorking: status === "waiting",
+          runningRunId: fixture.runId,
+          activeTurnStartedAt: fixture.time(0),
+          turnDiffSummaries: [],
+          supportsConversationRollback: false,
+          toolCallVisibility,
+        });
+        expect(pendingRows.filter((row) => row.kind === "work")).toContainEqual(
+          expect.objectContaining({
+            groupedEntries: [expect.objectContaining({ itemType: "approval_request" })],
+            isExpandedToolGroup: false,
+          }),
+        );
+        expect(
+          pendingRows
+            .filter((row) => row.kind === "work-live")
+            .flatMap((row) => row.groupedEntries)
+            .some((entry) => entry.itemType === "approval_request"),
+        ).toBe(false);
+      }
       const approvalOnlyRows = deriveMessagesTimelineRows({
         timelineEntries: entries.slice(1, 2),
         pendingApprovalRequestIds: new Set([RuntimeRequestId.make("approval-request")]),
@@ -3141,7 +3148,7 @@ describe("v2 run and attempt history", () => {
     const ended = { ...running, turnEnded: true };
     const rows = (
       timelineEntries: ReadonlyArray<TimelineEntry>,
-      toolCallVisibility: "hideSuccessful" | "hideAll" | "zen",
+      toolCallVisibility: "showAll" | "hideSuccessful" | "hideAll" | "zen",
       latestRun?: typeof ended | typeof running,
     ) =>
       deriveMessagesTimelineRows({
@@ -3211,6 +3218,73 @@ describe("v2 run and attempt history", () => {
       "working-indicator-row",
       "live-activity-row",
     ]);
+
+    const fixture = makeStreamingTimelineFixture();
+    for (const status of [
+      undefined,
+      "pending",
+      "approved",
+      "declined",
+      "expired",
+      "cancelled",
+      "stale",
+    ] as const) {
+      const id = TurnItemId.make(`notice-${status ?? "ordinary"}`);
+      const [notice] = deriveTimelineEntriesFromVisibleTurnItems({
+        visibleTurnItems: [
+          {
+            ...fixture.visibleTurnItems[0]!,
+            sourceItemId: id,
+            item: {
+              id,
+              threadId: fixture.threadId,
+              runId: null,
+              nodeId: null,
+              providerThreadId: null,
+              providerTurnId: null,
+              nativeItemRef: null,
+              parentItemId: null,
+              ordinal: 1,
+              startedAt: DateTime.makeUnsafe(at(21)),
+              completedAt: DateTime.makeUnsafe(at(21)),
+              updatedAt: DateTime.makeUnsafe(at(21)),
+              type: "system_notice",
+              title: null,
+              message: "Run the proposed review.",
+              status: "completed",
+              ...(status === undefined
+                ? {}
+                : {
+                    policyApproval: {
+                      id: "review-approval",
+                      scope: {
+                        environmentId: EnvironmentId.make("environment"),
+                        projectId: ProjectId.make("project"),
+                        threadId: fixture.threadId,
+                      },
+                      sourceCommandId: CommandId.make("review-command"),
+                      digest: "review-digest",
+                      binding: BUILTIN_CHAT_POLICY_BINDING,
+                      summary: "Run the proposed review.",
+                      requestedAt: at(21),
+                      expiresAt: "2026-01-02T00:00:00Z",
+                      status,
+                    },
+                  }),
+            },
+          },
+        ],
+        optimisticMessages: [],
+      });
+      if (notice?.kind !== "work") throw new Error("Expected a notice work entry");
+      for (const visibility of ["showAll", "hideSuccessful", "hideAll", "zen"] as const) {
+        expect(rows([user, final, notice], visibility)).toEqual([
+          "user",
+          "final",
+          ...(visibility !== "zen" || status === "pending" ? [id] : []),
+        ]);
+      }
+    }
   });
   it("collapses only output from a superseded V2 attempt within the active logical run", () => {
     const runId = "run-steered" as never;
