@@ -10410,7 +10410,23 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           cause: `Parent run ${command.parentRunId} is not active.`,
         });
       }
-      if (yield* stopReachedRun(command, command.parentThreadId, parentRun.id)) {
+      const pendingPolicyEvents = policyWork === undefined ? [] : yield* Ref.get(events);
+      const parentCreatedInPlan = pendingPolicyEvents.some(
+        (event) => event.type === "thread.created" && event.threadId === command.parentThreadId,
+      );
+      const parentStoppedInPlan = pendingPolicyEvents.some(
+        (event) =>
+          event.type === "turn-item.updated" &&
+          event.threadId === command.parentThreadId &&
+          event.payload.type === "run_interrupt_request" &&
+          event.payload.runId === parentRun.id,
+      );
+      // An atomic first message has no persisted parent yet; its Stop markers are in this plan.
+      if (
+        parentStoppedInPlan ||
+        (!parentCreatedInPlan &&
+          (yield* stopReachedRun(command, command.parentThreadId, parentRun.id)))
+      ) {
         return yield* new OrchestratorDispatchError({
           commandId: command.commandId,
           commandType: command.type,
