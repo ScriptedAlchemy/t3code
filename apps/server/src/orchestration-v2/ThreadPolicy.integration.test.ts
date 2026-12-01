@@ -20,7 +20,9 @@ import type { FeatureThreadKindDeclaration } from "@t3tools/plugin-api/feature-t
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Effect from "effect/Effect";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -29,6 +31,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -174,6 +177,273 @@ const create = (
   worktreePath: null,
   ...(policySelection === undefined ? {} : { policySelection }),
 });
+
+it.effect(
+  "thread policy defaults preserve precedence, persisted bindings and accepted replay",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const scope = yield* activate();
+      const original = create("defaults-original");
+      yield* orchestrator.dispatch(original);
+      yield* settings.updateSettings({ defaultThreadPolicySelection: selection });
+      const inherited = create("defaults-environment");
+      const accepted = yield* orchestrator.dispatch(inherited);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadPolicy({ threadId: inherited.threadId })).binding,
+        { ...selection, revision: 1 },
+      );
+
+      const projectSelection = { ...selection, config: { label: "Project review" } };
+      yield* settings.updateSettings({
+        projectSettingsOverrides: {
+          [inherited.projectId]: { defaultThreadPolicySelection: projectSelection },
+        },
+      });
+      const projectThread = create("defaults-project");
+      yield* orchestrator.dispatch({ ...projectThread, creationSource: "mobile" });
+      assert.deepEqual(
+        (yield* orchestrator.getThreadPolicy({ threadId: projectThread.threadId })).binding,
+        { ...projectSelection, revision: 1 },
+      );
+      const explicit = create("defaults-explicit", BUILTIN_CHAT_POLICY_BINDING);
+      yield* orchestrator.dispatch(explicit);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadPolicy({ threadId: explicit.threadId })).binding,
+        BUILTIN_CHAT_POLICY_BINDING,
+      );
+      const otherProject = {
+        ...create("defaults-other-project"),
+        projectId: ProjectId.make("another-policy-project"),
+      };
+      yield* orchestrator.dispatch(otherProject);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadPolicy({ threadId: otherProject.threadId })).binding,
+        { ...selection, revision: 1 },
+      );
+
+      yield* settings.updateSettings({
+        projectSettingsOverrides: {
+          [inherited.projectId]: { defaultThreadPolicySelection: null },
+        },
+      });
+      const optedOut = create("defaults-project-builtin");
+      yield* orchestrator.dispatch(optedOut);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadPolicy({ threadId: optedOut.threadId })).binding,
+        BUILTIN_CHAT_POLICY_BINDING,
+      );
+      yield* settings.updateSettings({
+        projectSettingsOverrides: { [inherited.projectId]: null },
+      });
+      const restored = create("defaults-inherited-again");
+      yield* orchestrator.dispatch(restored);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadPolicy({ threadId: restored.threadId })).binding,
+        { ...selection, revision: 1 },
+      );
+
+      yield* settings.updateSettings({ defaultThreadPolicySelection: null });
+      for (const [threadId, binding] of [
+        [original.threadId, BUILTIN_CHAT_POLICY_BINDING],
+        [inherited.threadId, { ...selection, revision: 1 }],
+        [projectThread.threadId, { ...projectSelection, revision: 1 }],
+      ] as const) {
+        const policy = yield* orchestrator.getThreadPolicy({ threadId });
+        assert.deepEqual(policy.binding, binding);
+        assert.lengthOf(policy.history.entries, 1);
+      }
+      yield* Scope.close(scope, Exit.void);
+      const replay = yield* orchestrator.dispatch(inherited);
+      assert.isTrue(replay.replayed);
+      assert.strictEqual(replay.sequence, accepted.sequence);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadPolicy({ threadId: inherited.threadId })).binding,
+        { ...selection, revision: 1 },
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("defaults-environment:stop"),
+        threadId: inherited.threadId,
+      });
+    }).pipe(Effect.provide(layerRuntime("thread-policy-default-precedence")), Effect.scoped),
+);
+
+it.effect(
+  "thread policy defaults refuse invalid or unavailable selections before creating work",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const sql = yield* SqlClient.SqlClient;
+      yield* activate();
+      const candidates = [
+        { selection: { ...selection, config: { label: 4 } }, reason: "invalid-config" },
+        { selection: { ...selection, configVersion: 2 }, reason: "incompatible" },
+        {
+          selection: { ...selection, kind: { ...selection.kind, localId: "missing" } },
+          reason: "unavailable",
+        },
+      ] as const;
+      for (const [index, candidate] of candidates.entries()) {
+        yield* settings.updateSettings({ defaultThreadPolicySelection: candidate.selection });
+        const command = {
+          ...create(`defaults-invalid-${index}`),
+          initialMessage: {
+            messageId: MessageId.make(`defaults-invalid-${index}:message`),
+            text: "This must remain uncommitted",
+            attachments: [],
+          },
+        };
+        const refusal = yield* orchestrator.dispatch(command).pipe(Effect.flip);
+        assert.strictEqual(refusal._tag, "ThreadPolicyRefusal");
+        if (refusal._tag === "ThreadPolicyRefusal")
+          assert.strictEqual(refusal.reason, candidate.reason);
+        assert.isNull(yield* orchestrator.getThreadShell(command.threadId));
+        assert.isEmpty(
+          yield* sql`SELECT command_id FROM orchestration_command_receipts
+          WHERE command_id = ${command.commandId}`,
+        );
+        assert.isEmpty(
+          yield* sql`SELECT thread_id FROM orchestration_v2_effect_outbox
+          WHERE thread_id = ${command.threadId}`,
+        );
+        yield* settings.updateSettings({ defaultThreadPolicySelection: selection });
+        yield* orchestrator.dispatch(command);
+        const projection = yield* orchestrator.getThreadProjection(command.threadId);
+        assert.deepEqual(projection.thread.policyBinding, { ...selection, revision: 1 });
+        assert.lengthOf(projection.messages, 1);
+        assert.lengthOf(projection.runs, 1);
+      }
+    }).pipe(Effect.provide(layerScopedRuntime("thread-policy-default-refusal")), Effect.scoped),
+);
+
+it.effect(
+  "thread policy defaults apply to ordinary linked creation and preserve specialized owners",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* activate();
+      yield* settings.updateSettings({ defaultThreadPolicySelection: selection });
+      const linkOrigin = { sessionId: "linked-default-session", label: "Linked environment" };
+      const linked = {
+        ...create("defaults-linked"),
+        createdBy: "agent" as const,
+        creationSource: "mcp" as const,
+        linkOrigin,
+      };
+      yield* orchestrator.dispatch(linked);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadPolicy({ threadId: linked.threadId })).binding,
+        { ...selection, revision: 1 },
+      );
+      const delegatedFrom = {
+        environmentId: EnvironmentId.make("linked-default-environment"),
+        threadId: ThreadId.make("linked-default-parent"),
+        title: "Parent",
+      };
+      const unowned = { ...create("defaults-without-link"), delegatedFrom };
+      yield* orchestrator.dispatch(unowned);
+      const unownedThread = yield* orchestrator.getThreadShell(unowned.threadId);
+      assert.isUndefined(unownedThread?.delegatedFrom);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadPolicy({ threadId: unowned.threadId })).binding,
+        { ...selection, revision: 1 },
+      );
+      // These sources own their execution lifecycle and must not inherit an unrelated policy.
+      const specialized = [
+        {
+          ...create("defaults-imported"),
+          importedNativeThread: {
+            ref: {
+              driver: ProviderDriverKind.make("codex"),
+              nativeId: "native-default-import",
+              strength: "strong" as const,
+            },
+          },
+        },
+        {
+          ...create("defaults-delegated"),
+          linkOrigin,
+          delegatedFrom,
+        },
+        {
+          ...create("defaults-workflow"),
+          workflowRun: {
+            environmentId: policyEnvironmentId,
+            runId: "workflow-default-run",
+            workflow: "Review",
+            step: "Inspect",
+          },
+        },
+      ];
+      yield* settings.updateSettings({
+        defaultThreadPolicySelection: { ...selection, configVersion: 2 },
+      });
+      for (const command of specialized) {
+        yield* orchestrator.dispatch(command);
+        assert.deepEqual(
+          (yield* orchestrator.getThreadPolicy({ threadId: command.threadId })).binding,
+          BUILTIN_CHAT_POLICY_BINDING,
+        );
+      }
+      const explicit = create("defaults-invalid-explicit", selection);
+      yield* orchestrator.dispatch(explicit);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadPolicy({ threadId: explicit.threadId })).binding,
+        { ...selection, revision: 1 },
+      );
+    }).pipe(Effect.provide(layerRuntime("thread-policy-default-sources")), Effect.scoped),
+);
+
+it.effect("thread policy defaults capture one selection before a concurrent settings change", () =>
+  Effect.gen(function* () {
+    const ready = yield* Deferred.make<void>();
+    const releaseCommit = yield* Deferred.make<void>();
+    const command = create("defaults-racing-settings");
+    const runtime = ProviderReplayHarness.layerWithRegistry(
+      { name: "thread-policy-default-snapshot" },
+      providerLayer,
+      {
+        runEffectWorker: false,
+        wrapEventSink: (sink) => ({
+          ...sink,
+          commitCommand: (input) =>
+            input.commandId === command.commandId
+              ? Deferred.succeed(ready, undefined).pipe(
+                  Effect.andThen(Deferred.await(releaseCommit)),
+                  Effect.andThen(sink.commitCommand(input)),
+                )
+              : sink.commitCommand(input),
+        }),
+      },
+    ).pipe(Layer.provideMerge(ThreadPolicyRegistry.layer));
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* activate();
+      yield* settings.updateSettings({ defaultThreadPolicySelection: selection });
+      const pending = yield* orchestrator.dispatch(command).pipe(Effect.forkScoped);
+      yield* Deferred.await(ready);
+      const laterSelection = { ...selection, config: { label: "Later default" } };
+      yield* settings.updateSettings({ defaultThreadPolicySelection: laterSelection });
+      yield* Deferred.succeed(releaseCommit, undefined);
+      yield* Fiber.join(pending);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadPolicy({ threadId: command.threadId })).binding,
+        { ...selection, revision: 1 },
+      );
+      const next = create("defaults-after-settings-change");
+      yield* orchestrator.dispatch(next);
+      assert.deepEqual((yield* orchestrator.getThreadPolicy({ threadId: next.threadId })).binding, {
+        ...laterSelection,
+        revision: 1,
+      });
+    }).pipe(Effect.provide(runtime));
+  }).pipe(Effect.scoped),
+);
 
 it.effect(
   "scoped controls recover the original command after later rebinding, compaction and plugin unload",

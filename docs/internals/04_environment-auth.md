@@ -36,6 +36,10 @@ model.
 - **Project scripts need `orchestration:operate`.** The host runs a saved project script itself,
   on worktree creation and on settle, so saving one needs `orchestration:operate` on top of
   `settings:write`, whether it arrives in a settings patch or a project update.
+- **Thread-policy defaults need `orchestration:operate`.** Changing an environment or project's
+  selected execution policy needs it alongside `settings:write`. The settings write lock protects
+  the comparison with stored defaults, including resets that reveal an inherited policy. A project
+  edit that preserves its policy selection keeps the ordinary settings permission.
 - **Backward-compatible scope evolution.** Token exchange intersects requested scopes with the
   pairing grant, dropping retired/unknown names and failing before consuming a link if none remain.
   Stored grants are never expanded when scopes split. Auth responses preserve legacy `scopes`

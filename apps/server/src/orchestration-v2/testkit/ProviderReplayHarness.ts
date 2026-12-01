@@ -309,6 +309,7 @@ export function layerWithRegistry<Error>(
     ) => ProjectionStore.ProjectionStoreV2Shape;
     /** Lets a test pause a planned command before the real commit transaction. */
     readonly wrapEventSink?: (sink: EventSink.EventSinkV2Shape) => EventSink.EventSinkV2Shape;
+    readonly serverSettings?: ServerSettings.ServerSettingsService["Service"];
     readonly managedPolicy?: ManagedPolicyDocument;
     /** The instances the ingestor reads snapshots from, such as an endpoint behind a hub. */
     readonly providerInstances?: Partial<
@@ -362,19 +363,26 @@ export function layerWithRegistry<Error>(
   const layerProvidedRegistry = registryLayer.pipe(
     Layer.provide(Layer.merge(layerContinuationRequests, McpProviderSessions.layer)),
   );
-  const layerServerSettings = Layer.unwrap(
-    Effect.map(ManagedPolicy.fromDocument("/test/policy.json", options.managedPolicy), (policy) =>
-      ServerSettings.layerTest(
-        {
-          responseStreamingMode: "turn",
-          ...(options.continueThreadsAfterServerUpdate === undefined
-            ? {}
-            : { continueThreadsAfterServerUpdate: options.continueThreadsAfterServerUpdate }),
-        },
-        policy.summary,
-      ),
-    ),
-  ).pipe(Layer.orDie);
+  const layerServerSettings =
+    options.serverSettings === undefined
+      ? Layer.unwrap(
+          Effect.map(
+            ManagedPolicy.fromDocument("/test/policy.json", options.managedPolicy),
+            (policy) =>
+              ServerSettings.layerTest(
+                {
+                  responseStreamingMode: "turn",
+                  ...(options.continueThreadsAfterServerUpdate === undefined
+                    ? {}
+                    : {
+                        continueThreadsAfterServerUpdate: options.continueThreadsAfterServerUpdate,
+                      }),
+                },
+                policy.summary,
+              ),
+          ),
+        ).pipe(Layer.orDie)
+      : Layer.succeed(ServerSettings.ServerSettingsService, options.serverSettings);
   const layerEffectOutboxProvided = EffectOutbox.layer.pipe(Layer.provide(layerDatabase));
   const wrapProjectionStore = options.wrapProjectionStore;
   const layerProjectionStore =

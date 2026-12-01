@@ -13,6 +13,7 @@ import {
   runRanAfter,
   usageLimitBlockedRun,
 } from "@t3tools/shared/orchestrationV2ThreadError";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { threadIssueKeysEqual } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
@@ -1942,6 +1943,37 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const resolveThreadCreationPolicy = Effect.fn("Orchestrator.resolveThreadCreationPolicy")((
+    command: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>,
+  ) => {
+    if (command.policySelection !== undefined)
+      return resolveThreadPolicy(command.threadId, { ...command.policySelection, revision: 1 });
+    // Imports and delegated/workflow steps already have an execution owner.
+    if (
+      command.importedNativeThread !== undefined ||
+      (command.linkOrigin !== undefined && command.delegatedFrom !== undefined) ||
+      command.workflowRun !== undefined
+    )
+      return resolveThreadPolicy(command.threadId, BUILTIN_CHAT_POLICY_BINDING);
+    return serverSettings
+      .withSettingsSnapshot(
+        (settings) =>
+          resolveThreadPolicy(command.threadId, {
+            ...(resolveProjectSettings(settings, command.projectId).settings
+              .defaultThreadPolicySelection ?? BUILTIN_CHAT_POLICY_BINDING),
+            revision: 1,
+          }),
+        { requireValidFile: true },
+      )
+      .pipe(
+        Effect.catchTags({
+          ServerSettingsError: () =>
+            Effect.fail(
+              new ThreadPolicyRefusal({ threadId: command.threadId, reason: "unavailable" }),
+            ),
+        }),
+      );
+  });
   const runtimePolicy = yield* RuntimePolicyV2;
   const threadForkService = yield* ThreadForkServiceV2;
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
@@ -17638,7 +17670,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (shell !== null) yield* refuseAboveDispatchModeLimit(command, threadId, shell);
     }
 
-    // Selection is explicit and durable. A later plugin installation never changes it.
+    // Capture a default once; later settings or plugin changes cannot retarget a saved binding.
     if (command.type === "thread.policy.rebind" && continuationStore !== undefined)
       yield* continuationStore.reconcile.pipe(
         Effect.mapError(
@@ -17647,10 +17679,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     const selectedPolicy =
       command.type === "thread.create"
-        ? yield* resolveThreadPolicy(command.threadId, {
-            ...(command.policySelection ?? BUILTIN_CHAT_POLICY_BINDING),
-            revision: 1,
-          })
+        ? yield* resolveThreadCreationPolicy(command)
         : command.type === "thread.policy.rebind"
           ? yield* resolveThreadPolicy(command.threadId, {
               ...command.selection,

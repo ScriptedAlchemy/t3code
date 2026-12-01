@@ -19,6 +19,7 @@ import {
   UsageLimitSourceId,
   type SettingsSecretValue,
   type SimlockDeviceHostConfig,
+  type ThreadPolicySelection,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { assert, it } from "@effect/vitest";
@@ -523,6 +524,127 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.instanceOf(error.cause, Error);
       assert.equal(yield* fs.readFileString(config.settingsPath), raw);
     }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect.each([
+    { label: "missing", raw: undefined, autoPull: false },
+    { label: "valid", raw: '{"defaultAutoPull": true}', autoPull: true },
+  ])("accepts strict settings snapshots for a $label settings file", ({ raw, autoPull }) =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
+      if (raw === undefined) assert.isFalse(yield* fs.exists(config.settingsPath));
+      else yield* fs.writeFileString(config.settingsPath, raw);
+
+      const selected = yield* serverSettings.withSettingsSnapshot(
+        (settings) => Effect.succeed(settings.defaultAutoPull),
+        { requireValidFile: true },
+      );
+      assert.equal(selected, autoPull);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect.each(["persisted", "in-memory"] as const)(
+    "authorizes actual thread-policy default changes in %s settings",
+    (storage) => {
+      const program = Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const projectId = ProjectId.make("policy-default-auth");
+        const selection: ThreadPolicySelection = {
+          kind: { pluginId: "example/policy", localId: "review", contractVersion: "1" },
+          configVersion: 1,
+          config: { label: "Review" },
+        };
+        yield* service.updateSettings(
+          {
+            defaultThreadPolicySelection: selection,
+            projectSettingsOverrides: {
+              [projectId]: { defaultThreadPolicySelection: null, defaultAutoPull: true },
+            },
+          },
+          { allowThreadPolicyDefaultChanges: true },
+        );
+        const unrelated = yield* service.updateSettings(
+          {
+            responseStreamingMode: "turn",
+            projectSettingsOverrides: {
+              [projectId]: { defaultThreadPolicySelection: null, defaultAutoPull: false },
+            },
+          },
+          { allowThreadPolicyDefaultChanges: false },
+        );
+        assert.equal(unrelated.responseStreamingMode, "turn");
+        assert.deepEqual(unrelated.projectSettingsOverrides[projectId], {
+          defaultThreadPolicySelection: null,
+          defaultAutoPull: false,
+        });
+        const stored =
+          storage === "persisted" ? yield* fs.readFileString(config.settingsPath) : undefined;
+        const forbidden: ReadonlyArray<ServerSettingsPatch> = [
+          { defaultThreadPolicySelection: null },
+          { projectSettingsOverrides: { [projectId]: { defaultAutoPull: true } } },
+          { projectSettingsOverrides: { [projectId]: null } },
+          {
+            projectSettingsOverrides: {
+              [projectId]: { defaultThreadPolicySelection: selection },
+            },
+          },
+        ];
+        for (const patch of forbidden) {
+          const error = yield* service
+            .updateSettings(patch, { allowThreadPolicyDefaultChanges: false })
+            .pipe(Effect.flip);
+          assert.equal(error.operation, "write-thread-policy-default");
+          assert.equal(
+            error.message,
+            "Changing thread policy defaults requires orchestration:operate permission.",
+          );
+          assert.deepEqual(yield* service.getSettings, unrelated);
+          if (storage === "persisted")
+            assert.equal(yield* fs.readFileString(config.settingsPath), stored);
+        }
+
+        const mutation = {
+          operation: "create" as const,
+          instanceId: ProviderInstanceId.make("codex_policy_defaults"),
+          instance: { driver: ProviderDriverKind.make("codex") },
+        };
+        const reset = { projectSettingsOverrides: { [projectId]: null } };
+        const blockedProvider = yield* service
+          .updateProviderInstance(mutation, reset, { allowThreadPolicyDefaultChanges: false })
+          .pipe(Effect.flip);
+        assert.equal(blockedProvider.operation, "write-thread-policy-default");
+        assert.deepEqual(yield* service.getSettings, unrelated);
+        if (storage === "persisted")
+          assert.equal(yield* fs.readFileString(config.settingsPath), stored);
+
+        const allowed = yield* service.updateProviderInstance(mutation, reset, {
+          allowThreadPolicyDefaultChanges: true,
+        });
+        assert.isUndefined(allowed.projectSettingsOverrides[projectId]);
+        assert.equal(
+          allowed.providerInstances[mutation.instanceId]?.driver,
+          mutation.instance.driver,
+        );
+        assert.deepEqual(allowed.defaultThreadPolicySelection, selection);
+        const cleared = yield* service.updateSettings({ defaultThreadPolicySelection: null });
+        assert.isNull(cleared.defaultThreadPolicySelection);
+      });
+      return storage === "persisted"
+        ? program.pipe(Effect.provide(layerServerSettings()))
+        : program.pipe(
+            Effect.provide(
+              ServerSettingsModule.layerTest().pipe(
+                Layer.provideMerge(
+                  ServerConfig.layerTest(process.cwd(), { prefix: "t3code-policy-default-auth-" }),
+                ),
+              ),
+            ),
+          );
+    },
   );
 
   it.effect("creates provider instances atomically without overwriting a concurrent add", () =>
@@ -3089,6 +3211,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
   it.effect.each([
     { label: "malformed JSON", broken: '{"defaultAutoPull": tru' },
     { label: "invalid retention", broken: '{"usageHistoryRetentionDays": 0}' },
+    {
+      label: "invalid thread policy selection",
+      broken:
+        '{"defaultThreadPolicySelection":{"kind":{"pluginId":"example/policy","localId":"review","contractVersion":"1"},"configVersion":0,"config":{}}}',
+    },
   ])("leaves settings.json with $label untouched and disables destructive defaults", ({ broken }) =>
     Effect.gen(function* () {
       const serverConfig = yield* ServerConfig.ServerConfig;
@@ -3115,6 +3242,25 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.isFalse(settings.enableAgentBrowserAccess);
       assert.equal(settings.defaultRuntimeMode, "approval-required");
       assert.deepEqual(settings.projectSettingsOverrides, {});
+
+      let snapshotUsed = false;
+      const strict = yield* serverSettings
+        .withSettingsSnapshot(
+          () =>
+            Effect.sync(() => {
+              snapshotUsed = true;
+            }),
+          { requireValidFile: true },
+        )
+        .pipe(Effect.result);
+      assert.equal(strict._tag, "Failure");
+      if (strict._tag === "Failure") {
+        assert.equal(strict.failure.operation, "read-file");
+        assert.equal(strict.failure.settingsPath, serverConfig.settingsPath);
+        assert.instanceOf(strict.failure.cause, Error);
+      }
+      assert.isFalse(snapshotUsed);
+      assert.deepEqual(yield* serverSettings.withSettingsSnapshot(Effect.succeed), settings);
 
       assert.equal(yield* fileSystem.readFileString(serverConfig.settingsPath), broken);
     }).pipe(Effect.provide(layerServerSettings())),
