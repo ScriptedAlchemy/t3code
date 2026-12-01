@@ -353,6 +353,7 @@ jobs:
           src/observability/RpcInstrumentation.test.ts
           src/ws.test.ts
           src/serverSettings.test.ts
+          src/policy/ManagedPolicy.test.ts
           src/provider/ProviderInstanceRegistryHydration.test.ts
           src/provider/providerInstallation.test.ts
           src/usage/UsageService.test.ts

@@ -3,11 +3,14 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 
 import {
   DEFAULT_SERVER_SETTINGS,
   ProviderDriverKind,
   ProviderInstanceId,
+  ServerSettings,
+  type ThreadPolicySelection,
 } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 
@@ -70,6 +73,53 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
       const managed = ManagedSettings.makeManagedSettings({ [path]: { value, locked: false } });
       assert.equal(managed._tag, "Valid", path);
     }
+  });
+
+  it("keeps saved thread policy selections whole under a managed default", () => {
+    const selection: ThreadPolicySelection = {
+      kind: { pluginId: "example/managed", localId: "review", contractVersion: "1" },
+      configVersion: 1,
+      config: { label: "Managed review", nested: { managedOnly: true } },
+    };
+    const managed = ManagedSettings.makeManagedSettings({
+      defaultThreadPolicySelection: { value: selection, locked: false },
+      "storageCleanup.logsAfterDays": { value: 30, locked: false },
+    });
+    if (managed._tag === "Invalid") assert.fail(managed.reason);
+    const decode = Schema.decodeUnknownSync(ServerSettings);
+    assert.deepEqual(
+      decode(managed.settings.withDefaults({})).defaultThreadPolicySelection,
+      selection,
+    );
+
+    for (const saved of [
+      null,
+      { ...selection, config: {} },
+      {
+        kind: { pluginId: "example/local", localId: "discussion", contractVersion: "2" },
+        configVersion: 3,
+        config: { nested: { localOnly: true } },
+      },
+      {
+        kind: { pluginId: "t3.chat", localId: "chat", contractVersion: "1" },
+        configVersion: 1,
+        config: {},
+      },
+    ]) {
+      const current = decode(
+        managed.settings.withDefaults({ defaultThreadPolicySelection: saved }),
+      );
+      assert.deepEqual(current.defaultThreadPolicySelection, saved);
+      assert.equal(current.storageCleanup.logsAfterDays, 30);
+    }
+
+    assert.throws(() =>
+      decode(
+        managed.settings.withDefaults({
+          defaultThreadPolicySelection: { kind: selection.kind, config: {} },
+        }),
+      ),
+    );
   });
 
   it.effect("tells clients which capabilities the policy switches off", () =>
