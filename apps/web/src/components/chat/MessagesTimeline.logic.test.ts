@@ -414,18 +414,17 @@ describe("deriveMessagesTimelineRows", () => {
           supportsConversationRollback: false,
           toolCallVisibility,
         });
-        expect(pendingRows.filter((row) => row.kind === "work")).toContainEqual(
-          expect.objectContaining({
-            groupedEntries: [expect.objectContaining({ itemType: "approval_request" })],
-            isExpandedToolGroup: false,
-          }),
+        const shownApprovals = pendingRows.flatMap((row) =>
+          row.kind === "work" || row.kind === "work-live"
+            ? row.groupedEntries
+                .filter((entry) => entry.itemType === "approval_request")
+                .map((entry) => ({
+                  id: entry.id,
+                  visibleWithoutExpanding: row.kind === "work" && !row.isExpandedToolGroup,
+                }))
+            : [],
         );
-        expect(
-          pendingRows
-            .filter((row) => row.kind === "work-live")
-            .flatMap((row) => row.groupedEntries)
-            .some((entry) => entry.itemType === "approval_request"),
-        ).toBe(false);
+        expect(shownApprovals).toEqual([{ id: "approval", visibleWithoutExpanding: true }]);
       }
       const approvalOnlyRows = deriveMessagesTimelineRows({
         timelineEntries: entries.slice(1, 2),
@@ -3148,7 +3147,7 @@ describe("v2 run and attempt history", () => {
     const ended = { ...running, turnEnded: true };
     const rows = (
       timelineEntries: ReadonlyArray<TimelineEntry>,
-      toolCallVisibility: "showAll" | "hideSuccessful" | "hideAll" | "zen",
+      toolCallVisibility: "hideSuccessful" | "hideAll" | "zen",
       latestRun?: typeof ended | typeof running,
     ) =>
       deriveMessagesTimelineRows({
@@ -3218,9 +3217,13 @@ describe("v2 run and attempt history", () => {
       "working-indicator-row",
       "live-activity-row",
     ]);
+  });
 
-    const fixture = makeStreamingTimelineFixture();
-    for (const status of [
+  it("shows only pending policy approvals in Zen and every notice in the other modes", () => {
+    const threadId = ThreadId.make("policy-notices");
+    const timestamp = "2026-01-01T00:00:21Z";
+    const now = DateTime.makeUnsafe(timestamp);
+    const statuses = [
       undefined,
       "pending",
       "approved",
@@ -3228,64 +3231,88 @@ describe("v2 run and attempt history", () => {
       "expired",
       "cancelled",
       "stale",
+    ] as const;
+    const visibleTurnItems: OrchestrationV2ProjectedTurnItem[] = statuses.map((status, index) => {
+      const id = TurnItemId.make(status ?? "ordinary");
+      return {
+        visibility: "local",
+        position: index + 1,
+        sourceThreadId: threadId,
+        sourceItemId: id,
+        item: {
+          id,
+          threadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: index + 1,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "system_notice",
+          title: null,
+          message: status === undefined ? "Ordinary notice" : "Run the proposed review.",
+          status: "completed",
+          ...(status === undefined
+            ? {}
+            : {
+                policyApproval: {
+                  id: `review-approval:${status}`,
+                  scope: {
+                    environmentId: EnvironmentId.make("environment"),
+                    projectId: ProjectId.make("project"),
+                    threadId,
+                  },
+                  sourceCommandId: CommandId.make(`review-command:${status}`),
+                  digest: "review-digest",
+                  binding: BUILTIN_CHAT_POLICY_BINDING,
+                  summary: "Run the proposed review.",
+                  requestedAt: timestamp,
+                  expiresAt: "2026-01-02T00:00:00Z",
+                  status,
+                },
+              }),
+        },
+      };
+    });
+    const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems,
+      optimisticMessages: [],
+    });
+    const allNotices = [
+      "ordinary",
+      "pending",
+      "approved",
+      "declined",
+      "expired",
+      "cancelled",
+      "stale",
+    ];
+
+    for (const [toolCallVisibility, expected] of [
+      ["showAll", allNotices],
+      ["hideSuccessful", allNotices],
+      ["hideAll", allNotices],
+      ["zen", ["pending"]],
     ] as const) {
-      const id = TurnItemId.make(`notice-${status ?? "ordinary"}`);
-      const [notice] = deriveTimelineEntriesFromVisibleTurnItems({
-        visibleTurnItems: [
-          {
-            ...fixture.visibleTurnItems[0]!,
-            sourceItemId: id,
-            item: {
-              id,
-              threadId: fixture.threadId,
-              runId: null,
-              nodeId: null,
-              providerThreadId: null,
-              providerTurnId: null,
-              nativeItemRef: null,
-              parentItemId: null,
-              ordinal: 1,
-              startedAt: DateTime.makeUnsafe(at(21)),
-              completedAt: DateTime.makeUnsafe(at(21)),
-              updatedAt: DateTime.makeUnsafe(at(21)),
-              type: "system_notice",
-              title: null,
-              message: "Run the proposed review.",
-              status: "completed",
-              ...(status === undefined
-                ? {}
-                : {
-                    policyApproval: {
-                      id: "review-approval",
-                      scope: {
-                        environmentId: EnvironmentId.make("environment"),
-                        projectId: ProjectId.make("project"),
-                        threadId: fixture.threadId,
-                      },
-                      sourceCommandId: CommandId.make("review-command"),
-                      digest: "review-digest",
-                      binding: BUILTIN_CHAT_POLICY_BINDING,
-                      summary: "Run the proposed review.",
-                      requestedAt: at(21),
-                      expiresAt: "2026-01-02T00:00:00Z",
-                      status,
-                    },
-                  }),
-            },
-          },
-        ],
-        optimisticMessages: [],
+      const rows = deriveMessagesTimelineRows({
+        timelineEntries,
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        toolCallVisibility,
       });
-      if (notice?.kind !== "work") throw new Error("Expected a notice work entry");
-      for (const visibility of ["showAll", "hideSuccessful", "hideAll", "zen"] as const) {
-        expect(rows([user, final, notice], visibility)).toEqual([
-          "user",
-          "final",
-          ...(visibility !== "zen" || status === "pending" ? [id] : []),
-        ]);
-      }
+      expect(
+        rows.flatMap((row) =>
+          row.kind === "work" ? row.groupedEntries.map((entry) => entry.id) : [],
+        ),
+      ).toEqual(expected);
     }
   });
+
   it("collapses only output from a superseded V2 attempt within the active logical run", () => {
     const runId = "run-steered" as never;
     const supersededAttemptId = "attempt-1" as never;

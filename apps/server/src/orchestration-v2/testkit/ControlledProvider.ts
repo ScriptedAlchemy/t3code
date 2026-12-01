@@ -21,6 +21,7 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
     readonly beforeStart?: (
       input: ProviderAdapter.ProviderAdapterV2TurnInput,
     ) => Effect.Effect<void>;
+    readonly onSteer?: (input: ProviderAdapter.ProviderAdapterV2SteerInput) => Effect.Effect<void>;
     readonly beforeExact?: Effect.Effect<void>;
     readonly beforeGeneric?: Effect.Effect<void>;
     readonly failExact?: boolean;
@@ -153,7 +154,8 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
                 providerTurn: turn,
               });
             }),
-          steerTurn: () => Effect.die("The fixture must not steer another execution."),
+          steerTurn:
+            options.onSteer ?? (() => Effect.die("The fixture must not steer another execution.")),
           interruptTurn: (input) =>
             Effect.gen(function* () {
               yield* Ref.update(genericCalls, (calls) => [...calls, input]);

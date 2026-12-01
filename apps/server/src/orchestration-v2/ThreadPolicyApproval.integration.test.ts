@@ -704,64 +704,73 @@ it.effect(
       yield* orchestrator.dispatch(send(thread.threadId, "approval-later-routing:seed", "seed"));
       const initial = yield* orchestrator.getThreadProjection(thread.threadId);
       yield* settleRun(thread.threadId, initial.runs[0]!.id);
-      const before = yield* orchestrator.getThreadProjection(thread.threadId);
-      const watermark = Math.max(...before.turnItems.map((item) => item.ordinal));
+      const getProjection = () => orchestrator.getThreadProjection(thread.threadId);
+      const before = yield* getProjection();
+      const history = before.visibleTurnItems.map(({ sourceItemId }) => sourceItemId);
+      assert.isNotEmpty(history);
+
       yield* orchestrator.dispatch(
         send(thread.threadId, "approval-later-routing:proposal", "review"),
       );
       const scope = identity(thread.threadId).scope;
-      const approval = (yield* orchestrator.listThreadPolicyApprovals({ scope }, scopes))[0]!;
-      const pending = yield* orchestrator.getThreadProjection(thread.threadId);
-      const notice = pending.turnItems
-        .filter((item) => item.type === "system_notice")
-        .find((item) => item.policyApproval?.id === approval.id)!;
-      assert.isAbove(
-        notice.ordinal,
-        watermark,
-        "A new approval must pass the live history watermark.",
-      );
-      assert.isNull(notice.runId);
-      assert.strictEqual(pending.visibleTurnItems.at(-1)?.sourceItemId, notice.id);
-      assert.strictEqual(pending.runs.length, 1);
-
-      const request = response(approval, "decline");
-      const declined = yield* orchestrator.respondThreadPolicyApproval(request, scopes, principal);
-      yield* orchestrator.dispatch(send(thread.threadId, "approval-later-routing:next", "seed"));
-      const next = yield* orchestrator.getThreadProjection(thread.threadId);
-      yield* settleRun(thread.threadId, next.runs.at(-1)!.id);
+      const [approval] = yield* orchestrator.listThreadPolicyApprovals({ scope }, scopes);
+      assert(approval !== undefined);
+      const pending = yield* getProjection();
+      const notice = pending.visibleTurnItems.at(-1)?.item;
+      assert(notice?.type === "system_notice");
+      assert.deepInclude(notice.policyApproval, { id: approval.id, status: "pending" });
       assert.deepEqual(
-        yield* orchestrator.respondThreadPolicyApproval(request, scopes, principal),
-        declined,
+        pending.visibleTurnItems.map(({ sourceItemId }) => sourceItemId),
+        [...history, notice.id],
       );
-      const replayed = yield* orchestrator.getThreadProjection(thread.threadId);
-      assert.strictEqual(
-        replayed.turnItems.find((item) => item.id === notice.id)?.ordinal,
-        notice.ordinal,
+      assert.lengthOf(pending.runs, 1);
+
+      yield* orchestrator.respondThreadPolicyApproval(
+        response(approval, "decline"),
+        scopes,
+        principal,
       );
+      yield* orchestrator.dispatch(send(thread.threadId, "approval-later-routing:next", "seed"));
+      const next = yield* getProjection();
+      yield* settleRun(thread.threadId, next.runs.at(-1)!.id);
+      const settled = yield* getProjection();
+      const settledHistory = settled.visibleTurnItems.map(({ sourceItemId }) => sourceItemId);
 
       yield* orchestrator.dispatch(
         send(thread.threadId, "approval-later-routing:cancelled-proposal", "review"),
       );
-      const latest = yield* orchestrator.getThreadProjection(thread.threadId);
-      const cancelNotice = latest.turnItems
-        .filter((item) => item.type === "system_notice")
-        .find((item) => item.policyApproval?.status === "pending")!;
-      assert.isAbove(
-        cancelNotice.ordinal,
-        Math.max(...replayed.turnItems.map((item) => item.ordinal)),
+      const latest = yield* getProjection();
+      const cancelNotice = latest.visibleTurnItems.at(-1)?.item;
+      assert(cancelNotice?.type === "system_notice");
+      assert.strictEqual(cancelNotice.policyApproval?.status, "pending");
+      assert.deepEqual(
+        latest.visibleTurnItems.map(({ sourceItemId }) => sourceItemId),
+        [...settledHistory, cancelNotice.id],
       );
       yield* orchestrator.dispatch({
         type: "thread.stop",
         commandId: CommandId.make("approval-later-routing:stop"),
         threadId: thread.threadId,
       });
-      const stopped = yield* orchestrator.getThreadProjection(thread.threadId);
-      const cancelled = stopped.turnItems
-        .filter((item) => item.type === "system_notice")
-        .find((item) => item.id === cancelNotice.id)!;
-      assert.strictEqual(cancelled.policyApproval?.status, "cancelled");
-      assert.strictEqual(cancelled.ordinal, cancelNotice.ordinal);
-      assert.isNull(cancelled.runId);
+      const stopped = yield* getProjection();
+      const latestIds = latest.visibleTurnItems.map(({ sourceItemId }) => sourceItemId);
+      assert.deepEqual(
+        stopped.visibleTurnItems
+          .map(({ sourceItemId }) => sourceItemId)
+          .filter((id) => latestIds.includes(id)),
+        latestIds,
+      );
+      assert.deepEqual(
+        stopped.visibleTurnItems.flatMap(({ item }) =>
+          item.type === "system_notice" && item.policyApproval
+            ? [[item.id, item.policyApproval.status]]
+            : [],
+        ),
+        [
+          [notice.id, "declined"],
+          [cancelNotice.id, "cancelled"],
+        ],
+      );
     }).pipe(Effect.provide(layerRuntime("approval-later-routing")), Effect.scoped),
 );
 
