@@ -260,6 +260,11 @@ jobs:
             fi
             printf '\nSibling compiler exit status: %s\n' "$project_status" >> "$diagnostic_log"
           done
+          # Real compiler errors first: the log holds hundreds of TS377141 brand suggestions
+          # that otherwise bury them in the step excerpt.
+          printf '== Typecheck errors ==\n'
+          grep ': error TS' "$diagnostic_log" || printf '(no error TS lines found)\n'
+          printf '\n== Full diagnostic log ==\n'
           cat "$diagnostic_log"
           if [ "$compiler_status" -ne 0 ]; then
             exit "$compiler_status"
