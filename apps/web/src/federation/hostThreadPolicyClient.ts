@@ -88,7 +88,7 @@ export function createHostThreadPolicyClient(
     let captured: Input;
     try {
       // The public Promise call must capture caller-owned data before its first asynchronous wait.
-      const validated = Schema.decodeUnknownSync(schema, { onExcessProperty: "error" })(input);
+      const validated = Schema.decodeSync(schema, { onExcessProperty: "error" })(input);
       const codec = Schema.fromJsonString(schema);
       captured = Schema.decodeSync(codec)(Schema.encodeSync(codec)(validated));
       freezeValue(captured);
