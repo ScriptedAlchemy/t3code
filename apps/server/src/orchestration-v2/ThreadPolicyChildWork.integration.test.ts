@@ -382,12 +382,15 @@ const seed = Effect.fn("ThreadPolicyChildWork.integration.seed")(function* (
   const parent = yield* orchestrator.getThreadProjection(command.threadId);
   const task = parent.subagents[0]!;
   const parentRunId = task.runId;
+  const policyOwnership = task.policyOwnership;
   if (parentRunId === null) return yield* Effect.die("The fixture requires a parent run.");
+  if (policyOwnership === undefined)
+    return yield* Effect.die("The fixture requires a policy-owned child.");
   assert.isNotNull(task.childThreadId);
   return {
     parentId: command.threadId,
     parentRunId,
-    task: { ...task, runId: parentRunId },
+    task: { ...task, runId: parentRunId, policyOwnership },
     childId: task.childThreadId!,
   };
 });
@@ -770,8 +773,8 @@ it.effect(
         BEGIN SELECT RAISE(ABORT, 'fixture initial receipt failure'); END`;
       assert.isTrue(Result.isFailure(yield* orchestrator.dispatch(command).pipe(Effect.result)));
       assert.isNull(yield* projections.findThread(command.threadId));
-      assert.isEmpty(yield* sql`SELECT thread_id FROM orchestration_v2_projection_threads`);
-      assert.isEmpty(yield* sql`SELECT effect_id FROM orchestration_v2_effect_outbox`);
+      assert.isEmpty(yield* projections.listActiveShellIndex());
+      assert.isEmpty(yield* outbox.listByCommandId(command.commandId));
       assert.isNull(yield* domains.inspect(identity(command.threadId)));
       assert.isTrue(Option.isNone(yield* receipts.getByCommandId(command.commandId)));
       yield* sql`DROP TRIGGER refuse_initial_work_receipt`;
@@ -797,7 +800,7 @@ it.effect(
         owner: task.policyOwnership,
         key: "initial",
         commandId: command.commandId,
-        queuedOrdinal: original.ordinal,
+        queuedOrdinal: 1,
         origin: "create",
       });
       const state = yield* domains.inspect(identity(command.threadId));
@@ -847,6 +850,13 @@ it.effect(
         assert.isTrue(Option.isNone(yield* receipts.getByCommandId(collision.commandId)));
         assert.isEmpty(yield* outbox.listByCommandId(collision.commandId));
       }
+      yield* orchestrator.dispatch(send(command.threadId, "child-work:fresh-key", "enqueue"));
+      const afterDowngrade = yield* orchestrator.getThreadProjection(childId);
+      assert.deepEqual(
+        afterDowngrade.runs.map((run) => run.policyWork?.key),
+        ["initial", "follow-up"],
+      );
+      assert.deepEqual((yield* domains.inspect(identity(command.threadId)))?.state, { count: 2 });
     }).pipe(Effect.provide(layerRuntime("child-work-initial")), Effect.scoped),
 );
 

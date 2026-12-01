@@ -307,7 +307,7 @@ describe("thread policy related-work planning", () => {
     expect(next.commandId).not.toBe(prepared.commandId);
   });
 
-  it("gates both initial-execution controls and retains the origin for final host admission", () => {
+  it("authorizes queued cancellation and exact interruption of the original execution only with format 12", () => {
     const execution = {
       key: "initial",
       runId: RunId.make("initial-run"),
@@ -344,6 +344,8 @@ describe("thread policy related-work planning", () => {
         supportsInitialRelatedWork: true,
       })[0]!;
       expect(prepared).toMatchObject({
+        type: candidate.intents[0]?.type === "related-work.cancel" ? "cancel" : "interrupt",
+        owner: expectedOwner,
         origin: "create",
         runId: execution.runId,
         messageId: execution.messageId,

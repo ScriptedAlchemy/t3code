@@ -275,10 +275,9 @@ it.layer(layerTest)("policy child work persistence", (it) => {
         policyWork: withoutOrigin,
       });
       yield* projections.apply(staleInitialEvent);
-      assert.deepEqual(
-        (yield* projections.getRun(child.id, initial.id))?.policyWork,
-        initial.policyWork,
-      );
+      const promoted = yield* projections.getRun(child.id, initial.id);
+      assert.strictEqual(promoted?.status, "starting");
+      assert.deepEqual(promoted?.policyWork, initial.policyWork);
       assert.deepEqual(
         ProjectionStore.applyToProjection(beforeChild, staleInitialEvent).runs.find(
           (run) => run.id === initial.id,
@@ -313,7 +312,9 @@ it.layer(layerTest)("policy child work persistence", (it) => {
       const beforeLegacy = yield* projections.getThreadProjection(child.id);
       const adoptionEvent = runEvent({ ...legacy, policyWork: initial.policyWork });
       yield* projections.apply(adoptionEvent);
-      assert.isUndefined((yield* projections.getRun(child.id, legacy.id))?.policyWork);
+      const retained = yield* projections.getRun(child.id, legacy.id);
+      assert.strictEqual(retained?.id, legacy.id);
+      assert.isUndefined(retained?.policyWork);
       assert.isUndefined(
         ProjectionStore.applyToProjection(beforeLegacy, adoptionEvent).runs.find(
           (run) => run.id === legacy.id,

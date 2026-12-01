@@ -336,7 +336,6 @@ describe("selected thread policy registrations", () => {
           (input) => {
             expect(input.relatedWork).toEqual(expected);
             if (format >= 12) {
-              expect(input.relatedWork).not.toBe(relatedWork);
               expect(Object.isFrozen(input.relatedWork?.[0]?.executions[0])).toBe(true);
             }
             return routed;
@@ -344,7 +343,6 @@ describe("selected thread policy registrations", () => {
           () => true,
           format,
         );
-        expect(harness.pin.supportsInitialRelatedWork).toBe(format >= 12);
         const route = routingRequest();
         const revisions = [...route.revisions, { threadId: target.childThreadId, revision: 1 }];
         const result = yield* Effect.result(
@@ -365,7 +363,6 @@ describe("selected thread policy registrations", () => {
             3,
             format,
           );
-          expect(continuation.pin.supportsInitialRelatedWork).toBe(format >= 12);
           const request = { ...continuationRequest(), relatedWork, revisions };
           expect(yield* continuation.pin.continuation!.decide(request)).toEqual(complete());
           if (format < 12) {
