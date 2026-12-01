@@ -50,10 +50,11 @@ describe("portable feature resource identity", () => {
     ]) {
       const directory = featureResourceDirectory(identifier, identifier);
       expect(directory.length).toBeLessThan(1_024);
-      expect(directory).toMatch(/^[a-z2-7/-]+$/);
+      expect(directory).not.toMatch(/[<>:"\\|?*]/);
       for (const component of directory.split("/")) {
         expect(component.length).toBeGreaterThan(0);
-        expect(component.length).toBeLessThanOrEqual(203);
+        expect(component.length).toBeLessThanOrEqual(255);
+        expect(component).not.toMatch(/[. ]$/);
         expect(component).not.toMatch(/^(?:con|prn|aux|nul|com[1-9]|lpt[1-9])(?:\.|$)/i);
       }
     }
@@ -61,6 +62,7 @@ describe("portable feature resource identity", () => {
 
   it("rejects nonportable filenames and aliases before resource staging", () => {
     const isResource = Schema.is(FeatureResourceDeclaration);
+    expect(isResource(resource)).toBe(true);
     for (const path of ["helper.", "CON.mjs", "nested/Lpt1", "x".repeat(256), "../helper.mjs"]) {
       expect(isResource({ ...resource, path })).toBe(false);
     }

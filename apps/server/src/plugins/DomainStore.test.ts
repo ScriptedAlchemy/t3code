@@ -85,11 +85,12 @@ describe("DomainStore atomic reads", () => {
         yield* sql`PRAGMA journal_mode = WAL`;
         yield* store.install(identity.pluginId, domain.declaration);
         yield* sql.withTransaction(store.persist(write(1), 0));
-        const reachedRelations = yield* Deferred.make<void>();
+        const betweenReads = yield* Deferred.make<void>();
         const continueRead = yield* Deferred.make<void>();
-        const holdRelations: Statement.Transformer = (statement) =>
-          statement.compile()[0].includes("FROM plugin_domain_relations")
-            ? Deferred.succeed(reachedRelations, undefined).pipe(
+        let readCount = 0;
+        const pauseBetweenReads: Statement.Transformer = (statement) =>
+          /^\s*(SELECT|WITH)\b/i.test(statement.compile()[0]) && ++readCount === 2
+            ? Deferred.succeed(betweenReads, undefined).pipe(
                 Effect.andThen(Deferred.await(continueRead)),
                 Effect.as(statement),
               )
@@ -97,10 +98,13 @@ describe("DomainStore atomic reads", () => {
         const reading = yield* store
           .inspect(identity)
           .pipe(
-            Effect.provideService(Statement.CurrentTransformer, holdRelations),
+            Effect.provideService(Statement.CurrentTransformer, pauseBetweenReads),
             Effect.forkScoped,
           );
-        yield* Deferred.await(reachedRelations);
+        yield* Effect.raceFirst(
+          Deferred.await(betweenReads),
+          Fiber.join(reading).pipe(Effect.asVoid),
+        );
         yield* sql.withTransaction(store.persist(write(2), 0));
         yield* Deferred.succeed(continueRead, undefined);
         expect(yield* Fiber.join(reading)).toMatchObject({

@@ -53,12 +53,11 @@ describe("thread policy related-work planning", () => {
   });
 
   it("rejects duplicate keys only for the exact owned parent episode", () => {
-    const owner = expectedOwner;
     const task = {
       threadId: input.threadId,
       runId: input.parentRunId,
       origin: "app_owned" as const,
-      policyOwnership: owner,
+      policyOwnership: expectedOwner,
     };
     expect(() =>
       prepareRelatedWork({ ...input, intents: [...input.intents, ...input.intents] }),
@@ -70,7 +69,9 @@ describe("thread policy related-work planning", () => {
     expect(
       prepareRelatedWork({
         ...input,
-        subagents: [{ ...task, policyOwnership: { ...owner, pluginId: "another.plugin" } }],
+        subagents: [
+          { ...task, policyOwnership: { ...task.policyOwnership, pluginId: "another.plugin" } },
+        ],
       }),
     ).toHaveLength(1);
   });

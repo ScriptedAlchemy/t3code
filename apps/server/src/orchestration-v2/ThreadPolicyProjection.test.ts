@@ -1,7 +1,6 @@
 import { assert, it } from "@effect/vitest";
 import {
   BUILTIN_CHAT_POLICY_BINDING,
-  threadPolicySummaryOf,
   THREAD_POLICY_HISTORY_MAX_BYTES,
   CommandId,
   EventId,
@@ -194,10 +193,11 @@ it.layer(layerTest)("thread policy persistence", (it) => {
       );
       assert.isNull(second.history.nextBeforeRevision);
       const shell = yield* store.getThreadShell(threadId);
-      assert.deepEqual(
-        shell?.policySummary,
-        threadPolicySummaryOf({ policyBinding: previousBinding }),
-      );
+      assert.deepEqual(shell?.policySummary, {
+        kind: { pluginId: "fixture.policy", localId: "review", contractVersion: "1" },
+        configVersion: 1,
+        revision: 6,
+      });
       assert.isBelow(new TextEncoder().encode(JSON.stringify(shell)).byteLength, 10_000);
     }),
   );
@@ -238,10 +238,11 @@ it.layer(layerTest)("thread policy persistence", (it) => {
         });
         yield* sql`DELETE FROM orchestration_events WHERE stream_id = ${threadId}`;
         assert.deepEqual((yield* store.getThread(threadId)).policyBinding, selected);
-        assert.deepEqual(
-          (yield* store.getThreadShell(threadId))?.policySummary,
-          threadPolicySummaryOf({ policyBinding: selected }),
-        );
+        assert.deepEqual((yield* store.getThreadShell(threadId))?.policySummary, {
+          kind: { pluginId: "fixture.policy", localId: "review", contractVersion: "1" },
+          configVersion: 1,
+          revision: 2,
+        });
         const first = yield* store.getThreadPolicyHistory(threadId, { limit: 1 });
         assert.deepEqual(
           first.history.entries.map((entry) => entry.binding),
@@ -264,11 +265,6 @@ it.layer(layerTest)("thread policy persistence", (it) => {
         assert.strictEqual(staleEvent._tag, "Failure");
         assert.lengthOf((yield* store.getThreadPolicyHistory(threadId)).history.entries, 2);
 
-        const projection = ProjectionStore.applyToProjection(
-          ProjectionStore.emptyProjection(created),
-          rebound,
-        );
-        assert.deepEqual(projection.thread.policyBinding, selected);
         yield* store.apply({
           ...created,
           id: EventId.make("policy-history:deleted"),

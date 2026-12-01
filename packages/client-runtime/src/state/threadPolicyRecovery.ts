@@ -122,46 +122,40 @@ export function createThreadPolicyRecovery<R, E, SendError>(input: {
     SendError | ThreadPolicyRecoveryStorageError | E
   > = {
     label: "environment-data:commands:thread:recover-policy",
-    run: (registry, target) =>
-      Effect.suspend(() => {
-        const existing = registry
-          .get(entriesAtom)
-          .find((entry) => sameThread(entry, target.environmentId, target.threadId));
-        return Effect.gen(function* () {
-          // A reload after a lost reply reuses the stored command id so the server replays
-          // its receipt; only a thread with nothing pending gets a new command.
-          const request: ThreadPolicyRebindRequest =
-            existing ??
-            (yield* Effect.gen(function* () {
-              const random = yield* SecureRandom.SecureRandom;
-              return {
-                scope: {
-                  environmentId: target.environmentId,
-                  projectId: target.projectId,
-                  threadId: target.threadId,
-                },
-                commandId: CommandId.make(yield* random.uuidV4()),
-                expectedBindingRevision: target.expectedBindingRevision,
-                selection: CHAT_SELECTION,
-              };
-            }));
-          if (existing === undefined) yield* update(registry, (stored) => [...stored, request]);
-          const sent = yield* Effect.exit(input.send(registry, request));
-          if (Exit.isSuccess(sent)) {
-            yield* forget(registry, request.commandId);
-            if (input.onCommitted !== undefined) yield* input.onCommitted(registry, request);
-            return { status: "committed", result: sent.value } as const;
-          }
-          // A refusal names the command, so the server never accepted it and nothing is owed.
-          const refusal = policyRefusal(sent.cause);
-          if (refusal !== undefined) {
-            yield* forget(registry, request.commandId);
-            return { status: "rejected", reason: refusal } as const;
-          }
-          // The reply was lost: the request stays stored for the next attempt.
-          return yield* Effect.failCause(sent.cause);
-        }).pipe(provideAtomRuntime(registry, input.runtime));
-      }),
+    run: Effect.fn("ThreadPolicyRecovery.recover")(
+      function* (registry: AtomRegistry.AtomRegistry, target: ThreadPolicyRecoveryInput) {
+        const random = yield* SecureRandom.SecureRandom;
+        const candidate: ThreadPolicyRebindRequest = {
+          scope: {
+            environmentId: target.environmentId,
+            projectId: target.projectId,
+            threadId: target.threadId,
+          },
+          commandId: CommandId.make(yield* random.uuidV4()),
+          expectedBindingRevision: target.expectedBindingRevision,
+          selection: CHAT_SELECTION,
+        };
+        const findPending = (stored: PendingRebinds) =>
+          stored.find((entry) => sameThread(entry, target.environmentId, target.threadId));
+        const pending = yield* update(registry, (stored) =>
+          findPending(stored) === undefined ? [...stored, candidate] : stored,
+        );
+        const request = findPending(pending) ?? candidate;
+        const sent = yield* Effect.exit(input.send(registry, request));
+        if (Exit.isSuccess(sent)) {
+          yield* forget(registry, request.commandId);
+          if (input.onCommitted !== undefined) yield* input.onCommitted(registry, request);
+          return { status: "committed", result: sent.value } as const;
+        }
+        const refusal = policyRefusal(sent.cause);
+        if (refusal !== undefined) {
+          yield* forget(registry, request.commandId);
+          return { status: "rejected", reason: refusal } as const;
+        }
+        return yield* Effect.failCause(sent.cause);
+      },
+      (effect, registry) => effect.pipe(provideAtomRuntime(registry, input.runtime)),
+    ),
   };
 
   return { pendingAtom, recover };
