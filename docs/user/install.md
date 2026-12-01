@@ -24,6 +24,9 @@ curl -fsSL https://raw.githubusercontent.com/naftpink/t3code/main/scripts/instal
 irm https://raw.githubusercontent.com/naftpink/t3code/main/scripts/install.ps1 | iex
 ```
 
+This fork publishes Windows builds for x64 only, so the Windows installer has no
+release to download on ARM64.
+
 This installs the `t3` command to `~/.local/bin`. If that folder is not on your
 `PATH` yet, the installer says so and, for zsh, bash on Linux, and fish, prints
 a command to add it. On Windows, `t3` works in the same PowerShell window right

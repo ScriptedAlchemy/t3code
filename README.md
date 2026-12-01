@@ -37,7 +37,7 @@ Pink Code runs the coding agents on your machine and gives them one fast interfa
 
 Download your platform's build from [this fork's releases](https://github.com/naftpink/t3code/releases). Releases are Nightly prereleases, and the installers are not signed:
 
-- **Windows:** run the `.exe`. If SmartScreen blocks it, choose **More info**, then **Run anyway**.
+- **Windows (x64):** run the `.exe`. If SmartScreen blocks it, choose **More info**, then **Run anyway**.
 - **macOS:** copy the app from the `.dmg` to Applications, then run the command below. The Mac app cannot update itself, so repeat this for each new release.
 
   ```bash

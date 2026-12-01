@@ -162,13 +162,6 @@ jobs:
             arch: x64
             rust_target: x86_64-pc-windows-msvc
             resource_key: win32-x64
-          - label: Windows arm64
-            runner: windows-11-arm
-            platform: win
-            target: nsis
-            arch: arm64
-            rust_target: aarch64-pc-windows-msvc
-            resource_key: win32-arm64
     uses: ./.github/workflows/release-desktop.yml
     secrets: inherit
     with:
@@ -259,9 +252,9 @@ jobs:
           set -euo pipefail
           node scripts/build-release-metadata.ts --version "$VERSION" --output-dir assets
           node scripts/merge-update-manifests.ts --platform mac assets/nightly-mac.yml assets/nightly-mac-x64.yml
-          node scripts/merge-update-manifests.ts --platform win assets/nightly-win-x64.yml assets/nightly-win-arm64.yml assets/nightly.yml
+          mv assets/nightly-win-x64.yml assets/nightly.yml
           cd assets
-          rm nightly-mac-x64.yml nightly-win-x64.yml nightly-win-arm64.yml
+          rm nightly-mac-x64.yml
           for manifest in nightly.yml nightly-mac.yml nightly-linux.yml nightly-linux-arm64.yml; do
             test -s "$manifest"
           done

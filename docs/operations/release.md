@@ -61,8 +61,8 @@ the version.
 
 ## Fork desktop releases
 
-`fork-release.yml` packages macOS, Windows, and Linux for x64 and arm64 on
-GitHub-hosted runners. A push to `main` publishes a `v<version>-nightly.<date>.<run>`
+`fork-release.yml` packages macOS and Linux for x64 and arm64, and Windows for x64,
+on GitHub-hosted runners. A push to `main` publishes a `v<version>-nightly.<date>.<run>`
 prerelease in the fork. The bundled updater follows that repository's Nightly feed.
 Manual dispatch defaults to packaging only; enable `publish` to publish the selected ref.
 Release runs share a queue across refs because every ref updates the same Nightly feed.
