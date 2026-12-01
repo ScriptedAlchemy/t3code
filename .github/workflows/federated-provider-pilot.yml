@@ -32,6 +32,7 @@ on:
         codex/federated-secret-catalog,
         codex/federated-approved-secret-use,
         codex/federated-browser-actions,
+        codex/federated-lastpass,
       ]
     paths:
       - .github/workflows/federated-provider-pilot.yml
@@ -51,6 +52,7 @@ on:
       - apps/server/scripts/check-grok-federation.ts
       - apps/server/scripts/check-provider-federation.ts
       - apps/server/scripts/check-federated-secret-provider.ts
+      - apps/server/scripts/check-federated-lastpass.ts
       - apps/server/scripts/check-feature-federation.ts
       - apps/server/scripts/check-feature-domain-runtime.ts
       - apps/server/scripts/check-feature-scoring-runtime.ts
@@ -252,7 +254,7 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-browser-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/evals...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/secret-provider-lastpass... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-browser-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/evals...
 
       - name: Check formatting and lint for changed sources
         shell: bash
@@ -283,7 +285,7 @@ jobs:
 
       - name: Typecheck the affected packages
         id: typecheck
-        run: vp run --concurrency-limit 1 --filter t3 --filter @t3tools/web --filter @t3tools/desktop --filter @t3tools/client-runtime --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/plugin-api --filter @t3tools/scripts --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress --filter @t3tools/contracts --filter @t3tools/evals typecheck --pretty false
+        run: vp run --concurrency-limit 1 --filter t3 --filter @t3tools/web --filter @t3tools/desktop --filter @t3tools/client-runtime --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-lastpass --filter @t3tools/plugin-api --filter @t3tools/scripts --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress --filter @t3tools/contracts --filter @t3tools/evals typecheck --pretty false
 
       - name: Diagnose a failed typecheck with the pinned sibling compiler
         if: failure() && steps.typecheck.outcome == 'failure'
@@ -328,7 +330,7 @@ jobs:
           if-no-files-found: error
 
       - name: Build the Node and browser remotes
-        run: vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
+        run: vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-lastpass --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
 
       - name: Stage the complete browser artifact subtree
         run: vp run --filter @t3tools/provider-grok --filter @t3tools/provider-fixture stage:federation
@@ -349,6 +351,10 @@ jobs:
       - name: Test secret reference cache and availability
         working-directory: packages/secret-provider-core
         run: vp test run --config ../../vite.config.ts src/server/SecretResolver.test.ts --maxWorkers=1
+
+      - name: Test LastPass provider boundaries with a synthetic CLI
+        working-directory: packages/secret-provider-lastpass
+        run: vp test run --config ../../vite.config.ts --dir . --maxWorkers=1
 
       - name: Test project settings inheritance and policy selection replacement
         working-directory: packages/shared
@@ -538,6 +544,10 @@ jobs:
         timeout-minutes: 3
         run: node apps/server/scripts/check-federated-secret-provider.ts
 
+      - name: Verify the emitted LastPass provider with a synthetic CLI
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-federated-lastpass.ts
+
       - name: Verify real feature artifacts, state upgrades, adoption, and retained data
         timeout-minutes: 3
         run: node apps/server/scripts/check-feature-federation.ts
@@ -660,7 +670,7 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-browser-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/secret-provider-lastpass... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-browser-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
 
       - name: Set up Rust for packaged native helpers
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
@@ -679,7 +689,7 @@ jobs:
 
       - name: Build and stage the federation artifacts
         run: |
-          vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
+          vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-lastpass --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
           vp run --filter @t3tools/provider-grok --filter @t3tools/provider-fixture stage:federation
           node scripts/stage-composer-federation.ts
           node scripts/stage-feature-federation.ts

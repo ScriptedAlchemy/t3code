@@ -10,6 +10,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
 import * as Duration from "effect/Duration";
 import * as FileSystem from "effect/FileSystem";
@@ -26,6 +27,7 @@ const modules = {
   "effect/Effect": Effect,
   "effect/Schema": Schema,
   "effect/Scope": Scope,
+  "effect/Stream": Stream,
   "effect/Option": Option,
   "effect/Duration": Duration,
   "effect/FileSystem": FileSystem,

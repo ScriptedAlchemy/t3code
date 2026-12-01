@@ -13,6 +13,26 @@ Install and sign in to the [1Password CLI](https://developer.1password.com/docs/
 
 Other installed secret providers appear in the same picker with their own configuration fields. Configure and unlock the provider on the T3 Code server that will use the secret. Connecting from another device does not move its vault to that device.
 
+## Connect LastPass
+
+LastPass appears in **Settings → Secrets** when this environment's administrator has installed and
+enabled its adapter on the Unix T3 Code server. Ask the administrator for the profile alias and
+account email; [server setup](../operations/federated-provider-pilot.md#lastpass-vault-adapter)
+describes how to configure them.
+
+1. Open **Settings → Secrets → Add provider** and choose **LastPass**.
+2. Enter a name, the exact account email and the host's profile alias, such as `work`.
+3. Use a numeric item reference: `lastpass://123456789/password`,
+   `lastpass://123456789/username` or `lastpass://123456789/note`.
+
+Unlock the selected profile on the server before checking a reference or approving a secret
+request. T3 does not open a LastPass login or unlock prompt. Locked profiles and items that require
+a master-password reprompt cannot be read through this adapter.
+
+The adapter reads existing items without editing the vault. It provides secret references for T3
+credential fields and approved requests; browser filling and LastPass browser-extension support
+remain separate capabilities.
+
 ## Use secret references
 
 Credential fields in Settings (provider env vars, source control tokens, usage keys, device host tokens) include a source picker: choose **Value** for a literal value or select your secret provider and enter a reference in the format it shows. For 1Password, use `op://vault/item/field`.

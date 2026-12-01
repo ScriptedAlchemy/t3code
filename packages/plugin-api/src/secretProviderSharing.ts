@@ -17,6 +17,7 @@ export const secretProviderNodeShareKeys = [
   "effect/Effect",
   "effect/Schema",
   "effect/Scope",
+  "effect/Stream",
   "effect/Option",
   "effect/Duration",
   "effect/FileSystem",

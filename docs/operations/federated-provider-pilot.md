@@ -503,8 +503,9 @@ vp test run --config test/browser-ui.vite.config.ts
 This loads emitted manifests and chunks in Chromium, verifies shared module identities and uses the
 real host toolbar with controlled native and stream transports. It exercises stale target/control,
 disconnect, hidden surface, contribution removal and render failure. It does not establish actual
-Electron credential fill. Approved browser filling and LastPass remain separate capabilities. The
-read-only catalog does not replace writable stores or migrate existing credentials.
+Electron credential fill. Approved browser filling remains a separate capability; the LastPass
+vault adapter below supplies secret references. The read-only catalog does not replace writable
+stores or migrate existing credentials.
 
 The [architecture](../internals/01_architecture.md#browser-and-secret-provider-extension-boundary)
 defines the host boundary, and the
@@ -515,6 +516,118 @@ approval is pending, one-use consumption, lost replies, reference preservation, 
 existing preview. Ordinary React federation or provider registration checks do not establish those
 capabilities. A read-only vault proof also does not establish replacement of writable application
 credential storage or support for a Chrome extension.
+
+### LastPass vault adapter
+
+The optional `@t3tools/secret-provider-lastpass` Node artifact adds **LastPass** to the existing
+secret-provider picker. This first adapter supports Unix execution hosts and an already unlocked
+[official LastPass CLI](https://lastpass.github.io/lastpass-cli/lpass.1.html) profile. It reads
+existing vault items; login, unlocking, master-password reprompts and vault writes remain outside
+the adapter. Configure the server that executes the agent, including when a browser or phone
+connects to that server remotely.
+
+Build the artifact from the same revision and pinned toolchain as the host:
+
+```sh
+vp run --filter @t3tools/secret-provider-lastpass build:federation
+```
+
+Serve the complete generated Node directory from a trusted artifact host. For a local development
+pilot, keep this loopback static server running in another terminal on the T3 server machine:
+
+```sh
+python3 -m http.server 3110 --bind 127.0.0.1 \
+  --directory packages/secret-provider-lastpass/dist/federation/node
+```
+
+Install a trusted `lpass` binary at an absolute path and prepare its `LPASS_HOME` profile separately.
+The host policy pins the binary path, the exact CLI version and a mapping from public aliases to
+absolute profile directories. Version `1.6.2` is the minimum accepted version; the example below is
+a configuration example, not a claim that it is the newest release. Set `version` to the exact
+version of the installation being deployed. This check does not authenticate the native binary
+or update it.
+
+Before starting T3, use that binary and profile to confirm the logged-in account:
+
+```sh
+LPASS_HOME=/home/operator/.lpass-work /opt/lastpass/lpass status --color=never
+```
+
+Unlock the profile through the native CLI before this check if needed. The adapter requires the
+account to match the exact email reported by `status`. A profile containing `env`, `alias.*` or
+`plaintext_key` files is refused: the CLI can otherwise apply profile-local overrides before
+running a command. See its [startup implementation](https://github.com/lastpass/lastpass-cli/blob/v1.6.2/lpass.c).
+The adapter closes standard input, supplies only its fixed process environment and refuses a
+locked profile or an item requiring another password prompt.
+
+In the terminal that will start T3, replace the example installation paths and version, then select
+the LastPass release:
+
+```sh
+export T3CODE_LASTPASS_HOST_POLICY='{
+  "binary": "/opt/lastpass/lpass",
+  "version": "1.6.2",
+  "profiles": { "work": "/home/operator/.lpass-work" }
+}'
+export T3CODE_SECRET_PROVIDER_PLUGINS="$(node --input-type=module <<'JS'
+import { lastPassRelease } from './packages/secret-provider-lastpass/src/release.ts';
+console.log(JSON.stringify({
+  format: 1,
+  plugins: [{
+    enabled: true,
+    release: lastPassRelease('http://127.0.0.1:3110/mf-manifest.json'),
+  }],
+}));
+JS
+)"
+vp run dev --home-dir /tmp/t3-lastpass-pilot
+```
+
+Use a fresh isolated home. The example selects only LastPass; retain other secret-provider entries
+by adding this release to their selection's `plugins` array. The policy and release selection are
+read at host startup, so restart after changing either. The binary and profile paths stay in
+host-owned configuration. The Settings form accepts only the account email and the configured
+profile alias, such as `work`.
+
+Add a LastPass provider in **Settings → Secrets**, then enter a reference using the numeric item ID
+and one of the supported fields:
+
+| Reference                       | Returned field |
+| ------------------------------- | -------------- |
+| `lastpass://123456789/password` | Password       |
+| `lastpass://123456789/username` | Username       |
+| `lastpass://123456789/note`     | Note           |
+
+Names, folders, URLs and custom-field selectors are not accepted. The adapter checks the live
+account before and after reading and requires one result with the exact requested item ID.
+LastPass's [JSON show output](https://github.com/lastpass/lastpass-cli/blob/v1.6.2/cmd-show.c)
+contains the full matched item, even when only one field is needed. That bounded JSON briefly
+exists inside the trusted adapter; only the requested permitted field is returned, and unused
+fields are not logged or persisted by the adapter.
+
+Reads use `--sync=no`. This does not guarantee zero network traffic or zero native CLI disk
+activity: the CLI remains trusted code with its own cache and access behavior. The adapter does
+not cache reads, while ordinary Settings reference consumers retain their existing refresh/cache
+semantics. An interactive approval reads again at consumption. Already delivered environment
+credentials, a tool's saved credential or a private delivery file are not retroactively revoked
+when the vault locks.
+
+Choosing an external reference does not replace T3's writable application credential stores.
+Existing one-off consumers can persist an approved value in their own storage, and file delivery
+creates the file described on the request card. This adapter supplies vault references; it does
+not install a Chrome extension, fill browser fields or submit a login.
+
+Run the independent emitted-artifact proof after building:
+
+```sh
+node apps/server/scripts/check-federated-lastpass.ts
+```
+
+The proof uses a synthetic executable and temporary profiles. It checks the real federation loader,
+shared runtime identity, persisted reference bindings, the existing provider environment consumer,
+selected/disabled/restored releases, redaction, fresh lock/account refusal and catalog shutdown.
+It does not log in to or read an actual LastPass vault. Source tests cover exact item matching,
+profile overrides, output limits, closed input/environment, cancellation and child cleanup.
 
 ## Legacy Grok pilot and remaining limits
 
