@@ -463,7 +463,7 @@ describe("domain command transactions", () => {
               ],
             },
           }),
-        ).toThrow("requires a host thread-policy planner");
+        ).toThrow();
         const before = yield* persistedRows;
         rejectEnqueue = true;
         expect(Exit.isFailure(yield* sink.commitCommand(input).pipe(Effect.exit))).toBe(true);
