@@ -14338,10 +14338,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
 
   // A stopped turn can't take a steer, and a steer the policy refused stays pending with no
   // limit. Cancelling it here lets Stop's interrupt be claimed instead of queueing behind it.
-  const cancelPendingSteers = (runId: RunId) => ({
-    effectTypes: ["provider-turn.steer"],
-    reason: `Run ${runId} was stopped.`,
-  });
+  const cancelPendingSteers = (runId: RunId) =>
+    ({
+      effectTypes: ["provider-turn.steer"],
+      reason: `Run ${runId} was stopped.`,
+    }) satisfies {
+      readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
+      readonly reason: string;
+    };
 
   const dispatchRunInterrupt = Effect.fn("Orchestrator.dispatchRunInterrupt")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }>,
