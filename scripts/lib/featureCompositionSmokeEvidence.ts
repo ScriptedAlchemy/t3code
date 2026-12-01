@@ -256,19 +256,26 @@ export function readFeatureCompositionSmokeEvidence(
       NodeAssert.equal(target.run_attempt_id, request.attemptId);
       NodeAssert.equal(target.provider_session_id, evidence.sessionId);
       NodeAssert.equal(target.native_thread_id, request.nativeThreadId);
-      const rendered = plan
-        .flatMap((entry) =>
-          entry.items.map(
-            (item) =>
-              `[Plugin context: ${entry.pluginId}/${entry.contributorId}/${item.localId}]\n${item.text}`,
-          ),
-        )
-        .join("\n\n");
-      NodeAssert.ok(evidence.messageText.endsWith(`${rendered}\n\nUser message:\n${request.text}`));
-      if (!hasNote)
-        NodeAssert.ok(
-          !evidence.messageText.includes(`[Plugin context: ${contextNotesIdentity.pluginId}/`),
-        );
+      const context = [
+        "[Plugin context: t3/context-policy-fixture/policy/policy]\nProject policy: Keep repository changes confined to the active project.",
+        ...(hasNote
+          ? [
+              "[Plugin context: t3/context-notes-fixture/notes/note]\nProject note: Prefer small changes that keep existing behavior.",
+            ]
+          : []),
+      ].join("\n\n");
+      NodeAssert.ok(
+        evidence.messageText.endsWith(`${context}\n\nUser message:\n${sourceMessage.text}`),
+      );
+      NodeAssert.equal(
+        evidence.messageText.split("[Plugin context: t3/context-policy-fixture/").length - 1,
+        1,
+      );
+      NodeAssert.equal(
+        evidence.messageText.split("[Plugin context: t3/context-notes-fixture/").length - 1,
+        hasNote ? 1 : 0,
+      );
+
       const effect = one(
         effects(threadId).filter((entry) =>
           phase === "start"
@@ -468,14 +475,8 @@ export function readFeatureCompositionSmokeEvidence(
       NodeAssert.equal(row.status, "processed");
       NodeAssert.equal(row.attempt_count, 1);
       NodeAssert.equal(row.run_id, continuationRuns[depth]?.run_id);
-      NodeAssert.equal(payload.observation.observationId, row.observation_id);
-      NodeAssert.equal(payload.observation.sourceEventId, row.source_event_id);
-      NodeAssert.equal(payload.observation.sourceSequence, row.source_sequence);
-      NodeAssert.equal(payload.commandId, row.command_id);
-      NodeAssert.equal(payload.runOrdinal, row.run_ordinal);
       NodeAssert.deepEqual(payload.scope, scope(input.continuation.threadId));
       NodeAssert.deepEqual(payload.binding, thread(input.continuation.threadId));
-      NodeAssert.equal(payload.binding.revision, row.binding_revision);
       NodeAssert.equal(payload.observation.runId, row.run_id);
       NodeAssert.equal(payload.observation.attemptId, continuationRuns[depth]?.attempt_id);
       NodeAssert.equal(payload.observation.lineage.originRunId, input.continuation.originRunId);

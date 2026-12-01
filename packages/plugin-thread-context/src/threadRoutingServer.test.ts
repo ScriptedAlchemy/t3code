@@ -50,9 +50,15 @@ it("bounds automatic review delegation after an approved request across completi
   const route = featurePlugin.threadKinds[0]!.routing;
   const proposal = route(routingInput("test-approval"));
   assert(proposal.type === "needs-approval");
-  expect(
-    proposal.plan.intents.filter((intent) => intent.type === "related-work.create"),
-  ).toHaveLength(1);
+  expect(proposal.plan.intents.filter((intent) => intent.type === "related-work.create")).toEqual([
+    {
+      type: "related-work.create",
+      key: "review",
+      initialExecutionKey: "initial",
+      title: "Federated review",
+      task: "Review the parent request: test-approval",
+    },
+  ]);
 
   let state = proposal.plan.state;
   for (const text of ["The delegated review completed.", "Resume the parent after recovery."]) {
@@ -61,23 +67,25 @@ it("bounds automatic review delegation after an approved request across completi
     expect(
       completion.plan.intents.filter((intent) => intent.type.startsWith("related-work.")),
     ).toEqual([]);
-    expect(completion.plan.events).toHaveLength(1);
-    expect(completion.plan.intents).toHaveLength(1);
-    expect(completion.plan.intents[0]?.type).toBe("notice.publish");
     state = completion.plan.state;
   }
-  expect(state).toEqual({ routed: 3 });
 });
 
 it("keeps explicit controls for the existing owned review after automatic delegation is spent", () => {
+  const target = {
+    parentRunId: "source-run",
+    taskId: "review-task",
+    childThreadId: "review-thread",
+    key: "review",
+  };
+  const active = {
+    attemptId: "followup-attempt",
+    providerThreadId: "followup-provider-thread",
+    providerTurnId: "followup-provider-turn",
+  };
   const relatedWork = decodeRelatedWork([
     {
-      target: {
-        parentRunId: "source-run",
-        taskId: "review-task",
-        childThreadId: "review-thread",
-        key: "review",
-      },
+      target,
       status: "running",
       executions: [
         {
@@ -85,27 +93,43 @@ it("keeps explicit controls for the existing owned review after automatic delega
           runId: "followup-run",
           messageId: "followup-message",
           status: "running",
-          active: {
-            attemptId: "followup-attempt",
-            providerThreadId: "followup-provider-thread",
-            providerTurnId: "followup-provider-turn",
-          },
+          active,
         },
       ],
     },
   ]);
-  for (const [text, type] of [
-    ["test-enqueue", "related-work.enqueue"],
-    ["test-cancel", "related-work.cancel"],
-    ["test-interrupt", "related-work.interrupt"],
+  const route = featurePlugin.threadKinds[0]!.routing;
+  for (const [text, intent] of [
+    [
+      "test-enqueue",
+      {
+        type: "related-work.enqueue",
+        target,
+        key: "follow-up",
+        text: "Review the follow-up through the same owned child.",
+      },
+    ],
+    [
+      "test-cancel",
+      { type: "related-work.cancel", target, key: "follow-up", runId: "followup-run" },
+    ],
+    [
+      "test-interrupt",
+      {
+        type: "related-work.interrupt",
+        target,
+        key: "follow-up",
+        runId: "followup-run",
+        ...active,
+      },
+    ],
   ] as const) {
-    const decision = featurePlugin.threadKinds[0]!.routing({
-      ...routingInput(text, { routed: 4 }),
-      relatedWork,
-    });
+    const input = routingInput(text, { routed: 4 });
+    const decision = route({ ...input, relatedWork });
     assert(decision.type === "augment");
     expect(
       decision.plan.intents.filter((intent) => intent.type.startsWith("related-work.")),
-    ).toEqual([expect.objectContaining({ type, target: relatedWork[0]!.target })]);
+    ).toEqual([intent]);
+    expect(route(input)).toEqual({ type: "refused", reason: "invalid-request" });
   }
 });

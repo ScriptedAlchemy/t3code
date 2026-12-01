@@ -286,10 +286,10 @@ export const checkThreadPolicyDefaultsRuntime = Effect.gen(function* () {
       NodeAssert.deepStrictEqual(explicit.binding, { ...explicitSelection, revision: 1 });
       NodeAssert.deepStrictEqual(explicitBuiltin.binding, BUILTIN_CHAT_POLICY_BINDING);
       NodeAssert.deepStrictEqual(projectBuiltin.binding, BUILTIN_CHAT_POLICY_BINDING);
-      NodeAssert.deepStrictEqual(inherited.binding, environment.binding);
-      NodeAssert.deepStrictEqual(unchanged, environment);
+      NodeAssert.deepStrictEqual(inherited.binding, { ...environmentSelection, revision: 1 });
+      NodeAssert.deepStrictEqual(unchanged.binding, { ...environmentSelection, revision: 1 });
+      NodeAssert.equal(unchanged.history.entries.length, 1);
       NodeAssert.deepStrictEqual(original.binding, BUILTIN_CHAT_POLICY_BINDING);
-      NodeAssert.equal(environment.history.entries.length, 1);
     });
   }).pipe(
     Effect.provide(Layer.fresh(runtimeLayer(filename, home, release, loader, provider.layer))),
