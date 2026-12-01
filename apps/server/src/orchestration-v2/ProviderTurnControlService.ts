@@ -9,6 +9,7 @@ import {
   RunAttemptId,
   ThreadId,
   ThreadPolicyBinding,
+  ThreadPolicyRefusal,
   threadPolicyBindingOf,
   withMessageSenderNote,
 } from "@t3tools/contracts";
@@ -27,6 +28,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
+import type { PolicyOwnedInterruptTarget } from "./EffectOutbox.ts";
 import {
   handoffBudget,
   DEFAULT_HANDOFF_TOKEN_CAP,
@@ -59,9 +61,28 @@ export class ProviderTurnControlError extends Schema.TaggedError<ProviderTurnCon
 ) {}
 
 const isProviderTurnControlError = Schema.is(ProviderTurnControlError);
+const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
 const sameThreadPolicyBinding = Schema.toEquivalence(ThreadPolicyBinding);
 
+export type PrepareExactInterruptInput = Pick<
+  PolicyOwnedInterruptTarget,
+  | "requestId"
+  | "sourceCommandId"
+  | "runId"
+  | "messageId"
+  | "attemptId"
+  | "providerThreadId"
+  | "providerTurnId"
+> & { readonly threadId: ThreadId };
+
 export interface ProviderTurnControlServiceV2Shape {
+  readonly prepareExactInterrupt: (
+    input: PrepareExactInterruptInput,
+  ) => Effect.Effect<PolicyOwnedInterruptTarget, ThreadPolicyRefusal>;
+  readonly interruptExact: (input: {
+    readonly threadId: ThreadId;
+    readonly target: PolicyOwnedInterruptTarget;
+  }) => Effect.Effect<"interrupted" | "stale", ProviderTurnControlError>;
   readonly interrupt: (input: {
     readonly subagent?: {
       readonly id: NodeId;
@@ -255,6 +276,166 @@ export const layer: Layer.Layer<
     });
 
     return ProviderTurnControlServiceV2.of({
+      prepareExactInterrupt: Effect.fn("ProviderTurnControlService.prepareExactInterrupt")(
+        function* (input) {
+          const refusal = (reason: ThreadPolicyRefusal["reason"]) =>
+            new ThreadPolicyRefusal({ threadId: input.threadId, reason });
+          const records = yield* projections.getThreadRecords(
+            input.threadId,
+            ["runs", "attempts", "providerThreads", "providerTurns"],
+            {
+              runIds: [input.runId],
+              attemptIds: [input.attemptId],
+              providerThreadIds: [input.providerThreadId],
+              providerTurnIds: [input.providerTurnId],
+            },
+          );
+          const run = records.runs.find((row) => row.id === input.runId);
+          const attempt = records.attempts.find((row) => row.id === input.attemptId);
+          const providerThread = records.providerThreads.find(
+            (row) => row.id === input.providerThreadId,
+          );
+          const providerTurn = records.providerTurns.find((row) => row.id === input.providerTurnId);
+          if (run?.policyWork === undefined) return yield* refusal("invalid-decision");
+          if (run.status !== "running") return yield* refusal("busy");
+          if (
+            run.userMessageId !== input.messageId ||
+            run.activeAttemptId !== input.attemptId ||
+            run.providerThreadId !== input.providerThreadId ||
+            run.rootNodeId === null ||
+            attempt?.runId !== run.id ||
+            attempt.status !== "running" ||
+            attempt.providerThreadId !== input.providerThreadId ||
+            attempt.providerTurnId !== input.providerTurnId ||
+            attempt.rootNodeId !== run.rootNodeId ||
+            attempt.providerInstanceId !== run.providerInstanceId ||
+            providerThread?.appThreadId !== input.threadId ||
+            providerThread.providerInstanceId !== run.providerInstanceId ||
+            providerThread.providerSessionId === null ||
+            providerTurn?.status !== "running" ||
+            providerTurn.providerThreadId !== providerThread.id ||
+            providerTurn.runAttemptId !== attempt.id ||
+            providerTurn.nodeId !== run.rootNodeId
+          )
+            return yield* refusal("stale-decision");
+          const nativeThreadId = providerThread.nativeThreadRef?.nativeId;
+          const nativeTurnId = providerTurn.nativeTurnRef?.nativeId;
+          if (
+            nativeThreadId == null ||
+            nativeTurnId == null ||
+            (attempt.nativeThreadId !== undefined && attempt.nativeThreadId !== nativeThreadId) ||
+            (providerTurn.nativeThreadRef !== undefined &&
+              providerTurn.nativeThreadRef.nativeId !== nativeThreadId)
+          )
+            return yield* refusal("busy");
+          yield* projections.assertThreadPolicyWork(run, records.thread);
+          const live = yield* sessions.getExactInterruptRuntime(providerThread.providerSessionId);
+          if (
+            Option.isNone(live) ||
+            live.value.runtime.canInterruptTurnExact === undefined ||
+            live.value.runtime.interruptTurnExact === undefined
+          )
+            return yield* refusal("unavailable");
+          if (live.value.runtime.instanceId !== run.providerInstanceId)
+            return yield* refusal("stale-decision");
+          if (
+            !(yield* live.value.runtime.canInterruptTurnExact({
+              threadId: input.threadId,
+              runId: run.id,
+              attemptId: attempt.id,
+              providerThread,
+              providerTurnId: providerTurn.id,
+              nativeThreadId,
+              nativeTurnId,
+            }))
+          )
+            return yield* refusal("busy");
+          return {
+            requestId: input.requestId,
+            sourceCommandId: input.sourceCommandId,
+            runId: run.id,
+            messageId: run.userMessageId,
+            policyWork: run.policyWork,
+            attemptId: attempt.id,
+            providerThreadId: providerThread.id,
+            providerTurnId: providerTurn.id,
+            providerSessionId: providerThread.providerSessionId,
+            nativeThreadId,
+            nativeTurnId,
+            runtimeGeneration: live.value.generation,
+          };
+        },
+        (effect, input) =>
+          effect.pipe(
+            Effect.mapError((cause) =>
+              isThreadPolicyRefusal(cause)
+                ? cause
+                : new ThreadPolicyRefusal({ threadId: input.threadId, reason: "unavailable" }),
+            ),
+          ),
+      ),
+      interruptExact: Effect.fn("ProviderTurnControlService.interruptExact")(
+        function* ({ threadId, target }) {
+          const current = yield* projections.getPolicyOwnedInterruptContext(threadId, target);
+          if (current === undefined) return "stale" as const;
+          const live = yield* sessions.getExactInterruptRuntime(target.providerSessionId);
+          if (
+            Option.isNone(live) ||
+            live.value.generation !== target.runtimeGeneration ||
+            live.value.runtime.instanceId !== current.run.providerInstanceId ||
+            live.value.runtime.canInterruptTurnExact === undefined ||
+            live.value.runtime.interruptTurnExact === undefined
+          )
+            return "stale" as const;
+          const runtime = live.value.runtime;
+          const isCurrent = Effect.gen(function* () {
+            const context = yield* projections.getPolicyOwnedInterruptContext(threadId, target);
+            const latest = yield* sessions.getExactInterruptRuntime(target.providerSessionId);
+            return (
+              context !== undefined &&
+              Option.isSome(latest) &&
+              latest.value.generation === target.runtimeGeneration &&
+              latest.value.runtime === runtime
+            );
+          }).pipe(Effect.catchCause(() => Effect.succeed(false)));
+          const input = {
+            threadId,
+            runId: target.runId,
+            attemptId: target.attemptId,
+            providerThread: current.providerThread,
+            providerTurnId: target.providerTurnId,
+            nativeThreadId: target.nativeThreadId,
+            nativeTurnId: target.nativeTurnId,
+            isCurrent,
+          };
+          if (!(yield* runtime.canInterruptTurnExact!(input)) || !(yield* isCurrent))
+            return "stale" as const;
+          const outcome = yield* runtime.interruptTurnExact!(input);
+          if (outcome === "interrupted")
+            yield* awaitSettled(threadId, {
+              providerThreadId: target.providerThreadId,
+              providerTurnId: target.providerTurnId,
+              attemptId: target.attemptId,
+            }).pipe(Effect.timeoutOption("2 seconds"));
+          return outcome;
+        },
+        (effect, input) =>
+          effect.pipe(
+            Effect.mapError((cause) =>
+              isProviderTurnControlError(cause)
+                ? cause
+                : new ProviderTurnControlError({
+                    threadId: input.threadId,
+                    operation: "interrupt",
+                    providerTurnId: input.target.providerTurnId,
+                    ...(cause._tag === "ProviderAdapterInterruptTimeoutError"
+                      ? { unresponsive: true }
+                      : {}),
+                    cause,
+                  }),
+            ),
+          ),
+      ),
       applyModelSelection: Effect.fn("ProviderTurnControlService.applyModelSelection")(
         function* (input) {
           const { providerThread, providerTurn } = yield* projections.getRunningTurnContext(

@@ -33,6 +33,7 @@ export interface ThreadPolicyPin {
   readonly releaseId: string;
   readonly generation: string;
   readonly supportsRelatedWork: boolean;
+  readonly supportsRelatedWorkInterrupts: boolean;
   readonly isCurrent: () => boolean;
   readonly routing?: {
     readonly declaration: Extract<
@@ -83,6 +84,7 @@ interface ThreadKindDeclaration {
   readonly releaseId: string;
   readonly declaration: FeatureThreadKindDeclaration;
   readonly supportsRelatedWork: boolean;
+  readonly supportsRelatedWorkInterrupts: boolean;
 }
 
 export class ThreadPolicyResolutionError extends Schema.TaggedError<
@@ -180,6 +182,24 @@ const decodeContinuationDecisionJson = Schema.decodeResult(continuationDecisionC
 const sameSummary = Schema.toEquivalence(ThreadPolicySummary);
 const sameContinuationHandler = Schema.toEquivalence(ThreadPolicyContinuationHandler);
 
+const requestForRelease = (
+  request: FeatureThreadRoutingRequest | FeatureThreadContinuationRequest,
+  supportsRelatedWork: boolean,
+  supportsRelatedWorkInterrupts: boolean,
+) => {
+  const { relatedWork, ...legacyRequest } = request;
+  if (!supportsRelatedWork || relatedWork === undefined) return legacyRequest;
+  return {
+    ...legacyRequest,
+    relatedWork: supportsRelatedWorkInterrupts
+      ? relatedWork
+      : relatedWork.map((work) => ({
+          ...work,
+          executions: work.executions.map(({ active: _active, ...execution }) => execution),
+        })),
+  };
+};
+
 const validRelatedWork = (
   input: Pick<FeatureThreadRoutingRequest, "relatedWork" | "revisions" | "snapshot">,
 ) => {
@@ -196,7 +216,10 @@ const validRelatedWork = (
         new Set(entry.executions.map((execution) => execution.runId)).size ===
           entry.executions.length &&
         new Set(entry.executions.map((execution) => execution.messageId)).size ===
-          entry.executions.length,
+          entry.executions.length &&
+        entry.executions.every(
+          (execution) => execution.active === undefined || execution.status === "running",
+        ),
     )
   );
 };
@@ -245,6 +268,7 @@ const resolveBuiltin = Effect.fn("ThreadPolicyRegistry.resolveBuiltin")(function
     releaseId: "builtin",
     generation: "builtin",
     supportsRelatedWork: false,
+    supportsRelatedWorkInterrupts: false,
     isCurrent: () => true,
   });
 });
@@ -292,6 +316,7 @@ const make = Effect.gen(function* () {
     if (!registration.isCurrent())
       return yield* new ThreadPolicyResolutionError({ reason: "unavailable" });
     const supportsRelatedWork = declared.supportsRelatedWork;
+    const supportsRelatedWorkInterrupts = declared.supportsRelatedWorkInterrupts;
     const routingDeclaration = registration.implementation.declaration.routing;
     const routing =
       routingDeclaration.type === "builtin"
@@ -303,11 +328,14 @@ const make = Effect.gen(function* () {
             ) {
               if (!registration.isCurrent())
                 return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
-              const { relatedWork: _relatedWork, ...legacyRequest } = request;
               const input = yield* Effect.try({
                 try: () =>
                   decodeRoutingInput({
-                    ...(supportsRelatedWork ? request : legacyRequest),
+                    ...requestForRelease(
+                      request,
+                      supportsRelatedWork,
+                      supportsRelatedWorkInterrupts,
+                    ),
                     binding,
                   }).pipe(
                     Result.flatMap(encodeRoutingInput),
@@ -352,11 +380,13 @@ const make = Effect.gen(function* () {
               if (!registration.isCurrent())
                 return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
               if (
-                !supportsRelatedWork &&
                 decision.type !== "refused" &&
                 decision.plan.intents.some(
                   (intent) =>
-                    intent.type === "related-work.enqueue" || intent.type === "related-work.cancel",
+                    (!supportsRelatedWork &&
+                      (intent.type === "related-work.enqueue" ||
+                        intent.type === "related-work.cancel")) ||
+                    (!supportsRelatedWorkInterrupts && intent.type === "related-work.interrupt"),
                 )
               )
                 return yield* new ThreadPolicyDecisionError({ reason: "invalid-decision" });
@@ -375,11 +405,14 @@ const make = Effect.gen(function* () {
             ) {
               if (!registration.isCurrent())
                 return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
-              const { relatedWork: _relatedWork, ...legacyRequest } = request;
               const input = yield* Effect.try({
                 try: () =>
                   decodeContinuationInput({
-                    ...(supportsRelatedWork ? request : legacyRequest),
+                    ...requestForRelease(
+                      request,
+                      supportsRelatedWork,
+                      supportsRelatedWorkInterrupts,
+                    ),
                     binding,
                   }).pipe(
                     Result.flatMap(encodeContinuationInput),
@@ -428,11 +461,13 @@ const make = Effect.gen(function* () {
               if (!registration.isCurrent())
                 return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
               if (
-                !supportsRelatedWork &&
                 decision.type !== "refused" &&
                 decision.plan.intents.some(
                   (intent) =>
-                    intent.type === "related-work.enqueue" || intent.type === "related-work.cancel",
+                    (!supportsRelatedWork &&
+                      (intent.type === "related-work.enqueue" ||
+                        intent.type === "related-work.cancel")) ||
+                    (!supportsRelatedWorkInterrupts && intent.type === "related-work.interrupt"),
                 )
               )
                 return yield* new ThreadPolicyDecisionError({ reason: "invalid-decision" });
@@ -454,6 +489,7 @@ const make = Effect.gen(function* () {
       releaseId: registration.releaseId,
       generation: registration.generation,
       supportsRelatedWork,
+      supportsRelatedWorkInterrupts,
       isCurrent: registration.isCurrent,
       ...(routing === undefined ? {} : { routing }),
       ...(continuation === undefined ? {} : { continuation }),
@@ -475,6 +511,7 @@ const make = Effect.gen(function* () {
               pluginId: release.pluginId,
               releaseId: release.releaseId,
               supportsRelatedWork: release.format >= 10,
+              supportsRelatedWorkInterrupts: release.format >= 11,
               declaration: copyDeclaration(declaration),
             }),
           );

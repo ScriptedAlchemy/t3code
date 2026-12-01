@@ -239,6 +239,7 @@ import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import * as RunExecutionService from "./RunExecutionService.ts";
 import { makeInterruptResultTurnItem } from "./runInterruptResult.ts";
 import { ProviderSessionManagerV2 } from "./ProviderSessionManager.ts";
+import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 import { ProviderSwitchServiceV2 } from "./ProviderSwitchService.ts";
 import { isAutomaticCompletionRun, queuedRunsInDeliveryOrder } from "./QueuedRunOrder.ts";
 import { isRuntimePolicyAboveCeilingError, RuntimePolicyV2 } from "./RuntimePolicy.ts";
@@ -1872,6 +1873,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const providerAdapters = yield* ProviderAdapterRegistryV2;
   const continuationRequests = yield* ProviderContinuationRequests.ProviderContinuationRequests;
   const providerSessions = yield* ProviderSessionManagerV2;
+  const policyTurnControl = yield* Effect.serviceOption(
+    ProviderTurnControlService.ProviderTurnControlServiceV2,
+  );
   const providerSwitchService = yield* ProviderSwitchServiceV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const runtimePolicy = yield* RuntimePolicyV2;
@@ -16447,11 +16451,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const child = yield* getProjectionWithPendingEvents(
               target.childThreadId,
               input.events,
-              operation.type === "cancel"
+              operation.type !== "enqueue"
                 ? { keepRunIds: [operation.runId], keepMessageId: operation.messageId }
                 : undefined,
             );
-            if (operation.type === "cancel") {
+            if (operation.type === "cancel" || operation.type === "interrupt") {
               const run = child.runs.find((candidate) => candidate.id === operation.runId);
               const work = run?.policyWork;
               if (
@@ -16466,8 +16470,111 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   DomainPlanner.canonicalJson(operation.owner)
               )
                 return yield* refuse("invalid-decision");
-              if (run.status !== "queued") return yield* refuse("busy");
+              if (operation.type === "cancel" && run.status !== "queued")
+                return yield* refuse("busy");
               yield* projectionStore.assertThreadPolicyWork(run, child.thread);
+              if (operation.type === "interrupt") {
+                if (
+                  run.status !== "running" ||
+                  run.activeAttemptId !== operation.attemptId ||
+                  run.providerThreadId !== operation.providerThreadId ||
+                  run.rootNodeId === null
+                )
+                  return yield* refuse("busy");
+                const requestId = TurnItemId.make(
+                  `turn-item:policy-interrupt:${operation.commandId}`,
+                );
+                const persisted = yield* projectionStore.getTurnItem({
+                  threadId: target.childThreadId,
+                  itemId: requestId,
+                });
+                const pending = (yield* Ref.get(input.events)).flatMap((event) =>
+                  event.type === "turn-item.updated" && event.threadId === target.childThreadId
+                    ? [event.payload]
+                    : [],
+                );
+                const existing = pending.find((item) => item.id === requestId) ?? persisted;
+                if (existing !== null) {
+                  if (
+                    existing.type !== "system_notice" ||
+                    existing.runId !== run.id ||
+                    existing.policyInterrupt?.runId !== run.id ||
+                    existing.policyInterrupt.attemptId !== operation.attemptId ||
+                    existing.policyInterrupt.providerThreadId !== operation.providerThreadId ||
+                    existing.policyInterrupt.providerTurnId !== operation.providerTurnId
+                  )
+                    return yield* refuse("invalid-decision");
+                  return;
+                }
+                if (Option.isNone(policyTurnControl)) return yield* refuse("unavailable");
+                const interrupt = yield* policyTurnControl.value.prepareExactInterrupt({
+                  threadId: target.childThreadId,
+                  requestId,
+                  sourceCommandId: input.commandId,
+                  runId: run.id,
+                  messageId: operation.messageId,
+                  attemptId: operation.attemptId,
+                  providerThreadId: operation.providerThreadId,
+                  providerTurnId: operation.providerTurnId,
+                });
+                const now = yield* DateTime.now;
+                const nodeId = run.rootNodeId;
+                const ordinal = yield* nextTurnItemOrdinal({
+                  thread: child.thread,
+                  turnItems: pending,
+                });
+                const eventId = yield* idAllocator.allocate.event({
+                  threadId: target.childThreadId,
+                  commandId: input.commandId,
+                });
+                yield* Ref.update(input.events, (events) => [
+                  ...events,
+                  {
+                    id: eventId,
+                    type: "turn-item.updated",
+                    threadId: target.childThreadId,
+                    runId: run.id,
+                    nodeId,
+                    providerInstanceId: run.providerInstanceId,
+                    occurredAt: now,
+                    payload: {
+                      id: requestId,
+                      threadId: target.childThreadId,
+                      runId: run.id,
+                      nodeId,
+                      providerThreadId: operation.providerThreadId,
+                      providerTurnId: operation.providerTurnId,
+                      nativeItemRef: null,
+                      parentItemId: null,
+                      ordinal,
+                      status: "completed",
+                      title: "Interrupt requested",
+                      startedAt: now,
+                      completedAt: now,
+                      updatedAt: now,
+                      type: "system_notice",
+                      message: "An interrupt was requested for this execution.",
+                      policyInterrupt: {
+                        sourceCommandId: input.commandId,
+                        runId: run.id,
+                        attemptId: operation.attemptId,
+                        providerThreadId: operation.providerThreadId,
+                        providerTurnId: operation.providerTurnId,
+                      },
+                    },
+                  },
+                ]);
+                yield* Ref.update(input.effects, (effects) => [
+                  ...effects,
+                  {
+                    id: `effect:${operation.commandId}:provider-turn.interrupt-exact`,
+                    commandId: input.commandId,
+                    threadId: target.childThreadId,
+                    request: { type: "provider-turn.interrupt-exact", target: interrupt },
+                  },
+                ]);
+                return;
+              }
               yield* dispatchQueuedRunCancel(
                 {
                   type: "queued-run.cancel",

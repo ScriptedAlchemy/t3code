@@ -8,6 +8,10 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
   RunId,
   ThreadId,
   type OrchestrationV2AppThread,
@@ -243,6 +247,113 @@ it.layer(layerTest)("policy child work persistence", (it) => {
       }),
   );
 
+  it.effect("captures an exact running attempt and turn only for format 11", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const domains = yield* DomainStore.DomainStore;
+      const { parent, child, execution } = yield* seed("active-snapshot");
+      const rootNodeId = NodeId.make("active-snapshot:root");
+      const attemptId = RunAttemptId.make("active-snapshot:attempt");
+      const providerThreadId = ProviderThreadId.make("active-snapshot:provider-thread");
+      const providerTurnId = ProviderTurnId.make("active-snapshot:turn");
+      const activeRun = {
+        ...execution,
+        rootNodeId,
+        activeAttemptId: attemptId,
+        providerThreadId,
+        status: "running",
+        startedAt: now,
+      } satisfies OrchestrationV2Run;
+      const providerTurn = {
+        id: providerTurnId,
+        providerThreadId,
+        nodeId: rootNodeId,
+        runAttemptId: attemptId,
+        nativeTurnRef: null,
+        ordinal: 1,
+        status: "running" as const,
+        startedAt: now,
+        completedAt: null,
+      };
+      const turnEvent = {
+        id: EventId.make("active-snapshot:turn-event"),
+        type: "provider-turn.updated",
+        threadId: child.id,
+        occurredAt: now,
+        payload: providerTurn,
+      } satisfies OrchestrationV2DomainEvent;
+      const events: ReadonlyArray<OrchestrationV2DomainEvent> = [
+        runEvent(activeRun),
+        {
+          id: EventId.make("active-snapshot:attempt-event"),
+          type: "run-attempt.updated",
+          threadId: child.id,
+          occurredAt: now,
+          payload: {
+            id: attemptId,
+            runId: activeRun.id,
+            rootNodeId,
+            attemptOrdinal: 1,
+            providerInstanceId,
+            providerThreadId,
+            providerTurnId,
+            reason: "initial",
+            status: "running",
+            startedAt: now,
+            completedAt: null,
+          },
+        },
+        {
+          id: EventId.make("active-snapshot:provider-thread-event"),
+          type: "provider-thread.updated",
+          threadId: child.id,
+          occurredAt: now,
+          payload: {
+            id: providerThreadId,
+            driver: ProviderDriverKind.make("codex"),
+            providerInstanceId,
+            providerSessionId: ProviderSessionId.make("active-snapshot:session"),
+            appThreadId: child.id,
+            ownerNodeId: null,
+            nativeThreadRef: null,
+            nativeConversationHeadRef: null,
+            status: "running",
+            firstRunOrdinal: activeRun.ordinal,
+            lastRunOrdinal: activeRun.ordinal,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+        turnEvent,
+      ];
+      for (const event of events) yield* projections.apply(event);
+      const input = {
+        thread: parent,
+        binding,
+        domainId: owner.domainId,
+        coreRevisions: yield* domains.coreRevisions([parent.id]),
+        supportsRelatedWorkInterrupts: true,
+      };
+      const captured = yield* captureRelatedWork(input);
+      assert.deepEqual(captured.relatedWork[0]?.executions[0]?.active, {
+        attemptId,
+        providerThreadId,
+        providerTurnId,
+      });
+      const legacy = yield* captureRelatedWork({ ...input, supportsRelatedWorkInterrupts: false });
+      assert.notProperty(legacy.relatedWork[0]?.executions[0], "active");
+      yield* projections.apply({
+        ...turnEvent,
+        payload: { ...providerTurn, runAttemptId: RunAttemptId.make("another-attempt") },
+      });
+      assert.isUndefined((yield* captureRelatedWork(input)).relatedWork[0]?.executions[0]?.active);
+      yield* projections.apply(turnEvent);
+      yield* projections.apply(runEvent({ ...activeRun, status: "waiting" }));
+      assert.isUndefined((yield* captureRelatedWork(input)).relatedWork[0]?.executions[0]?.active);
+    }),
+  );
   it.effect(
     "captures exact executions and read sets while excluding inherited user-task ownership",
     () =>
@@ -269,6 +380,7 @@ it.layer(layerTest)("policy child work persistence", (it) => {
           binding,
           domainId: owner.domainId,
           coreRevisions: yield* domains.coreRevisions([parent.id]),
+          supportsRelatedWorkInterrupts: false,
         };
         const captured = yield* captureRelatedWork(input);
         assert.deepEqual(captured.relatedWork, [
@@ -372,6 +484,7 @@ it.layer(layerTest)("policy child work persistence", (it) => {
         binding,
         domainId: owner.domainId,
         coreRevisions: yield* domains.coreRevisions([parent.id]),
+        supportsRelatedWorkInterrupts: false,
       };
       for (let index = 0; index < 255; index++)
         yield* projections.apply(

@@ -932,6 +932,7 @@ it.effect(
         "provider-session.apply-thread-title",
         "provider-turn.start",
         "provider-turn.interrupt",
+        "provider-turn.interrupt-exact",
         "provider-turn.steer",
         "provider-turn.restart",
         "runtime-request.respond",

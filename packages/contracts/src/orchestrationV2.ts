@@ -66,6 +66,7 @@ import {
   ThreadPolicyRecoveryResult,
   ThreadPolicyWorkOwner,
   ThreadPolicyRunWork,
+  ThreadPolicyInterruptMarker,
 } from "./threadPolicy.ts";
 import {
   OrchestrationSearchThreadsInput,
@@ -2078,6 +2079,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     ...OrchestrationV2TurnItemBaseFields,
     type: Schema.Literal("system_notice"),
     message: Schema.String,
+    policyInterrupt: Schema.optionalKey(ThreadPolicyInterruptMarker),
     level: Schema.optional(OrchestrationV2SystemNoticeLevel),
     mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
   }),
@@ -2993,6 +2995,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("system_notice"),
     message: Schema.String,
+    policyInterrupt: Schema.optionalKey(ThreadPolicyInterruptMarker),
     level: Schema.optional(OrchestrationV2SystemNoticeLevel),
     mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
   }),

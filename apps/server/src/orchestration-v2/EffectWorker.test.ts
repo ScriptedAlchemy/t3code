@@ -105,6 +105,8 @@ function layerExecutorFor(input: {
       ProviderTurnControlService.ProviderTurnControlServiceV2,
       ProviderTurnControlService.ProviderTurnControlServiceV2.of({
         interrupt: input.interrupt ?? (() => Effect.void),
+        prepareExactInterrupt: () => Effect.die("unused prepareExactInterrupt"),
+        interruptExact: () => Effect.succeed("stale" as const),
         steer: () =>
           input.steerFailure === undefined
             ? Effect.void
@@ -125,6 +127,7 @@ function layerExecutorFor(input: {
         shutdown: Effect.void,
         open: () => Effect.die("unused open"),
         get: () => Effect.succeedNone,
+        getExactInterruptRuntime: () => Effect.succeedNone,
         isLive: () => Effect.succeed(false),
         close: () => Effect.void,
         closeInstance: () => Effect.void,

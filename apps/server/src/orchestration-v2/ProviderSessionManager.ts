@@ -82,6 +82,7 @@ import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
   endOrphanedNativeSubagent,
@@ -274,6 +275,12 @@ export interface ProviderSessionManagerV2Shape {
     Option.Option<ProviderAdapter.ProviderAdapterV2SessionRuntime>,
     ProviderSessionManagerV2Error
   >;
+  readonly getExactInterruptRuntime: (providerSessionId: ProviderSessionId) => Effect.Effect<
+    Option.Option<{
+      readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+      readonly generation: string;
+    }>
+  >;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
   readonly close: (
     providerSessionId: ProviderSessionId,
@@ -338,6 +345,7 @@ export class ProviderSessionManagerV2 extends Context.Service<
 >()("t3/orchestration-v2/ProviderSessionManager/ProviderSessionManagerV2") {}
 
 interface LiveSessionEntry {
+  readonly runtimeGeneration: string;
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
   /** null marks an unknown catalog; undefined means MCP refresh is not configured. */
@@ -2926,6 +2934,30 @@ export const layerWithOptions = (
                 ),
               ),
             ),
+          ...(runtime.interruptTurnExact === undefined
+            ? {}
+            : {
+                interruptTurnExact: (input: ProviderAdapter.ProviderAdapterV2ExactInterruptInput) =>
+                  observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
+                    Effect.andThen(
+                      runtime.interruptTurnExact!(input).pipe(
+                        Effect.timeoutOrElse({
+                          duration: PROVIDER_INTERRUPT_TIMEOUT_MS,
+                          orElse: () =>
+                            Effect.fail(
+                              new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+                                driver: runtime.driver,
+                                providerThreadId: input.providerThread.id,
+                                providerTurnId: input.providerTurnId,
+                                timeoutMs: PROVIDER_INTERRUPT_TIMEOUT_MS,
+                              }),
+                            ),
+                        }),
+                        turnMetrics("interrupt-exact"),
+                      ),
+                    ),
+                  ),
+              }),
           respondToRuntimeRequest: (input) =>
             observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
               Effect.andThen(
@@ -3502,6 +3534,7 @@ export const layerWithOptions = (
               >(new Map());
               const exposedRuntime = decorateRuntime(runtime, eventSubscribers);
               const entry: LiveSessionEntry = {
+                runtimeGeneration: yield* randomUuidV4,
                 attachedThreadIds: new Set([input.threadId]),
                 loadedProviderThreadKeyByThread: new Map(),
                 openedWithLinkedEnvironments,
@@ -3585,6 +3618,18 @@ export const layerWithOptions = (
               ),
             ),
         ),
+        getExactInterruptRuntime: (providerSessionId) =>
+          Ref.get(sessions).pipe(
+            Effect.map((current) => {
+              const entry = current.get(sessionKey(providerSessionId));
+              return entry === undefined
+                ? Option.none()
+                : Option.some({
+                    runtime: entry.exposedRuntime,
+                    generation: entry.runtimeGeneration,
+                  });
+            }),
+          ),
         close: (providerSessionId) =>
           releaseEntry({ providerSessionId, reason: "manual_shutdown" }).pipe(
             Effect.mapError(

@@ -171,6 +171,7 @@ const make = Effect.gen(function* () {
           binding: pin.binding,
           domainId: routing.declaration.domainId,
           coreRevisions: [...revisions.values()],
+          supportsRelatedWorkInterrupts: pin.supportsRelatedWorkInterrupts,
         })
       : undefined;
     for (const entry of captured?.coreRevisions ?? []) revisions.set(entry.threadId, entry);
@@ -238,6 +239,7 @@ const make = Effect.gen(function* () {
           intents: plan.write.plan.intents,
           relatedWork: captured?.relatedWork ?? [],
           supportsRelatedWork: pin.supportsRelatedWork,
+          supportsRelatedWorkInterrupts: pin.supportsRelatedWorkInterrupts,
         }),
       catch: (error) => (isThreadPolicyRefusal(error) ? error : refusal("invalid-decision")),
     });

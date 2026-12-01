@@ -3,6 +3,9 @@ import {
   CommandId,
   MessageId,
   NodeId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
   RunId,
   ThreadId,
   type ThreadPolicyBinding,
@@ -102,6 +105,7 @@ describe("thread policy related-work planning", () => {
     intents: [enqueue],
     relatedWork: [work],
     supportsRelatedWork: true,
+    supportsRelatedWorkInterrupts: true,
   };
 
   it("derives stable execution IDs while preserving the source command as provenance", () => {
@@ -205,5 +209,94 @@ describe("thread policy related-work planning", () => {
           relatedWork: [{ ...work, executions: [{ ...execution, status }] }],
         }),
       ).toThrowError(expect.objectContaining({ _tag: "ThreadPolicyRefusal", reason: "busy" }));
+  });
+
+  it("binds interruption to the captured active attempt and keeps its operation stable across decisions", () => {
+    const active = {
+      attemptId: RunAttemptId.make("active-attempt"),
+      providerThreadId: ProviderThreadId.make("active-provider-thread"),
+      providerTurnId: ProviderTurnId.make("active-provider-turn"),
+    };
+    const execution = {
+      key: enqueue.key,
+      runId: RunId.make("active-run"),
+      messageId: MessageId.make("active-message"),
+      status: "running" as const,
+      active,
+    };
+    const intent = {
+      type: "related-work.interrupt",
+      target,
+      key: execution.key,
+      runId: execution.runId,
+      ...active,
+    } as const;
+    const interruption = {
+      ...operations,
+      intents: [intent],
+      relatedWork: [{ ...work, executions: [execution] }],
+    };
+    const prepared = prepareRelatedWorkOperations(interruption)[0]!;
+    expect(prepared).toMatchObject({
+      type: "interrupt",
+      sourceCommandId: operations.commandId,
+      runId: execution.runId,
+      messageId: execution.messageId,
+      owner: prepareRelatedWork(input)[0]!.owner,
+      ...active,
+    });
+    const replay = prepareRelatedWorkOperations({
+      ...interruption,
+      commandId: CommandId.make("later-decision"),
+    })[0]!;
+    expect(replay.commandId).toBe(prepared.commandId);
+    expect(replay).toMatchObject({ sourceCommandId: "later-decision" });
+    for (const change of [
+      { runId: RunId.make("other-run") },
+      { attemptId: RunAttemptId.make("other-attempt") },
+      { providerThreadId: ProviderThreadId.make("other-provider-thread") },
+      { providerTurnId: ProviderTurnId.make("other-turn") },
+    ])
+      expect(() =>
+        prepareRelatedWorkOperations({ ...interruption, intents: [{ ...intent, ...change }] }),
+      ).toThrowError(expect.objectContaining({ reason: "invalid-decision" }));
+    expect(() =>
+      prepareRelatedWorkOperations({ ...interruption, supportsRelatedWorkInterrupts: false }),
+    ).toThrowError(expect.objectContaining({ reason: "invalid-decision" }));
+    expect(() =>
+      prepareRelatedWorkOperations({ ...interruption, intents: [intent, intent] }),
+    ).toThrowError(expect.objectContaining({ reason: "invalid-decision" }));
+    for (const status of [
+      "queued",
+      "preparing",
+      "starting",
+      "waiting",
+      "completed",
+      "interrupted",
+    ] as const)
+      expect(() =>
+        prepareRelatedWorkOperations({
+          ...interruption,
+          relatedWork: [{ ...work, executions: [{ ...execution, status }] }],
+        }),
+      ).toThrowError(expect.objectContaining({ reason: "busy" }));
+    const { active: _active, ...withoutActive } = execution;
+    expect(() =>
+      prepareRelatedWorkOperations({
+        ...interruption,
+        relatedWork: [{ ...work, executions: [withoutActive] }],
+      }),
+    ).toThrowError(expect.objectContaining({ reason: "busy" }));
+    const replacement = {
+      ...active,
+      attemptId: RunAttemptId.make("replacement-attempt"),
+      providerTurnId: ProviderTurnId.make("replacement-turn"),
+    };
+    const next = prepareRelatedWorkOperations({
+      ...interruption,
+      intents: [{ ...intent, ...replacement }],
+      relatedWork: [{ ...work, executions: [{ ...execution, active: replacement }] }],
+    })[0]!;
+    expect(next.commandId).not.toBe(prepared.commandId);
   });
 });

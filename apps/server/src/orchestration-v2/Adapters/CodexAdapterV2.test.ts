@@ -1911,6 +1911,132 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       };
     });
 
+  it.effect.each(["confirmed", "completed", "timeout"] as const)(
+    "exact interrupt keeps the captured native target and awaits confirmation: %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const nativeThreadId = `exact-interrupt-thread-${outcome}`;
+        const nativeTurnId = `exact-interrupt-turn-${outcome}`;
+        const prompt = "Work on this execution.";
+        const requested = yield* Deferred.make<void>();
+        const calls: Array<unknown> = [];
+        const entries: Array<CodexReplay.CodexAppServerReplayEntry> = [
+          ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+          {
+            type: "expect_outbound",
+            frame: {
+              id: 4,
+              method: "turn/interrupt",
+              params: { threadId: nativeThreadId, turnId: nativeTurnId },
+            },
+          },
+          { type: "emit_inbound", frame: { id: 4, result: {} } },
+        ];
+        if (outcome !== "timeout")
+          entries.push({
+            type: "emit_inbound",
+            frame: {
+              method: "turn/completed",
+              params: {
+                threadId: nativeThreadId,
+                turn: makeCodexReplayTurn({
+                  id: nativeTurnId,
+                  status: outcome === "confirmed" ? "interrupted" : "completed",
+                }),
+              },
+            },
+          });
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({ scenario: `exact-interrupt-${outcome}`, entries }),
+          () => Effect.void,
+          (method, params) =>
+            method === "turn/interrupt"
+              ? Effect.sync(() => {
+                  calls.push(params);
+                }).pipe(Effect.andThen(Deferred.succeed(requested, undefined)))
+              : Effect.void,
+        );
+        const turn = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make(`exact-interrupt-attempt-${outcome}`),
+          text: prompt,
+        });
+        yield* harness.runtime.startTurn(turn);
+        const providerTurnId = (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
+          driver: CodexAdapterV2.CODEX_DRIVER_KIND,
+          nativeTurnId,
+        });
+        const canInterrupt = harness.runtime.canInterruptTurnExact;
+        const interrupt = harness.runtime.interruptTurnExact;
+        if (canInterrupt === undefined || interrupt === undefined)
+          return yield* Effect.die("Codex must opt into exact interruption.");
+        const target: ProviderAdapter.ProviderAdapterV2ExactInterruptInput = {
+          threadId: turn.threadId,
+          runId: turn.runId,
+          attemptId: turn.attemptId,
+          providerThread: turn.providerThread,
+          providerTurnId,
+          nativeThreadId,
+          nativeTurnId,
+          isCurrent: Effect.succeed(true),
+        };
+        assert.isTrue(yield* canInterrupt(target));
+        assert.isFalse(
+          yield* canInterrupt({ ...target, attemptId: RunAttemptId.make("replacement-attempt") }),
+        );
+        assert.equal(yield* interrupt({ ...target, isCurrent: Effect.succeed(false) }), "stale");
+        assert.equal(yield* interrupt({ ...target, nativeTurnId: "other-native-turn" }), "stale");
+        let preflights = 0;
+        assert.equal(
+          yield* interrupt({
+            ...target,
+            isCurrent: Effect.sync(() => ++preflights === 1),
+          }),
+          "stale",
+        );
+        assert.lengthOf(calls, 0);
+        const result = yield* interrupt(target).pipe(Effect.exit, Effect.forkScoped);
+        yield* Deferred.await(requested);
+        if (outcome === "timeout") yield* TestClock.adjust("11 seconds");
+        const exit = yield* Fiber.join(result);
+        assert.deepEqual(calls, [{ threadId: nativeThreadId, turnId: nativeTurnId }]);
+        if (outcome !== "timeout") {
+          assert.deepEqual(exit, Exit.succeed(outcome === "confirmed" ? "interrupted" : "stale"));
+          yield* harness.awaitTerminal(1);
+          assert.equal(
+            harness.terminalEvents()[0]?.status,
+            outcome === "confirmed" ? "interrupted" : "completed",
+          );
+          assert.equal(yield* interrupt(target), "stale");
+        } else {
+          assert.isTrue(Exit.isFailure(exit));
+          if (Exit.isFailure(exit))
+            assert.match(Cause.pretty(exit.cause), /ProviderAdapterInterruptTimeoutError/);
+          assert.isEmpty(harness.terminalEvents());
+          const replay = yield* interrupt(target).pipe(Effect.exit, Effect.forkScoped);
+          yield* TestClock.adjust("11 seconds");
+          assert.isTrue(Exit.isFailure(yield* Fiber.join(replay)));
+          assert.lengthOf(
+            calls,
+            1,
+            "An ambiguous timeout must not resend or widen the interruption.",
+          );
+        }
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
+
   it.effect.each([
     { serverName: "t3-code", asked: true, expected: { own: true } },
     { serverName: "t3-code-direct", asked: true, expected: { own: true } },
