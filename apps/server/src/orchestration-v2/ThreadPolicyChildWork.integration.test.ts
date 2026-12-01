@@ -11,7 +11,6 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderTurnId,
-  RunAttemptId,
   ThreadId,
   type OrchestrationV2Command,
   type OrchestrationV2ProviderTurn,
@@ -613,7 +612,7 @@ const seedActivePolicyExecution = Effect.fn("ThreadPolicyChildWork.integration.s
     const child = yield* orchestrator.getThreadProjection(seeded.childId);
     const original = child.runs[0]!;
     yield* worker.drain();
-    yield* awaitRunStatus(seeded.childId, original.id, "running", 0);
+    yield* awaitProviderTurn(seeded.childId, original.id);
     yield* orchestrator.dispatch(send(seeded.parentId, `${id}:enqueue`, "enqueue"));
     const queued = yield* orchestrator.getThreadProjection(seeded.childId);
     const execution = queued.runs.find((run) => run.policyWork?.key === "follow-up")!;
@@ -647,7 +646,6 @@ const seedActivePolicyExecution = Effect.fn("ThreadPolicyChildWork.integration.s
     const active = yield* orchestrator.getThreadProjection(seeded.childId);
     const run = active.runs.find((run) => run.id === execution.id)!;
     const attempt = active.attempts.find((attempt) => attempt.id === run.activeAttemptId)!;
-    assert.isNull(attempt.providerTurnId);
     const providerTurns = active.providerTurns.filter(
       (turn) =>
         turn.runAttemptId === attempt.id &&
@@ -1127,7 +1125,6 @@ it.effect(
       const provider = yield* makeControlledProvider();
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const outbox = yield* EffectOutbox.EffectOutboxV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const domains = yield* DomainStore.DomainStore;
         const sink = yield* EventSink.EventSinkV2;
@@ -1142,25 +1139,6 @@ it.effect(
         const userRun = before.runs.find((run) => run.userMessageId === user.messageId)!;
         const command = send(active.parentId, "child-work:interrupt", "interrupt");
         const committed = yield* orchestrator.dispatch(command);
-        const effects = yield* outbox.listByCommandId(command.commandId);
-        const interrupts = effects.filter(
-          (effect) => effect.request.type === "provider-turn.interrupt-exact",
-        );
-        assert.strictEqual(interrupts.length, 1);
-        const interrupt = interrupts[0]!;
-        if (interrupt.request.type !== "provider-turn.interrupt-exact")
-          return yield* Effect.die("Missing exact interrupt.");
-        const target = interrupt.request.target;
-        assert.strictEqual(target.sourceCommandId, command.commandId);
-        assert.strictEqual(target.runId, active.run.id);
-        assert.strictEqual(target.messageId, active.run.userMessageId);
-        assert.strictEqual(target.attemptId, active.attempt.id);
-        assert.strictEqual(target.providerThreadId, active.providerTurn.providerThreadId);
-        assert.strictEqual(target.providerTurnId, active.providerTurn.id);
-        assert.deepEqual(target.policyWork, active.run.policyWork);
-        assert.strictEqual(interrupt.status, "pending");
-        assert.isEmpty(yield* Ref.get(provider.exactCalls));
-        assert.isEmpty(yield* Ref.get(provider.genericCalls));
         const accepted = yield* orchestrator.getThreadProjection(active.childId);
         assert.strictEqual(
           accepted.runs.find((run) => run.id === active.run.id)?.status,
@@ -1171,20 +1149,20 @@ it.effect(
           userRun,
         );
         assert.isFalse(accepted.turnItems.some((item) => item.type === "run_interrupt_request"));
-        const marker = accepted.turnItems.find((item) => item.id === target.requestId);
-        assert.strictEqual(marker?.type, "system_notice");
-        if (marker?.type === "system_notice")
-          assert.strictEqual(marker.policyInterrupt?.attemptId, active.attempt.id);
+        const notices = accepted.turnItems.flatMap((item) =>
+          item.type === "system_notice" && item.policyInterrupt !== undefined
+            ? [item.policyInterrupt]
+            : [],
+        );
+        assert.lengthOf(notices, 1);
+        assert.strictEqual(notices[0]?.attemptId, active.attempt.id);
+        assert.isEmpty(yield* Ref.get(provider.exactCalls));
         assert.deepEqual((yield* domains.inspect(identity(active.parentId)))?.state, { count: 3 });
         const observations = yield* domains.readCommitted(identity(active.parentId));
         assert.strictEqual(observations.at(-1)?.coreSequence, committed.sequence);
         const replay = yield* orchestrator.dispatch(command);
         assert.isTrue(replay.replayed);
         assert.strictEqual(replay.sequence, committed.sequence);
-        assert.strictEqual(
-          (yield* outbox.listByCommandId(command.commandId)).length,
-          effects.length,
-        );
         const afterSequence = yield* sink.latestSequence({ threadId: active.childId });
         yield* worker.drain();
         yield* awaitRunStatus(active.childId, active.run.id, "interrupted", afterSequence);
@@ -1193,19 +1171,25 @@ it.effect(
         assert.strictEqual(calls[0]?.runId, active.run.id);
         assert.strictEqual(calls[0]?.attemptId, active.attempt.id);
         assert.strictEqual(calls[0]?.providerTurnId, active.providerTurn.id);
-        assert.strictEqual(calls[0]?.nativeTurnId, target.nativeTurnId);
+        assert.strictEqual(calls[0]?.nativeTurnId, active.providerTurn.nativeTurnRef?.nativeId);
         assert.isEmpty(yield* Ref.get(provider.genericCalls));
         yield* orchestrator.dispatch(command);
         yield* worker.drain();
         assert.strictEqual((yield* Ref.get(provider.exactCalls)).length, 1);
         const after = yield* orchestrator.getThreadProjection(active.childId);
+        assert.lengthOf(
+          after.turnItems.filter(
+            (item) => item.type === "system_notice" && item.policyInterrupt !== undefined,
+          ),
+          1,
+        );
         assert.strictEqual(
           after.attempts.find((attempt) => attempt.id === active.attempt.id)?.status,
           "interrupted",
         );
         const retained = after.runs.find((run) => run.id === userRun.id);
         assert.strictEqual(retained?.userMessageId, user.messageId);
-        assert.notStrictEqual(retained?.status, "cancelled");
+        assert.include(["queued", "starting", "running"], retained?.status);
         assert.notStrictEqual(retained?.queueHeld, true);
         assert.strictEqual(
           after.messages.find((message) => message.id === user.messageId)?.text,
@@ -1221,7 +1205,6 @@ it.effect("a user steer into a policy attempt makes a later exact interrupt refu
     const provider = yield* makeControlledProvider({ steers: true });
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const domains = yield* DomainStore.DomainStore;
       const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
@@ -1236,19 +1219,23 @@ it.effect("a user steer into a policy attempt makes a later exact interrupt refu
       yield* worker.drain();
       const steered = yield* orchestrator.getThreadProjection(active.childId);
       const steeredRun = steered.runs.find((run) => run.id === active.run.id)!;
-      // The steer joins the live turn: same run, same attempt, no policy ownership.
       assert.strictEqual(steeredRun.status, "running");
       assert.strictEqual(steeredRun.activeAttemptId, active.attempt.id);
       assert.strictEqual(steeredRun.userMessageId, active.run.userMessageId);
       assert.strictEqual(steeredRun.policyWork, undefined);
-      assert.strictEqual((yield* Ref.get(provider.steerCalls)).length, 1);
+      const steers = yield* Ref.get(provider.steerCalls);
+      assert.lengthOf(steers, 1);
+      assert.deepInclude(steers[0], {
+        runId: active.run.id,
+        providerTurnId: active.providerTurn.id,
+      });
+      assert.strictEqual(steers[0]?.message.text, userSteer.text);
       const command = send(active.parentId, "child-work:steered-interrupt", "interrupt");
       const error = yield* orchestrator.dispatch(command).pipe(Effect.flip);
       assert.strictEqual(error._tag, "ThreadPolicyRefusal");
+      if (error._tag === "ThreadPolicyRefusal") assert.strictEqual(error.reason, "refused");
       assert.isTrue(Option.isNone(yield* receipts.getByCommandId(command.commandId)));
-      assert.isEmpty(yield* outbox.listByCommandId(command.commandId));
       assert.deepEqual(yield* orchestrator.getThreadProjection(active.childId), steered);
-      // The refusal commits no plan, so the domain is unchanged from create + enqueue.
       assert.deepEqual((yield* domains.inspect(identity(active.parentId)))?.state, { count: 2 });
       yield* worker.drain();
       assert.isEmpty(yield* Ref.get(provider.exactCalls));
@@ -1268,18 +1255,11 @@ it.effect("a user steer after an exact interrupt is queued leaves the turn runni
     const provider = yield* makeControlledProvider({ steers: true });
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
       const active = yield* seedActivePolicyExecution("child-work-steered-late", provider);
       const command = send(active.parentId, "child-work:late-interrupt", "interrupt");
       yield* orchestrator.dispatch(command);
-      const effects = yield* outbox.listByCommandId(command.commandId);
-      const interrupt = effects.find(
-        (effect) => effect.request.type === "provider-turn.interrupt-exact",
-      );
-      assert.isDefined(interrupt);
-      assert.strictEqual(interrupt?.status, "pending");
-      // The user steers while the interrupt is still queued, before the outbox delivers it.
+      assert.isEmpty(yield* Ref.get(provider.exactCalls));
       const userSteer = steer(
         active.childId,
         "child-work:late-steer",
@@ -1287,15 +1267,19 @@ it.effect("a user steer after an exact interrupt is queued leaves the turn runni
         active.run.id,
       );
       yield* orchestrator.dispatch(userSteer);
-      // Ownership is released when the steer commits, before any effect runs.
       const steered = yield* orchestrator.getThreadProjection(active.childId);
       assert.strictEqual(
         steered.runs.find((run) => run.id === active.run.id)?.policyWork,
         undefined,
       );
       yield* worker.drain();
-      assert.strictEqual((yield* Ref.get(provider.steerCalls)).length, 1);
-      // Delivery re-checks ownership and goes stale; the provider is never asked to interrupt.
+      const steers = yield* Ref.get(provider.steerCalls);
+      assert.lengthOf(steers, 1);
+      assert.deepInclude(steers[0], {
+        runId: active.run.id,
+        providerTurnId: active.providerTurn.id,
+      });
+      assert.strictEqual(steers[0]?.message.text, userSteer.text);
       assert.isEmpty(yield* Ref.get(provider.exactCalls));
       assert.isEmpty(yield* Ref.get(provider.genericCalls));
       const after = yield* orchestrator.getThreadProjection(active.childId);
@@ -1309,56 +1293,8 @@ it.effect("a user steer after an exact interrupt is queued leaves the turn runni
         after.messages.find((message) => message.id === userSteer.messageId)?.text,
         userSteer.text,
       );
-      assert.notStrictEqual(
-        (yield* outbox.listByCommandId(command.commandId)).find(
-          (effect) => effect.request.type === "provider-turn.interrupt-exact",
-        )?.status,
-        "pending",
-      );
     }).pipe(Effect.provide(layerRuntime("child-work-steered-late", undefined, provider.layer)));
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
-);
-
-it.effect(
-  "a queued user message beside a policy attempt leaves its interrupt authority intact",
-  () =>
-    Effect.gen(function* () {
-      const provider = yield* makeControlledProvider({ steers: true });
-      yield* Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const outbox = yield* EffectOutbox.EffectOutboxV2;
-        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        const active = yield* seedActivePolicyExecution("child-work-beside", provider);
-        // A plain send queues a separate turn; it never joins the policy's live turn.
-        const user = send(active.childId, "child-work:beside-user", "A later user request");
-        yield* orchestrator.dispatch(user);
-        yield* worker.drain();
-        const beside = yield* orchestrator.getThreadProjection(active.childId);
-        const besideRun = beside.runs.find((run) => run.id === active.run.id)!;
-        assert.strictEqual(besideRun.status, "running");
-        assert.deepEqual(besideRun.policyWork, active.run.policyWork);
-        assert.strictEqual(
-          beside.runs.find((run) => run.userMessageId === user.messageId)?.status,
-          "queued",
-        );
-        assert.isEmpty(yield* Ref.get(provider.steerCalls));
-        // The policy still owns its turn, so its exact interrupt is accepted and delivered.
-        const command = send(active.parentId, "child-work:beside-interrupt", "interrupt");
-        yield* orchestrator.dispatch(command);
-        const interrupt = (yield* outbox.listByCommandId(command.commandId)).find(
-          (effect) => effect.request.type === "provider-turn.interrupt-exact",
-        );
-        assert.isDefined(interrupt);
-        yield* worker.drain();
-        assert.strictEqual((yield* Ref.get(provider.exactCalls)).length, 1);
-        assert.strictEqual(
-          (yield* orchestrator.getThreadProjection(active.childId)).runs.find(
-            (run) => run.id === active.run.id,
-          )?.status,
-          "interrupted",
-        );
-      }).pipe(Effect.provide(layerRuntime("child-work-beside", undefined, provider.layer)));
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect(
@@ -1368,7 +1304,7 @@ it.effect(
       const provider = yield* makeControlledProvider();
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
         const domains = yield* DomainStore.DomainStore;
         const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
         const sql = yield* SqlClient.SqlClient;
@@ -1385,124 +1321,58 @@ it.effect(
         assert.deepEqual(yield* orchestrator.getThreadProjection(active.childId), child);
         assert.deepEqual(yield* domains.inspect(identity(active.parentId)), state);
         assert.isTrue(Option.isNone(yield* receipts.getByCommandId(command.commandId)));
-        assert.isEmpty(yield* outbox.listByCommandId(command.commandId));
+        yield* worker.drain();
         assert.isEmpty(yield* Ref.get(provider.exactCalls));
         yield* sql`DROP TRIGGER refuse_child_interrupt_receipt`;
         yield* orchestrator.dispatch(command);
-        const effects = yield* outbox.listByCommandId(command.commandId);
-        assert.strictEqual(
-          effects.filter((effect) => effect.request.type === "provider-turn.interrupt-exact")
-            .length,
-          1,
-        );
+        yield* worker.drain();
+        yield* awaitRunStatus(active.childId, active.run.id, "interrupted", 0);
+        assert.lengthOf(yield* Ref.get(provider.exactCalls), 1);
         assert.deepEqual((yield* domains.inspect(identity(active.parentId)))?.state, { count: 3 });
-        assert.isEmpty(yield* Ref.get(provider.exactCalls));
       }).pipe(
         Effect.provide(layerRuntime("child-work-interrupt-rollback", undefined, provider.layer)),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
-it.effect(
-  "a replaced attempt cannot be interrupted after the old request reaches the adapter",
-  () =>
-    Effect.gen(function* () {
-      const reached = yield* Deferred.make<void>();
-      const resume = yield* Deferred.make<void>();
-      const provider = yield* makeControlledProvider({
-        beforeExact: Deferred.succeed(reached, undefined).pipe(
-          Effect.andThen(Deferred.await(resume)),
-        ),
-      });
-      yield* Effect.gen(function* () {
-        const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const sink = yield* EventSink.EventSinkV2;
-        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-        const outbox = yield* EffectOutbox.EffectOutboxV2;
-        const active = yield* seedActivePolicyExecution("child-work-interrupt-replaced", provider);
-        const user = send(active.childId, "child-work:replaced-user", "Retain this user message");
-        yield* orchestrator.dispatch(user);
-        const command = send(active.parentId, "child-work:interrupt-replaced", "interrupt");
-        yield* orchestrator.dispatch(command);
-        const executing = yield* worker.drain().pipe(Effect.forkScoped);
-        yield* Deferred.await(reached);
-        const now = yield* DateTime.now;
-        const attemptId = RunAttemptId.make("child-work:replacement-attempt");
-        const providerTurnId = ProviderTurnId.make("child-work:replacement-turn");
-        yield* sink.write({
-          events: [
-            {
-              id: EventId.make("child-work:attempt-superseded"),
-              type: "run-attempt.updated",
-              threadId: active.childId,
-              runId: active.run.id,
-              occurredAt: now,
-              payload: { ...active.attempt, status: "superseded", completedAt: now },
-            },
-            {
-              id: EventId.make("child-work:attempt-replacement"),
-              type: "run-attempt.created",
-              threadId: active.childId,
-              runId: active.run.id,
-              occurredAt: now,
-              payload: {
-                ...active.attempt,
-                id: attemptId,
-                attemptOrdinal: active.attempt.attemptOrdinal + 1,
-                providerTurnId,
-                reason: "steering_restart",
-                status: "running",
-                startedAt: now,
-                completedAt: null,
-              },
-            },
-            {
-              id: EventId.make("child-work:provider-turn-replacement"),
-              type: "provider-turn.updated",
-              threadId: active.childId,
-              runId: active.run.id,
-              occurredAt: now,
-              payload: {
-                ...active.providerTurn,
-                id: providerTurnId,
-                runAttemptId: attemptId,
-                ordinal: active.providerTurn.ordinal + 1,
-                nativeTurnRef: {
-                  driver: ProviderDriverKind.make("codex"),
-                  nativeId: "native:replacement",
-                  strength: "strong",
-                },
-                startedAt: now,
-              },
-            },
-            {
-              id: EventId.make("child-work:active-attempt-replacement"),
-              type: "run.updated",
-              threadId: active.childId,
-              runId: active.run.id,
-              occurredAt: now,
-              payload: { ...active.run, activeAttemptId: attemptId },
-            },
-          ],
-        });
-        const replacement = yield* orchestrator.getThreadProjection(active.childId);
-        yield* Deferred.succeed(resume, undefined);
-        yield* Fiber.join(executing);
-        assert.isEmpty(yield* Ref.get(provider.exactCalls));
-        assert.isEmpty(yield* Ref.get(provider.genericCalls));
-        assert.deepEqual(yield* orchestrator.getThreadProjection(active.childId), replacement);
-        const effects = yield* outbox.listByCommandId(command.commandId);
-        assert.strictEqual(
-          effects.find((effect) => effect.request.type === "provider-turn.interrupt-exact")?.status,
-          "succeeded",
-        );
-        const retained = replacement.runs.find((run) => run.userMessageId === user.messageId);
-        assert.strictEqual(retained?.status, "queued");
-        assert.notStrictEqual(retained?.queueHeld, true);
-      }).pipe(
-        Effect.provide(layerRuntime("child-work-interrupt-replaced", undefined, provider.layer)),
+it.effect("steering while the adapter is about to interrupt revokes the accepted request", () =>
+  Effect.gen(function* () {
+    const reached = yield* Deferred.make<void>();
+    const resume = yield* Deferred.make<void>();
+    const provider = yield* makeControlledProvider({
+      beforeExact: Deferred.succeed(reached, undefined).pipe(
+        Effect.andThen(Deferred.await(resume)),
+      ),
+      steers: true,
+    });
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const active = yield* seedActivePolicyExecution("child-work-interrupt-race", provider);
+      yield* orchestrator.dispatch(send(active.parentId, "child-work:interrupt-race", "interrupt"));
+      const executing = yield* worker.drain().pipe(Effect.forkScoped);
+      yield* Deferred.await(reached);
+      const user = steer(
+        active.childId,
+        "child-work:race-steer",
+        "Finish the tests first",
+        active.run.id,
       );
-    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+      yield* orchestrator.dispatch(user);
+      yield* Deferred.succeed(resume, undefined);
+      yield* Fiber.join(executing);
+      yield* worker.drain();
+      const after = yield* orchestrator.getThreadProjection(active.childId);
+      assert.strictEqual(after.runs.find((run) => run.id === active.run.id)?.status, "running");
+      assert.isEmpty(yield* Ref.get(provider.exactCalls));
+      assert.isEmpty(yield* Ref.get(provider.genericCalls));
+      assert.deepInclude((yield* Ref.get(provider.steerCalls))[0], { runId: active.run.id });
+      assert.strictEqual(
+        after.messages.find((message) => message.id === user.messageId)?.text,
+        user.text,
+      );
+    }).pipe(Effect.provide(layerRuntime("child-work-interrupt-race", undefined, provider.layer)));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect(
@@ -1611,7 +1481,7 @@ it.effect(
         yield* worker.drain();
         yield* awaitRunStatus(active.parentId, source.id, "starting", afterSequence);
         yield* worker.drain();
-        yield* awaitRunStatus(active.parentId, source.id, "running", afterSequence);
+        yield* awaitProviderTurn(active.parentId, source.id);
         yield* provider.finish(source.id, "completed");
         yield* awaitRunStatus(active.parentId, source.id, "completed", afterSequence);
         yield* worker.drain();

@@ -28,7 +28,6 @@ const decodeBinding = Schema.decodeUnknownSync(ThreadPolicyBinding);
 const bindingJson = Schema.fromJsonString(ThreadPolicyBinding);
 const encodeBindingJson = Schema.encodeSync(bindingJson);
 const decodeBindingJson = Schema.decodeUnknownSync(bindingJson);
-const isTurnItem = Schema.is(OrchestrationV2TurnItem);
 const decodeHistoryInput = Schema.decodeUnknownSync(ThreadPolicyHistoryInput);
 const decodeWorkOwner = Schema.decodeUnknownSync(ThreadPolicyWorkOwner, {
   onExcessProperty: "error",
@@ -76,14 +75,22 @@ describe("thread policy wire compatibility", () => {
       policyInterrupt: marker,
     });
     expect(notice).toMatchObject({ type: "system_notice", policyInterrupt: marker });
-    expect(
-      isTurnItem({
-        ...notice,
-        startedAt: DateTime.makeUnsafe(now),
-        completedAt: DateTime.makeUnsafe(now),
-        updatedAt: DateTime.makeUnsafe(now),
-      }),
-    ).toBe(true);
+    const decodeRuntimeNotice = Schema.decodeUnknownSync(OrchestrationV2TurnItem, {
+      onExcessProperty: "error",
+    });
+    const runtimeNotice = {
+      ...notice,
+      startedAt: DateTime.makeUnsafe(now),
+      completedAt: DateTime.makeUnsafe(now),
+      updatedAt: DateTime.makeUnsafe(now),
+    };
+    expect(decodeRuntimeNotice(runtimeNotice)).toMatchObject({
+      type: "system_notice",
+      policyInterrupt: marker,
+    });
+    expect(() =>
+      decodeRuntimeNotice({ ...runtimeNotice, policyInterrupt: { ...marker, attemptId: null } }),
+    ).toThrow();
   });
   it("round-trips exact owned-work targets and host run provenance without admitting guessed ownership", () => {
     const target = {

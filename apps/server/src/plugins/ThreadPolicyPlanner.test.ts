@@ -232,7 +232,7 @@ describe("thread policy related-work planning", () => {
       sourceCommandId: operations.commandId,
       runId: execution.runId,
       messageId: execution.messageId,
-      owner: prepareRelatedWork(input)[0]!.owner,
+      owner: expectedOwner,
       ...active,
     });
     const replay = prepareRelatedWorkOperations({

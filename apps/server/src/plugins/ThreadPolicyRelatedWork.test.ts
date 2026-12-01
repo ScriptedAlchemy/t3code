@@ -340,14 +340,16 @@ it.layer(layerTest)("policy child work persistence", (it) => {
         supportsRelatedWorkInterrupts: true,
       };
       const captured = yield* captureRelatedWork(input);
-      const expectedActive = {
-        attemptId,
-        providerThreadId,
-        providerTurnId,
-      };
+      const expectedActive = { attemptId, providerThreadId, providerTurnId };
+      const running = {
+        key: "follow-up",
+        runId: execution.id,
+        messageId: execution.userMessageId,
+        status: "running",
+      } as const;
       assert.deepEqual(captured.relatedWork[0]?.executions[0]?.active, expectedActive);
       const legacy = yield* captureRelatedWork({ ...input, supportsRelatedWorkInterrupts: false });
-      assert.notProperty(legacy.relatedWork[0]?.executions[0], "active");
+      assert.deepEqual(legacy.relatedWork[0]?.executions, [running]);
       yield* projections.apply({
         ...attemptEvent,
         payload: {
@@ -355,7 +357,7 @@ it.layer(layerTest)("policy child work persistence", (it) => {
           providerTurnId: ProviderTurnId.make("active-snapshot:wrong-turn"),
         },
       });
-      assert.isUndefined((yield* captureRelatedWork(input)).relatedWork[0]?.executions[0]?.active);
+      assert.deepEqual((yield* captureRelatedWork(input)).relatedWork[0]?.executions, [running]);
       yield* projections.apply(attemptEvent);
       yield* projections.apply({
         ...turnEvent,
@@ -377,7 +379,7 @@ it.layer(layerTest)("policy child work persistence", (it) => {
         ordinal: 3,
       };
       yield* projections.apply({ ...turnEvent, payload: secondTurn });
-      assert.isUndefined((yield* captureRelatedWork(input)).relatedWork[0]?.executions[0]?.active);
+      assert.deepEqual((yield* captureRelatedWork(input)).relatedWork[0]?.executions, [running]);
       yield* projections.apply({
         ...turnEvent,
         payload: { ...secondTurn, status: "completed", completedAt: now },
@@ -390,16 +392,18 @@ it.layer(layerTest)("policy child work persistence", (it) => {
         ...turnEvent,
         payload: { ...providerTurn, nodeId: NodeId.make("active-snapshot:other-root") },
       });
-      assert.isUndefined((yield* captureRelatedWork(input)).relatedWork[0]?.executions[0]?.active);
+      assert.deepEqual((yield* captureRelatedWork(input)).relatedWork[0]?.executions, [running]);
       yield* projections.apply(turnEvent);
       yield* projections.apply({
         ...turnEvent,
         payload: { ...providerTurn, runAttemptId: RunAttemptId.make("another-attempt") },
       });
-      assert.isUndefined((yield* captureRelatedWork(input)).relatedWork[0]?.executions[0]?.active);
+      assert.deepEqual((yield* captureRelatedWork(input)).relatedWork[0]?.executions, [running]);
       yield* projections.apply(turnEvent);
       yield* projections.apply(runEvent({ ...activeRun, status: "waiting" }));
-      assert.isUndefined((yield* captureRelatedWork(input)).relatedWork[0]?.executions[0]?.active);
+      assert.deepEqual((yield* captureRelatedWork(input)).relatedWork[0]?.executions, [
+        { ...running, status: "waiting" },
+      ]);
       yield* projections.apply(runEvent(activeRun));
       for (let index = 0; index < 256; index++)
         yield* projections.apply({

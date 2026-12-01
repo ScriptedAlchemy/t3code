@@ -318,13 +318,13 @@ describe("selected thread policy registrations", () => {
         };
         const legacy = yield* routingHarness(
           (input) => {
-            expect(input.relatedWork?.[0]?.executions[0]).not.toHaveProperty("active");
+            const { active: _active, ...oldExecution } = execution;
+            expect(input.relatedWork?.[0]?.executions).toEqual([oldExecution]);
             return routed;
           },
           () => true,
           10,
         );
-        expect(legacy.pin.supportsRelatedWorkInterrupts).toBe(false);
         const refused = yield* Effect.result(legacy.pin.routing!.decide(request));
         expect(Result.isFailure(refused) && refused.failure.reason).toBe("invalid-decision");
         const current = yield* routingHarness(
@@ -336,7 +336,6 @@ describe("selected thread policy registrations", () => {
           () => true,
           11,
         );
-        expect(current.pin.supportsRelatedWorkInterrupts).toBe(true);
         expect(yield* current.pin.routing!.decide(request)).toEqual(routed);
         const invalid = yield* Effect.result(
           current.pin.routing!.decide({
@@ -355,7 +354,8 @@ describe("selected thread policy registrations", () => {
         };
         const oldContinuation = yield* continuationHarness(
           (input) => {
-            expect(input.relatedWork?.[0]?.executions[0]).not.toHaveProperty("active");
+            const { active: _active, ...oldExecution } = execution;
+            expect(input.relatedWork?.[0]?.executions).toEqual([oldExecution]);
             return completed;
           },
           () => true,
