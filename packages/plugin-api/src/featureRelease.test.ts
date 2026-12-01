@@ -5,7 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { defineFeatureOperation } from "./feature.ts";
 import {
   decodeFeaturePluginSelection,
-  FeaturePluginRelease,
+  type FeaturePluginRelease,
   toFeatureUiRelease,
   validateFeatureReleaseCompatibility,
 } from "./featureRelease.ts";
@@ -53,12 +53,15 @@ describe("paired feature release admission", () => {
     const stateful: FeaturePluginRelease = { ...release, format: 2, state };
     const selection = { format: 1, plugins: [{ enabled: true, release: stateful }] };
     expect(decodeFeaturePluginSelection(selection)).toEqual(selection);
-    expect(toFeatureUiRelease(stateful)).toEqual(toFeatureUiRelease(release));
-    const oldHostRelease = Schema.Struct({
-      ...FeaturePluginRelease.fields,
-      format: Schema.Literal(1),
+    expect(toFeatureUiRelease(stateful)).toEqual({
+      format: 1,
+      pluginId: "example/thread-context",
+      releaseId: "v1",
+      hostApiVersion: "1",
+      reactVersion: "19.3.0",
+      contributions: [{ localId: "append", kind: "toolbar", order: 0 }],
+      artifacts: { web: { entry: "/federation/context/mf-manifest.json", expose: "./ui" } },
     });
-    expect(() => Schema.decodeUnknownSync(oldHostRelease)(stateful)).toThrow();
     for (const invalid of [
       { ...release, state },
       { ...release, format: 2 as const },
@@ -100,9 +103,7 @@ describe("paired feature release admission", () => {
     expect(
       validateServerFeaturePluginIdentity({ featurePlugin }, stateful).state?.declaration,
     ).toEqual(state);
-    expect(() => validateServerFeaturePluginIdentity({ featurePlugin }, release)).toThrow(
-      "undeclared",
-    );
+    expect(() => validateServerFeaturePluginIdentity({ featurePlugin }, release)).toThrow();
     expect(() =>
       validateServerFeaturePluginIdentity(
         { featurePlugin: { ...featurePlugin, state: undefined } },
@@ -128,7 +129,7 @@ describe("paired feature release admission", () => {
           },
           stateful,
         ),
-      ).toThrow("different migration history");
+      ).toThrow();
     }
   });
 

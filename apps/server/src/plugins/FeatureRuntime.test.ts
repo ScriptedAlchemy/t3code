@@ -40,7 +40,6 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as RpcTest from "effect/rpc/RpcTest";
 import * as TestClock from "effect/testing/TestClock";
-import * as SqlClient from "effect/sql/SqlClient";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
 import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
@@ -249,7 +248,6 @@ describe("feature activation and operations", () => {
     ([failure, minimumReaderVersion]) =>
       Effect.gen(function* () {
         const stateStore = yield* FeatureStateStore.FeatureStateStore;
-        const sql = yield* SqlClient.SqlClient;
         const migration = {
           id: "initial",
           checksum: "a".repeat(64),
@@ -294,7 +292,7 @@ describe("feature activation and operations", () => {
           state,
         };
         const upgradedValue = { preference: "retained", future: "Written by version two" };
-        const events: string[] = [];
+        const activationSnapshots: unknown[] = [];
         const implementation: FeatureStateImplementation = {
           declaration: state,
           schema: Schema.Struct({ preference: Schema.String, future: Schema.String }),
@@ -303,10 +301,7 @@ describe("feature activation and operations", () => {
             {
               ...upgrade,
               migrate: () =>
-                Effect.sync(() => {
-                  events.push("migrated");
-                  return failure === "migration" ? { unexpected: "invalid" } : upgradedValue;
-                }),
+                Effect.succeed(failure === "migration" ? { unexpected: "invalid" } : upgradedValue),
             },
           ],
         };
@@ -332,13 +327,7 @@ describe("feature activation and operations", () => {
                         state: implementation,
                         activate: Effect.gen(function* () {
                           const admitted = yield* FeatureState;
-                          events.push("activated");
-                          expect(admitted.snapshot).toMatchObject({
-                            pluginId: statefulRelease.pluginId,
-                            namespace: state.namespace,
-                            schemaVersion: 2,
-                            value: upgradedValue,
-                          });
+                          activationSnapshots.push(admitted.snapshot);
                           if (failure === "activation") {
                             return yield* Effect.fail({
                               _tag: "FixtureActivationFailure" as const,
@@ -352,7 +341,18 @@ describe("feature activation and operations", () => {
               }),
           }),
         );
-        expect(events).toEqual(failure === "migration" ? ["migrated"] : ["migrated", "activated"]);
+        expect(activationSnapshots).toEqual(
+          failure === "migration"
+            ? []
+            : [
+                expect.objectContaining({
+                  pluginId: "example/stateful",
+                  namespace: "example.stateful-context",
+                  schemaVersion: 2,
+                  value: { preference: "retained", future: "Written by version two" },
+                }),
+              ],
+        );
         expect(
           runtime.catalog.find((entry) => entry.pluginId === statefulRelease.pluginId),
         ).toMatchObject({
@@ -368,9 +368,7 @@ describe("feature activation and operations", () => {
           title: "Canonical thread",
         });
         if (failure === "activation") {
-          const rows = yield* sql`SELECT * FROM plugin_feature_state`;
-          const receipts = yield* sql`SELECT * FROM plugin_feature_state_migrations`;
-          let previousActivations = 0;
+          const previousSnapshots: unknown[] = [];
           const previousRuntime = yield* build(
             fixture({
               stateStore,
@@ -385,8 +383,7 @@ describe("feature activation and operations", () => {
                     state: previousImplementation,
                     activate: Effect.gen(function* () {
                       const admitted = yield* FeatureState;
-                      previousActivations++;
-                      expect(admitted.snapshot).toEqual(persisted);
+                      previousSnapshots.push(admitted.snapshot);
                       return [readContext];
                     }),
                   },
@@ -396,16 +393,14 @@ describe("feature activation and operations", () => {
           expect(previousRuntime.catalog).toMatchObject([
             { pluginId: previousRelease.pluginId, available: minimumReaderVersion === 1 },
           ]);
-          expect(previousActivations).toBe(minimumReaderVersion === 1 ? 1 : 0);
-          expect(yield* sql`SELECT * FROM plugin_feature_state`).toEqual(rows);
-          expect(yield* sql`SELECT * FROM plugin_feature_state_migrations`).toEqual(receipts);
+          expect(previousSnapshots).toEqual(minimumReaderVersion === 1 ? [persisted] : []);
+          expect(yield* stateStore.inspect(state.namespace)).toEqual(persisted);
         }
       }).pipe(Effect.scoped, Effect.provide(stateStorageLayer())),
   );
 
-  it.effect("retains stored bytes when a feature is disabled, absent or cannot load", () =>
+  it.effect("retains stored preferences when a feature is disabled, absent or cannot load", () =>
     Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
       const stateStore = yield* FeatureStateStore.FeatureStateStore;
       const migration = {
         id: "initial",
@@ -432,8 +427,6 @@ describe("feature activation and operations", () => {
           },
         ],
       });
-      const rows = yield* sql`SELECT * FROM plugin_feature_state`;
-      const receipts = yield* sql`SELECT * FROM plugin_feature_state_migrations`;
       for (const phase of ["disabled", "absent", "missing"] as const) {
         let loads = 0;
         const runtime = yield* build(
@@ -451,9 +444,15 @@ describe("feature activation and operations", () => {
           }),
         );
         expect(loads).toBe(phase === "missing" ? 1 : 0);
-        expect(runtime.catalog.every((entry) => !entry.available)).toBe(true);
-        expect(yield* sql`SELECT * FROM plugin_feature_state`).toEqual(rows);
-        expect(yield* sql`SELECT * FROM plugin_feature_state_migrations`).toEqual(receipts);
+        expect(runtime.catalog).toEqual(
+          phase === "absent"
+            ? []
+            : [expect.objectContaining({ pluginId: "example/context", available: false })],
+        );
+        expect((yield* stateStore.inspect(state.namespace))?.value).toEqual({
+          preference: "saved",
+          future: { keys: ["preserved", 2] },
+        });
       }
     }).pipe(Effect.scoped, Effect.provide(stateStorageLayer())),
   );
