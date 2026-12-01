@@ -80,7 +80,6 @@ interface ThreadKindRegistration {
 }
 
 interface ThreadKindDeclaration {
-  readonly pluginId: string;
   readonly releaseId: string;
   readonly declaration: FeatureThreadKindDeclaration;
   readonly supportsRelatedWork: boolean;
@@ -114,7 +113,7 @@ export class ThreadPolicyRegistryError extends Schema.TaggedError<
   reason: Schema.Literals(["duplicate", "closed", "undeclared", "incompatible"]),
 }) {}
 
-export class ThreadPolicyDecisionError extends Schema.TaggedError<
+class ThreadPolicyDecisionError extends Schema.TaggedError<
   ThreadPolicyDecisionError,
   { readonly brand: unique symbol }
 >()("ThreadPolicyDecisionError", {
@@ -508,7 +507,6 @@ const make = Effect.gen(function* () {
           selected.set(
             key,
             Object.freeze({
-              pluginId: release.pluginId,
               releaseId: release.releaseId,
               supportsRelatedWork: release.format >= 10,
               supportsRelatedWorkInterrupts: release.format >= 11,

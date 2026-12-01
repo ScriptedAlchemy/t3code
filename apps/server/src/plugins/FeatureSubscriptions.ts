@@ -28,6 +28,7 @@ const decodeCursor = Schema.decodeUnknownEffect(Schema.fromJsonString(Cursor));
 const encodeCursor = Schema.encodeSync(Schema.fromJsonString(Cursor));
 const decodeFrame = Schema.decodeUnknownEffect(PluginSubscriptionFrame);
 const encodeFrame = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const utf8 = new TextEncoder();
 
 export class FeatureSubscriptions extends Context.Service<
   FeatureSubscriptions,
@@ -153,7 +154,7 @@ const make = Effect.gen(function* () {
         events: read.events,
       };
       const encoded = yield* encodeFrame(frame).pipe(Effect.mapError(() => failure("internal")));
-      if (new TextEncoder().encode(encoded).byteLength > PLUGIN_SUBSCRIPTION_MAX_BYTES) {
+      if (utf8.encode(encoded).byteLength > PLUGIN_SUBSCRIPTION_MAX_BYTES) {
         if (read.events.length > 0) return resync("overflow");
         return yield* failure("internal");
       }

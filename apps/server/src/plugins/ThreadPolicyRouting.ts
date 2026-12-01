@@ -111,7 +111,6 @@ const make = Effect.gen(function* () {
       thread.deletedAt !== null ||
       thread.archivedAt !== null ||
       parent.threadId !== thread.id ||
-      input.coreRevisions.length === 0 ||
       !input.coreRevisions.some((entry) => entry.threadId === thread.id)
     ) {
       return yield* refusal("invalid-decision");
