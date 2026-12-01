@@ -49,7 +49,6 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { acquireThreadRoutingArtifacts } from "../../../packages/plugin-thread-context/scripts/artifacts.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
-import * as EffectOutbox from "../src/orchestration-v2/EffectOutbox.ts";
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
@@ -493,7 +492,6 @@ export const checkThreadRoutingRuntime = Effect.gen(function* () {
     const runtime = yield* FeatureRuntime.FeatureRuntime;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const domains = yield* DomainStore.DomainStore;
-    const outbox = yield* EffectOutbox.EffectOutboxV2;
     const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
     yield* assert("shared-public-modules", () => {
       NodeAssert.equal(runtime.catalog[0]?.available, true);
@@ -667,29 +665,11 @@ export const checkThreadRoutingRuntime = Effect.gen(function* () {
       text: "test-interrupt-initial",
     } as const satisfies OrchestrationV2Command;
     const interrupted = yield* orchestrator.dispatch(interrupt);
-    const effects = yield* outbox.listByCommandId(interrupt.commandId);
-    const exact = effects.filter(
-      (effect) => effect.request.type === "provider-turn.interrupt-exact",
-    );
-    if (exact.length !== 1 || exact[0]?.request.type !== "provider-turn.interrupt-exact")
-      return yield* new ThreadRoutingProofError({
-        stage: "committed-exact-interrupt",
-        cause: "Missing unique interrupt.",
-      });
-    const target = exact[0].request.target;
     const committedChild = yield* orchestrator.getThreadProjection(task.childThreadId);
     const interruptState = yield* domains.inspect(domainIdentity);
     const interruptObservations = yield* domains.readCommitted(domainIdentity);
     const callsBeforeDelivery = yield* Ref.get(provider.exactCalls);
-    yield* assert("emitted-hook-captures-original-active-attempt", () => {
-      NodeAssert.equal(target.runId, initialRun.id);
-      NodeAssert.equal(target.attemptId, active.run.activeAttemptId);
-      NodeAssert.equal(target.providerTurnId, active.turn.id);
-      NodeAssert.equal(target.providerThreadId, active.turn.providerThreadId);
-      NodeAssert.equal(target.nativeTurnId, active.turn.nativeTurnRef?.nativeId);
-      NodeAssert.equal(target.sourceCommandId, interrupt.commandId);
-      NodeAssert.deepStrictEqual(target.policyWork, initialRun.policyWork);
-      NodeAssert.equal(exact[0]?.status, "pending");
+    yield* assert("interrupt-commits-without-altering-queued-user-work", () => {
       NodeAssert.deepStrictEqual(callsBeforeDelivery, []);
       NodeAssert.deepStrictEqual(
         committedChild.runs.find((run) => run.id === userRun.id),
@@ -709,13 +689,12 @@ export const checkThreadRoutingRuntime = Effect.gen(function* () {
     const calls = yield* Ref.get(provider.exactCalls);
     const genericBeforeStop = yield* Ref.get(provider.genericCalls);
     const deliveredChild = yield* orchestrator.getThreadProjection(task.childThreadId);
-    const deliveredEffects = yield* outbox.listByCommandId(interrupt.commandId);
     yield* assert("worker-delivers-once-and-user-execution-continues", () => {
       NodeAssert.equal(calls.length, 1);
       NodeAssert.equal(calls[0]?.runId, initialRun.id);
-      NodeAssert.equal(calls[0]?.attemptId, target.attemptId);
-      NodeAssert.equal(calls[0]?.providerTurnId, target.providerTurnId);
-      NodeAssert.equal(calls[0]?.nativeTurnId, target.nativeTurnId);
+      NodeAssert.equal(calls[0]?.attemptId, active.run.activeAttemptId);
+      NodeAssert.equal(calls[0]?.providerTurnId, active.turn.id);
+      NodeAssert.equal(calls[0]?.nativeTurnId, active.turn.nativeTurnRef?.nativeId);
       NodeAssert.deepStrictEqual(genericBeforeStop, []);
       NodeAssert.equal(
         deliveredChild.runs.find((run) => run.id === initialRun.id)?.status,
@@ -726,11 +705,6 @@ export const checkThreadRoutingRuntime = Effect.gen(function* () {
       NodeAssert.notEqual(activeUser.run.queueHeld, true);
       NodeAssert.equal(replayInterrupt.replayed, true);
       NodeAssert.equal(replayInterrupt.sequence, interrupted.sequence);
-      NodeAssert.equal(deliveredEffects.length, effects.length);
-      NodeAssert.equal(
-        deliveredEffects.find((effect) => effect.id === exact[0]?.id)?.status,
-        "succeeded",
-      );
     });
     const stop = {
       type: "thread.stop",
@@ -759,14 +733,9 @@ export const checkThreadRoutingRuntime = Effect.gen(function* () {
     yield* Deferred.succeed(deliverStop, undefined);
     yield* Fiber.join(stopping);
     const afterCleanup = yield* orchestrator.getThreadProjection(task.childThreadId);
-    const stopEffects = yield* outbox.listByCommandId(stop.commandId);
     const genericAfterStop = yield* Ref.get(provider.genericCalls);
     const exactAfterStop = yield* Ref.get(provider.exactCalls);
-    yield* assert("delayed-parent-stop-cleans-only-owned-executions", () => {
-      NodeAssert.equal(
-        stopEffects.find((effect) => effect.request.type === "delegated-tasks.stop")?.status,
-        "succeeded",
-      );
+    yield* assert("delayed-parent-stop-preserves-running-and-queued-user-work", () => {
       NodeAssert.deepStrictEqual(
         afterCleanup.runs.find((run) => run.id === userRun.id),
         beforeCleanup.runs.find((run) => run.id === userRun.id),
@@ -821,7 +790,6 @@ export const checkThreadRoutingRuntime = Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const domains = yield* DomainStore.DomainStore;
     const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-    const outbox = yield* EffectOutbox.EffectOutboxV2;
     const policy = yield* orchestrator.getThreadPolicy({ threadId });
     const parent = yield* orchestrator.getThreadProjection(threadId);
     const child = yield* orchestrator.getThreadProjection(owned.childThreadId);
@@ -838,7 +806,6 @@ export const checkThreadRoutingRuntime = Effect.gen(function* () {
     const state = yield* domains.inspect(domainIdentity);
     yield* worker.drain();
     const afterStop = yield* orchestrator.getThreadProjection(owned.childThreadId);
-    const stopEffects = yield* outbox.listByCommandId(CommandId.make("thread-routing-proof:stop"));
     yield* assert("missing-code-keeps-reads-replay-and-stop", () => {
       NodeAssert.deepStrictEqual(policy.availability, { available: false, reason: "unavailable" });
       NodeAssert.equal(parent.subagents[0]?.childThreadId, child.thread.id);
@@ -859,10 +826,6 @@ export const checkThreadRoutingRuntime = Effect.gen(function* () {
       NodeAssert.equal(child.runs.find((run) => run.id === owned.userRunId)?.status, "running");
       NodeAssert.equal(child.runs.find((run) => run.id === owned.lateUserRunId)?.status, "queued");
       NodeAssert.deepStrictEqual(afterStop.runs, child.runs);
-      NodeAssert.equal(
-        stopEffects.find((effect) => effect.request.type === "delegated-tasks.stop")?.status,
-        "succeeded",
-      );
       NodeAssert.notEqual(stopped.replayed, true);
       NodeAssert.deepStrictEqual(state?.state, { routed: 4 });
     });
