@@ -200,7 +200,7 @@ import * as ThreadPolicyRouting from "../plugins/ThreadPolicyRouting.ts";
 import * as ThreadPolicyContinuation from "../plugins/ThreadPolicyContinuation.ts";
 import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
 import * as ThreadPolicyPlanner from "../plugins/ThreadPolicyPlanner.ts";
-import type * as DomainPlanner from "../plugins/DomainPlanner.ts";
+import * as DomainPlanner from "../plugins/DomainPlanner.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import {

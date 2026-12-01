@@ -43,7 +43,7 @@ const contentType = (extension: string) => {
   }
 };
 
-export const serveFederation = Effect.fn("serveGrokFederation")(function* ({
+const serveFederation = Effect.fn("serveGrokFederation")(function* ({
   port,
 }: {
   readonly port: number;

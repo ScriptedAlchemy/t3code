@@ -1327,7 +1327,7 @@ function makeLocalCommandHarness(input: {
   );
   const assertThreadPolicyWork = vi.fn<
     ProjectionStore.ProjectionStoreV2Shape["assertThreadPolicyWork"]
-  >(() => Effect.succeed(undefined));
+  >(() => Effect.undefined);
   const prepareProviderHandoff = vi.fn<
     ContextHandoffService.ContextHandoffServiceV2["Service"]["prepareProviderHandoff"]
   >((handoff) =>

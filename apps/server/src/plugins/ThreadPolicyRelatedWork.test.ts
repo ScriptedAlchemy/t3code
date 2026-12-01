@@ -75,6 +75,7 @@ const seed = Effect.fn("ThreadPolicyRelatedWork.test.seed")(function* (name: str
   const childId = ThreadId.make(`${name}:child`);
   const sourceId = RunId.make(`${name}:source`);
   const taskId = NodeId.make(`${name}:task`);
+  const rootNodeId = NodeId.make(`${name}:root`);
   const parent: OrchestrationV2AppThread = {
     id: parentId,
     projectId: ProjectId.make(`${name}:project`),
@@ -114,7 +115,7 @@ const seed = Effect.fn("ThreadPolicyRelatedWork.test.seed")(function* (name: str
     modelSelection: parent.modelSelection,
     providerThreadId: null,
     userMessageId: MessageId.make(`${name}:source-message`),
-    rootNodeId: NodeId.make(`${name}:root`),
+    rootNodeId,
     activeAttemptId: null,
     status: "completed",
     requestedAt: now,
@@ -127,7 +128,7 @@ const seed = Effect.fn("ThreadPolicyRelatedWork.test.seed")(function* (name: str
     id: taskId,
     threadId: parentId,
     runId: sourceId,
-    parentNodeId: source.rootNodeId,
+    parentNodeId: rootNodeId,
     origin: "app_owned",
     createdBy: "agent",
     driver: ProviderDriverKind.make("codex"),

@@ -337,13 +337,11 @@ const make = Effect.gen(function* () {
 
     adopt: Effect.fn("FeatureStateStore.adopt")(function* (release, implementation, input) {
       const namespace = release.state?.namespace ?? "undeclared";
-      const source = yield* decodeAdoption(input).pipe(
-        Effect.mapError(
-          (cause) =>
-            new FeatureStateError({ operation: "adopt", namespace, reason: "adoption", cause }),
-        ),
-      );
-      const sourceBytes = yield* encodeSource(canonicalizeJson(source)).pipe(
+      const { source, sourceBytes } = yield* Effect.gen(function* () {
+        const source = yield* decodeAdoption(input);
+        const sourceBytes = yield* encodeSource(canonicalizeJson(source));
+        return { source, sourceBytes };
+      }).pipe(
         Effect.mapError(
           (cause) =>
             new FeatureStateError({ operation: "adopt", namespace, reason: "adoption", cause }),

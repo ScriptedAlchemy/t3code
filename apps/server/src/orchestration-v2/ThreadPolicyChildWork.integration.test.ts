@@ -320,7 +320,12 @@ const seed = Effect.fn("ThreadPolicyChildWork.integration.seed")(function* (id: 
   const parent = yield* orchestrator.getThreadProjection(command.threadId);
   const task = parent.subagents[0]!;
   assert.isNotNull(task.childThreadId);
-  return { parentId: command.threadId, task, childId: task.childThreadId! };
+  assert.isNotNull(task.runId);
+  return {
+    parentId: command.threadId,
+    task: { ...task, runId: task.runId! },
+    childId: task.childThreadId!,
+  };
 });
 
 const settleRun = Effect.fn("ThreadPolicyChildWork.integration.settleRun")(function* (

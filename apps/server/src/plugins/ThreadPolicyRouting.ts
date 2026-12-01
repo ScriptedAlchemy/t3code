@@ -111,7 +111,6 @@ const make = Effect.gen(function* () {
       thread.deletedAt !== null ||
       thread.archivedAt !== null ||
       parent.threadId !== thread.id ||
-      input.coreRevisions.length === 0 ||
       !input.coreRevisions.some((entry) => entry.threadId === thread.id)
     ) {
       return yield* refusal("invalid-decision");
@@ -171,7 +170,10 @@ const make = Effect.gen(function* () {
           binding: pin.binding,
           domainId: routing.declaration.domainId,
           coreRevisions: [...revisions.values()],
-        })
+        }).pipe(
+          Effect.provideService(DomainStore.DomainStore, store),
+          Effect.provideService(ProjectionStore.ProjectionStoreV2, projections),
+        )
       : undefined;
     for (const entry of captured?.coreRevisions ?? []) revisions.set(entry.threadId, entry);
     if (!isCurrent()) return yield* refusal("unavailable");
