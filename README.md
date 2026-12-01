@@ -1,70 +1,65 @@
 <p align="center">
-  <a href="https://t3.codes">
-    <img src="./assets/prod/t3-black-web-icon-192x192.png" width="80" height="80" alt="T3 Code logo" />
-  </a>
+  <img src="./assets/prod/logo.svg" width="44" height="60" alt="Pink Code logo" />
 </p>
 
-<h1 align="center">T3 Code</h1>
+<h1 align="center">Pink Code</h1>
 
-<p align="center">The open-source control plane for coding agents.</p>
+<p align="center">A control plane for coding agents.</p>
 
 <p align="center">
   <a href="#install"><strong>Install</strong></a> ·
   <a href="./docs/README.md">Docs</a> ·
-  <a href="https://discord.gg/jn4EGJjrvv">Discord</a>
+  <a href="https://github.com/naftpink/t3code/issues">Issues</a>
 </p>
 
-<p align="center">
-  <a href="https://t3.codes">
-    <img src="./.github/readme/hero.webp" width="100%" alt="T3 Code on desktop with a finished Claude thread, next to the phone app asking to approve a command from Codex" />
-  </a>
-</p>
+> **Pink Code is an unofficial fork based on the T3 Code source code.** It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc. The official project is [T3 Code](https://github.com/pingdotgg/t3code).
 
-This repository is **naftpink's fork** of [ScriptedAlchemy's fork](https://github.com/ScriptedAlchemy/t3code) of [T3 Code](https://github.com/pingdotgg/t3code). It tracks ScriptedAlchemy's `main` and adds, on its own branch:
+This is **naftpink's fork** of [ScriptedAlchemy's fork](https://github.com/ScriptedAlchemy/t3code) of T3 Code. It tracks ScriptedAlchemy's `main` and adds, on its own branch:
 
 - a **Discord bridge** that starts, steers and approves agent threads from Discord, with each provider speaking as its own bot (in progress; see `apps/discord-bridge` once it lands);
 - a native **DeepSeek provider** that drives DeepSeek Harness (`dsh`) over ACP and shows your account balance; see [DeepSeek](./docs/user/providers-deepseek.md).
 
-Everything else is ScriptedAlchemy's and T3 Tools' work, and the MIT license of the original project applies. Upstream's hosted web app, mobile store apps, npm package, and community packages are separate distributions; see [Upstream distributions](#upstream-distributions).
+Everything else is ScriptedAlchemy's and T3 Tools' work, under the MIT license of the original project. The documentation and source still use the original names; release builds are renamed to Pink Code.
 
-T3 Code runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
-
-It works with Claude Code, Codex, Cursor, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, T3 Code can control it.
+Pink Code runs the coding agents on your machine and gives them one fast interface. It works with Claude Code, Codex, Cursor, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent.
 
 ## What you get
 
-- **Your subscriptions.** T3 Code does not resell tokens. It drives the agents you are already signed in to.
+- **Your subscriptions.** Pink Code does not resell tokens. It drives the agents you are already signed in to.
 - **Every agent in one place.** Change models in the middle of a thread. Let Claude hand a task to Codex.
-- **Desktop, web, and phone.** One server, and every client shows the same threads. There are apps for iOS and Android.
-- **Remote ready.** Run agents on any machine. Connect over your local network, Tailscale, or [T3 Connect](./docs/user/remote-access.md).
+- **Desktop and web.** One server, and every client shows the same threads.
+- **Remote ready.** Run agents on any machine. Connect over your local network, Tailscale, or [T3 Connect](./docs/user/remote-access.md), a service run by T3 Tools.
 - **Git built in.** Each thread can work in its own worktree. Review the diff, then commit, push, and open a pull request with one button.
-- **Fast.** Performance is a feature here. We measure it, and we treat a dropped frame as a bug.
-- **Open.** Source code is MIT licensed. If you don't like something, fork it under your own branding (see [Trademarks and forks](#trademarks-and-forks)).
 
 ## Install
 
 ### Desktop app
 
-This fork does not publish prebuilt releases yet. To use it, build it from source ([Install T3 Code](./docs/user/install.md) has the steps). ScriptedAlchemy's [Nightly releases](https://github.com/ScriptedAlchemy/t3code/releases) are the closest prebuilt option, but they do not include this fork's additions.
+Download your platform's build from [this fork's releases](https://github.com/naftpink/t3code/releases). Releases are Nightly prereleases, and the installers are not signed:
 
-On Debian or Ubuntu, download the fork's `.deb` from that release, then:
+- **Windows:** run the `.exe`. If SmartScreen blocks it, choose **More info**, then **Run anyway**.
+- **macOS:** copy the app from the `.dmg` to Applications, then run the command below. The Mac app cannot update itself, so repeat this for each new release.
 
-```bash
-sudo apt install ./T3-Code-*.deb
-```
+  ```bash
+  xattr -dr com.apple.quarantine "/Applications/Pink Code (Nightly).app"
+  ```
+
+- **Linux:** make the `.AppImage` executable, then run it.
+
+Pink Code uses the same `~/.t3` data folder as T3 Code, so your threads and settings carry over. Do not run both apps at once.
 
 ### Command line
 
 This installs the `t3` command. Run `t3` to start the server and open the web app.
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ScriptedAlchemy/t3code/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/naftpink/t3code/main/scripts/install.sh | sh
 ```
 
 On Windows, in PowerShell:
 
 ```powershell
-irm https://raw.githubusercontent.com/ScriptedAlchemy/t3code/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/naftpink/t3code/main/scripts/install.ps1 | iex
 ```
 
 The installer defaults to this fork's Nightly channel. `t3 update` moves to a newer fork release.
@@ -73,30 +68,13 @@ This fork does not publish the `t3` npm package. `npx t3@latest` and `npx t3@nig
 
 ### Phone
 
-The store apps are upstream builds (see below). They connect to a fork server when their protocol version is compatible, but they do not show this fork's client screens; for those, build the mobile app from this repository. Then follow [remote access](./docs/user/remote-access.md) to connect it to your computer.
+This fork does not publish a mobile app. T3 Tools' [iOS app](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824) and [Android app](https://play.google.com/store/apps/details?id=com.t3tools.t3code) can connect to a Pink Code server when their protocol version is compatible, but they do not show this fork's client screens. Follow [remote access](./docs/user/remote-access.md) to connect one to your computer.
 
 ### Sign in to an agent
 
-T3 Code needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
+Pink Code needs one agent that is installed and signed in. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`.
 
-[Provider setup](./docs/user/install.md#providers) has the steps for each agent. [Install T3 Code](./docs/user/install.md) covers nightly builds, AppImage, WSL, and NixOS.
-
-### Upstream distributions
-
-The [hosted web app](https://app.t3.codes), [iOS app](https://apps.apple.com/us/app/t3-code-remote-claude-more/id6787819824), [Android app](https://play.google.com/store/apps/details?id=com.t3tools.t3code), and the package-manager commands below distribute upstream T3 Code. They do not include this fork's client changes. Use the fork's desktop app or bundled web app for its UI; its native mobile changes require a mobile build from this repository.
-
-| Platform   | Command                                                          |
-| ---------- | ---------------------------------------------------------------- |
-| macOS      | `brew install --cask t3-code`                                    |
-| Windows    | `winget install T3Tools.T3Code` or `scoop install extras/t3code` |
-| Arch Linux | `yay -S t3code-bin`                                              |
-| Nix        | `nix profile add github:NixOS/nixpkgs/nixos-unstable#t3code`     |
-
-## "Wait, what are you selling me?"
-
-Nothing. We built T3 Code because we wanted the best possible development experience with agents. We were inspired by existing solutions like the Codex desktop app, Conductor, Claude Desktop and Cursor Glass, but none met our bar.
-
-We wanted something performant, remote-ready, and truly open. If we ever go the wrong direction, we want you to have everything you need to fork the source code and build the tool that you want, under your own name and branding.
+[Provider setup](./docs/user/install.md#providers) has the steps for each agent.
 
 ## Documentation
 
@@ -111,12 +89,7 @@ We wanted something performant, remote-ready, and truly open. If we ever go the 
 
 ## Contributing
 
-We have limited review capacity. Small, focused fixes are the most likely to be merged. Features need an approved discussion first.
-
-- Read [CONTRIBUTING.md](./CONTRIBUTING.md) before you report a bug or open a pull request.
-- Put feature requests in [Ideas](https://github.com/pingdotgg/t3code/discussions/categories/ideas).
-- Build from source with the [development runbook](./docs/operations/00_development.md#first-checkout). The [architecture overview](./docs/internals/01_architecture.md) explains how it works.
-- Get help in [Discord](https://discord.gg/jn4EGJjrvv).
+Report problems in [this fork's issues](https://github.com/naftpink/t3code/issues). Build from source with the [development runbook](./docs/operations/00_development.md#first-checkout). The [architecture overview](./docs/internals/01_architecture.md) explains how it works.
 
 ## License
 

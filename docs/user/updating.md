@@ -3,7 +3,7 @@
 T3 Code clients and servers can run on different machines and must share a compatible orchestration protocol. When a server or provider is behind, the sidebar update button and **Settings → Environments** handle updates.
 
 This fork's desktop and standalone CLI updates come from
-[ScriptedAlchemy/t3code releases](https://github.com/ScriptedAlchemy/t3code/releases).
+[naftpink/t3code releases](https://github.com/naftpink/t3code/releases).
 The fork currently publishes **Nightly** releases. Install the fork's desktop
 app or bundled web app to get its client changes; the upstream hosted web app,
 mobile store apps, and npm package follow separate releases.

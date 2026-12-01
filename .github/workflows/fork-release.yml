@@ -11,11 +11,11 @@ on:
   workflow_dispatch:
     inputs:
       publish:
-        description: Publish a signed nightly release (leave off to validate packaging only)
+        description: Publish a nightly release (leave off to validate packaging only)
         type: boolean
         default: false
       macos_arm64_only:
-        description: Build only the signed macOS arm64 installer for PR validation
+        description: Build only the macOS arm64 installer for PR validation
         type: boolean
         default: false
 
@@ -65,6 +65,9 @@ jobs:
 
       - name: Install bundle dependencies
         run: vp install --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+
+      - name: Apply fork branding
+        run: node branding/apply.mjs --force --translations
 
       # .env.example holds the public T3 Connect identifiers that official
       # builds bake in. release-desktop.yml takes them as inputs.
@@ -172,7 +175,7 @@ jobs:
       version: ${{ needs.bundle.outputs.version }}
       ref: ${{ github.sha }}
       release_channel: nightly
-      require_macos_signing: ${{ github.event_name == 'push' || inputs.publish }}
+      require_macos_signing: false
       relay_client_tracing: false
       clerk_publishable_key: ${{ needs.bundle.outputs.clerk_publishable_key }}
       clerk_jwt_template: ${{ needs.bundle.outputs.clerk_jwt_template }}
@@ -197,7 +200,7 @@ jobs:
       version: ${{ needs.bundle.outputs.version }}
       ref: ${{ github.sha }}
       release_channel: nightly
-      require_macos_signing: true
+      require_macos_signing: false
       relay_client_tracing: false
       clerk_publishable_key: ${{ needs.bundle.outputs.clerk_publishable_key }}
       clerk_jwt_template: ${{ needs.bundle.outputs.clerk_jwt_template }}
@@ -264,7 +267,7 @@ jobs:
           done
           rm -f builder-debug.yml
           shopt -s nullglob
-          archives=(t3-*.tar.gz t3-*.zip T3-Code-*.dmg T3-Code-*.zip T3-Code-*.exe T3-Code-*.AppImage T3-Code-*.deb)
+          archives=(t3-*.tar.gz t3-*.zip Pink-Code-*.dmg Pink-Code-*.zip Pink-Code-*.exe Pink-Code-*.AppImage Pink-Code-*.deb)
           shopt -u nullglob
           if [[ ${#archives[@]} -eq 0 ]]; then
             echo "No release archives were produced." >&2
@@ -285,14 +288,16 @@ jobs:
           cat > notes.md <<EOF
           Built from ${GITHUB_REPOSITORY}@${short_sha}.
 
+          Pink Code is an unofficial fork based on the T3 Code source code. It is not affiliated with, endorsed by, or maintained by T3 Tools, Inc.
+
           Desktop updates come from this fork's GitHub Releases. Keep the app's update channel set to Nightly.
 
-          - **macOS:** install the signed, notarized app from the \`.dmg\`.
-          - **Windows:** run the \`.exe\` installer.
+          - **macOS:** the app is not signed or notarized. Copy it from the \`.dmg\` to Applications, then run \`xattr -dr com.apple.quarantine "/Applications/Pink Code (Nightly).app"\`. It cannot update itself, so install each new release this way.
+          - **Windows:** the \`.exe\` installer is not signed. If SmartScreen blocks it, choose **More info**, then **Run anyway**.
           - **Linux:** make the \`.AppImage\` executable, then run it.
           - **CLI / headless server:** extract the \`t3\` archive for your platform.
 
-          Older preview/source builds have no update feed. Install this release once; subsequent nightly releases are available through the app's Update control.
+          Older preview/source builds have no update feed. Install this release once; on Windows and Linux, subsequent nightly releases are available through the app's Update control.
           EOF
           release_assets=()
           for asset in assets/*; do
@@ -303,6 +308,6 @@ jobs:
           gh release create "v${VERSION}" "${release_assets[@]}" \
             --repo "$GITHUB_REPOSITORY" \
             --target "$GITHUB_SHA" \
-            --title "T3 Code ${VERSION}" \
+            --title "Pink Code ${VERSION}" \
             --notes-file notes.md \
             --prerelease

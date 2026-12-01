@@ -2,8 +2,8 @@
 
 T3 Code runs coding agents on your computer (or server) and lets you control them from the desktop app, web app, or mobile app. Install T3 Code on the machine where your agents will run first.
 
-These instructions install the **ScriptedAlchemy fork**. Its
-[GitHub Releases](https://github.com/ScriptedAlchemy/t3code/releases) currently
+These instructions install the **naftpink fork** (released as **Pink Code**). Its
+[GitHub Releases](https://github.com/naftpink/t3code/releases) currently
 publish Nightly desktop apps and standalone CLI archives with the bundled web app.
 Use these builds for the fork's features. The upstream hosted web app, npm package,
 community packages, and mobile store apps have their own release paths.
@@ -17,11 +17,11 @@ You need at least one installed, authenticated coding agent (provider) before st
 Install the `t3` command to `~/.local/bin`:
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/ScriptedAlchemy/t3code/main/scripts/install.sh | sh
+curl -fsSL https://raw.githubusercontent.com/naftpink/t3code/main/scripts/install.sh | sh
 ```
 
 ```powershell
-irm https://raw.githubusercontent.com/ScriptedAlchemy/t3code/main/scripts/install.ps1 | iex
+irm https://raw.githubusercontent.com/naftpink/t3code/main/scripts/install.ps1 | iex
 ```
 
 This installs the `t3` command to `~/.local/bin`. If that folder is not on your
@@ -59,7 +59,7 @@ or build from this repository to run the fork.
 There is no standalone `t3` binary for Intel Macs—use the desktop app, or build a server from source with `vp` ([development runbook](../operations/00_development.md#first-checkout)):
 
 ```bash
-git clone https://github.com/ScriptedAlchemy/t3code
+git clone https://github.com/naftpink/t3code
 cd t3code && vp i && vp run build:desktop
 node apps/server/dist/bin.mjs
 ```
@@ -67,7 +67,7 @@ node apps/server/dist/bin.mjs
 ## Desktop app
 
 Download your platform's build from the fork's
-[GitHub Releases](https://github.com/ScriptedAlchemy/t3code/releases). Keep
+[GitHub Releases](https://github.com/naftpink/t3code/releases). Keep
 **Settings → About → Update track** on **Nightly**, the track this fork currently
 publishes.
 

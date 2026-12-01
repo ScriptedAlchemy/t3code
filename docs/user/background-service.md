@@ -22,7 +22,7 @@ Running `t3 service install` again repairs a service that `t3 service status`
 reports as broken.
 
 `t3 update` downloads the newest release on your channel from
-[this fork's GitHub releases](https://github.com/ScriptedAlchemy/t3code/releases) and switches `t3`
+[this fork's GitHub releases](https://github.com/naftpink/t3code/releases) and switches `t3`
 and the service to it. Restarting interrupts running agent turns, terminals,
 and remote clients, so it asks first; answer no and the service keeps running
 the old version until you run `t3 service restart`. Pass `--yes` from a

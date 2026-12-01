@@ -68,20 +68,31 @@ Manual dispatch defaults to packaging only; enable `publish` to publish the sele
 Release runs share a queue across refs because every ref updates the same Nightly feed.
 No npm, mobile, relay, or hosted web deployment runs in this workflow.
 
-Publishing requires the macOS signing secrets described below: `CSC_LINK`,
+The workflow publishes these builds as Pink Code. [`branding/apply.mjs`](../../branding/apply.mjs)
+renames the checkout before each build, so the source keeps upstream's names and merges stay
+clean. It leaves text that models read, internal identifiers, the `t3` command, `~/.t3`, and
+the names of services T3 Tools runs unchanged. It fails the build when a targeted edit no longer
+matches. For a local build, run it with `--translations` on a clean tree, build, then restore
+the tree. Mobile and marketing are not rebranded and must not be published from this fork
+until they are.
+
+Publishing needs no certificates. Without them the macOS and Windows installers are
+unsigned: Gatekeeper blocks the Mac app until its quarantine attribute is removed,
+the Mac app cannot update itself, and Windows shows a SmartScreen warning.
+
+To sign and notarize macOS builds, set `CSC_LINK`,
 `CSC_KEY_PASSWORD`, `APPLE_API_KEY`, `APPLE_API_KEY_ID`, `APPLE_API_ISSUER`, and
 `MACOS_PROVISIONING_PROFILE`, plus the `APPLE_TEAM_ID` repository variable. Use a
 Developer ID Application certificate and a profile belonging to the same team.
 Register your own explicit app identifier with Associated Domains and set the
 `MACOS_APP_ID` repository variable to match its provisioning profile; the upstream
 identifier cannot be registered by another Apple team.
-The reusable packaging workflow receives repository secrets and refuses to publish
-an unsigned macOS update. Windows uses Azure Trusted Signing when its existing
-secrets are configured; otherwise its installer is unsigned.
+The reusable packaging workflow signs when all of these are present. Windows uses Azure
+Trusted Signing when its existing secrets are configured; otherwise its installer is unsigned.
 
 Install the first nightly release manually on machines running old preview or source
 builds: those builds have no update feed. Subsequent releases use the app's Update
-control with the Nightly channel. Switching channels stays within the fork; it does
+control with the Nightly channel, except on unsigned macOS builds. Switching channels stays within the fork; it does
 not switch to upstream releases.
 
 ## Pull request macOS previews

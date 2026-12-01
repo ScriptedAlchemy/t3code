@@ -216,6 +216,12 @@ jobs:
           git sparse-checkout set --no-cone '/*' '!/.repos/'
           git -c checkout.workers=0 checkout --detach FETCH_HEAD
 
+      # Runs before the cache keys are hashed. The JS bundle arrives already branded.
+      - name: Apply fork branding
+        if: github.repository != 'pingdotgg/t3code'
+        shell: bash
+        run: node branding/apply.mjs --force
+
       - name: Validate and import macOS signing certificate
         if: inputs.platform == 'mac'
         shell: bash
