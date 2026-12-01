@@ -34,7 +34,6 @@ interface ThreadKindRegistration {
 }
 
 interface ThreadKindDeclaration {
-  readonly pluginId: string;
   readonly releaseId: string;
   readonly declaration: FeatureThreadKindDeclaration;
 }
@@ -192,7 +191,6 @@ const make = Effect.gen(function* () {
           selected.set(
             key,
             Object.freeze({
-              pluginId: release.pluginId,
               releaseId: release.releaseId,
               declaration,
             }),
