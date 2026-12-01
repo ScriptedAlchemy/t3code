@@ -49,6 +49,9 @@ type ThreadPolicyTransportError = EnvironmentRpcFailure<
   | typeof ORCHESTRATION_V2_WS_METHODS.getScopedThreadPolicy
   | typeof ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy
   | typeof ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicy
+  | typeof ORCHESTRATION_V2_WS_METHODS.listThreadPolicyApprovals
+  | typeof ORCHESTRATION_V2_WS_METHODS.respondThreadPolicyApproval
+  | typeof ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicyApproval
 >;
 
 type ThreadPolicyTransport<Output> = Effect.Effect<
@@ -57,7 +60,7 @@ type ThreadPolicyTransport<Output> = Effect.Effect<
   EnvironmentSupervisor.EnvironmentSupervisor
 >;
 
-interface RequestOptions<Input, Output> {
+export interface ThreadPolicyRequestOptions<Input, Output> {
   readonly expectedSession?: RpcSession;
   readonly deadlineMs?: number;
   readonly send?: (session: RpcSession, input: Input) => ThreadPolicyTransport<Output>;
@@ -75,14 +78,14 @@ function captureRequest<Input>(schema: Schema.Codec<Input, unknown>, input: unkn
   return Schema.decodeSync(codec)(Schema.encodeSync(codec)(validated));
 }
 
-const executePolicyRequest = Effect.fn("FeatureClient.threadPolicyRequest")(function* <
+export const executePolicyRequest = Effect.fn("FeatureClient.threadPolicyRequest")(function* <
   Input extends { readonly scope: FeatureScope },
   Output,
 >(
   input: unknown,
   inputSchema: Schema.Codec<Input, unknown>,
   outputSchema: Schema.Codec<Output, unknown>,
-  options: RequestOptions<Input, Output>,
+  options: ThreadPolicyRequestOptions<Input, Output>,
   send: (session: RpcSession, payload: Input) => ThreadPolicyTransport<Output>,
   mutating: boolean,
   validResponse: (response: Output, request: Input) => boolean = () => true,
@@ -197,7 +200,7 @@ export const readFeatureThreadPolicy = Effect.fn("FeatureClient.readThreadPolicy
       readonly beforeRevision?: number;
       readonly limit?: number;
     },
-    options: RequestOptions<ThreadPolicyReadInput, ThreadPolicyState> = {},
+    options: ThreadPolicyRequestOptions<ThreadPolicyReadInput, ThreadPolicyState> = {},
   ) =>
     executePolicyRequest(
       input,
@@ -213,7 +216,7 @@ export const readFeatureThreadPolicy = Effect.fn("FeatureClient.readThreadPolicy
 export const rebindFeatureThreadPolicy = Effect.fn("FeatureClient.rebindThreadPolicy")(
   (
     input: FeatureThreadPolicyRebindRequest,
-    options: RequestOptions<ThreadPolicyRebindRequest, ThreadPolicyRebindResult> = {},
+    options: ThreadPolicyRequestOptions<ThreadPolicyRebindRequest, ThreadPolicyRebindResult> = {},
   ) =>
     executePolicyRequest(
       input,
@@ -230,7 +233,7 @@ export const rebindFeatureThreadPolicy = Effect.fn("FeatureClient.rebindThreadPo
 export const recoverFeatureThreadPolicy = Effect.fn("FeatureClient.recoverThreadPolicy")(
   (
     input: FeatureThreadPolicyRebindRequest,
-    options: RequestOptions<ThreadPolicyRebindRequest, ThreadPolicyRecoveryResult> = {},
+    options: ThreadPolicyRequestOptions<ThreadPolicyRebindRequest, ThreadPolicyRecoveryResult> = {},
   ) =>
     executePolicyRequest(
       input,

@@ -22,6 +22,7 @@ import * as CheckpointStore from "../../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as DomainStore from "../../plugins/DomainStore.ts";
+import * as ThreadPolicyApprovalStore from "../../plugins/ThreadPolicyApprovalStore.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 import * as ThreadManagementService from "../ThreadManagementService.ts";
@@ -270,6 +271,8 @@ export function layerProviderReplay<Transcript extends ProviderReplayTranscript,
   } = {},
 ): Layer.Layer<
   | Orchestrator.OrchestratorV2
+  | ThreadManagementService.ThreadManagementService
+  | ServerSettings.ServerSettingsService
   | EffectWorker.OrchestrationEffectWorkerV2
   | EventSink.EventSinkV2
   | CommandOutputRecorder.CommandOutputRecorder
@@ -314,6 +317,8 @@ export function layerWithRegistry<Error>(
   } = {},
 ): Layer.Layer<
   | Orchestrator.OrchestratorV2
+  | ThreadManagementService.ThreadManagementService
+  | ServerSettings.ServerSettingsService
   | EffectOutbox.EffectOutboxV2
   | EffectWorker.OrchestrationEffectWorkerV2
   | EventSink.EventSinkV2
@@ -383,6 +388,7 @@ export function layerWithRegistry<Error>(
         ).pipe(Layer.provide(ProjectionStore.layer));
   const layerStores = Layer.mergeAll(
     DomainStore.layer,
+    ThreadPolicyApprovalStore.layer,
     EventStore.layer,
     layerProjectionStore,
     ProjectStore.layer,
@@ -643,6 +649,8 @@ export function layerWithRegistry<Error>(
   const layerReplayRuntime = Layer.mergeAll(
     layerEffectOutboxProvided,
     layerOrchestratorProvided,
+    layerThreadManagementProvided,
+    layerServerSettings,
     layerProviderSessionManagerProvided,
     layerEffectWorkerProvided,
     layerEventSinkProvided,

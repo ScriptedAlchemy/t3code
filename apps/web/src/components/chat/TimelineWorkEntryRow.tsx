@@ -35,6 +35,7 @@ import { ChatMarkdownAssetImage } from "./ChatMarkdownMedia";
 import type { ExpandedImagePreview } from "./ExpandedImagePreview";
 import { workGroupImageGallery } from "./markdownImageGallery";
 import { McpSignInAction } from "./McpSignInAction";
+import { ThreadPolicyApprovalCard } from "./ThreadPolicyApprovalCard";
 import * as DateTime from "effect/DateTime";
 import {
   ChevronRightIcon,
@@ -337,6 +338,17 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     setExpanded(next);
   };
   const failureItem = workEntry.projectedItem?.item;
+  if (failureItem?.type === "system_notice" && failureItem.policyApproval !== undefined) {
+    return (
+      <ThreadPolicyApprovalCard
+        key={`${ctx.activeThreadEnvironmentId}:${failureItem.policyApproval.id}`}
+        environmentId={ctx.activeThreadEnvironmentId}
+        threadId={threadRef?.threadId ?? null}
+        approval={failureItem.policyApproval}
+        local={workEntry.projectedItem?.visibility === "local"}
+      />
+    );
+  }
   const pendingApproval =
     failureItem?.type === "approval_request"
       ? ctx.pendingApprovals.get(failureItem.requestId)

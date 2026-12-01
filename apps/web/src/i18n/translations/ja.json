@@ -13171,5 +13171,15 @@
   "c92ca6d427aa7a3f": "This provider's plugin is unavailable in this client.",
   "af3f8662f74980d2": "This provider's plugin is unavailable on this device.",
   "77933cfe309bee66": "The client and device need the same provider plugin release.",
-  "3f1d373792f58942": "A composer extension could not validate this message."
+  "3f1d373792f58942": "A composer extension could not validate this message.",
+  "6000065dab7815ee": "状態を確認",
+  "a223243989b0ce86": "回答を再送信",
+  "901e31add5842c65": "承認済み",
+  "805c0f294e8cac51": "利用できなくなりました",
+  "06f30fded7327579": "回答するには元のスレッドを開いてください。",
+  "24b8b326fe6415dd": "保存済みの回答が見つかりませんでした。この回答を再送信するか、状態をもう一度確認してください。",
+  "f8d74a70cac08a67": "回答が保存されている可能性があります。再度回答する前に状態を確認してください。",
+  "b150f9aae62b969a": "回答を保存中…",
+  "064d81c444b9172c": "この接続では、このリクエストを承認または拒否できません。",
+  "88f2a0b2c7aee463": "回答は受け付けられませんでした。リクエストが変更された可能性があります。"
 }

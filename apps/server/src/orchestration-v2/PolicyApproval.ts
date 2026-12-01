@@ -1,0 +1,231 @@
+import {
+  EventId,
+  OrchestrationV2Command,
+  ThreadPolicyRefusal,
+  TurnItemId,
+  threadPolicyBindingOf,
+  type CommandId,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ServerCommand,
+  type ThreadId,
+  type ThreadPolicyApproval,
+  type ThreadPolicyScope,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+import { canonicalJson, stableId } from "../plugins/DomainPlanner.ts";
+import { StoredApproval } from "../plugins/ThreadPolicyApprovalStore.ts";
+import { CapturedRoutingApproval } from "../plugins/ThreadPolicyRouting.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+
+export const RequestPrincipal = Context.Reference<string>(
+  "t3/orchestration-v2/PolicyApproval/RequestPrincipal",
+  { defaultValue: () => "host" },
+);
+
+export const SourceFingerprint = Context.Reference<string | undefined>(
+  "t3/orchestration-v2/PolicyApproval/SourceFingerprint",
+  { defaultValue: () => undefined },
+);
+
+export const ProposalsAllowed = Context.Reference<boolean>(
+  "t3/orchestration-v2/PolicyApproval/ProposalsAllowed",
+  { defaultValue: () => true },
+);
+
+export function sourceFingerprint(command: OrchestrationV2Command): string {
+  return stableId("thread-policy-approval-source", canonicalJson(command));
+}
+
+export const ApprovalPayload = Schema.Struct({
+  command: OrchestrationV2Command,
+  routing: CapturedRoutingApproval,
+  witness: Schema.String.check(Schema.isMaxLength(1_048_576)),
+  sourceFingerprint: Schema.optionalKey(
+    Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128)),
+  ),
+});
+export type ApprovalPayload = typeof ApprovalPayload.Type;
+
+const payloadCodec = Schema.fromJsonString(ApprovalPayload);
+const encodePayload = Schema.encodeSync(payloadCodec);
+const decodePayload = Schema.decodeSync(payloadCodec);
+const decodeJson = Schema.decodeSync(Schema.fromJsonString(Schema.Json));
+const encodeJson = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
+const decodeStored = Schema.decodeSync(StoredApproval);
+
+export function supportsSource(
+  command: OrchestrationV2ServerCommand,
+): command is Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> {
+  return (
+    command.type === "message.dispatch" &&
+    (command.dispatchMode.type === "start_immediately" ||
+      command.dispatchMode.type === "queue_after_active") &&
+    command.restartContinuationOfRunId === undefined &&
+    command.usageLimitContinuationOfRunId === undefined &&
+    command.manualContinuationOfRunId === undefined &&
+    command.steerFollowUpOfRunId === undefined &&
+    command.steerFollowUpAfterRunOrdinal === undefined &&
+    command.usageLimitRecoveryRequestId === undefined &&
+    command.delegatedCompletion === undefined &&
+    command.notification === undefined &&
+    command.guestMessageId === undefined &&
+    command.idleCompaction === undefined &&
+    (command.deliveryIntent === undefined || command.deliveryIntent === "auto")
+  );
+}
+
+export const readWitness = Effect.fn("PolicyApproval.readWitness")(function* (threadId: ThreadId) {
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const thread = yield* projections.getThread(threadId);
+  const records = yield* projections.getThreadRecords(threadId, ["runs", "runtimeRequests"], {
+    runStatuses: ["preparing", "queued", "starting", "running", "waiting"],
+    latestRunLimit: 1,
+    runLimit: 257,
+    runtimeRequestStatuses: ["pending"],
+  });
+  if (
+    records.runs.length > 256 ||
+    records.runtimeRequests.length > 256 ||
+    thread.deletedAt !== null ||
+    thread.archivedAt !== null ||
+    thread.lineage.relationshipToParent === "subagent"
+  )
+    return yield* new ThreadPolicyRefusal({ threadId, reason: "stale-decision" });
+  // Streaming and presentation writes advance core revisions. Only state that can
+  // change admission belongs in the durable witness; fresh revisions fence commit.
+  return canonicalJson({
+    thread: {
+      id: thread.id,
+      createdAt: DateTime.formatIso(thread.createdAt),
+      projectId: thread.projectId,
+      binding: threadPolicyBindingOf(thread),
+      providerInstanceId: thread.providerInstanceId,
+      modelSelection: thread.modelSelection,
+      runtimeMode: thread.runtimeMode,
+      interactionMode: thread.interactionMode,
+      branch: thread.branch,
+      worktreePath: thread.worktreePath,
+      activeProviderThreadId: thread.activeProviderThreadId,
+      historyOrigin: thread.historyOrigin,
+      linkOrigin: thread.linkOrigin,
+      delegatedFrom: thread.delegatedFrom,
+      workflowRun: thread.workflowRun,
+      lineage: thread.lineage,
+      forkedFrom: thread.forkedFrom,
+      toolOverrides: thread.toolOverrides,
+      limitRecovery: thread.limitRecovery,
+      rollbackRequestId: thread.rollbackRequestId,
+    },
+    runs: records.runs.map((run) => ({
+      id: run.id,
+      ordinal: run.ordinal,
+      status: run.status,
+      providerInstanceId: run.providerInstanceId,
+      modelSelection: run.modelSelection,
+      providerThreadId: run.providerThreadId,
+      rootNodeId: run.rootNodeId,
+      activeAttemptId: run.activeAttemptId,
+      userMessageId: run.userMessageId,
+      queueHeld: run.queueHeld,
+      queuePosition: run.queuePosition,
+      explicitQueue: run.explicitQueue,
+      steerWhenReadyRunId: run.steerWhenReadyRunId,
+      checkpointId: run.checkpointId,
+      contextHandoffId: run.contextHandoffId,
+      policyWork: run.policyWork,
+      delegatedTaskId: run.delegatedTaskId,
+    })),
+    requests: records.runtimeRequests,
+  });
+});
+
+export function readPayload(record: StoredApproval): ApprovalPayload {
+  const payload = decodePayload(encodeJson(record.payload));
+  if (
+    !supportsSource(payload.command) ||
+    payload.command.commandId !== record.sourceCommandId ||
+    payload.command.threadId !== record.scope.threadId ||
+    payload.routing.request.command.commandId !== record.sourceCommandId ||
+    canonicalJson(payload.routing.binding) !== canonicalJson(record.binding)
+  )
+    throw new ThreadPolicyRefusal({ threadId: record.scope.threadId, reason: "invalid-decision" });
+  return payload;
+}
+
+export function createProposal(input: {
+  readonly scope: ThreadPolicyScope;
+  readonly command: OrchestrationV2Command;
+  readonly routing: CapturedRoutingApproval;
+  readonly witness: string;
+  readonly summary: string;
+  readonly principal: string;
+  readonly sourceFingerprint?: string;
+  readonly now: DateTime.Utc;
+}): StoredApproval {
+  const payload = decodeJson(
+    encodePayload({
+      command: input.command,
+      routing: input.routing,
+      witness: input.witness,
+      ...(input.sourceFingerprint === undefined
+        ? {}
+        : { sourceFingerprint: input.sourceFingerprint }),
+    }),
+  );
+  const requestedAt = DateTime.formatIso(input.now);
+  const immutable = {
+    scope: input.scope,
+    sourceCommandId: input.command.commandId,
+    binding: input.routing.binding,
+    summary: input.summary,
+    requestedAt,
+    expiresAt: DateTime.formatIso(DateTime.add(input.now, { hours: 24 })),
+    payload,
+    requestingPrincipal: input.principal,
+  };
+  return decodeStored({
+    ...immutable,
+    id: stableId("thread-policy-approval", canonicalJson(input.scope), input.command.commandId),
+    digest: stableId("thread-policy-approval-digest", canonicalJson(immutable)),
+    status: "pending",
+  });
+}
+
+export function notice(
+  approval: ThreadPolicyApproval,
+  commandId: CommandId,
+  now: DateTime.Utc,
+): OrchestrationV2DomainEvent {
+  return {
+    type: "turn-item.updated",
+    id: EventId.make(
+      stableId("thread-policy-approval-event", approval.id, approval.status, commandId),
+    ),
+    threadId: approval.scope.threadId,
+    occurredAt: now,
+    payload: {
+      type: "system_notice",
+      id: TurnItemId.make(stableId("thread-policy-approval-notice", approval.id)),
+      threadId: approval.scope.threadId,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 0,
+      status: "completed",
+      title: "Approval requested",
+      startedAt: DateTime.makeUnsafe(approval.requestedAt),
+      completedAt: now,
+      updatedAt: now,
+      message: approval.summary,
+      policyApproval: approval,
+      level: "info",
+    },
+  };
+}

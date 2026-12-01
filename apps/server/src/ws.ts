@@ -14,6 +14,7 @@ import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequ
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
+import * as PolicyApproval from "./orchestration-v2/PolicyApproval.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
@@ -2110,7 +2111,14 @@ export const layerWsRpc = (
                             currentSession.scopes.includes(AuthProvidersManageScope),
                         },
                       )
-                  ).pipe(Effect.provide(intakeContext)),
+                  ).pipe(
+                    Effect.provideService(PolicyApproval.RequestPrincipal, currentSessionId),
+                    Effect.provideService(
+                      ServerEnvironment.ServerEnvironmentIdentity,
+                      serverEnvironment,
+                    ),
+                    Effect.provide(intakeContext),
+                  ),
                 )
                 .pipe(
                   Effect.tap((result) =>
@@ -2171,6 +2179,36 @@ export const layerWsRpc = (
         [ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicy]: (input) =>
           threadManagement
             .recoverThreadPolicy(input, currentSession.scopes)
+            .pipe(
+              Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, serverEnvironment),
+            ),
+        [ORCHESTRATION_V2_WS_METHODS.listThreadPolicyApprovals]: (input) =>
+          threadManagement
+            .listThreadPolicyApprovals(input, currentSession.scopes)
+            .pipe(
+              Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, serverEnvironment),
+            ),
+        [ORCHESTRATION_V2_WS_METHODS.respondThreadPolicyApproval]: (input) =>
+          startup
+            .enqueueCommand(
+              threadManagement
+                .respondThreadPolicyApproval(input, currentSession.scopes, currentSessionId)
+                .pipe(
+                  Effect.provideService(
+                    ServerEnvironment.ServerEnvironmentIdentity,
+                    serverEnvironment,
+                  ),
+                ),
+            )
+            .pipe(
+              Effect.catchTags({
+                ServerRuntimeStartupError: () =>
+                  new ThreadPolicyOperationError({ code: "unavailable" }),
+              }),
+            ),
+        [ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicyApproval]: (input) =>
+          threadManagement
+            .recoverThreadPolicyApproval(input, currentSession.scopes, currentSessionId)
             .pipe(
               Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, serverEnvironment),
             ),
@@ -2361,6 +2399,11 @@ export const layerWsRpc = (
                         createdBy: "user",
                         creationSource: input.creationSource ?? "web",
                       }),
+                    ),
+                    Effect.provideService(PolicyApproval.RequestPrincipal, currentSessionId),
+                    Effect.provideService(
+                      ServerEnvironment.ServerEnvironmentIdentity,
+                      serverEnvironment,
                     ),
                     Effect.provide(intakeContext),
                   ),

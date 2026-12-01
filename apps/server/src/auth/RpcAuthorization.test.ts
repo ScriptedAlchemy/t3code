@@ -42,6 +42,70 @@ import * as RpcAuthorization from "./RpcAuthorization.ts";
 
 describe("RPC authorization scopes", () => {
   it.effect(
+    "allows reading approvals but gates decisions and receipt recovery before handlers",
+    () =>
+      Effect.gen(function* () {
+        const list = ORCHESTRATION_V2_WS_METHODS.listThreadPolicyApprovals;
+        const respond = ORCHESTRATION_V2_WS_METHODS.respondThreadPolicyApproval;
+        const recover = ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicyApproval;
+        const group = WsRpcGroup.omit(
+          ...[...WsRpcGroup.requests.keys()].filter(
+            (
+              tag,
+            ): tag is Exclude<
+              keyof typeof RPC_REQUIRED_SCOPES,
+              typeof list | typeof respond | typeof recover
+            > => tag !== list && tag !== respond && tag !== recover,
+          ),
+        );
+        let mutationsInvoked = 0;
+        const deniedHandler = Effect.sync(() => {
+          mutationsInvoked += 1;
+        }).pipe(Effect.andThen(Effect.die("An unauthorized approval handler ran.")));
+        const handlers = group.toLayer({
+          [list]: () => Effect.succeed([]),
+          [respond]: () => deniedHandler,
+          [recover]: () => deniedHandler,
+        });
+        const client = yield* RpcTest.makeClient(group).pipe(
+          Effect.provide(
+            Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope])),
+          ),
+        );
+        const request = {
+          commandId: CommandId.make("approval:authorization"),
+          proposalId: "approval:proposal",
+          digest: "approval:digest",
+          decision: "approve" as const,
+          scope: {
+            environmentId: EnvironmentId.make("environment:scope"),
+            projectId: ProjectId.make("project:scope"),
+            threadId: ThreadId.make("thread:scope"),
+          },
+        };
+        expect(yield* client[list]({ scope: request.scope })).toEqual([]);
+        expect(yield* client[respond](request).pipe(Effect.flip)).toMatchObject({
+          _tag: "EnvironmentAuthorizationError",
+          requiredPermission: AuthOrchestrationOperateScope,
+        });
+        expect(yield* client[recover](request).pipe(Effect.flip)).toMatchObject({
+          _tag: "EnvironmentAuthorizationError",
+          requiredPermission: AuthOrchestrationOperateScope,
+        });
+        expect(mutationsInvoked).toBe(0);
+        const unauthorizedClient = yield* RpcTest.makeClient(group).pipe(
+          Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([]))),
+        );
+        expect(
+          yield* unauthorizedClient[list]({ scope: request.scope }).pipe(Effect.flip),
+        ).toMatchObject({
+          _tag: "EnvironmentAuthorizationError",
+          requiredPermission: AuthOrchestrationReadScope,
+        });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
     "rejects scoped policy mutations and receipt recovery before invoking their handlers",
     () =>
       Effect.gen(function* () {
