@@ -42,28 +42,33 @@ export interface TaskPreparation {
   readonly coreRevisions: ReadonlyArray<DomainStore.CoreRevision>;
 }
 
-interface DomainCommitShape {
-  readonly execute: (
-    input: PluginCommandInput,
-    principal: FeaturePrincipal,
-  ) => Effect.Effect<PluginCommandResult, PluginCommandError>;
-  readonly snapshot: (
-    identity: DomainStore.DomainIdentity,
-  ) => Effect.Effect<FeatureDomainSnapshot, DomainStore.DomainError>;
-  readonly readCommitted: (
-    input: DomainStore.DomainIdentity & { readonly afterCursor?: number; readonly limit?: number },
-  ) => Effect.Effect<ReadonlyArray<DomainStore.DomainObservation>, DomainStore.DomainError>;
-  readonly prepareTask: (
-    claim: FeatureTaskClaim,
-  ) => Effect.Effect<TaskPreparation, DomainStore.DomainError>;
-  readonly completeTask: (
-    input: TaskPreparation & { readonly claim: FeatureTaskClaim; readonly plan: FeatureDomainPlan },
-  ) => Effect.Effect<boolean, DomainStore.DomainError>;
-}
-
-export class DomainCommit extends Context.Service<DomainCommit, DomainCommitShape>()(
-  "t3/plugins/DomainCommit",
-) {}
+export class DomainCommit extends Context.Service<
+  DomainCommit,
+  {
+    readonly execute: (
+      input: PluginCommandInput,
+      principal: FeaturePrincipal,
+    ) => Effect.Effect<PluginCommandResult, PluginCommandError>;
+    readonly snapshot: (
+      identity: DomainStore.DomainIdentity,
+    ) => Effect.Effect<FeatureDomainSnapshot, DomainStore.DomainError>;
+    readonly readCommitted: (
+      input: DomainStore.DomainIdentity & {
+        readonly afterCursor?: number;
+        readonly limit?: number;
+      },
+    ) => Effect.Effect<ReadonlyArray<DomainStore.DomainObservation>, DomainStore.DomainError>;
+    readonly prepareTask: (
+      claim: FeatureTaskClaim,
+    ) => Effect.Effect<TaskPreparation, DomainStore.DomainError>;
+    readonly completeTask: (
+      input: TaskPreparation & {
+        readonly claim: FeatureTaskClaim;
+        readonly plan: FeatureDomainPlan;
+      },
+    ) => Effect.Effect<boolean, DomainStore.DomainError>;
+  }
+>()("t3/plugins/DomainCommit") {}
 
 const isDomainError = Schema.is(DomainStore.DomainError);
 const fail = (operation: string, reason: DomainStore.DomainError["reason"], cause?: unknown) =>
@@ -206,7 +211,7 @@ export const layer = Layer.effect(
           : { expectedRevision: request.expectedRevision }),
       });
 
-    const execute: DomainCommitShape["execute"] = Effect.fn("DomainCommit.execute")(
+    const execute: DomainCommit["Service"]["execute"] = Effect.fn("DomainCommit.execute")(
       function* (input, principal) {
         const requestId = isRequestId(input.requestId) ? input.requestId : "invalid-request";
         const commandId = isCommandId(input.commandId)
@@ -377,59 +382,58 @@ export const layer = Layer.effect(
       },
     );
 
-    const prepareTask: DomainCommitShape["prepareTask"] = Effect.fn("DomainCommit.prepareTask")(
-      function* (input) {
-        const claim = yield* decodeClaim(input).pipe(
-          Effect.mapError((cause) => fail("prepare-task", "invalid-input", cause)),
-        );
-        const registration = yield* registrationFor(claim.pluginId, claim.domainId);
-        if (registration.generation !== claim.generation)
-          return yield* fail("prepare-task", "stale");
-        // Finalization can enqueue the first task before any user command installs its domain.
-        yield* store.install(claim.pluginId, registration.domain.declaration);
-        const snapshot = yield* readSnapshot(claim);
-        return {
-          snapshot,
-          logicalTime: DateTime.formatIso(yield* DateTime.now),
-          allocatedIds: DomainPlanner.allocateIds(claim.taskId),
-          coreRevisions: yield* readSet(claim.scope, snapshot),
-        };
-      },
-    );
+    const prepareTask: DomainCommit["Service"]["prepareTask"] = Effect.fn(
+      "DomainCommit.prepareTask",
+    )(function* (input) {
+      const claim = yield* decodeClaim(input).pipe(
+        Effect.mapError((cause) => fail("prepare-task", "invalid-input", cause)),
+      );
+      const registration = yield* registrationFor(claim.pluginId, claim.domainId);
+      if (registration.generation !== claim.generation) return yield* fail("prepare-task", "stale");
+      // Finalization can enqueue the first task before any user command installs its domain.
+      yield* store.install(claim.pluginId, registration.domain.declaration);
+      const snapshot = yield* readSnapshot(claim);
+      return {
+        snapshot,
+        logicalTime: DateTime.formatIso(yield* DateTime.now),
+        allocatedIds: DomainPlanner.allocateIds(claim.taskId),
+        coreRevisions: yield* readSet(claim.scope, snapshot),
+      };
+    });
 
-    const completeTask: DomainCommitShape["completeTask"] = Effect.fn("DomainCommit.completeTask")(
-      function* (input) {
-        const registration = registry.get(input.claim.pluginId, input.claim.domainId);
-        if (registration === undefined || registration.generation !== input.claim.generation)
-          return false;
-        const thread = yield* validateScope(input.claim.scope);
-        const plan = yield* decodePlan(input.plan).pipe(
-          Effect.mapError((cause) => fail("complete-task", "invalid-input", cause)),
-        );
-        const coreRevisions = yield* extendReadSet(input.claim.scope, input.coreRevisions, plan);
-        const commandId = DomainPlanner.stableId("task-result", input.claim.taskId);
-        const compiled = yield* compile({
-          registration,
-          snapshot: input.snapshot,
-          thread,
-          coreRevisions,
-          commandId,
-          commandName: "task.complete",
-          commandVersion: "1",
-          fingerprint: commandId,
-          logicalTime: input.logicalTime,
-          plan,
-          taskClaim: input.claim,
-        });
-        return yield* sink.commitFeatureCommand(compiled).pipe(
-          Effect.as(true),
-          Effect.catchIf(
-            (error) => error.reason === "stale",
-            () => Effect.succeed(false),
-          ),
-        );
-      },
-    );
+    const completeTask: DomainCommit["Service"]["completeTask"] = Effect.fn(
+      "DomainCommit.completeTask",
+    )(function* (input) {
+      const registration = registry.get(input.claim.pluginId, input.claim.domainId);
+      if (registration === undefined || registration.generation !== input.claim.generation)
+        return false;
+      const thread = yield* validateScope(input.claim.scope);
+      const plan = yield* decodePlan(input.plan).pipe(
+        Effect.mapError((cause) => fail("complete-task", "invalid-input", cause)),
+      );
+      const coreRevisions = yield* extendReadSet(input.claim.scope, input.coreRevisions, plan);
+      const commandId = DomainPlanner.stableId("task-result", input.claim.taskId);
+      const compiled = yield* compile({
+        registration,
+        snapshot: input.snapshot,
+        thread,
+        coreRevisions,
+        commandId,
+        commandName: "task.complete",
+        commandVersion: "1",
+        fingerprint: commandId,
+        logicalTime: input.logicalTime,
+        plan,
+        taskClaim: input.claim,
+      });
+      return yield* sink.commitFeatureCommand(compiled).pipe(
+        Effect.as(true),
+        Effect.catchIf(
+          (error) => error.reason === "stale",
+          () => Effect.succeed(false),
+        ),
+      );
+    });
 
     return DomainCommit.of({
       execute,
