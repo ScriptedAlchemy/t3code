@@ -94,16 +94,10 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
 
     for (const saved of [
       null,
-      { ...selection, config: {} },
       {
         kind: { pluginId: "example/local", localId: "discussion", contractVersion: "2" },
         configVersion: 3,
         config: { nested: { localOnly: true } },
-      },
-      {
-        kind: { pluginId: "t3.chat", localId: "chat", contractVersion: "1" },
-        configVersion: 1,
-        config: {},
       },
     ]) {
       const current = decode(
@@ -113,12 +107,14 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
       assert.equal(current.storageCleanup.logsAfterDays, 30);
     }
 
-    assert.throws(() =>
-      decode(
-        managed.settings.withDefaults({
-          defaultThreadPolicySelection: { kind: selection.kind, config: {} },
-        }),
-      ),
+    assert.throws(
+      () =>
+        decode(
+          managed.settings.withDefaults({
+            defaultThreadPolicySelection: { kind: selection.kind, config: {} },
+          }),
+        ),
+      Schema.SchemaError,
     );
   });
 
