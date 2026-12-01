@@ -5,7 +5,6 @@ import {
   type OrchestrationV2AppThread,
   type ThreadId,
 } from "@t3tools/contracts";
-import type { FeatureDomainImplementation } from "@t3tools/plugin-api/feature-domain";
 import type { FeatureThreadContinuationObservation } from "@t3tools/plugin-api/feature-thread-policy";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -24,6 +23,7 @@ import {
 } from "./ThreadPolicyPlanner.ts";
 import { captureRelatedWork } from "./ThreadPolicyRelatedWork.ts";
 import type * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
+import { mapDomainReason, stateValidatorFor } from "./ThreadPolicyRouting.ts";
 
 type PreparedContinuationPlan = DomainPlanner.CompiledDomainPlan & {
   readonly relatedWorkOperations: ReadonlyArray<PreparedRelatedWorkOperation>;
@@ -63,36 +63,7 @@ export class ThreadPolicyContinuation extends Context.Service<
   }
 >()("t3/plugins/ThreadPolicyContinuation") {}
 
-const stateValidators = new WeakMap<
-  FeatureDomainImplementation,
-  ReturnType<typeof Schema.decodeUnknownResult>
->();
-const stateValidatorFor = (domain: FeatureDomainImplementation) => {
-  const existing = stateValidators.get(domain);
-  if (existing !== undefined) return existing;
-  const compiled = Schema.decodeUnknownResult(domain.state);
-  stateValidators.set(domain, compiled);
-  return compiled;
-};
 const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
-
-const mapDomainReason = (error: DomainStore.DomainError): ThreadPolicyRefusal["reason"] => {
-  switch (error.reason) {
-    case "conflict":
-    case "stale":
-      return "stale-decision";
-    case "incompatible":
-      return "incompatible";
-    case "invalid-input":
-    case "invalid-scope":
-    case "command-conflict":
-      return "invalid-decision";
-    case "refused":
-      return "refused";
-    default:
-      return "unavailable";
-  }
-};
 
 export const layer = Layer.effect(
   ThreadPolicyContinuation,
