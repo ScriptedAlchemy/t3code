@@ -52,6 +52,8 @@ on:
       - apps/server/src/persistence/Migrations/124_FeatureContextDeliveries.ts
       - apps/server/src/persistence/Migrations/125_ThreadPolicyBindings*
       - apps/server/src/persistence/Migrations/126_ThreadPolicyCommands*
+      - apps/server/src/persistence/OrchestrationCommandReceipts*
+      - apps/server/src/orchestration-v2/CommandReceiptStore*
       - apps/server/src/orchestration-v2/ThreadPolicyCommand*
       - apps/server/src/orchestration-v2/ThreadPolicyProjection*
       - apps/server/src/orchestration-v2/ThreadPolicy.integration.test.ts
@@ -116,6 +118,7 @@ on:
       - packages/client-runtime/src/rpc/featureOperations*
       - packages/client-runtime/src/rpc/featureCommands*
       - packages/client-runtime/src/rpc/featureSubscriptions*
+      - packages/client-runtime/src/rpc/threadPolicies*
       - packages/client-runtime/src/rpc/client.ts
       - packages/provider-grok/**
       - packages/provider-fixture/**
@@ -203,7 +206,7 @@ jobs:
           fi
           printf 'Task detail command exit status: %s\n\n' "$details_status" >> "$diagnostic_log"
           compiler_status=0
-          for project in evals apps/server; do
+          for project in packages/client-runtime apps/web evals apps/server; do
             printf '\nSibling compiler project: %s\n' "$project" >> "$diagnostic_log"
             if node_modules/.bin/effect-tsgo tsc@7.1.0-beta --noEmit --pretty false -p "$project/tsconfig.json" >> "$diagnostic_log" 2>&1; then
               project_status=0

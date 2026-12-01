@@ -2,6 +2,7 @@ import {
   AgentToolsListError,
   GitCommandError,
   OrchestrationDispatchCommandError,
+  ThreadPolicyOperationError,
   ThreadPolicyRefusal,
 } from "@t3tools/contracts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- A synchronous digest inside the pure provider mapping.
@@ -2150,16 +2151,23 @@ export const layerWsRpc = (
               Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, serverEnvironment),
             ),
         [ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy]: (input) =>
-          startup.enqueueCommand(
-            threadManagement
-              .rebindThreadPolicy(input, currentSession.scopes)
-              .pipe(
-                Effect.provideService(
-                  ServerEnvironment.ServerEnvironmentIdentity,
-                  serverEnvironment,
+          startup
+            .enqueueCommand(
+              threadManagement
+                .rebindThreadPolicy(input, currentSession.scopes)
+                .pipe(
+                  Effect.provideService(
+                    ServerEnvironment.ServerEnvironmentIdentity,
+                    serverEnvironment,
+                  ),
                 ),
-              ),
-          ),
+            )
+            .pipe(
+              Effect.catchTags({
+                ServerRuntimeStartupError: () =>
+                  new ThreadPolicyOperationError({ code: "unavailable" }),
+              }),
+            ),
         [ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicy]: (input) =>
           threadManagement
             .recoverThreadPolicy(input, currentSession.scopes)

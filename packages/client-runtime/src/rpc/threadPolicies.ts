@@ -29,6 +29,7 @@ import type { EnvironmentRegistry } from "../connection/registry.ts";
 import * as EnvironmentSupervisor from "../connection/supervisor.ts";
 import { createEnvironmentRpcCommand } from "../state/runtime.ts";
 import { currentSession, requestInSession } from "./client.ts";
+import type { EnvironmentRpcFailure } from "./client.ts";
 import type { RpcSession } from "./session.ts";
 
 class ThreadPolicyClientFailure extends Schema.TaggedError<ThreadPolicyClientFailure>()(
@@ -44,10 +45,22 @@ class ThreadPolicyClientFailure extends Schema.TaggedError<ThreadPolicyClientFai
   },
 ) {}
 
+type ThreadPolicyTransportError = EnvironmentRpcFailure<
+  | typeof ORCHESTRATION_V2_WS_METHODS.getScopedThreadPolicy
+  | typeof ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy
+  | typeof ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicy
+>;
+
+type ThreadPolicyTransport<Output> = Effect.Effect<
+  Output,
+  ThreadPolicyTransportError,
+  EnvironmentSupervisor.EnvironmentSupervisor
+>;
+
 interface RequestOptions<Input, Output> {
   readonly expectedSession?: RpcSession;
   readonly deadlineMs?: number;
-  readonly send?: (session: RpcSession, input: Input) => Effect.Effect<Output, unknown>;
+  readonly send?: (session: RpcSession, input: Input) => ThreadPolicyTransport<Output>;
 }
 
 const isScope = Schema.is(ThreadPolicyScope);
@@ -55,6 +68,12 @@ const isOperationError = Schema.is(ThreadPolicyOperationError);
 const isAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 const isClientFailure = Schema.is(ThreadPolicyClientFailure);
 const sameSelection = Schema.toEquivalence(ThreadPolicySelection);
+
+function captureRequest<Input>(schema: Schema.Codec<Input, unknown>, input: unknown): Input {
+  const validated = Schema.decodeSync(schema, { onExcessProperty: "error" })(input);
+  const codec = Schema.fromJsonString(schema);
+  return Schema.decodeSync(codec)(Schema.encodeSync(codec)(validated));
+}
 
 const executePolicyRequest = Effect.fn("FeatureClient.threadPolicyRequest")(function* <
   Input extends { readonly scope: FeatureScope },
@@ -64,7 +83,7 @@ const executePolicyRequest = Effect.fn("FeatureClient.threadPolicyRequest")(func
   inputSchema: Schema.Codec<Input, unknown>,
   outputSchema: Schema.Codec<Output, unknown>,
   options: RequestOptions<Input, Output>,
-  send: (session: RpcSession, payload: Input) => Effect.Effect<Output, unknown>,
+  send: (session: RpcSession, payload: Input) => ThreadPolicyTransport<Output>,
   mutating: boolean,
   validResponse: (response: Output, request: Input) => boolean = () => true,
 ): Effect.fn.Return<
@@ -91,13 +110,7 @@ const executePolicyRequest = Effect.fn("FeatureClient.threadPolicyRequest")(func
     if (typeof input !== "object" || input === null || !("scope" in input) || !isScope(input.scope))
       return yield* new ThreadPolicyClientFailure({ code: "invalid-scope" });
     const payload = yield* Effect.try({
-      try: () => {
-        const validated = Schema.decodeUnknownSync(inputSchema, { onExcessProperty: "error" })(
-          input,
-        );
-        const codec = Schema.fromJsonString(inputSchema);
-        return Schema.decodeSync(codec)(Schema.encodeSync(codec)(validated));
-      },
+      try: () => captureRequest(inputSchema, input),
       catch: () => new ThreadPolicyClientFailure({ code: "invalid-input" }),
     });
     threadId = payload.scope.threadId;
@@ -116,7 +129,7 @@ const executePolicyRequest = Effect.fn("FeatureClient.threadPolicyRequest")(func
         return yield* new ThreadPolicyClientFailure({ code: "unavailable" });
       dispatched = true;
       const response = yield* options.send?.(session, payload) ?? send(session, payload);
-      const decoded = yield* Schema.decodeUnknownEffect(outputSchema)(response).pipe(
+      const decoded = yield* Schema.decodeEffect(outputSchema)(response).pipe(
         Effect.mapError(() => new ThreadPolicyClientFailure({ code: "internal" })),
       );
       if (!validResponse(decoded, payload))
@@ -234,57 +247,76 @@ export const recoverFeatureThreadPolicy = Effect.fn("FeatureClient.recoverThread
 export function createThreadPolicyTransports<R, E>(
   runtime: Atom.AtomRuntime<EnvironmentRegistry | R, E>,
 ) {
+  const read = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:commands:thread-policy:read",
+    tag: ORCHESTRATION_V2_WS_METHODS.getScopedThreadPolicy,
+    execute: Effect.fn("FeatureClient.threadPolicyReadTransport")(function* (
+      input: ThreadPolicyReadInput & { readonly expectedSession: RpcSession },
+    ) {
+      const session = yield* currentSession();
+      if (session !== input.expectedSession)
+        return yield* new ThreadPolicyOperationError({ code: "unavailable" });
+      const { expectedSession: _session, ...payload } = input;
+      return yield* requestInSession(
+        session,
+        ORCHESTRATION_V2_WS_METHODS.getScopedThreadPolicy,
+        payload,
+      );
+    }),
+  });
+  const rebind = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:commands:thread-policy:rebind",
+    tag: ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy,
+    execute: Effect.fn("FeatureClient.threadPolicyRebindTransport")(function* (
+      input: ThreadPolicyRebindRequest & { readonly expectedSession: RpcSession },
+    ) {
+      const session = yield* currentSession();
+      if (session !== input.expectedSession)
+        return yield* new ThreadPolicyOperationError({ code: "unavailable" });
+      const { expectedSession: _session, ...payload } = input;
+      return yield* requestInSession(
+        session,
+        ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy,
+        payload,
+      );
+    }),
+  });
+  const recover = createEnvironmentRpcCommand(runtime, {
+    label: "environment-data:commands:thread-policy:recover",
+    tag: ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicy,
+    execute: Effect.fn("FeatureClient.threadPolicyRecoveryTransport")(function* (
+      input: ThreadPolicyRebindRequest & { readonly expectedSession: RpcSession },
+    ) {
+      const session = yield* currentSession();
+      if (session !== input.expectedSession)
+        return yield* new ThreadPolicyOperationError({ code: "unavailable" });
+      const { expectedSession: _session, ...payload } = input;
+      return yield* requestInSession(
+        session,
+        ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicy,
+        payload,
+      );
+    }),
+  });
+  const transportError = (error: unknown) =>
+    isOperationError(error) || isAuthorizationError(error)
+      ? error
+      : new ThreadPolicyOperationError({ code: "unavailable" });
   return {
-    read: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:commands:thread-policy:read",
-      tag: ORCHESTRATION_V2_WS_METHODS.getScopedThreadPolicy,
-      execute: Effect.fn("FeatureClient.threadPolicyReadTransport")(function* (
-        input: ThreadPolicyReadInput & { readonly expectedSession: RpcSession },
-      ) {
-        const session = yield* currentSession();
-        if (session !== input.expectedSession)
-          return yield* new ThreadPolicyOperationError({ code: "unavailable" });
-        const { expectedSession: _session, ...payload } = input;
-        return yield* requestInSession(
-          session,
-          ORCHESTRATION_V2_WS_METHODS.getScopedThreadPolicy,
-          payload,
-        );
-      }),
-    }),
-    rebind: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:commands:thread-policy:rebind",
-      tag: ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy,
-      execute: Effect.fn("FeatureClient.threadPolicyRebindTransport")(function* (
-        input: ThreadPolicyRebindRequest & { readonly expectedSession: RpcSession },
-      ) {
-        const session = yield* currentSession();
-        if (session !== input.expectedSession)
-          return yield* new ThreadPolicyOperationError({ code: "unavailable" });
-        const { expectedSession: _session, ...payload } = input;
-        return yield* requestInSession(
-          session,
-          ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy,
-          payload,
-        );
-      }),
-    }),
-    recover: createEnvironmentRpcCommand(runtime, {
-      label: "environment-data:commands:thread-policy:recover",
-      tag: ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicy,
-      execute: Effect.fn("FeatureClient.threadPolicyRecoveryTransport")(function* (
-        input: ThreadPolicyRebindRequest & { readonly expectedSession: RpcSession },
-      ) {
-        const session = yield* currentSession();
-        if (session !== input.expectedSession)
-          return yield* new ThreadPolicyOperationError({ code: "unavailable" });
-        const { expectedSession: _session, ...payload } = input;
-        return yield* requestInSession(
-          session,
-          ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicy,
-          payload,
-        );
-      }),
-    }),
+    read: {
+      ...read,
+      run: (...args: Parameters<typeof read.run>) =>
+        read.run(...args).pipe(Effect.mapError(transportError)),
+    },
+    rebind: {
+      ...rebind,
+      run: (...args: Parameters<typeof rebind.run>) =>
+        rebind.run(...args).pipe(Effect.mapError(transportError)),
+    },
+    recover: {
+      ...recover,
+      run: (...args: Parameters<typeof recover.run>) =>
+        recover.run(...args).pipe(Effect.mapError(transportError)),
+    },
   };
 }

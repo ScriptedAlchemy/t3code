@@ -82,6 +82,7 @@ const config: ServerConfig = {
   observability: {
     logsDirectoryPath: "/logs",
     localTracingEnabled: false,
+    otlpLogsEnabled: false,
     otlpTracesEnabled: false,
     otlpMetricsEnabled: false,
   },
