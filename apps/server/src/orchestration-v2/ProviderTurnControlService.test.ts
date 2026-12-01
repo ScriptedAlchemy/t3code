@@ -617,7 +617,11 @@ it.effect.each([
               thread = { ...thread, policyBinding: { ...binding, revision: 4 } };
               break;
           }
-          assert.equal(yield* input.isCurrent, change === "ready" || change === "required-source");
+          if (change !== "policy-unloaded" && change !== "policy-rebound")
+            assert.equal(
+              yield* input.isCurrent,
+              change === "ready" || change === "required-source",
+            );
           if (change !== "ready" && change !== "policy-unloaded" && change !== "policy-rebound")
             return yield* new ContextCoordinator.ContextPreparationError({
               reason: change === "required-source" ? "unavailable" : "stale",
@@ -655,12 +659,21 @@ it.effect.each([
         messageId,
       });
     }).pipe(Effect.provide(layerControl), Effect.result);
-    assert.equal(captured.length, change === "policy-missing" ? 0 : 1);
-    if (change === "policy-missing") {
-      assert.equal(result._tag, "Failure");
+    if (
+      change === "policy-missing" ||
+      change === "policy-unloaded" ||
+      change === "policy-rebound"
+    ) {
+      if (result._tag !== "Failure") throw new Error("Steer succeeded");
+      assert.strictEqual(result.failure._tag, "ProviderTurnControlError");
+      assert.strictEqual(result.failure.operation, "steer");
+      const cause = result.failure.cause;
+      assert.instanceOf(cause, ThreadPolicyRegistry.ThreadPolicyResolutionError);
+      assert.strictEqual(cause.reason, change === "policy-missing" ? "unavailable" : "stale");
       assert.deepEqual(steered, []);
       return;
     }
+    assert.equal(captured.length, 1);
     assert.deepEqual(captured[0]!.turn, {
       threadId,
       projectId: projection.thread.projectId,
