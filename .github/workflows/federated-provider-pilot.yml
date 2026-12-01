@@ -24,6 +24,7 @@ on:
         codex/federated-policy-lifecycle,
         codex/federated-policy-approvals,
         codex/federated-continuation-approvals,
+        codex/federated-composition-recovery,
         codex/federated-policy-defaults,
       ]
     paths:
@@ -52,6 +53,9 @@ on:
       - apps/server/scripts/check-thread-policy-defaults-runtime.ts
       - apps/server/scripts/check-thread-routing-runtime.ts
       - apps/server/scripts/check-thread-continuation-runtime.ts
+      - apps/server/scripts/check-plugin-composition-runtime.ts
+      - apps/server/scripts/check-plugin-process-recovery*.ts
+      - apps/server/scripts/plugin-policy-proof.ts
       - apps/server/scripts/seed-feature-scoring-smoke.ts
       - apps/server/src/mcp/**
       - apps/server/src/auth/RpcAuthorization*
@@ -489,6 +493,14 @@ jobs:
       - name: Resume durable policy decisions through an independent continuation artifact
         timeout-minutes: 3
         run: node apps/server/scripts/check-thread-continuation-runtime.ts
+
+      - name: Compose independently built policies in both load orders
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-plugin-composition-runtime.ts
+
+      - name: Recover policy decisions after abrupt host process loss
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-plugin-process-recovery.ts
 
       - name: Load the real Node artifact and verify host module identity
         timeout-minutes: 3
