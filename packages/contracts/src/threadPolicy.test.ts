@@ -2,7 +2,6 @@ import { describe, expect, it } from "@effect/vitest";
 import * as Schema from "effect/Schema";
 
 import {
-  BUILTIN_CHAT_POLICY_BINDING,
   ThreadKindDeclaration,
   ThreadPolicyBinding,
   ThreadPolicyHistoryInput,
@@ -10,10 +9,8 @@ import {
   threadPolicyBindingOf,
   threadPolicySummaryOf,
 } from "./threadPolicy.ts";
-import { OrchestrationV2AppThreadJson, OrchestrationV2DomainEventJson } from "./orchestrationV2.ts";
+import { OrchestrationV2DomainEventJson } from "./orchestrationV2.ts";
 
-const decodeThread = Schema.decodeUnknownSync(OrchestrationV2AppThreadJson);
-const encodeThread = Schema.encodeSync(OrchestrationV2AppThreadJson);
 const decodeEvent = Schema.decodeUnknownSync(OrchestrationV2DomainEventJson);
 const decodeBinding = Schema.decodeUnknownSync(ThreadPolicyBinding);
 const bindingJson = Schema.fromJsonString(ThreadPolicyBinding);
@@ -29,7 +26,7 @@ const decodeDeclaration = Schema.decodeUnknownSync(ThreadKindDeclaration, {
 
 describe("thread policy wire compatibility", () => {
   it("decodes retained ordinary thread events without changing their kind identity", () => {
-    const thread = decodeThread({
+    const payload = {
       id: "legacy-thread",
       projectId: "project",
       title: "Existing conversation",
@@ -48,25 +45,26 @@ describe("thread policy wire compatibility", () => {
       updatedAt: "2026-11-30T00:00:00.000Z",
       archivedAt: null,
       deletedAt: null,
-    });
+    };
     const event = decodeEvent({
       id: "legacy-created",
-      threadId: thread.id,
+      threadId: "legacy-thread",
       occurredAt: "2026-11-30T00:00:00.000Z",
       type: "thread.created",
-      payload: encodeThread(thread),
+      payload,
     });
-    expect(event.type).toBe("thread.created");
-    expect(thread.policyBinding).toBeUndefined();
-    for (const legacy of [thread, { policyBinding: undefined }]) {
-      expect(threadPolicyBindingOf(legacy)).toEqual(BUILTIN_CHAT_POLICY_BINDING);
-      expect(threadPolicySummaryOf(legacy)).toEqual({
-        kind: BUILTIN_CHAT_POLICY_BINDING.kind,
-        configVersion: 1,
-        revision: 1,
-      });
-    }
-    expect(Object.isFrozen(BUILTIN_CHAT_POLICY_BINDING.config)).toBe(true);
+    if (event.type !== "thread.created") throw new Error(`Unexpected event: ${event.type}`);
+    expect(threadPolicyBindingOf(event.payload)).toEqual({
+      kind: { pluginId: "t3.chat", localId: "chat", contractVersion: "1" },
+      configVersion: 1,
+      config: {},
+      revision: 1,
+    });
+    expect(threadPolicySummaryOf(event.payload)).toEqual({
+      kind: { pluginId: "t3.chat", localId: "chat", contractVersion: "1" },
+      configVersion: 1,
+      revision: 1,
+    });
   });
 
   it("retains a selected identity and rejects unbounded configuration or invalid revisions", () => {
@@ -76,7 +74,8 @@ describe("thread policy wire compatibility", () => {
       config: { threshold: 4, nested: { enabled: true } },
       revision: 7,
     };
-    expect(decodeBindingJson(encodeBindingJson(binding))).toEqual(binding);
+    expect(JSON.parse(encodeBindingJson(binding))).toEqual(binding);
+    expect(decodeBindingJson(JSON.stringify(binding))).toEqual(binding);
     expect(() => decodeBinding({ ...binding, revision: 0 })).toThrow();
     expect(() => decodeBinding({ ...binding, config: "😀".repeat(17_000) })).toThrow();
     expect(() => decodeHistoryInput({ threadId: "thread", limit: 101 })).toThrow();

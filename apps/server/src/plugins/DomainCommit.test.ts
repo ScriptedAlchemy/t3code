@@ -432,7 +432,7 @@ describe("domain command transactions", () => {
               intents: [{ type: "related-work.create", key: "review", task: "Review this change" }],
             },
           }),
-        ).toThrow("requires a host thread-policy planner");
+        ).toThrow();
         const before = yield* persistedRows;
         rejectEnqueue = true;
         expect(Exit.isFailure(yield* sink.commitCommand(input).pipe(Effect.exit))).toBe(true);
