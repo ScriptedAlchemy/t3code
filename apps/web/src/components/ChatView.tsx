@@ -419,6 +419,7 @@ import {
   type EnvironmentUnavailableState,
   useSystemComposerBanners,
 } from "./chat/useSystemComposerBanners";
+import { useThreadPolicyRecoveryBanner } from "./chat/useThreadPolicyRecoveryBanner";
 import { useDraftHeroLayoutTransition } from "./chat/useDraftHeroLayoutTransition";
 import { useLocalDispatchState } from "./chat/useLocalDispatchState";
 import { draftFanoutSelectionsAtom, draftSendState } from "./chat/chatViewSend";
@@ -1438,6 +1439,12 @@ export default function ChatView(props: ChatViewProps) {
     hasMultipleRegisteredEnvironments: environments.length > 1,
     automaticEnvironment,
     autoUpdateEnvironments,
+  });
+  const threadPolicyRecoveryBanner = useThreadPolicyRecoveryBanner({
+    environmentId: activeThreadEnvironmentId ?? null,
+    projectId: activeThreadProjectId ?? null,
+    threadId: isServerThread ? (activeThread?.id ?? null) : null,
+    canOperate: canOperateThread,
   });
   const providerInstanceEntries = providerInstanceEntriesFor(
     providerStatuses,
@@ -2878,6 +2885,7 @@ export default function ChatView(props: ChatViewProps) {
         ...projectCloneItems,
         ...freshSessionItems,
         ...heldSendItems,
+        ...(threadPolicyRecoveryBanner === null ? [] : [threadPolicyRecoveryBanner]),
         ...systemComposerBannerItems,
       ];
     }
@@ -2890,6 +2898,7 @@ export default function ChatView(props: ChatViewProps) {
       ...projectCloneItems,
       ...freshSessionItems,
       ...heldSendItems,
+      ...(threadPolicyRecoveryBanner === null ? [] : [threadPolicyRecoveryBanner]),
       ...systemComposerBannerItems,
       branchMismatchBannerItem(
         {
