@@ -189,7 +189,7 @@ const create = (
 });
 
 it.effect(
-  "distribution defaults require explicit inheritance and preserve accepted thread bindings",
+  "applies distribution defaults only when selected and refuses creation if the policy is unavailable",
   () =>
     Effect.gen(function* () {
       const registry = yield* ThreadPolicyRegistry.ThreadPolicyRegistry;
@@ -212,7 +212,7 @@ it.effect(
 
       yield* settings.updateSettings({ defaultThreadPolicySelection: "distribution" });
       const inherited = create("distribution-selected");
-      const accepted = yield* orchestrator.dispatch(inherited);
+      yield* orchestrator.dispatch(inherited);
       assert.deepEqual(
         (yield* orchestrator.getThreadPolicy({ threadId: inherited.threadId })).binding,
         { ...distributionSelection, revision: 1 },
@@ -249,22 +249,11 @@ it.effect(
       );
 
       yield* Scope.close(scope, Exit.void);
-      const unavailable = yield* orchestrator
-        .dispatch(create("distribution-code-missing"))
-        .pipe(Effect.result);
-      assert.isTrue(unavailable._tag === "Failure");
-      const replay = yield* orchestrator.dispatch(inherited);
-      assert.isTrue(replay.replayed);
-      assert.strictEqual(replay.sequence, accepted.sequence);
-      assert.deepEqual(
-        (yield* orchestrator.getThreadPolicy({ threadId: inherited.threadId })).binding,
-        { ...distributionSelection, revision: 1 },
-      );
-      yield* orchestrator.dispatch({
-        type: "thread.stop",
-        commandId: CommandId.make("distribution-selected:stop"),
-        threadId: inherited.threadId,
-      });
+      const unavailable = create("distribution-code-missing");
+      const refusal = yield* orchestrator.dispatch(unavailable).pipe(Effect.flip);
+      assert.strictEqual(refusal._tag, "ThreadPolicyRefusal");
+      if (refusal._tag === "ThreadPolicyRefusal") assert.strictEqual(refusal.reason, "unavailable");
+      assert.isNull(yield* orchestrator.getThreadShell(unavailable.threadId));
     }).pipe(Effect.provide(layerRuntime("thread-policy-distribution-defaults")), Effect.scoped),
 );
 

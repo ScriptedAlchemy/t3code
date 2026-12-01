@@ -424,12 +424,17 @@ describe("ServerSettings thread policy defaults", () => {
       ),
     ).toBe(false);
     expect(isNullableProjectSettingsOverride("defaultThreadPolicySelection")).toBe(true);
-    const distribution = {
+  });
+
+  it("preserves distribution opt-in in stored settings and client patches", () => {
+    const input = {
       defaultThreadPolicySelection: "distribution",
       projectSettingsOverrides: { custom: { defaultThreadPolicySelection: "distribution" } },
     };
-    expect(encodeServerSettings(decodeServerSettings(distribution))).toMatchObject(distribution);
-    expect(decodeClientServerSettingsPatch(distribution)).toEqual(distribution);
+    const decoded = decodeServerSettings(input);
+    expect(decoded).toMatchObject(input);
+    expect(encodeServerSettings(decoded)).toMatchObject(input);
+    expect(decodeClientServerSettingsPatch(input)).toEqual(input);
   });
 
   it("refuses malformed or oversized defaults instead of decoding them as ordinary chat", () => {

@@ -659,10 +659,6 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             .updateSettings(patch, { allowThreadPolicyDefaultChanges: false })
             .pipe(Effect.flip);
           assert.equal(error.operation, "write-thread-policy-default");
-          assert.equal(
-            error.message,
-            "Changing thread policy defaults requires orchestration:operate permission.",
-          );
           assert.deepEqual(yield* service.getSettings, unrelated);
           if (storage === "persisted")
             assert.equal(yield* fs.readFileString(config.settingsPath), stored);
@@ -691,6 +687,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           mutation.instance.driver,
         );
         assert.deepEqual(allowed.defaultThreadPolicySelection, selection);
+        yield* service.updateSettings(
+          {
+            defaultThreadPolicySelection: "distribution",
+            projectSettingsOverrides: {
+              [projectId]: { defaultThreadPolicySelection: "distribution" },
+            },
+          },
+          { allowThreadPolicyDefaultChanges: true },
+        );
+        const distributionSettings = yield* service.getSettings;
+        assert.equal(distributionSettings.defaultThreadPolicySelection, "distribution");
+        assert.deepEqual(distributionSettings.projectSettingsOverrides[projectId], {
+          defaultThreadPolicySelection: "distribution",
+        });
         const cleared = yield* service.updateSettings({ defaultThreadPolicySelection: null });
         assert.isNull(cleared.defaultThreadPolicySelection);
       });

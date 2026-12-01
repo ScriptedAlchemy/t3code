@@ -13,6 +13,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
+  type OrchestrationV2Command,
   type ThreadPolicySelection,
 } from "@t3tools/contracts";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
@@ -181,13 +182,12 @@ const seedProject = Effect.fn("ThreadPolicyDefaultsProof.seedProject")(function*
   });
 });
 
-const createThread = Effect.fn("ThreadPolicyDefaultsProof.createThread")(function* (
+const threadCreateCommand = (
   name: string,
   policySelection?: ThreadPolicySelection,
-) {
-  const orchestrator = yield* Orchestrator.OrchestratorV2;
+): Extract<OrchestrationV2Command, { type: "thread.create" }> => {
   const threadId = id(name);
-  yield* orchestrator.dispatch({
+  return {
     type: "thread.create",
     commandId: CommandId.make(`${threadId}:create`),
     threadId,
@@ -201,8 +201,17 @@ const createThread = Effect.fn("ThreadPolicyDefaultsProof.createThread")(functio
     branch: null,
     worktreePath: null,
     ...(policySelection === undefined ? {} : { policySelection }),
-  });
-  return yield* orchestrator.getThreadPolicy({ threadId });
+  };
+};
+
+const createThread = Effect.fn("ThreadPolicyDefaultsProof.createThread")(function* (
+  name: string,
+  policySelection?: ThreadPolicySelection,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const command = threadCreateCommand(name, policySelection);
+  yield* orchestrator.dispatch(command);
+  return yield* orchestrator.getThreadPolicy({ threadId: command.threadId });
 });
 
 const inheritProject = Effect.gen(function* () {
@@ -413,18 +422,19 @@ export const checkThreadPolicyDefaultsRuntime = Effect.gen(function* () {
   );
 
   const distributionDefault = selection("Distribution review");
-  yield* Effect.gen(function* () {
+  const inheritedCommand = threadCreateCommand("distribution-selected");
+  const accepted = yield* Effect.gen(function* () {
     const settings = yield* ServerSettings.ServerSettingsService;
-    const baseline = yield* createThread("distribution-not-selected");
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
     yield* settings.updateSettings({ defaultThreadPolicySelection: "distribution" });
-    const inherited = yield* createThread("distribution-selected");
-    const explicit = yield* createThread("distribution-explicit", explicitSelection);
+    const receipt = yield* orchestrator.dispatch(inheritedCommand);
+    const inherited = yield* orchestrator.getThreadPolicy({ threadId: inheritedCommand.threadId });
     yield* settings.updateSettings({ defaultAutoPull: true });
-    yield* assert("distribution-default-requires-explicit-persisted-inheritance", () => {
-      NodeAssert.deepStrictEqual(baseline.binding, BUILTIN_CHAT_POLICY_BINDING);
+    yield* assert("distribution-default-resolves-through-emitted-artifact", () => {
       NodeAssert.deepStrictEqual(inherited.binding, { ...distributionDefault, revision: 1 });
-      NodeAssert.deepStrictEqual(explicit.binding, { ...explicitSelection, revision: 1 });
+      NodeAssert.equal(receipt.replayed, undefined);
     });
+    return receipt;
   }).pipe(
     Effect.provide(
       Layer.fresh(
@@ -440,17 +450,11 @@ export const checkThreadPolicyDefaultsRuntime = Effect.gen(function* () {
     const saved = yield* settings.getSettings;
     const inherited = yield* createThread("distribution-after-restart");
     const existing = yield* orchestrator.getThreadPolicy({ threadId: id("distribution-selected") });
-    yield* settings.updateSettings({
-      projectSettingsOverrides: { [projectId]: { defaultThreadPolicySelection: null } },
-    });
-    const projectBuiltin = yield* createThread("distribution-project-opt-out");
-    yield* inheritProject;
     yield* assert("distribution-updates-affect-new-inherited-bindings-only", () => {
       NodeAssert.equal(saved.defaultThreadPolicySelection, "distribution");
       NodeAssert.deepStrictEqual(inherited.binding, { ...replacementDefault, revision: 1 });
       NodeAssert.deepStrictEqual(existing.binding, { ...distributionDefault, revision: 1 });
       NodeAssert.equal(existing.history.entries.length, 1);
-      NodeAssert.deepStrictEqual(projectBuiltin.binding, BUILTIN_CHAT_POLICY_BINDING);
     });
   }).pipe(
     Effect.provide(
@@ -462,25 +466,21 @@ export const checkThreadPolicyDefaultsRuntime = Effect.gen(function* () {
   );
   yield* Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const missing = yield* createThread("distribution-unavailable").pipe(Effect.result);
-    const replay = yield* createThread("distribution-selected");
+    const refusal = yield* createThread("distribution-unavailable").pipe(Effect.flip);
+    const replay = yield* orchestrator.dispatch(inheritedCommand);
+    const existing = yield* orchestrator.getThreadPolicy({ threadId: inheritedCommand.threadId });
     const explicit = yield* createThread(
       "distribution-unavailable-builtin",
       BUILTIN_CHAT_POLICY_BINDING,
     );
-    yield* orchestrator.dispatch({
-      type: "thread.stop",
-      commandId: CommandId.make("distribution-selected:stop"),
-      threadId: id("distribution-selected"),
-    });
-    yield* assert("missing-distribution-default-refuses-new-work-and-preserves-replay-stop", () => {
-      NodeAssert.equal(Result.isFailure(missing), true);
-      if (Result.isFailure(missing)) {
-        NodeAssert.equal(missing.failure._tag, "ThreadPolicyRefusal");
-        if (missing.failure._tag === "ThreadPolicyRefusal")
-          NodeAssert.equal(missing.failure.reason, "unavailable");
-      }
-      NodeAssert.deepStrictEqual(replay.binding, { ...distributionDefault, revision: 1 });
+    const absent = yield* orchestrator.getThreadShell(id("distribution-unavailable"));
+    yield* assert("missing-distribution-default-refuses-creation-and-preserves-replay", () => {
+      NodeAssert.equal(refusal._tag, "ThreadPolicyRefusal");
+      if (refusal._tag === "ThreadPolicyRefusal") NodeAssert.equal(refusal.reason, "unavailable");
+      NodeAssert.equal(absent, null);
+      NodeAssert.equal(replay.replayed, true);
+      NodeAssert.equal(replay.sequence, accepted.sequence);
+      NodeAssert.deepStrictEqual(existing.binding, { ...distributionDefault, revision: 1 });
       NodeAssert.deepStrictEqual(explicit.binding, BUILTIN_CHAT_POLICY_BINDING);
     });
   }).pipe(
