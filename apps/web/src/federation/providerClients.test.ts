@@ -10,7 +10,8 @@ import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { initializeFederatedProviderClients, providerBrowserEntry } from "./providerClients";
+import { pluginBrowserEntry } from "./browserEntry";
+import { initializeFederatedProviderClients } from "./providerClients";
 
 const fixtureDriver = ProviderDriverKind.make("independentFixture");
 const release: ProviderPluginRelease = {
@@ -192,14 +193,14 @@ describe("provider client releases", () => {
 });
 
 it("resolves installed browser artifacts without allowing a different desktop origin", () => {
-  expect(providerBrowserEntry("/plugins/mf-manifest.json", "t3code://app/settings")).toBe(
+  expect(pluginBrowserEntry("/plugins/mf-manifest.json", "t3code://app/settings")).toBe(
     "t3code://app/plugins/mf-manifest.json",
   );
   expect(() =>
-    providerBrowserEntry("t3code://elsewhere/mf-manifest.json", "t3code://app/"),
+    pluginBrowserEntry("t3code://elsewhere/mf-manifest.json", "t3code://app/"),
   ).toThrow();
   expect(() =>
-    providerBrowserEntry(
+    pluginBrowserEntry(
       "https://user:password@example.test/manifest.json",
       "https://app.example.test/",
     ),
