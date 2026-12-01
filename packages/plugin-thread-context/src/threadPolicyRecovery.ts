@@ -20,6 +20,10 @@ function freezeValue(value: unknown): void {
 
 export function createThreadPolicyRecovery(createId: () => string) {
   const pending = new Map<string, PendingPolicyChange>();
+  const remove = (request: FeatureThreadPolicyRebindRequest) => {
+    const key = keyOf(request.scope);
+    if (pending.get(key)?.request === request) pending.delete(key);
+  };
   return {
     get: (scope: FeatureScope) => pending.get(keyOf(scope)),
     begin: (
@@ -52,18 +56,13 @@ export function createThreadPolicyRecovery(createId: () => string) {
       if (pending.get(key)?.request === request)
         pending.set(key, { request, recoveryRequired: false });
     },
-    settle: (request: FeatureThreadPolicyRebindRequest) => {
-      const key = keyOf(request.scope);
-      if (pending.get(key)?.request === request) pending.delete(key);
-    },
+    settle: remove,
     settleMutation: (
       request: FeatureThreadPolicyRebindRequest,
       retrying: boolean,
       result: { readonly ok: true } | { readonly ok: false; readonly uncertain: boolean },
     ) => {
-      const key = keyOf(request.scope);
-      if (pending.get(key)?.request === request && (result.ok || (!retrying && !result.uncertain)))
-        pending.delete(key);
+      if (result.ok || (!retrying && !result.uncertain)) remove(request);
     },
   };
 }
