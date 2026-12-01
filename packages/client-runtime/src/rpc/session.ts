@@ -200,6 +200,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
   options: RpcSessionOptions = {},
 ) {
   const webSocketConstructor = yield* Socket.WebSocketConstructor;
+  const providerPlugins = options.providerPlugins ?? getProviderPluginClients();
   const serverConfigInput: ServerConfigSubscriptionInput = {
     ...(options.environmentThemes === true ? { environmentThemes: true } : {}),
     ...(options.usageLimitSources === true ? { usageLimitSources: true } : {}),
@@ -475,12 +476,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             actual: config.environment.environmentId,
           }),
       ),
-      Effect.map((config) =>
-        applyProviderPluginCompatibility(
-          config,
-          options.providerPlugins ?? getProviderPluginClients(),
-        ),
-      ),
+      Effect.map((config) => applyProviderPluginCompatibility(config, providerPlugins)),
       Effect.withSpan("environment.initialSync"),
     );
     const serverConfigEvents = Stream.unwrap(
@@ -554,7 +550,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             const [nextPlugins, adapted] = adaptProviderPluginConfigEvent(
               plugins,
               event,
-              options.providerPlugins ?? getProviderPluginClients(),
+              providerPlugins,
             );
             return [nextPlugins, [adapted]];
           },

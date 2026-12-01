@@ -382,44 +382,32 @@ const isFeatureDomainError = Schema.is(DomainStore.DomainError);
 const isPolicyThreadNotFound = Schema.is(ProjectionStoreThreadNotFoundError);
 const hasErrorCause = Schema.is(Schema.Struct({ cause: Schema.Unknown }));
 
-function threadPolicyRefusalCause(error: unknown): ThreadPolicyRefusal | undefined {
+function wrappedCause<T>(error: unknown, isTarget: (value: unknown) => value is T): T | undefined {
   let current = error;
   for (let depth = 0; depth < 8; depth += 1) {
-    if (isThreadPolicyRefusal(current)) return current;
+    if (isTarget(current)) return current;
     if (!hasErrorCause(current)) return undefined;
     current = current.cause;
   }
   return undefined;
 }
+
+const threadPolicyRefusalCause = (error: unknown) => wrappedCause(error, isThreadPolicyRefusal);
+const threadPolicyOperationCause = (error: unknown) =>
+  wrappedCause(error, isThreadPolicyOperationError);
 
 function threadPolicyDomainRefusalCause(error: unknown, threadId: ThreadId) {
-  let current = error;
-  for (let depth = 0; depth < 8; depth += 1) {
-    if (isFeatureDomainError(current)) {
-      const reason =
-        current.reason === "stale" || current.reason === "conflict"
-          ? "stale-decision"
-          : current.reason === "unavailable" || current.reason === "storage"
-            ? "unavailable"
-            : current.reason === "incompatible"
-              ? "incompatible"
-              : "invalid-decision";
-      return new ThreadPolicyRefusal({ threadId, reason });
-    }
-    if (!hasErrorCause(current)) return undefined;
-    current = current.cause;
-  }
-  return undefined;
-}
-
-function threadPolicyOperationCause(error: unknown): ThreadPolicyOperationError | undefined {
-  let current = error;
-  for (let depth = 0; depth < 8; depth += 1) {
-    if (isThreadPolicyOperationError(current)) return current;
-    if (!hasErrorCause(current)) return undefined;
-    current = current.cause;
-  }
-  return undefined;
+  const cause = wrappedCause(error, isFeatureDomainError);
+  if (cause === undefined) return undefined;
+  const reason =
+    cause.reason === "stale" || cause.reason === "conflict"
+      ? "stale-decision"
+      : cause.reason === "unavailable" || cause.reason === "storage"
+        ? "unavailable"
+        : cause.reason === "incompatible"
+          ? "incompatible"
+          : "invalid-decision";
+  return new ThreadPolicyRefusal({ threadId, reason });
 }
 
 const scopedPolicyRequestCodec = Schema.fromJsonString(ThreadPolicyRebindRequest);

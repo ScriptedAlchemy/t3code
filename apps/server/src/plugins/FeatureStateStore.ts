@@ -116,18 +116,6 @@ function canonicalizeJson(value: FeatureStateJson): FeatureStateJson {
   return value;
 }
 
-function sameMigration(
-  actual: FeatureStateMigrationDeclaration,
-  expected: FeatureStateMigrationDeclaration,
-): boolean {
-  return (
-    actual.id === expected.id &&
-    actual.checksum === expected.checksum &&
-    actual.fromVersion === expected.fromVersion &&
-    actual.toVersion === expected.toVersion
-  );
-}
-
 const make = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   const readRows = SqlSchema.findAll({
@@ -196,7 +184,11 @@ const make = Effect.gen(function* () {
         receipt.fromVersion !== index ||
         receipt.toVersion !== index + 1 ||
         ids.has(receipt.id) ||
-        (expected !== undefined && !sameMigration(receipt, expected))
+        (expected !== undefined &&
+          (receipt.id !== expected.id ||
+            receipt.checksum !== expected.checksum ||
+            receipt.fromVersion !== expected.fromVersion ||
+            receipt.toVersion !== expected.toVersion))
       ) {
         return yield* new FeatureStateError({
           operation,
@@ -298,7 +290,7 @@ const make = Effect.gen(function* () {
       namespace,
       schemaVersion,
       minimumReaderVersion,
-      value: freezeJson(value),
+      value,
     });
   });
 

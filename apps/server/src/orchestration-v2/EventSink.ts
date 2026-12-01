@@ -1276,6 +1276,24 @@ const layerBase: Layer.Layer<
       },
     );
 
+    // A policy request only authorizes the one rebind command it was issued for.
+    const admitPolicyRequest = Effect.fn("EventSink.admitPolicyRequest")(function* (input: {
+      readonly policyRequest?: ThreadPolicyRebindRequest;
+      readonly commandId: CommandId;
+      readonly threadId: ThreadId;
+      readonly commandType: string;
+    }) {
+      const request = input.policyRequest;
+      if (request === undefined) return;
+      if (
+        input.commandType !== "thread.policy.rebind" ||
+        input.commandId !== request.commandId ||
+        input.threadId !== request.scope.threadId
+      )
+        return yield* new ThreadPolicyOperationError({ code: "command-conflict" });
+      yield* commandReceipts.assertPolicyScope(request.scope);
+    });
+
     const commitCommandEffect = Effect.fn("orchestrationV2.EventSink.commitCommand")(function* (
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
     ) {
@@ -1286,15 +1304,7 @@ const layerBase: Layer.Layer<
           ...(input.domainPlan?.write.coreRevisions.map((entry) => entry.threadId) ?? []),
         ],
         Effect.gen(function* () {
-          if (input.policyRequest !== undefined) {
-            if (
-              input.commandType !== "thread.policy.rebind" ||
-              input.commandId !== input.policyRequest.commandId ||
-              input.threadId !== input.policyRequest.scope.threadId
-            )
-              return yield* new ThreadPolicyOperationError({ code: "command-conflict" });
-            yield* commandReceipts.assertPolicyScope(input.policyRequest.scope);
-          }
+          yield* admitPolicyRequest(input);
           const reserved = yield* commandReceipts.insertIfAbsent({
             commandId: input.commandId,
             threadId: input.threadId,
@@ -1874,15 +1884,7 @@ const layerBase: Layer.Layer<
             status: "rejected",
             error: input.error,
           };
-          if (input.policyRequest !== undefined) {
-            if (
-              input.commandType !== "thread.policy.rebind" ||
-              input.commandId !== input.policyRequest.commandId ||
-              input.threadId !== input.policyRequest.scope.threadId
-            )
-              return yield* new ThreadPolicyOperationError({ code: "command-conflict" });
-            yield* commandReceipts.assertPolicyScope(input.policyRequest.scope);
-          }
+          yield* admitPolicyRequest(input);
           const inserted = yield* commandReceipts.insertIfAbsent(receipt);
           if (inserted) {
             if (input.policyRequest !== undefined)
