@@ -83,49 +83,48 @@ export interface DomainWrite extends DomainIdentity {
   readonly plan: FeatureDomainPlan;
 }
 
-interface DomainStoreShape {
-  readonly install: (
-    pluginId: string,
-    declaration: FeatureDomainDeclaration,
-  ) => Effect.Effect<void, DomainError>;
-  readonly inspect: (
-    identity: DomainIdentity,
-  ) => Effect.Effect<FeatureDomainSnapshot | null, DomainError>;
-  readonly snapshot: (
-    identity: DomainIdentity,
-    domain: FeatureDomainImplementation,
-  ) => Effect.Effect<FeatureDomainSnapshot, DomainError>;
-  readonly receipt: (
-    pluginId: string,
-    domainId: string,
-    commandId: string,
-  ) => Effect.Effect<DomainReceipt | null, DomainError>;
-  readonly readCommitted: (
-    input: DomainIdentity & { readonly afterCursor?: number; readonly limit?: number },
-  ) => Effect.Effect<ReadonlyArray<DomainObservation>, DomainError>;
-  readonly coreRevisions: (
-    threadIds: ReadonlyArray<ThreadId>,
-  ) => Effect.Effect<ReadonlyArray<CoreRevision>, DomainError>;
-  readonly bumpCoreRevisions: (
-    threadIds: ReadonlyArray<ThreadId>,
-  ) => Effect.Effect<void, DomainError>;
-  readonly check: (write: DomainWrite) => Effect.Effect<DomainReceipt | null, DomainError>;
-  readonly persist: (
-    write: DomainWrite,
-    coreSequence: number,
-  ) => Effect.Effect<DomainReceipt, DomainError>;
-  readonly cancelOwnedWork: (
-    write: DomainWrite,
-    completingTaskId?: string,
-  ) => Effect.Effect<ReadonlyArray<string>, DomainError>;
-  readonly cancelThreadWork: (
-    threadId: ThreadId,
-  ) => Effect.Effect<ReadonlyArray<string>, DomainError>;
-}
-
-export class DomainStore extends Context.Service<DomainStore, DomainStoreShape>()(
-  "t3/plugins/DomainStore",
-) {}
+export class DomainStore extends Context.Service<
+  DomainStore,
+  {
+    readonly install: (
+      pluginId: string,
+      declaration: FeatureDomainDeclaration,
+    ) => Effect.Effect<void, DomainError>;
+    readonly inspect: (
+      identity: DomainIdentity,
+    ) => Effect.Effect<FeatureDomainSnapshot | null, DomainError>;
+    readonly snapshot: (
+      identity: DomainIdentity,
+      domain: FeatureDomainImplementation,
+    ) => Effect.Effect<FeatureDomainSnapshot, DomainError>;
+    readonly receipt: (
+      pluginId: string,
+      domainId: string,
+      commandId: string,
+    ) => Effect.Effect<DomainReceipt | null, DomainError>;
+    readonly readCommitted: (
+      input: DomainIdentity & { readonly afterCursor?: number; readonly limit?: number },
+    ) => Effect.Effect<ReadonlyArray<DomainObservation>, DomainError>;
+    readonly coreRevisions: (
+      threadIds: ReadonlyArray<ThreadId>,
+    ) => Effect.Effect<ReadonlyArray<CoreRevision>, DomainError>;
+    readonly bumpCoreRevisions: (
+      threadIds: ReadonlyArray<ThreadId>,
+    ) => Effect.Effect<void, DomainError>;
+    readonly check: (write: DomainWrite) => Effect.Effect<DomainReceipt | null, DomainError>;
+    readonly persist: (
+      write: DomainWrite,
+      coreSequence: number,
+    ) => Effect.Effect<DomainReceipt, DomainError>;
+    readonly cancelOwnedWork: (
+      write: DomainWrite,
+      completingTaskId?: string,
+    ) => Effect.Effect<ReadonlyArray<string>, DomainError>;
+    readonly cancelThreadWork: (
+      threadId: ThreadId,
+    ) => Effect.Effect<ReadonlyArray<string>, DomainError>;
+  }
+>()("t3/plugins/DomainStore") {}
 
 const isDomainError = Schema.is(DomainError);
 const storageError = (operation: string) => (cause: unknown) =>
@@ -146,7 +145,7 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
   DomainStore,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
-    const receipt: DomainStoreShape["receipt"] = Effect.fn("DomainStore.receipt")(
+    const receipt: DomainStore["Service"]["receipt"] = Effect.fn("DomainStore.receipt")(
       function* (pluginId, domainId, commandId) {
         const rows = yield* sql<{ receipt_json: string }>`
           SELECT receipt_json FROM plugin_domain_commands
@@ -156,7 +155,7 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
       },
       Effect.mapError(storageError("receipt")),
     );
-    const inspect: DomainStoreShape["inspect"] = Effect.fn("DomainStore.inspect")(
+    const inspect: DomainStore["Service"]["inspect"] = Effect.fn("DomainStore.inspect")(
       function* (identity) {
         const rows = yield* sql<{ snapshot_json: string }>`
           SELECT snapshot_json FROM plugin_domain_aggregates
@@ -184,7 +183,9 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
       },
       Effect.mapError(storageError("inspect")),
     );
-    const coreRevisions: DomainStoreShape["coreRevisions"] = Effect.fn("DomainStore.coreRevisions")(
+    const coreRevisions: DomainStore["Service"]["coreRevisions"] = Effect.fn(
+      "DomainStore.coreRevisions",
+    )(
       function* (threadIds) {
         const ids = [...new Set(threadIds)].sort();
         if (ids.length === 0) return [];
@@ -196,7 +197,7 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
       },
       Effect.mapError(storageError("core-revisions")),
     );
-    const service: DomainStoreShape = {
+    const service: DomainStore["Service"] = {
       receipt,
       inspect,
       coreRevisions,
