@@ -1113,6 +1113,11 @@ describe("durable domain tasks", () => {
         ],
         effects: [],
       });
+      expect(yield* commits.snapshot({ pluginId, domainId, scope })).toMatchObject({
+        revision: 1,
+        state: { count: 1 },
+        relations: [],
+      });
       const result = yield* commits.execute(
         command("after-target-delete", { targetThreadId: replacementId }),
         principal,
