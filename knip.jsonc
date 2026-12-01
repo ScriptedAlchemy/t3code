@@ -112,6 +112,7 @@
         "test/fixtures/**/*.mjs",
         "test/federation.vite.config.ts",
         "test/composer-ui.vite.config.ts",
+        "test/browser-ui.vite.config.ts",
         "test/feature-ui.vite.config.ts",
       ],
       // UI component modules are copied and adapted as cohesive sets. Keep their
@@ -174,6 +175,11 @@
       // Rslib's MF plugin loads exposes by path; Knip only discovers source.entry.
       "entry": ["src/federation/{client,server}.ts!"],
       "ignoreIssues": { "src/federation/{client,server}.ts": ["exports"] },
+    },
+    "packages/plugin-browser-action": {
+      "includeEntryExports": true,
+      "entry": ["src/client.tsx!"],
+      "ignoreIssues": { "src/client.tsx": ["exports"] },
     },
     "packages/plugin-composer-layout": {
       "includeEntryExports": true,

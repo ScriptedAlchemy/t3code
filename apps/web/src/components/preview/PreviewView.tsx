@@ -1,3 +1,4 @@
+import type { BrowserSnapshot } from "@t3tools/plugin-api/ui";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
@@ -78,6 +79,7 @@ import { closePreviewSession } from "./closePreviewSession";
 import { openPreviewSession } from "./openPreviewSession";
 import { showPreviewPopup } from "./showPreviewPopup";
 import { PreviewChromeRow } from "./PreviewChromeRow";
+import { BrowserExtensionSurface } from "./BrowserExtensionSurface";
 import { PreviewEmptyState } from "./PreviewEmptyState";
 import { PreviewMoreMenu, type PreviewMoreMenuActions } from "./PreviewMoreMenu";
 import { commitBrowserViewportChange } from "~/browser/browserViewportActions";
@@ -251,7 +253,12 @@ export function PreviewView({
       setServerToolbarWidth(Math.max(1, Math.round(entry?.contentRect.width ?? 0))),
     );
   }, [serverToolbarShown]);
-  const [serverControlledTabId, setServerControlledTabId] = useState<string | null>(null);
+  const [serverExtensionControl, setServerExtensionControl] = useState<{
+    readonly runtimeTabId: string;
+    readonly controller: BrowserSnapshot["control"];
+  } | null>(null);
+  const serverControlledTabId =
+    serverExtensionControl?.controller === "human" ? serverExtensionControl.runtimeTabId : null;
   const serverInputDisabled = isServerTab && serverControlledTabId !== runtimeTabId;
   const [serverStreamSettledTabId, setServerStreamSettledTabId] = useState<string | null>(null);
   // A desktop page that mounted before its tab went headless leaves its stale state here.
@@ -1076,6 +1083,25 @@ export function PreviewView({
             </SharedTooltipTrigger>
           ) : null
         }
+        extensionActions={
+          snapshot && runtimeTabId ? (
+            <BrowserExtensionSurface
+              threadRef={threadRef}
+              session={snapshot}
+              serverEpoch={previewState.serverEpoch}
+              desktopOverlay={desktopOverlay}
+              renderer={isServerTab ? "streamed" : previewBridge ? "native" : "unavailable"}
+              streamControl={
+                serverExtensionControl?.runtimeTabId === runtimeTabId
+                  ? serverExtensionControl.controller
+                  : "none"
+              }
+              followActiveTab={requestedTabId == null}
+              visible={visible}
+              serverSurfaceRef={serverSurfaceRef}
+            />
+          ) : null
+        }
         trailingActions={
           moreMenuActions ? (
             <PreviewMoreMenu
@@ -1148,9 +1174,23 @@ export function PreviewView({
                 visible={visible}
                 onFirstFrame={() => setServerStreamSettledTabId(runtimeTabId)}
                 onNoFrames={() => setServerStreamSettledTabId(runtimeTabId)}
-                onControl={(control) =>
-                  setServerControlledTabId(control?.controller === "you" ? runtimeTabId : null)
-                }
+                onControl={(control) => {
+                  setServerExtensionControl((previous) => {
+                    if (control === null)
+                      return previous?.runtimeTabId === runtimeTabId ? null : previous;
+                    return {
+                      runtimeTabId,
+                      controller:
+                        control.controller === "you" && control.canOperate
+                          ? "human"
+                          : control.controller === "agent"
+                            ? "agent"
+                            : control.controller === "another-viewer"
+                              ? "other"
+                              : "none",
+                    };
+                  });
+                }}
                 onPopup={(popupTabId) => showPreviewPopup(threadRef, popupTabId, "panel")}
                 // Stays connected under the empty state so a URL picked there reaches the page.
                 className="absolute inset-0 h-full w-full"

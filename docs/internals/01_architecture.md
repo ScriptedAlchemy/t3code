@@ -31,7 +31,7 @@ default or sync promise.
 
 The [federated extension design](https://chatgpt.com/space/page_924153ab19408191a044e9794562c481)
 requires browser contributions and external vault providers. Secret-provider artifacts now extend
-the existing server resolver; browser actions and approved filling remain separate capabilities.
+the existing server resolver; browser toolbar actions use a separate renderer contribution.
 The federation pilot's web artifacts extend T3's React interface. The
 [pilot runbook](../operations/federated-provider-pilot.md) records the implementation boundary.
 
@@ -62,8 +62,13 @@ or machine uses the existing T3 transport; these hooks do not introduce a plugin
 Read-only vaults cannot replace write/refresh credential flows without an additional declared
 capability. Host authentication and bootstrap keys must remain available before plugins load.
 
-Browser plugins need a typed host facade and UI contribution points around the existing preview,
-not raw Electron, Playwright, CDP or preload access. The host derives the destination from the real
+The browser toolbar exposes a typed host facade for navigation and reload through the existing
+native or streamed preview route. Its target generation describes the renderer surface and
+connection lifetime; it is not a document identity or a credential grant. Retained controllers
+must stop working when their contribution, selected tab, connection or control ownership changes.
+
+Credential fill still requires a separate host capability. Do not give browser contributions raw
+Electron, Playwright, CDP or preload access. The host must derive the destination from the real
 browser and binds credential use to its environment, profile, tab incarnation, frame/document and
 control ownership. It rechecks after approval/unlock and at the existing action queue before filling.
 Navigation, target replacement, revocation and stale activation invalidate pending use. A lost fill
