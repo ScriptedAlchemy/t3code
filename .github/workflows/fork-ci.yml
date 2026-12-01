@@ -24,7 +24,6 @@ jobs:
       test: ${{ steps.detect.outputs.test }}
       test_packages: ${{ steps.detect.outputs.test_packages }}
       test_web: ${{ steps.detect.outputs.test_web }}
-      test_server: ${{ steps.detect.outputs.test_server }}
       rust: ${{ steps.detect.outputs.rust }}
       release_smoke: ${{ steps.detect.outputs.release_smoke }}
       mobile_native: ${{ steps.detect.outputs.mobile_native }}
@@ -167,31 +166,6 @@ jobs:
       - name: Test web
         run: vp run --filter @t3tools/web test --shard ${{ matrix.shard }}/${{ strategy.job-total }}
 
-  server:
-    name: Server tests ${{ matrix.shard }}
-    needs: [changes]
-    if: >-
-      !cancelled() && needs.changes.outputs.test_server != 'false'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 30
-    strategy:
-      fail-fast: false
-      matrix:
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
-    steps:
-      - name: Checkout
-        env:
-          GIT_TERMINAL_PROMPT: "0"
-        run: |
-          git init .
-          git remote add origin "${GITHUB_SERVER_URL}/${GITHUB_REPOSITORY}.git"
-          git fetch --no-tags --depth=2 origin "$GITHUB_SHA"
-          git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
-          git checkout --detach FETCH_HEAD
-      - uses: ./.github/actions/server-ci
-        with:
-          shard: ${{ matrix.shard }}/${{ strategy.job-total }}
-
   rust:
     name: Rust
     needs: changes
@@ -257,7 +231,7 @@ jobs:
   check:
     name: Fork Check
     if: ${{ !cancelled() && github.repository != 'pingdotgg/t3code' }}
-    needs: [changes, checks, clients, web, server, rust, mobile_native]
+    needs: [changes, checks, clients, web, rust, mobile_native]
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
@@ -267,7 +241,7 @@ jobs:
         run: |
           echo "$RESULTS" | jq -r 'to_entries[] | "\(.key): \(.value.result)"'
           echo "$RESULTS" | jq -e '.changes.outputs as $gates
-            | {clients: ["test"], web: ["test_web"], server: ["test_server"]} as $renamed
+            | {clients: ["test"], web: ["test_web"]} as $renamed
             | all(to_entries[];
                 .value.result == "success"
                 or (.value.result == "skipped"

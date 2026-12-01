@@ -1,6 +1,7 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { GitCommandError } from "@t3tools/contracts";
+import { CLI_RELEASE_REPOSITORY } from "@t3tools/shared/cliRelease";
 import { assert, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -100,7 +101,7 @@ it.effect("sessions started during a clone share it, and a release tag is looked
         ? Queue.offer(fetches, undefined).pipe(Effect.andThen(Effect.never))
         : Effect.succeed(
             command === "ls-remote"
-              ? args[1] === "https://github.com/ScriptedAlchemy/t3code"
+              ? args[1] === `https://github.com/${CLI_RELEASE_REPOSITORY}`
                 ? `${RELEASE_COMMIT}\trefs/tags/v${packageJson.version}\n`
                 : MAIN
               : "",
