@@ -43,6 +43,7 @@ import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import { CodexProviderCapabilitiesV2 } from "../src/orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
+import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "../src/orchestration-v2/testkit/ProviderReplayHarness.ts";
@@ -115,10 +116,13 @@ function runtimeLayer(
   release: FeaturePluginRelease,
   loader: FeatureRuntime.FeatureRemoteLoader,
 ) {
-  const database = SqlitePersistence.layerFromPath(filename);
+  const database = SqlitePersistence.layerFromPath(filename).pipe(
+    Layer.provide(NodeServices.layer),
+  );
   const stores = Layer.mergeAll(
     DomainStore.layer,
     FeatureStateStore.layer,
+    ProjectStore.layer,
     ProjectionStore.layer,
   ).pipe(Layer.provide(Layer.merge(database, NodeCrypto.layer)));
   const infrastructure = Layer.mergeAll(

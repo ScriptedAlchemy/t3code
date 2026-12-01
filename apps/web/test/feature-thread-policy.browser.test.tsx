@@ -204,7 +204,7 @@ it("uses the scoped host policy port and recovers the original change before per
   await expect
     .element(status)
     .toHaveTextContent("Policy code is unavailable. Its saved selection and history are retained.");
-  await expect.element(page.getByTestId("thread-policy-current")).toHaveTextContent("revision 2");
+  await expect.element(page.getByTestId("thread-policy-current")).toMatchTextContent("revision 2");
   expect(reads[0]?.scope).toMatchObject({ environmentId: ENVIRONMENT_ID, threadId: first.id });
   await chat.click();
   await expect
@@ -224,7 +224,9 @@ it("uses the scoped host policy port and recovers the original change before per
   await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${first.id}` }));
   await expect.element(recover).toBeEnabled();
   await recover.click();
-  await expect.element(status).toHaveTextContent("Recovered the saved policy change at revision 3");
+  await expect
+    .element(status)
+    .toMatchTextContent("Recovered the saved policy change at revision 3");
   expect(recoveries).toEqual([mutations[0]]);
   expect(mutations).toHaveLength(1);
   await expect.element(editor).toMatchTextContent(/Keep the policy review draft/);
@@ -252,7 +254,7 @@ it("uses the scoped host policy port and recovers the original change before per
   await recover.click();
   await expect.element(recover).toHaveTextContent("Retry original policy change");
   await recover.click();
-  await expect.element(status).toHaveTextContent("Policy change saved at revision 4");
+  await expect.element(status).toMatchTextContent("Policy change saved at revision 4");
   expect(mutations).toHaveLength(4);
   expect(mutations[2]).toEqual(mutations[1]);
   expect(mutations[3]).toEqual(mutations[1]);

@@ -90,15 +90,22 @@ function createHostFeatureClient(
     lifetime,
     read: (input, options) =>
       runPolicyEffect(
-        readFeatureThreadPolicy(input, {
-          ...(session === null ? {} : { expectedSession: session }),
-          ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
-          send: (expectedSession, payload) =>
-            threadPolicyTransports.read.run(appAtomRegistry, {
-              environmentId: EnvironmentId.make(owner.environmentId),
-              input: { ...payload, expectedSession },
-            }),
-        }),
+        readFeatureThreadPolicy(
+          {
+            scope: input.scope,
+            ...(input.beforeRevision === undefined ? {} : { beforeRevision: input.beforeRevision }),
+            ...(input.limit === undefined ? {} : { limit: input.limit }),
+          },
+          {
+            ...(session === null ? {} : { expectedSession: session }),
+            ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
+            send: (expectedSession, payload) =>
+              threadPolicyTransports.read.run(appAtomRegistry, {
+                environmentId: EnvironmentId.make(owner.environmentId),
+                input: { ...payload, expectedSession },
+              }),
+          },
+        ),
         options.signal,
       ),
     rebind: (input, options) =>
