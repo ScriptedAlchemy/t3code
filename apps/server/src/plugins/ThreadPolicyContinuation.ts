@@ -9,10 +9,7 @@ import {
   threadPolicyBindingOf,
   type OrchestrationV2AppThread,
 } from "@t3tools/contracts";
-import {
-  FeatureDomainIdentifier,
-  type FeatureDomainImplementation,
-} from "@t3tools/plugin-api/feature-domain";
+import { FeatureDomainIdentifier } from "@t3tools/plugin-api/feature-domain";
 import {
   FeatureThreadContinuationReadyDecision,
   FeatureThreadContinuationRequest,
@@ -36,6 +33,7 @@ import {
 } from "./ThreadPolicyPlanner.ts";
 import { captureRelatedWork } from "./ThreadPolicyRelatedWork.ts";
 import type * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
+import { mapDomainReason, stateValidatorFor } from "./ThreadPolicyRouting.ts";
 
 const ApprovalTarget = Schema.Struct({
   threadId: ThreadId,
@@ -106,19 +104,6 @@ export class ThreadPolicyContinuation extends Context.Service<
   }
 >()("t3/plugins/ThreadPolicyContinuation") {}
 
-const compileStateValidator = (domain: FeatureDomainImplementation) =>
-  Schema.decodeUnknownResult(domain.state);
-const stateValidators = new WeakMap<
-  FeatureDomainImplementation,
-  ReturnType<typeof compileStateValidator>
->();
-const stateValidatorFor = (domain: FeatureDomainImplementation) => {
-  const existing = stateValidators.get(domain);
-  if (existing !== undefined) return existing;
-  const compiled = compileStateValidator(domain);
-  stateValidators.set(domain, compiled);
-  return compiled;
-};
 const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
 const approvalCodec = Schema.fromJsonString(CapturedContinuationApproval);
 const encodeApproval = Schema.encodeSync(approvalCodec);
@@ -128,24 +113,6 @@ const decodeUnknownApproval = Schema.decodeUnknownSync(CapturedContinuationAppro
 });
 const sameJson = (left: unknown, right: unknown) =>
   DomainPlanner.canonicalJson(left) === DomainPlanner.canonicalJson(right);
-
-const mapDomainReason = (error: DomainStore.DomainError): ThreadPolicyRefusal["reason"] => {
-  switch (error.reason) {
-    case "conflict":
-    case "stale":
-      return "stale-decision";
-    case "incompatible":
-      return "incompatible";
-    case "invalid-input":
-    case "invalid-scope":
-    case "command-conflict":
-      return "invalid-decision";
-    case "refused":
-      return "refused";
-    default:
-      return "unavailable";
-  }
-};
 
 export const layer = Layer.effect(
   ThreadPolicyContinuation,
