@@ -42,7 +42,7 @@ export interface TaskPreparation {
   readonly coreRevisions: ReadonlyArray<DomainStore.CoreRevision>;
 }
 
-export interface DomainCommitShape {
+interface DomainCommitShape {
   readonly execute: (
     input: PluginCommandInput,
     principal: FeaturePrincipal,
