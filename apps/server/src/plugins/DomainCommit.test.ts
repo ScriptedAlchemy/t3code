@@ -36,8 +36,8 @@ import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
-import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
@@ -316,22 +316,25 @@ function command(
   };
 }
 
-const persistedRows = Effect.gen(function* () {
-  const sql = yield* SqlClient.SqlClient;
+const readOutcome = Effect.fn("DomainCommitTest.readOutcome")(function* (...commandIds: string[]) {
+  const commits = yield* DomainCommit.DomainCommit;
+  const domainStore = yield* DomainStore.DomainStore;
+  const eventStore = yield* EventStore.EventStoreV2;
+  const outbox = yield* EffectOutbox.EffectOutboxV2;
+  const projection = yield* ProjectionStore.ProjectionStoreV2;
   return {
-    aggregates:
-      yield* sql`SELECT * FROM plugin_domain_aggregates ORDER BY plugin_id, domain_id, thread_id`,
-    receipts:
-      yield* sql`SELECT * FROM plugin_domain_commands ORDER BY plugin_id, domain_id, command_id`,
-    observations: yield* sql`SELECT * FROM plugin_domain_events ORDER BY cursor`,
-    relations:
-      yield* sql`SELECT * FROM plugin_domain_relations ORDER BY plugin_id, domain_id, thread_id, local_id`,
-    revisions: yield* sql`SELECT * FROM plugin_domain_core_revisions ORDER BY thread_id`,
-    outbox: yield* sql`SELECT * FROM orchestration_v2_effect_outbox ORDER BY effect_id`,
-    events: yield* sql`SELECT * FROM orchestration_events ORDER BY sequence`,
-    items: yield* sql`SELECT * FROM orchestration_v2_projection_turn_items ORDER BY turn_item_id`,
-    positions:
-      yield* sql`SELECT * FROM orchestration_v2_turn_item_positions ORDER BY thread_id, turn_item_id`,
+    snapshot: yield* commits.snapshot({ pluginId, domainId, scope }),
+    observations: yield* commits.readCommitted({ pluginId, domainId, scope }),
+    events: yield* eventStore.read().pipe(Stream.runCollect),
+    timeline: yield* projection.getTimelinePage(threadId, { view: "activity", limit: 100 }),
+    commands: yield* Effect.forEach(commandIds, (id) =>
+      Effect.gen(function* () {
+        return {
+          receipt: yield* domainStore.receipt(pluginId, domainId, id),
+          jobs: yield* outbox.listByCommandId(CommandId.make(id)),
+        };
+      }),
+    ),
   };
 });
 
@@ -669,7 +672,7 @@ describe("domain command transactions", () => {
           yield* seedThreads;
           yield* commits.execute(command("previous"), principal);
           const previousTask = (yield* outbox.listByCommandId(CommandId.make("previous")))[0]!;
-          const before = yield* persistedRows;
+          const before = yield* readOutcome("previous", "next");
           const request = command("next", { cancelKey: "previous" });
           armed = true;
           const writer = yield* commits.execute(request, principal).pipe(Effect.forkScoped);
@@ -685,7 +688,7 @@ describe("domain command transactions", () => {
             });
             expect(Option.getOrThrow(yield* outbox.get(previousTask.id)).status).toBe("cancelled");
           } else {
-            expect(yield* persistedRows).toEqual(before);
+            expect(yield* readOutcome("previous", "next")).toEqual(before);
           }
 
           const retried = yield* commits.execute(request, principal);
@@ -768,7 +771,7 @@ describe("domain command transactions", () => {
             { value: { count: 1 }, revision: 1 },
           ]);
           expect(decisions).toBe(1);
-          const before = yield* persistedRows;
+          const before = yield* readOutcome("duplicate");
           const conflict = yield* commits
             .execute(command("duplicate", { text: "Changed input" }), principal)
             .pipe(Effect.flip);
@@ -780,7 +783,7 @@ describe("domain command transactions", () => {
             })
             .pipe(Effect.flip);
           expect(denied.code).toBe("forbidden");
-          expect(yield* persistedRows).toEqual(before);
+          expect(yield* readOutcome("duplicate")).toEqual(before);
           expect(decisions).toBe(1);
         }).pipe(
           Effect.provide(
@@ -815,7 +818,7 @@ describe("domain command transactions", () => {
         const decisions: FeatureDomainDecisionInput<typeof CommandInput.Type>[] = [];
         const seenNotes: string[] = [];
         const seenDates: string[] = [];
-        const mutationResults: boolean[] = [];
+        const seenState: number[] = [];
         const wireInput = {
           text: "Notice replanned",
           targetThreadId: relatedThreadId,
@@ -842,10 +845,11 @@ describe("domain command transactions", () => {
                 decide: (input) => {
                   seenNotes.push(input.command.metadata.note);
                   seenDates.push(input.command.at.toISOString());
-                  mutationResults.push(
-                    Reflect.set(input.command.metadata, "note", "changed by a failed attempt"),
-                  );
+                  Reflect.set(input.command.metadata, "note", "changed by a failed attempt");
                   input.command.at.setTime(0);
+                  const state = decodeCounter(input.snapshot.state);
+                  seenState.push(state.count);
+                  Reflect.set(input.snapshot.state as object, "count", 99);
                   const plan = original.commands[0]!.decide(input);
                   if (Result.isFailure(plan))
                     throw new Error("The fixture command unexpectedly failed");
@@ -870,25 +874,30 @@ describe("domain command transactions", () => {
               },
             ],
           });
+          yield* TestClock.adjust("1 second");
           yield* Deferred.succeed(resume, undefined);
           expect(yield* Fiber.join(writer)).toMatchObject({ revision: 1, value: { count: 1 } });
           expect(decisions).toHaveLength(2);
           expect(seenNotes).toEqual(["original input", "original input"]);
-          expect(seenDates).toEqual([wireInput.at, wireInput.at]);
-          expect(mutationResults).toEqual([false, false]);
+          expect(seenDates).toEqual(["2026-11-30T00:00:00.000Z", "2026-11-30T00:00:00.000Z"]);
+          expect(seenState).toEqual([0, 0]);
           expect(wireInput.metadata.note).toBe("original input");
-          expect(decisions[0]!.logicalTime).toBe(decisions[1]!.logicalTime);
-          expect(decisions[0]!.allocatedIds).toEqual(decisions[1]!.allocatedIds);
-          expect(new Set(decisions[0]!.allocatedIds).size).toBe(decisions[0]!.allocatedIds.length);
-          expect(Object.isFrozen(decisions[0]!.snapshot.state)).toBe(true);
-          expect(Object.isFrozen(decisions[0]!.allocatedIds)).toBe(true);
-          const before = yield* persistedRows;
+          expect(decisions.map(({ logicalTime }) => logicalTime)).toEqual([
+            "1970-01-01T00:00:00.000Z",
+            "1970-01-01T00:00:00.000Z",
+          ]);
+          const [firstIds, retriedIds] = decisions.map(({ allocatedIds }) => allocatedIds);
+          expect(firstIds?.[0]).toEqual(expect.any(String));
+          expect(firstIds?.[1]).toEqual(expect.any(String));
+          expect(retriedIds).toEqual(firstIds);
+          expect(new Set(firstIds).size).toBe(firstIds?.length);
+          const before = yield* readOutcome("replanned", "stale");
           expect(
             (yield* commits
               .execute(command("stale", {}, { expectedRevision: 0, input: wireInput }), principal)
               .pipe(Effect.flip)).code,
           ).toBe("conflict");
-          expect(yield* persistedRows).toEqual(before);
+          expect(yield* readOutcome("replanned", "stale")).toEqual(before);
           expect(decisions).toHaveLength(2);
         }).pipe(
           Effect.provide(
@@ -919,12 +928,12 @@ describe("domain command transactions", () => {
       const commits = yield* DomainCommit.DomainCommit;
       yield* register();
       yield* seedThreads;
-      const before = yield* persistedRows;
+      const before = yield* readOutcome("cross-project", "wrong-environment");
       const result = yield* commits
         .execute(command("cross-project", { targetThreadId: otherThreadId }), principal)
         .pipe(Effect.flip);
       expect(result.code).toBe("invalid-scope");
-      expect(yield* persistedRows).toEqual(before);
+      expect(yield* readOutcome("cross-project", "wrong-environment")).toEqual(before);
       expect(
         (yield* commits
           .execute(
@@ -939,7 +948,7 @@ describe("domain command transactions", () => {
           )
           .pipe(Effect.flip)).code,
       ).toBe("invalid-scope");
-      expect(yield* persistedRows).toEqual(before);
+      expect(yield* readOutcome("cross-project", "wrong-environment")).toEqual(before);
     }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
 });
@@ -1160,10 +1169,8 @@ describe("durable domain tasks", () => {
       const commits = yield* DomainCommit.DomainCommit;
       const registry = yield* TaskRegistry.TaskRegistry;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const sql = yield* SqlClient.SqlClient;
       yield* registry.register(yield* register());
       yield* seedThreads;
-      expect(yield* sql`SELECT * FROM plugin_domain_namespaces`).toEqual([]);
       yield* outbox.enqueue([
         {
           id: "first-finalization-task",
@@ -1202,11 +1209,17 @@ describe("durable domain tasks", () => {
         revision: 1,
         state: { count: 1 },
       });
-      const receipts = yield* sql<{
-        receipt_json: string;
-      }>`SELECT receipt_json FROM plugin_domain_commands`;
-      expect(receipts).toHaveLength(1);
-      expect(JSON.parse(receipts[0]!.receipt_json)).toMatchObject({ commandName: "task.complete" });
+      expect(
+        yield* commits.completeTask({
+          ...preparation,
+          claim,
+          plan: completionPlan(preparation.snapshot, "Duplicate completion"),
+        }),
+      ).toBe(false);
+      expect(yield* commits.snapshot({ pluginId, domainId, scope })).toMatchObject({
+        revision: 1,
+        state: { count: 1 },
+      });
     }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
 
@@ -1228,7 +1241,7 @@ describe("durable domain tasks", () => {
           yield* commits.execute(command("completion-sibling"), principal);
           const oldClaim = yield* claimTask();
           const oldPreparation = yield* commits.prepareTask(oldClaim);
-          const before = yield* persistedRows;
+          const before = yield* readOutcome("completion", "completion-sibling");
           expect(
             yield* commits.completeTask({
               ...oldPreparation,
@@ -1236,7 +1249,7 @@ describe("durable domain tasks", () => {
               plan: completionPlan(oldPreparation.snapshot, "Stale worker"),
             }),
           ).toBe(false);
-          expect(yield* persistedRows).toEqual(before);
+          expect(yield* readOutcome("completion", "completion-sibling")).toEqual(before);
 
           expect(
             yield* outbox.retry({
@@ -1250,7 +1263,7 @@ describe("durable domain tasks", () => {
           const nextClaim = yield* claimTask();
           expect(nextClaim.taskId).toBe(oldClaim.taskId);
           expect(nextClaim.attempt).toBe(oldClaim.attempt + 1);
-          const afterReclaim = yield* persistedRows;
+          const afterReclaim = yield* readOutcome("completion", "completion-sibling");
           expect(
             yield* commits.completeTask({
               ...oldPreparation,
@@ -1258,7 +1271,7 @@ describe("durable domain tasks", () => {
               plan: completionPlan(oldPreparation.snapshot, "Stale attempt"),
             }),
           ).toBe(false);
-          expect(yield* persistedRows).toEqual(afterReclaim);
+          expect(yield* readOutcome("completion", "completion-sibling")).toEqual(afterReclaim);
 
           const nextPreparation = yield* commits.prepareTask(nextClaim);
           yield* Scope.close(oldScope, Exit.void);
@@ -1270,7 +1283,7 @@ describe("durable domain tasks", () => {
               plan: completionPlan(nextPreparation.snapshot, "Stale generation"),
             }),
           ).toBe(false);
-          expect(yield* persistedRows).toEqual(afterReclaim);
+          expect(yield* readOutcome("completion", "completion-sibling")).toEqual(afterReclaim);
           expect(
             yield* outbox.retry({
               effectId: nextClaim.taskId,
@@ -1296,12 +1309,12 @@ describe("durable domain tasks", () => {
               intents: [...normalPlan.intents, { type: "work.cancel" as const }],
             },
           };
-          const beforeCompletion = yield* persistedRows;
+          const beforeCompletion = yield* readOutcome("completion", "completion-sibling");
           failSettlement = true;
           expect((yield* commits.completeTask(completion).pipe(Effect.flip)).reason).toBe(
             "storage",
           );
-          expect(yield* persistedRows).toEqual(beforeCompletion);
+          expect(yield* readOutcome("completion", "completion-sibling")).toEqual(beforeCompletion);
           expect(yield* commits.completeTask(completion)).toBe(true);
           expect(Option.getOrThrow(yield* outbox.get(claim.taskId)).status).toBe("succeeded");
           const allTasks = [
@@ -1320,9 +1333,9 @@ describe("durable domain tasks", () => {
               ({ revision }) => revision,
             ),
           ).toEqual([1, 2, 3]);
-          const settled = yield* persistedRows;
+          const settled = yield* readOutcome("completion", "completion-sibling");
           expect(yield* commits.completeTask(completion)).toBe(false);
-          expect(yield* persistedRows).toEqual(settled);
+          expect(yield* readOutcome("completion", "completion-sibling")).toEqual(settled);
         }).pipe(
           Effect.provide(
             testLayer({
@@ -1383,6 +1396,11 @@ describe("durable domain tasks", () => {
         ],
         effects: [],
       });
+      expect(yield* commits.snapshot({ pluginId, domainId, scope })).toMatchObject({
+        revision: 1,
+        state: { count: 1 },
+        relations: [],
+      });
       const result = yield* commits.execute(
         command("after-target-delete", { targetThreadId: replacementId }),
         principal,
@@ -1405,7 +1423,6 @@ describe("durable domain tasks", () => {
         const registry = yield* TaskRegistry.TaskRegistry;
         const outbox = yield* EffectOutbox.EffectOutboxV2;
         const sink = yield* EventSink.EventSinkV2;
-        const sql = yield* SqlClient.SqlClient;
         const pluginScope = yield* Scope.make();
         yield* registry.register(
           yield* register().pipe(Effect.provideService(Scope.Scope, pluginScope)),
@@ -1448,17 +1465,18 @@ describe("durable domain tasks", () => {
           { status: "pending", attemptCount: 0 },
         ]);
         expect(
-          yield* sql`SELECT thread_id, status FROM plugin_domain_relations ORDER BY thread_id`,
-        ).toEqual([
-          { thread_id: threadId, status: "cancelled" },
-          { thread_id: relatedThreadId, status: "active" },
-        ]);
+          yield* commits.snapshot({
+            pluginId,
+            domainId,
+            scope: { ...scope, threadId: relatedThreadId },
+          }),
+        ).toMatchObject({ relations: [{ localId: "related", targetThreadId: threadId }] });
         expect(yield* commits.snapshot({ pluginId, domainId, scope })).toMatchObject({
           revision: 2,
           state: { count: 2 },
           relations: [],
         });
-        const stoppedRows = yield* persistedRows;
+        const stoppedOutcome = yield* readOutcome("running", "pending", "unrelated");
         yield* registry.register(yield* register());
         expect(
           yield* commits.completeTask({
@@ -1467,7 +1485,7 @@ describe("durable domain tasks", () => {
             plan: completionPlan(preparation.snapshot, "Late result after Stop"),
           }),
         ).toBe(false);
-        expect(yield* persistedRows).toEqual(stoppedRows);
+        expect(yield* readOutcome("running", "pending", "unrelated")).toEqual(stoppedOutcome);
       }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
 });

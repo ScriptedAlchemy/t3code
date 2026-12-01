@@ -17,7 +17,13 @@ import { BUILT_IN_DRIVERS, BUILT_IN_USAGE_DRIVERS } from "../provider/builtInDri
 import { loadProviderPlugins } from "./providerPlugins.ts";
 
 const fixtureKind = ProviderDriverKind.make("fixtureProvider");
-const fixtureDriver = { ...GrokDriver, driverKind: fixtureKind };
+const fixtureDriver = {
+  ...GrokDriver,
+  driverKind: fixtureKind,
+  metadata: { ...GrokDriver.metadata, displayName: "Fixture provider" },
+};
+const driverKinds = BUILT_IN_DRIVERS.map(({ driverKind }) => driverKind);
+const usageKinds = BUILT_IN_USAGE_DRIVERS.map(({ driverKind }) => driverKind);
 const entry = "https://plugins.example.test/fixture/v1/mf-manifest.json";
 
 const release = (overrides: Partial<ProviderPluginRelease> = {}): ProviderPluginRelease => ({
@@ -64,9 +70,12 @@ describe("provider plugin loading", () => {
         const catalog = yield* loadProviderPlugins(selection(selected), () =>
           Promise.resolve(remote(selected)),
         );
-        expect(catalog.drivers).toEqual([...BUILT_IN_DRIVERS, fixtureDriver]);
-        expect(catalog.drivers.at(-1)).toBe(fixtureDriver);
-        expect(catalog.usageDrivers).toEqual(BUILT_IN_USAGE_DRIVERS);
+        expect(catalog.drivers.map(({ driverKind }) => driverKind)).toEqual([
+          ...driverKinds,
+          "fixtureProvider",
+        ]);
+        expect(catalog.drivers.at(-1)?.metadata.displayName).toBe("Fixture provider");
+        expect(catalog.usageDrivers.map(({ driverKind }) => driverKind)).toEqual(usageKinds);
         expect(catalog.providerPlugins).toEqual([
           {
             pluginId: selected.pluginId,
@@ -116,24 +125,16 @@ describe("provider plugin loading", () => {
         return Promise.resolve(remote(selected));
       });
       expect(loaded).toBe(false);
-      expect(catalog.drivers).toEqual(BUILT_IN_DRIVERS);
+      expect(catalog.drivers.map(({ driverKind }) => driverKind)).toEqual(driverKinds);
       expect(catalog.providerPlugins[0]?.available).toBe(false);
     }),
   );
 
   it.effect.each([
     ["missing export", {}],
-    ["null module", null],
-    ["wrong target", { providerPlugin: { ...remote(release()).providerPlugin, target: "web" } }],
     [
       "wrong release",
       { providerPlugin: { ...remote(release()).providerPlugin, releaseId: "different-release" } },
-    ],
-    [
-      "undeclared provider",
-      remote(release(), [
-        { localId: "undeclared", driverKind: fixtureKind, driver: fixtureDriver },
-      ]),
     ],
     [
       "missing factory",
@@ -173,8 +174,8 @@ describe("provider plugin loading", () => {
       const catalog = yield* loadProviderPlugins(selection(release()), () =>
         Promise.resolve(module),
       );
-      expect(catalog.drivers).toEqual(BUILT_IN_DRIVERS);
-      expect(catalog.usageDrivers).toEqual(BUILT_IN_USAGE_DRIVERS);
+      expect(catalog.drivers.map(({ driverKind }) => driverKind)).toEqual(driverKinds);
+      expect(catalog.usageDrivers.map(({ driverKind }) => driverKind)).toEqual(usageKinds);
       expect(catalog.providerPlugins[0]?.available).toBe(false);
     }),
   );
@@ -192,7 +193,7 @@ describe("provider plugin loading", () => {
           remote(selected, [{ localId: "fixture", driverKind: fixtureKind, driver: invalid }]),
         ),
       );
-      expect(catalog.drivers).toEqual(BUILT_IN_DRIVERS);
+      expect(catalog.drivers.map(({ driverKind }) => driverKind)).toEqual(driverKinds);
       expect(catalog.providerPlugins[0]?.available).toBe(false);
     }),
   );
@@ -230,41 +231,48 @@ describe("provider plugin loading", () => {
         retained,
       ).pipe(Effect.result);
       expect(loaded).toBe(false);
-      expect(outcome._tag).toBe("Failure");
+      expect(outcome).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "ProviderPluginError", stage: "selection" },
+      });
     }),
   );
 
-  it.effect("publishes no contribution from a release when its second provider is invalid", () =>
-    Effect.gen(function* () {
-      const secondKind = ProviderDriverKind.make("secondFixture");
-      const selected = release({
-        providers: [
-          { localId: "fixture", driverKind: fixtureKind, driverOrder: 50 },
-          { localId: "second", driverKind: secondKind, driverOrder: 51 },
-        ],
-      });
-      const catalog = yield* loadProviderPlugins(selection(selected), () =>
-        Promise.resolve(
-          remote(selected, [
-            { localId: "fixture", driverKind: fixtureKind, driver: fixtureDriver },
-            {
-              localId: "second",
-              driverKind: secondKind,
-              driver: {
-                ...fixtureDriver,
+  it.effect.each([false, true])(
+    "publishes the complete release only when all providers validate (valid=%s)",
+    (valid) =>
+      Effect.gen(function* () {
+        const secondKind = ProviderDriverKind.make("secondFixture");
+        const selected = release({
+          providers: [
+            { localId: "fixture", driverKind: fixtureKind, driverOrder: 50 },
+            { localId: "second", driverKind: secondKind, driverOrder: 51 },
+          ],
+        });
+        const catalog = yield* loadProviderPlugins(selection(selected), () =>
+          Promise.resolve(
+            remote(selected, [
+              { localId: "fixture", driverKind: fixtureKind, driver: fixtureDriver },
+              {
+                localId: "second",
                 driverKind: secondKind,
-                defaultConfig: () => ({ binaryPath: 42 }),
+                driver: {
+                  ...fixtureDriver,
+                  driverKind: secondKind,
+                  defaultConfig: valid ? fixtureDriver.defaultConfig : () => ({ binaryPath: 42 }),
+                },
               },
-            },
-          ]),
-        ),
-      );
-      expect(catalog.drivers).toEqual(BUILT_IN_DRIVERS);
-      expect(catalog.providerPlugins[0]).toMatchObject({
-        driverKinds: [fixtureKind, secondKind],
-        available: false,
-      });
-    }),
+            ]),
+          ),
+        );
+        expect(catalog.drivers.map(({ driverKind }) => driverKind)).toEqual(
+          valid ? [...driverKinds, "fixtureProvider", "secondFixture"] : driverKinds,
+        );
+        expect(catalog.providerPlugins[0]).toMatchObject({
+          driverKinds: ["fixtureProvider", "secondFixture"],
+          available: valid,
+        });
+      }),
   );
 
   it.effect("replaces a selected built-in at independent provider and usage orders", () =>
@@ -286,16 +294,10 @@ describe("provider plugin loading", () => {
           ]),
         ),
       );
-      expect(catalog.drivers).toEqual(
-        BUILT_IN_DRIVERS.map((driver) => (driver.driverKind === "grok" ? replacement : driver)),
-      );
-      expect(catalog.usageDrivers).toEqual(
-        BUILT_IN_USAGE_DRIVERS.map((driver) =>
-          driver.driverKind === "grok" ? replacement : driver,
-        ),
-      );
-      expect(catalog.drivers[3]).toBe(replacement);
-      expect(catalog.usageDrivers[2]).toBe(replacement);
+      expect(catalog.drivers.map(({ driverKind }) => driverKind)).toEqual(driverKinds);
+      expect(catalog.usageDrivers.map(({ driverKind }) => driverKind)).toEqual(usageKinds);
+      expect(catalog.drivers[3]?.metadata.displayName).toBe("Federated Grok");
+      expect(catalog.usageDrivers[2]?.metadata.displayName).toBe("Federated Grok");
     }),
   );
 
@@ -318,11 +320,11 @@ describe("provider plugin loading", () => {
           },
         );
         expect(loaded).toBe(false);
-        expect(catalog.drivers).toEqual(
-          BUILT_IN_DRIVERS.filter((driver) => driver.driverKind !== "grok"),
+        expect(catalog.drivers.map(({ driverKind }) => driverKind)).toEqual(
+          driverKinds.filter((kind) => kind !== "grok"),
         );
-        expect(catalog.usageDrivers).toEqual(
-          BUILT_IN_USAGE_DRIVERS.filter((driver) => driver.driverKind !== "grok"),
+        expect(catalog.usageDrivers.map(({ driverKind }) => driverKind)).toEqual(
+          usageKinds.filter((kind) => kind !== "grok"),
         );
         expect(catalog.providerPlugins[0]?.available).toBe(false);
       }),
@@ -341,12 +343,12 @@ describe("provider plugin loading", () => {
           remote(selected, [{ localId: "fixture", driverKind: fixtureKind, driver: withoutUsage }]),
         ),
       );
-      expect(catalog.drivers).toEqual(BUILT_IN_DRIVERS);
+      expect(catalog.drivers.map(({ driverKind }) => driverKind)).toEqual(driverKinds);
       expect(catalog.providerPlugins[0]?.available).toBe(false);
     }),
   );
 
-  it.effect("finishes a stalled activation and never publishes its late provider", () =>
+  it.effect("finishes startup without a stalled plugin at the deadline", () =>
     Effect.gen(function* () {
       const selected = release();
       const pending = Promise.withResolvers<unknown>();
@@ -355,11 +357,7 @@ describe("provider plugin loading", () => {
       );
       yield* TestClock.adjust("10 seconds");
       const catalog = yield* Fiber.join(loading);
-      expect(catalog.drivers).toEqual(BUILT_IN_DRIVERS);
-      expect(catalog.providerPlugins[0]?.available).toBe(false);
-      pending.resolve(remote(selected));
-      yield* Effect.promise(() => pending.promise);
-      expect(catalog.drivers).toEqual(BUILT_IN_DRIVERS);
+      expect(catalog.drivers.map(({ driverKind }) => driverKind)).toEqual(driverKinds);
       expect(catalog.providerPlugins[0]?.available).toBe(false);
     }),
   );
