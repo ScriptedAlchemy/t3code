@@ -37,6 +37,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
@@ -128,10 +129,13 @@ describe("command permissions", () => {
           session: yield* SubscriptionRef.make(Option.some(session)),
         } as unknown as EnvironmentSupervisor["Service"];
         const commandRuntime = Atom.runtime(
-          Layer.succeed(EnvironmentRegistry, {
-            run: (_id: EnvironmentId, effect: Effect.Effect<unknown>) =>
-              Effect.provideService(effect, EnvironmentSupervisor, supervisor),
-          } as unknown as EnvironmentRegistry["Service"]),
+          Layer.merge(
+            Layer.succeed(EnvironmentRegistry, {
+              run: (_id: EnvironmentId, effect: Effect.Effect<unknown>) =>
+                Effect.provideService(effect, EnvironmentSupervisor, supervisor),
+            } as unknown as EnvironmentRegistry["Service"]),
+            SecureRandom.layerWebCrypto,
+          ),
         );
         const commands = createThreadEnvironmentAtoms(
           commandRuntime,

@@ -127,7 +127,7 @@ const installSelected = Effect.fn("ThreadPolicyProjection.test.installSelected")
     reactVersion: "19.3.0",
     operations: [],
     contributions: [],
-    threadKinds: [declaration],
+    threadKinds: [declaration] as const,
     artifacts: { node: { entry: "https://example.com/mf-manifest.json", expose: "./feature" } },
   };
   yield* registry.configure({ format: 1, plugins: [{ enabled: true, release }] });
@@ -511,7 +511,7 @@ it.layer(layerTest)("thread policy persistence", (it) => {
             Effect.raceFirst(
               Fiber.join(first).pipe(
                 Effect.andThen(
-                  Effect.dieMessage("First command completed before publication paused."),
+                  Effect.die(new Error("First command completed before publication paused.")),
                 ),
               ),
             ),
@@ -567,7 +567,7 @@ it.layer(layerTest)("thread policy persistence", (it) => {
           Effect.raceFirst(
             Fiber.join(second).pipe(
               Effect.andThen(
-                Effect.dieMessage("Policy writer completed before its admission paused."),
+                Effect.die(new Error("Policy writer completed before its admission paused.")),
               ),
             ),
           ),

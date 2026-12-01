@@ -185,7 +185,7 @@ export const layerExecutor: Layer.Layer<
               cause,
             ).pipe(
               Effect.andThen(
-                Effect.suspend(() => {
+                Effect.gen(function* () {
                   const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
                   // A failed read cannot identify the attempt. Keep retry ownership
                   // rather than settling whichever attempt happens to be current.
@@ -194,9 +194,9 @@ export const layerExecutor: Layer.Layer<
                     failure.attemptId === undefined ||
                     failure.rootNodeId === undefined
                   ) {
-                    return Effect.failCause(cause);
+                    return yield* Effect.failCause(cause);
                   }
-                  return providerTurnStart.failStartingRun({
+                  return yield* providerTurnStart.failStartingRun({
                     threadId: effect.threadId,
                     runId,
                     attemptId: failure.attemptId,
