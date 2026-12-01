@@ -78,6 +78,7 @@ on:
       - apps/server/src/orchestration-v2/ThreadPolicyProjection*
       - apps/server/src/orchestration-v2/ThreadPolicy.integration.test.ts
       - apps/server/src/orchestration-v2/ThreadPolicyApproval.integration.test.ts
+      - apps/server/src/orchestration-v2/TurnItemPositionStore*
       - apps/server/src/orchestration-v2/ThreadRouting.integration.test.ts
       - apps/server/src/orchestration-v2/ThreadPolicyChildWork.integration.test.ts
       - apps/server/src/orchestration-v2/PolicyAdmissionRecovery.test.ts
@@ -324,6 +325,7 @@ jobs:
           src/orchestration-v2/ThreadPolicyProjection.test.ts
           src/orchestration-v2/ThreadPolicy.integration.test.ts
           src/orchestration-v2/ThreadPolicyApproval.integration.test.ts
+          src/orchestration-v2/TurnItemPositionStore.test.ts
           src/orchestration-v2/ThreadMessageIntake.test.ts
           src/orchestration-v2/ThreadRouting.integration.test.ts
           src/orchestration-v2/ThreadPolicyChildWork.integration.test.ts

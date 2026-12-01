@@ -30,12 +30,10 @@ import {
 } from "@t3tools/plugin-thread-context/thread-routing-metadata";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
-import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -48,19 +46,18 @@ import * as RpcSerialization from "effect/rpc/RpcSerialization";
 import * as Socket from "effect/socket/Socket";
 import type { Page } from "playwright-core";
 
-import {
-  acquireContextNotesArtifacts,
-  acquireContextPolicyArtifacts,
-  acquireThreadContinuationArtifacts,
-  acquireThreadRoutingArtifacts,
-} from "../../packages/plugin-thread-context/scripts/artifacts.ts";
 import { readFeatureCompositionSmokeEvidence } from "./featureCompositionSmokeEvidence.ts";
 import { readFeatureIndexSmokeEvidence } from "./featureIndexSmokeEvidence.ts";
 
 class FeatureCompositionSmokeError extends Schema.TaggedError<FeatureCompositionSmokeError>()(
   "FeatureCompositionSmokeError",
   { stage: Schema.String, cause: Schema.Defect() },
-) {}
+) {
+  override get message() {
+    const detail = this.cause instanceof Error ? this.cause.message : String(this.cause);
+    return `${this.stage}: ${detail}`;
+  }
+}
 
 const RuntimeState = Schema.fromJsonString(Schema.Struct({ origin: Schema.String }));
 const decodeRuntimeState = Schema.decodeUnknownEffect(RuntimeState);
@@ -93,38 +90,6 @@ const providerEvidence = (projection: OrchestrationV2ThreadProjection) =>
       ? [decodeFixtureEvidence(message.text.slice(EVIDENCE_PREFIX.length))]
       : [],
   );
-
-const acquireCompositionArtifacts = Effect.gen(function* () {
-  const [notes, policy, routing, continuation] = yield* Effect.all(
-    [
-      acquireContextNotesArtifacts(0),
-      acquireContextPolicyArtifacts(0),
-      acquireThreadRoutingArtifacts(0),
-      acquireThreadContinuationArtifacts(0),
-    ],
-    { concurrency: "unbounded" },
-  );
-  return {
-    contextNotesNodeEntry: notes.entry,
-    contextPolicyNodeEntry: policy.entry,
-    threadRoutingNodeEntry: routing.entry,
-    threadContinuationNodeEntry: continuation.entry,
-  };
-});
-
-/** The existing desktop runner owns a Promise lifetime; each artifact server remains scoped. */
-export async function serveCompositionArtifacts() {
-  const scope = await Effect.runPromise(Scope.make());
-  try {
-    const entries = await Effect.runPromise(
-      acquireCompositionArtifacts.pipe(Scope.provide(scope), Effect.provide(NodeServices.layer)),
-    );
-    return { ...entries, close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
-  } catch (cause) {
-    await Effect.runPromise(Scope.close(scope, Exit.fail(cause)));
-    throw cause;
-  }
-}
 
 const acquireClient = Effect.fn("FeatureCompositionSmoke.acquireClient")(function* (
   t3Home: string,
@@ -292,6 +257,7 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
 
   const projection = (threadId: ThreadId) =>
     client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({ threadId });
+  const observedProjections = new Map<ThreadId, OrchestrationV2ThreadProjection>();
   const waitProjection = (
     threadId: ThreadId,
     accepts: (value: OrchestrationV2ThreadProjection) => boolean,
@@ -299,6 +265,11 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
     client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({ threadId }).pipe(
       Stream.mapEffect((item) =>
         item.kind === "snapshot" ? Effect.succeed(item.projection) : projection(threadId),
+      ),
+      Stream.tap((value) =>
+        Effect.sync(() => {
+          observedProjections.set(threadId, value);
+        }),
       ),
       Stream.filter(accepts),
       Stream.runHead,
@@ -474,6 +445,7 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
       NodeAssert.equal(firstApprovals.filter((item) => item.status === "pending").length, 1);
       await screenshot("composition-continuation-pending.png");
       await pendingApproval().getByRole("button", { name: "Approve", exact: true }).click();
+      options.onStep("awaiting the approved continuation's two completed runs");
       const continued = await run(
         waitProjection(
           continuationId,
@@ -483,6 +455,7 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
       );
       const followup = providerEvidence(continued).find((item) => item.runId !== origin.runId)!;
       NodeAssert.ok(followup);
+      options.onStep("finding the second continuation approval in the host timeline");
       await pendingApproval()
         .filter({ hasText: "Review the captured continuation decision." })
         .waitFor();
@@ -582,7 +555,49 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
       };
     },
     catch: (cause) => new FeatureCompositionSmokeError({ stage: "combined application", cause }),
-  });
+  }).pipe(
+    Effect.tapError((error) =>
+      Effect.gen(function* () {
+        const threads = yield* Effect.forEach([ordinaryId, continuationId, routingId], (threadId) =>
+          Effect.gen(function* () {
+            const latest = yield* projection(threadId).pipe(
+              Effect.timeout("5 seconds"),
+              Effect.catchCause(() => Effect.succeed(observedProjections.get(threadId))),
+            );
+            const policyApprovals = yield* approvals(threadId).pipe(
+              Effect.timeout("5 seconds"),
+              Effect.catchCause(() => Effect.succeed([])),
+            );
+            return {
+              threadId,
+              runs: latest?.runs.map(({ id, status, activeAttemptId }) => ({
+                id,
+                status,
+                activeAttemptId,
+              })),
+              notices: latest?.turnItems
+                .filter((item) => item.type === "system_notice")
+                .map((item) => ({
+                  id: item.id,
+                  runId: item.runId,
+                  message: item.message,
+                  approval: item.policyApproval,
+                })),
+              policyApprovals,
+            };
+          }),
+        );
+        yield* fs.writeFileString(
+          path.join(options.artifactsDir, "composition-failure.json"),
+          yield* encodeEvidence({
+            error: error.message,
+            cause: error.cause instanceof Error ? error.cause.stack : String(error.cause),
+            threads,
+          }),
+        );
+      }).pipe(Effect.ignoreCause),
+    ),
+  );
   yield* fs.writeFileString(
     path.join(options.artifactsDir, "feature-composition.json"),
     yield* encodeEvidence(evidence),

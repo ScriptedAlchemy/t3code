@@ -23,7 +23,8 @@ export interface TurnItemPositionStoreV2Shape {
     readonly runId: RunId | null;
     readonly runOrdinal?: number;
     // `run_start` takes the run's unused first slot, ahead of its items, and appends once it is taken.
-    readonly placement?: "append" | "run_start";
+    // `thread_end` appends a thread-scoped notice after all allocated history and keeps its position.
+    readonly placement?: "append" | "run_start" | "thread_end";
     // Keep an existing position even when it lies outside the run's range.
     readonly keepExisting?: boolean;
   }) => Effect.Effect<number, TurnItemPositionStoreError>;
@@ -77,6 +78,7 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
             // A steer that missed its turn starts the next run; it moves into that run's range.
             if (
               keepExisting ||
+              placement === "thread_end" ||
               runOrdinal === null ||
               (current >= lowerBound && current <= upperBound)
             ) {
@@ -102,12 +104,15 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
               ${
                 placement === "run_start"
                   ? sql`CASE WHEN COALESCE(MIN(ordinal), ${upperBound}) > ${lowerBound} THEN ${lowerBound} ELSE MAX(ordinal) + 1 END`
-                  : sql`COALESCE(MAX(ordinal), ${lowerBound}) + 1`
+                  : sql`COALESCE(MAX(ordinal), ${placement === "thread_end" ? 0 : lowerBound}) + 1`
               }
             FROM orchestration_v2_turn_item_positions
             WHERE thread_id = ${threadId}
-              AND ordinal >= ${lowerBound}
-              AND ordinal <= ${upperBound}
+              ${
+                placement === "thread_end"
+                  ? sql``
+                  : sql`AND ordinal >= ${lowerBound} AND ordinal <= ${upperBound}`
+              }
             ON CONFLICT(thread_id, turn_item_id) DO NOTHING
           `;
           }
@@ -147,6 +152,11 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           runId: item.runId,
           // Queued steers keep their submission order until their run starts (see Orchestrator).
           keepExisting: item.status === "pending",
+          // Policy approvals have no owning run, but a new request must follow existing history
+          // so live clients do not mistake it for an unloaded historical item.
+          ...(item.type === "system_notice" && item.policyApproval !== undefined
+            ? { placement: "thread_end" as const }
+            : {}),
           ...(runOrdinal === undefined ? {} : { runOrdinal }),
         }).pipe(Effect.map((ordinal) => (item.ordinal === ordinal ? item : { ...item, ordinal })));
       }),

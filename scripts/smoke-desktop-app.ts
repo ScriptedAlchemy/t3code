@@ -10,6 +10,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   chromium,
   type Browser,
@@ -28,14 +29,17 @@ import { indexIdentity, indexHelper } from "@t3tools/plugin-index-progress/metad
 import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 import { serveIndexArtifacts } from "../packages/plugin-index-progress/scripts/artifacts.ts";
 import { readFeatureIndexSmokeEvidence } from "./lib/featureIndexSmokeEvidence.ts";
-import {
-  runFeatureCompositionSmoke,
-  serveCompositionArtifacts,
-} from "./lib/featureCompositionSmoke.ts";
+import { runFeatureCompositionSmoke } from "./lib/featureCompositionSmoke.ts";
 
 import {
+  acquireContextNotesArtifacts,
+  acquireContextPolicyArtifacts,
+  acquireThreadContinuationArtifacts,
+  acquireThreadRoutingArtifacts,
   serveThreadContextArtifacts,
   serveTransactionArtifacts,
   serveScoringArtifacts,
@@ -60,6 +64,38 @@ const FIXTURE_DB = NodePath.join(import.meta.dirname, "fixtures/desktop-launch/s
 const THREAD_TITLE = "Release launch check";
 const THREAD_MESSAGE = "The release opens and shows this thread.";
 const STEP_TIMEOUT_MS = 60_000;
+
+const acquireCompositionArtifacts = Effect.gen(function* () {
+  const [notes, policy, routing, continuation] = yield* Effect.all(
+    [
+      acquireContextNotesArtifacts(0),
+      acquireContextPolicyArtifacts(0),
+      acquireThreadRoutingArtifacts(0),
+      acquireThreadContinuationArtifacts(0),
+    ],
+    { concurrency: "unbounded" },
+  );
+  return {
+    contextNotesNodeEntry: notes.entry,
+    contextPolicyNodeEntry: policy.entry,
+    threadRoutingNodeEntry: routing.entry,
+    threadContinuationNodeEntry: continuation.entry,
+  };
+});
+
+/** This runner owns the Promise lifetime; each artifact server remains scoped. */
+async function serveCompositionArtifacts() {
+  const scope = await Effect.runPromise(Scope.make());
+  try {
+    const entries = await Effect.runPromise(
+      acquireCompositionArtifacts.pipe(Scope.provide(scope), Effect.provide(NodeServices.layer)),
+    );
+    return { ...entries, close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
+  } catch (cause) {
+    await Effect.runPromise(Scope.close(scope, Exit.fail(cause)));
+    throw cause;
+  }
+}
 
 const { values } = NodeUtil.parseArgs({
   options: {

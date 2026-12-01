@@ -438,6 +438,8 @@ The runner owns a fresh test home and the artifact servers. It uses the fixture 
 
 The scenario configures ordinary, routing and continuation threads through authenticated public APIs and drives the actual composer and host approval controls. It exercises context delivery and source changes, policy approvals, and the index helper's committed subscription updates while a provider turn is active. Read-only SQLite evidence correlates delivery plans and settlement with the actual threads, runs, messages, approval decisions and follow-up work. Navigation restores committed state without restarting the helper or losing the retained draft.
 
+Policy approval notices append after the current transcript when first created, including approvals requested after earlier runs. Responding to a proposal preserves its existing notice identity and position. This lets the live client receive the new decision without weakening its protection against obsolete history outside the retained window. The notices remain thread-scoped; they do not acquire execution ownership.
+
 This is a controlled-provider proof in packaged Linux Electron. It does not claim behavior from a live model, exactly-once external effects, a new crash-recovery boundary, or support for other packaged/native targets. The separate policy and context checkers retain their more exhaustive failure and recovery cases.
 
 ## Legacy Grok pilot and remaining limits
