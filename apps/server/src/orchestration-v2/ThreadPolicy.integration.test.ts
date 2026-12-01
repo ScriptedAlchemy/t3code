@@ -10,11 +10,9 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  ProviderThreadId,
-  ProviderTurnId,
   ThreadId,
   type OrchestrationV2Command,
-  type OrchestrationV2DomainEvent,
+  type RunId,
   type ThreadPolicySelection,
   type ThreadPolicyRebindRequest,
 } from "@t3tools/contracts";
@@ -27,24 +25,22 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
-import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
-import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
-import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { makeControlledProvider } from "./testkit/ControlledProvider.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 
 const declaration: FeatureThreadKindDeclaration = {
@@ -774,144 +770,68 @@ it.effect(
       assert.deepEqual(policy.availability, { available: false, reason: "unavailable" });
     }).pipe(Effect.provide(layerRuntime("thread-policy-queue")), Effect.scoped),
 );
-const liveTurnAdapter = (
-  events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>,
-  cwd: string,
-) => {
-  const driver = ProviderDriverKind.make("codex");
-  return {
-    instanceId: providerInstanceId,
-    driver,
-    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
-    planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
-    openSession: (input) =>
-      Effect.map(DateTime.now, (now) => ({
-        instanceId: providerInstanceId,
-        driver,
-        providerSessionId: input.providerSessionId,
-        providerSession: {
-          id: input.providerSessionId,
-          driver,
-          providerInstanceId,
-          status: "ready",
-          cwd,
-          model: modelSelection.model,
-          capabilities: CodexProviderCapabilitiesV2,
-          createdAt: now,
-          updatedAt: now,
-          lastError: null,
-        },
-        events: Stream.fromQueue(events),
-        ensureThread: ({ threadId }) =>
-          Effect.succeed({
-            id: ProviderThreadId.make(`provider-thread:${threadId}`),
-            driver,
-            providerInstanceId,
-            providerSessionId: input.providerSessionId,
-            appThreadId: threadId,
-            ownerNodeId: null,
-            nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
-            nativeConversationHeadRef: null,
-            status: "idle",
-            firstRunOrdinal: null,
-            lastRunOrdinal: null,
-            handoffIds: [],
-            forkedFrom: null,
-            createdAt: now,
-            updatedAt: now,
-          }),
-        resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
-        startTurn: (turn) =>
-          Effect.gen(function* () {
-            const now = yield* DateTime.now;
-            yield* Queue.offer(events, {
-              type: "provider_turn.updated",
-              driver,
-              providerTurn: {
-                id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
-                providerThreadId: turn.providerThread.id,
-                nodeId: turn.rootNodeId,
-                runAttemptId: turn.attemptId,
-                nativeTurnRef: { driver, nativeId: `native:${turn.attemptId}`, strength: "strong" },
-                ordinal: turn.providerTurnOrdinal,
-                status: "running",
-                startedAt: now,
-                completedAt: null,
-              },
-            });
-          }),
-        steerTurn: () => Effect.die("A refused steer must never reach the provider."),
-        interruptTurn: () => Effect.void,
-        respondToRuntimeRequest: () => Effect.die("unused"),
-        readThreadSnapshot: () => Effect.die("unused"),
-        rollbackThread: () => Effect.die("unused"),
-        forkThread: () => Effect.die("unused"),
-      })),
-  } satisfies ProviderAdapter.ProviderAdapterV2["Service"];
-};
-
-it.effect("Stop interrupts a live turn behind a steer its policy refused", () =>
+it.effect("Stop interrupts a policy-blocked run and replay leaves subsequent work intact", () =>
   Effect.gen(function* () {
-    const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+    const steers = yield* Ref.make<ReadonlyArray<{ runId: RunId; text: string }>>([]);
+    const provider = yield* makeControlledProvider(providerInstanceId, {
+      onSteer: ({ runId, message }) =>
+        Ref.update(steers, (received) => [...received, { runId, text: message.text }]),
+    });
     const cwd = yield* checkpointWorkspace("thread-policy-steer-stop");
-    const layerRuntime = ProviderReplayHarness.layerWithRegistry(
+    const runtime = ProviderReplayHarness.layerWithRegistry(
       { name: "thread-policy-steer-stop" },
-      ProviderAdapterRegistry.layerSingle(liveTurnAdapter(events, cwd)),
+      provider.layer,
       { runEffectWorker: false },
     ).pipe(Layer.provideMerge(ThreadPolicyRegistry.layer));
-    return yield* Effect.gen(function* () {
+    yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
       const scope = yield* activate();
-      const threadId = create("policy-steer-stop", selection).threadId;
-      yield* orchestrator.dispatch(create("policy-steer-stop", selection));
-      const watch = (predicate: (event: OrchestrationV2DomainEvent) => boolean) =>
-        orchestrator.streamDomainEvents.pipe(
-          Stream.filter(predicate),
-          Stream.take(1),
-          Stream.runDrain,
+      const thread = create("policy-steer-stop", selection);
+      const { threadId } = thread;
+      yield* orchestrator.dispatch({ ...thread, worktreePath: cwd });
+      const projection = () => orchestrator.getThreadProjection(threadId);
+      const send = (id: string, text: string, targetRunId?: RunId) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(`policy-steer-stop:${id}`),
+          threadId,
+          createdBy: "user",
+          creationSource: "web",
+          messageId: MessageId.make(`policy-steer-stop:${id}`),
+          text,
+          attachments: [],
+          dispatchMode:
+            targetRunId === undefined
+              ? { type: "start_immediately" }
+              : { type: "steer_active", targetRunId },
+        });
+      const start = Effect.fnUntraced(function* (id: string, text: string) {
+        const started = yield* orchestrator.streamDomainEvents.pipe(
+          Stream.filter(
+            (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+          ),
+          Stream.runHead,
           Effect.forkScoped,
         );
-      const turnRunning = yield* watch(
-        (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
-      );
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("policy-steer-stop:first"),
-        threadId,
-        createdBy: "user",
-        creationSource: "web",
-        messageId: MessageId.make("policy-steer-stop:first"),
-        text: "Start the first turn",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
+        yield* send(id, text);
+        yield* worker.drain();
+        yield* Fiber.join(started);
+        const current = yield* projection();
+        const run = current.runs.find((entry) => entry.status === "running");
+        assert(run !== undefined);
+        const turn = current.providerTurns.find(
+          (entry) => entry.runAttemptId === run.activeAttemptId,
+        );
+        assert(turn !== undefined);
+        return { runId: run.id, turnId: turn.id };
       });
-      yield* worker.drain();
-      yield* Fiber.join(turnRunning);
-      const running = yield* orchestrator.getThreadProjection(threadId);
-      const liveRun = running.runs.find((run) => run.status === "running");
-      assert.isDefined(liveRun);
-      if (liveRun === undefined) return;
 
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("policy-steer-stop:steer"),
-        threadId,
-        createdBy: "user",
-        creationSource: "web",
-        messageId: MessageId.make("policy-steer-stop:steer"),
-        text: "Steer the running turn",
-        attachments: [],
-        dispatchMode: { type: "steer_active", targetRunId: liveRun.id },
-      });
-      // The plugin unloads before the worker claims the steer, so its policy can no
-      // longer be resolved and the worker parks the effect instead of running it.
+      const first = yield* start("first", "Start the first turn");
+      yield* send("blocked-steer", "Steer the first turn", first.runId);
       yield* Scope.close(scope, Exit.void);
       yield* worker.drain();
-      const steerEffectId = `effect:policy-steer-stop:steer:provider-turn.steer:${running.providerTurns[0]?.id}`;
-      const parked = yield* outbox.get(steerEffectId);
-      assert.isTrue(Option.exists(parked, (effect) => effect.status === "pending"));
+      assert.deepEqual(yield* Ref.get(steers), []);
 
       const stop = {
         type: "thread.stop",
@@ -919,70 +839,41 @@ it.effect("Stop interrupts a live turn behind a steer its policy refused", () =>
         threadId,
       } satisfies OrchestrationV2Command;
       yield* orchestrator.dispatch(stop);
-      // This provider never confirms Stop, so the interrupt gives up waiting at its bound.
-      const drained = yield* Effect.forkChild(worker.drain());
-      yield* TestClock.adjust("2 seconds");
-      yield* Fiber.join(drained);
-      const stopped = yield* orchestrator.getThreadProjection(threadId);
-      assert.strictEqual(stopped.runs.find((run) => run.id === liveRun.id)?.status, "interrupted");
-      assert.strictEqual(Option.getOrThrow(yield* outbox.get(steerEffectId)).status, "cancelled");
+      yield* worker.drain();
+      assert.strictEqual(
+        (yield* projection()).runs.find((run) => run.id === first.runId)?.status,
+        "interrupted",
+      );
+      assert.deepEqual(
+        (yield* Ref.get(provider.genericCalls)).map((call) => call.providerTurnId),
+        [first.turnId],
+      );
 
       yield* activate();
-      const nextTurnRunning = yield* watch(
-        (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
-      );
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("policy-steer-stop:later"),
-        threadId,
-        createdBy: "user",
-        creationSource: "web",
-        messageId: MessageId.make("policy-steer-stop:later"),
-        text: "Start later user work",
-        attachments: [],
-        dispatchMode: { type: "start_immediately" },
-      });
-      yield* worker.drain();
-      yield* Fiber.join(nextTurnRunning);
-      const later = yield* orchestrator.getThreadProjection(threadId);
-      const laterRun = later.runs.find((run) => run.status === "running");
-      assert.isDefined(laterRun);
-      if (laterRun === undefined) return;
-      const laterTurn = later.providerTurns.find(
-        (turn) => turn.runAttemptId === laterRun.activeAttemptId,
-      );
-      assert.isDefined(laterTurn);
-      if (laterTurn === undefined) return;
-      yield* orchestrator.dispatch({
-        type: "message.dispatch",
-        commandId: CommandId.make("policy-steer-stop:later-steer"),
-        threadId,
-        createdBy: "user",
-        creationSource: "web",
-        messageId: MessageId.make("policy-steer-stop:later-steer"),
-        text: "Steer later user work",
-        attachments: [],
-        dispatchMode: { type: "steer_active", targetRunId: laterRun.id },
-      });
-      const laterSteerId = `effect:policy-steer-stop:later-steer:provider-turn.steer:${laterTurn.id}`;
-      assert.strictEqual(Option.getOrThrow(yield* outbox.get(laterSteerId)).status, "pending");
+      const later = yield* start("later", "Start later user work");
+      yield* send("later-steer", "Steer later user work", later.runId);
       assert.isTrue((yield* orchestrator.dispatch(stop)).replayed);
       const stale = yield* orchestrator
         .dispatch({
           type: "run.interrupt",
           commandId: CommandId.make("policy-steer-stop:stale-interrupt"),
           threadId,
-          runId: liveRun.id,
+          runId: first.runId,
         })
         .pipe(Effect.flip);
       assert.strictEqual(stale._tag, "OrchestratorDispatchError");
-      assert.strictEqual(Option.getOrThrow(yield* outbox.get(laterSteerId)).status, "pending");
+      yield* worker.drain();
+      assert.deepEqual(yield* Ref.get(steers), [
+        { runId: later.runId, text: "Steer later user work" },
+      ]);
+      assert.deepEqual(
+        (yield* Ref.get(provider.genericCalls)).map((call) => call.providerTurnId),
+        [first.turnId],
+      );
       assert.strictEqual(
-        (yield* orchestrator.getThreadProjection(threadId)).runs.find(
-          (run) => run.id === laterRun.id,
-        )?.status,
+        (yield* projection()).runs.find((run) => run.id === later.runId)?.status,
         "running",
       );
-    }).pipe(Effect.provide(layerRuntime));
+    }).pipe(Effect.provide(runtime));
   }),
 );
