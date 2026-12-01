@@ -258,6 +258,45 @@ function freezeJson(value: unknown): void {
   Object.freeze(value);
 }
 
+// Both policy decisions share one shape: guard, decode and validate the input, call the plugin's
+// synchronous hook, decode its decision, re-guard, then freeze. Only the codecs, the input
+// invariants and the hook differ, so they are passed in and stay visible at each call site.
+const decidePolicy = Effect.fn("ThreadPolicyRegistry.decidePolicy")(function* <
+  Input,
+  Decision,
+>(policy: {
+  readonly isCurrent: () => boolean;
+  readonly decodeInput: () => Result.Result<Input, unknown>;
+  readonly isInputValid: (input: Input) => boolean;
+  readonly callPlugin: (input: Input) => unknown;
+  readonly decodeDecision: (output: unknown) => Result.Result<Decision, unknown>;
+  readonly isDecisionValid?: (decision: Decision, input: Input) => boolean;
+}) {
+  if (!policy.isCurrent()) return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
+  const input = yield* Effect.try({
+    try: policy.decodeInput,
+    catch: () => new ThreadPolicyDecisionError({ reason: "invalid-input" }),
+  }).pipe(
+    Effect.flatMap(Effect.fromResult),
+    Effect.mapError(() => new ThreadPolicyDecisionError({ reason: "invalid-input" })),
+  );
+  if (!policy.isInputValid(input))
+    return yield* new ThreadPolicyDecisionError({ reason: "invalid-input" });
+  freezeJson(input);
+  const decision = yield* Effect.try({
+    try: () => policy.decodeDecision(policy.callPlugin(input)),
+    catch: () => new ThreadPolicyDecisionError({ reason: "invalid-decision" }),
+  }).pipe(
+    Effect.flatMap(Effect.fromResult),
+    Effect.mapError(() => new ThreadPolicyDecisionError({ reason: "invalid-decision" })),
+  );
+  if (!policy.isCurrent()) return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
+  if (policy.isDecisionValid?.(decision, input) === false)
+    return yield* new ThreadPolicyDecisionError({ reason: "invalid-decision" });
+  freezeJson(decision);
+  return decision;
+});
+
 const copyDeclaration = (declaration: FeatureThreadKindDeclaration): FeatureThreadKindDeclaration =>
   Object.freeze({
     ...declaration,
@@ -353,75 +392,54 @@ const make = Effect.gen(function* () {
         ? undefined
         : Object.freeze({
             declaration: Object.freeze({ ...routingDeclaration }),
-            decide: Effect.fn("ThreadPolicyRegistry.decideRouting")(function* (
-              request: FeatureThreadRoutingRequest,
-            ) {
-              if (!registration.isCurrent())
-                return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
-              const input = yield* Effect.try({
-                try: () =>
-                  decodeRoutingInput({
-                    ...requestForRelease(
-                      request,
+            decide: Effect.fn("ThreadPolicyRegistry.decideRouting")(
+              (request: FeatureThreadRoutingRequest) =>
+                decidePolicy({
+                  isCurrent: registration.isCurrent,
+                  decodeInput: () =>
+                    decodeRoutingInput({
+                      ...requestForRelease(
+                        request,
+                        supportsRelatedWork,
+                        supportsRelatedWorkInterrupts,
+                        supportsInitialRelatedWork,
+                      ),
+                      binding,
+                    }).pipe(
+                      Result.flatMap(encodeRoutingInput),
+                      Result.flatMap(decodeRoutingInputJson),
+                    ),
+                  isInputValid: (input) =>
+                    input.parent.threadId === input.snapshot.scope.threadId &&
+                    input.snapshot.pluginId === binding.kind.pluginId &&
+                    input.snapshot.domainId === routingDeclaration.domainId &&
+                    new Set(input.revisions.map((entry) => entry.threadId)).size ===
+                      input.revisions.length &&
+                    input.revisions.some((entry) => entry.threadId === input.parent.threadId) &&
+                    !(supportsRelatedWork && input.relatedWork === undefined) &&
+                    validRelatedWork(input),
+                  callPlugin: (input) => {
+                    const output: unknown = registration.implementation.routing!(input);
+                    if (Predicate.isPromise(output)) {
+                      void output.catch(() => undefined);
+                      throw new Error("Thread routing decisions must be synchronous.");
+                    }
+                    return output;
+                  },
+                  decodeDecision: (output) =>
+                    decodeRoutingDecision(output).pipe(
+                      Result.flatMap(encodeRoutingDecision),
+                      Result.flatMap(decodeRoutingDecisionJson),
+                    ),
+                  isDecisionValid: (decision) =>
+                    !requestsUnsupportedWork(
+                      decision,
                       supportsRelatedWork,
                       supportsRelatedWorkInterrupts,
                       supportsInitialRelatedWork,
                     ),
-                    binding,
-                  }).pipe(
-                    Result.flatMap(encodeRoutingInput),
-                    Result.flatMap(decodeRoutingInputJson),
-                  ),
-                catch: () => new ThreadPolicyDecisionError({ reason: "invalid-input" }),
-              }).pipe(
-                Effect.flatMap(Effect.fromResult),
-                Effect.mapError(() => new ThreadPolicyDecisionError({ reason: "invalid-input" })),
-              );
-              if (
-                input.parent.threadId !== input.snapshot.scope.threadId ||
-                input.snapshot.pluginId !== binding.kind.pluginId ||
-                input.snapshot.domainId !== routingDeclaration.domainId ||
-                new Set(input.revisions.map((entry) => entry.threadId)).size !==
-                  input.revisions.length ||
-                !input.revisions.some((entry) => entry.threadId === input.parent.threadId) ||
-                (supportsRelatedWork && input.relatedWork === undefined) ||
-                !validRelatedWork(input)
-              )
-                return yield* new ThreadPolicyDecisionError({ reason: "invalid-input" });
-              freezeJson(input);
-              const decision = yield* Effect.try({
-                try: () => {
-                  const output: unknown = registration.implementation.routing!(input);
-                  if (Predicate.isPromise(output)) {
-                    void output.catch(() => undefined);
-                    throw new Error("Thread routing decisions must be synchronous.");
-                  }
-                  return decodeRoutingDecision(output).pipe(
-                    Result.flatMap(encodeRoutingDecision),
-                    Result.flatMap(decodeRoutingDecisionJson),
-                  );
-                },
-                catch: () => new ThreadPolicyDecisionError({ reason: "invalid-decision" }),
-              }).pipe(
-                Effect.flatMap(Effect.fromResult),
-                Effect.mapError(
-                  () => new ThreadPolicyDecisionError({ reason: "invalid-decision" }),
-                ),
-              );
-              if (!registration.isCurrent())
-                return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
-              if (
-                requestsUnsupportedWork(
-                  decision,
-                  supportsRelatedWork,
-                  supportsRelatedWorkInterrupts,
-                  supportsInitialRelatedWork,
-                )
-              )
-                return yield* new ThreadPolicyDecisionError({ reason: "invalid-decision" });
-              freezeJson(decision);
-              return decision;
-            }),
+                }),
+            ),
           });
     const continuationDeclaration = registration.implementation.declaration.continuation;
     const continuation =
@@ -429,88 +447,72 @@ const make = Effect.gen(function* () {
         ? undefined
         : Object.freeze({
             declaration: Object.freeze({ ...continuationDeclaration }),
-            decide: Effect.fn("ThreadPolicyRegistry.decideContinuation")(function* (
-              request: FeatureThreadContinuationRequest,
-            ) {
-              if (!registration.isCurrent())
-                return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
-              const input = yield* Effect.try({
-                try: () =>
-                  decodeContinuationInput({
-                    ...requestForRelease(
-                      request,
+            decide: Effect.fn("ThreadPolicyRegistry.decideContinuation")(
+              (request: FeatureThreadContinuationRequest) =>
+                decidePolicy({
+                  isCurrent: registration.isCurrent,
+                  decodeInput: () =>
+                    decodeContinuationInput({
+                      ...requestForRelease(
+                        request,
+                        supportsRelatedWork,
+                        supportsRelatedWorkInterrupts,
+                        supportsInitialRelatedWork,
+                      ),
+                      binding,
+                    }).pipe(
+                      Result.flatMap(encodeContinuationInput),
+                      Result.flatMap(decodeContinuationInputJson),
+                    ),
+                  isInputValid: (input) => {
+                    const { observation } = input;
+                    return (
+                      observation.threadId === input.snapshot.scope.threadId &&
+                      input.snapshot.pluginId === binding.kind.pluginId &&
+                      input.snapshot.domainId === continuationDeclaration.domainId &&
+                      sameSummary(observation.lineage.binding, binding) &&
+                      sameContinuationHandler(
+                        observation.lineage.handler,
+                        continuationDeclaration,
+                      ) &&
+                      input.logicalTime === observation.occurredAt &&
+                      new Set(input.revisions.map((entry) => entry.threadId)).size ===
+                        input.revisions.length &&
+                      input.revisions.some((entry) => entry.threadId === observation.threadId) &&
+                      !(supportsRelatedWork && input.relatedWork === undefined) &&
+                      validRelatedWork(input)
+                    );
+                  },
+                  callPlugin: (input) => {
+                    const output: unknown = registration.implementation.continuation!(input);
+                    if (Predicate.isPromise(output)) {
+                      void output.catch(() => undefined);
+                      throw new Error("Thread continuation decisions must be synchronous.");
+                    }
+                    return output;
+                  },
+                  decodeDecision: (output) =>
+                    decodeContinuationDecision(output).pipe(
+                      Result.flatMap(encodeContinuationDecision),
+                      Result.flatMap(decodeContinuationDecisionJson),
+                    ),
+                  isDecisionValid: (decision, input) =>
+                    !requestsUnsupportedWork(
+                      decision,
                       supportsRelatedWork,
                       supportsRelatedWorkInterrupts,
                       supportsInitialRelatedWork,
+                    ) &&
+                    !(
+                      decision.type === "continue" &&
+                      input.observation.lineage.depth >=
+                        Math.min(
+                          input.observation.lineage.maxContinuations,
+                          continuationDeclaration.maxContinuations,
+                        )
                     ),
-                    binding,
-                  }).pipe(
-                    Result.flatMap(encodeContinuationInput),
-                    Result.flatMap(decodeContinuationInputJson),
-                  ),
-                catch: () => new ThreadPolicyDecisionError({ reason: "invalid-input" }),
-              }).pipe(
-                Effect.flatMap(Effect.fromResult),
-                Effect.mapError(() => new ThreadPolicyDecisionError({ reason: "invalid-input" })),
-              );
-              const { observation } = input;
-              if (
-                observation.threadId !== input.snapshot.scope.threadId ||
-                input.snapshot.pluginId !== binding.kind.pluginId ||
-                input.snapshot.domainId !== continuationDeclaration.domainId ||
-                !sameSummary(observation.lineage.binding, binding) ||
-                !sameContinuationHandler(observation.lineage.handler, continuationDeclaration) ||
-                input.logicalTime !== observation.occurredAt ||
-                new Set(input.revisions.map((entry) => entry.threadId)).size !==
-                  input.revisions.length ||
-                !input.revisions.some((entry) => entry.threadId === observation.threadId) ||
-                (supportsRelatedWork && input.relatedWork === undefined) ||
-                !validRelatedWork(input)
-              )
-                return yield* new ThreadPolicyDecisionError({ reason: "invalid-input" });
-              freezeJson(input);
-              const decision = yield* Effect.try({
-                try: () => {
-                  const output: unknown = registration.implementation.continuation!(input);
-                  if (Predicate.isPromise(output)) {
-                    void output.catch(() => undefined);
-                    throw new Error("Thread continuation decisions must be synchronous.");
-                  }
-                  return decodeContinuationDecision(output).pipe(
-                    Result.flatMap(encodeContinuationDecision),
-                    Result.flatMap(decodeContinuationDecisionJson),
-                  );
-                },
-                catch: () => new ThreadPolicyDecisionError({ reason: "invalid-decision" }),
-              }).pipe(
-                Effect.flatMap(Effect.fromResult),
-                Effect.mapError(
-                  () => new ThreadPolicyDecisionError({ reason: "invalid-decision" }),
-                ),
-              );
-              if (!registration.isCurrent())
-                return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
-              if (
-                requestsUnsupportedWork(
-                  decision,
-                  supportsRelatedWork,
-                  supportsRelatedWorkInterrupts,
-                  supportsInitialRelatedWork,
-                )
-              )
-                return yield* new ThreadPolicyDecisionError({ reason: "invalid-decision" });
-              if (
-                decision.type === "continue" &&
-                observation.lineage.depth >=
-                  Math.min(
-                    observation.lineage.maxContinuations,
-                    continuationDeclaration.maxContinuations,
-                  )
-              )
-                return yield* new ThreadPolicyDecisionError({ reason: "invalid-decision" });
-              freezeJson(decision);
-              return decision;
-            }),
+                }),
+            ),
           });
     return Object.freeze({
       binding,
