@@ -19,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
+import { rememberProviderSecretFields } from "../settingsSecrets.ts";
 import {
   BUILT_IN_DRIVERS,
   BUILT_IN_USAGE_DRIVERS,
@@ -177,6 +178,7 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
     if (contribution !== undefined) {
       for (const { localId, driver } of contribution.providers) {
         const declaration = release.providers.find((provider) => provider.localId === localId)!;
+        rememberProviderSecretFields(driver.driverKind, driver.configSchema);
         drivers.set(driver.driverKind, { driver, order: declaration.driverOrder });
         if (declaration.usageOrder !== undefined) {
           usageDrivers.set(driver.driverKind, { driver, order: declaration.usageOrder });
