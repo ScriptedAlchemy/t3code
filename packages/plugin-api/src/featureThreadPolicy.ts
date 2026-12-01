@@ -1,13 +1,18 @@
 import {
+  CheckpointId,
   CommandId,
+  EventId,
   IsoDateTime,
   MessageId,
   NodeId,
+  NonNegativeInt,
   OrchestrationV2RunStatus,
+  RunAttemptId,
   RunId,
   ThreadId,
   ThreadKindDeclaration,
   ThreadPolicyBinding,
+  ThreadPolicyContinuationLineage,
 } from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
@@ -65,11 +70,78 @@ export const FeatureThreadRoutingDecision = Schema.Union([
 ]);
 export type FeatureThreadRoutingDecision = typeof FeatureThreadRoutingDecision.Type;
 
+/** Evidence from the terminal transition; later checkpoint readiness is checked by the host. */
+export const FeatureThreadContinuationObservation = Schema.Struct({
+  phase: Schema.Literal("run-terminal"),
+  observationId: Schema.String.check(
+    Schema.isNonEmpty(),
+    Schema.isTrimmed(),
+    Schema.isMaxLength(128),
+  ),
+  sourceEventId: EventId,
+  sourceSequence: NonNegativeInt,
+  threadId: ThreadId,
+  runId: RunId,
+  attemptId: Schema.NullOr(RunAttemptId),
+  checkpointId: Schema.NullOr(CheckpointId),
+  occurredAt: IsoDateTime,
+  status: Schema.Literals(["completed", "failed"]),
+  resultText: Schema.String.check(Schema.isMaxLength(65_536)),
+  resultTruncated: Schema.Boolean,
+  lineage: ThreadPolicyContinuationLineage,
+});
+export type FeatureThreadContinuationObservation = typeof FeatureThreadContinuationObservation.Type;
+
+export const FeatureThreadContinuationRequest = Schema.Struct({
+  phase: Schema.Literal("after-run-settled"),
+  observation: FeatureThreadContinuationObservation,
+  snapshot: FeatureDomainSnapshot,
+  revisions: FeatureThreadRoutingRequest.fields.revisions,
+  logicalTime: IsoDateTime,
+  allocatedIds: FeatureThreadRoutingRequest.fields.allocatedIds,
+});
+export type FeatureThreadContinuationRequest = typeof FeatureThreadContinuationRequest.Type;
+
+export const FeatureThreadContinuationInput = Schema.Struct({
+  ...FeatureThreadContinuationRequest.fields,
+  binding: ThreadPolicyBinding,
+}).check(
+  Schema.makeFilter(
+    (value) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= 1_048_576,
+    { message: "Thread continuation input exceeds the size limit." },
+  ),
+);
+export type FeatureThreadContinuationInput = typeof FeatureThreadContinuationInput.Type;
+
+/** A follow-up uses the host's message planner without invoking inbound routing again. */
+export const FeatureThreadContinuationDecision = Schema.Union([
+  Schema.Struct({ type: Schema.Literal("complete"), plan: FeatureDomainPlan }),
+  Schema.Struct({
+    type: Schema.Literal("continue"),
+    plan: FeatureDomainPlan,
+    message: Schema.Struct({
+      text: Schema.String.check(
+        Schema.isNonEmpty(),
+        Schema.isTrimmed(),
+        Schema.isMaxLength(65_536),
+      ),
+    }),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("refused"),
+    reason: Schema.Literals(["unsupported", "invalid-request"]),
+  }),
+]);
+export type FeatureThreadContinuationDecision = typeof FeatureThreadContinuationDecision.Type;
+
 export interface FeatureThreadKindImplementation {
   readonly declaration: FeatureThreadKindDeclaration;
   readonly config: Schema.Codec<unknown, unknown>;
   /** Runs before commit on frozen snapshots. I/O and recursive dispatch are not supported. */
   readonly routing?: (input: FeatureThreadRoutingInput) => FeatureThreadRoutingDecision;
+  readonly continuation?: (
+    input: FeatureThreadContinuationInput,
+  ) => FeatureThreadContinuationDecision;
 }
 
 const Implementation = Schema.Struct({
@@ -79,6 +151,11 @@ const Implementation = Schema.Struct({
   ),
   routing: Schema.optionalKey(
     Schema.declare((value): value is NonNullable<FeatureThreadKindImplementation["routing"]> =>
+      Predicate.isFunction(value),
+    ),
+  ),
+  continuation: Schema.optionalKey(
+    Schema.declare((value): value is NonNullable<FeatureThreadKindImplementation["continuation"]> =>
       Predicate.isFunction(value),
     ),
   ),
@@ -97,5 +174,7 @@ export function validateFeatureThreadKindImplementation(
     throw new Error("A feature exported a different thread kind declaration.");
   if ((declaration.routing.type === "plugin") !== (implementation.routing !== undefined))
     throw new Error("A feature must implement exactly its declared routing hook.");
+  if ((declaration.continuation.type === "plugin") !== (implementation.continuation !== undefined))
+    throw new Error("A feature must implement exactly its declared continuation hook.");
   return implementation;
 }

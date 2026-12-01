@@ -253,7 +253,7 @@ Normal turn starts and steering use the coordinator. When context contributors a
 
 ### Persisted thread kinds and policy bindings
 
-Format-7 Node features may declare `threadKinds` through `@t3tools/plugin-api/feature-thread-policy`. A kind has a plugin owner, local ID, contract version, configuration version and a public configuration codec. This first slice requires its routing and continuation declarations to explicitly select the version-1 built-in chat policies. Custom routing and continuation decisions are a separate increment; unsupported policy declarations are refused.
+Format-7 Node features may declare `threadKinds` through `@t3tools/plugin-api/feature-thread-policy`. A kind has a plugin owner, local ID, contract version, configuration version and a public configuration codec. Format 7 requires its routing and continuation declarations to explicitly select the version-1 built-in chat policies. Format 8 adds custom routing; format 9 adds the durable continuation protocol described below. Unsupported policy declarations are refused.
 
 Build the independent thread-policy fixture and run its real federation/SQLite proof:
 
@@ -290,7 +290,7 @@ The browser case loads the emitted remote in the actual host composer and uses c
 
 ### Federated routing and owned child work
 
-Format 8 adds a synchronous `after-message-plan` routing hook. A kind's `routing` declaration identifies its local handler, contract version and same-plugin domain. The handler receives copied, frozen JSON: the selected binding, the admitted message, the host-planned parent run/node, its domain snapshot, captured revisions, logical time and allocated identities. It returns either an `augment` decision with a `FeatureDomainPlan` or a fixed refusal. This hook composes with the ordinary host message plan. Replacing the parent execution lifecycle and deciding durable continuation are later capabilities; `continuation` still explicitly delegates to built-in chat.
+Format 8 adds a synchronous `after-message-plan` routing hook. A kind's `routing` declaration identifies its local handler, contract version and same-plugin domain. The handler receives copied, frozen JSON: the selected binding, the admitted message, the host-planned parent run/node, its domain snapshot, captured revisions, logical time and allocated identities. It returns either an `augment` decision with a `FeatureDomainPlan` or a fixed refusal. This hook composes with the ordinary host message plan. Format-8 `continuation` delegates to built-in chat; a custom continuation requires format 9. Replacing the parent execution lifecycle remains a separate capability.
 
 Declare the domain alongside the kind in the same release. A format-8 domain referenced by a routing hook may expose no public commands, so internal policy state does not require a dummy mutation API. The existing domain plan supports state, events, notices, descriptive relations and maintenance jobs. This hook additionally admits `related-work.create`, which requests an ordinary app-owned delegated task under the active parent run. The host chooses stable child identities, validates the provider and mode ceilings, and records the policy owner and work key on the existing subagent projection. Policy-created children explicitly use built-in chat at revision 1; they do not inherit the parent's routing hook.
 
@@ -304,10 +304,60 @@ The independent `t3/thread-routing-fixture` producer exposes `./thread-routing` 
 node apps/server/scripts/check-thread-routing-runtime.ts
 ```
 
-This emitted proof loads the actual remote with host SDK/Effect identities and routes a message through Orchestrator and real SQLite. It checks child ownership and binding, atomic domain state, receipt replay, refusal rollback, and reads/replay/core Stop after reopening without code. Provider and continuation workers are disabled, so the proof establishes committed host intent rather than completed provider execution. Separate integration cases exercise stale revisions, generation closure and rollback after a late outbox failure. Durable continuation needs observations enqueued atomically with the originating core commit; the in-memory continuation queue alone is insufficient.
+This emitted proof loads the actual remote with host SDK/Effect identities and routes a message through Orchestrator and real SQLite. It checks child ownership and binding, atomic domain state, receipt replay, refusal rollback, and reads/replay/core Stop after reopening without code. Provider and continuation workers are disabled, so the proof establishes committed host intent rather than completed provider execution. Separate integration cases exercise stale revisions, generation closure and rollback after a late outbox failure.
+
+### Durable policy continuation
+
+Format 9 allows a kind to declare a custom `continuation` alongside built-in or custom routing. The declaration names its handler and a domain in the same release, with a bounded `maxContinuations` from 1 through 32:
+
+```ts
+continuation: {
+  type: "plugin",
+  localId: "follow-up",
+  contractVersion: "1",
+  domainId: "workflow",
+  maxContinuations: 2,
+}
+```
+
+The implementation supplies a synchronous `continuation(input)` callback. Its `after-run-settled` input includes a copied, frozen terminal observation, the full selected binding, the domain snapshot, captured core revisions, stable logical time and allocated identities. The source evidence records its event/sequence, run/attempt, terminal status, bounded final answer and chain lineage. Its checkpoint field describes the original terminal event and can be null: the host separately waits for current checkpoint capture to settle before executing the callback. A completed run or a failure after execution started can produce an observation; an interrupted, cancelled or rolled-back run cannot. A failed preparation that never started execution is excluded because the host can retry that preparation using the same run identity.
+
+Return one of these decisions:
+
+| Decision                                                      | Result                                                                                                  |
+| ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| `complete` with a `FeatureDomainPlan`                         | Commit domain state, events, allowed intents/jobs and a processed receipt; create no follow-up message. |
+| `continue` with a `FeatureDomainPlan` and `message: { text }` | Commit the plan and one host-owned follow-up on the same ordinary thread.                               |
+| `refused` with `unsupported` or `invalid-request`             | Record the fixed refusal without a follow-up or domain change.                                          |
+
+The text is nonempty, trimmed and bounded to 65,536 characters. There is no plugin-supplied recipient, actor, model, runtime mode, command ID or run ID. The host inherits the thread's model and modes, reapplies its current mode ceilings and uses ordinary message planning and the provider outbox. The continuation phase does not invoke inbound routing again: it already owns the domain decision for that message, and a second routing decision would require an explicit protocol for composing two transactional plans. Follow-up planning is internal host admission, not recursive public dispatch. This increment excludes provider-native and app-owned subagent threads; their follow-ups need the parent's delegated-task lifecycle. Continuation plans cannot use `related-work.create`, `related-work.enqueue` or `related-work.cancel`.
+
+#### Persistence and recovery
+
+The source run transition and its observation are written in the same SQLite transaction. An observation is unique to its binding, run and phase; activation generation is a freshness fence, never a new work identity. Successful feature activation retains the declared continuation metadata so a bound thread can still record terminal evidence while its code is unavailable. Disabling or removing the remote parks work. Restoring compatible code makes unavailable or incompatible pending observations eligible immediately without spending their execution budget.
+
+The worker claims an observation under an expiring lease. Plugin code and codecs execute before the SQL transaction and outside thread admission locks. Before committing, the host rechecks the claim, live generations, full binding, source run/attempt, Stop fence, domain/core revisions and thread lifecycle. Pending checkpoints, rollback I/O, unanswered requests, unread inputs and other existing host blockers prevent premature continuation. Missing or incompatible code parks a claim and refunds its attempt. Definitively superseded or invalidated sources are cancelled; they do not remain outstanding work that blocks rebinding indefinitely.
+
+The domain plan, ordinary core events, provider outbox entries, command/domain receipts and processed observation receipt commit together. A complete decision can commit with no artificial core event. An expired or superseded claim cannot settle the row, and a crash after commit does not repeat the follow-up. The ledger retains processed and cancelled identities independently of the effect outbox's cleanup. Purging a deleted thread's conversation content also removes its observation payloads and receipts; the content-free Stop cutoff remains with the thread tombstone. This establishes one committed host decision per observation; it does not make external provider I/O exactly once or replay uncertain native I/O.
+
+Stop cancels open observations in the same transaction, including when there is no active run and the command produces no core events. A retained run-ordinal cutoff prevents a late update for an older run from creating fresh work after Stop. Rebinding treats open observations as outstanding work; Stop makes them cancellable even if the plugin is unavailable. New explicit user work can supersede an older pending source. Archive, snooze and explicit settlement remain host lifecycle gates.
+
+The first durable terminal observation captures the chain's origin and maximum. Each accepted follow-up records its exact resulting run ID; the next observation derives its lineage from that receipt and increments the depth. The effective limit is the smaller of the captured ceiling and the current declaration's ceiling. Reload, restart and a changed declaration cannot increase the captured budget or reset an existing chain. A plugin can still return `complete` at the limit. A request to continue beyond it is an invalid decision.
+
+#### Emitted fixture
+
+The independent `t3/thread-continuation-fixture` producer exposes `./thread-continuation` from `dist/federation/thread-continuation-node/mf-manifest.json`. Its kind uses `{ "followups": 1 }` and declares a host ceiling of two. Its routing and continuation callbacks share a domain, making unintended recursive routing visible in the state. Build the feature producers as above, then run:
+
+```sh
+node apps/server/scripts/check-thread-continuation-runtime.ts
+```
+
+The proof loads the actual emitted remote with shared SDK/Effect identities, writes controlled terminal events through EventSink, closes and reopens SQLite without the code, exercises parking and core Stop, restores the remote and commits one follow-up. It then completes the chain without another message and reopens again to verify retained outcomes. The provider worker is disabled and source completions are controlled fixtures: no provider or model call is made. Focused integration/store tests cover lease replacement, checkpoint/rollback gating, stale decisions, Stop races and transaction rollback.
+
+These callbacks run in the trusted Node process. Synchronous APIs, frozen JSON and bounded plans constrain the protocol; they do not isolate plugin code or interrupt a callback that blocks JavaScript. Use the existing domain jobs for supported I/O. Custom Module Federation runtime plugins remain a separate loading/runtime mechanism and are not needed to implement this T3 policy hook.
 
 ## Legacy Grok pilot and remaining limits
 
 With no generic selection, the original Grok-only variables still support the earlier experiment. With neither generic nor legacy selection, built-in behavior remains active. Legacy and generic selection cannot be combined in one host. The legacy bootstrap and artifact checks remain in CI, while packaged checks use coordinated generic releases.
 
-The existing stack proofs cover Node, HTTP Chromium, and packaged Linux Electron; the context and routing fixtures add emitted Node and SQLite proofs. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The provider contribution supplies metadata and settings schemas; the UI fixtures prove a bounded composer footer and client draft hook; the paired features prove scoped activation, a read-only unary query, environment-owned state with migration and adoption, thread-scoped transactional commands with durable maintenance work, checkpoint-triggered HTTP generation, read-only MCP adapters, resumable committed domain feeds and declared Node helper resources. The context slice adds coordinated provider context preparation and delivery receipts. Persisted thread kinds add explicit selection, configuration, binding history and admission fences. Format-8 routing augments the host message plan and can create owned delegated work. Full editor replacement and draft codecs, broader streaming APIs, broader generation policies, mutating tool adapters, replacement routing, durable custom continuation and native UI composition remain separate increments. This pilot does not add plugin installation or updates, signatures, offline artifact management, code isolation, or a marketplace.
+The existing stack proofs cover Node, HTTP Chromium, and packaged Linux Electron; the context, routing and continuation fixtures add emitted Node and SQLite proofs. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The provider contribution supplies metadata and settings schemas; the UI fixtures prove a bounded composer footer and client draft hook; the paired features prove scoped activation, a read-only unary query, environment-owned state with migration and adoption, thread-scoped transactional commands with durable maintenance work, checkpoint-triggered HTTP generation, read-only MCP adapters, resumable committed domain feeds and declared Node helper resources. The context slice adds coordinated provider context preparation and delivery receipts. Persisted thread kinds add explicit selection, configuration, binding history and admission fences. Format-8 routing augments the host message plan and can create owned delegated work; format-9 continuation durably decides one same-thread follow-up or completion. Full editor replacement and draft codecs, broader streaming APIs, broader generation policies, mutating tool adapters, replacement routing, child-work continuation/enqueue/cancel and native UI composition remain separate increments. This pilot does not add plugin installation or updates, signatures, offline artifact management, code isolation, or a marketplace.

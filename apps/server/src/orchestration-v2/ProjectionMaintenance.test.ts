@@ -469,6 +469,26 @@ it.effect("a deleted thread keeps only its tombstone", () =>
     const live = makeThread(ThreadId.make("thread:purge-live"), now);
     yield* writeThread(deleted, now);
     yield* writeThread(live, now);
+    const sql = yield* SqlClient.SqlClient;
+    for (const thread of [deleted, live]) {
+      const identity = `observation:${thread.id}`;
+      const payload = JSON.stringify({
+        binding: { config: { instruction: `private policy in ${thread.id}` } },
+        observation: { resultText: `private answer in ${thread.id}` },
+      });
+      yield* sql`
+        INSERT INTO plugin_thread_policy_observations
+          (observation_id, thread_id, binding_revision, run_id, run_ordinal, phase,
+            source_event_id, source_sequence, command_id, payload_json, status,
+            available_at, created_at, updated_at, receipt_json)
+        VALUES (${identity}, ${thread.id}, 1, ${`run:${thread.id}`}, 1, 'run-terminal',
+          ${`event:${thread.id}`}, 1, ${identity}, ${payload}, 'processed',
+          ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)}, ${DateTime.formatIso(now)},
+          ${JSON.stringify({ outcome: "complete", commandId: identity, resultSequence: 1 })})
+      `;
+      yield* sql`INSERT INTO plugin_thread_policy_stop_fences (thread_id, stopped_run_ordinal)
+        VALUES (${thread.id}, 1)`;
+    }
     const liveProjection = yield* projections.getThreadProjection(live.id);
     assert.equal(yield* searchMatches("secret in thread:purge-deleted"), 1);
 
@@ -476,6 +496,14 @@ it.effect("a deleted thread keeps only its tombstone", () =>
     assert.isAbove(yield* maintenance.purgeDeletedThread(deleted.id), 0);
 
     assert.equal(yield* contentRowCount(deleted.id), 0);
+    assert.deepEqual(
+      yield* sql`SELECT thread_id FROM plugin_thread_policy_observations ORDER BY thread_id`,
+      [{ thread_id: live.id }],
+    );
+    assert.deepEqual(
+      yield* sql`SELECT stopped_run_ordinal FROM plugin_thread_policy_stop_fences WHERE thread_id = ${deleted.id}`,
+      [{ stopped_run_ordinal: 1 }],
+    );
     assert.equal(yield* searchMatches("secret in thread:purge-deleted"), 0);
     assert.deepEqual(yield* remainingEventIds(deleted.id), [
       "event:purge:thread:purge-deleted",

@@ -3,6 +3,7 @@ import {
   BUILTIN_CHAT_POLICY_BINDING,
   CommandId,
   EnvironmentId,
+  EventId,
   MessageId,
   NodeId,
   ProjectId,
@@ -13,6 +14,8 @@ import {
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import {
   validateFeatureThreadKindImplementation,
+  type FeatureThreadContinuationInput,
+  type FeatureThreadContinuationRequest,
   type FeatureThreadKindDeclaration,
   type FeatureThreadRoutingInput,
   type FeatureThreadRoutingRequest,
@@ -166,6 +169,104 @@ const routingHarness = Effect.fn("ThreadPolicyRegistry.test.routingHarness")(fun
     .pipe(Scope.provide(scope));
   const pin = yield* registry.resolve(binding);
   return { registry, scope, pin };
+});
+
+const continuationRequest = (): FeatureThreadContinuationRequest => {
+  const request = routingRequest();
+  return {
+    phase: "after-run-settled",
+    observation: {
+      phase: "run-terminal",
+      observationId: "continuation-observation",
+      sourceEventId: EventId.make("terminal-event"),
+      sourceSequence: 12,
+      threadId: request.parent.threadId,
+      runId: request.parent.runId,
+      attemptId: null,
+      checkpointId: null,
+      occurredAt: request.logicalTime,
+      status: "completed",
+      resultText: "A result to review.",
+      resultTruncated: false,
+      lineage: {
+        binding: {
+          kind: binding.kind,
+          configVersion: binding.configVersion,
+          revision: binding.revision,
+        },
+        handler: { localId: "review-result", contractVersion: "1", domainId: "reviews" },
+        originRunId: request.parent.runId,
+        depth: 0,
+        maxContinuations: 3,
+      },
+    },
+    snapshot: request.snapshot,
+    revisions: request.revisions,
+    logicalTime: request.logicalTime,
+    allocatedIds: ["continuation-followup"],
+  };
+};
+
+const complete = () => ({ type: "complete" as const, plan: augment().plan });
+const continueThread = () => ({
+  type: "continue" as const,
+  plan: augment().plan,
+  message: { text: "Review the next result." },
+});
+
+const continuationHarness = Effect.fn("ThreadPolicyRegistry.test.continuationHarness")(function* (
+  continuation: (input: FeatureThreadContinuationInput) => unknown,
+  isCurrent: () => boolean = () => true,
+  maxContinuations = 3,
+) {
+  const services = yield* Layer.build(ThreadPolicyRegistry.layer.pipe(Layer.fresh));
+  const registry = Context.get(services, ThreadPolicyRegistry.ThreadPolicyRegistry);
+  const customDeclaration: FeatureThreadKindDeclaration = {
+    ...declaration,
+    continuation: {
+      type: "plugin",
+      localId: "review-result",
+      contractVersion: "1",
+      domainId: "reviews",
+      maxContinuations,
+    },
+  };
+  const implementation = validateFeatureThreadKindImplementation(
+    {
+      declaration: customDeclaration,
+      config: Schema.Struct({ label: Schema.String }),
+      continuation,
+    },
+    customDeclaration,
+  );
+  yield* registry.configure({
+    format: 1,
+    plugins: [
+      {
+        enabled: true,
+        release: {
+          ...release,
+          format: 9,
+          threadKinds: [customDeclaration],
+          domains: [{ localId: "reviews", stateVersion: 1, commands: [], events: [], tasks: [] }],
+        },
+      },
+    ],
+  });
+  yield* registry.finish;
+  const scope = yield* Effect.acquireRelease(Scope.make(), (owned) =>
+    Scope.close(owned, Exit.void),
+  );
+  yield* registry
+    .register({
+      pluginId: release.pluginId,
+      releaseId: release.releaseId,
+      generation: "continuation-generation",
+      implementation,
+      isCurrent,
+    })
+    .pipe(Scope.provide(scope));
+  return { registry, scope, pin: yield* registry.resolve(binding), implementation };
 });
 
 describe("selected thread policy registrations", () => {
@@ -378,6 +479,199 @@ describe("selected thread policy registrations", () => {
       const closed = yield* Effect.result(pin.routing!.decide(request));
       expect(Result.isFailure(closed) && closed.failure.reason).toBe("unavailable");
       expect(calls).toBe(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("copies and freezes continuation evidence and results with host-owned identity", () =>
+    Effect.gen(function* () {
+      const request = continuationRequest();
+      let observed: FeatureThreadContinuationInput | undefined;
+      const result = continueThread();
+      const { pin } = yield* continuationHarness((input) => {
+        observed = input;
+        return result;
+      });
+      expect(pin.routing).toBeUndefined();
+      const decision = yield* pin.continuation!.decide(request);
+      expect(observed).toEqual({ ...request, binding });
+      expect(observed!.observation).not.toBe(request.observation);
+      expect(Object.isFrozen(observed!.observation.lineage.binding.kind)).toBe(true);
+      expect(Object.isFrozen(observed!.observation.lineage.handler)).toBe(true);
+      expect(Object.isFrozen(observed!.snapshot.state)).toBe(true);
+      expect(Object.isFrozen(observed!.allocatedIds)).toBe(true);
+      expect(Object.isFrozen(observed!.binding.config)).toBe(true);
+      expect(Object.isFrozen(decision)).toBe(true);
+      expect(decision).toEqual(result);
+      result.message.text = "A later mutation.";
+      result.plan.state.routed = 9;
+      expect(decision).toEqual(continueThread());
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { name: "async continuation", decide: () => Promise.resolve(complete()) },
+    {
+      name: "rejected async continuation",
+      decide: () => Promise.reject(new Error("private-failure")),
+    },
+    { name: "effect continuation", decide: () => Effect.succeed(complete()) },
+    {
+      name: "throwing continuation",
+      decide: () => {
+        throw new Error("private-failure");
+      },
+    },
+    { name: "empty follow-up", decide: () => ({ ...continueThread(), message: { text: "" } }) },
+    {
+      name: "oversize follow-up",
+      decide: () => ({ ...continueThread(), message: { text: "x".repeat(65_537) } }),
+    },
+    {
+      name: "cross-thread follow-up",
+      decide: () => ({
+        ...continueThread(),
+        message: { text: "Follow up.", threadId: "another-thread" },
+      }),
+    },
+    { name: "forged chain budget", decide: () => ({ ...continueThread(), maxContinuations: 32 }) },
+    {
+      name: "unknown continuation intent",
+      decide: () => ({
+        ...complete(),
+        plan: { ...complete().plan, intents: [{ type: "core-event" }] },
+      }),
+    },
+  ])("rejects $name through a fixed typed failure", ({ decide }) =>
+    Effect.gen(function* () {
+      const { pin } = yield* continuationHarness(decide);
+      const result = yield* Effect.result(pin.continuation!.decide(continuationRequest()));
+      expect(Result.isFailure(result) && result.failure.reason).toBe("invalid-decision");
+      expect(Result.isFailure(result) && result.failure.message).not.toContain("private");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "rejects continuation inputs that change the captured owner or authorized snapshot",
+    () =>
+      Effect.gen(function* () {
+        let calls = 0;
+        const { pin } = yield* continuationHarness(() => {
+          calls++;
+          return complete();
+        });
+        const request = continuationRequest();
+        const { observation } = request;
+        const { lineage } = observation;
+        const invalidInputs = [
+          { ...request, snapshot: { ...request.snapshot, pluginId: "different" } },
+          { ...request, snapshot: { ...request.snapshot, domainId: "different" } },
+          { ...request, observation: { ...observation, threadId: ThreadId.make("different") } },
+          { ...request, revisions: [] },
+          { ...request, revisions: [...request.revisions, ...request.revisions] },
+          { ...request, logicalTime: "2026-12-01T00:00:00.000Z" },
+          { ...request, observation: { ...observation, resultText: "x".repeat(65_537) } },
+          ...[
+            { ...lineage, binding: { ...lineage.binding, revision: 2 } },
+            { ...lineage, binding: { ...lineage.binding, configVersion: 2 } },
+            {
+              ...lineage,
+              binding: {
+                ...lineage.binding,
+                kind: { ...lineage.binding.kind, localId: "different" },
+              },
+            },
+            { ...lineage, handler: { ...lineage.handler, domainId: "different" } },
+            { ...lineage, handler: { ...lineage.handler, localId: "different" } },
+            { ...lineage, depth: 4 },
+            { ...lineage, maxContinuations: 33 },
+          ].map((invalidLineage) => ({
+            ...request,
+            observation: { ...observation, lineage: invalidLineage },
+          })),
+        ];
+        for (const invalid of invalidInputs) {
+          const result = yield* Effect.result(pin.continuation!.decide(invalid));
+          expect(Result.isFailure(result) && result.failure.reason).toBe("invalid-input");
+        }
+        expect(calls).toBe(0);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { declared: 3, captured: 2, depth: 2 },
+    { declared: 2, captured: 3, depth: 2 },
+  ])(
+    "enforces both captured and current continuation budgets ($declared/$captured)",
+    ({ declared, captured, depth }) =>
+      Effect.gen(function* () {
+        let shouldContinue = true;
+        const { pin } = yield* continuationHarness(
+          () => (shouldContinue ? continueThread() : complete()),
+          () => true,
+          declared,
+        );
+        const request = continuationRequest();
+        const atLimit = {
+          ...request,
+          observation: {
+            ...request.observation,
+            lineage: { ...request.observation.lineage, maxContinuations: captured, depth },
+          },
+        };
+        const rejected = yield* Effect.result(pin.continuation!.decide(atLimit));
+        expect(Result.isFailure(rejected) && rejected.failure.reason).toBe("invalid-decision");
+        shouldContinue = false;
+        expect(yield* pin.continuation!.decide(atLimit)).toEqual(complete());
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "invalidates stale continuation pins and preserves observation identity across reactivation",
+    () =>
+      Effect.gen(function* () {
+        const seen: FeatureThreadContinuationInput[] = [];
+        let live = true;
+        const { registry, pin, scope, implementation } = yield* continuationHarness(
+          (input) => {
+            seen.push(input);
+            return complete();
+          },
+          () => live,
+        );
+        const request = continuationRequest();
+        yield* pin.continuation!.decide(request);
+        live = false;
+        const stale = yield* Effect.result(pin.continuation!.decide(request));
+        expect(Result.isFailure(stale) && stale.failure.reason).toBe("unavailable");
+        expect(seen).toHaveLength(1);
+        yield* Scope.close(scope, Exit.void);
+        yield* registry.register({
+          pluginId: release.pluginId,
+          releaseId: release.releaseId,
+          generation: "replacement-generation",
+          implementation,
+          isCurrent: () => true,
+        });
+        const current = yield* registry.resolve(binding);
+        yield* current.continuation!.decide(request);
+        expect(current.generation).not.toBe(pin.generation);
+        expect(seen).toHaveLength(2);
+        expect(seen[0]).toEqual(seen[1]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("rejects a continuation result if its activation closes during the callback", () =>
+    Effect.gen(function* () {
+      let live = true;
+      const { pin } = yield* continuationHarness(
+        () => {
+          live = false;
+          return complete();
+        },
+        () => live,
+      );
+      const result = yield* Effect.result(pin.continuation!.decide(continuationRequest()));
+      expect(Result.isFailure(result) && result.failure.reason).toBe("unavailable");
     }).pipe(Effect.scoped),
   );
 });

@@ -7,6 +7,7 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  RunId,
   ThreadId,
 } from "./baseSchemas.ts";
 
@@ -36,12 +37,30 @@ const PluginRoutingPolicy = Schema.Struct({
   domainId: Identifier.check(Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/)),
 });
 
+export const THREAD_POLICY_MAX_CONTINUATIONS = 32;
+
+export const ThreadPolicyContinuationHandler = Schema.Struct({
+  localId: PluginRoutingPolicy.fields.localId,
+  contractVersion: PluginRoutingPolicy.fields.contractVersion,
+  domainId: PluginRoutingPolicy.fields.domainId,
+});
+export type ThreadPolicyContinuationHandler = typeof ThreadPolicyContinuationHandler.Type;
+
+const ContinuationLimit = PositiveInt.check(
+  Schema.isLessThanOrEqualTo(THREAD_POLICY_MAX_CONTINUATIONS),
+);
+const PluginContinuationPolicy = Schema.Struct({
+  type: Schema.Literal("plugin"),
+  ...ThreadPolicyContinuationHandler.fields,
+  maxContinuations: ContinuationLimit,
+});
+
 export const ThreadKindDeclaration = Schema.Struct({
   localId: ThreadKindIdentity.fields.localId,
   contractVersion: ThreadKindIdentity.fields.contractVersion,
   configVersion: PositiveInt,
   routing: Schema.Union([BuiltinChatPolicy, PluginRoutingPolicy]),
-  continuation: BuiltinChatPolicy,
+  continuation: Schema.Union([BuiltinChatPolicy, PluginContinuationPolicy]),
 });
 export type ThreadKindDeclaration = typeof ThreadKindDeclaration.Type;
 
@@ -81,6 +100,20 @@ export const ThreadPolicySummary = Schema.Struct({
   revision: PositiveInt,
 });
 export type ThreadPolicySummary = typeof ThreadPolicySummary.Type;
+
+/** Captured by the host; a continuation cannot replace its owner or reset its chain budget. */
+export const ThreadPolicyContinuationLineage = Schema.Struct({
+  binding: ThreadPolicySummary,
+  handler: ThreadPolicyContinuationHandler,
+  originRunId: RunId,
+  depth: NonNegativeInt.check(Schema.isLessThanOrEqualTo(THREAD_POLICY_MAX_CONTINUATIONS)),
+  maxContinuations: ContinuationLimit,
+}).check(
+  Schema.makeFilter((value) => value.depth <= value.maxContinuations, {
+    message: "Thread continuation depth exceeds its captured limit.",
+  }),
+);
+export type ThreadPolicyContinuationLineage = typeof ThreadPolicyContinuationLineage.Type;
 
 export const BUILTIN_CHAT_POLICY_BINDING: ThreadPolicyBinding = Object.freeze({
   kind: Object.freeze({ pluginId: "t3.chat", localId: "chat", contractVersion: "1" }),

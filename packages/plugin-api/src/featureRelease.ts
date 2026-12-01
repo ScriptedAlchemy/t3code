@@ -30,7 +30,7 @@ export const FeatureToolDeclaration = Schema.Struct({
 export type FeatureToolDeclaration = typeof FeatureToolDeclaration.Type;
 
 export const FeaturePluginRelease = Schema.Struct({
-  format: Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8]),
+  format: Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8, 9]),
   pluginId: ProviderPluginRelease.fields.pluginId,
   releaseId: ProviderPluginRelease.fields.releaseId,
   hostApiVersion: ProviderPluginRelease.fields.hostApiVersion,
@@ -165,6 +165,13 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
         if (!release.domains?.some((domain) => domain.localId === routing.domainId))
           throw new Error("A feature routing hook requires its declared domain.");
       }
+      const continuation = kind.continuation;
+      if (continuation.type === "plugin") {
+        if (release.format < 9)
+          throw new Error("Feature continuation hooks require manifest format 9 or later.");
+        if (!release.domains?.some((domain) => domain.localId === continuation.domainId))
+          throw new Error("A feature continuation hook requires its declared domain.");
+      }
     }
   }
   if (release.contexts !== undefined) {
@@ -241,10 +248,14 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
         domain.commands.length === 0 &&
         (release.format < 8 ||
           !release.threadKinds?.some(
-            (kind) => kind.routing.type === "plugin" && kind.routing.domainId === domain.localId,
+            (kind) =>
+              (kind.routing.type === "plugin" && kind.routing.domainId === domain.localId) ||
+              (release.format >= 9 &&
+                kind.continuation.type === "plugin" &&
+                kind.continuation.domainId === domain.localId),
           ))
       )
-        throw new Error("A commandless feature domain requires a format 8 routing hook.");
+        throw new Error("A commandless feature domain requires a routing or continuation hook.");
     }
     if (release.state !== undefined) validateFeatureStateDeclaration(release.state);
     return;

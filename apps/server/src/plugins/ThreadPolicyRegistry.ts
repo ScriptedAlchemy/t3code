@@ -1,13 +1,18 @@
 import {
   BUILTIN_CHAT_POLICY_BINDING,
   ThreadPolicyBinding,
+  ThreadPolicyContinuationHandler,
+  ThreadPolicySummary,
   PluginOperationJson,
 } from "@t3tools/contracts";
 import type { FeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
 import {
+  FeatureThreadContinuationDecision,
+  FeatureThreadContinuationInput,
   FeatureThreadRoutingDecision,
   FeatureThreadRoutingInput,
   validateFeatureThreadKindImplementation,
+  type FeatureThreadContinuationRequest,
   type FeatureThreadRoutingRequest,
   type FeatureThreadKindDeclaration,
   type FeatureThreadKindImplementation,
@@ -35,6 +40,15 @@ export interface ThreadPolicyPin {
     readonly decide: (
       request: FeatureThreadRoutingRequest,
     ) => Effect.Effect<FeatureThreadRoutingDecision, ThreadPolicyDecisionError>;
+  };
+  readonly continuation?: {
+    readonly declaration: Extract<
+      FeatureThreadKindDeclaration["continuation"],
+      { readonly type: "plugin" }
+    >;
+    readonly decide: (
+      request: FeatureThreadContinuationRequest,
+    ) => Effect.Effect<FeatureThreadContinuationDecision, ThreadPolicyDecisionError>;
   };
 }
 
@@ -132,6 +146,20 @@ const decodeRoutingDecision = Schema.decodeUnknownResult(FeatureThreadRoutingDec
 });
 const encodeRoutingDecision = Schema.encodeResult(routingDecisionCodec);
 const decodeRoutingDecisionJson = Schema.decodeResult(routingDecisionCodec);
+const continuationInputCodec = Schema.fromJsonString(FeatureThreadContinuationInput);
+const decodeContinuationInput = Schema.decodeUnknownResult(FeatureThreadContinuationInput, {
+  onExcessProperty: "error",
+});
+const encodeContinuationInput = Schema.encodeResult(continuationInputCodec);
+const decodeContinuationInputJson = Schema.decodeResult(continuationInputCodec);
+const continuationDecisionCodec = Schema.fromJsonString(FeatureThreadContinuationDecision);
+const decodeContinuationDecision = Schema.decodeUnknownResult(FeatureThreadContinuationDecision, {
+  onExcessProperty: "error",
+});
+const encodeContinuationDecision = Schema.encodeResult(continuationDecisionCodec);
+const decodeContinuationDecisionJson = Schema.decodeResult(continuationDecisionCodec);
+const sameSummary = Schema.toEquivalence(ThreadPolicySummary);
+const sameContinuationHandler = Schema.toEquivalence(ThreadPolicyContinuationHandler);
 
 function freezeJson(value: unknown): void {
   if (value === null || typeof value !== "object") return;
@@ -279,12 +307,83 @@ const make = Effect.gen(function* () {
               return decision;
             }),
           });
+    const continuationDeclaration = registration.implementation.declaration.continuation;
+    const continuation =
+      continuationDeclaration.type === "builtin"
+        ? undefined
+        : Object.freeze({
+            declaration: Object.freeze({ ...continuationDeclaration }),
+            decide: Effect.fn("ThreadPolicyRegistry.decideContinuation")(function* (
+              request: FeatureThreadContinuationRequest,
+            ) {
+              if (!registration.isCurrent())
+                return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
+              const input = yield* Effect.try({
+                try: () =>
+                  decodeContinuationInput({ ...request, binding }).pipe(
+                    Result.flatMap(encodeContinuationInput),
+                    Result.flatMap(decodeContinuationInputJson),
+                  ),
+                catch: () => new ThreadPolicyDecisionError({ reason: "invalid-input" }),
+              }).pipe(
+                Effect.flatMap(Effect.fromResult),
+                Effect.mapError(() => new ThreadPolicyDecisionError({ reason: "invalid-input" })),
+              );
+              const { observation } = input;
+              if (
+                observation.threadId !== input.snapshot.scope.threadId ||
+                input.snapshot.pluginId !== binding.kind.pluginId ||
+                input.snapshot.domainId !== continuationDeclaration.domainId ||
+                !sameSummary(observation.lineage.binding, binding) ||
+                !sameContinuationHandler(observation.lineage.handler, continuationDeclaration) ||
+                input.logicalTime !== observation.occurredAt ||
+                new Set(input.revisions.map((entry) => entry.threadId)).size !==
+                  input.revisions.length ||
+                !input.revisions.some((entry) => entry.threadId === observation.threadId)
+              )
+                return yield* new ThreadPolicyDecisionError({ reason: "invalid-input" });
+              freezeJson(input);
+              const decision = yield* Effect.try({
+                try: () => {
+                  const output: unknown = registration.implementation.continuation!(input);
+                  if (Predicate.isPromise(output)) {
+                    void output.catch(() => undefined);
+                    throw new Error("Thread continuation decisions must be synchronous.");
+                  }
+                  return decodeContinuationDecision(output).pipe(
+                    Result.flatMap(encodeContinuationDecision),
+                    Result.flatMap(decodeContinuationDecisionJson),
+                  );
+                },
+                catch: () => new ThreadPolicyDecisionError({ reason: "invalid-decision" }),
+              }).pipe(
+                Effect.flatMap(Effect.fromResult),
+                Effect.mapError(
+                  () => new ThreadPolicyDecisionError({ reason: "invalid-decision" }),
+                ),
+              );
+              if (!registration.isCurrent())
+                return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
+              if (
+                decision.type === "continue" &&
+                observation.lineage.depth >=
+                  Math.min(
+                    observation.lineage.maxContinuations,
+                    continuationDeclaration.maxContinuations,
+                  )
+              )
+                return yield* new ThreadPolicyDecisionError({ reason: "invalid-decision" });
+              freezeJson(decision);
+              return decision;
+            }),
+          });
     return Object.freeze({
       binding,
       releaseId: registration.releaseId,
       generation: registration.generation,
       isCurrent: registration.isCurrent,
       ...(routing === undefined ? {} : { routing }),
+      ...(continuation === undefined ? {} : { continuation }),
     });
   });
 
