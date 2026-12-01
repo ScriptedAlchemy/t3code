@@ -16,7 +16,7 @@ import * as Scope from "effect/Scope";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 
-export interface GenerationTaskBinding {
+interface GenerationTaskBinding {
   readonly claim: FeatureTaskClaim;
   readonly isCurrent: () => boolean;
 }
