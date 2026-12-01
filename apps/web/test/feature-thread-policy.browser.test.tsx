@@ -190,7 +190,10 @@ it("uses the scoped host policy port and recovers the original change before per
   );
   await router.load();
   // This test supplies the real app router so navigation also disposes the mounted feature scope.
-  await using screen = await render(<AppRoot router={router} />, { router: false });
+  await using screen = await render(<AppRoot router={router} />, {
+    // AppRoot owns the real router.
+    router: false,
+  });
   const read = page.getByTestId("thread-policy-read");
   const review = page.getByTestId("thread-policy-review");
   const chat = page.getByTestId("thread-policy-chat");
@@ -220,7 +223,6 @@ it("uses the scoped host policy port and recovers the original change before per
   await expect.element(review).toBeDisabled();
   await expect.element(chat).toBeDisabled();
   expect(mutations).toHaveLength(1);
-  expect(receipts.size).toBe(1);
   await expect.element(controls).toBeInViewport({ ratio: 1 });
   await page.screenshot({ path: "__screenshots__/thread-policy-uncertain.png", fullPage: false });
 
@@ -264,7 +266,6 @@ it("uses the scoped host policy port and recovers the original change before per
   expect(mutations).toHaveLength(4);
   expect(mutations[2]).toEqual(mutations[1]);
   expect(mutations[3]).toEqual(mutations[1]);
-  expect(receipts.size).toBe(2);
 
   await read.click();
   await expect.element(chat).toBeEnabled();

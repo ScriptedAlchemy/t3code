@@ -51,7 +51,7 @@ const unavailablePolicy: ThreadPolicyState = {
   history: { entries: [], nextBeforeRevision: null },
 };
 
-it("offers a reset to the chat policy when a thread's policy cannot load, and sends the rebind", async () => {
+it("keeps the reset disabled while the host rebinds an unavailable policy and clears it on success", async () => {
   const thread = threadWithHistory("policy-recovery", 1);
   using _environment = installFakeEnvironment([thread]);
   __setClientSettingsForTests({
@@ -59,6 +59,7 @@ it("offers a reset to the chat policy when a thread's policy cannot load, and se
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
   const rebinds: ThreadPolicyRebindRequest[] = [];
+  const reply = Promise.withResolvers<void>();
   let policy: ThreadPolicyState = unavailablePolicy;
   using _policy = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadPolicy, () =>
     Effect.succeed(policy),
@@ -66,8 +67,9 @@ it("offers a reset to the chat policy when a thread's policy cannot load, and se
   using _rebind = answerRpc(
     ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy,
     (request: ThreadPolicyRebindRequest) =>
-      Effect.sync(() => {
+      Effect.gen(function* () {
         rebinds.push(request);
+        yield* Effect.promise(() => reply.promise);
         policy = {
           ...unavailablePolicy,
           binding: { ...BUILTIN_CHAT_POLICY_BINDING, revision: 2 },
@@ -93,11 +95,11 @@ it("offers a reset to the chat policy when a thread's policy cannot load, and se
   });
 
   const reset = page.getByRole("button", { name: "Reset to chat policy" });
-  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
-  await expect.element(reset).toBeVisible();
   await expect.element(page.getByText("This thread's policy is unavailable")).toBeVisible();
   await reset.click();
+  await expect.element(page.getByRole("button", { name: "Retry policy reset" })).toBeDisabled();
 
+  reply.resolve();
   await expect
     .element(page.getByText("This thread's policy is unavailable"))
     .not.toBeInTheDocument();
@@ -106,9 +108,9 @@ it("offers a reset to the chat policy when a thread's policy cannot load, and se
     scope: { environmentId: ENVIRONMENT_ID, threadId: thread.id },
     expectedBindingRevision: 1,
     selection: {
-      kind: BUILTIN_CHAT_POLICY_BINDING.kind,
-      configVersion: BUILTIN_CHAT_POLICY_BINDING.configVersion,
-      config: BUILTIN_CHAT_POLICY_BINDING.config,
+      kind: { pluginId: "t3.chat", localId: "chat", contractVersion: "1" },
+      configVersion: 1,
+      config: {},
     },
   });
 });

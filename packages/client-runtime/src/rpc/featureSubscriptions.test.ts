@@ -329,6 +329,7 @@ describe("feature subscriptions", () => {
         code: "invalid-scope",
         retryable: false,
       });
+      expect(yield* Queue.size(applied)).toBe(0);
     }),
   );
 
@@ -390,16 +391,11 @@ describe("feature subscriptions", () => {
       }),
   );
 
-  it.effect("fails closed on invalid codecs, correlation, opening frames and repeated resync", () =>
+  it.effect("fails closed on invalid codecs, correlation and opening frames", () =>
     Effect.gen(function* () {
       for (const corrupt of [
         (input: PluginSubscriptionInput) => ({ ...frame(input, 1), requestId: "another-request" }),
         (input: PluginSubscriptionInput) => frame(input, 1, "update"),
-        (input: PluginSubscriptionInput) => ({
-          ...frame(input, 1),
-          type: "resync",
-          reason: "overflow",
-        }),
         (input: PluginSubscriptionInput) => {
           const update = frame(input, 1);
           if (update.type === "resync") throw new Error("expected data");
@@ -423,6 +419,38 @@ describe("feature subscriptions", () => {
         expect(result).toEqual({ ok: false, code: "internal", retryable: false });
         expect(deliveries).toBe(0);
       }
+    }),
+  );
+
+  it.effect("rejects another resync before receiving the fresh snapshot", () =>
+    Effect.gen(function* () {
+      const requests: PluginSubscriptionInput[] = [];
+      const updates: FeatureSubscriptionUpdate<{ completed: number }>[] = [];
+      const { supervisor } = yield* harness(
+        session((input) => {
+          requests.push(input);
+          return Stream.succeed({
+            type: "resync",
+            requestId: input.requestId,
+            reason: "expired",
+          });
+        }),
+      );
+      let nextRequest = 0;
+      const result = yield* watchFeatureSubscription(identity, subscription, {
+        scope,
+        cursor: "previous-cursor",
+        createRequestId: () => `request-${++nextRequest}`,
+        onUpdate: (update) => {
+          updates.push(update);
+        },
+      }).pipe(Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor));
+      expect(result).toEqual({ ok: false, code: "internal", retryable: false });
+      expect(requests.map(({ requestId, cursor }) => ({ requestId, cursor }))).toEqual([
+        { requestId: "request-1", cursor: "previous-cursor" },
+        { requestId: "request-2", cursor: undefined },
+      ]);
+      expect(updates).toEqual([{ type: "resync", requestId: "request-1", reason: "expired" }]);
     }),
   );
 
