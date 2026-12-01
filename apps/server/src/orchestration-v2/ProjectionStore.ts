@@ -1219,6 +1219,15 @@ export function applyToProjection(
           run.id === event.payload.runId ? { ...run, output: event.payload.output } : run,
         ),
       };
+    case "run.policy-released":
+      return {
+        ...base,
+        runs: base.runs.map((run) => {
+          if (run.id !== event.payload.runId) return run;
+          const { policyWork: _policyWork, ...released } = run;
+          return released;
+        }),
+      };
     case "run-attempt.created":
     case "run-attempt.updated":
       return withLocalVisibleTurnItems({
@@ -2918,6 +2927,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               yield* sql`
               UPDATE orchestration_v2_projection_runs
               SET payload_json = json_set(payload_json, '$.output', json(${outputJson}))
+              WHERE run_id = ${event.payload.runId} AND thread_id = ${event.threadId}
+            `;
+              break;
+            }
+            case "run.policy-released": {
+              // Only this field changes, so a concurrent lifecycle write is never regressed.
+              yield* sql`
+              UPDATE orchestration_v2_projection_runs
+              SET payload_json = json_remove(payload_json, '$.policyWork')
               WHERE run_id = ${event.payload.runId} AND thread_id = ${event.threadId}
             `;
               break;
