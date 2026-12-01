@@ -58,20 +58,6 @@ describe("RPC authorization scopes", () => {
             > => tag !== list && tag !== respond && tag !== recover,
           ),
         );
-        let mutationsInvoked = 0;
-        const deniedHandler = Effect.sync(() => {
-          mutationsInvoked += 1;
-        }).pipe(Effect.andThen(Effect.die("An unauthorized approval handler ran.")));
-        const handlers = group.toLayer({
-          [list]: () => Effect.succeed([]),
-          [respond]: () => deniedHandler,
-          [recover]: () => deniedHandler,
-        });
-        const client = yield* RpcTest.makeClient(group).pipe(
-          Effect.provide(
-            Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope])),
-          ),
-        );
         const request = {
           commandId: CommandId.make("approval:authorization"),
           proposalId: "approval:proposal",
@@ -83,7 +69,40 @@ describe("RPC authorization scopes", () => {
             threadId: ThreadId.make("thread:scope"),
           },
         };
-        expect(yield* client[list]({ scope: request.scope })).toEqual([]);
+        const approval = {
+          id: "approval:proposal",
+          scope: request.scope,
+          sourceCommandId: CommandId.make("approval:source"),
+          digest: "approval:digest",
+          binding: BUILTIN_CHAT_POLICY_BINDING,
+          summary: "Review the source",
+          requestedAt: "2026-12-01T12:00:00.000Z",
+          expiresAt: "2026-12-02T12:00:00.000Z",
+          status: "approved" as const,
+        };
+        const result = { commandId: request.commandId, sequence: 42, approval };
+        let mutationsInvoked = 0;
+        const handlers = group.toLayer({
+          [list]: () => Effect.succeed([{ ...approval, status: "pending" as const }]),
+          [respond]: () =>
+            Effect.sync(() => {
+              mutationsInvoked += 1;
+              return result;
+            }),
+          [recover]: () =>
+            Effect.sync(() => {
+              mutationsInvoked += 1;
+              return { status: "committed" as const, ...result };
+            }),
+        });
+        const client = yield* RpcTest.makeClient(group).pipe(
+          Effect.provide(
+            Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope])),
+          ),
+        );
+        expect(yield* client[list]({ scope: request.scope })).toEqual([
+          { ...approval, status: "pending" },
+        ]);
         expect(yield* client[respond](request).pipe(Effect.flip)).toMatchObject({
           _tag: "EnvironmentAuthorizationError",
           requiredPermission: AuthOrchestrationOperateScope,
@@ -102,6 +121,16 @@ describe("RPC authorization scopes", () => {
           _tag: "EnvironmentAuthorizationError",
           requiredPermission: AuthOrchestrationReadScope,
         });
+        const operator = yield* RpcTest.makeClient(group).pipe(
+          Effect.provide(
+            Layer.merge(
+              handlers,
+              RpcAuthorization.layer([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]),
+            ),
+          ),
+        );
+        expect(yield* operator[respond](request)).toEqual(result);
+        expect(yield* operator[recover](request)).toEqual({ status: "committed", ...result });
       }).pipe(Effect.scoped),
   );
 

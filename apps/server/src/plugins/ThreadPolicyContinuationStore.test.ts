@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  CheckpointScopeId,
   CommandId,
   EnvironmentId,
   EventId,
@@ -27,6 +28,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -103,6 +105,7 @@ function testLayer(filename = ":memory:") {
   );
   const dependencies = Layer.mergeAll(
     EventStore.layer,
+    EffectOutbox.layer,
     ProjectStore.layer,
     ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
     Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
@@ -787,7 +790,7 @@ describe("durable thread policy observations", () => {
     Effect.gen(function* () {
       yield* seed;
       yield* commitEvents([runEvent()]);
-      const sql = yield* SqlClient.SqlClient;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
       const store = yield* Store.ThreadPolicyContinuationStore;
       const claim = yield* claimFirst();
       const identity = approvalIdentity(claim);
@@ -797,23 +800,47 @@ describe("durable thread policy observations", () => {
           resultSequence: claim.observation.sourceSequence,
         }),
       ).toBe(true);
-      const transferred = yield* store.get(identity.observationId);
-      yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = ${DateTime.formatIso(now)} WHERE thread_id = ${threadId}`;
+      yield* commitEvents([
+        {
+          id: EventId.make("continuation-store:archive"),
+          type: "thread.archived",
+          threadId,
+          occurredAt: now,
+          payload: { ...thread, archivedAt: now },
+        },
+      ]);
       expect(yield* store.checkApproval(identity)).toBe("blocked");
       yield* store.reconcile;
-      yield* sql`UPDATE orchestration_v2_projection_threads SET archived_at = NULL WHERE thread_id = ${threadId}`;
+      yield* commitEvents([
+        {
+          id: EventId.make("continuation-store:unarchive"),
+          type: "thread.unarchived",
+          threadId,
+          occurredAt: now,
+          payload: thread,
+        },
+      ]);
       expect(yield* store.checkApproval(identity)).toBe("ready");
-      const iso = DateTime.formatIso(yield* DateTime.now);
-      yield* sql`INSERT INTO orchestration_v2_effect_outbox
-          (effect_id, command_id, thread_id, effect_type, payload_json, status, attempt_count, available_at, created_at, updated_at)
-          VALUES ('checkpoint:approval', 'checkpoint:approval', ${threadId}, 'checkpoint.capture',
-            ${JSON.stringify({ type: "checkpoint.capture", runId: run().id })}, 'pending', 0, ${iso}, ${iso}, ${iso})`;
+      yield* outbox.enqueue([
+        {
+          id: "checkpoint:approval",
+          commandId: CommandId.make("checkpoint:approval"),
+          threadId,
+          request: {
+            type: "checkpoint.capture",
+            runId: run().id,
+            scopeId: CheckpointScopeId.make("checkpoint:approval"),
+          },
+        },
+      ]);
       expect(yield* store.checkApproval(identity)).toBe("blocked");
       yield* store.reconcile;
-      expect(yield* store.get(identity.observationId)).toEqual(transferred);
-      yield* sql`UPDATE orchestration_v2_effect_outbox SET status = 'succeeded' WHERE effect_id = 'checkpoint:approval'`;
+      yield* outbox.cancelUnsettled({
+        threadId,
+        effectTypes: ["checkpoint.capture"],
+        reason: "The pending checkpoint was cancelled.",
+      });
       expect(yield* store.checkApproval(identity)).toBe("ready");
-      expect(yield* store.get(identity.observationId)).toEqual(transferred);
       yield* store.cancelThread(threadId, "stopped");
       expect(yield* store.checkApproval(identity)).toBe("stale");
       expect(

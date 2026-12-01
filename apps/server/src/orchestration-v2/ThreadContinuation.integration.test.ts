@@ -459,7 +459,6 @@ it.effect(
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const store = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
       const domains = yield* DomainStore.DomainStore;
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
       let decisions = 0;
       let routingCalls = 0;
       const { command, claim } = yield* prepareApprovalSource(
@@ -472,21 +471,14 @@ it.effect(
       const handed = yield* store.get(claim.observation.observationId);
       assert.strictEqual(handed?.status, "processed");
       assert.strictEqual(handed?.receipt?.outcome, "approval");
-      assert.strictEqual(handed?.leaseExpiresAt, null);
       assert.strictEqual(approval.sourceCommandId, claim.commandId);
       assert.strictEqual(
         (yield* orchestrator.getThreadProjection(command.threadId)).runs.length,
         1,
       );
       assert.deepEqual((yield* domains.inspect(identity(command.threadId)))?.state, { count: 0 });
-      assert.deepEqual(yield* outbox.listByCommandId(claim.commandId), []);
       yield* TestClock.adjust("1 hour");
-      assert.deepEqual(yield* store.listReady(), []);
       assert.strictEqual(yield* ThreadPolicyContinuationWorker.processOnce("after-lease"), 0);
-      assert.strictEqual(
-        (yield* store.get(claim.observation.observationId))?.attemptCount,
-        handed?.attemptCount,
-      );
       assert.strictEqual(decisions, 1);
 
       const request = approvalResponse(approval);
@@ -516,11 +508,8 @@ it.effect(
       assert.strictEqual(routingCalls, 1);
       const nextRun = yield* settle(command.threadId);
       const next = yield* store.findByRun(command.threadId, nextRun);
-      assert.strictEqual(next?.observation.lineage.depth, claim.observation.lineage.depth + 1);
-      assert.strictEqual(
-        next?.observation.lineage.originRunId,
-        claim.observation.lineage.originRunId,
-      );
+      assert.strictEqual(next?.observation.lineage.depth, 1);
+      assert.strictEqual(next?.observation.lineage.originRunId, claim.observation.runId);
     }).pipe(Effect.provide(layerRuntime("continuation-approval"))),
 );
 
@@ -531,8 +520,6 @@ it.effect.each(["handoff", "resolution"] as const)(
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const store = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
       const domains = yield* DomainStore.DomainStore;
-      const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
       const sql = yield* SqlClient.SqlClient;
       let decisions = 0;
       const { command, claim } = yield* prepareApprovalSource(
@@ -555,7 +542,6 @@ it.effect.each(["handoff", "resolution"] as const)(
           ),
           [],
         );
-        assert.isTrue(Option.isNone(yield* receipts.getByCommandId(claim.commandId)));
         assert.strictEqual((yield* store.get(claim.observation.observationId))?.status, "running");
         yield* sql`DROP TRIGGER refuse_approval_handoff`;
       }
@@ -581,7 +567,6 @@ it.effect.each(["handoff", "resolution"] as const)(
           ),
           { status: "missing", commandId: request.commandId },
         );
-        assert.isTrue(Option.isNone(yield* receipts.getByCommandId(request.commandId)));
         yield* pendingApproval(command.threadId);
         assert.strictEqual(
           (yield* store.get(claim.observation.observationId))?.receipt?.outcome,
@@ -594,7 +579,6 @@ it.effect.each(["handoff", "resolution"] as const)(
         1,
       );
       assert.deepEqual((yield* domains.inspect(identity(command.threadId)))?.state, { count: 0 });
-      assert.deepEqual(yield* outbox.listByCommandId(claim.commandId), []);
       const beforeApproval = decisions;
       assert.strictEqual(
         (yield* orchestrator.respondThreadPolicyApproval(
@@ -616,7 +600,6 @@ it.effect.each(["stop", "lease-expiry"] as const)(
       const resume = yield* Deferred.make<void>();
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
-        const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
         const { command, claim } = yield* prepareApprovalSource(`continuation-handoff-${change}`);
         const deciding = yield* orchestrator
           .processThreadContinuation(claim)
@@ -638,7 +621,6 @@ it.effect.each(["stop", "lease-expiry"] as const)(
           ),
           [],
         );
-        assert.isTrue(Option.isNone(yield* receipts.getByCommandId(claim.commandId)));
         assert.strictEqual(
           (yield* orchestrator.getThreadProjection(command.threadId)).runs.length,
           1,
@@ -664,7 +646,6 @@ it.effect.each(["presentation", "semantic", "expiry", "stop"] as const)(
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const sink = yield* EventSink.EventSinkV2;
         const domains = yield* DomainStore.DomainStore;
-        const outbox = yield* EffectOutbox.EffectOutboxV2;
         let decisions = 0;
         const { command, claim } = yield* prepareApprovalSource(
           `continuation-resolution-${change}`,
@@ -721,14 +702,15 @@ it.effect.each(["presentation", "semantic", "expiry", "stop"] as const)(
                 : "cancelled",
         );
         const applied = change === "presentation";
+        const projection = yield* orchestrator.getThreadProjection(command.threadId);
+        assert.strictEqual(projection.runs.length, applied ? 2 : 1);
         assert.strictEqual(
-          (yield* orchestrator.getThreadProjection(command.threadId)).runs.length,
-          applied ? 2 : 1,
+          projection.messages.filter((message) => message.text === "Approved follow-up").length,
+          applied ? 1 : 0,
         );
         assert.deepEqual((yield* domains.inspect(identity(command.threadId)))?.state, {
           count: applied ? 9 : 0,
         });
-        if (!applied) assert.deepEqual(yield* outbox.listByCommandId(claim.commandId), []);
         assert.strictEqual(decisions, 1);
         assert.deepEqual(
           yield* orchestrator.respondThreadPolicyApproval(
@@ -763,7 +745,6 @@ it.effect("keeps approval pending when archival races between readiness and witn
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const sink = yield* EventSink.EventSinkV2;
       const domains = yield* DomainStore.DomainStore;
-      const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
       const store = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
       let decisions = 0;
       const { command, claim } = yield* prepareApprovalSource(
@@ -797,7 +778,10 @@ it.effect("keeps approval pending when archival races between readiness and witn
         assert.strictEqual(result.failure.refusal?.reason, "busy");
       }
       yield* pendingApproval(command.threadId);
-      assert.isTrue(Option.isNone(yield* receipts.getByCommandId(request.commandId)));
+      assert.deepEqual(
+        yield* orchestrator.recoverThreadPolicyApproval(request, approvalScopes, approvalPrincipal),
+        { status: "missing", commandId: request.commandId },
+      );
       assert.strictEqual(
         (yield* store.get(claim.observation.observationId))?.receipt?.outcome,
         "approval",

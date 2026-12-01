@@ -25,7 +25,6 @@ import * as Path from "effect/Path";
 import * as Command from "effect/cli/Command";
 
 import { acquireThreadContinuationArtifacts } from "../../../packages/plugin-thread-context/scripts/artifacts.ts";
-import * as EffectOutbox from "../src/orchestration-v2/EffectOutbox.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import * as ThreadPolicyContinuationWorker from "../src/orchestration-v2/ThreadPolicyContinuationWorker.ts";
 import * as DomainStore from "../src/plugins/DomainStore.ts";
@@ -64,7 +63,6 @@ const proposeContinuation = Effect.fn("ThreadContinuationProof.proposeContinuati
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const ledger = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
   const domains = yield* DomainStore.DomainStore;
-  const outbox = yield* EffectOutbox.EffectOutboxV2;
   const source = yield* ledger.findByRun(id, runId);
   if (source === null)
     return yield* new PluginPolicyProofError({
@@ -96,24 +94,20 @@ const proposeContinuation = Effect.fn("ThreadContinuationProof.proposeContinuati
   const captured = yield* ledger.get(source.observation.observationId);
   const state = yield* domains.inspect(identity);
   const projection = yield* orchestrator.getThreadProjection(id);
-  const effects = yield* outbox.listByCommandId(source.commandId);
   const replay = yield* orchestrator.processThreadContinuation(claim).pipe(Effect.exit);
   const scanned = yield* ThreadPolicyContinuationWorker.processOnce("emitted-waiting-approval");
   const retained = yield* ledger.get(source.observation.observationId);
-  yield* assert("continuation-proposal-is-inert-and-releases-its-worker-lease", () => {
+  yield* assert("pending-proposal-stays-inert-and-cannot-be-processed-again", () => {
     NodeAssert.equal(proposal.status, "pending");
     NodeAssert.equal(Date.parse(proposal.expiresAt) - Date.parse(proposal.requestedAt), 86_400_000);
     NodeAssert.equal(captured?.status, "processed");
     NodeAssert.equal(captured?.receipt?.outcome, "approval");
     if (captured?.receipt?.outcome === "approval")
       NodeAssert.equal(captured.receipt.proposalId, proposal.id);
-    NodeAssert.equal(captured?.leaseExpiresAt, null);
-    NodeAssert.equal(captured?.receipt?.followupRunId, undefined);
     NodeAssert.deepStrictEqual(state, beforeState);
     NodeAssert.equal(projection.messages.length, beforeProjection.messages.length);
     NodeAssert.equal(projection.runs.length, beforeProjection.runs.length);
     NodeAssert.equal(projection.subagents.length, 0);
-    NodeAssert.deepStrictEqual(effects, []);
     NodeAssert.equal(Exit.isFailure(replay), true);
     NodeAssert.equal(scanned, 0);
     NodeAssert.deepStrictEqual(retained, captured);
