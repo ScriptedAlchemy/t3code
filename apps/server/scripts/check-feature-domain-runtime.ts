@@ -217,7 +217,7 @@ function runtimeLayer(
 type RemoteModule =
   typeof import("../../../packages/plugin-thread-context/src/transactionServer.ts");
 
-export const checkFeatureDomainRuntime = Effect.gen(function* () {
+const checkFeatureDomainRuntime = Effect.gen(function* () {
   const artifact = yield* acquireTransactionArtifacts(0);
   const release = transactionRelease(artifact.entry);
   const fs = yield* FileSystem.FileSystem;

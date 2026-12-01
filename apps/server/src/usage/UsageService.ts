@@ -162,15 +162,13 @@ export const make = Effect.gen(function* () {
       usage?.rateModel === undefined ? [] : [[usage.provider, usage.rateModel] as const],
     ),
   );
-  const transcriptFormats = new Map(
-    transcriptReaders.map(({ reader }) => [reader.provider, reader.format] as const),
-  );
+  const activeTranscriptProviders = new Set(transcriptReaders.map(({ reader }) => reader.provider));
   // Unavailable remotes stop scans, but retained usage must survive other providers' cache writes.
   const cacheFormats = new Map([
     ...BUILT_IN_USAGE_DRIVERS.flatMap(({ usage }) =>
       usage?.kind === "transcripts" ? [[usage.provider, usage.format] as const] : [],
     ),
-    ...transcriptFormats,
+    ...transcriptReaders.map(({ reader }) => [reader.provider, reader.format] as const),
   ]);
   const sharedSessionProviders: ReadonlySet<UsageProviderKind> = new Set(
     transcriptReaders.flatMap(({ reader }) =>
@@ -1201,7 +1199,7 @@ export const make = Effect.gen(function* () {
             : sourceMessage,
         // A saved answer misses what changed since its scan, so the client must ask again. An
         // empty source stays unmarked: it would only flash a loading row.
-        ...(refreshing || (fromMemory && counted && transcriptFormats.has(provider))
+        ...(refreshing || (fromMemory && counted && activeTranscriptProviders.has(provider))
           ? { refreshing: true }
           : {}),
       });
