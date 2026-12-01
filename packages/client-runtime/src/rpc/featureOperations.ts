@@ -37,8 +37,7 @@ class FeatureClientFailure extends Schema.TaggedError<FeatureClientFailure>()(
 const isOperationScope = Schema.is(PluginOperationScope);
 const decodeScope = Schema.decodeEffect(PluginOperationScope);
 const decodeWireInput = Schema.decodeUnknownEffect(PluginOperationInput);
-const decodeJson = Schema.decodeEffect(PluginOperationJson);
-const decodeUnknownJson = Schema.decodeUnknownEffect(PluginOperationJson);
+const decodeJson = Schema.decodeUnknownEffect(PluginOperationJson);
 
 type FeatureConfig = Pick<ServerConfig, "environment" | "featurePlugins">;
 type FeatureResolution =
@@ -215,7 +214,7 @@ export const invokeFeatureOperation = Effect.fn("FeatureClient.invoke")(function
             retryable: error.retryable,
           });
         }
-        return decodeUnknownJson(error.pluginError).pipe(
+        return decodeJson(error.pluginError).pipe(
           Effect.flatMap(decodeError),
           Effect.map((pluginError) => ({
             ok: false as const,
