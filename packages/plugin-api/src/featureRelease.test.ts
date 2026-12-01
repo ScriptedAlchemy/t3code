@@ -95,6 +95,28 @@ describe("paired feature release admission", () => {
       expect(() => decodeFeaturePluginSelection(invalid)).toThrow();
   });
 
+  it("accepts the built-in distribution default without a plugin release", () => {
+    const input = {
+      format: 2,
+      plugins: [],
+      defaultThreadPolicySelection: {
+        kind: { pluginId: "t3.chat", localId: "chat", contractVersion: "1" },
+        configVersion: 1,
+        config: {},
+      },
+    };
+    expect(decodeFeaturePluginSelection(input)).toEqual(input);
+    expect(() =>
+      decodeFeaturePluginSelection({
+        ...input,
+        defaultThreadPolicySelection: {
+          ...input.defaultThreadPolicySelection,
+          config: { label: "Unsupported" },
+        },
+      }),
+    ).toThrow();
+  });
+
   it("binds resumable feeds and packaged resources to a format-5 release", () => {
     const domain = {
       localId: "index",

@@ -1321,7 +1321,7 @@ try {
       });
       NodeFS.writeFileSync(
         NodePath.join(lifecycleArtifacts, "launches.json"),
-        JSON.stringify({ sameIsolatedHome: true, launches }, null, 2),
+        JSON.stringify({ launches }, null, 2),
       );
       const phaseArtifacts = NodePath.join(lifecycleArtifacts, phase);
       NodeFS.mkdirSync(phaseArtifacts, { recursive: true });

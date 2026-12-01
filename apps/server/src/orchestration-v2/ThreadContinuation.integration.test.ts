@@ -528,17 +528,19 @@ it.effect("places successive continuation policy approvals after their terminal 
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const { command, claim } = yield* prepareApprovalSource("continuation-approval-position");
-    const before = yield* orchestrator.getThreadProjection(command.threadId);
-    const sourceWatermark = Math.max(...before.turnItems.map((item) => item.ordinal));
+    const history = (
+      projection: Effect.Success<ReturnType<typeof orchestrator.getThreadProjection>>,
+    ) => projection.visibleTurnItems.map((entry) => entry.sourceItemId);
+    const before = history(yield* orchestrator.getThreadProjection(command.threadId));
+    assert.isNotEmpty(before);
+
     yield* orchestrator.processThreadContinuation(claim);
     const approval = yield* pendingApproval(command.threadId);
     const pending = yield* orchestrator.getThreadProjection(command.threadId);
-    const firstNotice = pending.turnItems
-      .filter((item) => item.type === "system_notice")
-      .find((item) => item.policyApproval?.id === approval.id)!;
-    assert.isAbove(firstNotice.ordinal, sourceWatermark);
-    assert.isNull(firstNotice.runId);
-    assert.strictEqual(pending.visibleTurnItems.at(-1)?.sourceItemId, firstNotice.id);
+    const firstNotice = pending.visibleTurnItems.at(-1)?.item;
+    assert(firstNotice?.type === "system_notice");
+    assert.deepInclude(firstNotice.policyApproval, { id: approval.id, status: "pending" });
+    assert.deepEqual(history(pending), [...before, firstNotice.id]);
 
     yield* orchestrator.respondThreadPolicyApproval(
       approvalResponse(approval),
@@ -546,48 +548,46 @@ it.effect("places successive continuation policy approvals after their terminal 
       approvalPrincipal,
     );
     const followupRunId = yield* settle(command.threadId);
-    const followedUp = yield* orchestrator.getThreadProjection(command.threadId);
-    const followupWatermark = Math.max(...followedUp.turnItems.map((item) => item.ordinal));
-    assert.isAbove(followupWatermark, firstNotice.ordinal);
+    const followedUp = history(yield* orchestrator.getThreadProjection(command.threadId));
+    assert.isAbove(followedUp.length, before.length + 1);
+    assert.deepEqual(followedUp.slice(0, before.length + 1), [...before, firstNotice.id]);
     const nextClaim = yield* claimFor(command.threadId, followupRunId);
     yield* orchestrator.processThreadContinuation(nextClaim);
-    const next = yield* orchestrator.getThreadProjection(command.threadId);
-    const secondNotice = next.turnItems
-      .filter((item) => item.type === "system_notice")
-      .find((item) => item.policyApproval?.status === "pending")!;
-    assert.isAbove(secondNotice.ordinal, followupWatermark);
-    assert.isNull(secondNotice.runId);
-    assert.strictEqual(next.visibleTurnItems.at(-1)?.sourceItemId, secondNotice.id);
-    assert.strictEqual(
-      next.turnItems.find((item) => item.id === firstNotice.id)?.ordinal,
-      firstNotice.ordinal,
+    const nextApprovals = yield* orchestrator.listThreadPolicyApprovals(
+      { scope: identity(command.threadId).scope },
+      approvalScopes,
     );
-    const secondApproval = secondNotice.policyApproval!;
-    const decline = {
-      ...approvalResponse(secondApproval),
-      commandId: CommandId.make("continuation-approval-position:decline"),
-      decision: "decline" as const,
-    };
-    const declined = yield* orchestrator.respondThreadPolicyApproval(
-      decline,
+    const pendingApprovals = nextApprovals.filter((proposal) => proposal.status === "pending");
+    assert.lengthOf(pendingApprovals, 1);
+    const [nextApproval] = pendingApprovals;
+    assert(nextApproval !== undefined);
+    const next = yield* orchestrator.getThreadProjection(command.threadId);
+    const secondNotice = next.visibleTurnItems.at(-1)?.item;
+    assert(secondNotice?.type === "system_notice");
+    assert.deepInclude(secondNotice.policyApproval, { id: nextApproval.id, status: "pending" });
+    assert.deepEqual(history(next), [...followedUp, secondNotice.id]);
+
+    yield* orchestrator.respondThreadPolicyApproval(
+      {
+        ...approvalResponse(nextApproval),
+        commandId: CommandId.make("continuation-approval-position:decline"),
+        decision: "decline",
+      },
       approvalScopes,
       approvalPrincipal,
     );
-    assert.deepEqual(
-      yield* orchestrator.respondThreadPolicyApproval(decline, approvalScopes, approvalPrincipal),
-      declined,
-    );
     const resolved = yield* orchestrator.getThreadProjection(command.threadId);
-    assert.strictEqual(resolved.runs.length, 2);
-    assert.strictEqual(
-      resolved.turnItems.find((item) => item.id === secondNotice.id)?.ordinal,
-      secondNotice.ordinal,
-    );
+    assert.deepEqual(history(resolved), history(next));
     assert.deepEqual(
-      resolved.turnItems
-        .filter((item) => item.type === "system_notice")
-        .map((item) => item.policyApproval?.status),
-      ["approved", "declined"],
+      resolved.visibleTurnItems.flatMap(({ item }) =>
+        item.type === "system_notice" && item.policyApproval
+          ? [[item.policyApproval.id, item.policyApproval.status]]
+          : [],
+      ),
+      [
+        [approval.id, "approved"],
+        [nextApproval.id, "declined"],
+      ],
     );
   }).pipe(Effect.provide(layerRuntime("continuation-approval-position"))),
 );

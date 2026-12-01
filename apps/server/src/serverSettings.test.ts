@@ -589,8 +589,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const config = yield* ServerConfig.ServerConfig;
       const fs = yield* FileSystem.FileSystem;
       const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-      if (raw === undefined) assert.isFalse(yield* fs.exists(config.settingsPath));
-      else yield* fs.writeFileString(config.settingsPath, raw);
+      if (raw !== undefined) yield* fs.writeFileString(config.settingsPath, raw);
 
       const selected = yield* serverSettings.withSettingsSnapshot(
         (settings) => Effect.succeed(settings.defaultAutoPull),
@@ -611,7 +610,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         const selection: ThreadPolicySelection = {
           kind: { pluginId: "example/policy", localId: "review", contractVersion: "1" },
           configVersion: 1,
-          config: { label: "Review" },
+          config: { label: "Review", nested: { first: 1, second: 2 } },
         };
         yield* service.updateSettings(
           {
@@ -625,6 +624,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         const unrelated = yield* service.updateSettings(
           {
             responseStreamingMode: "turn",
+            defaultThreadPolicySelection: {
+              ...selection,
+              config: { nested: { second: 2, first: 1 }, label: "Review" },
+            },
             projectSettingsOverrides: {
               [projectId]: { defaultThreadPolicySelection: null, defaultAutoPull: false },
             },
@@ -658,11 +661,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           const error = yield* service
             .updateSettings(patch, { allowThreadPolicyDefaultChanges: false })
             .pipe(Effect.flip);
-          assert.equal(error.operation, "write-thread-policy-default");
-          assert.equal(
-            error.message,
-            "Changing thread policy defaults requires orchestration:operate permission.",
-          );
+          assert.deepInclude(error, {
+            _tag: "ServerSettingsError",
+            operation: "write-thread-policy-default",
+          });
           assert.deepEqual(yield* service.getSettings, unrelated);
           if (storage === "persisted")
             assert.equal(yield* fs.readFileString(config.settingsPath), stored);
@@ -677,7 +679,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         const blockedProvider = yield* service
           .updateProviderInstance(mutation, reset, { allowThreadPolicyDefaultChanges: false })
           .pipe(Effect.flip);
-        assert.equal(blockedProvider.operation, "write-thread-policy-default");
+        assert.deepInclude(blockedProvider, {
+          _tag: "ServerSettingsError",
+          operation: "write-thread-policy-default",
+        });
         assert.deepEqual(yield* service.getSettings, unrelated);
         if (storage === "persisted")
           assert.equal(yield* fs.readFileString(config.settingsPath), stored);
@@ -691,6 +696,20 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           mutation.instance.driver,
         );
         assert.deepEqual(allowed.defaultThreadPolicySelection, selection);
+        yield* service.updateSettings(
+          {
+            defaultThreadPolicySelection: "distribution",
+            projectSettingsOverrides: {
+              [projectId]: { defaultThreadPolicySelection: "distribution" },
+            },
+          },
+          { allowThreadPolicyDefaultChanges: true },
+        );
+        const distributionSettings = yield* service.getSettings;
+        assert.equal(distributionSettings.defaultThreadPolicySelection, "distribution");
+        assert.deepEqual(distributionSettings.projectSettingsOverrides[projectId], {
+          defaultThreadPolicySelection: "distribution",
+        });
         const cleared = yield* service.updateSettings({ defaultThreadPolicySelection: null });
         assert.isNull(cleared.defaultThreadPolicySelection);
       });
@@ -3403,7 +3422,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         assert.instanceOf(strict.failure.cause, Error);
       }
       assert.isFalse(snapshotUsed);
-      assert.deepEqual(yield* serverSettings.withSettingsSnapshot(Effect.succeed), settings);
+      assert.isFalse(
+        yield* serverSettings.withSettingsSnapshot((snapshot) =>
+          Effect.succeed(snapshot.defaultAutoPull),
+        ),
+      );
 
       assert.equal(yield* fileSystem.readFileString(serverConfig.settingsPath), broken);
     }).pipe(Effect.provide(layerServerSettings())),

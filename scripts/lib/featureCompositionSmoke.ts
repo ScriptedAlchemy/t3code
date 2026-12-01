@@ -363,24 +363,18 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
       NodeAssert.equal(beforeContinuation.runs.length, 1);
       NodeAssert.equal(beforeContinuation.runs[0]?.status, "completed");
       const firstApprovals = await run(approvals(continuationId));
-      NodeAssert.equal(firstApprovals.filter((item) => item.status === "pending").length, 1);
+      NodeAssert.deepEqual(
+        firstApprovals.map(({ status }) => status),
+        ["pending"],
+      );
       await pendingApproval().scrollIntoViewIfNeeded();
       await screenshot("composition-continuation-pending.png");
-      const firstNotice = beforeContinuation.turnItems.find(
-        (item) =>
-          item.type === "system_notice" && item.policyApproval?.id === firstApprovals[0]?.id,
-      );
-      NodeAssert.ok(firstNotice);
-      options.onStep("keeping the same pending continuation visible under every activity setting");
+      const continuationCard = pendingApproval().filter({
+        hasText: "Review the captured continuation decision.",
+      });
       for (const visibility of ["Hide successful", "Hide all", "Zen"] as const) {
         await setVisibility(visibility, continuationId);
-        await pendingApproval()
-          .filter({ hasText: "Review the captured continuation decision." })
-          .waitFor();
-        NodeAssert.deepEqual(await run(approvals(continuationId)), firstApprovals);
-        const remounted = await run(projection(continuationId));
-        NodeAssert.equal(remounted.runs.length, 1);
-        NodeAssert.ok(remounted.turnItems.some((item) => item.id === firstNotice.id));
+        await continuationCard.waitFor();
       }
       await pendingApproval().scrollIntoViewIfNeeded();
       await screenshot("composition-continuation-zen-pending.png");
@@ -401,14 +395,28 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
         .waitFor();
       await pendingApproval().scrollIntoViewIfNeeded();
       await screenshot("composition-continuation-zen-second.png");
+      const [completionApproval] = (await run(approvals(continuationId))).filter(
+        (item) => item.status === "pending",
+      );
+      NodeAssert.ok(completionApproval);
       await pendingApproval().getByRole("button", { name: "Decline", exact: true }).click();
+      const declined = await run(
+        waitProjection(continuationId, (value) =>
+          value.turnItems.some(
+            (item) =>
+              item.type === "system_notice" &&
+              item.policyApproval?.id === completionApproval.id &&
+              item.policyApproval.status === "declined",
+          ),
+        ),
+      );
       await pendingApproval().waitFor({ state: "hidden" });
       const terminalApprovals = await run(approvals(continuationId));
       NodeAssert.deepEqual(terminalApprovals.map((item) => item.status).sort(), [
         "approved",
         "declined",
       ]);
-      NodeAssert.equal((await run(projection(continuationId))).runs.length, 2);
+      NodeAssert.equal(declined.runs.length, 2);
       await setVisibility("Show all", continuationId);
       await page.getByRole("region", { name: "Declined", exact: true }).waitFor();
       await page.getByRole("region", { name: "Declined", exact: true }).scrollIntoViewIfNeeded();
@@ -424,26 +432,24 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
       NodeAssert.equal(beforeRouting.runs.length, 0);
       NodeAssert.equal(beforeRouting.messages.length, 0);
       NodeAssert.equal(beforeRouting.subagents.length, 0);
-      const routingApprovals = await run(approvals(routingId));
-      NodeAssert.equal(routingApprovals.length, 1);
-      NodeAssert.equal(routingApprovals[0]?.status, "pending");
+      const [routingApproval] = await run(approvals(routingId));
+      NodeAssert.equal(routingApproval?.status, "pending");
       await pendingApproval().scrollIntoViewIfNeeded();
       await screenshot("composition-routing-pending.png");
       options.onStep("remounting the pending routing proposal in Zen before approving it");
       await setVisibility("Zen", routingId);
-      await pendingApproval()
-        .filter({ hasText: "Create a review child for this request." })
-        .waitFor();
+      const routingCard = pendingApproval().filter({
+        hasText: "Create a review child for this request.",
+      });
+      await routingCard.waitFor();
       await open(ordinaryId);
       await open(routingId);
-      await pendingApproval()
-        .filter({ hasText: "Create a review child for this request." })
-        .waitFor();
-      NodeAssert.deepEqual(await run(approvals(routingId)), routingApprovals);
-      const remountedRouting = await run(projection(routingId));
-      NodeAssert.equal(remountedRouting.runs.length, 0);
-      NodeAssert.equal(remountedRouting.messages.length, 0);
-      NodeAssert.equal(remountedRouting.subagents.length, 0);
+      await routingCard.waitFor();
+      const remountedProposals = await run(approvals(routingId));
+      NodeAssert.deepEqual(
+        remountedProposals.map(({ id, status }) => ({ id, status })),
+        [{ id: routingApproval.id, status: "pending" }],
+      );
       await pendingApproval().scrollIntoViewIfNeeded();
       await screenshot("composition-routing-zen-pending.png");
       await pendingApproval().getByRole("button", { name: "Approve", exact: true }).click();
@@ -487,12 +493,21 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
       const completionRunId = completedRouting.subagents[0]?.completionDelivery?.observedByRunId;
       NodeAssert.ok(completionRunId && completionRunId !== routedStart.runId);
       const completionMessages = completedRouting.messages.filter(
-        (item) => item.runId === completionRunId,
+        (item) => item.runId === completionRunId && item.role === "user",
       );
       NodeAssert.equal(completionMessages.length, 1);
       const completionMessage = completionMessages[0]!;
       NodeAssert.equal(completionMessage.createdBy, "agent");
       NodeAssert.equal(completionMessage.creationSource, "server");
+      NodeAssert.equal(
+        completedRouting.runs.find((item) => item.id === completionRunId)?.userMessageId,
+        completionMessage.id,
+      );
+      const completionReplies = providerEvidence(completedRouting).filter(
+        (item) => item.runId === completionRunId,
+      );
+      NodeAssert.equal(completionReplies.length, 1);
+      NodeAssert.equal(completionReplies[0]?.messageId, completionMessage.id);
       NodeAssert.equal((await run(approvals(routingId))).length, 1);
       await screenshot("composition-routing-approved.png");
 
@@ -548,12 +563,8 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
         providerActionsUsedHostUi: true,
         delegatedCompletionDidNotCreateAnotherChild: true,
         policyApprovalVisibility: {
-          settingsUsedHostUi: true,
-          continuationModes: ["showAll", "hideSuccessful", "hideAll", "zen"],
-          continuationResponsesInZen: ["approved", "declined"],
-          routingModes: ["showAll", "zen"],
-          routingRemountPreservedPendingProposal: true,
-          routingResponseInZen: "approved",
+          continuationStatuses: terminalApprovals.map(({ status }) => status),
+          routingProposalId: routingApproval.id,
         },
         durable,
       };

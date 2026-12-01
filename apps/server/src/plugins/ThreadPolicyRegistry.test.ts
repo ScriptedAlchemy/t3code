@@ -353,9 +353,13 @@ describe("selected thread policy registrations", () => {
         });
         const scope = yield* install(registry, "distribution-generation");
         selected.config.label = "Mutated after selection";
-        const pinned = yield* registry.resolveDistributionDefault;
-        expect(pinned.binding.config).toEqual({ label: "Distribution" });
-        expect(pinned.binding.revision).toBe(1);
+        const expected = {
+          kind: binding.kind,
+          configVersion: 1,
+          config: { label: "Distribution" },
+          revision: 1,
+        };
+        expect((yield* registry.resolveDistributionDefault).binding).toEqual(expected);
         const invalid = yield* registry
           .configure({
             format: 2,
@@ -364,13 +368,11 @@ describe("selected thread policy registrations", () => {
           })
           .pipe(Effect.flip);
         expect(invalid.reason).toBe("incompatible");
-        expect((yield* registry.resolveDistributionDefault).binding).toEqual(pinned.binding);
-        expect(pinned.isCurrent()).toBe(true);
+        expect((yield* registry.resolveDistributionDefault).binding).toEqual(expected);
         yield* Scope.close(scope, Exit.void);
-        expect((yield* registry.resolveDistributionDefault.pipe(Effect.flip)).reason).toBe(
-          "unavailable",
-        );
-        yield* registry.configure({ format: 1, plugins: [] });
+        yield* registry.configure({ format: 1, plugins: [{ enabled: true, release }] });
+        yield* install(registry, "replacement-generation");
+        expect((yield* registry.resolve(expected)).binding).toEqual(expected);
         expect((yield* registry.resolveDistributionDefault.pipe(Effect.flip)).reason).toBe(
           "unavailable",
         );
