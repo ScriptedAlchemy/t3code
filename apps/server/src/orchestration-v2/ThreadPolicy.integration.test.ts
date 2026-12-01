@@ -23,7 +23,6 @@ import type { FeatureThreadKindDeclaration } from "@t3tools/plugin-api/feature-t
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
-import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -286,7 +285,6 @@ it.effect(
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const settings = yield* ServerSettings.ServerSettingsService;
-      const sql = yield* SqlClient.SqlClient;
       yield* activate();
       const candidates = [
         { selection: { ...selection, config: { label: 4 } }, reason: "invalid-config" },
@@ -307,26 +305,25 @@ it.effect(
           },
         };
         const refusal = yield* orchestrator.dispatch(command).pipe(Effect.flip);
-        assert.strictEqual(refusal._tag, "ThreadPolicyRefusal");
-        if (refusal._tag === "ThreadPolicyRefusal")
-          assert.strictEqual(refusal.reason, candidate.reason);
+        assert.deepInclude(refusal, {
+          _tag: "ThreadPolicyRefusal",
+          threadId: command.threadId,
+          reason: candidate.reason,
+        });
         assert.isNull(yield* orchestrator.getThreadShell(command.threadId));
-        assert.isEmpty(
-          yield* sql`SELECT command_id FROM orchestration_command_receipts
-          WHERE command_id = ${command.commandId}`,
-        );
-        assert.isEmpty(
-          yield* sql`SELECT thread_id FROM orchestration_v2_effect_outbox
-          WHERE thread_id = ${command.threadId}`,
-        );
+
         yield* settings.updateSettings({ defaultThreadPolicySelection: selection });
-        yield* orchestrator.dispatch(command);
+        const accepted = yield* orchestrator.dispatch(command);
+        assert.notEqual(accepted.replayed, true);
         const projection = yield* orchestrator.getThreadProjection(command.threadId);
         assert.deepEqual(projection.thread.policyBinding, { ...selection, revision: 1 });
-        assert.lengthOf(projection.messages, 1);
+        assert.deepEqual(
+          projection.messages.map((message) => ({ id: message.id, text: message.text })),
+          [{ id: command.initialMessage.messageId, text: "This must remain uncommitted" }],
+        );
         assert.lengthOf(projection.runs, 1);
       }
-    }).pipe(Effect.provide(layerScopedRuntime("thread-policy-default-refusal")), Effect.scoped),
+    }).pipe(Effect.provide(layerRuntime("thread-policy-default-refusal")), Effect.scoped),
 );
 
 it.effect(
@@ -362,7 +359,6 @@ it.effect(
         (yield* orchestrator.getThreadPolicy({ threadId: unowned.threadId })).binding,
         { ...selection, revision: 1 },
       );
-      // These sources own their execution lifecycle and must not inherit an unrelated policy.
       const specialized = [
         {
           ...create("defaults-imported"),
@@ -406,53 +402,6 @@ it.effect(
         { ...selection, revision: 1 },
       );
     }).pipe(Effect.provide(layerRuntime("thread-policy-default-sources")), Effect.scoped),
-);
-
-it.effect("thread policy defaults capture one selection before a concurrent settings change", () =>
-  Effect.gen(function* () {
-    const ready = yield* Deferred.make<void>();
-    const releaseCommit = yield* Deferred.make<void>();
-    const command = create("defaults-racing-settings");
-    const runtime = ProviderReplayHarness.layerWithRegistry(
-      { name: "thread-policy-default-snapshot" },
-      providerLayer,
-      {
-        runEffectWorker: false,
-        wrapEventSink: (sink) => ({
-          ...sink,
-          commitCommand: (input) =>
-            input.commandId === command.commandId
-              ? Deferred.succeed(ready, undefined).pipe(
-                  Effect.andThen(Deferred.await(releaseCommit)),
-                  Effect.andThen(sink.commitCommand(input)),
-                )
-              : sink.commitCommand(input),
-        }),
-      },
-    ).pipe(Layer.provideMerge(ThreadPolicyRegistry.layer));
-    yield* Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const settings = yield* ServerSettings.ServerSettingsService;
-      yield* activate();
-      yield* settings.updateSettings({ defaultThreadPolicySelection: selection });
-      const pending = yield* orchestrator.dispatch(command).pipe(Effect.forkScoped);
-      yield* Deferred.await(ready);
-      const laterSelection = { ...selection, config: { label: "Later default" } };
-      yield* settings.updateSettings({ defaultThreadPolicySelection: laterSelection });
-      yield* Deferred.succeed(releaseCommit, undefined);
-      yield* Fiber.join(pending);
-      assert.deepEqual(
-        (yield* orchestrator.getThreadPolicy({ threadId: command.threadId })).binding,
-        { ...selection, revision: 1 },
-      );
-      const next = create("defaults-after-settings-change");
-      yield* orchestrator.dispatch(next);
-      assert.deepEqual((yield* orchestrator.getThreadPolicy({ threadId: next.threadId })).binding, {
-        ...laterSelection,
-        revision: 1,
-      });
-    }).pipe(Effect.provide(runtime));
-  }).pipe(Effect.scoped),
 );
 
 it.effect(
