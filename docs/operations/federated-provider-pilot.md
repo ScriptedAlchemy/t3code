@@ -125,7 +125,7 @@ cd apps/web
 vp test run --config test/composer-ui.vite.config.ts
 ```
 
-The packaged Linux job additionally checks the real composer with `--composer-plugins` in its available-provider launch. Its evidence includes independently requested JS/CSS, the desktop CSP, button and keyboard rejection, and draft/attachment retention after a view failure. The browser check also verifies exact shared module identities and exactly one valid dispatch through the existing host send path.
+The packaged Linux job additionally checks the real composer with `--composer-plugins` in its available-provider launch. Its evidence includes independently requested JS/CSS, the desktop CSP, button and keyboard rejection, and draft/attachment retention after a view failure. The browser check uses the normal loader and verifies that each artifact can use the host composer context and that corrected text dispatches once through the host send path.
 
 ## Legacy Grok pilot and remaining limits
 

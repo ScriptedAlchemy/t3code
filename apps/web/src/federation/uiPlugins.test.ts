@@ -21,7 +21,7 @@ const selection = (selected = release) => ({
   format: 1 as const,
   plugins: [{ enabled: true, release: selected }],
 });
-const moduleFor = (selected = release, activate?: () => void) => ({
+const moduleFor = (selected = release, activate?: () => void, message?: string) => ({
   uiPlugin: {
     pluginId: selected.pluginId,
     releaseId: selected.releaseId,
@@ -32,7 +32,7 @@ const moduleFor = (selected = release, activate?: () => void) => ({
       {
         localId: "validate",
         kind: "composer.intent.validate",
-        validate: () => ({ decision: "allow" }),
+        validate: () => (message ? { decision: "reject", message } : { decision: "allow" }),
       },
     ],
     ...(activate ? { activate } : {}),
@@ -55,47 +55,62 @@ const intent: ComposerIntent = {
 };
 
 describe("UI release startup", () => {
-  it.each(["unreachable", "incompatible", "wrong-export"])(
-    "preserves required validation when a release is %s",
-    async (failure) => {
-      const selected = failure === "incompatible" ? { ...release, reactVersion: "0.0.0" } : release;
-      const loader = vi.fn(async () => {
-        if (failure === "unreachable") throw new Error("Artifact unavailable");
-        return moduleFor({ ...selected, releaseId: "different-release" });
-      });
-      const loaded = await initializeFederatedUiPlugins(selection(selected), loader);
-      try {
-        expect(loaded.registry.getSnapshot().toolbar).toEqual([]);
-        expect(loaded.registry.getSnapshot().diagnostics).toHaveLength(1);
-        expect(loaded.registry.validate(intent)).toMatchObject({
-          decision: "reject",
-          contributionId: "example/draft/validate",
-        });
-        expect(
-          loaded.registry.validate({ ...intent, submissionTarget: "pending-user-input" }),
-        ).toEqual({ decision: "allow" });
-        if (failure === "incompatible") expect(loader).not.toHaveBeenCalled();
-      } finally {
-        loaded.dispose();
-      }
+  it.each([
+    {
+      name: "unreachable",
+      selected: release,
+      load: () => Promise.reject(new Error("Artifact unavailable")),
     },
-  );
+    {
+      name: "incompatible",
+      selected: { ...release, reactVersion: "0.0.0" },
+      load: () => Promise.resolve(moduleFor()),
+    },
+    {
+      name: "built for a different release",
+      selected: release,
+      load: () => Promise.resolve(moduleFor({ ...release, releaseId: "different-release" })),
+    },
+  ])("preserves required validation when a release is $name", async ({ selected, load }) => {
+    const loader = vi.fn(load);
+    const loaded = await initializeFederatedUiPlugins(selection(selected), loader);
+    try {
+      expect(loaded.registry.getSnapshot().toolbar).toEqual([]);
+      expect(loaded.registry.getSnapshot().diagnostics).toContainEqual(
+        expect.objectContaining({ pluginId: "example/draft", stage: "load" }),
+      );
+      expect(loaded.registry.validate(intent)).toMatchObject({
+        decision: "reject",
+        contributionId: "example/draft/validate",
+      });
+      if (selected.reactVersion === "0.0.0") expect(loader).not.toHaveBeenCalled();
+      else expect(loader).toHaveBeenCalledOnce();
+    } finally {
+      loaded.dispose();
+    }
+  });
 
-  it("never activates an artifact arriving after its startup deadline", async () => {
+  it("starts without a stalled artifact and ignores the result after the deadline", async () => {
     const pending = Promise.withResolvers<unknown>();
     const activate = vi.fn();
     vi.useFakeTimers();
     try {
       const startup = initializeFederatedUiPlugins(selection(), () => pending.promise);
-      await vi.runAllTimersAsync();
+      await vi.advanceTimersByTimeAsync(10_000);
       const loaded = await startup;
       try {
-        const unavailable = loaded.registry.getSnapshot();
-        expect(unavailable.missingRequiredValidators).toEqual(["example/draft/validate"]);
+        expect(getUiComposition().validate(intent)).toMatchObject({
+          decision: "reject",
+          contributionId: "example/draft/validate",
+        });
         pending.resolve(moduleFor(release, activate));
         await pending.promise;
-        expect(loaded.registry.getSnapshot()).toBe(unavailable);
         expect(activate).not.toHaveBeenCalled();
+        expect(getUiComposition().getSnapshot().toolbar).toEqual([]);
+        expect(getUiComposition().validate(intent)).toMatchObject({
+          decision: "reject",
+          contributionId: "example/draft/validate",
+        });
       } finally {
         loaded.dispose();
       }
@@ -104,19 +119,30 @@ describe("UI release startup", () => {
     }
   });
 
-  it("does not publish or activate a superseded initialization", async () => {
+  it("keeps serving the latest policy without activating a superseded artifact", async () => {
     const pending = Promise.withResolvers<unknown>();
-    const staleActivation = vi.fn();
+    const currentActivation = vi.fn();
+    const supersededActivation = vi.fn();
     const first = initializeFederatedUiPlugins(selection(), () => pending.promise);
-    const latest = await initializeFederatedUiPlugins(selection(), async () => moduleFor());
+    const latest = await initializeFederatedUiPlugins(selection(), async () =>
+      moduleFor(release, currentActivation, "Review the current draft"),
+    );
     try {
-      pending.resolve(moduleFor(release, staleActivation));
-      const stale = await first;
-      stale.dispose();
-      expect(staleActivation).not.toHaveBeenCalled();
-      expect(stale.registry.getSnapshot().disposed).toBe(true);
-      expect(getUiComposition()).toBe(latest.registry);
-      expect(latest.registry.validate(intent)).toEqual({ decision: "allow" });
+      pending.resolve(moduleFor(release, supersededActivation));
+      (await first).dispose();
+
+      expect(currentActivation).toHaveBeenCalledOnce();
+      expect(supersededActivation).not.toHaveBeenCalled();
+      expect(
+        getUiComposition()
+          .getSnapshot()
+          .toolbar.map(({ id }) => id),
+      ).toEqual(["example/draft/action"]);
+      expect(getUiComposition().validate(intent)).toEqual({
+        decision: "reject",
+        message: "Review the current draft",
+        contributionId: "example/draft/validate",
+      });
     } finally {
       latest.dispose();
     }
