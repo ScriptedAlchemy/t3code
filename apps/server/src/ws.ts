@@ -2143,6 +2143,29 @@ export const layerWsRpc = (
                 }),
             ),
           ),
+        [ORCHESTRATION_V2_WS_METHODS.getScopedThreadPolicy]: (input) =>
+          threadManagement
+            .getScopedThreadPolicy(input, currentSession.scopes)
+            .pipe(
+              Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, serverEnvironment),
+            ),
+        [ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy]: (input) =>
+          startup.enqueueCommand(
+            threadManagement
+              .rebindThreadPolicy(input, currentSession.scopes)
+              .pipe(
+                Effect.provideService(
+                  ServerEnvironment.ServerEnvironmentIdentity,
+                  serverEnvironment,
+                ),
+              ),
+          ),
+        [ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicy]: (input) =>
+          threadManagement
+            .recoverThreadPolicy(input, currentSession.scopes)
+            .pipe(
+              Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, serverEnvironment),
+            ),
         [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
           threadManagement.forceStopThread(input),
         [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: (input) =>

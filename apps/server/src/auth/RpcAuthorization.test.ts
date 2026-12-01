@@ -6,6 +6,7 @@ import {
   AuthSettingsWriteScope,
   AuthAccessWriteScope,
   DEFAULT_SERVER_SETTINGS,
+  BUILTIN_CHAT_POLICY_BINDING,
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -40,6 +41,67 @@ import {
 import * as RpcAuthorization from "./RpcAuthorization.ts";
 
 describe("RPC authorization scopes", () => {
+  it.effect(
+    "rejects scoped policy mutations and receipt recovery before invoking their handlers",
+    () =>
+      Effect.gen(function* () {
+        let invoked = false;
+        const rebind = ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy;
+        const recover = ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicy;
+        const group = WsRpcGroup.omit(
+          ...[...WsRpcGroup.requests.keys()].filter(
+            (
+              tag,
+            ): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof rebind | typeof recover> =>
+              tag !== rebind && tag !== recover,
+          ),
+        );
+        const handlers = group.toLayer({
+          [rebind]: ({ commandId }) =>
+            Effect.sync(() => {
+              invoked = true;
+              return {
+                status: "committed" as const,
+                commandId,
+                binding: BUILTIN_CHAT_POLICY_BINDING,
+                sequence: 1,
+                replayed: false,
+              };
+            }),
+          [recover]: ({ commandId }) =>
+            Effect.sync(() => {
+              invoked = true;
+              return { status: "missing" as const, commandId };
+            }),
+        });
+        const client = yield* RpcTest.makeClient(group).pipe(
+          Effect.provide(
+            Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope])),
+          ),
+        );
+        const request = {
+          commandId: CommandId.make("policy:authorization"),
+          expectedBindingRevision: 1,
+          selection: BUILTIN_CHAT_POLICY_BINDING,
+          scope: {
+            environmentId: EnvironmentId.make("environment:scope"),
+            projectId: ProjectId.make("project:scope"),
+            threadId: ThreadId.make("thread:scope"),
+          },
+        };
+        for (const method of [rebind, recover]) {
+          expect(yield* client[method](request).pipe(Effect.flip)).toMatchObject({
+            _tag: "EnvironmentAuthorizationError",
+            requiredPermission: AuthOrchestrationOperateScope,
+          });
+        }
+        expect(invoked).toBe(false);
+        expect(RPC_REQUIRED_SCOPES[ORCHESTRATION_V2_WS_METHODS.getScopedThreadPolicy]).toBe(
+          AuthOrchestrationReadScope,
+        );
+      }).pipe(Effect.scoped),
+  );
+
   it.effect(
     "rejects feature commands for read-only sessions before any receipt or handler runs",
     () =>

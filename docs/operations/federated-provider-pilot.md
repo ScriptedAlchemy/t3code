@@ -272,7 +272,21 @@ Use `thread.policy.rebind` with `selection` and `expectedBindingRevision` to cha
 
 Send and queue admission resolve the selected kind, then fence its binding and activation at commit. Provider start, steering and native resume paths recheck before dispatch. Unavailable code leaves read/history and Stop usable; it does not turn a custom-kind thread into ordinary chat. Automatic queue promotion keeps the queue intact. Policy-blocked provider effects are deferred for 30 seconds without consuming an execution attempt and remain cancellable by Stop. Existing process-loss recovery still retires process-bound provider effects; this does not add automatic replay of uncertain native I/O across a server restart. A refusal after a run has entered execution can still use the existing run-failure path; durable suspension and recovery of active runs remains a later capability.
 
-The proof loads an independently emitted Module Federation artifact with the host's actual SDK and Effect identities, commits creation and rebinding through EventSink, checks receipts and stale activation fences, closes the runtime, and reopens SQLite with the remote unavailable and then restored. Orchestrator and provider-boundary regressions cover host admission. This is server/wire and shared-client infrastructure: the public federated UI read/rebind port, configurable project defaults, custom policy decisions, related-work intents, approval proposals and packaged end-to-end policy interactions remain separate work. No new picker or production workflow is supplied by this fixture.
+The proof loads an independently emitted Module Federation artifact with the host's actual SDK and Effect identities, commits creation and rebinding through EventSink, checks receipts and stale activation fences, closes the runtime, and reopens SQLite with the remote unavailable and then restored. Orchestrator and provider-boundary regressions cover host admission.
+
+Federated composer contributions use `useFeatureClient().threadPolicy` to read the mounted thread's policy/history, rebind it, and recover a previous request. The host pins the environment, project and persisted thread before waiting for its connection; the server independently verifies membership and authorization. Policy reads require `orchestration:read`; rebinding and receipt recovery require `orchestration:operate`. Reads and recovery remain usable when the selected kind's Node code is missing. Creating a thread or choosing project defaults is outside this persisted-thread capability.
+
+Keep the entire rebind request—scope, command ID, expected binding revision and selection—until its outcome is known. After an uncertain response, call `recover` with that exact request. Recovery does not execute a mutation. A committed outcome identifies the binding saved by that command, which can differ from the thread's current binding; read again to refresh the view. A missing receipt is a point-in-time observation, so an explicit retry must reuse the original request and must retain any earlier uncertainty until a committed or rejected receipt resolves it. The server rejects changed payloads or another command type under the same ID. Policy receipt metadata commits with the binding/history and survives event compaction; deleting the underlying thread or command receipt removes that recovery record.
+
+Pass both manifest URLs to `threadPolicyRelease(nodeEntry, webEntry)` to enable the independent policy-controls UI alongside the Node fixture. The browser manifest is staged at `/federation/thread-policy-fixture/mf-manifest.json`; omitting the web URL preserves the Node-only fixture. Build the producers as above, then run the browser proof:
+
+```sh
+node scripts/stage-feature-federation.ts
+cd apps/web
+vp test run --config test/feature-ui.vite.config.ts test/feature-thread-policy.browser.test.tsx
+```
+
+The browser case loads the emitted remote in the actual host composer and uses controlled RPC responses to exercise missing-code reads, a lost committed reply, explicit recovery/retry, navigation and retained draft text. The separate emitted Node/SQLite and server tests establish persistence, authorization and transaction behavior. This does not claim a packaged policy interaction or an authenticated provider conversation. Configurable project defaults, custom policy decisions, related-work intents and approval proposals remain separate work; the small policy controls are a conformance fixture rather than a production workflow port.
 
 ## Legacy Grok pilot and remaining limits
 

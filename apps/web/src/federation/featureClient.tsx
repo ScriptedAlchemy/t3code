@@ -1,5 +1,14 @@
 import { useAtomValue } from "@effect/atom-react";
-import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
+import {
+  EnvironmentRegistry,
+  type EnvironmentSupervisor,
+} from "@t3tools/client-runtime/connection";
+import {
+  createThreadPolicyTransports,
+  readFeatureThreadPolicy,
+  rebindFeatureThreadPolicy,
+  recoverFeatureThreadPolicy,
+} from "@t3tools/client-runtime/rpc/thread-policies";
 import {
   invokeFeatureOperation,
   resolveFeatureOperation,
@@ -23,6 +32,7 @@ import {
   FeatureClientProvider,
   type FeatureClient,
   type FeatureScope,
+  type FeatureThreadPolicyResult,
 } from "@t3tools/plugin-api/feature-client";
 import type { ComposerSnapshot } from "@t3tools/plugin-api/ui";
 import * as Cause from "effect/Cause";
@@ -37,8 +47,10 @@ import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSession, useEnvironmentScope } from "../state/session";
 import { createFeatureClientLifetime } from "./featureClientLifetime";
+import { createHostThreadPolicyClient } from "./hostThreadPolicyClient";
 
 const featureCommandTransport = createFeatureCommandTransport(connectionAtomRuntime);
+const threadPolicyTransports = createThreadPolicyTransports(connectionAtomRuntime);
 
 function createHostFeatureClient(
   owner: Pick<ComposerSnapshot, "environmentId" | "projectId" | "threadId">,
@@ -52,6 +64,70 @@ function createHostFeatureClient(
     scope.environmentId === owner.environmentId &&
     scope.projectId === owner.projectId &&
     scope.threadId === owner.threadId;
+  const runPolicyEffect = async <Value,>(
+    operation: Effect.Effect<
+      FeatureThreadPolicyResult<Value>,
+      never,
+      EnvironmentSupervisor.EnvironmentSupervisor
+    >,
+    signal: AbortSignal,
+  ): Promise<FeatureThreadPolicyResult<Value>> => {
+    const request = EnvironmentRegistry.EnvironmentRegistry.pipe(
+      Effect.flatMap((registry) =>
+        registry.run(EnvironmentId.make(owner.environmentId), operation),
+      ),
+      provideAtomRuntime(appAtomRegistry, connectionAtomRuntime),
+    );
+    const result = await Effect.runPromiseExit(request, { signal });
+    if (Exit.isSuccess(result)) return result.value;
+    throw result.cause;
+  };
+  const threadPolicy = createHostThreadPolicyClient({
+    owner,
+    connectedEnvironmentId: session === null ? null : (config?.environment.environmentId ?? null),
+    canRead,
+    canOperate,
+    lifetime,
+    read: (input, options) =>
+      runPolicyEffect(
+        readFeatureThreadPolicy(input, {
+          ...(session === null ? {} : { expectedSession: session }),
+          ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
+          send: (expectedSession, payload) =>
+            threadPolicyTransports.read.run(appAtomRegistry, {
+              environmentId: EnvironmentId.make(owner.environmentId),
+              input: { ...payload, expectedSession },
+            }),
+        }),
+        options.signal,
+      ),
+    rebind: (input, options) =>
+      runPolicyEffect(
+        rebindFeatureThreadPolicy(input, {
+          ...(session === null ? {} : { expectedSession: session }),
+          ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
+          send: (expectedSession, payload) =>
+            threadPolicyTransports.rebind.run(appAtomRegistry, {
+              environmentId: EnvironmentId.make(owner.environmentId),
+              input: { ...payload, expectedSession },
+            }),
+        }),
+        options.signal,
+      ),
+    recover: (input, options) =>
+      runPolicyEffect(
+        recoverFeatureThreadPolicy(input, {
+          ...(session === null ? {} : { expectedSession: session }),
+          ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
+          send: (expectedSession, payload) =>
+            threadPolicyTransports.recover.run(appAtomRegistry, {
+              environmentId: EnvironmentId.make(owner.environmentId),
+              input: { ...payload, expectedSession },
+            }),
+        }),
+        options.signal,
+      ),
+  });
   const availability: FeatureClient["availability"] = (identity, operation, scope) => {
     if (!ownsScope(scope)) return { available: false, code: "invalid-scope" };
     if (session === null) return { available: false, code: "unavailable" };
@@ -203,7 +279,15 @@ function createHostFeatureClient(
       lifetimeRequest.release();
     }
   };
-  return { availability, invoke, commandAvailability, command, subscriptionAvailability, watch };
+  return {
+    threadPolicy,
+    availability,
+    invoke,
+    commandAvailability,
+    command,
+    subscriptionAvailability,
+    watch,
+  };
 }
 
 export function HostFeatureClientProvider(props: {
