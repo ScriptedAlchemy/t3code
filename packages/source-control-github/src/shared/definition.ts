@@ -7,6 +7,7 @@ import {
   isChangeRequestInProjectRepository,
   isChangeRequestOnProjectHost,
   parseChangeRequestPath,
+  parseIssuePath,
   parseCommitPath,
   repositoryUrlFromPagePath,
   projectChangeRequestHost,
@@ -101,6 +102,10 @@ export const definition = defineSourceControl({
   parseCommitUrl: (url, known) =>
     known || isGitHubHost(url.hostname) ? parseCommitPath(url, COMMIT_PATH) : null,
   parseChangeRequestUrl: (url) => parseChangeRequestPath(url, CHANGE_REQUEST_PATH),
+  // `/issues/` is too generic a path to believe from a host that is not GitHub's, unless a known
+  // project's host vouches for it as a GitHub Enterprise Server.
+  parseIssueUrl: (url, known) =>
+    known || isGitHubHost(url.hostname) ? parseIssuePath(url, ISSUE_PATH) : null,
   repositoryUrlFromPage: (url) =>
     isGitHubHost(url.hostname) ? repositoryUrlFromPagePath(url, REPOSITORY_PAGE_PATH) : null,
   // GitHub writes every bare reference through `/issues/`, including pull requests.
@@ -129,8 +134,9 @@ export const definition = defineSourceControl({
   // `new` is gh's alias for `create`.
   changeRequestCreateCommand: /\bgh\s+pr\s+(?:create|new)\b/u,
   classifyCommand: classifyGhCommand,
-  authorProfileUrl: (login, repositoryUrl) =>
-    login.endsWith("[bot]")
+  // Bot accounts have no profile page; GraphQL reports their logins without the `[bot]` suffix.
+  authorProfileUrl: ({ login, isBot }, repositoryUrl) =>
+    isBot === true || login.endsWith("[bot]")
       ? null
       : new URL(`/${encodeURIComponent(login)}`, repositoryUrl).toString(),
   referenceAutolinks: gitHubReferenceAutolinks,

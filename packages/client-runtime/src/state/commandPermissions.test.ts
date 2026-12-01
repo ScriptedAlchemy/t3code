@@ -11,6 +11,7 @@ import {
   AuthAccessWriteScope,
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
+  AuthTerminalOperateScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
   AuthProvidersManageScope,
@@ -23,7 +24,6 @@ import {
   WS_METHODS,
   type AuthSessionState,
   type PeerLinkSummary,
-  type InferenceRouteInput,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
@@ -33,15 +33,8 @@ import * as Layer from "effect/Layer";
 import { Atom, AtomRegistry, AsyncResult } from "effect/reactivity";
 import { EnvironmentRegistry } from "../connection/registry.ts";
 import { createCommandPermissions } from "./commandPermissions.ts";
-import { createEnvironmentRpcCommand } from "./runtime.ts";
-import { SshConnectionProfile, type ConnectionCatalogEntry } from "../connection/catalog.ts";
-import {
-  AVAILABLE_CONNECTION_STATE,
-  BearerConnectionTarget,
-  SshConnectionTarget,
-  type NetworkStatus,
-} from "../connection/model.ts";
-import { createInferenceProxyAtoms } from "./inferenceProxy.ts";
+import { createEnvironmentRpcCommand, runAtomCommand } from "./runtime.ts";
+import { AVAILABLE_CONNECTION_STATE, BearerConnectionTarget } from "../connection/model.ts";
 import { createPeerLinkEnvironmentAtoms } from "./peerLinks.ts";
 
 vi.mock("./session.ts", () => ({
@@ -77,147 +70,6 @@ const setup = Effect.gen(function* () {
 });
 
 describe("command permissions", () => {
-  it.effect("checks consumer permission before requesting an inference grant from the host", () =>
-    Effect.gen(function* () {
-      const registry = yield* setup;
-      registry.mount(sessions(other));
-      registry.set(sessions(other), AsyncResult.success(grant(false)));
-      const contacted: EnvironmentId[] = [];
-      const routeRuntime = Atom.runtime(
-        Layer.mock(EnvironmentRegistry)({
-          entries: yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
-            new Map(),
-          ),
-          networkStatus: yield* SubscriptionRef.make<NetworkStatus>("online"),
-          run: (id) => {
-            contacted.push(id);
-            return Effect.die("unexpected connection");
-          },
-        }),
-      );
-      const { routeInference } = createInferenceProxyAtoms(routeRuntime);
-      const result = yield* Effect.promise(() =>
-        routeInference.run(registry, {
-          host: { environmentId: env, label: "Host" },
-          consumer: { environmentId: other, label: "Consumer" },
-          driver: "codex",
-        }),
-      );
-      expect(contacted).toEqual([]);
-      expect(result._tag).toBe("Failure");
-      if (result._tag === "Failure")
-        expect(Cause.squash(result.cause)).toMatchObject({
-          _tag: "EnvironmentAuthorizationError",
-        });
-    }),
-  );
-  it.effect.each([
-    { via: "the connected SSH host", ssh: true },
-    { via: "the grant when this client reaches the host over loopback", ssh: false },
-  ])("routes through $via without forwarding the client's bearer credential", ({ ssh }) =>
-    Effect.gen(function* () {
-      const registry = yield* setup;
-      registry.mount(sessions(other));
-      for (const id of [env, other])
-        registry.set(
-          sessions(id),
-          AsyncResult.success({
-            ...grant(true),
-            scopes: [AuthProvidersManageScope],
-            permissions: [AuthProvidersManageScope],
-          }),
-        );
-      const target = new SshConnectionTarget({
-        environmentId: env,
-        label: "Host",
-        connectionId: "ssh",
-      });
-      const profile = new SshConnectionProfile({
-        environmentId: env,
-        label: "Host",
-        connectionId: "ssh",
-        target: { alias: "host", hostname: "host.local", username: "user", port: 22 },
-      });
-      const issued = {
-        hostId: env,
-        consumerId: other,
-        baseUrl: "t3-environment:target",
-        key: "scoped-inference-key",
-      };
-      let selected: InferenceRouteInput | undefined;
-      const host = {
-        target,
-        prepared: yield* SubscriptionRef.make(
-          Option.some({
-            environmentId: env,
-            label: "Host",
-            target,
-            httpBaseUrl: "http://127.0.0.1:43210",
-            socketUrl: "ws://127.0.0.1:43210",
-            httpAuthorization: { _tag: "Bearer", token: "must-stay-on-the-client" },
-          }),
-        ),
-        session: yield* SubscriptionRef.make(
-          Option.some({
-            client: {
-              [WS_METHODS.inferenceGrant]: () => Effect.succeed(issued),
-            },
-          } as unknown as RpcSession),
-        ),
-      } as EnvironmentSupervisor["Service"];
-      const consumer = {
-        target: new BearerConnectionTarget({
-          environmentId: other,
-          label: "Consumer",
-          connectionId: "consumer",
-        }),
-        session: yield* SubscriptionRef.make(
-          Option.some({
-            client: {
-              [WS_METHODS.inferenceConnect]: (input: InferenceRouteInput) =>
-                Effect.sync(() => {
-                  selected = input;
-                }),
-            },
-          } as unknown as RpcSession),
-        ),
-      } as EnvironmentSupervisor["Service"];
-      const routeRuntime = Atom.runtime(
-        Layer.mock(EnvironmentRegistry)({
-          entries: yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
-            new Map([
-              [
-                env,
-                {
-                  target,
-                  profile: ssh ? Option.some(profile) : Option.none(),
-                  enabled: true,
-                },
-              ],
-            ]),
-          ),
-          networkStatus: yield* SubscriptionRef.make<NetworkStatus>("online"),
-          run: (id, effect) =>
-            Effect.provideService(effect, EnvironmentSupervisor, id === env ? host : consumer),
-        }),
-      );
-      const { routeInference } = createInferenceProxyAtoms(routeRuntime);
-      const result = yield* Effect.promise(() =>
-        routeInference.run(registry, {
-          host: { environmentId: env, label: "Host" },
-          consumer: { environmentId: other, label: "Consumer" },
-          driver: "codex",
-        }),
-      );
-      expect(result._tag).toBe("Success");
-      expect(selected).toEqual({
-        grant: issued,
-        driver: "codex",
-        hostLabel: "Host",
-        ...(ssh ? { connection: { url: "http://127.0.0.1:43210", ssh: profile.target } } : {}),
-      });
-    }),
-  );
   it.effect("requires the destination orchestration grant to mutate project knowledge", () =>
     Effect.gen(function* () {
       const registry = yield* setup;
@@ -292,41 +144,36 @@ describe("command permissions", () => {
     }),
   );
 
-  it.effect("requires the destination provider grant to manage an account or inference route", () =>
+  it.effect("requires the destination provider grant to remove an incomplete connection", () =>
     Effect.gen(function* () {
       const registry = yield* setup;
-      for (const tag of [
-        WS_METHODS.providerAuthRemoveMethod,
-        WS_METHODS.inferenceStatus,
-        WS_METHODS.inferenceManage,
-        WS_METHODS.inferenceGrant,
-        WS_METHODS.inferenceConnect,
-      ] as const) {
-        const remove = createCommandPermissions(runtime, tag);
-        registry.set(sessions(env), AsyncResult.success(grant(true)));
-        expect(registry.get(remove.permissionAtom(env))).toBe(false);
-        expect((yield* remove.authorize(registry, env).pipe(Effect.flip))._tag).toBe(
-          "EnvironmentAuthorizationError",
-        );
-        registry.set(
-          sessions(env),
-          AsyncResult.success({
-            ...grant(false),
-            scopes: [AuthProvidersManageScope],
-            permissions: [AuthProvidersManageScope],
-          }),
-        );
-        expect(registry.get(remove.permissionAtom(env))).toBe(true);
-        yield* remove.authorize(registry, env);
-        registry.set(sessions(other), AsyncResult.success(grant(false)));
-        expect(registry.get(remove.permissionAtom(other))).toBe(false);
-      }
+      const remove = createCommandPermissions(runtime, WS_METHODS.providerAuthRemoveMethod);
+      registry.set(sessions(env), AsyncResult.success(grant(true)));
+      expect(registry.get(remove.permissionAtom(env))).toBe(false);
+      expect((yield* remove.authorize(registry, env).pipe(Effect.flip))._tag).toBe(
+        "EnvironmentAuthorizationError",
+      );
+      registry.set(
+        sessions(env),
+        AsyncResult.success({
+          ...grant(false),
+          scopes: [AuthProvidersManageScope],
+          permissions: [AuthProvidersManageScope],
+        }),
+      );
+      expect(registry.get(remove.permissionAtom(env))).toBe(true);
+      yield* remove.authorize(registry, env);
+      registry.set(sessions(other), AsyncResult.success(grant(false)));
+      expect(registry.get(remove.permissionAtom(other))).toBe(false);
     }),
   );
 
   it.effect.each([
     { method: WS_METHODS.serverRunStorageCleanup, scope: AuthSettingsWriteScope },
     { method: WS_METHODS.serverReclaimDatabaseSpace, scope: AuthEnvironmentMaintainScope },
+    { method: WS_METHODS.workspaceAddTaskFolderRepository, scope: AuthSourceControlWriteScope },
+    { method: WS_METHODS.providerMcpSignInStart, scope: AuthProvidersManageScope },
+    { method: WS_METHODS.providerMcpSignInComplete, scope: AuthProvidersManageScope },
   ])("requires the destination $scope grant for $method", ({ method, scope }) =>
     Effect.gen(function* () {
       const registry = yield* setup;
@@ -348,27 +195,57 @@ describe("command permissions", () => {
   );
 
   it.effect.each([
-    WS_METHODS.serverCheckOtlpEndpoint,
-    WS_METHODS.serverCheckSecretSource,
-    WS_METHODS.serverRefreshSkillsLibrary,
-    WS_METHODS.modelEvaluationsClear,
-  ])("requires the destination settings grant for %s", (method) =>
+    { method: WS_METHODS.serverCheckOtlpEndpoint, scopes: [AuthSettingsWriteScope] },
+    {
+      method: WS_METHODS.serverCheckSecretSource,
+      scopes: [AuthSettingsWriteScope, AuthProvidersManageScope],
+    },
+    { method: WS_METHODS.serverRefreshSkillsLibrary, scopes: [AuthSettingsWriteScope] },
+    { method: WS_METHODS.modelEvaluationsClear, scopes: [AuthSettingsWriteScope] },
+  ])("requires every destination grant in $scopes for $method", ({ method, scopes }) =>
     Effect.gen(function* () {
       const registry = yield* setup;
       const check = createCommandPermissions(runtime, method);
       registry.set(sessions(env), AsyncResult.success(grant(true)));
       expect(registry.get(check.permissionAtom(env))).toBe(false);
-      registry.set(
-        sessions(env),
-        AsyncResult.success({
-          ...grant(false),
-          scopes: [AuthSettingsWriteScope],
-          permissions: [AuthSettingsWriteScope],
-        }),
-      );
+      const hold = (held: typeof scopes) =>
+        registry.set(
+          sessions(env),
+          AsyncResult.success({ ...grant(false), scopes: held, permissions: held }),
+        );
+      for (const missing of scopes) {
+        hold(scopes.filter((scope) => scope !== missing));
+        expect(registry.get(check.permissionAtom(env))).toBe(false);
+      }
+      hold(scopes);
       expect(registry.get(check.permissionAtom(env))).toBe(true);
       yield* check.authorize(registry, env);
     }),
+  );
+
+  it.effect("requires the destination settings grant to connect or bind an issue tracker", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const registry = yield* setup;
+        const connect = createCommandPermissions(runtime, WS_METHODS.issueTrackersConnect);
+        const bind = createCommandPermissions(runtime, WS_METHODS.issueTrackersBindProject);
+        registry.set(sessions(env), AsyncResult.success(grant(true)));
+        expect(registry.get(connect.permissionAtom(env))).toBe(false);
+        expect(registry.get(bind.permissionAtom(env))).toBe(false);
+        registry.set(
+          sessions(env),
+          AsyncResult.success({
+            ...grant(false),
+            scopes: [AuthSettingsWriteScope],
+            permissions: [AuthSettingsWriteScope],
+          }),
+        );
+        expect(registry.get(connect.permissionAtom(env))).toBe(true);
+        expect(registry.get(bind.permissionAtom(env))).toBe(true);
+        yield* connect.authorize(registry, env);
+        yield* bind.authorize(registry, env);
+      }),
+    ),
   );
 
   it.effect.each([
@@ -377,6 +254,9 @@ describe("command permissions", () => {
     ORCHESTRATION_V2_WS_METHODS.threadGroupInvite,
     ORCHESTRATION_V2_WS_METHODS.threadGroupRemove,
     ORCHESTRATION_V2_WS_METHODS.threadGroupEnd,
+    WS_METHODS.workflowsAnswer,
+    WS_METHODS.workflowsResume,
+    WS_METHODS.workflowsCancel,
   ])("uses the target grant for both availability and execution of %s", (method) =>
     Effect.gen(function* () {
       const registry = yield* setup;
@@ -389,6 +269,24 @@ describe("command permissions", () => {
       expect(registry.get(permissions.permissionAtom(other))).toBe(false);
       const denied = yield* permissions.authorize(registry, other).pipe(Effect.flip);
       expect(denied._tag).toBe("EnvironmentAuthorizationError");
+    }),
+  );
+  it.effect("saving workflow definitions takes more than operating threads", () =>
+    Effect.gen(function* () {
+      const registry = yield* setup;
+      const saving = createCommandPermissions(runtime, WS_METHODS.workflowsSaveDefinition);
+      // The server runs that file, so the grant that answers a question does not cover it.
+      registry.set(sessions(env), AsyncResult.success(grant(true)));
+      expect(registry.get(saving.permissionAtom(env))).toBe(false);
+      registry.set(
+        sessions(env),
+        AsyncResult.success({
+          ...grant(true),
+          scopes: [AuthTerminalOperateScope],
+          permissions: [AuthTerminalOperateScope],
+        }),
+      );
+      expect(registry.get(saving.permissionAtom(env))).toBe(true);
     }),
   );
   it.effect("waits for an initial grant", () =>
@@ -444,9 +342,10 @@ describe("command permissions", () => {
     });
     const target = { environmentId: env, input: { id: ScheduledTaskId.make("task") } };
     try {
-      const first = command.run(registry, target);
+      const quiet = { reportFailure: false, reportDefect: false };
+      const first = runAtomCommand(registry, command, target, quiet);
       await entered;
-      const second = command.run(registry, target);
+      const second = runAtomCommand(registry, command, target, quiet);
       registry.set(sessions(env), AsyncResult.success(grant(false)));
       release();
       expect((await first)._tag).toBe("Success");
@@ -622,10 +521,10 @@ it.effect(
       setAccess(false);
       expect(yield* readLinks).toEqual({ links: [] });
       const linkInput = { url: peer.urls[0]!, pairingCode: "test-code", access: peer.access };
-      const link = Effect.promise(() =>
+      const link = Effect.exit(
         peerLinks.link.run(registry, { environmentId: env, input: linkInput }),
       );
-      const unlink = Effect.promise(() =>
+      const unlink = Effect.exit(
         peerLinks.unlink.run(registry, {
           environmentId: env,
           input: { environmentId: peer.environmentId },
@@ -686,6 +585,21 @@ it.effect("requires access management to answer a link request", () =>
         permissions: [AuthAccessWriteScope],
       }),
     );
+    expect(registry.get(answer.permissionAtom(env))).toBe(true);
+    yield* answer.authorize(registry, env);
+  }),
+);
+
+it.effect("requires thread operation to answer a feedback card", () =>
+  Effect.gen(function* () {
+    const registry = yield* setup;
+    registry.set(sessions(env), AsyncResult.success(grant(false)));
+    const answer = createCommandPermissions(runtime, WS_METHODS.agentFeedbackAnswerRequest);
+    expect(registry.get(answer.permissionAtom(env))).toBe(false);
+    expect((yield* answer.authorize(registry, env).pipe(Effect.flip)).requiredPermission).toBe(
+      AuthOrchestrationOperateScope,
+    );
+    registry.set(sessions(env), AsyncResult.success(grant(true)));
     expect(registry.get(answer.permissionAtom(env))).toBe(true);
     yield* answer.authorize(registry, env);
   }),

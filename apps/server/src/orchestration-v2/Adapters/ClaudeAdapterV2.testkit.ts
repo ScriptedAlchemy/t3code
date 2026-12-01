@@ -29,7 +29,6 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
-import { resolveClaudeRuntime } from "../../provider/Drivers/ClaudeHome.ts";
 import * as ServerConfig from "../../config.ts";
 import {
   isWindowsClaudeLauncherShimPath,
@@ -849,9 +848,13 @@ function makeReplayQueryRunner(
           replayEffect(() => {
             assertNextOutboundFrame({ type: "query.background_tasks", toolUseId });
           }).pipe(Effect.as(true)),
+        // A result looks for servers that need a sign-in; the replay reports none.
+        mcpServerStatus: Effect.succeed([]),
         // Recorded CLIs predate MCP Apps capabilities, so replays never reach these.
-        mcpServerStatus: Effect.die("unexpected MCP server status in replay"),
         readMcpResource: () => Effect.die("unexpected MCP resource read in replay"),
+        mcpAuthenticate: () => Effect.die("unexpected MCP sign-in in replay"),
+        mcpSubmitOAuthCallbackUrl: () => Effect.die("unexpected MCP sign-in in replay"),
+        reconnectMcpServer: () => Effect.die("unexpected MCP reconnect in replay"),
         callMcpTool: () => Effect.die("unexpected MCP tool call in replay"),
         listPermissionRules: Effect.die("unexpected permission rules read in replay"),
         interrupt: replayEffect(() => {
@@ -1042,16 +1045,14 @@ function layerClaudeProviderAdapterRegistryReplay(
         ProviderAdapterRegistry.layerFromAdaptersEffect(
           Effect.gen(function* () {
             const instanceId = ClaudeAdapterV2.CLAUDE_DEFAULT_INSTANCE_ID;
-            const { stateDir } = yield* ServerConfig.ServerConfig;
-            const runtime = yield* resolveClaudeRuntime({
-              instanceId,
-              config: DEFAULT_CLAUDE_SETTINGS,
-              environment: { ...(yield* HostProcess.Environment), CLAUDE_CODE_TMPDIR: tmpRoot },
-              stateDir,
-            });
             const adapter = yield* ClaudeAdapterV2.createClaudeAdapterV2(
-              { instanceId },
-              runtime,
+              {
+                instanceId,
+                displayName: undefined,
+                enabled: true,
+                config: DEFAULT_CLAUDE_SETTINGS,
+                environment: [{ name: "CLAUDE_CODE_TMPDIR", value: tmpRoot, sensitive: false }],
+              },
               {},
             );
             return [adapter];
@@ -1499,7 +1500,9 @@ const resolveClaudeRecordingExecutablePath = Effect.fn("resolveClaudeRecordingEx
   function* (environment: NodeJS.ProcessEnv) {
     const resolveExecutable = yield* SpawnExecutableResolution;
     const platform = yield* HostProcess.Platform;
-    const resolved = resolveExecutable("claude", platform, environment);
+    const resolved = yield* Effect.promise(async () =>
+      resolveExecutable("claude", platform, environment),
+    );
     if (resolved === undefined) {
       return undefined;
     }

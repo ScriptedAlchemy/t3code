@@ -13,9 +13,14 @@ import { extractJsonObject } from "@t3tools/shared/schemaJson";
 import type { ProviderTextGeneration, ProviderTextGenerationRuntime } from "./textGeneration.ts";
 import { buildModelEvaluationPrompt, validateModelEvaluationVerdict } from "./modelEvaluation.ts";
 import {
+  buildProjectMemoryCurationPrompt,
+  validateProjectMemoryCuration,
+} from "./textGenerationCuration.ts";
+import {
   buildBranchNamePrompt,
   buildCommitMessagePrompt,
   buildConversationSummaryPrompt,
+  buildFactStandingCheckPrompt,
   buildKnowledgeCandidatesPrompt,
   buildPrContentPrompt,
   buildReviewGuidePrompt,
@@ -39,7 +44,13 @@ export interface Request<S extends Schema.Top> {
   readonly modelSelection: ModelSelection;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   /** Investigate cwd with read-only tools across turns; fail if the runner cannot guarantee read-only access. */
-  readonly investigate?: { readonly timeoutMs: number } | undefined;
+  readonly investigate?:
+    | {
+        readonly timeoutMs: number;
+        /** cwd holds the content under review; paths the user configured resolve here instead. */
+        readonly projectCwd: string;
+      }
+    | undefined;
 }
 
 const INVESTIGATION_TIMEOUT_MS = 15 * 60_000;
@@ -54,6 +65,13 @@ export type Runner = <S extends Schema.Top>(
   request: Request<S>,
 ) => Effect.Effect<S["Type"], TextGenerationError, S["DecodingServices"]>;
 
+export const withoutInvestigation =
+  (provider: string, run: Runner): Runner =>
+  (request) =>
+    request.investigate
+      ? Effect.fail(investigationUnsupported(request.operation, provider))
+      : run(request);
+
 export const decodeJsonReply = <S extends Schema.Top>(
   request: Pick<Request<S>, "operation" | "outputSchema">,
   provider: string,
@@ -61,7 +79,9 @@ export const decodeJsonReply = <S extends Schema.Top>(
 ) => {
   const decodeOutput = Schema.decodeEffect(
     Schema.fromJsonString(request.outputSchema),
-    request.operation === "generateModelEvaluation" ? { onExcessProperty: "error" } : undefined,
+    request.operation === "generateModelEvaluation" || request.operation === "curateProjectMemory"
+      ? { onExcessProperty: "error" }
+      : undefined,
   );
   return decodeOutput(extractJsonObject(text)).pipe(
     Effect.mapError(
@@ -95,6 +115,7 @@ export function fromRunner(
   options: {
     readonly supportsInvestigation: boolean;
     readonly supportsBlindEvaluation?: boolean;
+    readonly supportsConversationSummary?: boolean;
   } = { supportsInvestigation: false },
 ): ProviderTextGenerationRuntime {
   const generateModelEvaluation: ProviderTextGeneration["generateModelEvaluation"] = Effect.fn(
@@ -161,6 +182,7 @@ export function fromRunner(
         policy: input.policy,
         changeRequestTemplate: input.changeRequestTemplate,
         threadContext: input.threadContext,
+        producedBy: input.producedBy,
       }),
     });
     return { title: sanitizePrTitle(generated.title), body: generated.body.trim() };
@@ -228,7 +250,7 @@ export function fromRunner(
       operation: "generateReviewGuide",
       cwd: input.cwd,
       modelSelection: input.modelSelection,
-      investigate: { timeoutMs: INVESTIGATION_TIMEOUT_MS },
+      investigate: { timeoutMs: INVESTIGATION_TIMEOUT_MS, projectCwd: input.projectCwd },
       ...buildReviewGuidePrompt(input),
     });
   });
@@ -243,8 +265,38 @@ export function fromRunner(
       });
     });
 
+  // Fails closed: an omitted, repeated or out-of-range ref, or a standing statement that does not
+  // name what it refers to, is stored as set aside. A reply off the schema fails the call instead.
+  const checkFactStanding: ProviderTextGeneration["checkFactStanding"] = Effect.fn(
+    `${name}.checkFactStanding`,
+  )(function* (input) {
+    if (input.statements.length === 0) return { verdicts: [] };
+    const { results } = yield* run({
+      operation: "checkFactStanding",
+      cwd: input.cwd,
+      modelSelection: input.modelSelection,
+      ...buildFactStandingCheckPrompt(input.statements),
+    });
+    const answers = new Map<number, (typeof results)[number] | null>();
+    for (const result of results) answers.set(result.ref, answers.has(result.ref) ? null : result);
+    return {
+      verdicts: input.statements.map((_, index) => {
+        const answer = answers.get(index + 1);
+        if (!answer) return "task" as const;
+        return answer.verdict === "standing" && !answer.selfContained ? "task" : answer.verdict;
+      }),
+    };
+  });
+
   const generateConversationSummary: ProviderTextGeneration["generateConversationSummary"] =
     Effect.fn(`${name}.generateConversationSummary`)(function* (input) {
+      if (options.supportsConversationSummary === false) {
+        return yield* new TextGenerationError({
+          operation: "generateConversationSummary",
+          detail:
+            "This provider cannot isolate a conversation summary from workspace and user instructions. Choose another summary model.",
+        });
+      }
       return yield* run({
         operation: "generateConversationSummary",
         cwd: input.cwd,
@@ -253,11 +305,51 @@ export function fromRunner(
       });
     });
 
+  const curateProjectMemory: ProviderTextGeneration["curateProjectMemory"] = Effect.fn(
+    `${name}.curateProjectMemory`,
+  )(function* (input) {
+    if (options.supportsBlindEvaluation !== true) {
+      return yield* new TextGenerationError({
+        operation: "curateProjectMemory",
+        detail:
+          "This provider cannot isolate memory curation from tools and workspace instructions.",
+      });
+    }
+    if (!validateProjectMemoryCuration([], input.facts)) {
+      return yield* new TextGenerationError({
+        operation: "curateProjectMemory",
+        detail: "The memory review exceeds its budget or contains duplicate fact ids.",
+      });
+    }
+    if (input.facts.length === 0) return { decisions: [] };
+    const result = yield* run({
+      operation: "curateProjectMemory",
+      cwd: input.cwd,
+      modelSelection: input.modelSelection,
+      ...buildProjectMemoryCurationPrompt(input.facts),
+    });
+    if (!validateProjectMemoryCuration(result.decisions, input.facts)) {
+      return yield* new TextGenerationError({
+        operation: "curateProjectMemory",
+        detail:
+          "The curator returned unsupported facts, revisions, or unsafe retirement decisions.",
+        kind: "invalid-output",
+      });
+    }
+    return result;
+  });
+
   return {
     supportedOperations: TextGenerationOperation.literals.filter(
       (operation) =>
         (operation !== "generateReviewGuide" || options.supportsInvestigation) &&
-        (operation !== "generateModelEvaluation" || options.supportsBlindEvaluation === true),
+        // The standing check must not see tools or workspace instructions either.
+        ((operation !== "generateModelEvaluation" &&
+          operation !== "checkFactStanding" &&
+          operation !== "curateProjectMemory") ||
+          options.supportsBlindEvaluation === true) &&
+        (operation !== "generateConversationSummary" ||
+          options.supportsConversationSummary !== false),
     ),
     generateCommitMessage,
     generatePrContent,
@@ -268,5 +360,7 @@ export function fromRunner(
     generateConversationSummary,
     generateModelEvaluation,
     generateTranscriptionPostProcessing,
+    checkFactStanding,
+    curateProjectMemory,
   } satisfies ProviderTextGenerationRuntime;
 }

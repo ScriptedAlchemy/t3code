@@ -173,6 +173,7 @@ vi.mock(import("../ProviderUpdatesAction"), async (original) => ({
 }));
 
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { CliProxySettings } from "./CliProxySettings";
 import { EnvironmentProviderSettings } from "./ProviderSettingsPanel";
 
 const environmentId = EnvironmentId.make("remote-device");
@@ -226,8 +227,6 @@ function panel(options?: {
     </RegistryContext.Provider>
   );
 }
-
-// The section header and the end of the provider list both offer Add provider.
 
 async function setup() {
   await page.viewport(1280, 900);
@@ -287,96 +286,6 @@ describe("EnvironmentProviderSettings routing", () => {
       {},
     );
   });
-
-  it.each(["codex", "opencode", "pi"] as const)(
-    "turns %s proxy routing on and off while preserving its native account behavior",
-    async (driver) => {
-      const providerId = ProviderInstanceId.make(driver);
-      const personalId = ProviderInstanceId.make(`${driver}_work`);
-      await setup();
-      const native = {
-        driver: ProviderDriverKind.make(driver),
-        enabled: true,
-        environment: [{ name: "NATIVE_PROFILE", value: "personal", sensitive: false }],
-        config: {
-          setupMode: "existing",
-          homePath: "/native/codex",
-          launchArgs: "--config allow_telemetry=false",
-          inferenceEnabled: false,
-          inferenceHostId: environmentId,
-          inferenceHostLabel: "Remote device",
-          inferenceBaseUrl: "http://127.0.0.1:8318",
-          inferenceKey: "fixture-grant",
-          inferenceModels: ["gpt-fixture"],
-          inferenceHomePath: "/state/inference/codex",
-        },
-      };
-      state.settings = {
-        ...DEFAULT_UNIFIED_SETTINGS,
-        providerInstances: {
-          [providerId]: native,
-          [personalId]: { driver: ProviderDriverKind.make(driver), displayName: "Personal" },
-          [ProviderInstanceId.make("codex_traex")]: {
-            driver: ProviderDriverKind.make("codex"),
-            displayName: "Traex",
-            config: { launchArgs: '-c model_provider="traex"' },
-          },
-        },
-      };
-      await act(async () =>
-        appAtomRegistry.set(state.config, {
-          environment: { capabilities: { inferenceProxy: true } },
-        }),
-      );
-      await setProviders([
-        {
-          ...provider(),
-          instanceId: providerId,
-          driver: ProviderDriverKind.make(driver),
-          setup: { canAuthenticate: true, canInstall: true },
-        },
-      ]);
-      await using screen = await render(panel({ targetInstanceId: providerId }));
-      await expect.element(screen.getByText("Personal", { exact: true })).toBeVisible();
-      await userEvent.click(screen.getByRole("switch", { name: "Use CLI proxy" }));
-      expect(state.mutateProviderInstance).toHaveBeenLastCalledWith(
-        {
-          operation: "upsert",
-          instanceId: providerId,
-          instance: { ...native, config: { ...native.config, inferenceEnabled: true } },
-        },
-        {},
-      );
-      state.settings = {
-        ...state.settings,
-        providerInstances: {
-          ...state.settings.providerInstances,
-          [providerId]: { ...native, config: { ...native.config, inferenceEnabled: true } },
-        },
-      };
-      await screen.rerender(panel({ targetInstanceId: providerId }));
-      if (driver === "codex") {
-        await expect.element(screen.getByText("Personal", { exact: true })).not.toBeInTheDocument();
-        await expect
-          .element(screen.getByText("Personal is hidden while the proxy is on", { exact: false }))
-          .toBeVisible();
-        await expect
-          .element(screen.getByRole("heading", { name: "Account", exact: true }))
-          .not.toBeInTheDocument();
-      } else {
-        await expect.element(screen.getByText("Personal", { exact: true })).toBeVisible();
-        await expect
-          .element(screen.getByRole("heading", { name: "Account", exact: true }))
-          .toBeVisible();
-      }
-      await expect.element(screen.getByText("Traex", { exact: true })).toBeVisible();
-      await userEvent.click(screen.getByRole("switch", { name: "Use CLI proxy" }));
-      expect(state.mutateProviderInstance).toHaveBeenLastCalledWith(
-        { operation: "upsert", instanceId: providerId, instance: native },
-        {},
-      );
-    },
-  );
 
   it.each([false, true])(
     "builds a custom model save on the last one before its config echo (replied %s)",
@@ -576,6 +485,34 @@ describe("EnvironmentProviderSettings provider list", () => {
   });
 });
 
+describe("EnvironmentProviderSettings account email", () => {
+  it("keeps the real email until the hide blur finishes", async () => {
+    await setup();
+    const email = "developer@example.com";
+    await setProviders([{ ...provider(), auth: { status: "authenticated", email } }]);
+    await using _screen = await render(panel({ targetInstanceId: codexId }));
+    const toggle = page.getByRole("button", { name: "Toggle account email visibility" });
+    const button = toggle.element() as HTMLButtonElement;
+
+    await act(() => button.click());
+    for (const animation of button.getAnimations()) animation.finish();
+    await expect.element(toggle).toHaveTextContent(email);
+
+    await act(() => button.click());
+    const blur = button
+      .getAnimations()
+      .find(
+        (animation) =>
+          animation instanceof CSSTransition && animation.transitionProperty === "filter",
+      )!;
+    blur.pause();
+    expect(button.textContent).toBe(email);
+
+    await act(() => blur.finish());
+    await expect.element(toggle).not.toHaveTextContent(email);
+  });
+});
+
 describe("EnvironmentProviderSettings instance removal", () => {
   it("resets a configured default instance only once the user confirms", async () => {
     await setup();
@@ -661,7 +598,7 @@ describe("EnvironmentProviderSettings instance removal", () => {
 });
 
 describe("EnvironmentProviderSettings health check interval", () => {
-  it("commits interval drafts and allows retrying rejected edits", async () => {
+  it("commits interval drafts on blur and Enter and allows retrying rejected edits", async () => {
     await setup();
     await using _screen = await render(panel());
     const input = page.getByRole("textbox", { name: "Provider health check interval in seconds" });
@@ -689,7 +626,25 @@ describe("EnvironmentProviderSettings health check interval", () => {
     await act(() => state.updateSettings.mock.calls.at(-1)?.[1]?.onFailed?.());
     await expect.element(input).toHaveValue("300");
     await userEvent.type(input, "{Backspace}{Backspace}{Backspace}120");
-    await userEvent.tab();
+    // An Enter that confirms an IME candidate must not commit.
+    for (const composition of [
+      { isComposing: true, keyCode: 13 },
+      { isComposing: false, keyCode: 229 },
+    ]) {
+      await act(() =>
+        input.element().dispatchEvent(
+          new KeyboardEvent("keydown", {
+            key: "Enter",
+            ...composition,
+            bubbles: true,
+            cancelable: true,
+          }),
+        ),
+      );
+    }
+    expect(state.updateSettings).toHaveBeenCalledTimes(1);
+    await userEvent.keyboard("{Enter}");
+    await expect.element(input).toHaveFocus();
     expect(
       state.updateSettings.mock.calls.map(([patch]) =>
         Duration.toSeconds(patch.backgroundActivity.overrides.providerHealthRefreshInterval),
@@ -712,5 +667,177 @@ describe("EnvironmentProviderSettings health check interval", () => {
 
     await expect.element(input).toHaveValue("300");
     expect(state.updateSettings).not.toHaveBeenCalled();
+  });
+
+  it("shows an inline Update now button in the provider status section when a CLI update is available", async () => {
+    await setup();
+    await setProviders([provider()]);
+    await using _screen = await render(panel({ targetInstanceId: codexId }));
+
+    const updateButton = page.getByRole("button", { name: "Update now" });
+    await expect.element(updateButton).toBeVisible();
+    await userEvent.click(updateButton);
+
+    expect(state.updateProvider).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("EnvironmentProviderSettings CLI proxy", () => {
+  it("offers native provider creation once and keeps the connection editor on its own page", async () => {
+    await setup();
+    await using screen = await render(panel());
+    await expect
+      .element(screen.getByRole("button", { name: "Add provider", exact: true }))
+      .toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: "Add CLI proxy" }))
+      .not.toBeInTheDocument();
+  });
+
+  it("saves and removes a connection on the selected machine without displaying its key", async () => {
+    await setup();
+    const connection = () => (
+      <CliProxySettings
+        environmentId={environmentId}
+        connection={state.settings.cliProxy}
+        readOnly={false}
+      />
+    );
+    await using screen = await render(connection());
+    await expect
+      .element(page.getByRole("button", { name: "Add provider" }))
+      .not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Add CLI proxy" }));
+    const addresses = page.getByRole("textbox", { name: "Proxy addresses" });
+    const save = page.getByRole("button", { name: "Save", exact: true });
+    await addresses.fill("localhost:8317");
+    await expect
+      .element(page.getByText("Enter HTTP or HTTPS addresses with no path other than /v1."))
+      .toBeVisible();
+    await expect.element(save).toBeDisabled();
+    await addresses.fill(" http://localhost:8317/v1, , https://nas.example.test/ ");
+    const key = page.getByLabelText("Client API key", { exact: true });
+    await expect.element(key).toHaveAttribute("type", "password");
+    await key.fill("example-client-key");
+    await userEvent.click(save);
+    expect(state.updateEnvironmentIds).toEqual(expect.arrayContaining([environmentId]));
+    expect(state.updateSettings.mock.lastCall?.[0]).toEqual({
+      cliProxy: {
+        addresses: ["http://localhost:8317", "https://nas.example.test"],
+        apiKey: "example-client-key",
+      },
+    });
+
+    await act(() => state.updateSettings.mock.lastCall?.[1].onSaved());
+    state.settings = {
+      ...state.settings,
+      cliProxy: {
+        addresses: ["http://localhost:8317", "https://nas.example.test"],
+        apiKey: "••••••",
+      },
+    };
+    await screen.rerender(connection());
+    await expect.element(page.getByText("Client key saved", { exact: false })).toBeVisible();
+    await userEvent.click(page.getByRole("button", { name: "Edit CLI proxy" }));
+    await expect.element(key).toHaveValue("");
+    await expect
+      .element(key)
+      .toHaveAttribute("placeholder", "Stored secret, enter a new value to replace");
+
+    await addresses.fill("https://nas.example.test/v1, http://localhost:8317/");
+    await expect.element(save).toBeEnabled();
+    await addresses.fill("https://third.example.test, http://localhost:8317");
+    await expect.element(page.getByText(/You added an address/)).toBeVisible();
+    await expect.element(save).toBeDisabled();
+    await userEvent.click(page.getByRole("button", { name: "Clear saved key" }));
+    await userEvent.click(save);
+    expect(state.updateSettings.mock.lastCall?.[0]).toEqual({
+      cliProxy: { addresses: ["https://third.example.test", "http://localhost:8317"], apiKey: "" },
+    });
+    await act(() => state.updateSettings.mock.lastCall?.[1].onSaved());
+
+    await userEvent.click(page.getByRole("button", { name: "Remove CLI proxy" }));
+    await userEvent.click(
+      page.getByRole("alertdialog").getByRole("button", { name: "Remove CLI proxy" }),
+    );
+    expect(state.updateSettings.mock.lastCall?.[0]).toEqual({
+      cliProxy: { addresses: [], apiKey: "" },
+    });
+  });
+
+  it("toggles an existing Codex instance and shows the proxy status and server error", async () => {
+    await setup();
+    await setProviders([provider()]);
+    await using screen = await render(panel({ targetInstanceId: codexId }));
+    const toggle = page.getByRole("switch", { name: "Use CLI proxy" });
+    await expect.element(toggle).not.toBeChecked();
+    await userEvent.click(toggle);
+    expect(state.mutateProviderInstance.mock.lastCall?.[0]).toMatchObject({
+      operation: "upsert",
+      instanceId: codexId,
+      instance: { config: { useCliProxy: true } },
+    });
+    state.settings = {
+      ...state.settings,
+      cliProxy: { addresses: ["http://localhost:8317"], apiKey: "••••••" },
+      providerInstances: {
+        [codexId]: { driver: ProviderDriverKind.make("codex"), config: { useCliProxy: true } },
+      },
+    };
+    await screen.rerender(panel({ targetInstanceId: codexId }));
+    await expect.element(page.getByText("Using CLI proxy", { exact: true }).last()).toBeVisible();
+    const message = "Configure at least one CLI proxy address on this machine.";
+    const { cliProxy: _connection, ...withoutProxy } = state.settings;
+    state.settings = withoutProxy;
+    await screen.rerender(panel({ targetInstanceId: codexId }));
+    const { versionAdvisory: _advisory, ...readyProvider } = provider();
+    await setProviders([
+      {
+        ...readyProvider,
+        installed: false,
+        status: "error",
+        auth: { status: "unknown" },
+        availability: "unavailable",
+        unavailableReason: message,
+        message,
+      },
+    ]);
+    await expect
+      .element(page.getByText("CLI proxy unavailable", { exact: true }).last())
+      .toBeVisible();
+    await expect.element(page.getByText(message, { exact: false }).last()).toBeVisible();
+    await userEvent.click(toggle);
+    expect(state.mutateProviderInstance.mock.lastCall?.[0]).toMatchObject({
+      operation: "upsert",
+      instanceId: codexId,
+      instance: { driver: codexId },
+    });
+    expect(state.mutateProviderInstance.mock.lastCall?.[0].instance.config?.useCliProxy).not.toBe(
+      true,
+    );
+  });
+
+  it("skips managed Codex and finds the switch on a supported instance", async () => {
+    await setup();
+    state.settings = {
+      ...state.settings,
+      providerInstances: {
+        [codexId]: {
+          driver: ProviderDriverKind.make("codex"),
+          config: { setupMode: "managed", useCliProxy: true },
+        },
+      },
+    };
+    await using screen = await render(panel({ targetInstanceId: codexId }));
+    await userEvent.click(page.getByText("Runtime", { exact: true }));
+    await expect
+      .element(page.getByRole("switch", { name: "Use CLI proxy" }))
+      .not.toBeInTheDocument();
+    state.searchTargetId = "use-cli-proxy";
+    await screen.rerender(panel({ targetInstanceId: codexId }));
+    await expect
+      .element(page.getByRole("button", { name: "Select Claude" }))
+      .toHaveAttribute("aria-pressed", "true");
+    await expect.element(page.getByRole("switch", { name: "Use CLI proxy" })).not.toBeChecked();
   });
 });

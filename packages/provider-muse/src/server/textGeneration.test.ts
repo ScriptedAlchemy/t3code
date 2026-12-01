@@ -140,24 +140,28 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
     }),
   );
 
-  it.effect("summarizes cited conversation messages through the structured runner", () =>
+  it.effect("refuses conversation summaries without launching Muse", () =>
     Effect.gen(function* () {
-      const expected = {
-        statements: [{ text: "The user requested an auth fix.", citations: ["M1"] }],
-      };
-      const test = fixture(finish(JSON.stringify(expected)));
+      const test = fixture(
+        finish(
+          JSON.stringify({
+            statements: [{ text: "The user requested an auth fix.", citations: ["M1"] }],
+          }),
+        ),
+      );
       const service = yield* test.make;
-      expect(
-        yield* service.generateConversationSummary({
+      const error = yield* service
+        .generateConversationSummary({
           cwd: titleInput.cwd,
           modelSelection,
           messages: [{ ref: "M1", role: "user", text: "Fix the login form." }],
-        }),
-      ).toEqual(expected);
-      expect(service.supportedOperations).toContain("generateConversationSummary");
+        })
+        .pipe(Effect.flip);
+      expect(error.detail).toContain("cannot isolate a conversation summary");
+      expect(test.createHost).not.toHaveBeenCalled();
+      expect(service.supportedOperations).not.toContain("generateConversationSummary");
       expect(service.supportedOperations).toContain("generateKnowledgeCandidates");
       expect(service.supportedOperations).not.toContain("generateReviewGuide");
-      expect(test.host.close).toHaveBeenCalledOnce();
     }),
   );
 
@@ -274,6 +278,62 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
         _tag: "TextGenerationError",
       });
       expect(test.host.close).toHaveBeenCalledOnce();
+    }),
+  );
+
+  it.effect("explains a failed turn by Muse's error category", () =>
+    Effect.gen(function* () {
+      const message = "API error 429: raw provider text";
+      const cases = [
+        {
+          error: { kind: "modelError", quota: { limitKind: "tierLimit", resetsAtMs: 1 } },
+          detail: "Muse Code usage limit reached. Try again after it resets.",
+        },
+        {
+          // Credential proxies can refuse with a 429 quota message and no quota object.
+          error: { kind: "modelError", message: "upstream 429: quota exceeded for this key" },
+          detail: "Muse Code usage limit reached. Try again after it resets.",
+        },
+        {
+          error: { kind: "authRequired" },
+          detail: "Muse Code is not signed in. Run `muse login` on this T3 server host.",
+        },
+        {
+          error: { kind: "modelError" },
+          detail: "Muse Code's model request failed. Try again or choose another Muse model.",
+        },
+        {
+          error: { kind: "stepLimit" },
+          detail:
+            "Muse Code text generation failed. Check Muse login and availability on this T3 server host.",
+        },
+        {
+          reason: "upstream 429: quota exceeded for this key",
+          detail: "Muse Code usage limit reached. Try again after it resets.",
+        },
+        {
+          reason: "raw provider refusal",
+          detail:
+            "Muse Code text generation failed. Check Muse login and availability on this T3 server host.",
+        },
+      ];
+      for (const { error, reason, detail } of cases) {
+        const raw = error === undefined ? reason : "message" in error ? error.message : message;
+        const test = fixture((emit) =>
+          emit("turn/completed", {
+            terminal: "failed",
+            ...(error === undefined
+              ? { reason }
+              : { error: { message, ...error, retryable: false } }),
+          }),
+        );
+        const service = yield* test.make;
+        const failure = yield* service.generateThreadTitle(titleInput).pipe(Effect.flip);
+        expect(failure).toMatchObject({ _tag: "TextGenerationError", detail });
+        expect(failure.detail).not.toContain(raw);
+        expect(failure.cause).toMatchObject({ cause: { message: raw } });
+        expect(test.host.close).toHaveBeenCalledOnce();
+      }
     }),
   );
 

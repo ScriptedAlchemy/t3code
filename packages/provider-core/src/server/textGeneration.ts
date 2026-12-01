@@ -4,6 +4,7 @@ import type {
   ChatAttachment,
   ModelSelection,
   ModelEvaluationVerdict,
+  ProjectFactVerdict,
   ProjectId,
   PullRequestReviewGuide,
   TextGenerationError,
@@ -13,8 +14,19 @@ import type * as Effect from "effect/Effect";
 
 import type { TextGenerationPolicy } from "./textGenerationPolicy.ts";
 import type {
+  ProjectMemoryCurationDecision,
+  ProjectMemoryCurationFact,
+} from "./textGenerationCuration.ts";
+export type {
+  ProjectMemoryCurationDecision,
+  ProjectMemoryCurationFact,
+} from "./textGenerationCuration.ts";
+export { validateProjectMemoryCuration } from "./textGenerationCuration.ts";
+import type {
   ConversationSummaryPromptMessage,
+  FactStandingCheckStatement,
   KnowledgeCandidatesPromptMessage,
+  ChangeProducer,
   ThreadTitleForkSource,
 } from "./textGenerationPrompts.ts";
 
@@ -44,6 +56,7 @@ export interface PrContentGenerationInput {
   diffPatch: string;
   changeRequestTemplate?: string | undefined;
   threadContext?: string | undefined;
+  producedBy?: ReadonlyArray<ChangeProducer> | undefined;
   policy?: TextGenerationPolicy | undefined;
   modelSelection: ModelSelection;
   projectId?: ProjectId | null | undefined;
@@ -93,7 +106,10 @@ export interface ReviewGuideStackLayer {
 }
 
 export interface ReviewGuideGenerationInput {
+  /** A scratch checkout of the pull request's head. */
   cwd: string;
+  /** The project folder the checkout was made from; the user's own relative paths resolve here. */
+  projectCwd: string;
   number: number;
   title: string;
   description: string;
@@ -126,6 +142,29 @@ export interface KnowledgeCandidatesGenerationResult {
     readonly entities: ReadonlyArray<string>;
     readonly citations: ReadonlyArray<string>;
   }>;
+}
+
+export interface FactStandingCheckInput {
+  /** An empty directory: the check must not see the repository or its instructions. */
+  cwd: string;
+  statements: ReadonlyArray<FactStandingCheckStatement>;
+  modelSelection: ModelSelection;
+}
+
+export interface FactStandingCheckResult {
+  /** One per statement, in order. */
+  verdicts: ReadonlyArray<ProjectFactVerdict>;
+}
+
+export interface ProjectMemoryCurationInput {
+  /** An empty directory keeps project-local configuration out of the curator. */
+  cwd: string;
+  modelSelection: ModelSelection;
+  facts: ReadonlyArray<ProjectMemoryCurationFact>;
+}
+
+export interface ProjectMemoryCurationResult {
+  decisions: ReadonlyArray<ProjectMemoryCurationDecision>;
 }
 
 export interface ConversationSummaryGenerationInput {
@@ -193,6 +232,14 @@ export interface ProviderTextGeneration {
   readonly generateConversationSummary: (
     input: ConversationSummaryGenerationInput,
   ) => Effect.Effect<ConversationSummaryGenerationResult, TextGenerationError>;
+
+  readonly checkFactStanding: (
+    input: FactStandingCheckInput,
+  ) => Effect.Effect<FactStandingCheckResult, TextGenerationError>;
+
+  readonly curateProjectMemory: (
+    input: ProjectMemoryCurationInput,
+  ) => Effect.Effect<ProjectMemoryCurationResult, TextGenerationError>;
 }
 
 /** A provider declares the operations it implements; the application facade validates each call. */

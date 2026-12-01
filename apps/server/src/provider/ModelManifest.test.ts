@@ -294,7 +294,7 @@ describe("ModelManifest service", () => {
           prefix: "model-manifest-fetch-test",
           response: (url) =>
             url ===
-            "https://raw.githubusercontent.com/ScriptedAlchemy/t3code/main/apps/server/src/provider/model-manifest.json"
+            "https://raw.githubusercontent.com/naftpink/t3code/main/apps/server/src/provider/model-manifest.json"
               ? Response.json(REMOTE_MANIFEST)
               : new Response("Wrong manifest repository", { status: 404 }),
         }),
@@ -389,11 +389,13 @@ describe("ModelManifest service", () => {
       const fs = yield* FileSystem.FileSystem;
       const path = yield* Path.Path;
       const config = yield* ServerConfig.ServerConfig;
-      const cachePath = path.join(config.stateDir, "model-manifest-ScriptedAlchemy-t3code.json");
+      const cachePath = path.join(config.stateDir, "model-manifest-naftpink-t3code.json");
       const { updatedAt: _undated, ...undatedManifest } = REMOTE_MANIFEST;
       for (const stale of [
         undatedManifest,
         { ...REMOTE_MANIFEST, updatedAt: "2000-01-01T00:00:00Z" },
+        // The last bundle before Antigravity below 1.5 became broken.
+        { ...REMOTE_MANIFEST, updatedAt: "2026-11-14T15:58:47Z" },
       ]) {
         yield* fs.writeFileString(
           cachePath,

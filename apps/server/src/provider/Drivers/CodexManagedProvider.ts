@@ -250,6 +250,7 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   // already wraps openSession in withAccess, so resolve without re-entering it.
   const models = snapshot.getSnapshot.pipe(Effect.map((value) => value.models));
   const orchestrationAdapter = yield* createCodexAdapterV2(input, {
+    enableComputerUse: true,
     onUsageLimits: (update) => snapshot.applyUsageLimits(update),
     models,
     resolveRuntime: runtime.resolve,
@@ -300,6 +301,10 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
       protect("generateKnowledgeCandidates", nativeGeneration.generateKnowledgeCandidates(value)),
     generateConversationSummary: (value) =>
       protect("generateConversationSummary", nativeGeneration.generateConversationSummary(value)),
+    checkFactStanding: (value) =>
+      protect("checkFactStanding", nativeGeneration.checkFactStanding(value)),
+    curateProjectMemory: (value) =>
+      protect("curateProjectMemory", nativeGeneration.curateProjectMemory(value)),
     generateTranscriptionPostProcessing: (value) =>
       protect(
         "generateTranscriptionPostProcessing",
@@ -391,6 +396,8 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
             }),
             Effect.scoped,
             Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
             // Fail instead of returning machine inventory, which the registry would publish as workspace inventory.
             Effect.mapError(
               (cause) =>

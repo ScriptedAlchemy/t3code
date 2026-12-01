@@ -60,6 +60,8 @@ const unsupportedTextGeneration: ProviderTextGenerationRuntime = (() => {
     generateKnowledgeCandidates: () => unsupported("generateKnowledgeCandidates"),
     generateConversationSummary: () => unsupported("generateConversationSummary"),
     generateModelEvaluation: () => unsupported("generateModelEvaluation"),
+    checkFactStanding: () => unsupported("checkFactStanding"),
+    curateProjectMemory: () => unsupported("curateProjectMemory"),
     generateTranscriptionPostProcessing: () => unsupported("generateTranscriptionPostProcessing"),
   };
 })();

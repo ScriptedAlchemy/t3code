@@ -84,9 +84,12 @@ const harnessHash = hash(
   ),
 );
 const settingsHash = hash({ settings, harnessHash });
-const sourcePaths = ["GroupConversation.ts", "GroupPrompt.ts", "ContextHandoffService.ts"].map(
-  (path) => `../../apps/server/src/orchestration-v2/${path}`,
-);
+const sourcePaths = [
+  "GroupConversation.ts",
+  "GroupPrompt.ts",
+  "ContextHandoffService.ts",
+  "ContextHandoffDelivery.ts",
+].map((path) => `../../apps/server/src/orchestration-v2/${path}`);
 sourcePaths.push(
   "../../packages/provider-core/src/server/handoffBudget.ts",
   "../../apps/server/src/mcp/toolkits/orchestrator/tools.ts",
@@ -180,7 +183,7 @@ async function behavior(fixture: BehaviorCase, model: string) {
   for (let step = 0; step < 6; step++) {
     const answer = await client.call(
       model,
-      `You are ${fixture.context === "primary-return" ? "Rowan" : "Kai"}, a coding assistant in /home/user/app. Keep replies under 220 words.`,
+      `You are ${fixture.context.startsWith("primary") ? "Rowan" : "Kai"}, a coding assistant in /home/user/app. Keep replies under 220 words.`,
       messages,
       tools,
       fixture.id,

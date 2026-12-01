@@ -2,8 +2,6 @@ import { pipe } from "effect/Function";
 import {
   DEFAULT_MODEL_BY_PROVIDER,
   defaultInstanceIdForDriver,
-  isInferenceAccountReplaced,
-  providerLimitedUntilMs,
   resolveProjectProviderInstanceEnabled,
   type ModelSelection,
   type ProjectId,
@@ -22,16 +20,7 @@ import {
 
 export { normalizeProviderAccentColor, shouldShowInstanceBadge };
 
-type ProviderInstanceSettings = Pick<
-  ServerSettings,
-  "providerInstances" | "projectSettingsOverrides"
->;
-
-/**
- * Local-only placeholder used while a draft has no provider it can safely
- * target. It must never be persisted or dispatched; the composer disables
- * send until a live provider replaces it.
- */
+/** Placeholder for untargetable drafts. Never persist or dispatch it; disable send until replaced. */
 export const NO_PROVIDER_MODEL_SELECTION: ModelSelection = {
   instanceId: ProviderInstanceId.make("t3code_no_provider"),
   model: "",
@@ -59,23 +48,41 @@ export function hasInstanceBadge(entries: ReadonlyArray<ProviderInstanceEntry>):
   return entries.some((entry) => shouldShowInstanceBadge(entry, entries));
 }
 
-/** Disabled instances may retain ready status until reconciliation. */
-export function isProviderInstancePickerReady(
-  entry: Pick<ProviderInstanceEntry, "enabled" | "isAvailable" | "status" | "snapshot">,
-): boolean {
-  return isProviderInstancePickerVisible(entry) && entry.status === "ready";
+/**
+ * Disabled instances may retain ready status until reconciliation. A warning still offers
+ * the models of sub-providers that report no problem of their own.
+ */
+function isProviderInstanceHealthy(entry: ProviderInstanceEntry): boolean {
+  if (!entry.enabled || !entry.isAvailable) return false;
+  if (entry.status === "ready") return true;
+  if (entry.status !== "warning") return false;
+  const usable = new Set(
+    entry.snapshot.subProviders?.flatMap((subProvider) =>
+      subProvider.unavailableReason === undefined ? [subProvider.name] : [],
+    ),
+  );
+  return entry.models.some(
+    (model) => model.subProvider !== undefined && usable.has(model.subProvider),
+  );
 }
 
-export function isProviderInstancePickerVisible(
-  entry: Pick<ProviderInstanceEntry, "enabled" | "isAvailable" | "status" | "snapshot">,
-): boolean {
+/** Also true after a check that only failed or ran late: an earlier check's models stay offered. */
+export function isProviderInstancePickerReady(entry: ProviderInstanceEntry): boolean {
+  if (isProviderInstanceHealthy(entry)) return true;
+  const { subProviders, auth, modelsRetained } = entry.snapshot;
+  if (!entry.enabled || !entry.isAvailable || subProviders !== undefined) return false;
+  if (modelsRetained === true) return true;
+  // The sign-in was confirmed, so the warning is about something else, such as a late catalog.
   return (
-    entry.enabled &&
-    entry.isAvailable &&
-    entry.status !== "error" &&
-    entry.status !== "disabled" &&
-    providerLimitedUntilMs(entry.snapshot, Date.now()) === null
+    entry.status === "warning" &&
+    entry.installed &&
+    auth.status === "authenticated" &&
+    entry.models.length > 0
   );
+}
+
+export function isProviderInstancePickerVisible(entry: ProviderInstanceEntry): boolean {
+  return entry.enabled;
 }
 
 export function deriveProviderInstanceEntry(snapshot: ServerProvider): ProviderInstanceEntry {
@@ -111,7 +118,11 @@ export function deriveProviderInstanceEntries(
 /** Instance ids repeat across environments; lookups must stay scoped. */
 export function deriveProviderEntriesByEnvironment(
   providersByEnvironment: Iterable<
-    readonly [string, ReadonlyArray<ServerProvider>, ProviderInstanceSettings?]
+    readonly [
+      string,
+      ReadonlyArray<ServerProvider>,
+      Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">?,
+    ]
   >,
 ): ReadonlyMap<string, ReadonlyMap<string, ProviderInstanceEntry>> {
   const byEnvironment = new Map<string, ReadonlyMap<string, ProviderInstanceEntry>>();
@@ -137,7 +148,7 @@ export function brandProviderInstanceEntries(
 /** projectId applies project overrides; explicit null uses machine settings. */
 export function applyProviderInstanceSettings(
   entries: ReadonlyArray<ProviderInstanceEntry>,
-  settings: ProviderInstanceSettings,
+  settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
   projectId: ProjectId | null,
 ): ReadonlyArray<ProviderInstanceEntry> {
   return entries.map((entry) => {
@@ -180,18 +191,11 @@ export function applyProviderInstanceBranding(
 /** Picker order: each driver's default instance first, then its custom instances. */
 export function providerInstanceEntriesFor(
   providers: ReadonlyArray<ServerProvider>,
-  settings: ProviderInstanceSettings,
+  settings: Pick<ServerSettings, "providerInstances" | "projectSettingsOverrides">,
   projectId: ProjectId | null,
-  retainedInstanceIds: ReadonlyArray<ProviderInstanceId | null | undefined> = [],
 ): ReadonlyArray<ProviderInstanceEntry> {
   return pipe(
-    deriveProviderInstanceEntries(
-      providers.filter(
-        (provider) =>
-          retainedInstanceIds.includes(provider.instanceId) ||
-          !isInferenceAccountReplaced(provider.instanceId, settings.providerInstances),
-      ),
-    ),
+    deriveProviderInstanceEntries(providers),
     (entries) => applyProviderInstanceSettings(entries, settings, projectId),
     sortProviderInstanceEntries,
   );
@@ -218,15 +222,6 @@ function sortProviderInstanceEntries(
   return sorted;
 }
 
-export function deriveComposerProviderInstanceEntries(
-  providers: ReadonlyArray<ServerProvider>,
-  settings: ProviderInstanceSettings,
-  projectId: ProjectId | null,
-  retainedInstanceIds: ReadonlyArray<ProviderInstanceId | null | undefined> = [],
-): ReadonlyArray<ProviderInstanceEntry> {
-  return providerInstanceEntriesFor(providers, settings, projectId, retainedInstanceIds);
-}
-
 function getProviderInstanceEntry(
   providers: ReadonlyArray<ServerProvider>,
   instanceId: ProviderInstanceId,
@@ -249,7 +244,7 @@ export function getDefaultProviderInstanceModel(
 }
 
 const isSelectableProviderInstanceEntry = (entry: ProviderInstanceEntry): boolean =>
-  isProviderInstancePickerVisible(entry);
+  entry.enabled && entry.isAvailable;
 
 export function resolveSelectableProviderInstanceEntry(
   entries: ReadonlyArray<ProviderInstanceEntry>,
@@ -262,7 +257,7 @@ export function resolveSelectableProviderInstanceEntry(
     }
   }
   return (
-    entries.find(isProviderInstancePickerReady) ??
+    entries.find(isProviderInstanceHealthy) ??
     entries.find((entry) => isSelectableProviderInstanceEntry(entry) && entry.status !== "error")
   );
 }
@@ -278,18 +273,8 @@ export function resolveSelectableProviderInstance(
 export function resolveDefaultProviderModelSelection(
   providers: ReadonlyArray<ServerProvider>,
   selection: ModelSelection | null | undefined,
-  settings?: Pick<ServerSettings, "providerInstances">,
 ): ModelSelection | null {
-  const instanceId = resolveSelectableProviderInstance(
-    settings
-      ? providers.filter(
-          (provider) =>
-            provider.instanceId === selection?.instanceId ||
-            !isInferenceAccountReplaced(provider.instanceId, settings.providerInstances),
-        )
-      : providers,
-    selection?.instanceId,
-  );
+  const instanceId = resolveSelectableProviderInstance(providers, selection?.instanceId);
   if (instanceId === undefined) return null;
   if (selection?.instanceId === instanceId) return selection;
   const model = getDefaultProviderInstanceModel(providers, instanceId);
@@ -298,10 +283,10 @@ export function resolveDefaultProviderModelSelection(
 
 export function resolveProjectDefaultProviderModelSelection(
   providers: ReadonlyArray<ServerProvider>,
-  settings: ProviderInstanceSettings,
+  settings: ServerSettings,
   projectId: ProjectId | null,
 ): ModelSelection | null {
-  const entries = deriveComposerProviderInstanceEntries(providers, settings, projectId);
+  const entries = providerInstanceEntriesFor(providers, settings, projectId);
   // Matches resolveComposerProviderSelection: the first driver group wins before any other.
   const entry =
     resolveSelectableProviderInstanceEntry(

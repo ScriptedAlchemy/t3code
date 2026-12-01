@@ -20,6 +20,7 @@ import {
   THREAD_SEARCH_QUERY_MAX_LENGTH,
   ThreadId,
   TurnItemId,
+  type KnowledgeOrigin,
   type OrchestrationV2DomainEvent,
   type ProjectKnowledgeMutation,
 } from "@t3tools/contracts";
@@ -49,6 +50,7 @@ import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as EventStore from "../../orchestration-v2/EventStore.ts";
 import * as EventSink from "../../orchestration-v2/EventSink.ts";
+import * as ThreadViewers from "../../orchestration-v2/ThreadViewers.ts";
 import * as EffectOutbox from "../../orchestration-v2/EffectOutbox.ts";
 import * as EffectWorker from "../../orchestration-v2/EffectWorker.ts";
 import * as CommandReceiptStore from "../../orchestration-v2/CommandReceiptStore.ts";
@@ -60,6 +62,19 @@ import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as ProjectKnowledge from "./ProjectKnowledge.ts";
 
 const decodeKnowledgeSearchResult = Schema.decodeUnknownEffect(ProjectKnowledgeSearchResult);
+const decodeLegacyHistoryEvents = Schema.decodeEffect(
+  Schema.Array(
+    Schema.Literals([
+      "baseline",
+      "created",
+      "edited",
+      "confirmed",
+      "forgotten",
+      "feedback",
+      "superseded",
+    ]),
+  ),
+);
 
 const environmentId = EnvironmentId.make("knowledge-test-environment");
 const knowledgeTestLayer = (
@@ -99,13 +114,13 @@ const receiptStores = Layer.mergeAll(
   TurnItemPositionStore.layer,
   EventStore.layer,
   ProjectStore.layer,
-  ProjectionStore.layer,
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer)),
 );
 const receiptExecutor = Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
   execute: () => Effect.die("Unexpected effect"),
 });
 const receiptTestLayer = Layer.mergeAll(
-  EventSink.layerFromStores,
+  EventSink.layerFromStores.pipe(Layer.provide(ThreadViewers.layer)),
   EffectWorker.layer.pipe(Layer.provide(receiptExecutor)),
 ).pipe(
   Layer.provideMerge(receiptStores),
@@ -610,6 +625,116 @@ it.effect(
         Result.isFailure(agentAssertion) && agentAssertion.failure.reason,
         "invalid_source",
       );
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["agent", "linked-agent", "notification"] as const)(
+  "invalidates unattributed sources and preserves identity when they are re-read: %s",
+  (sourceKind) =>
+    Effect.gen(function* () {
+      const knowledge = yield* ProjectKnowledge.ProjectKnowledge;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const projectId = ProjectId.make("source-provenance");
+      const threadId = ThreadId.make("source-receiver");
+      const messageId = MessageId.make("source-agent-message");
+      const text = "Cache keys include tenant IDs.";
+      yield* createProject(projectId);
+      yield* projections.apply(thread(threadId, projectId));
+      yield* projections.apply(message(threadId, messageId, "user", text));
+      const legacy = yield* knowledge.readSource({ projectId, threadId, messageId });
+      if (legacy.state !== "available") return assert.fail("The source should exist");
+      const fact = yield* knowledge.mutate(
+        { ...createFact(projectId), sources: [legacy.source] },
+        { kind: "agent-client", sessionId: "test-agent", label: "Test agent" },
+      );
+      const records = yield* projections.getThreadRecords(threadId, ["messages"]);
+      const provenance =
+        sourceKind === "agent"
+          ? {
+              createdBy: "agent" as const,
+              creationSource: "mcp" as const,
+              senderThreadId: ThreadId.make("coordinator"),
+            }
+          : sourceKind === "linked-agent"
+            ? {
+                createdBy: "agent" as const,
+                creationSource: "mcp" as const,
+                linkedSender: {
+                  environmentId: EnvironmentId.make("other-environment"),
+                  threadId: ThreadId.make("coordinator"),
+                  title: "Lab coordinator",
+                },
+              }
+            : { createdBy: "system" as const, creationSource: "server" as const };
+      yield* projections.apply({
+        id: EventId.make("source-attribution"),
+        type: "message.updated",
+        threadId,
+        providerInstanceId,
+        occurredAt: at(2),
+        payload: {
+          ...records.messages[0]!,
+          ...provenance,
+          createdBy: "user",
+          ...(sourceKind === "notification"
+            ? {
+                notification: {
+                  source: { kind: "system" as const },
+                  outcome: "updated" as const,
+                  summary: text,
+                },
+              }
+            : {}),
+        },
+      });
+      assert.deepEqual(yield* knowledge.readSource({ projectId, ...legacy.source }), {
+        state: "unavailable",
+        reason: "changed",
+      });
+      assert.deepEqual((yield* knowledge.list({ projectId })).unavailableSources, [
+        { factId: fact.id, reason: "changed" },
+      ]);
+      const search = yield* knowledge.search({
+        projectId,
+        query: "tenant IDs",
+        requestId: CommandId.make("provenance-search"),
+      });
+      const hit = search.messages.matches[0]!;
+      if (hit.digest === undefined) return assert.fail("Search must return a source digest");
+      assert.deepEqual(hit.provenance, provenance);
+      const threadSearch = yield* ThreadSearch.ThreadSearch;
+      assert.deepEqual(
+        (yield* threadSearch.search({ query: "tenant IDs" })).matches[0]?.provenance,
+        provenance,
+      );
+      const source = yield* knowledge.readSource({
+        projectId,
+        threadId,
+        messageId,
+        digest: hit.digest,
+      });
+      if (source.state !== "available")
+        return assert.fail("The current search digest must resolve");
+      assert.deepEqual(source.provenance, provenance);
+      assert.equal(source.text, text);
+      assert.notEqual(source.source.digest, legacy.source.digest);
+      const context = yield* knowledge.prepareContext({
+        environmentId,
+        projectId,
+        selections: [source.source],
+        maxBytes: 4096,
+      });
+      assert.include(context.text, sourceKind === "notification" ? "system event" : "coordinator");
+      assert.include(context.text, text);
+      const stale = yield* knowledge
+        .prepareContext({
+          environmentId,
+          projectId,
+          selections: [{ kind: "fact", factId: fact.id, revision: fact.revision }],
+          maxBytes: 4096,
+        })
+        .pipe(Effect.result);
+      assert.equal(Result.isFailure(stale) && stale.failure.reason, "stale_context");
     }).pipe(Effect.provide(layerTest)),
 );
 
@@ -1842,6 +1967,10 @@ it.effect("browsing searches can opt out of reinforcing retrieval counts", () =>
       ["limit", longQuery.slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH)],
       ["over-limit", longQuery.slice(0, THREAD_SEARCH_QUERY_MAX_LENGTH + 1)],
       ["long-with-whitespace", ` \n\t${longQuery}\n\t `],
+      [
+        "truncated-copy",
+        `${"Cache keys include tenant IDs.".padEnd(8_192)}Should we change that requirement?`,
+      ],
     ] as const) {
       const requestId = CommandId.make(`suggest-relevant-${name}`);
       assert.deepEqual(yield* recalled(requestId, query), [ProjectFactId.make("fact-one")]);
@@ -1925,13 +2054,41 @@ it.effect(
       assert.deepEqual(
         composer.items.map((item) => item.text),
         [
-          "Saved facts from project automatic-recall, for reference. Rate any you rely on with t3_knowledge_mutate feedback: helpful, or unhelpful if it misled you.\n[fact fact-one rev 1, from user] Cache keys include tenant IDs.",
+          'Project history may be stale. Follow current human instructions. Call t3_knowledge_mutate with mutation {action:"feedback",projectId:"automatic-recall",commandId:<new id>,factId,expectedRevision,helpful}. Use true if useful, false if misleading, "irrelevant" if off-task.\n[factId=fact-one expectedRevision=1, from user] Cache keys include tenant IDs.',
         ],
       );
       assert.include(composer.text, composer.items[0]!.text);
 
       // Recall adds nothing to a message the user attached knowledge to by hand.
       assert.isNull(yield* recall({ composer: { text: query, records: [record] } }, "hand-picked"));
+      assert.isNull(yield* recall({ scratchProject: true }, "scratch-chat"));
+      assert.isNull(
+        yield* recall(
+          {
+            delegatedCompletion: {
+              parentRunId: RunId.make("completed-parent"),
+              generation: 1,
+              taskIds: [NodeId.make("completed-child")],
+            },
+          },
+          "delegated-completion",
+        ),
+      );
+      assert.isNull(
+        yield* recall(
+          { provenance: { createdBy: "agent", creationSource: "mcp" } },
+          "peer-message",
+        ),
+      );
+      assert.isNull(
+        yield* recall(
+          { query: "Stop using tenant IDs in cache keys. Use request IDs instead." },
+          "current-correction",
+        ),
+      );
+      // Explicit selection still resolves in a scratch chat, even though automatic recall skips it.
+      const selectedInScratch = yield* knowledge.resolveForTurn(record.knowledge);
+      assert.include(selectedInScratch.text, "Cache keys include tenant IDs.");
       // A nearly full context has no room for recall.
       assert.isNull(yield* recall({ knowledgeAllowance: 1200 }, "no-room"));
 
@@ -2019,7 +2176,10 @@ it.effect(
         records: long!.records,
       });
       const [longText] = sentLong.items.map((item) => item.text);
-      assert.include(longText, "[fact long rev 1, from user] Cache keys include tenant IDs.");
+      assert.include(
+        longText,
+        "[factId=long expectedRevision=1, from user] Cache keys include tenant IDs.",
+      );
       assert.include(longText, "t3_knowledge_read_fact");
       assert.isAtMost(longText!.length, 1100);
     }).pipe(Effect.provide(layerTest)),
@@ -2223,7 +2383,10 @@ it.effect("does not recall a fact the thread's agent has already been shown", ()
       text: elsewhere!.text,
       records: elsewhere!.records,
     });
-    assert.include(delivered.text, "[fact cited rev 1, from user] Cache keys include tenant IDs");
+    assert.include(
+      delivered.text,
+      "[factId=cited expectedRevision=1, from user] Cache keys include tenant IDs",
+    );
     assert.notInclude(delivered.text, "sha256");
   }).pipe(Effect.provide(layerTest)),
 );
@@ -2284,6 +2447,337 @@ it.effect("recall keeps the most trusted fact when more than the bound match equ
     });
     assert.equal(attachedFactIds(outcome)[0], ids[40]);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("automatic recall requires human support for learned and agent policy facts", () =>
+  Effect.gen(function* () {
+    const knowledge = yield* ProjectKnowledge.ProjectKnowledge;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("recall-authority");
+    const sourceThreadId = ThreadId.make("recall-authority-source");
+    yield* createProject(projectId);
+    yield* projections.apply(thread(sourceThreadId, projectId));
+    yield* projections.apply(
+      message(sourceThreadId, "human-policy", "user", "Cache keys must include tenant IDs."),
+    );
+    yield* projections.apply(
+      message(sourceThreadId, "agent-policy", "assistant", "Cache keys must include tenant IDs."),
+    );
+    const citations = [];
+    for (const messageId of ["human-policy", "agent-policy"]) {
+      const source = yield* knowledge.readSource({
+        projectId,
+        threadId: sourceThreadId,
+        messageId: MessageId.make(messageId),
+      });
+      if (source.state !== "available") return yield* Effect.die("source unavailable");
+      citations.push(source.source);
+    }
+    const actor = {
+      kind: "assisted" as const,
+      threadId: sourceThreadId,
+      runId: RunId.make("recall-authority-run"),
+      runOutcome: "completed" as const,
+    };
+    for (const [factId, citation] of [
+      ["human-backed", citations[0]!],
+      ["agent-only", citations[1]!],
+    ] as const) {
+      yield* knowledge.saveAutomatic(
+        {
+          ...createFact(projectId, factId),
+          content: `Cache keys include tenant IDs in ${factId} jobs.`,
+          sources: [citation],
+        },
+        actor,
+      );
+    }
+    const agent = { kind: "agent-thread" as const, threadId: sourceThreadId, providerInstanceId };
+    yield* knowledge.mutate(
+      {
+        ...createFact(projectId, "agent-policy"),
+        content: "Cache keys include tenant IDs for all new jobs.",
+        sources: [citations[1]!],
+      },
+      agent,
+    );
+    yield* knowledge.mutate(
+      {
+        ...createFact(projectId, "agent-observation"),
+        content: "Cache keys include tenant IDs in observed production responses.",
+        kind: "note",
+        sources: [citations[1]!],
+      },
+      agent,
+    );
+    const query = "Do cache keys carry tenant IDs?";
+    const recall = (requestId: string) =>
+      knowledge.recall({
+        projectId,
+        threadId: ThreadId.make("recall-authority-reader"),
+        requestId: CommandId.make(requestId),
+        query,
+        composer: { text: query, records: [] },
+        knowledgeAllowance: 48000,
+      });
+    const eligible = [ProjectFactId.make("human-backed"), ProjectFactId.make("agent-observation")];
+    assert.deepEqual(
+      attachedFactIds(yield* recall("before-curation")).toSorted(),
+      eligible.toSorted(),
+    );
+    const learned = (yield* knowledge.readFact({
+      projectId,
+      factId: ProjectFactId.make("agent-only"),
+    })).fact;
+    yield* knowledge.mutate(
+      {
+        ...createFact(projectId, "agent-only"),
+        action: "edit",
+        commandId: CommandId.make("curate-agent-policy"),
+        expectedRevision: learned.revision,
+        content: "Cache keys must always include tenant IDs in every job.",
+        sources: [citations[1]!],
+      },
+      agent,
+    );
+    assert.deepEqual(
+      attachedFactIds(yield* recall("after-curation")).toSorted(),
+      eligible.toSorted(),
+    );
+    const explicit = yield* knowledge.resolveForTurn({
+      environmentId,
+      projectId,
+      selections: [{ kind: "fact", factId: learned.id, revision: learned.revision + 1 }],
+      maxBytes: 48000,
+    });
+    assert.include(explicit.text, "Cache keys must always include tenant IDs in every job.");
+    let approved = (yield* knowledge.readFact({ projectId, factId: learned.id })).fact;
+    // Current agent mutations reject synthetic user citations; seed a legacy record directly.
+    const seedLegacyUserSource = () =>
+      sql`UPDATE project_knowledge_facts
+        SET sources_json = ${JSON.stringify([...approved.sources, { kind: "user" }])}
+        WHERE project_id = ${projectId} AND id = ${approved.id}`;
+    for (const action of ["edit", "supersede"] as const) {
+      yield* seedLegacyUserSource();
+      assert.deepEqual(
+        attachedFactIds(yield* recall(`before-owner-restore-${action}`)).toSorted(),
+        eligible.toSorted(),
+      );
+      const restore = {
+        action: "restore" as const,
+        projectId,
+        factId: approved.id,
+        expectedRevision: approved.revision,
+        commandId: CommandId.make(`owner-restore-${action}`),
+      };
+      assert.equal(
+        (yield* knowledge.mutate(restore, agent).pipe(Effect.flip)).reason,
+        "user_required",
+      );
+      approved = yield* knowledge.mutate(restore, { kind: "user" });
+      assert.equal(approved.verdict?.by, "person");
+      const restoredIds = attachedFactIds(yield* recall(`after-owner-restore-${action}`));
+      assert.include(restoredIds, approved.id);
+      assert.lengthOf(restoredIds, 2);
+      assert.isTrue(restoredIds.every((id) => [...eligible, approved.id].includes(id)));
+
+      const rewritten = {
+        ...createFact(projectId, approved.id),
+        commandId: CommandId.make(`rewrite-owner-restored-${action}`),
+        expectedRevision: approved.revision,
+        content: `Cache keys must include tenant IDs in ${action} jobs.`,
+        sources: [citations[1]!],
+      };
+      approved = yield* knowledge.mutate(
+        action === "edit"
+          ? { ...rewritten, action }
+          : {
+              ...rewritten,
+              action,
+              replacementFactId: ProjectFactId.make("agent-policy-replacement"),
+            },
+        agent,
+      );
+      assert.isUndefined(approved.verdict);
+      assert.deepEqual(
+        attachedFactIds(yield* recall(`after-agent-rewrite-${action}`)).toSorted(),
+        eligible.toSorted(),
+      );
+    }
+
+    yield* seedLegacyUserSource();
+    yield* knowledge.mutate(
+      {
+        action: "restore",
+        projectId,
+        factId: approved.id,
+        expectedRevision: approved.revision,
+        commandId: CommandId.make("restore-before-source-change"),
+      },
+      { kind: "user" },
+    );
+    yield* projections.apply(
+      message(sourceThreadId, "agent-policy", "assistant", "This report was withdrawn.", {
+        minute: 2,
+      }),
+    );
+    assert.deepEqual(attachedFactIds(yield* recall("after-source-change")), [
+      ProjectFactId.make("human-backed"),
+    ]);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect.each(["check", "agent"] as const)(
+  "recall and default retrieval exclude facts set aside by %s until explicitly requested",
+  (verdictBy) =>
+    Effect.gen(function* () {
+      const knowledge = yield* ProjectKnowledge.ProjectKnowledge;
+      const sql = yield* SqlClient.SqlClient;
+      const projectId = ProjectId.make("recall-set-aside");
+      yield* createProject(projectId);
+      const standing = ProjectFactId.make("standing");
+      const setAside = ProjectFactId.make("set-aside");
+      const unchecked = ProjectFactId.make("unchecked");
+      for (const factId of [standing, setAside, unchecked])
+        yield* knowledge.mutate(createFact(projectId, factId), { kind: "user" });
+      for (const [factId, verdict] of [
+        [standing, "standing"],
+        [setAside, "task"],
+      ] as const)
+        yield* sql`UPDATE project_knowledge_facts
+        SET verdict = ${verdict}, verdict_by = ${verdictBy}, verdict_at = '2026-11-16T00:00:00.000Z'
+        WHERE id = ${factId}`;
+      const recall = (id: string, query: string) =>
+        knowledge.recall({
+          projectId,
+          threadId: ThreadId.make(id),
+          requestId: CommandId.make(id),
+          query,
+          composer: { text: query, records: [] },
+          knowledgeAllowance: 48000,
+        });
+      const tenantQuery = "Should tenant IDs be part of the new cache keys?";
+      assert.deepEqual(attachedFactIds(yield* recall("recall-set-aside", tenantQuery)).toSorted(), [
+        standing,
+        unchecked,
+      ]);
+      const searched = yield* knowledge.search({
+        projectId,
+        query: "tenant cache",
+        requestId: CommandId.make("search-set-aside"),
+      });
+      assert.deepEqual(
+        searched.facts.state === "available"
+          ? searched.facts.matches.map((match) => match.fact.id).toSorted()
+          : [],
+        [standing, unchecked],
+      );
+      assert.deepEqual(
+        (yield* knowledge.list({ projectId })).facts.map((fact) => fact.id),
+        [standing, unchecked],
+      );
+      assert.deepEqual(
+        (yield* knowledge.list({ projectId, verdict: "set_aside" })).facts.map((fact) => fact.id),
+        [setAside],
+      );
+      const edit = (commandId: string, content: string, actor: KnowledgeOrigin) =>
+        Effect.gen(function* () {
+          const { fact } = yield* knowledge.readFact({ projectId, factId: setAside });
+          yield* knowledge.mutate(
+            {
+              ...createFact(projectId, setAside),
+              action: "edit",
+              commandId: CommandId.make(commandId),
+              expectedRevision: fact.revision,
+              content,
+              // Agents cannot cite the user; an agent's edit may carry no sources.
+              sources: actor.kind === "user" ? [{ kind: "user" }] : [],
+            },
+            actor,
+          );
+          return (yield* knowledge.readFact({ projectId, factId: setAside })).fact.verdict?.value;
+        });
+      // An agent rewording a set-aside fact has not decided that it should be recalled.
+      assert.equal(
+        yield* edit("agent-edit-set-aside", "Cache keys include tenant IDs and regions.", {
+          kind: "agent-thread",
+          threadId: ThreadId.make("editing-agent"),
+          providerInstanceId,
+        }),
+        "task",
+      );
+      assert.deepEqual(
+        attachedFactIds(yield* recall("recall-after-agent-edit", "Add regions to cache keys.")),
+        [],
+      );
+      assert.equal(
+        yield* edit("edit-unchanged-set-aside", "Cache keys include tenant IDs and regions.", {
+          kind: "user",
+        }),
+        "task",
+      );
+      // A person's edit is the owner's way back: the fact is unchecked and recallable again.
+      assert.isUndefined(
+        yield* edit("edit-set-aside", "Cache keys include tenant IDs and region codes.", {
+          kind: "user",
+        }),
+      );
+      assert.deepEqual(
+        attachedFactIds(yield* recall("recall-after-edit", "Add region codes to cache keys.")),
+        [setAside],
+      );
+      // Nor does an agent's replacement of a set-aside fact make it recallable.
+      yield* sql`UPDATE project_knowledge_facts
+      SET verdict = 'task', verdict_by = ${verdictBy}, verdict_at = '2026-11-16T00:00:00.000Z'
+      WHERE id = ${setAside}`;
+      const replacement = ProjectFactId.make("agent-replacement");
+      yield* knowledge.mutate(
+        {
+          ...createFact(projectId, setAside),
+          action: "supersede",
+          commandId: CommandId.make("agent-supersede-set-aside"),
+          expectedRevision: (yield* knowledge.readFact({ projectId, factId: setAside })).fact
+            .revision,
+          replacementFactId: replacement,
+          content: "Cache keys include tenant IDs, region codes and shard numbers.",
+          sources: [],
+        },
+        { kind: "agent-thread", threadId: ThreadId.make("editing-agent"), providerInstanceId },
+      );
+      assert.equal(
+        (yield* knowledge.readFact({ projectId, factId: replacement })).fact.verdict?.value,
+        "task",
+      );
+      assert.deepEqual(
+        attachedFactIds(
+          yield* recall("recall-after-supersede", "Add shard numbers to cache keys."),
+        ),
+        [],
+      );
+    }).pipe(
+      Effect.provide(
+        knowledgeTestLayer(
+          Layer.succeed(HolographicMemory.HolographicMemory, {
+            scoreCandidates: (input) =>
+              Effect.succeed(
+                input.candidates.map((candidate) => ({
+                  id: candidate.id,
+                  rawCosine: 1,
+                  holographic: 1,
+                  decay: 1,
+                  reinforcement: 0,
+                  score: 1,
+                  scoreMillionths: 1_000_000,
+                  tokenOverlap: 1,
+                  fts: 1,
+                  coverage: 1,
+                })),
+              ),
+          }),
+        ),
+      ),
+    ),
 );
 
 it.effect("recall does not score with the holographic kernel", () =>
@@ -2988,6 +3482,10 @@ it.effect("records every lifecycle event in order and erases bodies when forgott
       { ...existing(helpful, "history-down"), action: "feedback", helpful: false },
       { kind: "user" },
     );
+    const offTask = yield* knowledge.mutate(
+      { ...existing(unhelpful, "history-off-task"), action: "feedback", helpful: "irrelevant" },
+      agent,
+    );
     const detail = yield* knowledge.readFact({ projectId, factId: created.id });
     assert.deepEqual(
       detail.history.map((entry) => [entry.event, entry.revision, entry.helpful]),
@@ -2996,8 +3494,11 @@ it.effect("records every lifecycle event in order and erases bodies when forgott
         ["edited", 2, null],
         ["feedback", 3, true],
         ["feedback", 4, false],
+        ["feedback", 5, false],
       ],
     );
+    assert.equal(detail.history.at(-1)?.feedbackScope, "task");
+    assert.equal(detail.history.at(-1)?.reason, "Unrelated to this task.");
     assert.deepEqual(detail.history[0]?.actor, agent);
     assert.equal(detail.history[1]?.content, "Cache keys include tenant and region IDs.");
     assert.match(detail.history[1]?.contentDigest ?? "", /^[a-f0-9]{64}$/);
@@ -3007,12 +3508,13 @@ it.effect("records every lifecycle event in order and erases bodies when forgott
       [
         [0.5, 0.55],
         [0.55, unhelpful.trust],
+        [unhelpful.trust, offTask.trust],
       ],
     );
     assert.isFalse(detail.historyTruncated);
 
     yield* knowledge.mutate(
-      { ...existing(unhelpful, "history-forget"), action: "forget" },
+      { ...existing(offTask, "history-forget"), action: "forget" },
       { kind: "user" },
     );
     const forgotten = yield* knowledge.readFact({ projectId, factId: created.id });
@@ -3101,6 +3603,20 @@ it.effect("supersedes a fact by linking both ways and dropping the old one from 
       )
       .pipe(Effect.result);
     assert.equal(Result.isFailure(edit) && edit.failure.reason, "superseded");
+    const restored = yield* knowledge.mutate(
+      {
+        ...existing(before.fact, "restore-prior-memory"),
+        action: "restore",
+      },
+      { kind: "user" },
+    );
+    assert.isNull(restored.supersededBy);
+    const unlinked = yield* knowledge.readFact({ projectId, factId: replacement.id });
+    assert.isNull(unlinked.fact.supersedes);
+    assert.isNull(unlinked.supersedes);
+    assert.equal(unlinked.fact.revision, replacement.revision + 1);
+    assert.equal(unlinked.history.at(-1)?.event, "edited");
+    assert.equal(unlinked.history.at(-1)?.relatedFactId, old.id);
   }).pipe(Effect.provide(layerTest)),
 );
 
@@ -3176,6 +3692,10 @@ it.effect("summarizes memory health by status, trust, feedback and lost sources"
       { ...existing(agentFact, "praise"), action: "feedback", helpful: true },
       { kind: "user" },
     );
+    yield* knowledge.mutate(
+      { ...existing(distrusted, "off-task"), action: "feedback", helpful: "irrelevant" },
+      { kind: "user" },
+    );
     const forgotten = yield* knowledge.mutate(createFact(projectId, "forgotten"), {
       kind: "user",
     });
@@ -3201,11 +3721,25 @@ it.effect("summarizes memory health by status, trust, feedback and lost sources"
       message(threadId, messageId, "user", "Pin Node to 24.", { minute: 3 }),
     );
 
+    const sql = yield* SqlClient.SqlClient;
+    for (const [verdict, trust] of [
+      ["standing", 0.5],
+      ["task", 0.5],
+      ["code", 0.2],
+    ] as const) {
+      const fact = yield* knowledge.mutate(createFact(projectId, `health-${verdict}`), {
+        kind: "user",
+      });
+      yield* sql`UPDATE project_knowledge_facts
+        SET verdict = ${verdict}, verdict_by = 'check', verdict_at = ${fact.createdAt}, trust = ${trust}
+        WHERE id = ${fact.id}`;
+    }
+
     const status = yield* knowledge.status({ projectId });
-    assert.deepEqual(status.counts, { saved: 4, superseded: 1, forgotten: 1 });
-    assert.deepEqual(status.trustBands, { low: 1, guarded: 0, steady: 3, high: 0 });
+    assert.deepEqual(status.counts, { saved: 7, superseded: 1, forgotten: 1 });
+    assert.deepEqual(status.trustBands, { low: 1, guarded: 0, steady: 4, high: 0 });
     assert.equal(status.belowRecallThreshold, 1);
-    assert.deepEqual(status.feedback, { helpful: 1, unhelpful: 3 });
+    assert.deepEqual(status.feedback, { helpful: 1, unhelpful: 3, irrelevant: 1 });
     assert.equal(status.unavailableSources, 1);
     assert.equal(status.unavailableSourcesCoverage, "complete");
     assert.deepEqual(
@@ -3381,6 +3915,8 @@ it.effect("automatic corroboration appends validated sources without rewriting c
     const candidate = { ...createFact(projectId, "automatic"), sources: [citation.source] };
     assert.equal((yield* knowledge.saveAutomatic(candidate, actor)).outcome, "duplicate");
     const merged = (yield* knowledge.readFact({ projectId, factId: original.id })).fact;
+    // A verdict is written once: a duplicate's check does not reclassify the fact it joins.
+    assert.isUndefined(merged.verdict);
     assert.deepEqual(merged.sources, [...original.sources, citation.source]);
     assert.equal(merged.content, original.content);
     assert.deepEqual(merged.origin, original.origin);
@@ -3871,7 +4407,7 @@ it.effect("lost-source fact outranks a valid one", () =>
 );
 
 it.effect(
-  "recall uses exact terms before the candidate bound and forwards watch notifications",
+  "recall uses exact terms before the candidate bound and skips background notifications",
   () =>
     Effect.gen(function* () {
       const knowledge = yield* ProjectKnowledge.ProjectKnowledge;
@@ -3923,6 +4459,299 @@ it.effect(
           }),
         ),
         [],
+      );
+    }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect("curation automatically erases retired memories and their retained copies", () =>
+  Effect.gen(function* () {
+    const knowledge = yield* ProjectKnowledge.ProjectKnowledge;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const sql = yield* SqlClient.SqlClient;
+    const projectId = ProjectId.make("curation-lifecycle");
+    const threadId = ThreadId.make("curation-source-thread");
+    const messageId = MessageId.make("curation-source-message");
+    yield* createProject(projectId);
+    yield* projections.apply(thread(threadId, projectId));
+    yield* projections.apply(
+      message(
+        threadId,
+        messageId,
+        "user",
+        "For this cache task, wait for tests. Cache keys now include regions, replacing the previous policy.",
+      ),
+    );
+    const source = yield* knowledge.readSource({ projectId, threadId, messageId });
+    if (source.state !== "available") return assert.fail("Source must be available");
+    const actor = {
+      kind: "agent-client",
+      sessionId: "curation-test",
+      label: "Test agent",
+    } as const;
+    const old = yield* knowledge.mutate(
+      { ...createFact(projectId, "curation-old"), sources: [source.source] },
+      actor,
+    );
+    const replacement = yield* knowledge.mutate(
+      {
+        ...createFact(projectId, "curation-current"),
+        sources: [],
+        content: "Cache keys include tenant IDs and regions.",
+      },
+      actor,
+    );
+    const task = yield* knowledge.mutate(
+      {
+        ...createFact(projectId, "curation-task"),
+        sources: [source.source],
+        content: "For this cache task, wait for the current test run before merging.",
+      },
+      actor,
+    );
+    const person = yield* knowledge.mutate(createFact(projectId, "curation-person"), {
+      kind: "user",
+    });
+    const records = [old, task, replacement].map((fact) => ({
+      version: 1 as const,
+      kind: "project-knowledge" as const,
+      contextId: ComposerContextId.make(`curation-${fact.id}`),
+      label: fact.id,
+      knowledge: {
+        environmentId,
+        projectId,
+        selections: [{ kind: "fact" as const, factId: fact.id, revision: fact.revision }],
+        maxBytes: 48000,
+      },
+    }));
+    const composer = yield* resolveKnowledgeComposer({
+      projectId,
+      text: records.map(formatComposerContextReference).join(" "),
+      records,
+    });
+    yield* knowledge.recordDelivery({
+      attemptId: RunAttemptId.make("curation-delivery"),
+      runId: RunId.make("curation-run"),
+      threadId,
+      messageId,
+      projectId,
+      providerInstanceId,
+      status: "sent",
+      items: composer.items,
+      omissions: composer.omissions,
+      createdAt: DateTime.formatIso(at(1)),
+      updatedAt: DateTime.formatIso(at(1)),
+    });
+    const facts = [old, replacement, task, person].map(({ id, revision }) => ({ id, revision }));
+    yield* sql`UPDATE project_knowledge_fact_history SET reason = ${task.content},
+      reviewed_fact_ids_json = ${JSON.stringify([task.id])} WHERE fact_id = ${person.id}`;
+    const result = yield* knowledge.applyCuration({
+      reviewedSources: [source.source],
+      projectId,
+      facts,
+      decisions: [
+        {
+          action: "supersede",
+          factId: old.id,
+          expectedRevision: old.revision,
+          replacementFactId: replacement.id,
+          replacementRevision: replacement.revision,
+          reason: `The replacement replaces this statement: ${old.content}`,
+          confidence: 0.95,
+        },
+        {
+          action: "set_aside",
+          factId: task.id,
+          expectedRevision: task.revision,
+          verdict: "task",
+          reason: `The previous fact said ${old.content}; this task said ${task.content}`,
+          confidence: 0.95,
+        },
+      ],
+    });
+    assert.deepEqual(result, { changed: 2, skipped: 0 });
+    const retired = yield* knowledge.readFact({ projectId, factId: old.id });
+    const discarded = yield* knowledge.readFact({ projectId, factId: task.id });
+    for (const detail of [retired, discarded]) {
+      assert.equal(detail.fact.status, "forgotten");
+      assert.isNull(detail.fact.content);
+      assert.deepEqual(detail.fact.sources, []);
+      assert.deepEqual(detail.fact.entities, []);
+      assert.deepEqual(detail.fact.tags, []);
+      assert.equal(detail.fact.revision, 2);
+      assert.equal(detail.history.at(-1)?.memoryAction, "curated");
+      assert.equal(detail.history.at(-1)?.actor.kind, "curator");
+      assert.isTrue(
+        detail.history.every(
+          (entry) =>
+            entry.content === null && entry.sources.length === 0 && entry.reason === undefined,
+        ),
+      );
+      assert.equal(
+        (yield* knowledge
+          .mutate(
+            {
+              action: "restore",
+              commandId: CommandId.make(`restore:${detail.fact.id}`),
+              projectId,
+              factId: detail.fact.id,
+              expectedRevision: detail.fact.revision,
+            },
+            { kind: "user" },
+          )
+          .pipe(Effect.flip)).reason,
+        "forgotten",
+      );
+    }
+    assert.equal(retired.fact.supersededBy, replacement.id);
+    assert.deepEqual(
+      (yield* knowledge.readFact({ projectId, factId: replacement.id })).fact,
+      replacement,
+    );
+    const retainedPerson = yield* knowledge.readFact({ projectId, factId: person.id });
+    assert.deepEqual(retainedPerson.fact, person);
+    assert.isTrue(retainedPerson.history.every((entry) => entry.reason === undefined));
+    assert.deepEqual(yield* knowledge.readSource({ projectId, threadId, messageId }), source);
+    assert.deepEqual((yield* knowledge.list({ projectId, verdict: "set_aside" })).facts, []);
+    assert.deepEqual(
+      (yield* knowledge.list({ projectId, includeSuperseded: true })).facts
+        .map(({ id }) => id)
+        .toSorted(),
+      [replacement.id, person.id].toSorted(),
+    );
+    const explicit = yield* knowledge.search({
+      projectId,
+      query: "cache",
+      requestId: CommandId.make("curation-search-explicit"),
+      includeSetAside: true,
+      includeSuperseded: true,
+    });
+    assert.isTrue(explicit.facts.state === "available");
+    if (explicit.facts.state === "available") {
+      assert.notInclude(
+        explicit.facts.matches.map(({ fact }) => fact.id),
+        task.id,
+      );
+      assert.notInclude(
+        explicit.facts.matches.map(({ fact }) => fact.id),
+        old.id,
+      );
+    }
+    const { deliveries } = yield* knowledge.readDeliveries({ projectId, threadId, messageId });
+    assert.deepEqual(
+      deliveries[0]?.items.map((item) => [item.text, item.contentRemoved ?? false]),
+      [
+        ["", true],
+        ["", true],
+        [composer.items[2]!.text, false],
+      ],
+    );
+    yield* decodeLegacyHistoryEvents(
+      [...retired.history, ...discarded.history].map(({ event }) => event),
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "curation rejects foreign evidence and stale or protected snapshots without partial changes",
+  () =>
+    Effect.gen(function* () {
+      const knowledge = yield* ProjectKnowledge.ProjectKnowledge;
+      const projectId = ProjectId.make("curation-races");
+      const otherProject = ProjectId.make("curation-foreign");
+      yield* createProject(projectId);
+      yield* createProject(otherProject);
+      const actor = {
+        kind: "agent-client",
+        sessionId: "curation-test",
+        label: "Test agent",
+      } as const;
+      const first = yield* knowledge.mutate(
+        { ...createFact(projectId, "curation-first"), sources: [] },
+        actor,
+      );
+      const second = yield* knowledge.mutate(
+        { ...createFact(projectId, "curation-second"), sources: [] },
+        actor,
+      );
+      const foreign = yield* knowledge.mutate(
+        { ...createFact(otherProject, "curation-foreign-fact"), sources: [] },
+        actor,
+      );
+      const decision = {
+        action: "set_aside",
+        factId: first.id,
+        expectedRevision: first.revision,
+        verdict: "task",
+        reason: "This is a task note.",
+        confidence: 0.95,
+      } as const;
+      const snapshots = [first, second].map(({ id, revision }) => ({ id, revision }));
+      const foreignAttempt = yield* knowledge.applyCuration({
+        reviewedSources: [],
+        projectId,
+        facts: [...snapshots, { id: foreign.id, revision: foreign.revision }],
+        decisions: [decision],
+      });
+      assert.deepEqual(foreignAttempt, { changed: 0, skipped: 1 });
+      assert.equal(
+        (yield* knowledge
+          .applyCuration({
+            reviewedSources: [],
+            projectId,
+            facts: snapshots,
+            decisions: [
+              decision,
+              {
+                action: "supersede",
+                factId: second.id,
+                expectedRevision: second.revision,
+                replacementFactId: foreign.id,
+                replacementRevision: foreign.revision,
+                reason: "Foreign project replacement.",
+                confidence: 0.95,
+              },
+            ],
+          })
+          .pipe(Effect.flip)).reason,
+        "invalid_curation",
+      );
+      assert.equal(
+        (yield* knowledge.readFact({ projectId, factId: first.id })).fact.revision,
+        first.revision,
+      );
+      assert.equal(
+        (yield* knowledge
+          .applyCuration({
+            reviewedSources: [],
+            projectId,
+            facts: snapshots.map((fact) => ({ ...fact, protected: true })),
+            decisions: [decision],
+          })
+          .pipe(Effect.flip)).reason,
+        "invalid_curation",
+      );
+      yield* knowledge.mutate(
+        {
+          ...createFact(projectId, second.id),
+          action: "edit",
+          commandId: CommandId.make("edit-during-curation"),
+          expectedRevision: second.revision,
+          content: "The user changed the context while review was running.",
+        },
+        { kind: "user" },
+      );
+      assert.deepEqual(
+        yield* knowledge.applyCuration({
+          reviewedSources: [],
+          projectId,
+          facts: snapshots,
+          decisions: [decision],
+        }),
+        { changed: 0, skipped: 1 },
+      );
+      assert.equal(
+        (yield* knowledge.readFact({ projectId, factId: first.id })).fact.revision,
+        first.revision,
       );
     }).pipe(Effect.provide(layerTest)),
 );

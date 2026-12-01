@@ -17,6 +17,11 @@ import {
   nativeContextHistory,
 } from "@t3tools/provider-core/server/handoffBudget";
 import {
+  formatMessageWithProvenance,
+  liveMessagePurpose,
+  messageProvenance,
+} from "@t3tools/provider-core/server/messageProvenance";
+import {
   MessageId,
   type ModelSelection,
   type NodeId,
@@ -35,6 +40,8 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { isNativeMaintenanceCommand, parseNativeGoalCommand } from "./CommandPolicy.ts";
+import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
@@ -130,6 +137,7 @@ export const layer: Layer.Layer<
   ProviderTurnControlServiceV2,
   never,
   | EventSink.EventSinkV2
+  | McpAppModelContext.McpAppModelContext
   | ProjectionStore.ProjectionStoreV2
   | ProviderSessionManager.ProviderSessionManagerV2
   | PstackPack.PstackPack
@@ -144,6 +152,7 @@ export const layer: Layer.Layer<
     const projections = yield* ProjectionStore.ProjectionStoreV2;
     const sessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const knowledge = yield* ProjectKnowledge.ProjectKnowledge;
+    const mcpAppModelContext = yield* McpAppModelContext.McpAppModelContext;
 
     const load = Effect.fn("ProviderTurnControlService.load")(function* (input: {
       readonly threadId: ThreadId;
@@ -513,6 +522,23 @@ export const layer: Layer.Layer<
               cause: "The persisted steering message or target run is missing.",
             });
           }
+          const supportsNativeGoals =
+            loaded.session.value.driver === "codex" ||
+            loaded.session.value.driver === "claudeAgent" ||
+            loaded.session.value.providerSession.capabilities.turns.supportsNativeGoals === true;
+          const provenance =
+            isNativeMaintenanceCommand(message) ||
+            (supportsNativeGoals && parseNativeGoalCommand(message) !== null)
+              ? undefined
+              : messageProvenance(message);
+          const getThread = yield* Effect.cached(projections.getThread(input.threadId));
+          const purpose = liveMessagePurpose(
+            message,
+            message.senderThreadId === undefined &&
+              message.linkedSender?.fromOriginatingLink !== true
+              ? undefined
+              : yield* getThread,
+          );
           let composer = { text: message.text, records: message.context?.records ?? [] };
           if (
             referencesPstack(composer, message) &&
@@ -522,7 +548,7 @@ export const layer: Layer.Layer<
               Effect.orElseSucceed(() => true),
             ))
           ) {
-            const thread = yield* projections.getThread(input.threadId);
+            const thread = yield* getThread;
             composer = yield* pstack.expandComposer(
               {
                 ...composer,
@@ -540,7 +566,7 @@ export const layer: Layer.Layer<
             | Effect.Success<ReturnType<typeof prepareKnowledgeDelivery>>
             | undefined;
           if (hasKnowledge) {
-            const thread = yield* projections.getThread(input.threadId);
+            const thread = yield* getThread;
             const attemptId = loaded.providerTurn.runAttemptId;
             if (attemptId === null)
               return yield* new ProviderTurnControlError({
@@ -622,7 +648,11 @@ export const layer: Layer.Layer<
             yield* knowledgeDelivery.checkBudget(
               handoffBudgetAssumptions({
                 tokenCap,
-                userText: knowledgeDelivery.composer.baseText,
+                userText: formatMessageWithProvenance(
+                  knowledgeDelivery.composer.baseText,
+                  provenance,
+                  purpose,
+                ),
                 attachments: message.attachments,
                 providerThread,
                 nativeContextEstimate,
@@ -670,6 +700,10 @@ export const layer: Layer.Layer<
               });
             }
           }
+          const appContext = yield* McpAppModelContext.forProvider(
+            mcpAppModelContext,
+            input.threadId,
+          );
           yield* loaded.session.value
             .steerTurn({
               threadId: input.threadId,
@@ -679,9 +713,10 @@ export const layer: Layer.Layer<
               ...(input.modelSelection === undefined
                 ? {}
                 : { modelSelection: input.modelSelection }),
+              ...(appContext.length === 0 ? {} : { appContext }),
               message: {
                 messageId: message.id,
-                text,
+                text: formatMessageWithProvenance(text, provenance, purpose),
                 attachments: message.attachments,
                 createdBy: message.createdBy,
                 creationSource: message.creationSource,
@@ -691,6 +726,9 @@ export const layer: Layer.Layer<
                 ...(message.senderThreadId === undefined
                   ? {}
                   : { senderThreadId: message.senderThreadId }),
+                ...(message.linkedSender === undefined
+                  ? {}
+                  : { linkedSender: message.linkedSender }),
               },
             })
             .pipe(

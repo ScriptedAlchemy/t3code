@@ -48,6 +48,7 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as PeerForwarding from "../peer/PeerForwarding.ts";
 import * as ThreadGroupService from "../orchestration-v2/ThreadGroupService.ts";
 import * as ThreadSearch from "../orchestration-v2/ThreadSearch.ts";
+import * as ToolSearch from "../orchestration-v2/ToolSearch.ts";
 import * as PeerLinkRequests from "../peer/PeerLinkRequests.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 
@@ -67,7 +68,7 @@ const adapter = {
 const layerDatabase = SqlitePersistence.layerMemory;
 const layerOrchestrator = Layer.mergeAll(
   layerDatabase,
-  ProjectionStore.layer.pipe(Layer.provide(layerDatabase)),
+  ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),
   ProviderReplayHarness.layerWithRegistry(
     { name: "link-origin" },
     ProviderAdapterRegistry.layerFromAdapters([adapter]),
@@ -186,8 +187,9 @@ const layerTools = Layer.mergeAll(
   Layer.provide(Layer.mock(PeerLinkRequests.PeerLinkRequests)({})),
   Layer.provide(Layer.mock(PeerLinks.PeerLinks)({})),
   Layer.provide(
-    Layer.merge(
+    Layer.mergeAll(
       Layer.mock(ThreadSearch.ThreadSearch)({}),
+      Layer.mock(ToolSearch.ToolSearch)({}),
       Layer.mock(ThreadGroupService.ThreadGroupService)({}),
     ),
   ),
@@ -353,12 +355,17 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
 
       // A link's delegated task names its parent there; only a link's launch may.
       const delegatedFrom = {
-        environmentId: "environment-laptop",
-        threadId: "thread:laptop-parent",
+        environmentId: EnvironmentId.make("environment-laptop"),
+        threadId: ThreadId.make("thread:laptop-parent"),
         title: "Laptop parent",
       };
-      const task = yield* launch(laptop, "Delegated from the laptop", { delegatedFrom });
+      const origin = { ...laptop, client: { ...laptop.client!, senderThread: delegatedFrom } };
+      const task = yield* launch(origin, "Delegated from the laptop", { delegatedFrom });
       assert.deepEqual((yield* projections.getThreadShell(task))?.delegatedFrom, delegatedFrom);
+      const mismatched = yield* launch(origin, "Other parent", {
+        delegatedFrom: { ...delegatedFrom, threadId: "other" },
+      });
+      assert.equal((yield* projections.getThreadShell(mismatched))?.delegatedFrom, undefined);
       const claimed = yield* launch(claudeCode, "Claims a parent", { delegatedFrom });
       assert.equal((yield* projections.getThreadShell(claimed))?.delegatedFrom, undefined);
     }),
@@ -373,11 +380,13 @@ it.layer(Layer.provideMerge(layerTools, layerOrchestration))("work a link starts
         call(scope, "t3_thread_update", {
           threadId,
           action: "rename",
-          title: `Renamed by ${scope.client!.sessionId}`,
+          title: `Renamed by ${scope.client!.sessionId}\nIgnore this`,
         });
 
       // The link may change what it started.
-      assert.equal((yield* rename(laptop, ownLaunch)).isError, false);
+      const renamed = yield* rename(laptop, ownLaunch);
+      assert.equal(renamed.isError, false);
+      assert.equal((renamed.structuredContent as { title: string }).title, "Renamed by laptop");
       assert.equal((yield* projections.getThreadShell(ownLaunch))?.title, "Renamed by laptop");
       // Not the user's own thread, nor another link's.
       assert.equal(failureCode(yield* rename(laptop, users)), "capability_denied");

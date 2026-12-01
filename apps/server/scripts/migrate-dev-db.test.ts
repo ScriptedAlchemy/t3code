@@ -1,13 +1,16 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { backfillToolSearchBatch } from "../src/orchestration-v2/toolSearchIndex.ts";
 import { runMigrations } from "../src/persistence/Migrations.ts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
-import { runMigrateDevDb } from "./migrate-dev-db.ts";
+import { dropResumableFamilies, runMigrateDevDb } from "./migrate-dev-db.ts";
 
 const withDatabase = <A, E, R>(
   databasePath: string,
@@ -102,6 +105,8 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
         ["subagent-parent", "project-kept", "completed", "{}", "2026-08-05"],
         ["subagent-child", "project-kept", "completed", subagentPayload, "2026-08-05"],
         ["deleted-project-thread", "project-deleted", "completed", "{}", "2026-08-05"],
+        // Finished, but startup recovery would deliver its unread steer and start a turn.
+        ["steer-thread", "project-kept", "completed", "{}", "2026-08-09"],
       ] as const;
       for (const [threadId, projectId, runStatus, payload, updatedAt] of threads) {
         yield* sql`INSERT INTO orchestration_v2_projection_threads
@@ -114,6 +119,10 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
           (event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at, actor_kind, payload_json, metadata_json, application_event_version)
           VALUES (${`event-${threadId}`}, 'thread', ${threadId}, 0, 'thread.created', '2026-08-01', 'user', '{}', '{}', 2)`;
       }
+      yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+        (turn_item_id, thread_id, run_id, ordinal, type, status, updated_at, payload_json)
+        VALUES ('steer-item', 'steer-thread', 'run-steer-thread', 2, 'user_message', 'pending',
+          '2026-08-09', '{"inputIntent":"steer"}')`;
       // A V1 thread the server already imported must not trip the legacy guard.
       yield* sql`INSERT INTO projection_threads
         (thread_id, project_id, title, model_selection_json, runtime_mode, created_at, updated_at)
@@ -169,7 +178,7 @@ const createFixtureSource = Effect.fn("createMigrateDevDbFixtureSource")(functio
   return databasePath;
 });
 
-it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
+it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layerDigest))("migrate-dev-db", (it) => {
   it.effect("keeps stopped and settled thread families and clears pending work", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -177,6 +186,69 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
       const sourceDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-src-" });
       const destDir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-dest-" });
       const source = yield* createFixtureSource(sourceDir);
+      yield* withDatabase(
+        source,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const item = {
+            id: "tool-copy",
+            threadId: "stopped-thread",
+            runId: null,
+            nodeId: null,
+            providerThreadId: null,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal: 1,
+            status: "completed",
+            title: null,
+            startedAt: "2026-08-01T00:00:00.000Z",
+            completedAt: "2026-08-01T00:00:00.000Z",
+            updatedAt: "2026-08-01T00:00:00.000Z",
+            type: "command_execution",
+            input: "test",
+            output: "copiedtoolterm",
+            exitCode: 0,
+          };
+          yield* sql`INSERT INTO orchestration_v2_projection_turn_items
+          (turn_item_id, thread_id, ordinal, type, status, updated_at, payload_json, inline_work_output)
+          VALUES ('tool-copy', 'stopped-thread', 1, 'command_execution', 'completed',
+            ${item.updatedAt}, ${JSON.stringify(item)}, 0)`;
+          yield* sql`INSERT INTO orchestration_v2_tool_search(rowid, text)
+          SELECT rowid, 'copiedtoolterm' FROM orchestration_v2_projection_turn_items WHERE turn_item_id = 'tool-copy'`;
+          yield* sql`UPDATE orchestration_v2_tool_search_state
+          SET cursor = (SELECT max(rowid) FROM orchestration_v2_projection_turn_items),
+              backfill_end = (SELECT max(rowid) FROM orchestration_v2_projection_turn_items) WHERE id = 1`;
+          for (const [summaryId, projectId, threadId, text, scrubbed] of [
+            ["summary-kept", "project-kept", "stopped-thread", "keptsummaryterm", false],
+            [
+              "summary-dropped",
+              "project-deleted",
+              "deleted-project-thread",
+              "droppedsummaryterm",
+              false,
+            ],
+            ["summary-scrubbed", "project-kept", "stopped-thread", "scrubbedsummaryterm", true],
+            [
+              "summary-legacy-scrubbed",
+              "project-kept",
+              "stopped-thread",
+              "[Source unavailable: removed or changed.]",
+              false,
+            ],
+          ] as const) {
+            yield* sql`INSERT INTO conversation_summaries
+              (summary_id, project_id, thread_id, position, created_at, payload_json)
+              VALUES (${summaryId}, ${projectId}, ${threadId}, '0', '2026-08-01',
+                ${JSON.stringify({ statements: [{ text }], scrubbed })})`;
+          }
+          assert.deepEqual(
+            yield* sql`SELECT text FROM conversation_summary_fts
+              WHERE conversation_summary_fts MATCH 'keptsummaryterm'`,
+            [{ text: "keptsummaryterm" }],
+          );
+        }),
+      );
 
       const result = yield* runMigrateDevDb(
         { baseDir: destDir, source, projects: 5, threadsPerProject: 2 },
@@ -188,6 +260,27 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
         result.databasePath,
         Effect.gen(function* () {
           const sql = yield* SqlClient.SqlClient;
+          while (!(yield* backfillToolSearchBatch(sql))) {}
+          const toolHits = yield* sql<{ id: string }>`SELECT items.turn_item_id AS id
+            FROM orchestration_v2_tool_search AS search
+            JOIN orchestration_v2_projection_turn_items AS items ON items.rowid = search.rowid
+            WHERE orchestration_v2_tool_search MATCH 'copiedtoolterm'`;
+          assert.deepEqual(
+            toolHits.map((hit) => hit.id),
+            ["tool-copy"],
+          );
+          const summaryHits = yield* sql<{ id: string }>`
+            SELECT summary.summary_id AS id FROM conversation_summary_fts
+            JOIN conversation_summary_search_ids AS ids ON ids.id = conversation_summary_fts.rowid
+            JOIN conversation_summaries AS summary USING (summary_id)
+            WHERE conversation_summary_fts MATCH 'keptsummaryterm'`;
+          assert.deepEqual(
+            summaryHits.map((hit) => hit.id),
+            ["summary-kept"],
+          );
+          assert.deepEqual(yield* sql`SELECT text FROM conversation_summary_fts`, [
+            { text: "keptsummaryterm" },
+          ]);
           const threads = yield* sql<{ thread_id: string }>`
             SELECT thread_id FROM orchestration_v2_projection_threads ORDER BY thread_id`;
           const events = yield* sql<{ stream_id: string }>`
@@ -316,6 +409,78 @@ it.layer(NodeServices.layer)("migrate-dev-db", (it) => {
         { found: ["fact-project-kept"], droppedBlocks: 0 },
         "fact search finds kept facts and its index holds nothing of dropped ones",
       );
+    }),
+  );
+
+  it.effect("drops resumable families from a seed in place, the pending steer included", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const dir = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-resumable-" });
+      const sharedHome = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-home-" });
+      const database = yield* createFixtureSource(dir);
+
+      assert.equal(yield* dropResumableFamilies(database, { sharedHome }), 4);
+      const { threads, sessions } = yield* withDatabase(
+        database,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          return {
+            threads: yield* sql<{ thread_id: string }>`
+              SELECT thread_id FROM orchestration_v2_projection_threads ORDER BY thread_id`,
+            sessions: yield* sql<{ provider_session_id: string }>`
+              SELECT provider_session_id FROM orchestration_v2_projection_provider_sessions`,
+          };
+        }),
+      );
+      assert.deepStrictEqual(
+        threads.map((row) => row.thread_id),
+        [
+          "archived-thread",
+          "deleted-project-thread",
+          "fork-thread",
+          "settled-thread",
+          "stopped-thread",
+        ],
+      );
+      assert.deepStrictEqual(
+        sessions.map((row) => row.provider_session_id),
+        ["session-shared"],
+        "a session the kept stopped-thread still binds stays with it",
+      );
+      assert.equal(yield* dropResumableFamilies(database, { sharedHome }), 0);
+    }),
+  );
+
+  it.effect("refuses to drop from the shared database through a symlink or a hard link", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const sharedHome = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-shared-" });
+      const elsewhere = yield* fs.makeTempDirectoryScoped({ prefix: "migrate-dev-db-link-" });
+      const fixture = yield* createFixtureSource(sharedHome);
+      const live = path.join(sharedHome, "userdata", "statev2.sqlite");
+      yield* fs.makeDirectory(path.dirname(live), { recursive: true });
+      yield* fs.rename(fixture, live);
+      const symlink = path.join(elsewhere, "statev2.sqlite");
+      yield* fs.symlink(live, symlink);
+      // A hard link has its own path; only the file's identity gives it away.
+      const hardLink = path.join(elsewhere, "copy.sqlite");
+      yield* fs.link(live, hardLink);
+
+      for (const link of [symlink, hardLink]) {
+        const refused = yield* Effect.flip(dropResumableFamilies(link, { sharedHome }));
+        assert.equal(refused._tag, "MigrateDevDbSharedHomeError", link);
+      }
+      const threads = yield* withDatabase(
+        live,
+        Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const [row] = yield* sql<{ n: number }>`
+            SELECT COUNT(*) AS n FROM orchestration_v2_projection_threads`;
+          return Number(row?.n ?? 0);
+        }),
+      );
+      assert.equal(threads, 10, "the shared database is untouched");
     }),
   );
 

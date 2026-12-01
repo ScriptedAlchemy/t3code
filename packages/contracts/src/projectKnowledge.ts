@@ -15,6 +15,7 @@ import {
   TrimmedNonEmptyString,
 } from "./baseSchemas.ts";
 import { ProviderInstanceId } from "./providerInstance.ts";
+import { OrchestrationV2MessageProvenance } from "./messageProvenance.ts";
 import {
   OrchestrationSearchThreadsInput,
   OrchestrationSearchThreadsResult,
@@ -38,6 +39,7 @@ export const KnowledgeFactSource = Schema.Union([
 export type KnowledgeFactSource = typeof KnowledgeFactSource.Type;
 const knownKnowledgeOrigins = [
   Schema.Struct({ kind: Schema.Literal("user") }),
+  Schema.Struct({ kind: Schema.Literal("curator") }),
   Schema.Struct({
     kind: Schema.Literal("agent-thread"),
     threadId: ThreadId,
@@ -100,6 +102,16 @@ export const ProjectFactFields = Schema.Struct({
 });
 export const ProjectFactStatus = Schema.Literals(["saved", "forgotten"]);
 export type ProjectFactStatus = typeof ProjectFactStatus.Type;
+/** What a blind check said a fact is; automatic recall skips `task` and `code`. */
+export const ProjectFactVerdict = Schema.Literals(["standing", "task", "code"]);
+export type ProjectFactVerdict = typeof ProjectFactVerdict.Type;
+// "person" and "agent" are written by later versions; listing them now keeps this version decoding.
+export const ProjectFactVerdictRecord = Schema.Struct({
+  value: ProjectFactVerdict,
+  by: Schema.Literals(["check", "person", "agent"]),
+  at: IsoDateTime,
+});
+export type ProjectFactVerdictRecord = typeof ProjectFactVerdictRecord.Type;
 const FactIdentity = {
   id: ProjectFactId,
   origin: KnowledgeOrigin,
@@ -114,6 +126,8 @@ const FactIdentity = {
   // Optional so facts from older servers still decode.
   supersedes: Schema.optionalKey(Schema.NullOr(ProjectFactId)),
   supersededBy: Schema.optionalKey(Schema.NullOr(ProjectFactId)),
+  // Absent when nothing has checked the fact (it stays recallable) and from older servers.
+  verdict: Schema.optionalKey(ProjectFactVerdictRecord),
 };
 export const ActiveProjectFact = Schema.Struct({
   ...FactIdentity,
@@ -144,7 +158,12 @@ const ProjectKnowledgeMutationSchema = Schema.Union([
   }),
   Schema.Struct({ action: Schema.Literal("edit"), ...ExistingFact, ...ProjectFactFields.fields }),
   Schema.Struct({ action: Schema.Literal("forget"), ...ExistingFact }),
-  Schema.Struct({ action: Schema.Literal("feedback"), ...ExistingFact, helpful: Schema.Boolean }),
+  Schema.Struct({ action: Schema.Literal("restore"), ...ExistingFact }),
+  Schema.Struct({
+    action: Schema.Literal("feedback"),
+    ...ExistingFact,
+    helpful: Schema.Union([Schema.Boolean, Schema.Literal("irrelevant")]),
+  }),
   // Creates replacementFactId and links it to factId, which keeps its content (unlike forget).
   Schema.Struct({
     action: Schema.Literal("supersede"),
@@ -188,6 +207,8 @@ export const ProjectKnowledgeListInput = Schema.Struct({
   sourceState: Schema.optionalKey(Schema.Literal("unavailable")),
   /** Only facts saved by automatic learning. */
   origin: Schema.optionalKey(Schema.Literal("assisted")),
+  /** Only facts a verdict set aside. Send only to servers advertising projectKnowledgeStandingCheck. */
+  verdict: Schema.optionalKey(Schema.Literal("set_aside")),
 });
 export type ProjectKnowledgeListInput = typeof ProjectKnowledgeListInput.Type;
 export const KnowledgeSourceUnavailableReason = Schema.Literals([
@@ -235,6 +256,8 @@ export type ProjectFactHistoryEvent = typeof ProjectFactHistoryEvent.Type;
 export const ProjectFactHistoryEntry = Schema.Struct({
   sequence: PositiveInt,
   event: ProjectFactHistoryEvent,
+  // Keep event values readable by older clients; newer clients can name these memory actions.
+  memoryAction: Schema.optionalKey(Schema.Literals(["curated", "restored"])),
   revision: PositiveInt,
   actor: KnowledgeOrigin,
   at: IsoDateTime,
@@ -245,8 +268,10 @@ export const ProjectFactHistoryEntry = Schema.Struct({
   trustBefore: Schema.NullOr(Schema.Number),
   trustAfter: Schema.Number,
   helpful: Schema.NullOr(Schema.Boolean),
+  feedbackScope: Schema.optionalKey(Schema.Literals(["fact", "task"])),
   // The replacement for "superseded"; the replaced fact for a superseding "created".
   relatedFactId: Schema.NullOr(ProjectFactId),
+  reason: Schema.optionalKey(Schema.String),
   sourceUnavailable: Schema.NullOr(KnowledgeSourceUnavailableReason),
 });
 export type ProjectFactHistoryEntry = typeof ProjectFactHistoryEntry.Type;
@@ -303,12 +328,28 @@ export const ProjectKnowledgeStatus = Schema.Struct({
   recallThreshold: Schema.Number,
   belowRecallThreshold: NonNegativeInt,
   retrievals: NonNegativeInt,
-  feedback: Schema.Struct({ helpful: NonNegativeInt, unhelpful: NonNegativeInt }),
+  feedback: Schema.Struct({
+    helpful: NonNegativeInt,
+    unhelpful: NonNegativeInt,
+    irrelevant: Schema.optionalKey(NonNegativeInt),
+  }),
   unavailableSources: NonNegativeInt,
   unavailableSourcesCoverage: Schema.Literals(["complete", "partial"]),
   // Optional so older servers still decode.
   assistedLearning: Schema.optionalKey(
     Schema.Struct({ lastRun: Schema.NullOr(AssistedLearningRun) }),
+  ),
+  curation: Schema.optionalKey(
+    Schema.NullOr(
+      Schema.Struct({
+        status: Schema.Literals(["running", "ran", "skipped", "failed"]),
+        completedAt: Schema.NullOr(IsoDateTime),
+        reviewed: NonNegativeInt,
+        changed: NonNegativeInt,
+        skipped: NonNegativeInt,
+        reason: Schema.NullOr(Schema.String),
+      }),
+    ),
   ),
 });
 export type ProjectKnowledgeStatus = typeof ProjectKnowledgeStatus.Type;
@@ -327,6 +368,7 @@ const ProjectKnowledgeSourceSchema = Schema.Union([
     text: Schema.String,
     title: Schema.String,
     role: Schema.Literals(["user", "assistant"]),
+    provenance: Schema.optionalKey(OrchestrationV2MessageProvenance),
     /** Set when an assistant message was spoken by another model in the thread. */
     speaker: Schema.optionalKey(
       Schema.Struct({ label: TrimmedNonEmptyString, model: TrimmedNonEmptyString }),
@@ -466,6 +508,7 @@ export const ProjectKnowledgeSearchInput = Schema.Struct({
   entities: Schema.optionalKey(Labels),
   entityMatch: Schema.optionalKey(Schema.Literals(["any", "all"])),
   includeSuperseded: Schema.optionalKey(Schema.Boolean),
+  includeSetAside: Schema.optionalKey(Schema.Boolean),
   // Retrieval reinforces ranking. Browsing surfaces pass false so only
   // deliberate lookups count; omitted means true.
   recordRetrieval: Schema.optionalKey(Schema.Boolean),
@@ -520,6 +563,8 @@ export class ProjectKnowledgeError extends Schema.TaggedError<ProjectKnowledgeEr
       "invalid_cursor",
       "scoring",
       "superseded",
+      "user_required",
+      "invalid_curation",
     ]),
     projectId: ProjectId,
     factId: Schema.optionalKey(ProjectFactId),
@@ -560,6 +605,10 @@ export class ProjectKnowledgeError extends Schema.TaggedError<ProjectKnowledgeEr
         return "Project knowledge storage is unavailable.";
       case "superseded":
         return "This fact was superseded. Edit or supersede its replacement instead.";
+      case "user_required":
+        return "Only the user can restore a memory to automatic recall.";
+      case "invalid_curation":
+        return "The memory review did not match the reviewed project facts.";
     }
   }
 }

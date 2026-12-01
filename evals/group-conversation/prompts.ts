@@ -12,6 +12,7 @@ import { Tool } from "effect/ai";
 import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
 import { OrchestratorToolkit } from "../../apps/server/src/mcp/toolkits/orchestrator/tools.ts";
 import { makeSideChatContext } from "../../apps/server/src/orchestration-v2/ContextHandoffService.ts";
+import { formatHistoricalSummary } from "../../apps/server/src/orchestration-v2/ContextHandoffDelivery.ts";
 import { type GroupEntry } from "../../apps/server/src/orchestration-v2/GroupConversation.ts";
 import {
   renderPrimaryGroupNote,
@@ -36,11 +37,13 @@ export const group = (): OrchestrationV2ThreadGroup => ({
 export const delta = (entries: ReadonlyArray<Exchange>) =>
   entries.map((entry) => ({ ...entry, model: null }));
 export const digest = (entries: ReadonlyArray<Exchange>, seat = false) =>
-  makeSideChatContext({
-    parentThreadId: ThreadId.make("thread:main"),
-    digest: entries.map((entry) => `[${entry.label}] ${entry.text}`),
-    seat,
-  });
+  formatHistoricalSummary(
+    makeSideChatContext({
+      parentThreadId: ThreadId.make("thread:main"),
+      digest: entries.map((entry) => `[${entry.label}] ${entry.text}`),
+      seat,
+    }),
+  );
 
 const decodeHistoricalMessage = Schema.decodeSync(OrchestrationV2HistoricalMessage);
 export const publicHistory = (entries: ReadonlyArray<Exchange>) =>
@@ -107,6 +110,19 @@ export function behaviorMessages(fixture: BehaviorCase) {
       );
       break;
     }
+    case "seat-after-lead":
+      user(
+        [
+          digest([], true),
+          renderSeatFirstPrompt({
+            self: peer,
+            others: [primary],
+            reaction: true,
+            delta: delta([{ label: "User", text: fixture.request }, ...fixture.prior]),
+          }),
+        ].join("\n\n"),
+      );
+      break;
     case "primary-first":
       user(
         [
@@ -115,6 +131,19 @@ export function behaviorMessages(fixture: BehaviorCase) {
         ].join("\n\n"),
       );
       break;
+    case "primary-wake": {
+      const [own, ...others] = fixture.prior;
+      if (own?.label !== "Rowan") throw new Error(`${fixture.id} needs Rowan's reply first.`);
+      user(
+        [
+          renderPrimaryGroupNote({ self: primary, others: [peer], everyoneAddressed: true }),
+          fixture.request,
+        ].join("\n\n"),
+      );
+      messages.push({ role: "assistant", text: own.text });
+      user(wake(others));
+      break;
+    }
     case "primary-return":
       user(publicHistory(fixture.prior));
       user(fixture.request);

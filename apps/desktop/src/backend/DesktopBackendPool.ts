@@ -3,6 +3,7 @@ import {
   DESKTOP_UPDATE_IN_PROGRESS_TTL_MS,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -11,11 +12,13 @@ import * as FiberHandle from "effect/FiberHandle";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import * as SynchronizedRef from "effect/SynchronizedRef";
+import { msg } from "gt-i18n";
 
 import * as FileSystem from "effect/FileSystem";
 import { HttpClient } from "effect/http";
@@ -23,9 +26,11 @@ import { ChildProcessSpawner } from "effect/process";
 
 import * as DesktopBackendConfiguration from "./DesktopBackendConfiguration.ts";
 import * as DesktopBackendManager from "./DesktopBackendManager.ts";
+import * as DesktopBackendRecoveryProcess from "./DesktopBackendRecoveryProcess.ts";
 import * as DesktopHomeOwner from "./DesktopHomeOwner.ts";
 import * as DesktopEnvironment from "../app/DesktopEnvironment.ts";
 import * as DesktopObservability from "../app/DesktopObservability.ts";
+import * as DesktopManagedPolicy from "../app/DesktopManagedPolicy.ts";
 import * as DesktopState from "../app/DesktopState.ts";
 import * as DesktopAppSettings from "../settings/DesktopAppSettings.ts";
 import * as DesktopTelemetryPublisher from "../telemetry/DesktopTelemetryPublisher.ts";
@@ -34,9 +39,33 @@ import * as DesktopWindow from "../window/DesktopWindow.ts";
 import * as DesktopWslEnvironment from "../wsl/DesktopWslEnvironment.ts";
 import * as ElectronDialog from "../electron/ElectronDialog.ts";
 import * as ElectronApp from "../electron/ElectronApp.ts";
+import { m } from "../i18n/messages.ts";
 
-const { logWarning: logBackendPoolWarning } =
+const { logInfo: logBackendPoolInfo, logWarning: logBackendPoolWarning } =
   DesktopObservability.makeComponentLogger("desktop-backend-pool");
+
+const makeRecovery = Effect.gen(function* () {
+  const environment = yield* DesktopEnvironment.DesktopEnvironment;
+  const supported =
+    environment.platform === "linux" ||
+    (environment.platform === "darwin" && environment.isPackaged);
+  if (!supported) return undefined;
+  const runFork = Effect.runForkWith(yield* Effect.context<never>());
+  return DesktopBackendRecoveryProcess.make({
+    appDataDirectory: environment.appDataDirectory,
+    stateDir: environment.stateDir,
+    onRecovery: (pid) =>
+      runFork(logBackendPoolInfo("recovering a backend left by a previous desktop", { pid })),
+    onError: (operation) =>
+      runFork(logBackendPoolWarning("desktop backend recovery failed", { operation })),
+  });
+});
+
+export const recoverLocalBackend = makeRecovery.pipe(
+  Effect.flatMap((recovery) =>
+    recovery === undefined ? Effect.void : Effect.promise((signal) => recovery.recover(signal)),
+  ),
+);
 
 const decodeServerRuntime = Schema.decodeUnknownEffect(
   Schema.fromJsonString(Schema.Struct({ pid: Schema.Number, port: Schema.Number })),
@@ -74,6 +103,8 @@ export class DesktopBackendPool extends Context.Service<
     readonly get: (id: BackendInstanceId) => Effect.Effect<Option.Option<DesktopBackendInstance>>;
     readonly list: Effect.Effect<readonly DesktopBackendInstance[]>;
     readonly primary: Effect.Effect<DesktopBackendInstance>;
+    readonly attachedHomeOwner: Effect.Effect<Option.Option<DesktopHomeOwner.HomeOwnerSession>>;
+    readonly connectToHomeOwner: Effect.Effect<boolean>;
     readonly register: (
       spec: BackendInstanceSpec,
     ) => Effect.Effect<DesktopBackendInstance, DesktopBackendPoolInstanceAlreadyRegisteredError>;
@@ -124,12 +155,18 @@ export const layer = Layer.effect(
     const electronDialog = yield* ElectronDialog.ElectronDialog;
     const electronApp = yield* ElectronApp.ElectronApp;
     const appSettings = yield* DesktopAppSettings.DesktopAppSettings;
-    const { primaryBackendStartup } = yield* DesktopState.DesktopState;
+    const { primaryBackendStartup, databaseMigrationProgress } = yield* DesktopState.DesktopState;
+    const recovery = yield* makeRecovery;
     // Parent instance scopes to the pool so shutdown runs stop finalizers before the OS kills backends.
     const layerScope = yield* Scope.Scope;
     const factoryContext = yield* Effect.context<BackendInstanceFactoryRequirements>();
     const homeOwnerContext = yield* Effect.context<
-      FileSystem.FileSystem | Path.Path | DesktopEnvironment.DesktopEnvironment
+      | FileSystem.FileSystem
+      | Path.Path
+      | DesktopEnvironment.DesktopEnvironment
+      | DesktopManagedPolicy.DesktopManagedPolicy
+      | SecureRandom.SecureRandom
+      | ChildProcessSpawner.ChildProcessSpawner
     >();
 
     const updateMarkerPath = environment.path.join(
@@ -189,8 +226,8 @@ export const layer = Layer.effect(
             { reason },
           );
           yield* electronDialog.showErrorBox(
-            "WSL backend is still unavailable",
-            `${reason}\n\nT3 Code will use the Windows backend for this launch and retry WSL the next time the app starts.`,
+            m(msg("WSL backend is still unavailable")),
+            `${reason}\n\n${m(msg("T3 Code will use the Windows backend for this launch and retry WSL the next time the app starts."))}`,
           );
           yield* appSettings.applyWslWindowsFallbackInMemory;
           return true;
@@ -200,8 +237,8 @@ export const layer = Layer.effect(
           reason,
         });
         yield* electronDialog.showErrorBox(
-          "WSL backend couldn't start",
-          `${reason}\n\nFalling back to the Windows backend so T3 Code can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed.`,
+          m(msg("WSL backend couldn't start")),
+          `${reason}\n\n${m(msg("Falling back to the Windows backend so T3 Code can open. Re-enable the WSL backend from Settings > Sharing & access once the WSL distro is fixed."))}`,
         );
         // Clear wslOnly too so enabling WSL cannot restore a failed mode.
         // Keep the in-memory fallback if persistence fails.
@@ -219,11 +256,47 @@ export const layer = Layer.effect(
       },
     );
 
+    const attachedHomeOwner = yield* Ref.make(Option.none<DesktopHomeOwner.HomeOwnerSession>());
+    const connectToHomeOwner = Effect.gen(function* () {
+      const owner = yield* DesktopHomeOwner.readLiveHomeOwner();
+      const session = Option.isSome(owner)
+        ? yield* DesktopHomeOwner.authenticateHomeOwner(owner.value)
+        : Option.none();
+      if (Option.isNone(session)) {
+        yield* electronDialog.showErrorBox(
+          m(msg("This T3 home is unavailable")),
+          DesktopHomeOwner.homeOwnedMessage(owner),
+        );
+        yield* electronApp.quit;
+        return false;
+      }
+      yield* Ref.set(attachedHomeOwner, session);
+      yield* reloadStaleMain;
+      yield* desktopWindow.handleBackendReady(new URL(`http://127.0.0.1:${session.value.port}/`));
+      yield* SubscriptionRef.set(primaryBackendStartup, { _tag: "Ready" });
+      return true;
+    }).pipe(
+      Scope.provide(layerScope),
+      Effect.provideContext(homeOwnerContext),
+      Effect.orDie,
+      Effect.withSpan("desktop.backendPool.connectToHomeOwner"),
+    );
+
     const primary = yield* DesktopBackendManager.makeBackendInstance({
       id: DesktopBackendManager.PRIMARY_INSTANCE_ID,
       // Resolve lazily: startup loads persisted settings after pool initialization.
       label: configuration.resolvePrimaryLabel,
       configResolve: configuration.resolvePrimary,
+      ...(recovery === undefined
+        ? {}
+        : {
+            trackProcess: (pid) =>
+              Effect.promise(() => recovery.track(pid)).pipe(
+                Effect.map((forget) =>
+                  forget === undefined ? Effect.void : Effect.promise(forget),
+                ),
+              ),
+          }),
       // Absorb window errors so readiness can reset restartAttempt.
       onReady: (httpBaseUrl, pid) =>
         FiberHandle.run(updateMarkerWait, releaseUpdateMarker(httpBaseUrl, pid)).pipe(
@@ -239,22 +312,17 @@ export const layer = Layer.effect(
         ),
       onStartupFailure: (failure) =>
         SubscriptionRef.set(primaryBackendStartup, { _tag: "Failing", ...failure }),
+      onMigrationProgress: (progress) => Ref.set(databaseMigrationProgress, progress),
       onShutdown: () =>
         FiberHandle.clear(updateMarkerWait).pipe(
           Effect.andThen(desktopWindow.handleBackendNotReady),
         ),
       onPreflightFailed: handlePrimaryPreflightFailure,
-      onStateDirOwned: () =>
-        DesktopHomeOwner.readLiveHomeOwner().pipe(
-          Effect.flatMap((owner) =>
-            electronDialog.showErrorBox(
-              "This T3 home is unavailable",
-              DesktopHomeOwner.homeOwnedMessage(owner),
-            ),
-          ),
-          Effect.provideContext(homeOwnerContext),
-          Effect.andThen(electronApp.quit),
-        ),
+      onStateDirOwned: () => {
+        // The window may already have read the endpoint selected for the child that lost the lock.
+        reloadMainOnReady = true;
+        return connectToHomeOwner.pipe(Effect.asVoid);
+      },
     });
 
     const instancesRef = yield* SynchronizedRef.make<
@@ -389,6 +457,8 @@ export const layer = Layer.effect(
         ),
       ),
       primary: Effect.succeed(primary),
+      attachedHomeOwner: Ref.get(attachedHomeOwner),
+      connectToHomeOwner,
       register,
       unregister,
     });
@@ -414,6 +484,8 @@ export const layerTest = (
         }),
         list: Effect.succeed(Array.from(byId.values())),
         primary: Effect.succeed(primary),
+        attachedHomeOwner: Effect.succeedNone,
+        connectToHomeOwner: Effect.die("unexpected home owner"),
         register: Effect.fn("DesktopBackendPool.register")(function () {
           return Effect.die("DesktopBackendPool.layerTest does not support register");
         }),

@@ -34,6 +34,8 @@ const KNOWN_SHARED_DIRECTORIES = new Set([
   "thread-writer-locks",
 ]);
 
+// Codex writes originator-partitioned catalogs as models_cache.<originator>.json.
+const PARTITIONED_MODELS_CACHE_PATTERN = /^models_cache\.[^.]+\.json$/;
 // Finder maintains metadata separately for each directory, including shadow homes.
 const SHADOW_LOCAL_ENTRY_NAMES = new Set(["log", "memories", "tmp", ".DS_Store"]);
 // Shadow homes may create local runtime locks first; replace them with shared links because they guard shared state.
@@ -61,7 +63,10 @@ const CODEX_OVERLAY_POLICY: OverlayPolicy = {
     [
       ...new Set([
         ...KNOWN_SHARED_DIRECTORIES,
-        ...sharedNames.filter((name) => !SHADOW_LOCAL_ENTRY_NAMES.has(name)),
+        ...sharedNames.filter(
+          (name) =>
+            !SHADOW_LOCAL_ENTRY_NAMES.has(name) && !PARTITIONED_MODELS_CACHE_PATTERN.test(name),
+        ),
       ]),
     ].map((name) => ({
       name,
@@ -71,7 +76,6 @@ const CODEX_OVERLAY_POLICY: OverlayPolicy = {
   mustBeReal: ["auth.json"],
   // auth.lock guards the shadow home's private auth.json.
   healIfLinked: ["auth.lock", "models_cache.json"],
-  retired: [],
 };
 
 function resolveHomePath(path: Path.Path, home: string, value: string | undefined): string {
@@ -111,6 +115,22 @@ export const resolveCodexHomeLayout = Effect.fn("resolveCodexHomeLayout")(functi
     continuationKey: `codex:home:${sharedHomePath}`,
   };
 });
+
+// Codex accepts bundled plugins only from this path under CODEX_HOME. The shared
+// config names the original home, so shadow homes must override it through their .tmp link.
+const BUNDLED_MARKETPLACE = "openai-bundled";
+
+const quoteCliArg = (value: string) => `"${value.replace(/["\\$`]/g, "\\$&")}"`;
+
+export function codexHomeLaunchArgs(path: Path.Path, layout: CodexHomeLayout, launchArgs: string) {
+  const homePath = layout.effectiveHomePath;
+  if (layout.mode !== "authOverlay" || homePath === undefined) return launchArgs;
+  const source = path.join(homePath, ".tmp", "bundled-marketplaces", BUNDLED_MARKETPLACE);
+  const setting = `marketplaces.${BUNDLED_MARKETPLACE}.source=${JSON.stringify(source)}`;
+  const override = `-c ${quoteCliArg(setting)}`;
+  // User launch args come last so an explicit source still wins.
+  return launchArgs.length > 0 ? `${override} ${launchArgs}` : override;
+}
 
 const CodexShadowHomeContext = {
   sharedHomePath: Schema.String,
@@ -242,11 +262,33 @@ export const materializeCodexShadowHome = Effect.fn("materializeCodexShadowHome"
     );
   }
 
+  const fileSystem = yield* FileSystem.FileSystem;
+  const shadowEntryNames = yield* fileSystem.readDirectory(effectiveHomePath).pipe(
+    Effect.catchTags({
+      PlatformError: (cause) =>
+        cause.reason._tag === "NotFound"
+          ? Effect.succeed([])
+          : Effect.fail(
+              new CodexShadowHomeFileSystemError({
+                sharedHomePath: layout.sharedHomePath,
+                effectiveHomePath,
+                operation: "readDirectory",
+                path: effectiveHomePath,
+                cause,
+              }),
+            ),
+    }),
+  );
   yield* materializeHomeOverlay({
     sharedRoot: layout.sharedHomePath,
     accountDir: effectiveHomePath,
-    policy: CODEX_OVERLAY_POLICY,
-    active: true,
+    policy: {
+      ...CODEX_OVERLAY_POLICY,
+      healIfLinked: [
+        ...CODEX_OVERLAY_POLICY.healIfLinked,
+        ...shadowEntryNames.filter((name) => PARTITIONED_MODELS_CACHE_PATTERN.test(name)),
+      ],
+    },
   }).pipe(Effect.mapError(toCodexShadowHomeError));
 });
 

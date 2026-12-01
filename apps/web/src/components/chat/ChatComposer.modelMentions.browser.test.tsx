@@ -12,12 +12,14 @@ import { makeThreadFixture } from "../../test-fixtures";
 import { ChatComposer, type ChatComposerHandle, type ChatComposerProps } from "./ChatComposer";
 import { useComposerSelection } from "./useComposerSelection";
 
-vi.mock("../../state/primaryEnvironment", async () => {
+vi.mock(import("../../state/primaryEnvironment"), async (original) => {
+  const actual = await original();
   const { Atom } = await import("effect/reactivity");
   return {
+    ...actual,
     primaryEnvironmentIdAtom: Atom.make(null),
-    hostEnvironmentIdAtom: Atom.make(null),
-    themeEnvironmentIdAtom: Atom.make(null),
+    hostEnvironmentIdAtom: Atom.make<string | null>(null),
+    localEnvironmentIdAtom: Atom.make(null),
   };
 });
 
@@ -50,6 +52,7 @@ vi.mock(import("../../state/server"), async (original) => {
 
 vi.mock("./ComposerCommandMenuLayer", () => ({
   ComposerCommandMenuLayer: ({ children }: { children: ReactNode }) => children,
+  DeferredComposerCommandMenuLayer: ({ children }: { children: ReactNode }) => children,
 }));
 
 vi.mock("./ComposerControlsBar", () => ({ ComposerControlsBar: () => null }));
@@ -194,6 +197,7 @@ function setup() {
     onRemoveEditingQueuedAttachment: noop,
     onCompactContext: noop,
     onSend: noop,
+    onSteerNextQueuedMessage: () => false,
     onResume: noop,
     onInterrupt: noop,
     onImplementPlanInNewThread: noop,

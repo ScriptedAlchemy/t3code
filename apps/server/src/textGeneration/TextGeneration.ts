@@ -28,6 +28,10 @@ import * as TextGenerators from "./TextGenerators.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 
 export type {
+  ProjectMemoryCurationFact,
+  ProjectMemoryCurationDecision,
+  ProjectMemoryCurationInput,
+  ProjectMemoryCurationResult,
   ConversationSummaryGenerationInput,
   ConversationSummaryGenerationResult,
   KnowledgeCandidatesGenerationInput,
@@ -46,9 +50,19 @@ export type {
   TranscriptionPostProcessingResult,
 } from "@t3tools/provider-core/server/textGeneration";
 
-export class TextGeneration extends Context.Service<TextGeneration, ProviderTextGeneration>()(
-  "t3/textGeneration/TextGeneration",
-) {}
+export class TextGeneration extends Context.Service<
+  TextGeneration,
+  ProviderTextGeneration & {
+    /** Whether the instance runs the operation; unsupported is permanent, unlike a failed call. */
+    readonly supportsOperation: (
+      operation: TextGenerationOperation,
+      instanceId: ProviderInstanceId,
+    ) => Effect.Effect<boolean>;
+  }
+>()("t3/textGeneration/TextGeneration") {}
+
+const supports = (instance: ProviderInstance, operation: TextGenerationOperation) =>
+  instance.textGeneration.supportedOperations.includes(operation);
 
 const resolveInstance = Effect.fn("TextGeneration.resolveInstance")(function* (
   registry: ProviderInstanceRegistry.ProviderInstanceRegistry["Service"],
@@ -63,13 +77,20 @@ const resolveInstance = Effect.fn("TextGeneration.resolveInstance")(function* (
       detail: `No provider instance registered for id '${instanceId}'.`,
     });
   }
-  if (!instance.textGeneration.supportedOperations.includes(operation)) {
+  if (!supports(instance, operation)) {
     return yield* new TextGenerationError({
       operation,
-      detail: `Provider '${instanceId}' does not support this text generation operation. Choose a model from a provider that supports it.`,
+      detail:
+        operation === "generateConversationSummary"
+          ? `Provider '${instanceId}' does not support isolated conversation summaries. Choose another model in Settings → Threads → Text generation.`
+          : `Provider '${instanceId}' does not support this text generation operation. Choose a model from a provider that supports it.`,
     });
   }
-  if (operation === "generateKnowledgeCandidates") {
+  if (
+    operation === "generateKnowledgeCandidates" ||
+    operation === "checkFactStanding" ||
+    operation === "curateProjectMemory"
+  ) {
     const snapshot = yield* instance.snapshot.getSnapshot;
     if (exhaustedUsageWindow(snapshot, DateTime.toEpochMillis(yield* DateTime.now), model)) {
       return yield* new TextGenerationError({
@@ -79,7 +100,7 @@ const resolveInstance = Effect.fn("TextGeneration.resolveInstance")(function* (
       });
     }
   }
-  if (operation === "generateModelEvaluation") {
+  if (operation === "generateModelEvaluation" || operation === "curateProjectMemory") {
     const snapshot = yield* instance.snapshot.getSnapshot;
     if (
       !instance.enabled ||
@@ -92,7 +113,9 @@ const resolveInstance = Effect.fn("TextGeneration.resolveInstance")(function* (
       return yield* new TextGenerationError({
         operation,
         detail:
-          "The selected evaluator is unavailable. Choose an enabled, installed, authenticated provider that supports blind evaluation.",
+          operation === "curateProjectMemory"
+            ? "The selected memory model is unavailable. Choose an enabled, installed, authenticated provider that supports isolated memory curation."
+            : "The selected evaluator is unavailable. Choose an enabled, installed, authenticated provider that supports blind evaluation.",
       });
     }
   }
@@ -136,9 +159,11 @@ export const make = Effect.gen(function* () {
     );
     const now = DateTime.toEpochMillis(yield* DateTime.now);
     const selected = snapshots.find((provider) => provider.instanceId === selection.instanceId);
+    const selectedDisabled = selected?.enabled === false;
     // Only a failed probe counts: a pending one is also not installed yet.
     const unusable =
       textGeneratorCannotRun ||
+      selectedDisabled ||
       (selected?.enabled === true &&
         (!isProviderTextGenerationCapable(selected) ||
           selected.models.find((model) => model.slug === selection.model)
@@ -156,13 +181,14 @@ export const make = Effect.gen(function* () {
             }),
         ),
       );
-      selection =
+      const rejected = selection;
+      const fallbackWhere = (sameInstance: boolean) =>
         fallbackTextGenerationModelSelection(
           settings.providerInstances,
           (instanceId, driver, model) => {
             const provider = snapshots.find((candidate) => candidate.instanceId === instanceId);
             return (
-              instanceId !== selection.instanceId &&
+              (sameInstance ? model !== rejected.model : instanceId !== rejected.instanceId) &&
               provider?.enabled === true &&
               resolveProjectProviderInstanceEnabled(settings, projectId ?? null, instanceId) &&
               provider.installed &&
@@ -170,18 +196,29 @@ export const make = Effect.gen(function* () {
               provider.status !== "error" &&
               isProviderAvailable(provider) &&
               isProviderTextGenerationCapable(provider) &&
+              provider.models.find((candidate) => candidate.slug === model)
+                ?.supportsTextGeneration !== false &&
               (operation !== "generateReviewGuide" || INVESTIGATING_DRIVERS.has(driver)) &&
               !exhaustedUsageWindow(provider, now, model)
             );
           },
           { defaultModelSelection: settings.defaultModelSelection },
-        ) ?? selection;
+        );
+      // Another instance first; the rejected instance's other models only when none qualifies.
+      selection = fallbackWhere(false) ?? fallbackWhere(true) ?? selection;
     }
     if (textGeneratorCannotRun && selection.instanceId === textGeneratorId) {
       return yield* new TextGenerationError({
         operation,
         detail:
-          "Review guides need a coding agent that can read the checkout. None is ready. Pick Codex or Claude as the review guide model in Settings → Source control.",
+          "Review guides need a coding agent that can read the checkout. None is ready. Pick Codex or Claude as the review guide model in Settings → Source control & issues.",
+      });
+    }
+    if (selectedDisabled && selection.instanceId === selected.instanceId) {
+      return yield* new TextGenerationError({
+        operation,
+        detail:
+          "No text generation provider is available. Enable a provider that can generate text in Settings → Providers.",
       });
     }
     return yield* installationGate.execute(
@@ -192,6 +229,17 @@ export const make = Effect.gen(function* () {
     );
   });
   return TextGeneration.of({
+    supportsOperation: Effect.fn("TextGeneration.supportsOperation")(
+      function* (operation, instanceId) {
+        if (
+          operation === "curateProjectMemory" &&
+          (yield* textGenerators.runner(instanceId)) !== undefined
+        )
+          return true;
+        const instance = yield* registry.getInstance(instanceId);
+        return instance !== undefined && supports(instance, operation);
+      },
+    ),
     generateModelEvaluation: Effect.fn("TextGeneration.generateModelEvaluation")(function* (input) {
       const textGenerator = yield* textGenerators.runner(input.modelSelection.instanceId);
       const judge =
@@ -251,6 +299,30 @@ export const make = Effect.gen(function* () {
         );
       },
     ),
+    checkFactStanding: Effect.fn("TextGeneration.checkFactStanding")(function (input) {
+      return resolveInstance(
+        registry,
+        "checkFactStanding",
+        input.modelSelection.instanceId,
+        input.modelSelection.model,
+      ).pipe(Effect.flatMap((textGeneration) => textGeneration.checkFactStanding(input)));
+    }),
+    curateProjectMemory: Effect.fn("TextGeneration.curateProjectMemory")(function* (input) {
+      const textGenerator = yield* textGenerators.runner(input.modelSelection.instanceId);
+      const curator =
+        textGenerator === undefined
+          ? yield* resolveInstance(
+              registry,
+              "curateProjectMemory",
+              input.modelSelection.instanceId,
+              input.modelSelection.model,
+            )
+          : TextGenerationOperations.fromRunner("TextGenerator", textGenerator, {
+              supportsInvestigation: false,
+              supportsBlindEvaluation: true,
+            });
+      return yield* curator.curateProjectMemory(input);
+    }),
     generateConversationSummary: Effect.fn("TextGeneration.generateConversationSummary")(
       function (input) {
         return resolveInstance(

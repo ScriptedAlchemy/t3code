@@ -15,7 +15,6 @@ import * as Effect from "effect/Effect";
 import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
@@ -399,64 +398,6 @@ const observeAuth = Effect.fn("ProviderAuthService.test.observeAuth")(function* 
   return { states, fiber };
 });
 
-describe("ProviderAuthService.readStaticCredential", () => {
-  const credential = { name: "CURSOR_API_KEY", value: "key" };
-  const unused = () => Effect.die("not reachable through readStaticCredential");
-  const controller = (
-    exportStaticCredential?: ProviderAuthService.ProviderAuthController["exportStaticCredential"],
-  ): ProviderAuthService.ProviderAuthController => ({
-    start: unused,
-    complete: unused,
-    cancel: unused,
-    logout: unused,
-    subscribe: () => Stream.empty,
-    ...(exportStaticCredential === undefined ? {} : { exportStaticCredential }),
-  });
-  const makeService = (instances: ReadonlyArray<ProviderInstance>) =>
-    ProviderAuthService.makeProviderAuthService.pipe(
-      Effect.provide(
-        Layer.mergeAll(
-          Layer.mock(ProviderInstanceRegistry.ProviderInstanceRegistry)({
-            getInstance: (id) =>
-              Effect.succeed(instances.find((instance) => instance.instanceId === id)),
-          }),
-          Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
-          Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({}),
-        ),
-      ),
-    );
-
-  it.effect("hands out the driver's static credential and none where there is no hook", () =>
-    Effect.gen(function* () {
-      const service = yield* makeService([
-        makeInstance({
-          instanceId,
-          enabled: true,
-          auth: controller(Effect.succeedSome(credential)),
-        }),
-        makeInstance({ instanceId: otherInstanceId, enabled: true, auth: controller() }),
-        makeInstance({ instanceId: unsupportedInstanceId, enabled: true }),
-      ]);
-      assert.deepStrictEqual(
-        yield* service.readStaticCredential({ instanceId }),
-        Option.some(credential),
-      );
-      assert.deepStrictEqual(
-        yield* service.readStaticCredential({ instanceId: otherInstanceId }),
-        Option.none(),
-      );
-      assert.deepStrictEqual(
-        yield* service.readStaticCredential({ instanceId: unsupportedInstanceId }),
-        Option.none(),
-      );
-      assert.deepStrictEqual(
-        yield* service.readStaticCredential({ instanceId: ProviderInstanceId.make("missing") }),
-        Option.none(),
-      );
-    }),
-  );
-});
-
 describe("ProviderAuthService", () => {
   it.effect(
     "stops sessions sharing credentials and invalidates their processes before logout",
@@ -738,6 +679,32 @@ describe("ProviderAuthService", () => {
     }),
   );
 
+  it.effect("refuses a chat sign-out that no person sent", () =>
+    Effect.gen(function* () {
+      const { service, actions } = yield* makeHarness({});
+      const error = yield* Effect.flip(
+        service.tryHandlePromptCommand({
+          instanceId,
+          text: "/logout",
+          hasAttachments: false,
+          sentByPerson: false,
+        }),
+      );
+
+      assert.strictEqual(error.operation, "logout");
+      assert.deepStrictEqual(actions, []);
+      // Any other prompt still goes to the provider.
+      assert.isFalse(
+        yield* service.tryHandlePromptCommand({
+          instanceId,
+          text: "hello",
+          hasAttachments: false,
+          sentByPerson: false,
+        }),
+      );
+    }),
+  );
+
   it.effect("does not log out or consume the command when stopping a session fails", () =>
     Effect.gen(function* () {
       const { service, actions, released } = yield* makeHarness({
@@ -746,7 +713,12 @@ describe("ProviderAuthService", () => {
         stopError: true,
       });
       const error = yield* Effect.flip(
-        service.tryHandlePromptCommand({ instanceId, text: "/logout", hasAttachments: false }),
+        service.tryHandlePromptCommand({
+          instanceId,
+          text: "/logout",
+          hasAttachments: false,
+          sentByPerson: true,
+        }),
       );
 
       assert.instanceOf(error, ProviderSetupError);
@@ -781,7 +753,12 @@ it.effect("queued logout prompts resolve the current controller after provider r
     yield* Deferred.await(entered);
     observeLookup = true;
     const queued = yield* harness.service
-      .tryHandlePromptCommand({ instanceId, text: "/logout", hasAttachments: false })
+      .tryHandlePromptCommand({
+        instanceId,
+        text: "/logout",
+        hasAttachments: false,
+        sentByPerson: true,
+      })
       .pipe(Effect.forkChild);
     yield* Deferred.await(lookup);
     let replacementLoggedOut = false;
@@ -846,6 +823,7 @@ it.effect.each(["start", "logout", "prompt"] as const)(
                 instanceId,
                 text: "/logout",
                 hasAttachments: false,
+                sentByPerson: true,
               });
       const running = yield* operation.pipe(Effect.forkChild);
       yield* Deferred.await(checked);

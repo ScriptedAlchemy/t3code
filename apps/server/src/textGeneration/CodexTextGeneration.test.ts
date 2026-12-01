@@ -1,4 +1,5 @@
 import {
+  DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER,
   ProjectId,
   ProviderDriverKind,
   type ModelSelection,
@@ -29,6 +30,7 @@ import { CodexSettings, ProviderInstanceId } from "@t3tools/contracts";
 import * as ServerConfig from "../config.ts";
 import { makeProcessProbe, processProbeSource } from "../testUtils/processProbe.ts";
 import * as TextGeneration from "./TextGeneration.ts";
+import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import * as TextGenerators from "./TextGenerators.ts";
 import { makeCodexTextGeneration } from "./CodexTextGeneration.ts";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
@@ -62,8 +64,10 @@ interface FakeCodexInput {
   mcpServers?: ReadonlyArray<{ name: string; enabled: boolean }> | number;
   requiredCwd?: string;
   requireInstructions?: string;
-  requireIsolatedHome?: boolean;
+  forbidInstructions?: string;
+  requireIsolatedHome?: boolean | "empty routing";
   requireMcpServersOff?: ReadonlyArray<string>;
+  requireOriginator?: string;
 }
 
 function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
@@ -81,8 +85,10 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
     mcpServers: input.mcpServers ?? [],
     requiredCwd: input.requiredCwd ?? null,
     requireInstructions: input.requireInstructions ?? null,
+    forbidInstructions: input.forbidInstructions ?? null,
     requireIsolatedHome: input.requireIsolatedHome ?? false,
     requireMcpServersOff: input.requireMcpServersOff ?? [],
+    requireOriginator: input.requireOriginator ?? null,
     stderr: input.stderr ?? null,
     output: input.output,
     events: input.events ?? [],
@@ -141,7 +147,11 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         "  const home = process.env.CODEX_HOME;",
         '  if (NodeFS.existsSync(home + "/AGENTS.md")) fail("inherited global instructions", 12);',
         '  const config = NodeFS.readFileSync(home + "/config.toml", "utf8");',
-        '  if (!config.includes(\'model_provider = "private"\') || !config.includes(\'base_url = "http://127.0.0.1:1/v1"\') || config.includes("developer_instructions")) fail("incorrect isolated routing", 13);',
+        '  if (check.requireIsolatedHome === "empty routing") {',
+        '    if (config.trim() !== "") fail("expected empty isolated routing", 13);',
+        "  } else {",
+        '    if (!config.includes(\'model_provider = "private"\') || !config.includes(\'base_url = "http://127.0.0.1:1/v1"\') || config.includes("developer_instructions")) fail("incorrect isolated routing", 13);',
+        "  }",
         '  if (!NodeFS.lstatSync(home + "/auth.json").isSymbolicLink() || !NodeFS.lstatSync(home + "/auth.lock").isSymbolicLink()) fail("credential identity was split", 14);',
         '  const auth = NodeFS.realpathSync(home + "/auth.json");',
         '  NodeFS.writeFileSync(auth + ".new", "rotated-login");',
@@ -181,8 +191,12 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         "for (const name of check.requireMcpServersOff) {",
         '  if (!offServers.has(name)) fail("MCP server left on: " + name, 13);',
         "}",
+        "if (check.requireOriginator !== null && process.env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE !== check.requireOriginator) {",
+        '  fail("unexpected originator: " + process.env.CODEX_INTERNAL_ORIGINATOR_OVERRIDE, 14);',
+        "}",
         'if (check.requiredCwd !== null && process.cwd() !== check.requiredCwd) fail("cannot inspect checkout", 10);',
         'if (check.requireInstructions !== null && !instructions.includes(check.requireInstructions)) fail("missing writer task", 11);',
+        'if (check.forbidInstructions !== null && instructions.includes(check.forbidInstructions)) fail("inherited developer instructions", 11);',
         'for (const arg of check.requiredArgs) if (!originalArgs.includes(` ${arg} `)) fail("missing arg: " + arg, 8);',
         "if (check.requireArg !== null && !originalArgs.includes(` ${check.requireArg} `)) {",
         '  fail("missing arg: " + check.requireArg, 8);',
@@ -233,7 +247,7 @@ function withFakeCodexEnv<A, E, R>(
     managedRuntime?: boolean;
     configToml?: string;
   },
-  effectFn: (textGeneration: TextGeneration.TextGeneration["Service"]) => Effect.Effect<A, E, R>,
+  effectFn: (textGeneration: ProviderTextGeneration) => Effect.Effect<A, E, R>,
 ) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -561,21 +575,184 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
     ),
   );
 
-  it.effect("keeps checkout instructions out of automatic memory extraction", () =>
-    withFakeCodexEnv(
-      {
-        output: JSON.stringify({ candidates: [] }),
+  it.effect("keeps checkout and global instructions out of automatic memory extraction", () =>
+    Effect.gen(function* () {
+      const modelSelection = createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna");
+      const isolation = {
         requireArg: "--config project_doc_max_bytes=0",
         requiredCwd: process.cwd(),
+        requireIsolatedHome: "empty routing" as const,
+        configToml: 'developer_instructions = "Unrelated user instructions."\n',
+        disabledFeatures: ["plugins", "apps", "shell_tool", "unified_exec", "skill_search"],
+      };
+      yield* withFakeCodexEnv(
+        { ...isolation, output: JSON.stringify({ candidates: [] }) },
+        (textGeneration) =>
+          textGeneration.generateKnowledgeCandidates({
+            cwd: process.cwd(),
+            modelSelection,
+            runOutcome: "completed",
+            messages: [{ ref: "M1", role: "user", text: "Use the shared test runner." }],
+          }),
+      );
+    }),
+  );
+
+  it.effect.each([
+    "file login",
+    "empty routing",
+    "tool activity",
+    "keyring login",
+    "keyring MCP discovery unavailable",
+  ] as const)("checks fact standing blind (%s)", (state) => {
+    const keyring = state.startsWith("keyring");
+    const emptyRouting = state === "empty routing";
+    const discoveryUnavailable = state === "keyring MCP discovery unavailable";
+    const answer = { results: [{ ref: 1, verdict: "standing", selfContained: true }] };
+    return withFakeCodexEnv(
+      {
+        output: JSON.stringify(answer),
+        configToml: emptyRouting
+          ? 'developer_instructions = "Do not inherit"\n[mcp_servers.augmenter]\ncommand = "must-not-run"\n'
+          : `${keyring ? 'cli_auth_credentials_store = "keyring"\n' : ""}profile = "private"\ndeveloper_instructions = "Do not inherit"\n[profiles.private]\nmodel_provider = "private"\n[model_providers.private]\nbase_url = "http://127.0.0.1:1/v1"\nwire_api = "responses"\n`,
+        ...(keyring
+          ? {
+              launchArgs: "--config 'developer_instructions=\"Do not inherit\"'",
+              mcpServers: discoveryUnavailable ? 2 : [{ name: "augmenter", enabled: true }],
+              requireMcpServersOff: discoveryUnavailable ? [] : ["augmenter"],
+              forbidInstructions: "Do not inherit",
+            }
+          : { requireIsolatedHome: emptyRouting ? "empty routing" : true }),
+        requireArg: "--config project_doc_max_bytes=0",
+        disabledFeatures: ["plugins", "apps", "shell_tool", "unified_exec", "hooks", "view_image"],
+        events: [
+          {
+            type: "item.completed",
+            item:
+              state === "tool activity"
+                ? { type: "command_execution", command: "cat /secret" }
+                : { type: "agent_message", text: JSON.stringify(answer) },
+          },
+        ],
       },
       (textGeneration) =>
-        textGeneration.generateKnowledgeCandidates({
-          cwd: process.cwd(),
-          modelSelection: createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna"),
-          runOutcome: "completed",
-          messages: [{ ref: "M1", role: "user", text: "Use the shared test runner." }],
+        Effect.gen(function* () {
+          const exit = yield* textGeneration
+            .checkFactStanding({
+              cwd: process.cwd(),
+              modelSelection: createModelSelection(ProviderInstanceId.make("codex"), "gpt-6-luna"),
+              statements: [{ kind: "convention", content: "Acme uses the shared test runner." }],
+            })
+            .pipe(Effect.exit);
+          if (state === "tool activity" || discoveryUnavailable)
+            expect(Exit.isFailure(exit) ? Cause.pretty(exit.cause) : "").toContain(
+              discoveryUnavailable ? "MCP" : "tool activity",
+            );
+          else expect(Exit.isSuccess(exit) ? exit.value : exit).toEqual({ verdicts: ["standing"] });
         }),
-    ),
+    );
+  });
+
+  it.effect.each(["file login", "keyring login", "tool activity"] as const)(
+    "isolates memory curation from home instructions and tools (%s)",
+    (state) => {
+      const answer = { decisions: [] };
+      return withFakeCodexEnv(
+        {
+          output: JSON.stringify(answer),
+          configToml: `${state === "keyring login" ? 'cli_auth_credentials_store = "keyring"\n' : ""}model_provider = "private"\ndeveloper_instructions = "Do not inherit"\n[model_providers.private]\nbase_url = "http://127.0.0.1:1/v1"\nwire_api = "responses"\n`,
+          requireIsolatedHome: state !== "keyring login",
+          requireArg: "--config project_doc_max_bytes=0",
+          disabledFeatures: [
+            "plugins",
+            "apps",
+            "shell_tool",
+            "unified_exec",
+            "hooks",
+            "view_image",
+          ],
+          events: [
+            {
+              type: "item.completed",
+              item:
+                state === "tool activity"
+                  ? { type: "command_execution", command: "cat /secret" }
+                  : { type: "agent_message", text: JSON.stringify(answer) },
+            },
+          ],
+        },
+        (textGeneration) =>
+          Effect.gen(function* () {
+            const result = yield* textGeneration
+              .curateProjectMemory({
+                cwd: process.cwd(),
+                modelSelection: createModelSelection(
+                  ProviderInstanceId.make("codex"),
+                  "gpt-6-luna",
+                ),
+                facts: [
+                  {
+                    id: "fact",
+                    revision: 1,
+                    kind: "convention",
+                    content: "Acme uses pnpm.",
+                    sources: [],
+                    protected: false,
+                  },
+                ],
+              })
+              .pipe(Effect.exit);
+            if (state !== "file login")
+              expect(Exit.isFailure(result) ? Cause.pretty(result.cause) : "").toContain(
+                state === "keyring login" ? "Keyring login cannot be isolated" : "tool activity",
+              );
+            else expect(Exit.isSuccess(result) ? result.value : result).toEqual(answer);
+          }),
+      );
+    },
+  );
+
+  it.effect.each(["file login", "keyring login"] as const)(
+    "isolates conversation summaries without changing their model (%s)",
+    (login) => {
+      const summary = { statements: [{ text: "The user asked for a rename.", citations: ["M1"] }] };
+      return withFakeCodexEnv(
+        {
+          output: JSON.stringify(summary),
+          models: ["other-default-model"],
+          defaultModel: "other-default-model",
+          configToml: `${login === "keyring login" ? 'cli_auth_credentials_store = "keyring"\n' : ""}model_provider = "private"\ndeveloper_instructions = "Do not inherit"\n[model_providers.private]\nbase_url = "http://127.0.0.1:1/v1"\nwire_api = "responses"\n`,
+          requireIsolatedHome: login === "file login",
+          requireArg: "--model gpt-6-luna",
+          requiredArgs: ["--config project_doc_max_bytes=0"],
+          disabledFeatures: ["plugins", "apps", "shell_tool", "unified_exec", "skill_search"],
+          events: [
+            {
+              type: "item.completed",
+              item: { type: "agent_message", text: JSON.stringify(summary) },
+            },
+          ],
+        },
+        (textGeneration) =>
+          Effect.gen(function* () {
+            const result = yield* textGeneration
+              .generateConversationSummary({
+                cwd: process.cwd(),
+                modelSelection: createModelSelection(
+                  ProviderInstanceId.make("codex"),
+                  "gpt-6-luna",
+                ),
+                messages: [{ ref: "M1", role: "user", text: "Rename parseDate." }],
+              })
+              .pipe(Effect.exit);
+            if (login === "keyring login")
+              expect(Exit.isFailure(result) ? Cause.pretty(result.cause) : "").toContain(
+                "Keyring login cannot be isolated",
+              );
+            else expect(Exit.isSuccess(result) ? result.value : result).toEqual(summary);
+          }),
+      );
+    },
   );
 
   it.effect("preserves custom PR instructions while allowing checkout inspection", () =>
@@ -677,12 +854,13 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
     ),
   );
 
-  it.effect("keeps plugins and apps off over launch args that turn them on", () =>
+  it.effect("keeps plugins, apps, and connectors off over launch args that turn them on", () =>
     withFakeCodexEnv(
       {
         output: JSON.stringify({ title: "Remove default shapes" }),
-        launchArgs: "--config features.plugins=true --config features.apps=true",
-        disabledFeatures: ["plugins", "apps"],
+        launchArgs:
+          "--config features.plugins=true --config features.apps=true --config features.connectors=true",
+        disabledFeatures: ["plugins", "apps", "connectors"],
       },
       (textGeneration) =>
         Effect.gen(function* () {
@@ -712,6 +890,21 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             modelSelection: DEFAULT_TEST_MODEL_SELECTION,
           });
           expect(result.title).toBe("Hookless title");
+        }),
+    ),
+  );
+
+  it.effect("identifies codex exec as T3 Code", () =>
+    withFakeCodexEnv(
+      { output: JSON.stringify({ title: "Live title" }), requireOriginator: "T3 Code" },
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const result = yield* textGeneration.generateThreadTitle({
+            cwd: process.cwd(),
+            message: "Name this thread",
+            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+          });
+          expect(result.title).toBe("Live title");
         }),
     ),
   );
@@ -836,10 +1029,14 @@ const PREFLIGHT_PRIMARY_STATES = [
   "exhausted",
   "not installed",
   "not installed, fallback disabled for project",
+  "not installed, fallback model cannot generate text",
   "signed out",
   "signed out, fallback failed",
   "cannot generate text",
   "model cannot generate text",
+  "disabled",
+  "disabled, thread default model cannot generate text",
+  "disabled, fallback disabled for project",
 ] as const;
 
 it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (primaryState) =>
@@ -900,6 +1097,24 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
               ],
             }
           : {}),
+        ...((primaryState === "not installed, fallback model cannot generate text" ||
+          primaryState === "disabled, thread default model cannot generate text") &&
+        instanceId === fallback
+          ? {
+              models: [
+                {
+                  slug: threadDefault.model,
+                  name: threadDefault.model,
+                  isCustom: true,
+                  supportsTextGeneration: false,
+                  capabilities: null,
+                },
+              ],
+            }
+          : {}),
+        ...(primaryState.startsWith("disabled") && instanceId === primary
+          ? { enabled: false, status: "disabled" }
+          : {}),
         ...(primaryState === "exhausted" && instanceId === primary
           ? {
               usageLimits: {
@@ -943,7 +1158,7 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
               },
             },
             defaultModelSelection: threadDefault,
-            ...(primaryState === "not installed, fallback disabled for project"
+            ...(primaryState.endsWith("fallback disabled for project")
               ? {
                   projectSettingsOverrides: {
                     [projectId]: { providerInstances: { [fallback]: { enabled: false } } },
@@ -959,22 +1174,38 @@ it.effect.each(PREFLIGHT_PRIMARY_STATES)("text generation preflight: %s", (prima
         ),
       ),
     );
-    expect(
-      yield* service.generateThreadTitle({
+    const generated = yield* service
+      .generateThreadTitle({
         cwd: "/tmp",
         message: "hello",
         linkedContext: "",
-        modelSelection: selection,
+        modelSelection:
+          primaryState === "disabled, thread default model cannot generate text"
+            ? threadDefault
+            : selection,
         projectId,
-      }),
-    ).toEqual({ title: "Generated title" });
+      })
+      .pipe(Effect.exit);
+    if (primaryState === "disabled, fallback disabled for project") {
+      expect(Exit.isFailure(generated)).toBe(true);
+      expect(calls).toEqual([]);
+      return;
+    }
+    expect(generated).toEqual(Exit.succeed({ title: "Generated title" }));
     expect(calls).toEqual([
       primaryState === "ready" ||
       primaryState === "pending" ||
       primaryState === "not installed, fallback disabled for project" ||
       primaryState === "signed out, fallback failed"
         ? selection
-        : threadDefault,
+        : primaryState === "not installed, fallback model cannot generate text" ||
+            primaryState === "disabled, thread default model cannot generate text"
+          ? {
+              instanceId: fallback,
+              model:
+                DEFAULT_TEXT_GENERATION_MODEL_BY_PROVIDER[ProviderDriverKind.make("claudeAgent")],
+            }
+          : threadDefault,
     ]);
   }),
 );
@@ -1049,6 +1280,7 @@ it.effect(
         );
       const input = {
         cwd: "/tmp",
+        projectCwd: "/tmp",
         number: 1,
         title: "Change",
         description: "",

@@ -1,14 +1,7 @@
-import {
-  EnvironmentId,
-  type InferenceProviderConfig,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  type ServerSettings,
-} from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
-  nativeAccountProviders,
   normalizeProviderAccentColor,
   providerAccentForegroundColor,
   providerInstanceInitials,
@@ -18,65 +11,34 @@ import {
 const codex = ProviderDriverKind.make("codex");
 const acpRegistry = ProviderDriverKind.make("acpRegistry");
 
-describe("nativeAccountProviders", () => {
-  it("keeps native accounts for additive routes and hides accounts replaced by an active route", () => {
-    const route = {
-      inferenceEnabled: true,
-      inferenceHostId: EnvironmentId.make("inference-host"),
-      inferenceHostLabel: "Inference host",
-      inferenceBaseUrl: "https://host.example/v1",
-      inferenceKey: "route-key",
-      inferenceModels: ["host-model"],
-      inferenceHomePath: "/state/inference",
-    } satisfies InferenceProviderConfig;
-    const instances = {
-      [ProviderInstanceId.make("codex")]: { driver: codex, config: route },
-      [ProviderInstanceId.make("claudeAgent")]: {
-        driver: ProviderDriverKind.make("claudeAgent"),
-        config: route,
-      },
-      [ProviderInstanceId.make("pi")]: { driver: ProviderDriverKind.make("pi"), config: route },
-      [ProviderInstanceId.make("opencode")]: {
-        driver: ProviderDriverKind.make("opencode"),
-        config: route,
-      },
-      [ProviderInstanceId.make("codex_native")]: { driver: codex, config: {} },
-      [ProviderInstanceId.make("codex_disabled")]: {
-        driver: codex,
-        config: { ...route, inferenceEnabled: false },
-      },
-      [ProviderInstanceId.make("codex_incomplete")]: {
-        driver: codex,
-        config: { inferenceEnabled: true },
-      },
-    } satisfies ServerSettings["providerInstances"];
-    const providers = [
-      ...Object.entries(instances).map(([id, instance]) => ({
-        instanceId: ProviderInstanceId.make(id),
-        driver: instance.driver,
-      })),
-      { instanceId: ProviderInstanceId.make("cursor"), driver: ProviderDriverKind.make("cursor") },
-    ];
-
-    expect(
-      nativeAccountProviders(providers, instances).map((provider) => provider.instanceId),
-    ).toEqual(["pi", "opencode", "cursor"]);
-  });
-});
-
 describe("providerInstanceInitials", () => {
-  it("treats punctuation as a word break but keeps apostrophes between letters", () => {
+  it("treats punctuation and camel-case humps as word breaks but keeps apostrophes between letters", () => {
     expect(providerInstanceInitials("Codex (hub)")).toBe("CH");
     expect(providerInstanceInitials("work_codex")).toBe("WC");
     expect(providerInstanceInitials("Theo's Codex")).toBe("TC");
     expect(providerInstanceInitials("Codex 'hub'")).toBe("CH");
     expect(providerInstanceInitials("‘hub’")).toBe("HU");
     expect(providerInstanceInitials("(hub)")).toBe("HU");
+    expect(providerInstanceInitials("ClaudeProx")).toBe("CP");
+    expect(providerInstanceInitials("ClaudeAPI")).toBe("CA");
+    expect(providerInstanceInitials("API")).toBe("AP");
+    expect(providerInstanceInitials("ClaudeProx Work")).toBe("CW");
+    expect(providerInstanceInitials("(ClaudeProx)")).toBe("CP");
   });
 
   it("keeps an emoji whole instead of splitting its surrogate pair", () => {
     expect(providerInstanceInitials("😀 Work")).toBe("😀W");
     expect(providerInstanceInitials("😀")).toBe("😀");
+  });
+
+  it("normalizes decomposed accents before extracting initials", () => {
+    expect(providerInstanceInitials("E\u0301clair")).toBe("ÉC");
+    expect(providerInstanceInitials("E\u0301clair Pro")).toBe("ÉP");
+  });
+
+  it("keeps combining marks that have no precomposed form on their letter", () => {
+    expect(providerInstanceInitials("हिन्दी Codex")).toBe("हिC");
+    expect(providerInstanceInitials("ที่บ้าน")).toBe("ที่บ้");
   });
 });
 

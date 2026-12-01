@@ -16,16 +16,20 @@ import * as TestClock from "effect/testing/TestClock";
 import * as NetService from "@t3tools/shared/Net";
 import { beforeEach, expect } from "vite-plus/test";
 
+import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as OpenCodeRuntime from "./OpenCodeRuntime.ts";
 import * as OpenCodeServerOwner from "./OpenCodeServerOwner.ts";
 import * as OpenCodeTextGeneration from "./textGeneration.ts";
 import type { ProviderTextGenerationRuntime } from "@t3tools/provider-core/server/textGeneration";
+import { DEFAULT_VARIANT_CHOICE_ID } from "@t3tools/shared/model";
 
 const runtimeMock = {
   state: {
     startCalls: [] as string[],
     startEnvironments: [] as Array<NodeJS.ProcessEnv | undefined>,
+    startDirectories: [] as string[],
+    clientDirectories: [] as Array<string | undefined>,
     promptUrls: [] as string[],
     promptParts: [] as ReadonlyArray<unknown>[],
     promptInputs: [] as Array<Parameters<OpencodeClient["session"]["prompt"]>[0]>,
@@ -61,6 +65,8 @@ const runtimeMock = {
   reset() {
     this.state.startCalls.length = 0;
     this.state.startEnvironments.length = 0;
+    this.state.startDirectories.length = 0;
+    this.state.clientDirectories.length = 0;
     this.state.promptUrls.length = 0;
     this.state.promptParts.length = 0;
     this.state.promptInputs.length = 0;
@@ -81,12 +87,13 @@ const runtimeMock = {
 };
 
 const OpenCodeRuntimeTestDouble: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
-  startOpenCodeServerProcess: ({ binaryPath, serverPassword, environment }) =>
+  startOpenCodeServerProcess: ({ binaryPath, directory, serverPassword, environment }) =>
     Effect.gen(function* () {
       const index = runtimeMock.state.startCalls.length + 1;
       const url = `http://127.0.0.1:${4_300 + index}`;
       runtimeMock.state.startCalls.push(binaryPath);
       runtimeMock.state.startEnvironments.push(environment);
+      runtimeMock.state.startDirectories.push(directory);
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
           runtimeMock.state.closeCalls.push(url);
@@ -124,8 +131,9 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
           external: Boolean(serverUrl),
         }),
   runOpenCodeCommand: () => Effect.succeed({ stdout: "", stderr: "", code: 0 }),
-  createOpenCodeSdkClient: ({ baseUrl, serverPassword }) =>
-    ({
+  createOpenCodeSdkClient: ({ baseUrl, directory, serverPassword }) => {
+    runtimeMock.state.clientDirectories.push(directory);
+    return {
       provider: {
         list: async () => ({
           data: {
@@ -196,9 +204,10 @@ const OpenCodeRuntimeTestDouble: OpenCodeRuntime.OpenCodeRuntime["Service"] = {
           );
         },
       },
-    }) as unknown as ReturnType<
+    } as unknown as ReturnType<
       OpenCodeRuntime.OpenCodeRuntime["Service"]["createOpenCodeSdkClient"]
-    >,
+    >;
+  },
   loadOpenCodeInventory: () =>
     Effect.fail(
       new OpenCodeRuntime.OpenCodeRuntimeError({
@@ -244,6 +253,15 @@ const VALID_EVALUATION = {
   strengths: [],
   weaknesses: [],
   promptAdvice: [],
+};
+
+const SUMMARY_INPUT = {
+  cwd: "/thread-worktree",
+  modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+  messages: [{ ref: "M1", role: "user" as const, text: "Rename parseDate." }],
+};
+const SUMMARY = {
+  statements: [{ text: "The user asked to rename parseDate.", citations: ["M1"] }],
 };
 
 const OPENCODE_TEXT_GENERATION_IDLE_TTL_MS = 30_000;
@@ -654,6 +672,81 @@ it.layer(layerOpenCodeTextGenerationTest)("OpenCodeTextGeneration", (it) => {
     ),
   );
 
+  it.effect.each([
+    { operation: "checkFactStanding", reply: "answer" },
+    { operation: "checkFactStanding", reply: "tool activity" },
+    { operation: "curateProjectMemory", reply: "answer" },
+    { operation: "curateProjectMemory", reply: "tool activity" },
+  ] as const)("runs $operation on an isolated deny-all server ($reply)", ({ operation, reply }) =>
+    withOpenCodeTextGeneration(
+      DEFAULT_OPENCODE_SETTINGS,
+      (textGeneration) =>
+        Effect.gen(function* () {
+          const answer =
+            operation === "checkFactStanding"
+              ? { results: [{ ref: 1, verdict: "standing", selfContained: true }] }
+              : { decisions: [] };
+          runtimeMock.state.promptResult = {
+            data: {
+              info: { providerID: "openai", modelID: "gpt-5" },
+              parts: [
+                ...(reply === "tool activity"
+                  ? [{ type: "tool", tool: "read", state: { status: "completed" } }]
+                  : []),
+                { type: "text", text: JSON.stringify(answer) },
+              ],
+            },
+          };
+          const request: Effect.Effect<unknown, TextGenerationError> =
+            operation === "checkFactStanding"
+              ? textGeneration.checkFactStanding({
+                  cwd: process.cwd(),
+                  modelSelection: {
+                    ...DEFAULT_TEST_MODEL_SELECTION,
+                    options: [{ id: "agent", value: "reviewer" }],
+                  },
+                  statements: [
+                    { kind: "convention", content: "Acme uses the shared test runner." },
+                  ],
+                })
+              : textGeneration.curateProjectMemory({
+                  cwd: process.cwd(),
+                  modelSelection: { ...DEFAULT_TEST_MODEL_SELECTION, options: [] },
+                  facts: [
+                    {
+                      id: "fact",
+                      revision: 1,
+                      kind: "convention",
+                      content: "Acme uses pnpm.",
+                      sources: [],
+                      protected: false,
+                    },
+                  ],
+                });
+          const result = yield* request.pipe(Effect.exit);
+          if (reply === "tool activity")
+            expect(Exit.isFailure(result) ? Cause.pretty(result.cause) : "").toContain(
+              "tool activity",
+            );
+          else
+            expect(Exit.isSuccess(result) ? result.value : result).toEqual(
+              operation === "checkFactStanding" ? { verdicts: ["standing"] } : { decisions: [] },
+            );
+          expect(runtimeMock.state.promptInputs[0]?.agent).toBeUndefined();
+          expect(runtimeMock.state.sessionCreateInputs[0]?.permission).toEqual([
+            { permission: "*", pattern: "*", action: "deny" },
+          ]);
+          const environment = runtimeMock.state.startEnvironments[0];
+          expect(environment?.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
+          expect(JSON.parse(environment?.OPENCODE_CONFIG_CONTENT ?? "null")).toEqual({});
+        }),
+      {
+        XDG_CONFIG_HOME: "/nonexistent/t3-opencode-config",
+        OPENCODE_CONFIG_CONTENT: '{"instructions":["/checkout/AGENTS.md"]}',
+      },
+    ),
+  );
+
   it.effect("gives up and aborts the session when a prompt never settles", () =>
     withOpenCodeTextGeneration(DEFAULT_OPENCODE_SETTINGS, (textGeneration) =>
       Effect.gen(function* () {
@@ -804,6 +897,68 @@ it.layer(layerOpenCodeTextGenerationTest)("OpenCodeTextGeneration", (it) => {
     ),
   );
 
+  it.effect("summarizes on an owned server that loads no workspace or user customization", () =>
+    withOpenCodeTextGeneration(
+      DEFAULT_OPENCODE_SETTINGS,
+      (textGeneration) =>
+        Effect.gen(function* () {
+          runtimeMock.state.promptResult = {
+            data: { parts: [{ type: "text", text: JSON.stringify(SUMMARY) }] },
+          };
+
+          expect(yield* textGeneration.generateConversationSummary(SUMMARY_INPUT)).toEqual(SUMMARY);
+          expect(textGeneration.supportedOperations).toContain("generateConversationSummary");
+          expect(runtimeMock.state.startDirectories).toHaveLength(1);
+          expect(runtimeMock.state.startDirectories[0]).not.toBe(SUMMARY_INPUT.cwd);
+          expect(runtimeMock.state.clientDirectories).toEqual(runtimeMock.state.startDirectories);
+          expect(runtimeMock.state.sessionCreateInputs[0]?.permission).toEqual([
+            { permission: "*", pattern: "*", action: "deny" },
+          ]);
+          const environment = runtimeMock.state.startEnvironments[0];
+          expect(environment?.HOME).not.toBe("/original-home");
+          expect(environment?.XDG_CONFIG_HOME).not.toBe("/user-config");
+          expect(environment?.OPENCODE_DISABLE_PROJECT_CONFIG).toBe("1");
+          expect(JSON.parse(environment?.OPENCODE_CONFIG_CONTENT ?? "null")).toEqual({
+            provider: { openai: { options: { apiKey: "inline-key" } } },
+          });
+          expect(runtimeMock.state.closeCalls).toEqual(["http://127.0.0.1:4301"]);
+        }),
+      {
+        HOME: "/original-home",
+        XDG_CONFIG_HOME: "/user-config",
+        OPENCODE_CONFIG_CONTENT: JSON.stringify({
+          provider: { openai: { options: { apiKey: "inline-key" } } },
+          instructions: ["/secret/instructions.md"],
+          default_agent: "custom",
+        }),
+      },
+    ),
+  );
+
+  it.effect(
+    "sends no variant for a custom model's Default choice and keeps a variant named default",
+    () =>
+      withOpenCodeTextGeneration(DEFAULT_OPENCODE_SETTINGS, (textGeneration) =>
+        Effect.gen(function* () {
+          for (const value of [DEFAULT_VARIANT_CHOICE_ID, "default"]) {
+            yield* textGeneration.generateCommitMessage({
+              ...DEFAULT_COMMIT_MESSAGE_INPUT,
+              modelSelection: {
+                ...DEFAULT_TEST_MODEL_SELECTION,
+                model: "acme/custom-chat",
+                options: [{ id: "variant", value }],
+              },
+            });
+          }
+
+          expect(runtimeMock.state.promptInputs.map((input) => input.variant)).toEqual([
+            undefined,
+            "default",
+          ]);
+        }),
+      ),
+  );
+
   it.effect("parses JSON returned as plain text output", () =>
     withOpenCodeTextGeneration(DEFAULT_OPENCODE_SETTINGS, (textGeneration) =>
       Effect.gen(function* () {
@@ -838,6 +993,29 @@ it.layer(layerOpenCodeTextGenerationTest)("OpenCodeTextGeneration", (it) => {
 it.layer(layerOpenCodeTextGenerationExistingServerTest)(
   "OpenCodeTextGeneration with configured server URL",
   (it) => {
+    it.effect("does not summarize on a configured server it cannot isolate", () =>
+      withOpenCodeTextGeneration(EXISTING_SERVER_OPENCODE_SETTINGS, (textGeneration) =>
+        Effect.gen(function* () {
+          expect(textGeneration.supportedOperations).not.toContain("generateConversationSummary");
+          const error = yield* textGeneration
+            .generateConversationSummary(SUMMARY_INPUT)
+            .pipe(Effect.flip);
+          expect(error.detail).toContain("cannot isolate");
+          expect(runtimeMock.state.sessionCreateCalls).toBe(0);
+        }),
+      ),
+    );
+
+    it.effect("does not offer the standing check, which a shared server cannot run blind", () =>
+      withOpenCodeTextGeneration(EXISTING_SERVER_OPENCODE_SETTINGS, (textGeneration) =>
+        Effect.sync(() => {
+          expect(textGeneration.supportedOperations).not.toContain("checkFactStanding");
+          expect(textGeneration.supportedOperations).not.toContain("curateProjectMemory");
+          expect(textGeneration.supportedOperations).toContain("generateKnowledgeCandidates");
+        }),
+      ),
+    );
+
     it.effect("does not send a local environment password to a configured server", () =>
       withOpenCodeTextGeneration(
         EXTERNAL_SERVER_WITHOUT_AUTH_OPENCODE_SETTINGS,
@@ -850,21 +1028,28 @@ it.layer(layerOpenCodeTextGenerationExistingServerTest)(
       ),
     );
 
-    it.effect("does not create a session when the server version is unsupported", () =>
+    it.effect("does not create a session on a server version the policy rates broken", () =>
       withOpenCodeTextGeneration(EXISTING_SERVER_OPENCODE_SETTINGS, (textGeneration) =>
         Effect.gen(function* () {
-          runtimeMock.state.connectionError = new Error(
-            "OpenCode v1.14.18 is too old. Upgrade to v1.14.19 or newer.",
-          );
-
           const error = yield* textGeneration
             .generateCommitMessage(DEFAULT_COMMIT_MESSAGE_INPUT)
             .pipe(Effect.flip);
 
           expect(error).toBeInstanceOf(TextGenerationError);
-          expect(error.message).toContain("v1.14.18 is too old");
+          expect(error.message).toContain("OpenCode 1.14.19 does not work");
           expect(runtimeMock.state.sessionCreateCalls).toBe(0);
         }),
+      ).pipe(
+        Effect.updateService(ProviderHost.ProviderHost, (host) => ({
+          ...host,
+          compatibility: () =>
+            Effect.succeed({
+              status: "broken" as const,
+              message: null,
+              recommendedVersion: null,
+              recommendedRange: ">=2.0.18",
+            }),
+        })),
       ),
     );
 
