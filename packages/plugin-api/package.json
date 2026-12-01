@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./feature-services": {
+      "types": "./src/featureServices.ts",
+      "import": "./src/featureServices.ts"
+    },
     "./feature-thread-policy": {
       "types": "./src/featureThreadPolicy.ts",
       "import": "./src/featureThreadPolicy.ts"

@@ -14,6 +14,11 @@ import { FeatureResourceDeclaration, assertFeatureResourcePaths } from "./featur
 import { FeatureContextDeclaration } from "./featureContext.ts";
 import { FeatureThreadKindDeclaration } from "./featureThreadPolicy.ts";
 import {
+  FeatureProvidedService,
+  FeatureServiceDependency,
+  featureServiceKey,
+} from "./featureServices.ts";
+import {
   UiContributionDeclaration,
   decodeUiPluginSelection,
   type UiPluginRelease,
@@ -35,7 +40,7 @@ export const FeatureToolDeclaration = Schema.Struct({
 export type FeatureToolDeclaration = typeof FeatureToolDeclaration.Type;
 
 export const FeaturePluginRelease = Schema.Struct({
-  format: Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]),
+  format: Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]),
   pluginId: ProviderPluginRelease.fields.pluginId,
   releaseId: ProviderPluginRelease.fields.releaseId,
   hostApiVersion: ProviderPluginRelease.fields.hostApiVersion,
@@ -49,6 +54,15 @@ export const FeaturePluginRelease = Schema.Struct({
   }),
   contexts: Schema.optionalKey(
     Schema.NonEmptyArray(FeatureContextDeclaration).check(Schema.isMaxLength(32)),
+  ),
+  providedServices: Schema.optionalKey(
+    Schema.NonEmptyArray(FeatureProvidedService).check(Schema.isMaxLength(32)),
+  ),
+  requiredServices: Schema.optionalKey(
+    Schema.NonEmptyArray(FeatureServiceDependency).check(Schema.isMaxLength(32)),
+  ),
+  optionalServices: Schema.optionalKey(
+    Schema.NonEmptyArray(FeatureServiceDependency).check(Schema.isMaxLength(32)),
   ),
   threadKinds: Schema.optionalKey(
     Schema.NonEmptyArray(FeatureThreadKindDeclaration).check(Schema.isMaxLength(32)),
@@ -123,6 +137,17 @@ export function validateDistributionThreadPolicy(selection: FeaturePluginSelecti
 
 export function decodeFeaturePluginSelection(input: unknown): FeaturePluginSelection {
   const selection = decodeSelection(input);
+  if (
+    selection.plugins.reduce(
+      (count, { release }) =>
+        count +
+        (release.providedServices?.length ?? 0) +
+        (release.requiredServices?.length ?? 0) +
+        (release.optionalServices?.length ?? 0),
+      0,
+    ) > 256
+  )
+    throw new Error("A feature selection exceeds the declared service limit.");
   validateDistributionThreadPolicy(selection);
   if (
     selection.plugins.reduce((count, { release }) => count + (release.contexts?.length ?? 0), 0) >
@@ -167,6 +192,34 @@ export function decodeFeaturePluginSelection(input: unknown): FeaturePluginSelec
 
 export function validateFeatureReleaseState(release: FeaturePluginRelease): void {
   if (
+    release.format < 17 &&
+    (release.providedServices !== undefined ||
+      release.requiredServices !== undefined ||
+      release.optionalServices !== undefined)
+  )
+    throw new Error("Declared feature services require manifest format 17 or later.");
+  const providedIds = new Set<string>();
+  const providedTokens = new Set<string>();
+  for (const service of release.providedServices ?? []) {
+    const key = featureServiceKey(service.token);
+    if (providedIds.has(service.localId) || providedTokens.has(key))
+      throw new Error("A feature provides the same service more than once.");
+    providedIds.add(service.localId);
+    providedTokens.add(key);
+  }
+  const dependencies = new Set<string>();
+  for (const service of [
+    ...(release.requiredServices ?? []),
+    ...(release.optionalServices ?? []),
+  ]) {
+    if (
+      dependencies.has(service.localId) ||
+      new Set(service.providers).size !== service.providers.length
+    )
+      throw new Error("A feature declares duplicate service dependencies or permitted providers.");
+    dependencies.add(service.localId);
+  }
+  if (
     release.format < 6 &&
     (release.operations.length === 0 ||
       release.contributions.length === 0 ||
@@ -180,7 +233,10 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     release.contributions.length === 0 &&
     release.domains === undefined &&
     release.contexts === undefined &&
-    release.threadKinds === undefined
+    release.threadKinds === undefined &&
+    release.providedServices === undefined &&
+    release.requiredServices === undefined &&
+    release.optionalServices === undefined
   )
     throw new Error("A feature must declare an executable capability.");
   if (release.threadKinds !== undefined) {

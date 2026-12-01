@@ -1493,7 +1493,8 @@ describe("feature activation and operations", () => {
       expect(runtime.catalog.every((plugin) => plugin.available)).toBe(true);
       yield* Scope.close(host, Exit.void).pipe(Effect.exit);
       expect(admission).toEqual(["unavailable"]);
-      expect(cleanups).toEqual(["failing", "remaining", "healthy"]);
+      // Independent plugins activate in sorted plan order and close in its reverse.
+      expect(cleanups).toEqual(["healthy", "failing", "remaining"]);
       for (const plugin of runtime.catalog) {
         expect(
           yield* runtime

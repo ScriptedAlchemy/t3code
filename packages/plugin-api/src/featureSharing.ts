@@ -14,6 +14,7 @@ export const featureNodeShareKeys = [
   "@t3tools/contracts",
   "@t3tools/plugin-api/feature",
   "@t3tools/plugin-api/feature-server",
+  "@t3tools/plugin-api/feature-services",
   "@t3tools/plugin-api/feature-state",
   "@t3tools/plugin-api/feature-domain",
   "@t3tools/plugin-api/feature-generation",

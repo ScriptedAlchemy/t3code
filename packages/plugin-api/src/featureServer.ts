@@ -12,6 +12,12 @@ import {
 } from "./featureContext.ts";
 import { FeaturePluginRelease } from "./featureRelease.ts";
 import {
+  validateFeatureServiceImplementations,
+  type FeatureServiceImplementation,
+  type FeatureServiceInvocation,
+  type FeatureServices,
+} from "./featureServices.ts";
+import {
   validateFeatureThreadKindImplementation,
   type FeatureThreadKindImplementation,
 } from "./featureThreadPolicy.ts";
@@ -54,14 +60,18 @@ export interface FeatureOperationHandler {
   readonly definition: FeatureOperation<unknown, unknown, unknown>;
   readonly handle: (
     input: unknown,
-  ) => Effect.Effect<unknown, unknown, FeatureInvocation | Scope.Scope>;
+  ) => Effect.Effect<unknown, unknown, FeatureInvocation | FeatureServiceInvocation | Scope.Scope>;
 }
 
 export function implementFeatureOperation<Input, Output, Error>(
   definition: FeatureOperation<Input, Output, Error>,
   handle: (
     input: Input,
-  ) => Effect.Effect<Output, Error | FeatureDomainReadError, FeatureInvocation | Scope.Scope>,
+  ) => Effect.Effect<
+    Output,
+    Error | FeatureDomainReadError,
+    FeatureInvocation | FeatureServiceInvocation | Scope.Scope
+  >,
 ): FeatureOperationHandler {
   return Object.freeze({
     definition,
@@ -76,10 +86,11 @@ export interface ServerFeaturePlugin extends FeaturePluginIdentity {
   readonly domains?: ReadonlyArray<FeatureDomainImplementation>;
   readonly contexts?: ReadonlyArray<FeatureContextImplementation>;
   readonly threadKinds?: ReadonlyArray<FeatureThreadKindImplementation>;
+  readonly providedServices?: ReadonlyArray<FeatureServiceImplementation>;
   readonly activate: Effect.Effect<
     ReadonlyArray<FeatureOperationHandler>,
     unknown,
-    Scope.Scope | FeatureState
+    Scope.Scope | FeatureState | FeatureServices
   >;
 }
 
@@ -93,6 +104,7 @@ const ServerFeatureModule = Schema.Struct({
     domains: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     contexts: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     threadKinds: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+    providedServices: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     activate: Schema.declare((value): value is ServerFeaturePlugin["activate"] =>
       Effect.isEffect(value),
     ),
@@ -116,8 +128,13 @@ export function validateServerFeaturePluginIdentity(
     domains: exportedDomains,
     contexts: exportedContexts,
     threadKinds: exportedThreadKinds,
+    providedServices: exportedServices,
     ...base
   } = featurePlugin;
+  const providedServices = validateFeatureServiceImplementations(
+    exportedServices,
+    release.providedServices,
+  );
   if ((release.threadKinds?.length ?? 0) !== (exportedThreadKinds?.length ?? 0))
     throw new Error("A feature exported a different thread kind catalog.");
   const threadKinds = release.threadKinds?.map((declaration, index) =>
@@ -142,6 +159,7 @@ export function validateServerFeaturePluginIdentity(
     ...(domains === undefined ? {} : { domains }),
     ...(contexts === undefined ? {} : { contexts }),
     ...(threadKinds === undefined ? {} : { threadKinds }),
+    ...(providedServices.length === 0 ? {} : { providedServices }),
   };
   if (release.state === undefined) {
     if (featurePlugin.state !== undefined) {
