@@ -147,6 +147,7 @@ function startWithMissingWorktree(
       projectId: ProjectId.make("project_provider_turn_start_projection_failure"),
       branch: "feature/restore",
       worktreePath,
+      deletedAt: null,
       lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
     },
     runs: [
@@ -322,7 +323,13 @@ it.each([
   { label: "a relative path", worktreePath: "project/feature-restore", recreated: false },
 ])("recreates a missing worktree only at the managed location: $label", async (input) => {
   const harness = startWithMissingWorktree(input.worktreePath, input.realPaths);
-  await harness.start;
+  const error = await harness.start;
+  let cause = error.cause;
+  while (ProviderTurnStart.isProviderTurnStartError(cause)) cause = cause.cause;
+  expect(cause).toMatchObject({
+    _tag: "ProjectionStoreReadError",
+    cause: "simulated inherited-background projection failure",
+  });
   expect(harness.createWorktree).toHaveBeenCalledTimes(input.recreated ? 1 : 0);
 });
 

@@ -206,7 +206,7 @@ it.effect(
 );
 
 it.effect(
-  "refuses rebinding busy threads and leaves queued work stoppable when the selected policy unloads",
+  "refuses busy rebinding and retains Stop and queued cancellation after policy unload",
   () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -290,6 +290,17 @@ it.effect(
         type: "thread.stop",
         commandId: CommandId.make("policy-queue:stop"),
         threadId,
+      });
+      const stopped = yield* orchestrator.getThreadProjection(threadId);
+      const held = stopped.runs.find((run) => run.id === queued.id);
+      assert.strictEqual(held?.status, "queued");
+      assert.isTrue(held?.queueHeld);
+      assert.deepEqual(stopped.attempts, before.attempts);
+      yield* orchestrator.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make("policy-queue:cancel"),
+        threadId,
+        runId: queued.id,
       });
       assert.strictEqual(
         (yield* orchestrator.getThreadProjection(threadId)).runs.find((run) => run.id === queued.id)
