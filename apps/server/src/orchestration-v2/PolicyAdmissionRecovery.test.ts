@@ -280,13 +280,16 @@ it.effect.each(["pending", "claimed"] as const)(
         assert.equal(effect.id, seeded.effectId);
         assert.equal(effect.status, "pending");
         assert.equal(effect.attemptCount, 0);
+        const policyWork = seeded.run.policyWork;
+        assert.isDefined(policyWork);
+        if (policyWork === undefined) return;
         assert.deepEqual(effect.request, {
           type: "provider-turn.start",
           runId: seeded.run.id,
           admissionWait: {
             reason: "thread-policy",
             attemptId: seeded.attempt.id,
-            policyWork: seeded.run.policyWork,
+            policyWork,
           },
         });
         const second = yield* recovery.recover;

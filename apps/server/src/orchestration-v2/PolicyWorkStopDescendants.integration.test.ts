@@ -317,7 +317,7 @@ it.effect(
         assert.strictEqual(shell?.activeRunId, null);
         assert.strictEqual(shell?.latestRunId, descendant.id);
         assert.isTrue(
-          shell?.pendingBackgroundTasks.some(
+          shell?.pendingBackgroundTasks?.some(
             (task) => task.kind === "subagent" && task.providerInstanceId === providerInstanceId,
           ),
         );

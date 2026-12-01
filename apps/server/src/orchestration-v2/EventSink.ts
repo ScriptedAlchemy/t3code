@@ -2327,15 +2327,15 @@ export const layerFromStoresWithDomains = Layer.unwrap(
     );
     return layerBase.pipe(
       Layer.provide(
-        Option.isNone(continuations)
-          ? Layer.succeed(DomainStore.DomainStore, domains)
-          : Layer.merge(
-              Layer.succeed(DomainStore.DomainStore, domains),
-              Layer.succeed(
+        Layer.mergeAll(
+          Layer.succeed(DomainStore.DomainStore, domains),
+          Option.isNone(continuations)
+            ? Layer.empty
+            : Layer.succeed(
                 ThreadPolicyContinuationStore.ThreadPolicyContinuationStore,
                 continuations.value,
               ),
-            ),
+        ),
       ),
     );
   }),

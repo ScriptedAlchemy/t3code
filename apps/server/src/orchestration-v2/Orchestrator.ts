@@ -16555,7 +16555,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         commandId: target.sourceCommandId,
         threadId: input.thread.id,
         request: { type: "provider-turn.interrupt-exact", target },
-      },
+      } satisfies PendingOrchestrationEffectV2,
     ]);
   });
 
