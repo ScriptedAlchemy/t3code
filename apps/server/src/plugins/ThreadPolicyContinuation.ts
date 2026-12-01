@@ -53,16 +53,14 @@ export class ThreadPolicyContinuation extends Context.Service<
   }
 >()("t3/plugins/ThreadPolicyContinuation") {}
 
-const compileStateValidator = (domain: FeatureDomainImplementation) =>
-  Schema.decodeUnknownResult(domain.state);
 const stateValidators = new WeakMap<
   FeatureDomainImplementation,
-  ReturnType<typeof compileStateValidator>
+  ReturnType<typeof Schema.decodeUnknownResult>
 >();
 const stateValidatorFor = (domain: FeatureDomainImplementation) => {
   const existing = stateValidators.get(domain);
   if (existing !== undefined) return existing;
-  const compiled = compileStateValidator(domain);
+  const compiled = Schema.decodeUnknownResult(domain.state);
   stateValidators.set(domain, compiled);
   return compiled;
 };
@@ -183,7 +181,6 @@ export const layer = Layer.effect(
         });
         yield* includeTargets(snapshot.relations.map((relation) => relation.targetThreadId));
         if (!isCurrent()) return yield* refusal("unavailable");
-        const commandId = input.commandId;
         const decision = yield* continuation
           .decide({
             phase: "after-run-settled",
@@ -191,7 +188,7 @@ export const layer = Layer.effect(
             snapshot,
             revisions: [...revisions.values()],
             logicalTime: observation.occurredAt,
-            allocatedIds: DomainPlanner.allocateIds(commandId),
+            allocatedIds: DomainPlanner.allocateIds(input.commandId),
           })
           .pipe(
             Effect.mapError((error) =>
@@ -224,7 +221,7 @@ export const layer = Layer.effect(
               snapshot,
               thread,
               coreRevisions: [...revisions.values()],
-              commandId,
+              commandId: input.commandId,
               commandName: `thread-continuation/${continuation.declaration.localId}`,
               commandVersion: continuation.declaration.contractVersion,
               fingerprint: DomainPlanner.canonicalJson({
