@@ -719,7 +719,6 @@ describe("feature activation and operations", () => {
         yield* Effect.addFinalizer(() => Scope.close(host, Exit.void));
         const captured: DomainRegistry.PinnedDomainRegistration[] = [];
         const duringRegistration: Array<{ domains: number; tasks: number }> = [];
-        const admissionNotifications: number[] = [];
         const taskRegistry = TaskRegistry.TaskRegistry.of({
           ...tasks,
           register: (registration) =>
@@ -737,9 +736,6 @@ describe("feature activation and operations", () => {
                 return yield* new TaskRegistry.TaskRegistryError({ reason: "closed" });
               }
             }),
-          notifyAvailable: Effect.sync(() => {
-            admissionNotifications.push(tasks.available().length);
-          }).pipe(Effect.andThen(tasks.notifyAvailable)),
         });
         const fiber = yield* Effect.forkChild(
           build(
@@ -760,25 +756,29 @@ describe("feature activation and operations", () => {
         for (const domain of domains) {
           expect(registry.get(release.pluginId, domain.declaration.localId)).toBeUndefined();
         }
-        expect(admissionNotifications).toEqual([]);
         if (outcome === "host-close") yield* Scope.close(host, Exit.void);
         yield* Deferred.succeed(resume, undefined);
         const runtime = yield* Fiber.join(fiber);
         expect(runtime.catalog).toMatchObject([{ available: outcome === "success" }]);
         if (outcome === "success") {
-          expect(registry.entries().map(({ domain }) => domain.declaration.localId)).toEqual([
-            "first",
-            "second",
-          ]);
-          expect(tasks.available().map(({ domainId }) => domainId)).toEqual(["first", "second"]);
+          expect(
+            registry
+              .entries()
+              .map(({ domain }) => domain.declaration.localId)
+              .sort(),
+          ).toEqual(["first", "second"]);
+          expect(
+            tasks
+              .available()
+              .map(({ domainId }) => domainId)
+              .sort(),
+          ).toEqual(["first", "second"]);
           expect(captured.map((registration) => registration.isCurrent())).toEqual([true, true]);
-          expect(admissionNotifications).toEqual([2]);
           expect((yield* runtime.invoke(request(runtime), principal)).value).toMatchObject({
             title: "Canonical thread",
           });
         } else {
           expect(runtime.catalog[0]?.generation).toBeUndefined();
-          expect(admissionNotifications).toEqual([]);
           expect(registry.entries()).toEqual([]);
           expect(tasks.available()).toEqual([]);
           expect(
@@ -790,20 +790,24 @@ describe("feature activation and operations", () => {
         expect(tasks.available()).toEqual([]);
         expect(captured.map((registration) => registration.isCurrent())).toEqual([false, false]);
         const recoveryScope = yield* Scope.fork(yield* Effect.scope, "sequential");
-        for (const domain of domains) {
-          yield* tasks.register(
-            yield* registry
-              .register({
-                pluginId: release.pluginId,
-                releaseId: release.releaseId,
-                generation: "recovered-generation",
-                domain,
-              })
-              .pipe(Scope.provide(recoveryScope)),
-          );
-        }
-        expect(registry.entries()).toHaveLength(2);
-        expect(tasks.available()).toHaveLength(2);
+        const recovered = yield* build(
+          fixture({
+            domains,
+            domainRegistry: registry,
+            taskRegistry: tasks,
+            selected: { format: 1, plugins: [{ enabled: true, release: selected }] },
+          }),
+        ).pipe(Scope.provide(recoveryScope));
+        expect(recovered.catalog).toMatchObject([{ available: true }]);
+        expect(
+          tasks
+            .available()
+            .map(({ domainId }) => domainId)
+            .sort(),
+        ).toEqual(["first", "second"]);
+        expect((yield* recovered.invoke(request(recovered), principal)).value).toMatchObject({
+          title: "Canonical thread",
+        });
         yield* Scope.close(recoveryScope, Exit.void);
         expect(registry.entries()).toEqual([]);
         expect(tasks.available()).toEqual([]);

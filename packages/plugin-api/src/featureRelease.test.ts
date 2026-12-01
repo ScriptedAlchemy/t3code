@@ -76,6 +76,15 @@ describe("paired feature release admission", () => {
       events: [],
       tasks: [],
     };
+    const task = {
+      localId: "task",
+      version: 1,
+      lane: "maintenance",
+      recovery: "replay-safe",
+      maxAttempts: 1,
+      timeoutMs: 30_000,
+      retryDelayMs: 0,
+    } as const;
     const transactional: FeaturePluginRelease = { ...release, format: 3, domains: [declaration] };
     const featurePlugin = {
       ...release,
@@ -89,9 +98,33 @@ describe("paired feature release admission", () => {
         plugins: [{ enabled: true, release: transactional }],
       }).plugins[0]?.release.domains,
     ).toEqual([declaration]);
-    expect(validateServerFeaturePluginIdentity({ featurePlugin }, transactional).domains).toEqual([
-      domain,
+    expect(
+      validateServerFeaturePluginIdentity({ featurePlugin }, transactional).domains?.map(
+        ({ declaration }) => declaration,
+      ),
+    ).toEqual([
+      {
+        localId: "counter",
+        stateVersion: 1,
+        commands: [{ localId: "record", version: "1" }],
+        events: [],
+        tasks: [],
+      },
     ]);
+    expect(
+      decodeFeaturePluginSelection({
+        format: 1,
+        plugins: [
+          {
+            enabled: true,
+            release: {
+              ...transactional,
+              domains: [{ ...declaration, tasks: [task] }],
+            },
+          },
+        ],
+      }).plugins[0]?.release.domains?.[0]?.tasks,
+    ).toEqual([task]);
     for (const invalid of [
       { ...release, domains: [declaration] },
       { ...release, format: 3 },
@@ -100,25 +133,13 @@ describe("paired feature release admission", () => {
         ...transactional,
         domains: [{ ...declaration, commands: [...declaration.commands, ...declaration.commands] }],
       },
-      {
+      ...[
+        { ...task, maxAttempts: 0 },
+        { ...task, timeoutMs: 30_001 },
+      ].map((invalidTask) => ({
         ...transactional,
-        domains: [
-          {
-            ...declaration,
-            tasks: [
-              {
-                localId: "task",
-                version: 1,
-                lane: "maintenance",
-                recovery: "replay-safe",
-                maxAttempts: 0,
-                timeoutMs: 30_001,
-                retryDelayMs: 0,
-              },
-            ],
-          },
-        ],
-      },
+        domains: [{ ...declaration, tasks: [invalidTask] }],
+      })),
     ]) {
       expect(() =>
         decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release: invalid }] }),

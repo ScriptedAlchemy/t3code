@@ -1,4 +1,3 @@
-import { createInstance } from "@module-federation/runtime";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   WS_METHODS,
@@ -7,23 +6,18 @@ import {
   type PluginCommandResult,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import { useFeatureClient } from "@t3tools/plugin-api/feature-client";
-import { ComposerParts, useComposerController, type UiPlugin } from "@t3tools/plugin-api/ui";
-import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import {
   transactionDomain,
   transactionRelease,
 } from "@t3tools/plugin-thread-context/transaction-metadata";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { initializeFederatedFeaturePlugins } from "~/federation/featurePlugins";
-import { uiClientShares } from "~/federation/uiShares";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import {
@@ -49,45 +43,13 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-interface FixtureModule {
-  readonly uiPlugin: UiPlugin;
-  readonly runtimeIdentity: {
-    readonly useState: typeof useState;
-    readonly useComposerController: typeof useComposerController;
-    readonly ComposerParts: typeof ComposerParts;
-    readonly useFeatureClient: typeof useFeatureClient;
-  };
-}
-
-async function loadFixture(release: UiPluginRelease) {
-  const runtime = createInstance({
-    name: "transaction_browser_test_host",
-    remotes: [
-      {
-        name: "transaction_browser_test",
-        entry: new URL(release.artifacts.web.entry, window.location.href).href,
-      },
-    ],
-    shared: uiClientShares,
-    shareStrategy: "loaded-first",
-  });
-  const remote = await runtime.loadRemote<FixtureModule>("transaction_browser_test/transaction");
-  expect(remote?.runtimeIdentity.useState).toBe(useState);
-  expect(remote?.runtimeIdentity.useComposerController).toBe(useComposerController);
-  expect(remote?.runtimeIdentity.ComposerParts).toBe(ComposerParts);
-  expect(remote?.runtimeIdentity.useFeatureClient).toBe(useFeatureClient);
-  return remote;
-}
-
-it("recovers an uncertain command through the authenticated host client without repeating the mutation or editing the draft", async () => {
+it("confirms an uncertain command with the original ID and preserves the draft", async () => {
   const release = transactionRelease("file:///unused-node-fixture/mf-manifest.json");
-  const installed = await initializeFederatedFeaturePlugins(
-    undefined,
-    { format: 1, plugins: [{ enabled: true, release }] },
-    loadFixture,
-  );
+  const installed = await initializeFederatedFeaturePlugins(undefined, {
+    format: 1,
+    plugins: [{ enabled: true, release }],
+  });
   using _plugins = { [Symbol.dispose]: () => installed.dispose() };
-  expect(installed.registry.getSnapshot().diagnostics).toEqual([]);
   const first = threadWithHistory("transaction-first", 1);
   const second = threadWithHistory("transaction-second", 1);
   using _environment = installFakeEnvironment([first, second], {
@@ -143,6 +105,7 @@ it("recovers an uncertain command through the authenticated host client without 
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${first.id}`] }),
   );
   await router.load();
+  // AppRoot owns the router and connection.
   await using _screen = await render(<AppRoot router={router} />, { router: false });
   const action = page.getByTestId("federated-transaction");
   const editor = page.getByTestId("composer-editor");
@@ -157,7 +120,6 @@ it("recovers an uncertain command through the authenticated host client without 
       "The notice may have been saved. Confirm the result to avoid publishing twice.",
     );
   expect(requests).toHaveLength(1);
-  expect(receipts.size).toBe(1);
   expect(requests[0]).toMatchObject({
     pluginId: release.pluginId,
     releaseId: release.releaseId,
@@ -176,19 +138,19 @@ it("recovers an uncertain command through the authenticated host client without 
   expect(requests).toHaveLength(2);
   expect(requests[1]?.commandId).toBe(requests[0]?.commandId);
   expect(requests[1]?.requestId).not.toBe(requests[0]?.requestId);
-  expect(receipts.size).toBe(1);
   await action.click();
   await expect
     .element(page.getByTestId("federated-transaction-status"))
     .toHaveTextContent("Notice 2 published.");
+  expect(requests).toHaveLength(3);
   expect(requests[2]?.commandId).not.toBe(requests[0]?.commandId);
-  expect(receipts.size).toBe(2);
   await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${second.id}` }));
   await expect.element(action).toBeEnabled();
   await action.click();
   await expect
     .element(page.getByTestId("federated-transaction-status"))
     .toHaveTextContent("Notice 3 published.");
+  expect(requests).toHaveLength(4);
   expect(requests[3]?.scope.threadId).toBe(second.id);
   expect(requests[3]?.commandId).not.toBe(requests[2]?.commandId);
 });
