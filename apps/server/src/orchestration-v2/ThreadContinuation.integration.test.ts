@@ -1,17 +1,15 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
-  CheckpointScopeId,
+  AuthOrchestrationOperateScope,
   CommandId,
   EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
   type OrchestrationV2Command,
-  type OrchestrationV2DomainEvent,
   type RunId,
 } from "@t3tools/contracts";
 import {
@@ -24,7 +22,6 @@ import type {
   FeatureThreadKindDeclaration,
   FeatureThreadKindImplementation,
 } from "@t3tools/plugin-api/feature-thread-policy";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -32,6 +29,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -40,21 +38,22 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as DomainRegistry from "../plugins/DomainRegistry.ts";
-import * as DomainPlanner from "../plugins/DomainPlanner.ts";
+import * as DomainCommit from "../plugins/DomainCommit.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 import * as ThreadPolicyContinuation from "../plugins/ThreadPolicyContinuation.ts";
 import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as ThreadPolicyRouting from "../plugins/ThreadPolicyRouting.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { planProjectCommand } from "./ProjectCommands.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProjectStore from "./ProjectStore.ts";
-import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ThreadPolicyContinuationWorker from "./ThreadPolicyContinuationWorker.ts";
+import * as PolicyProviderFixture from "./testkit/PolicyProviderFixture.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 
 const environmentId = EnvironmentId.make("continuation-environment");
@@ -80,7 +79,7 @@ const domain: FeatureDomainImplementation = {
   declaration: {
     localId: "review",
     stateVersion: 1,
-    commands: [{ localId: "inspect", version: "1" }],
+    commands: [{ localId: "update", version: "1" }],
     events: [{ localId: "observed", version: 1 }],
     tasks: [],
   },
@@ -88,19 +87,12 @@ const domain: FeatureDomainImplementation = {
   initialState: { count: 0 },
   commands: [
     defineFeatureDomainCommand({
-      localId: "inspect",
+      localId: "update",
       version: "1",
-      input: Schema.Null,
+      input: State,
       output: State,
       error: Schema.Never,
-      decide: ({ snapshot }) =>
-        Result.succeed({
-          state: snapshot.state,
-          events: [],
-          intents: [],
-          jobs: [],
-          result: snapshot.state,
-        }),
+      decide: ({ command }) => Result.succeed({ ...plan(command.count), result: command }),
     }),
   ],
   events: [{ localId: "observed", version: 1, payload: State }],
@@ -124,17 +116,6 @@ const selection = {
   configVersion: 1,
   config: {},
 };
-const providerLayer = ProviderAdapterRegistry.layerFromAdaptersEffect(
-  Effect.map(ProviderAdapter.ProviderAdapterV2, (adapter) => [adapter]),
-).pipe(
-  Layer.provide(
-    Layer.mock(ProviderAdapter.ProviderAdapterV2)({
-      instanceId: providerInstanceId,
-      driver: ProviderDriverKind.make("codex"),
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
-    }),
-  ),
-);
 
 function layerRuntime(name: string, afterDecision?: () => Effect.Effect<void>) {
   // Every store and the harness must share one connection for transactional joins.
@@ -173,11 +154,15 @@ function layerRuntime(name: string, afterDecision?: () => Effect.Effect<void>) {
             };
           }),
         ).pipe(Layer.provide(baseContinuation));
-  return ProviderReplayHarness.layerWithRegistry({ name }, providerLayer, {
-    databaseLayer: database,
-    runEffectWorker: false,
-    runContinuationWorker: false,
-  }).pipe(
+  const runtime = ProviderReplayHarness.layerWithRegistry(
+    { name },
+    PolicyProviderFixture.layerProvider(providerInstanceId),
+    {
+      databaseLayer: database,
+      runEffectWorker: false,
+      runContinuationWorker: false,
+    },
+  ).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
         features,
@@ -187,9 +172,11 @@ function layerRuntime(name: string, afterDecision?: () => Effect.Effect<void>) {
         continuationStore,
         environment,
         database,
+        PolicyProviderFixture.startedTurnsLayer,
       ),
     ),
   );
+  return DomainCommit.layer.pipe(Layer.provideMerge(runtime));
 }
 
 const createProject = Effect.gen(function* () {
@@ -201,26 +188,20 @@ const createProject = Effect.gen(function* () {
     projectId,
     commandType: "project.create",
     acceptedAt: now,
-    event: {
-      eventId: EventId.make("continuation:project"),
-      aggregateKind: "project",
-      aggregateId: projectId,
-      commandId,
-      causationEventId: null,
-      correlationId: null,
-      metadata: {},
-      occurredAt: DateTime.formatIso(now),
-      type: "project.created",
-      payload: {
-        projectId,
-        title: "Continuation",
-        workspaceRoot: "/fixture",
-        defaultModelSelection: null,
-        scripts: [],
-        createdAt: DateTime.formatIso(now),
-        updatedAt: DateTime.formatIso(now),
-      },
-    },
+    event: Result.getOrThrow(
+      planProjectCommand({
+        command: {
+          type: "project.create",
+          commandId,
+          projectId,
+          title: "Continuation",
+          workspaceRoot: "/fixture",
+        },
+        state: { project: undefined, workspaceOwner: undefined },
+        eventId: EventId.make("continuation:project"),
+        now,
+      }),
+    ),
   });
 });
 
@@ -306,61 +287,12 @@ const settle = Effect.fn("ThreadContinuation.integration.settle")(function* (
   threadId: ThreadId,
   options: { readonly checkpointPending?: boolean } = {},
 ) {
-  const orchestrator = yield* Orchestrator.OrchestratorV2;
-  const sink = yield* EventSink.EventSinkV2;
-  const projection = yield* orchestrator.getThreadProjection(threadId);
-  const run = projection.runs.at(-1)!;
-  const now = yield* DateTime.now;
-  const events: OrchestrationV2DomainEvent[] = [
-    ...projection.turnItems
-      .filter((item) => item.runId === run.id && item.type === "user_message")
-      .map((item) => ({
-        type: "turn-item.updated" as const,
-        id: EventId.make(`fixture:read:${item.id}`),
-        threadId,
-        runId: run.id,
-        occurredAt: now,
-        payload: { ...item, status: "completed" as const, completedAt: now, updatedAt: now },
-      })),
-    ...projection.nodes
-      .filter((node) => node.runId === run.id)
-      .map((node) => ({
-        type: "node.updated" as const,
-        id: EventId.make(`fixture:node:${node.id}`),
-        threadId,
-        runId: run.id,
-        occurredAt: now,
-        payload: { ...node, status: "completed" as const, completedAt: now },
-      })),
-    {
-      type: "run.updated",
-      id: EventId.make(`fixture:terminal:${run.id}`),
-      threadId,
-      runId: run.id,
-      occurredAt: now,
-      payload: { ...run, status: "completed", startedAt: run.startedAt ?? now, completedAt: now },
-    },
-  ];
-  yield* sink.writeWithEffects({
-    commandId: CommandId.make(`fixture:terminal:${run.id}`),
-    events,
-    effects:
-      options.checkpointPending === true
-        ? [
-            {
-              id: `effect:checkpoint.capture:${run.id}`,
-              commandId: CommandId.make(`fixture:capture:${run.id}`),
-              threadId,
-              request: {
-                type: "checkpoint.capture",
-                runId: run.id,
-                scopeId: CheckpointScopeId.make("fixture:checkpoint"),
-              },
-            },
-          ]
-        : [],
-  });
-  return run.id;
+  const runId = yield* PolicyProviderFixture.finishTurn(threadId);
+  if (options.checkpointPending !== true) {
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    yield* worker.drain();
+  }
+  return runId;
 });
 
 const claimFor = Effect.fn("ThreadContinuation.integration.claimFor")(function* (
@@ -383,7 +315,8 @@ it.effect("commits one follow-up with domain state and its receipt without rerun
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const store = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
     const domains = yield* DomainStore.DomainStore;
-    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const started = yield* PolicyProviderFixture.StartedTurns;
     let routingCalls = 0;
     let decisions = 0;
     yield* activate(
@@ -416,15 +349,15 @@ it.effect("commits one follow-up with domain state and its receipt without rerun
     assert.strictEqual(routingCalls, 1);
     assert.strictEqual(decisions, 1);
     assert.deepEqual((yield* domains.inspect(identity(command.threadId)))?.state, { count: 1 });
-    const effects = yield* outbox.listByCommandId(claim.commandId);
-    assert.strictEqual(
-      effects.filter((effect) => effect.request.type === "provider-turn.start").length,
-      1,
-    );
     const replay = yield* orchestrator.processThreadContinuation(claim).pipe(Effect.result);
     assert.isTrue(Result.isFailure(replay));
     assert.strictEqual((yield* orchestrator.getThreadProjection(command.threadId)).runs.length, 2);
     assert.strictEqual(decisions, 1);
+    yield* worker.drain();
+    const followup = Option.getOrThrow(yield* Queue.poll(started));
+    assert.strictEqual(followup.runId, projection.runs.at(-1)?.id);
+    assert.include(followup.text, "Review the remaining issue");
+    assert.isTrue(Option.isNone(yield* Queue.poll(started)));
   }).pipe(Effect.provide(layerRuntime("continuation-atomic"))),
 );
 
@@ -435,7 +368,8 @@ it.effect("commits a complete domain decision with no synthetic core event or pr
     const store = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
     const domains = yield* DomainStore.DomainStore;
     const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
-    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    const started = yield* PolicyProviderFixture.StartedTurns;
     yield* activate(() => ({ type: "complete", plan: plan(7) }));
     yield* createProject;
     const command = create("continuation-complete");
@@ -453,36 +387,68 @@ it.effect("commits a complete domain decision with no synthetic core event or pr
     const receipt = yield* receipts.getByCommandId(claim.commandId);
     assert.isTrue(Option.isSome(receipt));
     assert.strictEqual(Option.getOrUndefined(receipt)?.resultSequence, sequence);
-    assert.deepEqual(yield* outbox.listByCommandId(claim.commandId), []);
+    yield* worker.drain();
+    assert.isTrue(Option.isNone(yield* Queue.poll(started)));
   }).pipe(Effect.provide(layerRuntime("continuation-complete"))),
 );
 
-it.effect("keeps a terminal observation parked until its checkpoint effect settles", () =>
-  Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const store = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
-    const outbox = yield* EffectOutbox.EffectOutboxV2;
-    let decisions = 0;
-    yield* activate(() => {
-      decisions++;
-      return { type: "complete", plan: plan(1) };
-    });
-    yield* createProject;
-    const command = create("continuation-checkpoint");
-    yield* orchestrator.dispatch(command);
-    const runId = yield* settle(command.threadId, { checkpointPending: true });
-    assert.isNotNull(yield* store.findByRun(command.threadId, runId));
-    assert.deepEqual(yield* store.listReady(), []);
-    assert.strictEqual(yield* ThreadPolicyContinuationWorker.processOnce("checkpoint-worker"), 0);
-    assert.strictEqual(decisions, 0);
-    yield* outbox.cancelUnsettled({
-      threadId: command.threadId,
-      effectTypes: ["checkpoint.capture"],
-      reason: "Fixture capture settled",
-    });
-    assert.strictEqual(yield* ThreadPolicyContinuationWorker.processOnce("checkpoint-worker"), 1);
-    assert.strictEqual(decisions, 1);
-  }).pipe(Effect.provide(layerRuntime("continuation-checkpoint"))),
+it.effect(
+  "observes provider completion after checkpoint capture and ignores preparation failure",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const store = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      let decisions = 0;
+      yield* activate(() => {
+        decisions++;
+        return { type: "complete", plan: plan(1) };
+      });
+      yield* createProject;
+      const preparing = create("continuation-preparing");
+      yield* orchestrator.dispatch({
+        ...preparing,
+        initialMessage: {
+          ...preparing.initialMessage!,
+          workspaceStrategy: { type: "worktree", baseRef: "main" },
+        },
+      });
+      const preparation = (yield* orchestrator.getThreadProjection(preparing.threadId)).runs[0]!;
+      assert.strictEqual(preparation.status, "preparing");
+      yield* orchestrator.dispatch({
+        type: "prepared-run.fail",
+        commandId: CommandId.make("continuation-preparing:failed"),
+        threadId: preparing.threadId,
+        runId: preparation.id,
+        failure: {
+          class: "validation_error",
+          message: "Workspace unavailable",
+          code: null,
+          retryable: true,
+        },
+      });
+      assert.strictEqual(
+        (yield* orchestrator.getThreadProjection(preparing.threadId)).runs[0]?.status,
+        "failed",
+      );
+      assert.isNull(yield* store.findByRun(preparing.threadId, preparation.id));
+
+      const command = create("continuation-checkpoint");
+      yield* orchestrator.dispatch(command);
+      const runId = yield* settle(command.threadId, { checkpointPending: true });
+      assert.isNotNull(yield* store.findByRun(command.threadId, runId));
+      assert.deepEqual(yield* store.listReady(), []);
+      assert.strictEqual(yield* ThreadPolicyContinuationWorker.processOnce("checkpoint-worker"), 0);
+      assert.strictEqual(decisions, 0);
+      yield* worker.drain();
+      assert.isTrue(
+        (yield* orchestrator.getThreadProjection(command.threadId)).checkpoints.some(
+          (checkpoint) => checkpoint.runId === runId && checkpoint.status === "ready",
+        ),
+      );
+      assert.strictEqual(yield* ThreadPolicyContinuationWorker.processOnce("checkpoint-worker"), 1);
+      assert.strictEqual(decisions, 1);
+    }).pipe(Effect.provide(layerRuntime("continuation-checkpoint"))),
 );
 
 it.effect(
@@ -609,19 +575,20 @@ it.effect(
     }).pipe(Effect.provide(layerRuntime("continuation-rollback"))),
 );
 
-it.effect("inherits chain depth and permits completion at the durable continuation limit", () =>
+it.effect("refuses another follow-up at the durable chain limit and still permits completion", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const store = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
     const depths: number[] = [];
     const origins: RunId[] = [];
+    let complete = false;
     yield* activate((input) => {
       depths.push(input.observation.lineage.depth);
       origins.push(input.observation.lineage.originRunId);
       const next = plan(decodeState(input.snapshot.state).count + 1);
-      return input.observation.lineage.depth < input.observation.lineage.maxContinuations
-        ? { type: "continue", plan: next, message: { text: "One bounded review pass" } }
-        : { type: "complete", plan: next };
+      return complete
+        ? { type: "complete", plan: next }
+        : { type: "continue", plan: next, message: { text: "One bounded review pass" } };
     });
     yield* createProject;
     const command = create("continuation-chain");
@@ -630,12 +597,21 @@ it.effect("inherits chain depth and permits completion at the durable continuati
       const runId = yield* settle(command.threadId);
       const claim = yield* claimFor(command.threadId, runId);
       assert.strictEqual(claim.observation.lineage.depth, depth);
+      if (depth === 2) {
+        const refusal = yield* orchestrator.processThreadContinuation(claim).pipe(Effect.flip);
+        assert.strictEqual(refusal.reason, "invalid-decision");
+        complete = true;
+      }
       yield* orchestrator.processThreadContinuation(claim);
       assert.strictEqual((yield* store.get(claim.observation.observationId))?.status, "processed");
     }
-    assert.deepEqual(depths, [0, 1, 2]);
-    assert.strictEqual(new Set(origins).size, 1);
-    assert.strictEqual((yield* orchestrator.getThreadProjection(command.threadId)).runs.length, 3);
+    const projection = yield* orchestrator.getThreadProjection(command.threadId);
+    assert.deepEqual(depths, [0, 1, 2, 2]);
+    assert.deepEqual(
+      origins,
+      Array.from({ length: 4 }, () => projection.runs[0]?.id),
+    );
+    assert.strictEqual(projection.runs.length, 3);
   }).pipe(Effect.provide(layerRuntime("continuation-chain"))),
 );
 
@@ -648,7 +624,7 @@ it.effect("refuses a stale refused decision after an independent domain-only com
       const sink = yield* EventSink.EventSinkV2;
       const ledger = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
       const domains = yield* DomainStore.DomainStore;
-      const registry = yield* DomainRegistry.DomainRegistry;
+      const commits = yield* DomainCommit.DomainCommit;
       const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
       yield* activate(() => ({ type: "refused", reason: "unsupported" }));
       yield* createProject;
@@ -661,22 +637,19 @@ it.effect("refuses a stale refused decision after an independent domain-only com
         .pipe(Effect.result, Effect.forkScoped);
       yield* Deferred.await(prepared);
       const before = yield* sink.latestSequence({ threadId: command.threadId });
-      const snapshot = yield* domains.snapshot(identity(command.threadId), domain);
-      const thread = (yield* orchestrator.getThreadProjection(command.threadId)).thread;
-      const registration = registry.get(release.pluginId, domain.declaration.localId)!;
-      const concurrent = DomainPlanner.compile({
-        registration,
-        snapshot,
-        thread,
-        coreRevisions: yield* domains.coreRevisions([command.threadId]),
-        commandId: "continuation:independent-domain-write",
-        commandName: "inspect",
-        commandVersion: "1",
-        fingerprint: "continuation-domain-readset-fixture",
-        logicalTime: DateTime.formatIso(yield* DateTime.now),
-        plan: { ...plan(4), result: { count: 4 } },
-      });
-      yield* sink.commitFeatureCommand(concurrent);
+      yield* commits.execute(
+        {
+          ...identity(command.threadId),
+          releaseId: release.releaseId,
+          generation: "generation-1",
+          commandId: CommandId.make("continuation:independent-domain-write"),
+          requestId: "continuation:independent-domain-request",
+          commandName: "update",
+          commandVersion: "1",
+          input: { count: 4 },
+        },
+        { sessionId: "continuation-operator", scopes: [AuthOrchestrationOperateScope] },
+      );
       assert.strictEqual(yield* sink.latestSequence({ threadId: command.threadId }), before);
       yield* Deferred.succeed(resume, undefined);
       const refused = yield* Fiber.join(deciding);
