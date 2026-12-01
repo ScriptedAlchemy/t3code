@@ -62,7 +62,7 @@ export const processOnce = Effect.fn("ThreadPolicyContinuationWorker.processOnce
       }),
     { concurrency: 4 },
   );
-  return counts.reduce((total, count) => total + count, 0);
+  return counts.reduce<number>((total, count) => total + count, 0);
 });
 
 export const layer = Layer.effectDiscard(
@@ -80,7 +80,10 @@ export const layer = Layer.effectDiscard(
               ),
           ),
         );
-        if (handled === 0) yield* Effect.raceFirst(store.awaitAvailable, Effect.sleep("1 second"));
+        if (handled === 0)
+          yield* store.awaitAvailable.pipe(
+            Effect.timeoutOrElse({ duration: "1 second", orElse: () => Effect.void }),
+          );
       }).pipe(Effect.forever),
     );
   }),

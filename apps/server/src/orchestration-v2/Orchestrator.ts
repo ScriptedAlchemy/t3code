@@ -18296,8 +18296,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 text: prepared.text,
                 attachments: [],
                 modelSelection: current.modelSelection,
-                runtimeMode: current.runtimeMode,
-                interactionMode: current.interactionMode,
                 dispatchMode: { type: "queue_after_active" },
                 createdBy: "agent",
                 creationSource: "server",

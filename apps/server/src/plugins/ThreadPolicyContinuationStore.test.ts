@@ -168,6 +168,7 @@ const seed = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const commandId = CommandId.make("project:continuation-store:create");
   yield* projects.apply({
+    sequence: 0,
     eventId: EventId.make("project:continuation-store:created"),
     aggregateKind: "project",
     aggregateId: projectId,

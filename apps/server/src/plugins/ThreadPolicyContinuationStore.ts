@@ -270,10 +270,9 @@ const make = Effect.gen(function* () {
   ) {
     return rows[0] === undefined ? null : yield* decodeRecord(rows[0]);
   });
-  const reconcile = Effect.fn("ThreadPolicyContinuationStore.reconcile")(
-    function* () {
-      const now = DateTime.formatIso(yield* DateTime.now);
-      yield* sql`
+  const reconcile = Effect.gen(function* () {
+    const now = DateTime.formatIso(yield* DateTime.now);
+    yield* sql`
         UPDATE plugin_thread_policy_observations AS candidate
         SET status = 'cancelled', lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL,
           completed_at = ${now}, updated_at = ${now}, last_reason = 'stale-source'
@@ -298,9 +297,10 @@ const make = Effect.gen(function* () {
           )
         )
       `;
-    },
+  }).pipe(
     Effect.mapError(storageError("reconcile")),
-  )();
+    Effect.withSpan("ThreadPolicyContinuationStore.reconcile"),
+  );
 
   return ThreadPolicyContinuationStore.of({
     install: Effect.fn("ThreadPolicyContinuationStore.install")(
