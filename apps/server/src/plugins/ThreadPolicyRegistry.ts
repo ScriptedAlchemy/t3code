@@ -200,6 +200,15 @@ const validRelatedWork = (
   );
 };
 
+// Formats before 10 cannot see or emit related-work controls; a refusal carries no plan.
+const requestsRelatedWorkControl = (
+  decision: FeatureThreadRoutingDecision | FeatureThreadContinuationDecision,
+) =>
+  decision.type !== "refused" &&
+  decision.plan.intents.some(
+    (intent) => intent.type === "related-work.enqueue" || intent.type === "related-work.cancel",
+  );
+
 function freezeJson(value: unknown): void {
   if (value === null || typeof value !== "object") return;
   for (const nested of Object.values(value)) freezeJson(nested);
@@ -350,14 +359,7 @@ const make = Effect.gen(function* () {
               );
               if (!registration.isCurrent())
                 return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
-              if (
-                !supportsRelatedWork &&
-                decision.type !== "refused" &&
-                decision.plan.intents.some(
-                  (intent) =>
-                    intent.type === "related-work.enqueue" || intent.type === "related-work.cancel",
-                )
-              )
+              if (!supportsRelatedWork && requestsRelatedWorkControl(decision))
                 return yield* new ThreadPolicyDecisionError({ reason: "invalid-decision" });
               freezeJson(decision);
               return decision;
@@ -426,14 +428,7 @@ const make = Effect.gen(function* () {
               );
               if (!registration.isCurrent())
                 return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
-              if (
-                !supportsRelatedWork &&
-                decision.type !== "refused" &&
-                decision.plan.intents.some(
-                  (intent) =>
-                    intent.type === "related-work.enqueue" || intent.type === "related-work.cancel",
-                )
-              )
+              if (!supportsRelatedWork && requestsRelatedWorkControl(decision))
                 return yield* new ThreadPolicyDecisionError({ reason: "invalid-decision" });
               if (
                 decision.type === "continue" &&

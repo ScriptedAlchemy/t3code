@@ -265,7 +265,7 @@ export const layer = Layer.effect(
               binding: pin.binding,
               domainId: continuation.declaration.domainId,
               threadId: thread.id,
-              commandId: CommandId.make(commandId),
+              commandId: CommandId.make(input.commandId),
               intents: plan.write.plan.intents,
               relatedWork: captured?.relatedWork ?? [],
               supportsRelatedWork: pin.supportsRelatedWork,
