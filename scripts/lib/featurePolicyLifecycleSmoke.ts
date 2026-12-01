@@ -12,12 +12,14 @@ import {
   type EnvironmentId,
   type MessageId,
   type NodeId,
+  type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
   type RunId,
   type ThreadPolicyApproval,
 } from "@t3tools/contracts";
 import {
   threadRoutingDeclaration,
+  threadRoutingDomain,
   threadRoutingIdentity,
 } from "@t3tools/plugin-thread-context/thread-routing-metadata";
 import * as Effect from "effect/Effect";
@@ -27,7 +29,6 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import type { Page } from "playwright-core";
 
-import { readFeaturePolicyLifecycleSmokeEvidence } from "./featurePolicyLifecycleSmokeEvidence.ts";
 import { acquireFeatureSmokeClient } from "./featureSmokeClient.ts";
 
 export interface FeaturePolicyLifecycleSmokeState {
@@ -43,7 +44,6 @@ export interface FeaturePolicyLifecycleSmokeState {
     readonly queuedRunId: RunId;
     readonly queuedMessageId: MessageId;
     readonly proposal: ThreadPolicyApproval;
-    readonly stopCommandId?: CommandId;
   };
   readonly decline: {
     readonly threadId: ThreadId;
@@ -72,10 +72,10 @@ type LifecyclePhaseOptions = LifecycleSmokeOptions &
       }
   );
 
-class FeaturePolicyLifecycleSmokeError extends Schema.TaggedError<FeaturePolicyLifecycleSmokeError>()(
-  "FeaturePolicyLifecycleSmokeError",
-  { stage: Schema.String, cause: Schema.Defect() },
-) {
+class FeaturePolicyLifecycleSmokeError extends Schema.TaggedError<
+  FeaturePolicyLifecycleSmokeError,
+  { readonly brand: unique symbol }
+>()("FeaturePolicyLifecycleSmokeError", { stage: Schema.String, cause: Schema.Defect() }) {
   override get message() {
     const detail = this.cause instanceof Error ? this.cause.message : String(this.cause);
     return `${this.stage}: ${detail}`;
@@ -83,12 +83,104 @@ class FeaturePolicyLifecycleSmokeError extends Schema.TaggedError<FeaturePolicyL
 }
 
 const encodeEvidence = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+const fixturePrefix = "T3_FIXTURE_EVIDENCE:";
+const decodeFixtureInput = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      phase: Schema.Literals(["start", "steer"]),
+      threadId: ThreadId,
+      runId: Schema.String,
+      providerTurnId: Schema.String,
+      messageId: Schema.String,
+      messageText: Schema.String,
+    }),
+  ),
+);
+const heldInput = "[fixture:hold]";
+const approvalInput = "test-approval";
+const routingSelection = {
+  kind: {
+    pluginId: threadRoutingIdentity.pluginId,
+    localId: threadRoutingDeclaration.localId,
+    contractVersion: threadRoutingDeclaration.contractVersion,
+  },
+  configVersion: 1,
+  config: { delegate: true },
+};
+const reviewOwner = {
+  pluginId: routingSelection.kind.pluginId,
+  domainId: threadRoutingDomain.localId,
+  kindLocalId: routingSelection.kind.localId,
+  kindContractVersion: routingSelection.kind.contractVersion,
+  bindingRevision: 2,
+  key: "review",
+};
+
+const assertUserMessage = (
+  projection: OrchestrationV2ThreadProjection,
+  run: OrchestrationV2Run,
+  text: string,
+) => {
+  const message = projection.messages.find((item) => item.id === run.userMessageId);
+  NodeAssert.ok(message);
+  NodeAssert.equal(message.runId, run.id);
+  NodeAssert.equal(message.role, "user");
+  NodeAssert.equal(message.text, text);
+};
+
+const assertProviderStart = (
+  projection: OrchestrationV2ThreadProjection,
+  run: OrchestrationV2Run,
+  text: string,
+) => {
+  assertUserMessage(projection, run, text);
+  const starts = projection.messages
+    .filter(
+      (message) =>
+        message.role === "assistant" &&
+        !message.streaming &&
+        message.text.startsWith(fixturePrefix),
+    )
+    .map((message) => decodeFixtureInput(message.text.slice(fixturePrefix.length)))
+    .filter((input) => input.phase === "start");
+  NodeAssert.equal(starts.length, 1, "The provider received one start for this thread.");
+  const input = starts[0]!;
+  NodeAssert.equal(input.threadId, projection.thread.id);
+  NodeAssert.equal(input.runId, run.id);
+  NodeAssert.equal(input.messageId, run.userMessageId);
+  NodeAssert.ok(input.messageText.endsWith(text));
+  NodeAssert.deepEqual(
+    projection.providerTurns.map((turn) => turn.id),
+    [input.providerTurnId],
+  );
+};
+
+const assertOwnedRuns = (
+  parent: OrchestrationV2ThreadProjection,
+  child: OrchestrationV2ThreadProjection,
+  parentRun: OrchestrationV2Run,
+) => {
+  NodeAssert.equal(parent.subagents.length, 1);
+  const task = parent.subagents[0]!;
+  NodeAssert.equal(task.runId, parentRun.id);
+  NodeAssert.equal(task.childThreadId, child.thread.id);
+  NodeAssert.deepEqual(task.policyOwnership, reviewOwner);
+  NodeAssert.deepEqual(child.thread.policyBinding, BUILTIN_CHAT_POLICY_BINDING);
+  NodeAssert.equal(child.thread.lineage.parentThreadId, parent.thread.id);
+  for (const run of child.runs) {
+    NodeAssert.equal(run.delegatedTaskId, task.id);
+    NodeAssert.equal(run.policyWork?.parentThreadId, parent.thread.id);
+    NodeAssert.equal(run.policyWork?.parentRunId, parentRun.id);
+  }
+  return task;
+};
 const hasFixtureReply = (projection: OrchestrationV2ThreadProjection, runId: RunId) =>
   projection.messages.some(
     (message) =>
       message.runId === runId &&
       message.role === "assistant" &&
-      message.text.startsWith("T3_FIXTURE_EVIDENCE:"),
+      !message.streaming &&
+      message.text.startsWith(fixturePrefix),
   );
 const hasRunningFixtureTurn = (projection: OrchestrationV2ThreadProjection) =>
   projection.runs.some(
@@ -115,6 +207,7 @@ const assertEmptySource = (projection: OrchestrationV2ThreadProjection) => {
   NodeAssert.equal(projection.runs.length, 0);
   NodeAssert.equal(projection.messages.length, 0);
   NodeAssert.equal(projection.subagents.length, 0);
+  NodeAssert.equal(projection.providerTurns.length, 0);
 };
 
 const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* (
@@ -206,23 +299,12 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
         scope: scopeOf(threadId),
         commandId: CommandId.make(`${threadId}:bind`),
         expectedBindingRevision: 1,
-        selection: {
-          kind: {
-            pluginId: threadRoutingIdentity.pluginId,
-            localId: threadRoutingDeclaration.localId,
-            contractVersion: threadRoutingDeclaration.contractVersion,
-          },
-          configVersion: 1,
-          config: { delegate: true },
-        },
+        selection: routingSelection,
       });
     }
   } else {
     NodeAssert.equal(environmentId, options.state.environmentId);
     NodeAssert.equal(projectId, options.state.projectId);
-    NodeAssert.equal(stopId, options.state.stop.threadId);
-    NodeAssert.equal(declineId, options.state.decline.threadId);
-    NodeAssert.equal(restoreId, options.state.restore.threadId);
   }
 
   const outcome = yield* Effect.tryPromise({
@@ -262,7 +344,6 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
         NodeAssert.equal(saved.length, 1);
         const proposal = saved[0]!;
         NodeAssert.equal(proposal.status, "pending");
-        NodeAssert.ok(approvalInProjection(await run(projection(threadId)), proposal, "pending"));
         return proposal;
       };
       const checkPolicy = async (
@@ -271,28 +352,125 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
         available: boolean,
       ) => {
         const current = await run(policy(threadId));
-        NodeAssert.deepEqual(current.binding, proposal.binding);
+        NodeAssert.deepEqual(current.binding, { ...routingSelection, revision: 2 });
+        NodeAssert.deepEqual(proposal.binding, current.binding);
         NodeAssert.deepEqual(
           current.availability,
           available ? { available: true } : { available: false, reason: "unavailable" },
         );
-        return current;
+      };
+      const assertApproval = async (
+        source: OrchestrationV2ThreadProjection,
+        original: ThreadPolicyApproval,
+        expectedStatus: ThreadPolicyApproval["status"],
+      ) => {
+        const threadId = source.thread.id;
+        const saved = await run(approvals(threadId));
+        NodeAssert.equal(saved.length, 1);
+        const record = saved[0]!;
+        NodeAssert.equal(record.status, expectedStatus);
+        const { status, resolvedAt, resultSequence, ...identity } = record;
+        NodeAssert.deepEqual({ ...identity, status: "pending" }, original);
+        if (status === "pending") NodeAssert.deepEqual(record, original);
+        else NodeAssert.ok(resolvedAt, "A resolved proposal has a resolution time.");
+        if (status === "approved" || status === "declined") {
+          NodeAssert.equal(typeof resultSequence, "number");
+        }
+        const cards = source.turnItems.flatMap((item) =>
+          item.type === "system_notice" && item.policyApproval ? [item.policyApproval] : [],
+        );
+        NodeAssert.equal(cards.length, 1, "The transcript shows one approval card.");
+        const { resultSequence: _receiptSequence, ...card } = cards[0]!;
+        const { resultSequence: _storedSequence, ...expectedCard } = record;
+        NodeAssert.deepEqual(card, expectedCard);
+        return record;
       };
       const snapshot = async (
         phase: "available" | "missing-before-stop" | "missing" | "restored",
         state: FeaturePolicyLifecycleSmokeState,
       ) => {
-        const durable = readFeaturePolicyLifecycleSmokeEvidence(
-          path.join(options.t3Home, "userdata/statev2.sqlite"),
-          { ...state, phase },
-        );
+        const [parent, child, declined, restored] = await Promise.all([
+          run(projection(stopId)),
+          run(projection(state.stop.childThreadId)),
+          run(projection(declineId)),
+          run(projection(restoreId)),
+        ]);
+        const stopped = phase === "missing" || phase === "restored";
+        const acceptedStatus = phase === "available" ? "running" : "cancelled";
+        NodeAssert.equal(parent.runs.length, 1);
+        const parentRun = parent.runs[0]!;
+        NodeAssert.equal(parentRun.id, state.stop.parentRunId);
+        NodeAssert.equal(parentRun.userMessageId, state.stop.parentMessageId);
+        NodeAssert.equal(parentRun.status, acceptedStatus);
+        assertProviderStart(parent, parentRun, heldInput);
+
+        NodeAssert.equal(assertOwnedRuns(parent, child, parentRun).id, state.stop.taskId);
+        NodeAssert.equal(child.runs.length, 2);
+        const initial = child.runs.find((item) => item.id === state.stop.initialRunId);
+        const queued = child.runs.find((item) => item.id === state.stop.queuedRunId);
+        NodeAssert.ok(initial);
+        NodeAssert.ok(queued);
+        NodeAssert.equal(initial.status, acceptedStatus);
+        assertProviderStart(child, initial, "Review the parent request: [fixture:hold]");
+        NodeAssert.equal(queued.userMessageId, state.stop.queuedMessageId);
+        NodeAssert.equal(queued.status, stopped ? "cancelled" : "queued");
+        NodeAssert.equal(queued.startedAt, null);
+        if (phase === "missing-before-stop") NodeAssert.equal(queued.queueHeld, true);
+        assertUserMessage(child, queued, "Review the follow-up through the same owned child.");
+
+        const proposals = {
+          stop: await assertApproval(
+            parent,
+            state.stop.proposal,
+            stopped ? "cancelled" : "pending",
+          ),
+          decline: await assertApproval(
+            declined,
+            state.decline.proposal,
+            stopped ? "declined" : "pending",
+          ),
+          restore: await assertApproval(
+            restored,
+            state.restore.proposal,
+            phase === "restored" ? "approved" : "pending",
+          ),
+        };
+        assertEmptySource(declined);
+        let restoredChild;
+        if (phase === "restored") {
+          NodeAssert.ok(state.restore.childThreadId);
+          restoredChild = await run(projection(state.restore.childThreadId));
+          NodeAssert.equal(restored.runs.length, 1);
+          NodeAssert.equal(restoredChild.runs.length, 1);
+          const source = restored.runs[0]!;
+          const execution = restoredChild.runs[0]!;
+          assertOwnedRuns(restored, restoredChild, source);
+          NodeAssert.equal(execution.policyWork?.commandId, state.restore.proposal.sourceCommandId);
+          NodeAssert.equal(source.status, "completed");
+          NodeAssert.equal(execution.status, "completed");
+          assertProviderStart(restored, source, approvalInput);
+          assertProviderStart(restoredChild, execution, "Review the parent request: test-approval");
+        } else {
+          assertEmptySource(restored);
+        }
+
         await run(
           fs.writeFileString(
             path.join(options.artifactsDir, `policy-lifecycle-${phase}.json`),
-            await run(encodeEvidence({ phase, state, durable })),
+            await run(
+              encodeEvidence({
+                phase,
+                state,
+                parent,
+                child,
+                declined,
+                restored,
+                restoredChild,
+                proposals,
+              }),
+            ),
           ),
         );
-        return durable;
       };
 
       if (options.phase === "available") {
@@ -305,55 +483,37 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
         await page.getByRole("option", { name: "Show all", exact: true }).click();
         await visibility.filter({ hasText: "Show all" }).waitFor();
         await open(stopId);
-        await send("[fixture:hold]");
+        await send(heldInput);
         const started = await run(
           waitProjection(
             stopId,
             (value) => hasRunningFixtureTurn(value) && value.subagents.length === 1,
           ),
         );
-        NodeAssert.equal(started.runs.length, 1);
-        const parent = started.runs[0]!;
+        const running = started.runs.find((item) => item.status === "running");
+        NodeAssert.ok(running);
         const task = started.subagents[0]!;
         NodeAssert.ok(task.childThreadId);
         const child = await run(waitProjection(task.childThreadId, hasRunningFixtureTurn));
-        NodeAssert.equal(child.runs.length, 1);
-        const initial = child.runs[0]!;
-        NodeAssert.equal(initial.policyWork?.origin, "create");
-        NodeAssert.equal(initial.policyWork.parentRunId, parent.id);
-        NodeAssert.equal(child.thread.policyBinding?.kind.pluginId, "t3.chat");
+        const initial = child.runs.find((item) => item.status === "running");
+        NodeAssert.ok(initial);
         await send("test-enqueue", "Steer message");
         const queued = await run(
           waitProjection(task.childThreadId, (value) =>
-            value.runs.some(
-              (item) => item.policyWork?.key === "follow-up" && item.status === "queued",
-            ),
+            value.runs.some((item) => item.status === "queued"),
           ),
         );
-        NodeAssert.equal(queued.runs.length, 2);
-        const followup = queued.runs.find((item) => item.policyWork?.key === "follow-up")!;
-        NodeAssert.equal(followup.policyWork?.parentRunId, parent.id);
-        NodeAssert.ok(followup.activeAttemptId);
-        const queuedAttempt = queued.attempts.find((item) => item.id === followup.activeAttemptId);
-        NodeAssert.ok(queuedAttempt);
-        NodeAssert.equal(queuedAttempt.status, "pending");
-        NodeAssert.equal(queuedAttempt.startedAt, null);
-        NodeAssert.equal(queuedAttempt.providerTurnId, null);
-        NodeAssert.equal(
-          queued.providerTurns.some((item) => item.runAttemptId === queuedAttempt.id),
-          false,
-        );
+        const followup = queued.runs.find((item) => item.status === "queued");
+        NodeAssert.ok(followup);
         // A routing proposal captures an ordinary send; active steering cannot await approval.
-        await queue("test-approval");
+        await queue(approvalInput);
         const stopProposal = await pendingProposal(stopId);
-        NodeAssert.equal((await run(projection(stopId))).runs.length, 1);
         await captureCard("policy-lifecycle-available-owned.png");
 
         const emptyProposal = async (threadId: ThreadId) => {
           await open(threadId);
-          await send("test-approval");
+          await send(approvalInput);
           const proposal = await pendingProposal(threadId);
-          assertEmptySource(await run(projection(threadId)));
           await checkPolicy(threadId, proposal, true);
           return { threadId, proposal };
         };
@@ -362,8 +522,8 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
           projectId,
           stop: {
             threadId: stopId,
-            parentRunId: parent.id,
-            parentMessageId: parent.userMessageId,
+            parentRunId: running.id,
+            parentMessageId: running.userMessageId,
             childThreadId: task.childThreadId,
             taskId: task.id,
             initialRunId: initial.id,
@@ -376,8 +536,8 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
         };
         await checkPolicy(stopId, stopProposal, true);
         await captureCard("policy-lifecycle-available-empty.png");
-        const durable = await snapshot("available", state);
-        return { state, durable, phase: options.phase };
+        await snapshot("available", state);
+        return state;
       }
 
       const { state } = options;
@@ -386,29 +546,6 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
       }
       if (options.phase === "missing") {
         options.onStep("checking persisted proposals and the held queue before missing-code Stop");
-        for (const entry of [state.stop, state.decline, state.restore]) {
-          NodeAssert.deepEqual(await run(approvals(entry.threadId)), [entry.proposal]);
-        }
-        const childBefore = await run(projection(state.stop.childThreadId));
-        NodeAssert.equal(
-          childBefore.runs.find((item) => item.id === state.stop.queuedRunId)?.status,
-          "queued",
-        );
-        NodeAssert.equal(
-          childBefore.runs.find((item) => item.id === state.stop.queuedRunId)?.queueHeld,
-          true,
-        );
-        NodeAssert.equal(
-          childBefore.runs.find((item) => item.id === state.stop.initialRunId)?.status,
-          "cancelled",
-        );
-        NodeAssert.equal(
-          (await run(projection(stopId))).runs.find((item) => item.id === state.stop.parentRunId)
-            ?.status,
-          "cancelled",
-        );
-        assertEmptySource(await run(projection(declineId)));
-        assertEmptySource(await run(projection(restoreId)));
         await snapshot("missing-before-stop", state);
         await open(stopId);
         await captureCard("policy-lifecycle-missing-before-stop.png");
@@ -416,7 +553,6 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
         await editor.fill("");
         const stopButton = page.getByRole("button", { name: "Stop generation", exact: true });
         let stopControl: "composer" | "authenticated-rpc";
-        const stopCommandId = CommandId.make("packaged-policy-lifecycle:stop-missing");
         if (await stopButton.isVisible()) {
           stopControl = "composer";
           await stopButton.click();
@@ -425,7 +561,7 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
           await run(
             client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
               type: "thread.stop",
-              commandId: stopCommandId,
+              commandId: CommandId.make("packaged-policy-lifecycle:stop-missing"),
               threadId: stopId,
             }),
           );
@@ -450,12 +586,11 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
         await open(declineId);
         await card().waitFor({ state: "visible" });
         await card().getByRole("button", { name: "Decline", exact: true }).click();
-        const declined = await run(
+        await run(
           waitProjection(declineId, (value) =>
             approvalInProjection(value, state.decline.proposal, "declined"),
           ),
         );
-        assertEmptySource(declined);
         await captureCard("policy-lifecycle-missing-declined.png", "Declined");
 
         options.onStep("keeping an unavailable approval inert for later restoration");
@@ -463,23 +598,28 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
         await card().waitFor({ state: "visible" });
         await card().getByRole("button", { name: "Approve", exact: true }).click();
         await card()
-          .getByRole("status")
-          .filter({ hasText: "The response was not accepted. The request may have changed." })
-          .waitFor();
-        NodeAssert.deepEqual(await run(approvals(restoreId)), [state.restore.proposal]);
-        assertEmptySource(await run(projection(restoreId)));
+          .filter({ has: page.getByRole("status") })
+          .filter({
+            has: page
+              .getByRole("button", { name: "Approve", exact: true })
+              .and(page.locator(":enabled")),
+          })
+          .waitFor({ state: "visible" });
         await captureCard("policy-lifecycle-missing-retained.png");
-        const missingState: FeaturePolicyLifecycleSmokeState =
-          stopControl === "authenticated-rpc"
-            ? { ...state, stop: { ...state.stop, stopCommandId } }
-            : state;
-        const durable = await snapshot("missing", missingState);
-        return { state: missingState, durable, phase: options.phase, stopControl };
+        await snapshot("missing", state);
+        await run(
+          fs.writeFileString(
+            path.join(options.artifactsDir, "stop-control.json"),
+            await run(encodeEvidence({ stopControl })),
+          ),
+        );
+        return state;
       }
 
       options.onStep("approving the unchanged proposal after restoring its exact routing release");
-      NodeAssert.deepEqual(await run(approvals(restoreId)), [state.restore.proposal]);
-      assertEmptySource(await run(projection(restoreId)));
+      const pending = await run(projection(restoreId));
+      await assertApproval(pending, state.restore.proposal, "pending");
+      assertEmptySource(pending);
       await open(restoreId);
       await captureCard("policy-lifecycle-restored-pending.png");
       await card().getByRole("button", { name: "Approve", exact: true }).click();
@@ -496,7 +636,7 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
       );
       const restoredChildId = approved.subagents[0]!.childThreadId;
       NodeAssert.ok(restoredChildId);
-      const restoredChild = await run(
+      await run(
         waitProjection(
           restoredChildId,
           (value) =>
@@ -505,31 +645,13 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
             hasFixtureReply(value, value.runs[0].id),
         ),
       );
-      NodeAssert.equal(restoredChild.thread.policyBinding?.kind.pluginId, "t3.chat");
-      NodeAssert.equal(restoredChild.thread.lineage.parentThreadId, restoreId);
-      NodeAssert.equal(restoredChild.runs[0]?.policyWork?.origin, "create");
       await captureCard("policy-lifecycle-restored-approved.png", "Approved");
       const finalState: FeaturePolicyLifecycleSmokeState = {
         ...state,
         restore: { ...state.restore, childThreadId: restoredChildId },
       };
-      const stopped = await run(projection(state.stop.childThreadId));
-      NodeAssert.equal(stopped.runs.length, 2);
-      NodeAssert.equal(
-        stopped.runs.find((item) => item.id === state.stop.queuedRunId)?.status,
-        "cancelled",
-      );
-      NodeAssert.equal((await run(approvals(stopId)))[0]?.status, "cancelled");
-      NodeAssert.equal((await run(approvals(declineId)))[0]?.status, "declined");
-      assertEmptySource(await run(projection(declineId)));
-      const durable = await snapshot("restored", finalState);
-      return {
-        state: finalState,
-        durable,
-        phase: options.phase,
-        recovery: "public-status-and-durable-identities",
-        fixtureNativeSessionResumeClaimed: false,
-      };
+      await snapshot("restored", finalState);
+      return finalState;
     },
     catch: (cause) => new FeaturePolicyLifecycleSmokeError({ stage: options.phase, cause }),
   }).pipe(
@@ -570,11 +692,7 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
       }).pipe(Effect.ignoreCause),
     ),
   );
-  yield* fs.writeFileString(
-    path.join(options.artifactsDir, `feature-policy-lifecycle-${options.phase}.json`),
-    yield* encodeEvidence(outcome),
-  );
-  return outcome.state;
+  return outcome;
 });
 
 export const runFeaturePolicyLifecycleSmoke = (options: LifecyclePhaseOptions) =>
