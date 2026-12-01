@@ -137,7 +137,9 @@ const providerLayer = ProviderAdapterRegistry.layerFromAdaptersEffect(
 );
 
 function layerRuntime(name: string, afterDecision?: () => Effect.Effect<void>) {
-  const database = Layer.fresh(SqlitePersistence.layerMemory);
+  // Every store and the harness must share one connection for transactional joins.
+  // Each test's Effect.provide already creates an independent layer memo map.
+  const database = SqlitePersistence.layerMemory;
   const environment = Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
     getEnvironmentId: Effect.succeed(environmentId),
   });
