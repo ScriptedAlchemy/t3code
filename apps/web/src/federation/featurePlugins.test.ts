@@ -3,7 +3,7 @@ import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { combineUiPluginSelections, initializeFederatedFeaturePlugins } from "./featurePlugins";
+import { initializeFederatedFeaturePlugins } from "./featurePlugins";
 import { getUiComposition } from "./uiComposition";
 
 const feature: FeaturePluginRelease = {
@@ -47,22 +47,27 @@ describe("feature UI startup", () => {
     const loader = vi.fn(async (release: UiPluginRelease) => moduleFor(release));
     const loaded = await initializeFederatedFeaturePlugins(select(ui), select(feature), loader);
     try {
-      expect(getUiComposition()).toBe(loaded.registry);
-      expect(loaded.registry.getSnapshot().toolbar.map((entry) => entry.id)).toEqual([
-        "example/ui/action",
-        "example/feature/action",
-      ]);
-      expect(loaded.registry.getSnapshot().diagnostics).toEqual([]);
-      expect(loader).toHaveBeenCalledTimes(2);
+      expect(
+        getUiComposition()
+          .getSnapshot()
+          .toolbar.map((entry) => entry.id),
+      ).toEqual(["example/ui/action", "example/feature/action"]);
+      expect(getUiComposition().getSnapshot().diagnostics).toEqual([]);
     } finally {
       loaded.dispose();
     }
   });
 
   it("rejects overlapping plugin ownership before evaluating any remote", () => {
+    const loader = vi.fn(async (release: UiPluginRelease) => moduleFor(release));
     expect(() =>
-      combineUiPluginSelections(select({ ...ui, pluginId: feature.pluginId }), select(feature)),
+      initializeFederatedFeaturePlugins(
+        select({ ...ui, pluginId: feature.pluginId }),
+        select(feature),
+        loader,
+      ),
     ).toThrow();
+    expect(loader).not.toHaveBeenCalled();
   });
 
   it.each(["effectVersion", "reactVersion", "hostApiVersion"] as const)(
@@ -77,10 +82,16 @@ describe("feature UI startup", () => {
       try {
         expect(loader).toHaveBeenCalledOnce();
         expect(loader.mock.calls[0]?.[0].pluginId).toBe(ui.pluginId);
-        expect(loaded.registry.getSnapshot().toolbar.map((entry) => entry.id)).toEqual([
-          "example/ui/action",
-        ]);
-        expect(loaded.registry.getSnapshot().diagnostics).toHaveLength(1);
+        expect(
+          getUiComposition()
+            .getSnapshot()
+            .toolbar.map((entry) => entry.id),
+        ).toEqual(["example/ui/action"]);
+        expect(
+          getUiComposition()
+            .getSnapshot()
+            .diagnostics.map(({ pluginId }) => pluginId),
+        ).toEqual(["example/feature"]);
       } finally {
         loaded.dispose();
       }
