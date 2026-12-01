@@ -134,8 +134,6 @@ export const FeatureDomainPlan = Schema.Struct({
   ),
 );
 export type FeatureDomainPlan = typeof FeatureDomainPlan.Type;
-export const FeatureTaskResult = FeatureDomainPlan;
-export type FeatureTaskResult = typeof FeatureTaskResult.Type;
 
 export const FeatureDomainRelation = Schema.Struct({
   localId: FeatureDomainIdentifier,
