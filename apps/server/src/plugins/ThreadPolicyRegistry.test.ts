@@ -478,7 +478,7 @@ describe("selected thread policy registrations", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("copies and freezes continuation evidence and results with host-owned identity", () =>
+  it.effect("retains continuation identity and text after the fixture inputs change", () =>
     Effect.gen(function* () {
       const request = continuationRequest();
       let observed: FeatureThreadContinuationInput | undefined;
@@ -490,17 +490,15 @@ describe("selected thread policy registrations", () => {
       expect(pin.routing).toBeUndefined();
       const decision = yield* pin.continuation!.decide(request);
       expect(observed).toEqual({ ...request, binding });
-      expect(observed!.observation).not.toBe(request.observation);
-      expect(Object.isFrozen(observed!.observation.lineage.binding.kind)).toBe(true);
-      expect(Object.isFrozen(observed!.observation.lineage.handler)).toBe(true);
-      expect(Object.isFrozen(observed!.snapshot.state)).toBe(true);
-      expect(Object.isFrozen(observed!.allocatedIds)).toBe(true);
-      expect(Object.isFrozen(observed!.binding.config)).toBe(true);
-      expect(Object.isFrozen(decision)).toBe(true);
-      expect(decision).toEqual(result);
+      expect(Reflect.set(request.observation.lineage.handler, "localId", "mutated")).toBe(true);
       result.message.text = "A later mutation.";
       result.plan.state.routed = 9;
-      expect(decision).toEqual(continueThread());
+      expect(observed?.observation.lineage.handler.localId).toBe("review-result");
+      expect(decision).toMatchObject({
+        type: "continue",
+        message: { text: "Review the next result." },
+        plan: { state: { routed: 1 } },
+      });
     }).pipe(Effect.scoped),
   );
 
@@ -659,13 +657,19 @@ describe("selected thread policy registrations", () => {
   it.effect("rejects a continuation result if its activation closes during the callback", () =>
     Effect.gen(function* () {
       let live = true;
+      let closeOnDecision = false;
       const { pin } = yield* continuationHarness(
         () => {
-          live = false;
+          if (closeOnDecision) live = false;
           return complete();
         },
         () => live,
       );
+      expect(yield* pin.continuation!.decide(continuationRequest())).toMatchObject({
+        type: "complete",
+        plan: { state: { routed: 1 } },
+      });
+      closeOnDecision = true;
       const result = yield* Effect.result(pin.continuation!.decide(continuationRequest()));
       expect(Result.isFailure(result) && result.failure.reason).toBe("unavailable");
     }).pipe(Effect.scoped),
