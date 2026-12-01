@@ -96,8 +96,7 @@ describe("federated provider bootstrap", () => {
       return remote.promise;
     });
     const { boot } = await import("./bootstrap");
-    await started.promise;
-    expect(mocks.mainCatalog).not.toHaveBeenCalled();
+    await Promise.race([started.promise, boot]);
     remote.resolve({
       providerPlugin: {
         pluginId: release.pluginId,

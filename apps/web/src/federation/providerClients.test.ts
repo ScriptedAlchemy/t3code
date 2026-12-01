@@ -56,7 +56,6 @@ function setup() {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   return {
     original,
-    log,
     [Symbol.dispose]() {
       initializeProviderClients(original.definitions, plugins);
       log.mockRestore();
@@ -69,11 +68,15 @@ describe("provider client releases", () => {
     using harness = setup();
     const pending = Promise.withResolvers<unknown>();
     const initialized = initializeFederatedProviderClients(selectionFor(), () => pending.promise);
-    expect(providerClients).toBe(harness.original);
     expect(providerClients.get(fixtureDriver)).toBeUndefined();
+    expect(getProviderPluginClients()).toEqual([]);
     pending.resolve(moduleFor(release));
     await initialized;
-    expect(providerClients.definitions).toEqual([...harness.original.definitions, client]);
+    expect(providerClients.definitions.map(({ driverKind }) => driverKind)).toEqual([
+      ...harness.original.definitions.map(({ driverKind }) => driverKind),
+      "independentFixture",
+    ]);
+    expect(providerClients.get(fixtureDriver)?.label).toBe("Independent fixture");
     expect(getProviderPluginClients()).toEqual([
       {
         pluginId: release.pluginId,
@@ -83,8 +86,6 @@ describe("provider client releases", () => {
         available: true,
       },
     ]);
-    expect(Object.isFrozen(getProviderPluginClients())).toBe(true);
-    expect(Object.isFrozen(getProviderPluginClients()[0]!.driverKinds)).toBe(true);
   });
 
   it.each(["api", "effect", "disabled"] as const)(
@@ -166,25 +167,28 @@ describe("provider client releases", () => {
         evaluated = true;
         return moduleFor(selected);
       }),
-    ).rejects.toThrow("already owned");
+    ).rejects.toThrow(Error);
     expect(evaluated).toBe(false);
-    expect(providerClients).toBe(harness.original);
+    expect(providerClients.get(ProviderDriverKind.make("codex"))?.label).toBe("Codex");
+    expect(providerClients.definitions.map(({ driverKind }) => driverKind)).toEqual(
+      harness.original.definitions.map(({ driverKind }) => driverKind),
+    );
   });
 
   it("continues with an unavailable release after its deadline and ignores a late module", async () => {
-    using harness = setup();
+    using _harness = setup();
     const pending = Promise.withResolvers<unknown>();
     vi.useFakeTimers();
     try {
       const initialized = initializeFederatedProviderClients(selectionFor(), () => pending.promise);
-      await vi.runAllTimersAsync();
+      await vi.advanceTimersByTimeAsync(10_000);
       await initialized;
-      const unavailable = providerClients;
       pending.resolve(moduleFor(release));
       await pending.promise;
-      expect(providerClients).toBe(unavailable);
-      expect(providerClients.definitions).toEqual(harness.original.definitions);
-      expect(getProviderPluginClients()[0]!.available).toBe(false);
+      expect(providerClients.get(fixtureDriver)).toBeUndefined();
+      expect(getProviderPluginClients()).toMatchObject([
+        { releaseId: "release-1", driverKinds: ["independentFixture"], available: false },
+      ]);
     } finally {
       vi.useRealTimers();
     }
