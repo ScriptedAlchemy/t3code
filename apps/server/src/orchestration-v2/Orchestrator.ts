@@ -18299,7 +18299,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 dispatchMode: { type: "queue_after_active" },
                 createdBy: "agent",
                 creationSource: "server",
-                createdAt: yield* DateTime.now,
               };
               // Calling the core planner directly intentionally skips inbound routing. There is
               // one domain decision and one transaction for this source observation.
