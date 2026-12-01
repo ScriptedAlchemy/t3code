@@ -40,7 +40,7 @@ export class ThreadPolicyRouting extends Context.Service<
   }
 >()("t3/plugins/ThreadPolicyRouting") {}
 
-const mapDomainReason = (error: DomainStore.DomainError): ThreadPolicyRefusal["reason"] => {
+export const mapDomainReason = (error: DomainStore.DomainError): ThreadPolicyRefusal["reason"] => {
   switch (error.reason) {
     case "conflict":
     case "stale":
@@ -60,9 +60,9 @@ const mapDomainReason = (error: DomainStore.DomainError): ThreadPolicyRefusal["r
 
 const stateValidators = new WeakMap<
   FeatureDomainImplementation,
-  (input: unknown) => Result.Result<unknown, Schema.SchemaError>
+  ReturnType<typeof Schema.decodeUnknownResult>
 >();
-const stateValidatorFor = (domain: FeatureDomainImplementation) => {
+export const stateValidatorFor = (domain: FeatureDomainImplementation) => {
   const existing = stateValidators.get(domain);
   if (existing !== undefined) return existing;
   const compiled = Schema.decodeUnknownResult(domain.state);
