@@ -108,7 +108,9 @@ it("configures an independent vault, retains a failed save and preserves its ref
   await expect
     .element(page.getByRole("textbox", { name: "Account", exact: true }))
     .toHaveValue("work");
-  await expect.element(page.getByRole("alert")).toHaveTextContent("The provider was not saved");
+  await expect
+    .element(page.getByRole("alert"))
+    .toHaveTextContent("The provider was not saved. Check the settings and try again.");
   await userEvent.click(page.getByRole("button", { name: "Add provider", exact: true }));
   const second = requests[1];
   if (!second) throw new Error("expected the retry");
