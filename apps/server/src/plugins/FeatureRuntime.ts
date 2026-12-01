@@ -68,7 +68,7 @@ export interface FeatureToolBinding extends FeaturePluginIdentity {
   readonly isCurrent: () => boolean;
 }
 
-export interface FeatureToolInput {
+interface FeatureToolInput {
   readonly name: string;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
