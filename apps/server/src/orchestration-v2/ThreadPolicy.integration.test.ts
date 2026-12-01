@@ -396,8 +396,8 @@ const liveTurnAdapter = (
         readThreadSnapshot: () => Effect.die("unused"),
         rollbackThread: () => Effect.die("unused"),
         forkThread: () => Effect.die("unused"),
-      })) satisfies ProviderAdapter.ProviderAdapterV2["Service"],
-  };
+      })),
+  } satisfies ProviderAdapter.ProviderAdapterV2["Service"];
 };
 
 it.effect("Stop interrupts a live turn behind a steer its policy refused", () =>
