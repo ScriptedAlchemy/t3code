@@ -277,6 +277,47 @@ const continuationHarness = Effect.fn("ThreadPolicyRegistry.test.continuationHar
 });
 
 describe("selected thread policy registrations", () => {
+  it.effect(
+    "captures distribution defaults without allowing invalid reconfiguration to replace them",
+    () =>
+      Effect.gen(function* () {
+        const registry = yield* harness();
+        const selected = {
+          kind: binding.kind,
+          configVersion: 1,
+          config: { label: "Distribution" },
+        };
+        yield* registry.configure({
+          format: 2,
+          plugins: [{ enabled: true, release }],
+          defaultThreadPolicySelection: selected,
+        });
+        const scope = yield* install(registry, "distribution-generation");
+        selected.config.label = "Mutated after selection";
+        const pinned = yield* registry.resolveDistributionDefault;
+        expect(pinned.binding.config).toEqual({ label: "Distribution" });
+        expect(pinned.binding.revision).toBe(1);
+        const invalid = yield* registry
+          .configure({
+            format: 2,
+            plugins: [{ enabled: false, release }],
+            defaultThreadPolicySelection: selected,
+          })
+          .pipe(Effect.flip);
+        expect(invalid.reason).toBe("incompatible");
+        expect((yield* registry.resolveDistributionDefault).binding).toEqual(pinned.binding);
+        expect(pinned.isCurrent()).toBe(true);
+        yield* Scope.close(scope, Exit.void);
+        expect((yield* registry.resolveDistributionDefault.pipe(Effect.flip)).reason).toBe(
+          "unavailable",
+        );
+        yield* registry.configure({ format: 1, plugins: [] });
+        expect((yield* registry.resolveDistributionDefault.pipe(Effect.flip)).reason).toBe(
+          "unavailable",
+        );
+      }).pipe(Effect.scoped),
+  );
+
   it.effect.each([8, 9, 10, 11, 12, 13, 14] as const)(
     "allows host approval requests only from format 13, preserving format %s routing",
     (format) =>

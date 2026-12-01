@@ -1,4 +1,9 @@
-import { PluginOperationDeclaration, PluginSubscriptionDeclaration } from "@t3tools/contracts";
+import {
+  BUILTIN_CHAT_POLICY_BINDING,
+  PluginOperationDeclaration,
+  PluginSubscriptionDeclaration,
+  ThreadPolicySelection,
+} from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { ProviderPluginRelease } from "./release.ts";
@@ -68,8 +73,9 @@ export const FeaturePluginRelease = Schema.Struct({
 export type FeaturePluginRelease = typeof FeaturePluginRelease.Type;
 
 export const FeaturePluginSelection = Schema.Struct({
-  format: Schema.Literal(1),
+  format: Schema.Literals([1, 2]),
   plugins: Schema.Array(Schema.Struct({ enabled: Schema.Boolean, release: FeaturePluginRelease })),
+  defaultThreadPolicySelection: Schema.optionalKey(ThreadPolicySelection),
 });
 export type FeaturePluginSelection = typeof FeaturePluginSelection.Type;
 
@@ -89,8 +95,35 @@ export function toFeatureUiRelease(release: FeaturePluginRelease): UiPluginRelea
   };
 }
 
+export function validateDistributionThreadPolicy(selection: FeaturePluginSelection): void {
+  const defaultPolicy = selection.defaultThreadPolicySelection;
+  if (defaultPolicy !== undefined) {
+    if (selection.format < 2)
+      throw new Error("Distribution thread policy defaults require selection format 2.");
+    const builtin = BUILTIN_CHAT_POLICY_BINDING;
+    if (defaultPolicy.kind.pluginId === builtin.kind.pluginId) {
+      if (!Schema.toEquivalence(ThreadPolicySelection)(defaultPolicy, builtin))
+        throw new Error("The distribution's built-in thread policy is incompatible.");
+    } else {
+      const selected = selection.plugins.find(
+        ({ enabled, release }) => enabled && release.pluginId === defaultPolicy.kind.pluginId,
+      );
+      const kind = selected?.release.threadKinds?.find(
+        (kind) => kind.localId === defaultPolicy.kind.localId,
+      );
+      if (
+        kind === undefined ||
+        kind.contractVersion !== defaultPolicy.kind.contractVersion ||
+        kind.configVersion !== defaultPolicy.configVersion
+      )
+        throw new Error("The distribution default requires an enabled compatible thread kind.");
+    }
+  }
+}
+
 export function decodeFeaturePluginSelection(input: unknown): FeaturePluginSelection {
   const selection = decodeSelection(input);
+  validateDistributionThreadPolicy(selection);
   if (
     selection.plugins.reduce((count, { release }) => count + (release.contexts?.length ?? 0), 0) >
     128

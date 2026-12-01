@@ -424,6 +424,12 @@ describe("ServerSettings thread policy defaults", () => {
       ),
     ).toBe(false);
     expect(isNullableProjectSettingsOverride("defaultThreadPolicySelection")).toBe(true);
+    const distribution = {
+      defaultThreadPolicySelection: "distribution",
+      projectSettingsOverrides: { custom: { defaultThreadPolicySelection: "distribution" } },
+    };
+    expect(encodeServerSettings(decodeServerSettings(distribution))).toMatchObject(distribution);
+    expect(decodeClientServerSettingsPatch(distribution)).toEqual(distribution);
   });
 
   it("refuses malformed or oversized defaults instead of decoding them as ordinary chat", () => {
@@ -444,7 +450,7 @@ describe("ServerSettings thread policy defaults", () => {
   });
 
   it("requires execution authority for environment defaults without blocking project entry replacements", () => {
-    for (const value of [selection, null]) {
+    for (const value of [selection, null, "distribution"] as const) {
       expect(requiredScopesForServerSettingsPatch({ defaultThreadPolicySelection: value })).toEqual(
         ["settings:write", "orchestration:operate"],
       );

@@ -640,11 +640,17 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           storage === "persisted" ? yield* fs.readFileString(config.settingsPath) : undefined;
         const forbidden: ReadonlyArray<ServerSettingsPatch> = [
           { defaultThreadPolicySelection: null },
+          { defaultThreadPolicySelection: "distribution" },
           { projectSettingsOverrides: { [projectId]: { defaultAutoPull: true } } },
           { projectSettingsOverrides: { [projectId]: null } },
           {
             projectSettingsOverrides: {
               [projectId]: { defaultThreadPolicySelection: selection },
+            },
+          },
+          {
+            projectSettingsOverrides: {
+              [projectId]: { defaultThreadPolicySelection: "distribution" },
             },
           },
         ];

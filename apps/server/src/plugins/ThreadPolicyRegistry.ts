@@ -4,9 +4,13 @@ import {
   ThreadPolicyContinuationHandler,
   ThreadPolicySummary,
   PluginOperationJson,
+  type ThreadPolicyDefaultSelection,
   type ThreadPolicyWorkOwner,
 } from "@t3tools/contracts";
-import type { FeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
+import {
+  validateDistributionThreadPolicy,
+  type FeaturePluginSelection,
+} from "@t3tools/plugin-api/feature-release";
 import {
   FeatureThreadContinuationDecision,
   FeatureThreadContinuationInput,
@@ -146,6 +150,10 @@ export class ThreadPolicyRegistry extends Context.Service<
     ) => Effect.Effect<void, ThreadPolicyRegistryError>;
     readonly ready: Effect.Effect<void>;
     readonly finish: Effect.Effect<void>;
+    readonly resolveDistributionDefault: Effect.Effect<
+      ThreadPolicyPin,
+      ThreadPolicyResolutionError
+    >;
     readonly resolve: (
       binding: ThreadPolicyBinding,
     ) => Effect.Effect<ThreadPolicyPin, ThreadPolicyResolutionError>;
@@ -351,6 +359,7 @@ const resolveBuiltin = Effect.fn("ThreadPolicyRegistry.resolveBuiltin")(function
 const make = Effect.gen(function* () {
   const ready = yield* Deferred.make<void>();
   let declarations = new Map<string, ThreadKindDeclaration>();
+  let distributionDefault: ThreadPolicyBinding | undefined;
   const registrations = new Map<string, ThreadKindRegistration>();
   const validators = new WeakMap<
     ThreadKindRegistration,
@@ -547,6 +556,16 @@ const make = Effect.gen(function* () {
 
   return ThreadPolicyRegistry.of({
     configure: Effect.fn("ThreadPolicyRegistry.configure")(function* (selection) {
+      yield* Effect.try({
+        try: () => validateDistributionThreadPolicy(selection),
+        catch: () => new ThreadPolicyRegistryError({ reason: "incompatible" }),
+      });
+      const nextDefault =
+        selection.defaultThreadPolicySelection === undefined
+          ? undefined
+          : yield* copyBinding({ ...selection.defaultThreadPolicySelection, revision: 1 }).pipe(
+              Effect.mapError(() => new ThreadPolicyRegistryError({ reason: "incompatible" })),
+            );
       const selected = new Map<string, ThreadKindDeclaration>();
       for (const { enabled, release } of selection.plugins) {
         if (!enabled) continue;
@@ -569,10 +588,18 @@ const make = Effect.gen(function* () {
         }
       }
       declarations = selected;
+      distributionDefault = nextDefault;
     }),
     ready: Deferred.await(ready),
     finish: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
     resolve,
+    resolveDistributionDefault: Deferred.await(ready).pipe(
+      Effect.flatMap(() =>
+        distributionDefault === undefined
+          ? Effect.fail(new ThreadPolicyResolutionError({ reason: "unavailable" }))
+          : resolve(distributionDefault),
+      ),
+    ),
     register: Effect.fn("ThreadPolicyRegistry.register")(function* (input) {
       const scope = yield* Effect.scope;
       const key = keyOf(input.pluginId, input.implementation.declaration.localId);
@@ -623,4 +650,19 @@ export const resolveThreadPolicy = Effect.fn("ThreadPolicyRegistry.resolveThread
   const available = yield* Effect.serviceOption(ThreadPolicyRegistry);
   if (Option.isSome(available)) return yield* available.value.resolve(binding);
   return yield* resolveBuiltin(binding);
+});
+
+export const resolveThreadPolicyDefault = Effect.fn(
+  "ThreadPolicyRegistry.resolveThreadPolicyDefault",
+)(function* (selection: ThreadPolicyDefaultSelection, registry?: ThreadPolicyRegistry["Service"]) {
+  if (selection !== "distribution")
+    return yield* resolveThreadPolicy(
+      { ...(selection ?? BUILTIN_CHAT_POLICY_BINDING), revision: 1 },
+      registry,
+    );
+  const available =
+    registry ?? Option.getOrUndefined(yield* Effect.serviceOption(ThreadPolicyRegistry));
+  if (available === undefined)
+    return yield* new ThreadPolicyResolutionError({ reason: "unavailable" });
+  return yield* available.resolveDistributionDefault;
 });

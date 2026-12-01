@@ -94,6 +94,7 @@ function runtimeLayer(
   release: FeaturePluginRelease | undefined,
   loader: FeatureRuntime.FeatureRemoteLoader,
   providerLayer: Layer.Layer<ProviderAdapterRegistry.ProviderAdapterRegistryV2>,
+  distributionDefault?: ThreadPolicySelection,
 ) {
   const database = SqlitePersistence.layerFromPath(filename).pipe(
     Layer.provide(NodeServices.layer),
@@ -114,7 +115,13 @@ function runtimeLayer(
     }),
   );
   const feature = FeatureRuntime.layerFromSelectionWithDomains(
-    { format: 1, plugins: release === undefined ? [] : [{ enabled: true, release }] },
+    {
+      format: distributionDefault === undefined ? 1 : 2,
+      plugins: release === undefined ? [] : [{ enabled: true, release }],
+      ...(distributionDefault === undefined
+        ? {}
+        : { defaultThreadPolicySelection: distributionDefault }),
+    },
     loader,
   ).pipe(Layer.provideMerge(infrastructure), Layer.provide(SecureRandom.layerWebCrypto));
   const settings = ServerSettings.layer.pipe(
@@ -405,10 +412,86 @@ export const checkThreadPolicyDefaultsRuntime = Effect.gen(function* () {
     Effect.scoped,
   );
 
+  const distributionDefault = selection("Distribution review");
+  yield* Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const baseline = yield* createThread("distribution-not-selected");
+    yield* settings.updateSettings({ defaultThreadPolicySelection: "distribution" });
+    const inherited = yield* createThread("distribution-selected");
+    const explicit = yield* createThread("distribution-explicit", explicitSelection);
+    yield* settings.updateSettings({ defaultAutoPull: true });
+    yield* assert("distribution-default-requires-explicit-persisted-inheritance", () => {
+      NodeAssert.deepStrictEqual(baseline.binding, BUILTIN_CHAT_POLICY_BINDING);
+      NodeAssert.deepStrictEqual(inherited.binding, { ...distributionDefault, revision: 1 });
+      NodeAssert.deepStrictEqual(explicit.binding, { ...explicitSelection, revision: 1 });
+    });
+  }).pipe(
+    Effect.provide(
+      Layer.fresh(
+        runtimeLayer(filename, home, release, loader, provider.layer, distributionDefault),
+      ),
+    ),
+    Effect.scoped,
+  );
+  const replacementDefault = selection("Updated distribution review");
+  yield* Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const saved = yield* settings.getSettings;
+    const inherited = yield* createThread("distribution-after-restart");
+    const existing = yield* orchestrator.getThreadPolicy({ threadId: id("distribution-selected") });
+    yield* settings.updateSettings({
+      projectSettingsOverrides: { [projectId]: { defaultThreadPolicySelection: null } },
+    });
+    const projectBuiltin = yield* createThread("distribution-project-opt-out");
+    yield* inheritProject;
+    yield* assert("distribution-updates-affect-new-inherited-bindings-only", () => {
+      NodeAssert.equal(saved.defaultThreadPolicySelection, "distribution");
+      NodeAssert.deepStrictEqual(inherited.binding, { ...replacementDefault, revision: 1 });
+      NodeAssert.deepStrictEqual(existing.binding, { ...distributionDefault, revision: 1 });
+      NodeAssert.equal(existing.history.entries.length, 1);
+      NodeAssert.deepStrictEqual(projectBuiltin.binding, BUILTIN_CHAT_POLICY_BINDING);
+    });
+  }).pipe(
+    Effect.provide(
+      Layer.fresh(
+        runtimeLayer(filename, home, release, loader, provider.layer, replacementDefault),
+      ),
+    ),
+    Effect.scoped,
+  );
+  yield* Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const missing = yield* createThread("distribution-unavailable").pipe(Effect.result);
+    const replay = yield* createThread("distribution-selected");
+    const explicit = yield* createThread(
+      "distribution-unavailable-builtin",
+      BUILTIN_CHAT_POLICY_BINDING,
+    );
+    yield* orchestrator.dispatch({
+      type: "thread.stop",
+      commandId: CommandId.make("distribution-selected:stop"),
+      threadId: id("distribution-selected"),
+    });
+    yield* assert("missing-distribution-default-refuses-new-work-and-preserves-replay-stop", () => {
+      NodeAssert.equal(Result.isFailure(missing), true);
+      if (Result.isFailure(missing)) {
+        NodeAssert.equal(missing.failure._tag, "ThreadPolicyRefusal");
+        if (missing.failure._tag === "ThreadPolicyRefusal")
+          NodeAssert.equal(missing.failure.reason, "unavailable");
+      }
+      NodeAssert.deepStrictEqual(replay.binding, { ...distributionDefault, revision: 1 });
+      NodeAssert.deepStrictEqual(explicit.binding, BUILTIN_CHAT_POLICY_BINDING);
+    });
+  }).pipe(
+    Effect.provide(Layer.fresh(runtimeLayer(filename, home, undefined, loader, provider.layer))),
+    Effect.scoped,
+  );
+
   const started = yield* Ref.get(starts);
   yield* assert("no-provider-dispatch", () => NodeAssert.equal(started, 0));
   yield* Console.log(
-    "Emitted thread-policy defaults: no-plugin ordinary chat, persisted environment/project precedence and explicit overrides, project inheritance/reset, revision-1 binding persistence without retroactive rebinding, missing-code refusal and explicit built-in escape, malformed saved-settings refusal, and restored artifact configuration validation across reopened settings and SQLite passed. No provider or model call was made; distribution manifests are outside this proof.",
+    "Emitted thread-policy defaults: no-plugin ordinary chat, persisted environment/project precedence and explicit overrides, project inheritance/reset, revision-1 binding persistence without retroactive rebinding, missing-code refusal and explicit built-in escape, malformed saved-settings refusal, restored artifact configuration validation, and opt-in distribution defaults with preserved bindings and receipts across reopened settings and SQLite passed. No provider or model call was made.",
   );
 });
 

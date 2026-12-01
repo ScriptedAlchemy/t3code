@@ -1958,11 +1958,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return serverSettings
       .withSettingsSnapshot(
         (settings) =>
-          resolveThreadPolicy(command.threadId, {
-            ...(resolveProjectSettings(settings, command.projectId).settings
-              .defaultThreadPolicySelection ?? BUILTIN_CHAT_POLICY_BINDING),
-            revision: 1,
-          }),
+          ThreadPolicyRegistry.resolveThreadPolicyDefault(
+            resolveProjectSettings(settings, command.projectId).settings
+              .defaultThreadPolicySelection,
+            threadPolicies,
+          ).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ThreadPolicyRefusal({
+                  threadId: command.threadId,
+                  reason: cause.reason === "stale" ? "unavailable" : cause.reason,
+                }),
+            ),
+          ),
         { requireValidFile: true },
       )
       .pipe(
