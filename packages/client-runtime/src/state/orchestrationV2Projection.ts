@@ -371,10 +371,24 @@ export function applyOrchestrationV2ProjectionEvent(
       // Lifecycle updates carry the run as it was when the turn started. What the run returned
       // is written by its own event, and an update without it must not take it away.
       const known = base.runs.find((run) => run.id === event.payload.id);
+      // Ownership is recorded at creation and released by its own event. A stale lifecycle
+      // copy cannot restore released ownership or replace the owner of the same user message.
+      const { policyWork: _policyWork, ...unowned } = event.payload;
+      const withOwnership =
+        known === undefined
+          ? event.payload
+          : {
+              ...unowned,
+              ...(known.threadId === event.payload.threadId &&
+              known.userMessageId === event.payload.userMessageId &&
+              known.policyWork !== undefined
+                ? { policyWork: known.policyWork }
+                : {}),
+            };
       const run =
         event.payload.output === undefined && known?.output !== undefined
-          ? { ...event.payload, output: known.output }
-          : event.payload;
+          ? { ...withOwnership, output: known.output }
+          : withOwnership;
       const next = { ...base, runs: upsertEntity(base.runs, run) };
       const visible = { ...next, visibleTurnItems: activeVisibleTurnItems(next) };
       const wasQueued = known?.status === "queued";
@@ -400,6 +414,15 @@ export function applyOrchestrationV2ProjectionEvent(
         runs: base.runs.map((run) =>
           run.id === event.payload.runId ? { ...run, output: event.payload.output } : run,
         ),
+      };
+    case "run.policy-released":
+      return {
+        ...base,
+        runs: base.runs.map((run) => {
+          if (run.id !== event.payload.runId) return run;
+          const { policyWork: _policyWork, ...released } = run;
+          return released;
+        }),
       };
     case "run-attempt.created":
     case "run-attempt.updated": {
