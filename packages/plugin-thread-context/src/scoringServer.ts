@@ -69,9 +69,7 @@ const domain: FeatureDomainImplementation = {
         const text = evidence.resultText.slice(0, 16_384);
         const evidenceTruncated =
           evidence.resultTruncated || text.length < evidence.resultText.length;
-        yield* Effect.sync(() => {
-          executions += 1;
-        });
+        executions += 1;
         const score = yield* generation.generate({
           modelSelection: scoringModelSelection,
           prompt: [
@@ -127,9 +125,7 @@ export const featurePlugin = {
           const invocation = yield* FeatureInvocation;
           const snapshot = yield* invocation.readDomainSnapshot(scoringDomain.localId);
           const state = yield* decodeStateEffect(snapshot.state).pipe(Effect.orDie);
-          yield* Effect.sync(() => {
-            reads += 1;
-          });
+          reads += 1;
           return { result: state.latest };
         }),
       ),
