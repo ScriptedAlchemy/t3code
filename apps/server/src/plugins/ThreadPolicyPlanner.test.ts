@@ -1,9 +1,17 @@
 import { describe, expect, it } from "@effect/vitest";
-import { RunId, ThreadId, type ThreadPolicyBinding } from "@t3tools/contracts";
+import {
+  CommandId,
+  MessageId,
+  NodeId,
+  RunId,
+  ThreadId,
+  type ThreadPolicyBinding,
+} from "@t3tools/contracts";
 import { FeatureHostIntent } from "@t3tools/plugin-api/feature-domain";
+import type { FeatureThreadRelatedWork } from "@t3tools/plugin-api/feature-thread-policy";
 import * as Schema from "effect/Schema";
 
-import { prepareRelatedWork } from "./ThreadPolicyPlanner.ts";
+import { prepareRelatedWork, prepareRelatedWorkOperations } from "./ThreadPolicyPlanner.ts";
 
 const binding: ThreadPolicyBinding = {
   kind: { pluginId: "fixture.policy", localId: "review", contractVersion: "1" },
@@ -64,7 +72,7 @@ describe("thread policy related-work planning", () => {
     ).toHaveLength(1);
   });
 
-  it("admits only the bounded creation intent and refuses unimplemented work actions", () => {
+  it("bounds creation and requires exact targets for child controls", () => {
     const decode = Schema.decodeUnknownSync(FeatureHostIntent);
     expect(decode(input.intents[0])).toEqual(input.intents[0]);
     expect(() => decode({ ...input.intents[0], task: " " })).toThrow();
@@ -73,5 +81,129 @@ describe("thread policy related-work planning", () => {
       decode({ type: "related-work.enqueue", key: "review", text: "More work" }),
     ).toThrow();
     expect(() => decode({ type: "related-work.cancel", key: "review" })).toThrow();
+  });
+
+  const target = {
+    parentRunId: input.parentRunId,
+    taskId: NodeId.make("owned-task"),
+    childThreadId: ThreadId.make("owned-child"),
+    key: "review",
+  };
+  const enqueue = {
+    type: "related-work.enqueue",
+    target,
+    key: "revision-one",
+    text: "Review the next change.",
+  } as const;
+  const work: FeatureThreadRelatedWork = { target, status: "running", executions: [] };
+  const operations = {
+    ...input,
+    commandId: CommandId.make("source-command"),
+    intents: [enqueue],
+    relatedWork: [work],
+    supportsRelatedWork: true,
+  };
+
+  it("derives stable execution IDs while preserving the source command as provenance", () => {
+    const first = prepareRelatedWorkOperations(operations)[0]!;
+    const second = prepareRelatedWorkOperations({
+      ...operations,
+      commandId: CommandId.make("different-source"),
+    })[0]!;
+    expect(first.type).toBe("enqueue");
+    expect(second.commandId).toBe(first.commandId);
+    if (first.type !== "enqueue" || second.type !== "enqueue")
+      throw new Error("Expected enqueue operations.");
+    expect(first.policyWork).toEqual({
+      parentThreadId: input.threadId,
+      parentRunId: target.parentRunId,
+      taskId: target.taskId,
+      owner: prepareRelatedWork(input)[0]!.owner,
+      key: enqueue.key,
+      commandId: operations.commandId,
+    });
+    expect(second.policyWork.commandId).toBe("different-source");
+    const changed = prepareRelatedWorkOperations({
+      ...operations,
+      intents: [{ ...enqueue, key: "revision-two" }],
+    })[0]!;
+    expect(changed.commandId).not.toBe(first.commandId);
+  });
+
+  it("refuses uncaptured targets, unsupported hosts, and reused execution keys", () => {
+    const existing = {
+      key: enqueue.key,
+      runId: RunId.make("queued-run"),
+      messageId: MessageId.make("queued-message"),
+      status: "queued" as const,
+    };
+    for (const invalid of [
+      { ...operations, supportsRelatedWork: false },
+      { ...operations, relatedWork: [] },
+      { ...operations, relatedWork: [work, work] },
+      { ...operations, intents: [enqueue, enqueue] },
+      { ...operations, relatedWork: [{ ...work, executions: [existing] }] },
+      ...[
+        { parentRunId: RunId.make("other-parent-run") },
+        { taskId: NodeId.make("other-task") },
+        { childThreadId: ThreadId.make("other-child") },
+        { key: "other-work" },
+      ].map((change) => ({
+        ...operations,
+        intents: [{ ...enqueue, target: { ...target, ...change } }],
+      })),
+    ])
+      expect(() => prepareRelatedWorkOperations(invalid)).toThrowError(
+        expect.objectContaining({ _tag: "ThreadPolicyRefusal", reason: "invalid-decision" }),
+      );
+  });
+
+  it("cancels only the exact captured queued execution and uses a separate operation ID", () => {
+    const execution = {
+      key: enqueue.key,
+      runId: RunId.make("queued-run"),
+      messageId: MessageId.make("queued-message"),
+      status: "queued" as const,
+    };
+    const cancel = {
+      type: "related-work.cancel",
+      target,
+      key: enqueue.key,
+      runId: execution.runId,
+    } as const;
+    const cancellation = {
+      ...operations,
+      intents: [cancel],
+      relatedWork: [{ ...work, executions: [execution] }],
+    };
+    const prepared = prepareRelatedWorkOperations(cancellation)[0]!;
+    expect(prepared).toMatchObject({
+      type: "cancel",
+      runId: execution.runId,
+      messageId: execution.messageId,
+      owner: prepareRelatedWork(input)[0]!.owner,
+    });
+    expect(prepared.commandId).not.toBe(prepareRelatedWorkOperations(operations)[0]!.commandId);
+    expect(() =>
+      prepareRelatedWorkOperations({
+        ...cancellation,
+        intents: [{ ...cancel, runId: RunId.make("unrelated-run") }],
+      }),
+    ).toThrowError(expect.objectContaining({ reason: "invalid-decision" }));
+    for (const status of [
+      "preparing",
+      "starting",
+      "running",
+      "waiting",
+      "completed",
+      "failed",
+      "interrupted",
+    ] as const)
+      expect(() =>
+        prepareRelatedWorkOperations({
+          ...cancellation,
+          relatedWork: [{ ...work, executions: [{ ...execution, status }] }],
+        }),
+      ).toThrowError(expect.objectContaining({ _tag: "ThreadPolicyRefusal", reason: "busy" }));
   });
 });

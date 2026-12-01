@@ -124,14 +124,18 @@ export interface DomainPlanInput {
   readonly plan: unknown;
   readonly taskClaim?: FeatureTaskClaim;
   readonly allowRelatedWork?: boolean;
+  readonly allowRelatedWorkControls?: boolean;
 }
 
 export function compile(input: DomainPlanInput): CompiledDomainPlan {
   const plan = decodePlan(encodePlan(decodeUnknownPlan(input.plan)));
   freezeValue(plan);
   if (
-    input.allowRelatedWork !== true &&
-    plan.intents.some((intent) => intent.type.startsWith("related-work."))
+    plan.intents.some((intent) =>
+      intent.type === "related-work.create"
+        ? input.allowRelatedWork !== true
+        : intent.type.startsWith("related-work.") && input.allowRelatedWorkControls !== true,
+    )
   ) {
     throw new Error("Related work requires a host thread-policy planner.");
   }

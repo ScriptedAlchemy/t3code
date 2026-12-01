@@ -7,6 +7,7 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
+  NodeId,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -430,6 +431,36 @@ describe("domain command transactions", () => {
             plan: {
               ...completionPlan(snapshot, "Must not commit"),
               intents: [{ type: "related-work.create", key: "review", task: "Review this change" }],
+            },
+          }),
+        ).toThrow("requires a host thread-policy planner");
+        expect(() =>
+          DomainPlanner.compile({
+            registration,
+            snapshot,
+            thread: thread(threadId),
+            coreRevisions: plan.write.coreRevisions,
+            commandId,
+            commandName: "legacy-policy-controls",
+            commandVersion: "1",
+            fingerprint: "legacy-policy-controls",
+            logicalTime: DateTime.formatIso(now),
+            allowRelatedWork: true,
+            plan: {
+              ...completionPlan(snapshot, "Must not enqueue"),
+              intents: [
+                {
+                  type: "related-work.enqueue",
+                  target: {
+                    parentRunId: RunId.make("parent"),
+                    taskId: NodeId.make("task"),
+                    childThreadId: relatedThreadId,
+                    key: "review",
+                  },
+                  key: "follow-up",
+                  text: "Continue reviewing",
+                },
+              ],
             },
           }),
         ).toThrow("requires a host thread-policy planner");

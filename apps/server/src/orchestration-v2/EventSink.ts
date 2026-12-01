@@ -525,6 +525,32 @@ const layerBase: Layer.Layer<
     const applyStoredEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) {
+        const activeRuns = new Map(
+          storedEvents.flatMap(({ event }) =>
+            ((event.type === "run.created" && event.payload.policyWork !== undefined) ||
+              event.type === "run.updated") &&
+            ["preparing", "starting", "running"].includes(event.payload.status)
+              ? [[event.payload.id, event.payload] as const]
+              : [],
+          ),
+        );
+        const previousRuns =
+          activeRuns.size === 0
+            ? []
+            : yield* sql<{
+                readonly run_id: RunId;
+                readonly status: OrchestrationV2Run["status"];
+                readonly owned: number;
+              }>`SELECT run_id, status, json_type(payload_json, '$.policyWork') IS NOT NULL AS owned
+          FROM orchestration_v2_projection_runs WHERE run_id IN ${sql.in([...activeRuns.keys()])}`;
+        const previous = new Map(previousRuns.map((run) => [run.run_id, run]));
+        const startingPolicyRuns = [...activeRuns.values()].filter((run) => {
+          const current = previous.get(run.id);
+          return (
+            (run.policyWork !== undefined || current?.owned === 1) &&
+            (current === undefined || current.status === "queued")
+          );
+        });
         const triggers =
           finalizations === undefined ? [] : yield* finalizations.prepare(storedEvents);
         const continuationTriggers =
@@ -532,6 +558,20 @@ const layerBase: Layer.Layer<
         yield* Effect.forEach(storedEvents, (stored) => projectionStore.apply(stored.event), {
           concurrency: 1,
         });
+        for (const starting of startingPolicyRuns) {
+          const run = yield* projectionStore.getRun(starting.threadId, starting.id);
+          if (run !== undefined && ["preparing", "starting", "running"].includes(run.status)) {
+            if (run.policyWork === undefined)
+              return yield* new ThreadPolicyRefusal({
+                threadId: starting.threadId,
+                reason: "invalid-decision",
+              });
+            yield* projectionStore.assertThreadPolicyWork(
+              run,
+              yield* projectionStore.getThread(starting.threadId),
+            );
+          }
+        }
         if (finalizations !== undefined && triggers.length > 0)
           yield* finalizations.enqueue(triggers);
         if (continuations !== undefined && continuationTriggers.length > 0)
@@ -981,6 +1021,41 @@ const layerBase: Layer.Layer<
             )?.pin;
             const handler = continuation.claim.observation.lineage.handler;
             const lineage = continuation.claim.observation.lineage;
+            const invalidCreatedRun = input.events.some((event) => {
+              if (event.type !== "run.created") return false;
+              if (event.threadId === input.threadId)
+                return (
+                  continuation.outcome !== "continue" ||
+                  event.payload.id !== continuation.followupRunId
+                );
+              const work = event.payload.policyWork;
+              return (
+                owner?.supportsRelatedWork !== true ||
+                continuation.outcome === "refused" ||
+                work === undefined ||
+                work.parentThreadId !== input.threadId ||
+                work.commandId !== input.commandId ||
+                work.queuedOrdinal !== event.payload.ordinal ||
+                event.payload.delegatedTaskId !== work.taskId ||
+                work.owner.pluginId !== owner.binding.kind.pluginId ||
+                work.owner.domainId !== handler.domainId ||
+                work.owner.kindLocalId !== owner.binding.kind.localId ||
+                work.owner.kindContractVersion !== owner.binding.kind.contractVersion ||
+                work.owner.bindingRevision !== owner.binding.revision ||
+                !domainPlan?.write.coreRevisions.some(
+                  (revision) => revision.threadId === event.threadId,
+                ) ||
+                !domainPlan.write.plan.intents.some(
+                  (intent) =>
+                    intent.type === "related-work.enqueue" &&
+                    intent.target.childThreadId === event.threadId &&
+                    intent.target.parentRunId === work.parentRunId &&
+                    intent.target.taskId === work.taskId &&
+                    intent.target.key === work.owner.key &&
+                    intent.key === work.key,
+                )
+              );
+            });
             if (
               continuations === undefined ||
               owner?.continuation === undefined ||
@@ -1000,6 +1075,7 @@ const layerBase: Layer.Layer<
               (continuation.outcome !== "refused" && domainPlan === undefined) ||
               (continuation.outcome === "refused" &&
                 (domainPlan !== undefined || continuation.readSet === undefined)) ||
+              invalidCreatedRun ||
               (continuation.outcome === "continue"
                 ? continuation.followupRunId === undefined ||
                   !input.events.some(
@@ -1008,8 +1084,7 @@ const layerBase: Layer.Layer<
                       event.threadId === input.threadId &&
                       event.payload.id === continuation.followupRunId,
                   )
-                : continuation.followupRunId !== undefined ||
-                  input.events.some((event) => event.type === "run.created"))
+                : continuation.followupRunId !== undefined)
             )
               return yield* new ThreadPolicyRefusal({
                 threadId: input.threadId,

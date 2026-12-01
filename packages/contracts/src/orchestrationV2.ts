@@ -65,6 +65,7 @@ import {
   ThreadPolicyRebindResult,
   ThreadPolicyRecoveryResult,
   ThreadPolicyWorkOwner,
+  ThreadPolicyRunWork,
 } from "./threadPolicy.ts";
 import {
   OrchestrationSearchThreadsInput,
@@ -868,6 +869,7 @@ export const OrchestrationV2Run = Schema.Struct({
   manualContinuationOfRunId: Schema.optional(RunId),
   usageLimitContinuationOfRunId: Schema.optional(RunId),
   delegatedTaskId: Schema.optional(NodeId),
+  policyWork: Schema.optionalKey(ThreadPolicyRunWork),
   workStartedAt: Schema.optional(Schema.DateTimeUtc),
   restartCancelledBackgroundWork: Schema.optional(
     Schema.Array(OrchestrationV2RestartCancelledBackgroundWork),

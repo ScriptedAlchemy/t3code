@@ -64,6 +64,7 @@ on:
       - apps/server/src/orchestration-v2/ThreadPolicyProjection*
       - apps/server/src/orchestration-v2/ThreadPolicy.integration.test.ts
       - apps/server/src/orchestration-v2/ThreadRouting.integration.test.ts
+      - apps/server/src/orchestration-v2/ThreadPolicyChildWork.integration.test.ts
       - apps/server/src/orchestration-v2/ThreadContinuation.integration.test.ts
       - apps/server/src/orchestration-v2/ThreadPolicyContinuationWorker*
       - apps/server/src/orchestration-v2/ContextHandoffDelivery*
@@ -276,10 +277,12 @@ jobs:
           src/plugins/ContextDeliveryStore.test.ts
           src/plugins/ThreadPolicyRegistry.test.ts
           src/plugins/ThreadPolicyPlanner.test.ts
+          src/plugins/ThreadPolicyRelatedWork.test.ts
           src/plugins/ThreadPolicyContinuationStore.test.ts
           src/orchestration-v2/ThreadPolicyProjection.test.ts
           src/orchestration-v2/ThreadPolicy.integration.test.ts
           src/orchestration-v2/ThreadRouting.integration.test.ts
+          src/orchestration-v2/ThreadPolicyChildWork.integration.test.ts
           src/orchestration-v2/ThreadContinuation.integration.test.ts
           src/orchestration-v2/ProjectionMaintenance.test.ts
           src/orchestration-v2/ThreadPolicyCommands.test.ts
@@ -428,7 +431,7 @@ jobs:
         timeout-minutes: 3
         run: node apps/server/scripts/check-thread-policy-runtime.ts
 
-      - name: Route a host message and create owned work through an independent artifact
+      - name: Create, enqueue, and cancel exact owned child work through an independent artifact
         timeout-minutes: 3
         run: node apps/server/scripts/check-thread-routing-runtime.ts
 

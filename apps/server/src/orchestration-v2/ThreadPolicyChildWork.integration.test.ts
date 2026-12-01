@@ -1,0 +1,707 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { assert, it } from "@effect/vitest";
+import {
+  CommandId,
+  EnvironmentId,
+  EventId,
+  MessageId,
+  ProjectId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  ThreadId,
+  type OrchestrationV2Command,
+  type OrchestrationV2DomainEvent,
+  type RunId,
+  type ThreadPolicyWorkTarget,
+} from "@t3tools/contracts";
+import type {
+  FeatureDomainImplementation,
+  FeatureDomainPlan,
+  FeatureHostIntent,
+} from "@t3tools/plugin-api/feature-domain";
+import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
+import type {
+  FeatureThreadKindDeclaration,
+  FeatureThreadKindImplementation,
+  FeatureThreadRoutingInput,
+} from "@t3tools/plugin-api/feature-thread-policy";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as DomainRegistry from "../plugins/DomainRegistry.ts";
+import * as DomainStore from "../plugins/DomainStore.ts";
+import * as ThreadPolicyContinuation from "../plugins/ThreadPolicyContinuation.ts";
+import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
+import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
+import * as ThreadPolicyRouting from "../plugins/ThreadPolicyRouting.ts";
+import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
+import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EventSink from "./EventSink.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ProjectStore from "./ProjectStore.ts";
+import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
+
+const environmentId = EnvironmentId.make("child-work-environment");
+const projectId = ProjectId.make("child-work-project");
+const providerInstanceId = ProviderInstanceId.make("child-work-provider");
+const modelSelection = { instanceId: providerInstanceId, model: "child-work-model" };
+const State = Schema.Struct({ count: Schema.Int });
+const decodeState = Schema.decodeUnknownSync(State);
+const declaration: FeatureThreadKindDeclaration = {
+  localId: "review",
+  contractVersion: "1",
+  configVersion: 1,
+  routing: { type: "plugin", localId: "augment", contractVersion: "1", domainId: "review" },
+  continuation: {
+    type: "plugin",
+    localId: "settled",
+    contractVersion: "1",
+    domainId: "review",
+    maxContinuations: 2,
+  },
+};
+const domain: FeatureDomainImplementation = {
+  declaration: {
+    localId: "review",
+    stateVersion: 1,
+    commands: [],
+    events: [{ localId: "decided", version: 1 }],
+    tasks: [],
+  },
+  state: State,
+  initialState: { count: 0 },
+  commands: [],
+  events: [{ localId: "decided", version: 1, payload: State }],
+  tasks: [],
+};
+const release: FeaturePluginRelease = {
+  format: 10,
+  pluginId: "example/thread-child-work",
+  releaseId: "child-work-v1",
+  hostApiVersion: "1",
+  effectVersion: "4.1.6",
+  reactVersion: "19.3.0",
+  operations: [],
+  contributions: [],
+  domains: [domain.declaration],
+  threadKinds: [declaration],
+  artifacts: { node: { entry: "https://example.com/mf-manifest.json", expose: "./feature" } },
+};
+const selection = {
+  kind: { pluginId: release.pluginId, localId: declaration.localId, contractVersion: "1" },
+  configVersion: 1,
+  config: {},
+};
+const providerLayer = ProviderAdapterRegistry.layerFromAdaptersEffect(
+  Effect.map(ProviderAdapter.ProviderAdapterV2, (adapter) => [adapter]),
+).pipe(
+  Layer.provide(
+    Layer.mock(ProviderAdapter.ProviderAdapterV2)({
+      instanceId: providerInstanceId,
+      driver: ProviderDriverKind.make("codex"),
+      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    }),
+  ),
+);
+
+function layerRuntime(name: string, afterDecision?: () => Effect.Effect<void>) {
+  const database = Layer.fresh(SqlitePersistence.layerMemory);
+  const environment = Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+    getEnvironmentId: Effect.succeed(environmentId),
+  });
+  const stores = Layer.mergeAll(
+    DomainStore.layer,
+    ProjectionStore.layer,
+    ProjectStore.layer,
+    CommandReceiptStore.layer,
+  ).pipe(Layer.provide(Layer.merge(database, NodeCrypto.layer)));
+  const features = Layer.merge(DomainRegistry.layer, ThreadPolicyRegistry.layer);
+  const continuationStore = ThreadPolicyContinuationStore.layer.pipe(
+    Layer.provide(Layer.mergeAll(stores, environment, database, NodeCrypto.layer)),
+  );
+  const continuation = ThreadPolicyContinuation.layer.pipe(
+    Layer.provide(Layer.mergeAll(features, stores, environment)),
+  );
+  const baseRouting = ThreadPolicyRouting.layer.pipe(
+    Layer.provide(Layer.mergeAll(features, stores, environment)),
+  );
+  const routing =
+    afterDecision === undefined
+      ? baseRouting
+      : Layer.effect(
+          ThreadPolicyRouting.ThreadPolicyRouting,
+          Effect.gen(function* () {
+            const compiler = yield* ThreadPolicyRouting.ThreadPolicyRouting;
+            return {
+              ...compiler,
+              prepare: (input: Parameters<typeof compiler.prepare>[0]) =>
+                compiler.prepare(input).pipe(Effect.tap(afterDecision)),
+            };
+          }),
+        ).pipe(Layer.provide(baseRouting));
+  return ProviderReplayHarness.layerWithRegistry({ name }, providerLayer, {
+    databaseLayer: database,
+    runEffectWorker: false,
+    runContinuationWorker: false,
+  }).pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(
+        features,
+        stores,
+        routing,
+        continuation,
+        continuationStore,
+        environment,
+        database,
+      ),
+    ),
+  );
+}
+
+const plan = (count: number, intents: ReadonlyArray<FeatureHostIntent>): FeatureDomainPlan => ({
+  state: { count },
+  events: [{ localId: "decided", version: 1, payload: { count } }],
+  intents,
+  jobs: [],
+  result: null,
+});
+
+const route = (
+  input: FeatureThreadRoutingInput,
+  retainedTarget?: ThreadPolicyWorkTarget,
+): ReturnType<NonNullable<FeatureThreadKindImplementation["routing"]>> => {
+  const work = input.relatedWork?.find((entry) => entry.target.key === "review");
+  const target = retainedTarget ?? work?.target;
+  const execution = work?.executions.find((entry) => entry.key === "follow-up");
+  let intents: FeatureHostIntent[];
+  if (input.command.text === "create") {
+    intents = [{ type: "related-work.create", key: "review", task: "Review the change" }];
+  } else if (input.command.text === "enqueue" && target !== undefined) {
+    intents = [
+      { type: "related-work.enqueue", target, key: "follow-up", text: "Review the follow-up" },
+    ];
+  } else if (input.command.text === "cancel" && target !== undefined && execution !== undefined) {
+    intents = [{ type: "related-work.cancel", target, key: execution.key, runId: execution.runId }];
+  } else {
+    return { type: "refused", reason: "invalid-request" };
+  }
+  return { type: "augment", plan: plan(decodeState(input.snapshot.state).count + 1, intents) };
+};
+
+const activate = Effect.fn("ThreadPolicyChildWork.integration.activate")(function* (
+  routing: NonNullable<FeatureThreadKindImplementation["routing"]> = route,
+  continuation: NonNullable<FeatureThreadKindImplementation["continuation"]> = () => ({
+    type: "refused",
+    reason: "unsupported",
+  }),
+) {
+  const registry = yield* ThreadPolicyRegistry.ThreadPolicyRegistry;
+  const domains = yield* DomainRegistry.DomainRegistry;
+  const continuations = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
+  const scope = yield* Effect.acquireRelease(Scope.make(), (owned) =>
+    Scope.close(owned, Exit.void),
+  );
+  yield* registry.configure({ format: 1, plugins: [{ enabled: true, release }] });
+  yield* domains
+    .register({
+      pluginId: release.pluginId,
+      releaseId: release.releaseId,
+      generation: "generation-1",
+      domain,
+      isAdmitted: () => true,
+    })
+    .pipe(Scope.provide(scope));
+  yield* registry
+    .register({
+      pluginId: release.pluginId,
+      releaseId: release.releaseId,
+      generation: "generation-1",
+      implementation: { declaration, config: Schema.Struct({}), routing, continuation },
+      isCurrent: () => true,
+    })
+    .pipe(Scope.provide(scope));
+  yield* continuations.install(release, () => true);
+  yield* registry.finish;
+  return scope;
+});
+
+const createProject = Effect.gen(function* () {
+  const sink = yield* EventSink.EventSinkV2;
+  const now = yield* DateTime.now;
+  const commandId = CommandId.make("child-work:project");
+  yield* sink.commitProjectCommand({
+    commandId,
+    projectId,
+    commandType: "project.create",
+    acceptedAt: now,
+    event: {
+      eventId: EventId.make("child-work:project"),
+      aggregateKind: "project",
+      aggregateId: projectId,
+      commandId,
+      causationEventId: null,
+      correlationId: null,
+      metadata: {},
+      occurredAt: DateTime.formatIso(now),
+      type: "project.created",
+      payload: {
+        projectId,
+        title: "Child work",
+        workspaceRoot: "/fixture",
+        defaultModelSelection: null,
+        scripts: [],
+        createdAt: DateTime.formatIso(now),
+        updatedAt: DateTime.formatIso(now),
+      },
+    },
+  });
+});
+
+const create = (id: string): Extract<OrchestrationV2Command, { type: "thread.create" }> => ({
+  type: "thread.create",
+  commandId: CommandId.make(`${id}:create`),
+  threadId: ThreadId.make(id),
+  projectId,
+  createdBy: "user",
+  creationSource: "web",
+  title: "Owned child integration",
+  modelSelection,
+  runtimeMode: "full-access",
+  interactionMode: "default",
+  branch: null,
+  worktreePath: null,
+  policySelection: selection,
+  initialMessage: { messageId: MessageId.make(`${id}:message`), text: "create", attachments: [] },
+});
+
+const send = (
+  threadId: ThreadId,
+  id: string,
+  text: string,
+): Extract<OrchestrationV2Command, { type: "message.dispatch" }> => ({
+  type: "message.dispatch",
+  commandId: CommandId.make(id),
+  threadId,
+  messageId: MessageId.make(`${id}:message`),
+  text,
+  attachments: [],
+  createdBy: "user",
+  creationSource: "web",
+  dispatchMode: { type: "queue_after_active" },
+});
+
+const identity = (threadId: ThreadId) => ({
+  pluginId: release.pluginId,
+  domainId: domain.declaration.localId,
+  scope: { environmentId, projectId, threadId },
+});
+
+const seed = Effect.fn("ThreadPolicyChildWork.integration.seed")(function* (id: string) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  yield* createProject;
+  const command = create(id);
+  yield* orchestrator.dispatch(command);
+  const parent = yield* orchestrator.getThreadProjection(command.threadId);
+  const task = parent.subagents[0]!;
+  assert.isNotNull(task.childThreadId);
+  return { parentId: command.threadId, task, childId: task.childThreadId! };
+});
+
+const settleRun = Effect.fn("ThreadPolicyChildWork.integration.settleRun")(function* (
+  threadId: ThreadId,
+  runId: RunId,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const sink = yield* EventSink.EventSinkV2;
+  const projection = yield* orchestrator.getThreadProjection(threadId);
+  const run = projection.runs.find((entry) => entry.id === runId)!;
+  const now = yield* DateTime.now;
+  const events: OrchestrationV2DomainEvent[] = [
+    ...projection.turnItems
+      .filter((item) => item.runId === run.id && item.type === "user_message")
+      .map((item) => ({
+        type: "turn-item.updated" as const,
+        id: EventId.make(`child-work:read:${item.id}`),
+        threadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: { ...item, status: "completed" as const, completedAt: now, updatedAt: now },
+      })),
+    ...projection.nodes
+      .filter((node) => node.runId === run.id && node.kind !== "subagent")
+      .map((node) => ({
+        type: "node.updated" as const,
+        id: EventId.make(`child-work:node:${node.id}`),
+        threadId,
+        runId: run.id,
+        occurredAt: now,
+        payload: { ...node, status: "completed" as const, completedAt: now },
+      })),
+    {
+      type: "run.updated",
+      id: EventId.make(`child-work:terminal:${run.id}`),
+      threadId,
+      runId: run.id,
+      occurredAt: now,
+      payload: { ...run, status: "completed", startedAt: run.startedAt ?? now, completedAt: now },
+    },
+  ];
+  yield* sink.writeWithEffects({
+    commandId: CommandId.make(`child-work:terminal:${run.id}`),
+    events,
+    effects: [],
+  });
+});
+
+it.effect(
+  "atomically enqueues exact owned work and cancels only that queued execution on replay",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const domains = yield* DomainStore.DomainStore;
+      let decisions = 0;
+      yield* activate((input) => {
+        decisions++;
+        assert.isTrue(Object.isFrozen(input.relatedWork));
+        return route(input);
+      });
+      const { parentId, childId, task } = yield* seed("child-work-exact");
+      const user = send(childId, "child-work:user", "Keep the user's queued request");
+      yield* orchestrator.dispatch(user);
+      const enqueue = send(parentId, "child-work:enqueue", "enqueue");
+      const committed = yield* orchestrator.dispatch(enqueue);
+      const child = yield* orchestrator.getThreadProjection(childId);
+      const policyRun = child.runs.find((run) => run.policyWork?.key === "follow-up")!;
+      const userRun = child.runs.find((run) => run.userMessageId === user.messageId)!;
+      assert.strictEqual(child.runs.length, 3);
+      assert.strictEqual(policyRun.status, "queued");
+      assert.strictEqual(policyRun.delegatedTaskId, task.id);
+      assert.deepEqual(policyRun.policyWork, {
+        parentThreadId: parentId,
+        parentRunId: task.runId,
+        taskId: task.id,
+        owner: task.policyOwnership,
+        key: "follow-up",
+        commandId: enqueue.commandId,
+        queuedOrdinal: policyRun.ordinal,
+      });
+      assert.strictEqual(userRun.policyWork, undefined);
+      const observations = yield* domains.readCommitted(identity(parentId));
+      assert.strictEqual(observations.at(-1)?.coreSequence, committed.sequence);
+      assert.strictEqual(observations.at(-1)?.commandId, enqueue.commandId);
+      const replay = yield* orchestrator.dispatch(enqueue);
+      assert.isTrue(replay.replayed);
+      assert.strictEqual(replay.sequence, committed.sequence);
+      assert.strictEqual(decisions, 2);
+      const cancel = send(parentId, "child-work:cancel", "cancel");
+      const cancelled = yield* orchestrator.dispatch(cancel);
+      const afterCancel = yield* orchestrator.getThreadProjection(childId);
+      assert.strictEqual(
+        afterCancel.runs.find((run) => run.id === policyRun.id)?.status,
+        "cancelled",
+      );
+      assert.deepEqual(
+        afterCancel.runs.find((run) => run.id === userRun.id),
+        userRun,
+      );
+      assert.deepEqual(afterCancel.runs[0], child.runs[0]);
+      assert.deepEqual((yield* domains.inspect(identity(parentId)))?.state, { count: 3 });
+      assert.strictEqual((yield* orchestrator.dispatch(cancel)).sequence, cancelled.sequence);
+      yield* orchestrator.dispatch(enqueue);
+      assert.deepEqual(yield* orchestrator.getThreadProjection(childId), afterCancel);
+      assert.strictEqual(decisions, 3);
+    }).pipe(Effect.provide(layerRuntime("child-work-exact")), Effect.scoped),
+);
+
+it.effect(
+  "rolls child, parent, and domain changes back when the source receipt cannot commit",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const domains = yield* DomainStore.DomainStore;
+      const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sql = yield* SqlClient.SqlClient;
+      yield* activate();
+      const { parentId, childId } = yield* seed("child-work-rollback");
+      const beforeParent = yield* orchestrator.getThreadProjection(parentId);
+      const beforeChild = yield* orchestrator.getThreadProjection(childId);
+      const beforeDomain = yield* domains.inspect(identity(parentId));
+      const enqueue = send(parentId, "child-work:receipt-fails", "enqueue");
+      yield* sql`CREATE TRIGGER refuse_child_work_receipt BEFORE INSERT
+      ON orchestration_command_receipts WHEN NEW.command_id = 'child-work:receipt-fails'
+      BEGIN SELECT RAISE(ABORT, 'fixture receipt failure'); END`;
+      assert.isTrue(Result.isFailure(yield* orchestrator.dispatch(enqueue).pipe(Effect.result)));
+      assert.deepEqual(yield* orchestrator.getThreadProjection(parentId), beforeParent);
+      assert.deepEqual(yield* orchestrator.getThreadProjection(childId), beforeChild);
+      assert.deepEqual(yield* domains.inspect(identity(parentId)), beforeDomain);
+      assert.isTrue(Option.isNone(yield* receipts.getByCommandId(enqueue.commandId)));
+      assert.isEmpty(yield* outbox.listByCommandId(enqueue.commandId));
+      yield* sql`DROP TRIGGER refuse_child_work_receipt`;
+      yield* orchestrator.dispatch(enqueue);
+      const after = yield* orchestrator.getThreadProjection(childId);
+      assert.strictEqual(after.runs.filter((run) => run.policyWork !== undefined).length, 1);
+      assert.deepEqual((yield* domains.inspect(identity(parentId)))?.state, { count: 2 });
+    }).pipe(Effect.provide(layerRuntime("child-work-rollback")), Effect.scoped),
+);
+
+it.effect("refuses cancellation after the exact policy execution has started or settled", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const domains = yield* DomainStore.DomainStore;
+    const sink = yield* EventSink.EventSinkV2;
+    const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+    yield* activate();
+    const { parentId, childId } = yield* seed("child-work-started");
+    yield* orchestrator.dispatch(send(parentId, "child-work:started-enqueue", "enqueue"));
+    const original = yield* orchestrator.getThreadProjection(childId);
+    const policyRun = original.runs.find((run) => run.policyWork !== undefined)!;
+    yield* settleRun(childId, original.runs[0]!.id);
+    const now = yield* DateTime.now;
+    for (const status of ["running", "completed"] as const) {
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make(`child-work:execution-${status}`),
+            type: "run.updated",
+            threadId: childId,
+            runId: policyRun.id,
+            occurredAt: now,
+            payload: {
+              ...policyRun,
+              status,
+              startedAt: now,
+              completedAt: status === "completed" ? now : null,
+            },
+          },
+        ],
+      });
+      const before = yield* orchestrator.getThreadProjection(childId);
+      const command = send(parentId, `child-work:cancel-${status}`, "cancel");
+      const error = yield* orchestrator.dispatch(command).pipe(Effect.flip);
+      assert.strictEqual(error._tag, "ThreadPolicyRefusal");
+      if (error._tag === "ThreadPolicyRefusal") assert.strictEqual(error.reason, "busy");
+      assert.deepEqual(yield* orchestrator.getThreadProjection(childId), before);
+      assert.deepEqual((yield* domains.inspect(identity(parentId)))?.state, { count: 2 });
+      assert.isTrue(Option.isNone(yield* receipts.getByCommandId(command.commandId)));
+    }
+  }).pipe(Effect.provide(layerRuntime("child-work-started")), Effect.scoped),
+);
+
+it.effect("ordinary child follow-ups do not inherit ownership or revive an old task handle", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const sink = yield* EventSink.EventSinkV2;
+    const domains = yield* DomainStore.DomainStore;
+    const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+    let retained: ThreadPolicyWorkTarget | undefined;
+    yield* activate((input) => route(input, retained));
+    const { parentId, childId, task } = yield* seed("child-work-user-episode");
+    retained = { parentRunId: task.runId, taskId: task.id, childThreadId: childId, key: "review" };
+    const child = yield* orchestrator.getThreadProjection(childId);
+    yield* settleRun(childId, child.runs[0]!.id);
+    const now = yield* DateTime.now;
+    yield* sink.write({
+      events: [
+        {
+          id: EventId.make("child-work:original-result"),
+          type: "subagent.updated",
+          threadId: parentId,
+          runId: task.runId,
+          nodeId: task.id,
+          occurredAt: now,
+          payload: {
+            ...task,
+            status: "completed",
+            result: "Done",
+            completedAt: now,
+            updatedAt: now,
+          },
+        },
+      ],
+    });
+    const user = send(childId, "child-work:new-user-episode", "A separate user request");
+    yield* orchestrator.dispatch(user);
+    const afterUser = yield* orchestrator.getThreadProjection(childId);
+    const userRun = afterUser.runs.find((run) => run.userMessageId === user.messageId)!;
+    const parent = yield* orchestrator.getThreadProjection(parentId);
+    const followup = parent.subagents.find((row) => row.id === userRun.delegatedTaskId)!;
+    assert.notStrictEqual(followup.id, task.id);
+    assert.strictEqual(followup.policyOwnership, undefined);
+    assert.strictEqual(userRun.policyWork, undefined);
+    const command = send(parentId, "child-work:stale-target", "enqueue");
+    const error = yield* orchestrator.dispatch(command).pipe(Effect.flip);
+    assert.strictEqual(error._tag, "ThreadPolicyRefusal");
+    if (error._tag === "ThreadPolicyRefusal") assert.strictEqual(error.reason, "busy");
+    assert.deepEqual(yield* orchestrator.getThreadProjection(childId), afterUser);
+    assert.deepEqual(yield* orchestrator.getThreadProjection(parentId), parent);
+    assert.deepEqual((yield* domains.inspect(identity(parentId)))?.state, { count: 1 });
+    assert.isTrue(Option.isNone(yield* receipts.getByCommandId(command.commandId)));
+  }).pipe(Effect.provide(layerRuntime("child-work-user-episode")), Effect.scoped),
+);
+
+it.effect("a child revision change after preparation rolls the entire stale decision back", () =>
+  Effect.gen(function* () {
+    const prepared = yield* Deferred.make<void>();
+    const resume = yield* Deferred.make<void>();
+    let pause = false;
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const domains = yield* DomainStore.DomainStore;
+      const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+      const sink = yield* EventSink.EventSinkV2;
+      yield* activate();
+      const { parentId, childId } = yield* seed("child-work-race");
+      const beforeParent = yield* orchestrator.getThreadProjection(parentId);
+      const beforeChild = yield* orchestrator.getThreadProjection(childId);
+      const command = send(parentId, "child-work:racing-enqueue", "enqueue");
+      pause = true;
+      const deciding = yield* orchestrator.dispatch(command).pipe(Effect.result, Effect.forkScoped);
+      yield* Deferred.await(prepared);
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("child-work:concurrent-child-change"),
+            type: "thread.metadata-updated",
+            threadId: childId,
+            occurredAt: now,
+            payload: {
+              ...beforeChild.thread,
+              title: "Changed during the policy decision",
+              updatedAt: now,
+            },
+          },
+        ],
+      });
+      const changed = yield* orchestrator.getThreadProjection(childId);
+      yield* Deferred.succeed(resume, undefined);
+      const result = yield* Fiber.join(deciding);
+      assert.isTrue(Result.isFailure(result));
+      if (Result.isFailure(result)) {
+        assert.strictEqual(result.failure._tag, "ThreadPolicyRefusal");
+        if (result.failure._tag === "ThreadPolicyRefusal")
+          assert.strictEqual(result.failure.reason, "stale-decision");
+      }
+      assert.deepEqual(yield* orchestrator.getThreadProjection(parentId), beforeParent);
+      assert.deepEqual(yield* orchestrator.getThreadProjection(childId), changed);
+      assert.deepEqual((yield* domains.inspect(identity(parentId)))?.state, { count: 1 });
+      assert.isTrue(Option.isNone(yield* receipts.getByCommandId(command.commandId)));
+    }).pipe(
+      Effect.provide(
+        layerRuntime("child-work-race", () =>
+          pause
+            ? Deferred.succeed(prepared, undefined).pipe(Effect.andThen(Deferred.await(resume)))
+            : Effect.void,
+        ),
+      ),
+    );
+  }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "a committed parent Stop blocks queued policy work before its child stop effect drains",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* activate();
+      const { parentId, childId } = yield* seed("child-work-stop");
+      const user = send(childId, "child-work:stop-user", "Keep this queued user message");
+      yield* orchestrator.dispatch(user);
+      yield* orchestrator.dispatch(send(parentId, "child-work:stop-enqueue", "enqueue"));
+      const child = yield* orchestrator.getThreadProjection(childId);
+      const policyRun = child.runs.find((run) => run.policyWork !== undefined)!;
+      const userRun = child.runs.find((run) => run.userMessageId === user.messageId)!;
+      const stopId = CommandId.make("child-work:parent-stop");
+      yield* orchestrator.dispatch({ type: "thread.stop", commandId: stopId, threadId: parentId });
+      const stopEffects = yield* outbox.listByCommandId(stopId);
+      assert.isTrue(
+        stopEffects.some(
+          (effect) => effect.request.type === "delegated-tasks.stop" && effect.status === "pending",
+        ),
+      );
+      yield* settleRun(childId, child.runs[0]!.id);
+      yield* orchestrator
+        .dispatch({
+          type: "queued-run.start",
+          commandId: CommandId.make("child-work:late-start"),
+          threadId: childId,
+          runId: policyRun.id,
+        })
+        .pipe(Effect.result);
+      const after = yield* orchestrator.getThreadProjection(childId);
+      assert.strictEqual(after.runs.find((run) => run.id === policyRun.id)?.status, "cancelled");
+      assert.strictEqual(after.runs.find((run) => run.id === userRun.id)?.status, "queued");
+      assert.strictEqual(
+        after.messages.find((message) => message.id === user.messageId)?.text,
+        user.text,
+      );
+    }).pipe(Effect.provide(layerRuntime("child-work-stop")), Effect.scoped),
+);
+
+it.effect(
+  "a terminal parent can atomically enqueue its still-open child from a complete continuation",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const domains = yield* DomainStore.DomainStore;
+      const continuations = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
+      let decisions = 0;
+      yield* activate(route, (input) => {
+        decisions++;
+        const work = input.relatedWork?.[0];
+        if (work === undefined) return { type: "refused", reason: "invalid-request" };
+        return {
+          type: "complete",
+          plan: plan(decodeState(input.snapshot.state).count + 1, [
+            {
+              type: "related-work.enqueue",
+              target: work.target,
+              key: "continuation-follow-up",
+              text: "Finish the review after the parent's provider turn ended",
+            },
+          ]),
+        };
+      });
+      const { parentId, childId, task } = yield* seed("child-work-continuation");
+      yield* settleRun(parentId, task.runId);
+      const record = yield* continuations.findByRun(parentId, task.runId);
+      assert.isNotNull(record);
+      const claim = yield* continuations.claim({
+        observationId: record!.observation.observationId,
+        workerId: "child-work-fixture",
+      });
+      assert.isNotNull(claim);
+      yield* orchestrator.processThreadContinuation(claim!);
+      const child = yield* orchestrator.getThreadProjection(childId);
+      const execution = child.runs.find((run) => run.policyWork?.key === "continuation-follow-up")!;
+      assert.strictEqual(execution.status, "queued");
+      assert.strictEqual(execution.delegatedTaskId, task.id);
+      assert.strictEqual(execution.policyWork?.commandId, claim!.commandId);
+      assert.strictEqual((yield* orchestrator.getThreadProjection(parentId)).runs.length, 1);
+      assert.deepEqual((yield* domains.inspect(identity(parentId)))?.state, { count: 2 });
+      assert.strictEqual(
+        (yield* continuations.get(claim!.observation.observationId))?.receipt?.outcome,
+        "complete",
+      );
+      yield* orchestrator.processThreadContinuation(claim!);
+      assert.deepEqual(yield* orchestrator.getThreadProjection(childId), child);
+      assert.strictEqual(decisions, 1);
+    }).pipe(Effect.provide(layerRuntime("child-work-continuation")), Effect.scoped),
+);

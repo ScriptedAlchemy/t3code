@@ -4,6 +4,7 @@ import {
   ThreadPolicyContinuationHandler,
   ThreadPolicySummary,
   PluginOperationJson,
+  type ThreadPolicyWorkOwner,
 } from "@t3tools/contracts";
 import type { FeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
 import {
@@ -31,6 +32,7 @@ export interface ThreadPolicyPin {
   readonly binding: ThreadPolicyBinding;
   readonly releaseId: string;
   readonly generation: string;
+  readonly supportsRelatedWork: boolean;
   readonly isCurrent: () => boolean;
   readonly routing?: {
     readonly declaration: Extract<
@@ -52,6 +54,22 @@ export interface ThreadPolicyPin {
   };
 }
 
+/** Structural ownership only; callers also fence the pin's current registration. */
+export function threadPolicyPinMatchesWorkOwner(
+  pin: ThreadPolicyPin,
+  owner: ThreadPolicyWorkOwner,
+): boolean {
+  return (
+    pin.supportsRelatedWork &&
+    pin.binding.revision === owner.bindingRevision &&
+    pin.binding.kind.pluginId === owner.pluginId &&
+    pin.binding.kind.localId === owner.kindLocalId &&
+    pin.binding.kind.contractVersion === owner.kindContractVersion &&
+    (pin.routing?.declaration.domainId === owner.domainId ||
+      pin.continuation?.declaration.domainId === owner.domainId)
+  );
+}
+
 interface ThreadKindRegistration {
   readonly pluginId: string;
   readonly releaseId: string;
@@ -64,6 +82,7 @@ interface ThreadKindDeclaration {
   readonly pluginId: string;
   readonly releaseId: string;
   readonly declaration: FeatureThreadKindDeclaration;
+  readonly supportsRelatedWork: boolean;
 }
 
 export class ThreadPolicyResolutionError extends Schema.TaggedError<
@@ -161,6 +180,27 @@ const decodeContinuationDecisionJson = Schema.decodeResult(continuationDecisionC
 const sameSummary = Schema.toEquivalence(ThreadPolicySummary);
 const sameContinuationHandler = Schema.toEquivalence(ThreadPolicyContinuationHandler);
 
+const validRelatedWork = (
+  input: Pick<FeatureThreadRoutingRequest, "relatedWork" | "revisions" | "snapshot">,
+) => {
+  const work = input.relatedWork;
+  if (work === undefined) return true;
+  return (
+    new Set(work.map((entry) => entry.target.taskId)).size === work.length &&
+    work.every(
+      (entry) =>
+        entry.target.childThreadId !== input.snapshot.scope.threadId &&
+        input.revisions.some((revision) => revision.threadId === entry.target.childThreadId) &&
+        new Set(entry.executions.map((execution) => execution.key)).size ===
+          entry.executions.length &&
+        new Set(entry.executions.map((execution) => execution.runId)).size ===
+          entry.executions.length &&
+        new Set(entry.executions.map((execution) => execution.messageId)).size ===
+          entry.executions.length,
+    )
+  );
+};
+
 function freezeJson(value: unknown): void {
   if (value === null || typeof value !== "object") return;
   for (const nested of Object.values(value)) freezeJson(nested);
@@ -204,6 +244,7 @@ const resolveBuiltin = Effect.fn("ThreadPolicyRegistry.resolveBuiltin")(function
     binding,
     releaseId: "builtin",
     generation: "builtin",
+    supportsRelatedWork: false,
     isCurrent: () => true,
   });
 });
@@ -250,6 +291,7 @@ const make = Effect.gen(function* () {
       return yield* new ThreadPolicyResolutionError({ reason: "invalid-config" });
     if (!registration.isCurrent())
       return yield* new ThreadPolicyResolutionError({ reason: "unavailable" });
+    const supportsRelatedWork = declared.supportsRelatedWork;
     const routingDeclaration = registration.implementation.declaration.routing;
     const routing =
       routingDeclaration.type === "builtin"
@@ -261,9 +303,13 @@ const make = Effect.gen(function* () {
             ) {
               if (!registration.isCurrent())
                 return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
+              const { relatedWork: _relatedWork, ...legacyRequest } = request;
               const input = yield* Effect.try({
                 try: () =>
-                  decodeRoutingInput({ ...request, binding }).pipe(
+                  decodeRoutingInput({
+                    ...(supportsRelatedWork ? request : legacyRequest),
+                    binding,
+                  }).pipe(
                     Result.flatMap(encodeRoutingInput),
                     Result.flatMap(decodeRoutingInputJson),
                   ),
@@ -278,7 +324,9 @@ const make = Effect.gen(function* () {
                 input.snapshot.domainId !== routingDeclaration.domainId ||
                 new Set(input.revisions.map((entry) => entry.threadId)).size !==
                   input.revisions.length ||
-                !input.revisions.some((entry) => entry.threadId === input.parent.threadId)
+                !input.revisions.some((entry) => entry.threadId === input.parent.threadId) ||
+                (supportsRelatedWork && input.relatedWork === undefined) ||
+                !validRelatedWork(input)
               )
                 return yield* new ThreadPolicyDecisionError({ reason: "invalid-input" });
               freezeJson(input);
@@ -303,6 +351,15 @@ const make = Effect.gen(function* () {
               );
               if (!registration.isCurrent())
                 return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
+              if (
+                !supportsRelatedWork &&
+                decision.type !== "refused" &&
+                decision.plan.intents.some(
+                  (intent) =>
+                    intent.type === "related-work.enqueue" || intent.type === "related-work.cancel",
+                )
+              )
+                return yield* new ThreadPolicyDecisionError({ reason: "invalid-decision" });
               freezeJson(decision);
               return decision;
             }),
@@ -318,9 +375,13 @@ const make = Effect.gen(function* () {
             ) {
               if (!registration.isCurrent())
                 return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
+              const { relatedWork: _relatedWork, ...legacyRequest } = request;
               const input = yield* Effect.try({
                 try: () =>
-                  decodeContinuationInput({ ...request, binding }).pipe(
+                  decodeContinuationInput({
+                    ...(supportsRelatedWork ? request : legacyRequest),
+                    binding,
+                  }).pipe(
                     Result.flatMap(encodeContinuationInput),
                     Result.flatMap(decodeContinuationInputJson),
                   ),
@@ -339,7 +400,9 @@ const make = Effect.gen(function* () {
                 input.logicalTime !== observation.occurredAt ||
                 new Set(input.revisions.map((entry) => entry.threadId)).size !==
                   input.revisions.length ||
-                !input.revisions.some((entry) => entry.threadId === observation.threadId)
+                !input.revisions.some((entry) => entry.threadId === observation.threadId) ||
+                (supportsRelatedWork && input.relatedWork === undefined) ||
+                !validRelatedWork(input)
               )
                 return yield* new ThreadPolicyDecisionError({ reason: "invalid-input" });
               freezeJson(input);
@@ -365,6 +428,15 @@ const make = Effect.gen(function* () {
               if (!registration.isCurrent())
                 return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
               if (
+                !supportsRelatedWork &&
+                decision.type !== "refused" &&
+                decision.plan.intents.some(
+                  (intent) =>
+                    intent.type === "related-work.enqueue" || intent.type === "related-work.cancel",
+                )
+              )
+                return yield* new ThreadPolicyDecisionError({ reason: "invalid-decision" });
+              if (
                 decision.type === "continue" &&
                 observation.lineage.depth >=
                   Math.min(
@@ -381,6 +453,7 @@ const make = Effect.gen(function* () {
       binding,
       releaseId: registration.releaseId,
       generation: registration.generation,
+      supportsRelatedWork,
       isCurrent: registration.isCurrent,
       ...(routing === undefined ? {} : { routing }),
       ...(continuation === undefined ? {} : { continuation }),
@@ -401,6 +474,7 @@ const make = Effect.gen(function* () {
             Object.freeze({
               pluginId: release.pluginId,
               releaseId: release.releaseId,
+              supportsRelatedWork: release.format >= 10,
               declaration: copyDeclaration(declaration),
             }),
           );

@@ -1,4 +1,5 @@
 import {
+  CommandId,
   ThreadPolicyRefusal,
   threadPolicyBindingOf,
   type OrchestrationV2AppThread,
@@ -17,7 +18,16 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as DomainPlanner from "./DomainPlanner.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
+import {
+  prepareRelatedWorkOperations,
+  type PreparedRelatedWorkOperation,
+} from "./ThreadPolicyPlanner.ts";
+import { captureRelatedWork } from "./ThreadPolicyRelatedWork.ts";
 import type * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
+
+type PreparedContinuationPlan = DomainPlanner.CompiledDomainPlan & {
+  readonly relatedWorkOperations: ReadonlyArray<PreparedRelatedWorkOperation>;
+};
 
 export type ContinuationReadSet = Pick<
   DomainStore.DomainWrite,
@@ -30,11 +40,11 @@ export type PreparedContinuation =
       readonly isCurrent: () => boolean;
       readonly readSet: ContinuationReadSet;
     }
-  | { readonly type: "complete"; readonly plan: DomainPlanner.CompiledDomainPlan }
+  | { readonly type: "complete"; readonly plan: PreparedContinuationPlan }
   | {
       readonly type: "continue";
       readonly text: string;
-      readonly plan: DomainPlanner.CompiledDomainPlan;
+      readonly plan: PreparedContinuationPlan;
     };
 
 export class ThreadPolicyContinuation extends Context.Service<
@@ -66,6 +76,7 @@ const stateValidatorFor = (domain: FeatureDomainImplementation) => {
   stateValidators.set(domain, compiled);
   return compiled;
 };
+const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
 
 const mapDomainReason = (error: DomainStore.DomainError): ThreadPolicyRefusal["reason"] => {
   switch (error.reason) {
@@ -182,6 +193,15 @@ export const layer = Layer.effect(
           }
         });
         yield* includeTargets(snapshot.relations.map((relation) => relation.targetThreadId));
+        const captured = pin.supportsRelatedWork
+          ? yield* captureRelatedWork({
+              thread,
+              binding: pin.binding,
+              domainId: continuation.declaration.domainId,
+              coreRevisions: [...revisions.values()],
+            })
+          : undefined;
+        for (const entry of captured?.coreRevisions ?? []) revisions.set(entry.threadId, entry);
         if (!isCurrent()) return yield* refusal("unavailable");
         const commandId = input.commandId;
         const decision = yield* continuation
@@ -189,6 +209,7 @@ export const layer = Layer.effect(
             phase: "after-run-settled",
             observation,
             snapshot,
+            ...(captured === undefined ? {} : { relatedWork: captured.relatedWork }),
             revisions: [...revisions.values()],
             logicalTime: observation.occurredAt,
             allocatedIds: DomainPlanner.allocateIds(commandId),
@@ -234,11 +255,25 @@ export const layer = Layer.effect(
               }),
               logicalTime: observation.occurredAt,
               plan: decision.plan,
+              allowRelatedWorkControls: pin.supportsRelatedWork,
             }),
           catch: () => refusal("invalid-decision"),
         });
+        const relatedWorkOperations = yield* Effect.try({
+          try: () =>
+            prepareRelatedWorkOperations({
+              binding: pin.binding,
+              domainId: continuation.declaration.domainId,
+              threadId: thread.id,
+              commandId: CommandId.make(commandId),
+              intents: plan.write.plan.intents,
+              relatedWork: captured?.relatedWork ?? [],
+              supportsRelatedWork: pin.supportsRelatedWork,
+            }),
+          catch: (error) => (isThreadPolicyRefusal(error) ? error : refusal("invalid-decision")),
+        });
         if (!isCurrent()) return yield* refusal("unavailable");
-        const compiled = { ...plan, isCurrent };
+        const compiled = { ...plan, isCurrent, relatedWorkOperations };
         return decision.type === "continue"
           ? { type: "continue", text: decision.message.text, plan: compiled }
           : { type: "complete", plan: compiled };

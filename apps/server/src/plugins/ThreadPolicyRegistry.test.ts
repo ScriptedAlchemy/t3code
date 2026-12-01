@@ -10,6 +10,7 @@ import {
   RunId,
   ThreadId,
   type ThreadPolicyBinding,
+  type ThreadPolicyWorkOwner,
 } from "@t3tools/contracts";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import {
@@ -19,6 +20,7 @@ import {
   type FeatureThreadKindDeclaration,
   type FeatureThreadRoutingInput,
   type FeatureThreadRoutingRequest,
+  type FeatureThreadRelatedWorkSnapshot,
 } from "@t3tools/plugin-api/feature-thread-policy";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -124,6 +126,7 @@ const augment = () => ({
 const routingHarness = Effect.fn("ThreadPolicyRegistry.test.routingHarness")(function* (
   routing: (input: FeatureThreadRoutingInput) => unknown,
   isCurrent: () => boolean = () => true,
+  format: FeaturePluginRelease["format"] = 8,
 ) {
   const services = yield* Layer.build(ThreadPolicyRegistry.layer.pipe(Layer.fresh));
   const registry = Context.get(services, ThreadPolicyRegistry.ThreadPolicyRegistry);
@@ -147,7 +150,7 @@ const routingHarness = Effect.fn("ThreadPolicyRegistry.test.routingHarness")(fun
         enabled: true,
         release: {
           ...release,
-          format: 8,
+          format,
           threadKinds: [customDeclaration],
           domains: [{ localId: "reviews", stateVersion: 1, commands: [], events: [], tasks: [] }],
         },
@@ -218,6 +221,7 @@ const continuationHarness = Effect.fn("ThreadPolicyRegistry.test.continuationHar
   continuation: (input: FeatureThreadContinuationInput) => unknown,
   isCurrent: () => boolean = () => true,
   maxContinuations = 3,
+  format: FeaturePluginRelease["format"] = 9,
 ) {
   const services = yield* Layer.build(ThreadPolicyRegistry.layer.pipe(Layer.fresh));
   const registry = Context.get(services, ThreadPolicyRegistry.ThreadPolicyRegistry);
@@ -246,7 +250,7 @@ const continuationHarness = Effect.fn("ThreadPolicyRegistry.test.continuationHar
         enabled: true,
         release: {
           ...release,
-          format: 9,
+          format,
           threadKinds: [customDeclaration],
           domains: [{ localId: "reviews", stateVersion: 1, commands: [], events: [], tasks: [] }],
         },
@@ -270,6 +274,111 @@ const continuationHarness = Effect.fn("ThreadPolicyRegistry.test.continuationHar
 });
 
 describe("selected thread policy registrations", () => {
+  it.effect("gates child controls on format 10 while keeping legacy callback inputs exact", () =>
+    Effect.gen(function* () {
+      const target = {
+        parentRunId: RunId.make("parent-run"),
+        taskId: NodeId.make("owned-task"),
+        childThreadId: ThreadId.make("owned-child"),
+        key: "review",
+      };
+      const intent = {
+        type: "related-work.enqueue",
+        target,
+        key: "follow-up",
+        text: "Review next.",
+      } as const;
+      const relatedWork: FeatureThreadRelatedWorkSnapshot = [
+        { target, status: "running", executions: [] },
+      ];
+      const route = routingRequest();
+      const request = {
+        ...route,
+        relatedWork,
+        revisions: [...route.revisions, { threadId: target.childThreadId, revision: 2 }],
+      };
+      const routed = { ...augment(), plan: { ...augment().plan, intents: [intent] } };
+      let legacyInput: FeatureThreadRoutingInput | undefined;
+      const legacy = yield* routingHarness((input) => {
+        legacyInput = input;
+        return routed;
+      });
+      expect(legacy.pin.supportsRelatedWork).toBe(false);
+      const refused = yield* Effect.result(legacy.pin.routing!.decide(request));
+      expect(Result.isFailure(refused) && refused.failure.reason).toBe("invalid-decision");
+      expect(legacyInput).not.toHaveProperty("relatedWork");
+      let captured: FeatureThreadRoutingInput | undefined;
+      const current = yield* routingHarness(
+        (input) => {
+          captured = input;
+          return routed;
+        },
+        () => true,
+        10,
+      );
+      expect(current.pin.supportsRelatedWork).toBe(true);
+      const owner: ThreadPolicyWorkOwner = {
+        pluginId: binding.kind.pluginId,
+        domainId: current.pin.routing!.declaration.domainId,
+        kindLocalId: binding.kind.localId,
+        kindContractVersion: binding.kind.contractVersion,
+        bindingRevision: binding.revision,
+        key: target.key,
+      };
+      expect(ThreadPolicyRegistry.threadPolicyPinMatchesWorkOwner(current.pin, owner)).toBe(true);
+      expect(ThreadPolicyRegistry.threadPolicyPinMatchesWorkOwner(legacy.pin, owner)).toBe(false);
+      for (const change of [
+        { pluginId: "other/plugin" },
+        { domainId: "removed-domain" },
+        { kindLocalId: "other-kind" },
+        { kindContractVersion: "2" },
+        { bindingRevision: binding.revision + 1 },
+      ])
+        expect(
+          ThreadPolicyRegistry.threadPolicyPinMatchesWorkOwner(current.pin, {
+            ...owner,
+            ...change,
+          }),
+        ).toBe(false);
+      expect(yield* current.pin.routing!.decide(request)).toEqual(routed);
+      expect(captured?.relatedWork).toEqual(relatedWork);
+      expect(captured?.relatedWork).not.toBe(relatedWork);
+      expect(Object.isFrozen(captured?.relatedWork?.[0]?.target)).toBe(true);
+      expect(Object.isFrozen(captured?.relatedWork?.[0]?.executions)).toBe(true);
+      for (const invalid of [
+        route,
+        { ...request, revisions: route.revisions },
+        { ...request, relatedWork: [...relatedWork, ...relatedWork] },
+      ]) {
+        const result = yield* Effect.result(current.pin.routing!.decide(invalid));
+        expect(Result.isFailure(result) && result.failure.reason).toBe("invalid-input");
+      }
+      let legacyContinuation: FeatureThreadContinuationInput | undefined;
+      const completed = { ...complete(), plan: { ...complete().plan, intents: [intent] } };
+      const oldContinuation = yield* continuationHarness((input) => {
+        legacyContinuation = input;
+        return completed;
+      });
+      const continuation = { ...continuationRequest(), relatedWork, revisions: request.revisions };
+      const rejected = yield* Effect.result(oldContinuation.pin.continuation!.decide(continuation));
+      expect(Result.isFailure(rejected) && rejected.failure.reason).toBe("invalid-decision");
+      expect(legacyContinuation).not.toHaveProperty("relatedWork");
+      const newContinuation = yield* continuationHarness(
+        () => completed,
+        () => true,
+        3,
+        10,
+      );
+      expect(newContinuation.pin.supportsRelatedWork).toBe(true);
+      expect(
+        ThreadPolicyRegistry.threadPolicyPinMatchesWorkOwner(newContinuation.pin, {
+          ...owner,
+          domainId: newContinuation.pin.continuation!.declaration.domainId,
+        }),
+      ).toBe(true);
+      expect(yield* newContinuation.pin.continuation!.decide(continuation)).toEqual(completed);
+    }).pipe(Effect.scoped),
+  );
   it.effect(
     "keeps ordinary chat available without a plugin runtime and rejects forged defaults",
     () =>

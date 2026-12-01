@@ -17,7 +17,16 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as DomainPlanner from "./DomainPlanner.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
+import {
+  prepareRelatedWorkOperations,
+  type PreparedRelatedWorkOperation,
+} from "./ThreadPolicyPlanner.ts";
+import { captureRelatedWork } from "./ThreadPolicyRelatedWork.ts";
 import type * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
+
+export type PreparedRouting = DomainPlanner.CompiledDomainPlan & {
+  readonly relatedWorkOperations: ReadonlyArray<PreparedRelatedWorkOperation>;
+};
 
 interface RoutingPreparation {
   readonly pin: ThreadPolicyRegistry.ThreadPolicyPin;
@@ -36,7 +45,7 @@ export class ThreadPolicyRouting extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<DomainStore.CoreRevision>, ThreadPolicyRefusal>;
     readonly prepare: (
       input: RoutingPreparation,
-    ) => Effect.Effect<DomainPlanner.CompiledDomainPlan, ThreadPolicyRefusal>;
+    ) => Effect.Effect<PreparedRouting, ThreadPolicyRefusal>;
   }
 >()("t3/plugins/ThreadPolicyRouting") {}
 
@@ -71,6 +80,7 @@ const stateValidatorFor = (domain: FeatureDomainImplementation) => {
   stateValidators.set(domain, compiled);
   return compiled;
 };
+const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
 
 const make = Effect.gen(function* () {
   const registry = yield* DomainRegistry.DomainRegistry;
@@ -155,6 +165,15 @@ const make = Effect.gen(function* () {
       }
     });
     yield* includeTargets(snapshot.relations.map((relation) => relation.targetThreadId));
+    const captured = pin.supportsRelatedWork
+      ? yield* captureRelatedWork({
+          thread,
+          binding: pin.binding,
+          domainId: routing.declaration.domainId,
+          coreRevisions: [...revisions.values()],
+        })
+      : undefined;
+    for (const entry of captured?.coreRevisions ?? []) revisions.set(entry.threadId, entry);
     if (!isCurrent()) return yield* refusal("unavailable");
     const decision = yield* routing
       .decide({
@@ -162,6 +181,7 @@ const make = Effect.gen(function* () {
         command: input.command,
         parent,
         snapshot,
+        ...(captured === undefined ? {} : { relatedWork: captured.relatedWork }),
         revisions: [...revisions.values()],
         logicalTime: input.logicalTime,
         allocatedIds: DomainPlanner.allocateIds(
@@ -204,11 +224,25 @@ const make = Effect.gen(function* () {
           logicalTime: input.logicalTime,
           plan: decision.plan,
           allowRelatedWork: true,
+          allowRelatedWorkControls: pin.supportsRelatedWork,
         }),
       catch: () => refusal("invalid-decision"),
     });
+    const relatedWorkOperations = yield* Effect.try({
+      try: () =>
+        prepareRelatedWorkOperations({
+          binding: pin.binding,
+          domainId: routing.declaration.domainId,
+          threadId: thread.id,
+          commandId: input.command.commandId,
+          intents: plan.write.plan.intents,
+          relatedWork: captured?.relatedWork ?? [],
+          supportsRelatedWork: pin.supportsRelatedWork,
+        }),
+      catch: (error) => (isThreadPolicyRefusal(error) ? error : refusal("invalid-decision")),
+    });
     if (!isCurrent()) return yield* refusal("unavailable");
-    return { ...plan, isCurrent };
+    return { ...plan, isCurrent, relatedWorkOperations };
   });
 
   return ThreadPolicyRouting.of({ readRevisions, prepare });

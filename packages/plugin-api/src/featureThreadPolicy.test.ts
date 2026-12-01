@@ -5,8 +5,10 @@ import * as Schema from "effect/Schema";
 import { decodeFeaturePluginSelection, type FeaturePluginRelease } from "./featureRelease.ts";
 import { validateServerFeaturePluginIdentity } from "./featureServer.ts";
 import { featureHostCompatibility } from "./featureSharing.ts";
+import { FeatureHostIntent } from "./featureDomain.ts";
 import {
   FeatureThreadContinuationDecision,
+  FeatureThreadRelatedWorkSnapshot,
   validateFeatureThreadKindImplementation,
   type FeatureThreadKindDeclaration,
 } from "./featureThreadPolicy.ts";
@@ -37,6 +39,61 @@ const implementation = {
 const selection = (entry: unknown) => ({ format: 1, plugins: [{ enabled: true, release: entry }] });
 
 describe("feature thread kind admission", () => {
+  it("admits format 10 without changing older release declarations", () => {
+    for (const format of [7, 8, 9, 10]) {
+      const entry = { ...release, format };
+      expect(decodeFeaturePluginSelection(selection(entry)).plugins[0]?.release).toEqual(entry);
+    }
+    expect(() => decodeFeaturePluginSelection(selection({ ...release, format: 11 }))).toThrow();
+  });
+
+  it("bounds owned child snapshots and admits only precise queued-work controls", () => {
+    const target = {
+      parentRunId: "parent-run",
+      taskId: "task",
+      childThreadId: "child",
+      key: "review",
+    };
+    const execution = { key: "follow-up", runId: "run", messageId: "message", status: "queued" };
+    const work = { target, status: "running", executions: [execution] };
+    const decodeWork = Schema.decodeUnknownSync(FeatureThreadRelatedWorkSnapshot, {
+      onExcessProperty: "error",
+    });
+    expect(decodeWork([work])).toEqual([work]);
+    expect(() => decodeWork(Array.from({ length: 32 }, () => work))).toThrow();
+    expect(() =>
+      decodeWork([
+        { ...work, executions: Array.from({ length: 128 }, () => execution) },
+        { ...work, executions: Array.from({ length: 129 }, () => execution) },
+      ]),
+    ).toThrow();
+    const decodeIntent = Schema.decodeUnknownSync(FeatureHostIntent, { onExcessProperty: "error" });
+    const enqueue = {
+      type: "related-work.enqueue",
+      target,
+      key: execution.key,
+      text: "Review again.",
+    };
+    const cancel = {
+      type: "related-work.cancel",
+      target,
+      key: execution.key,
+      runId: execution.runId,
+    };
+    expect(decodeIntent(enqueue)).toEqual(enqueue);
+    expect(decodeIntent(cancel)).toEqual(cancel);
+    for (const invalid of [
+      { ...enqueue, target: { key: "review" } },
+      { ...enqueue, target: { ...target, key: "../foreign" } },
+      { ...enqueue, text: " " },
+      { ...enqueue, text: "x".repeat(65_537) },
+      { ...enqueue, runtimeMode: "full-access" },
+      { ...enqueue, commandId: "plugin-chosen" },
+      { ...cancel, runId: undefined },
+      { ...cancel, interruptActive: true },
+    ])
+      expect(() => decodeIntent(invalid)).toThrow();
+  });
   it("admits a Node-only format-7 kind with an exact implementation catalog", () => {
     expect(decodeFeaturePluginSelection(selection(release)).plugins[0]?.release).toEqual(release);
     const featurePlugin = {

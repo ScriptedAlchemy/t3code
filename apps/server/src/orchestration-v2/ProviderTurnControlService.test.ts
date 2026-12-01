@@ -158,6 +158,7 @@ function layerProjectionStore(
       getThread,
       getThreadPolicyHistory: () => Effect.die("unused policy history"),
       assertThreadPolicyRebindAllowed: () => Effect.die("unused policy rebind"),
+      assertThreadPolicyWork: () => Effect.die("unused policy work"),
       findThread: () => Effect.die("unused findThread"),
       getSettlementCandidates: () => Effect.die("unused getSettlementCandidates"),
       getThreadsWithPullRequests: () => Effect.die("unused getThreadsWithPullRequests"),
@@ -529,6 +530,7 @@ it.effect.each([
           binding: selected,
           releaseId: "review-1",
           generation: "review-generation-1",
+          supportsRelatedWork: false,
           isCurrent: () => policyLive,
         }),
     });
