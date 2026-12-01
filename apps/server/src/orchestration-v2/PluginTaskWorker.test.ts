@@ -159,8 +159,7 @@ it.effect("keeps the new claim's cancellation signal when a deferred worker fini
       const oldWorker = yield* worker.runOnce().pipe(Effect.forkChild);
       yield* Deferred.await(deferred);
       const reclaimed = yield* outbox.claimNext({ workerId, pluginTasks: [eligibility()] });
-      assert.isTrue(Option.isSome(reclaimed));
-      if (Option.isSome(reclaimed)) assert.equal(reclaimed.value.attemptCount, 1);
+      assert.equal(Option.getOrThrow(reclaimed).attemptCount, 1);
       const newCancellation = yield* outbox.awaitCancellation(taskId).pipe(Effect.forkChild);
       yield* Deferred.succeed(finishDeferral, undefined);
       assert.isTrue(yield* Fiber.join(oldWorker));
@@ -250,12 +249,9 @@ it.effect("bounds payload decoding by the task timeout while core turns can proc
       assert.isTrue(yield* Fiber.join(pending));
       yield* Deferred.await(interrupted);
       assert.equal(handlerCalls, 0);
-      const stored = yield* outbox.get(taskId);
-      assert.isTrue(Option.isSome(stored));
-      if (Option.isSome(stored)) {
-        assert.equal(stored.value.status, "failed");
-        assert.equal(stored.value.attemptCount, 1);
-      }
+      const stored = Option.getOrThrow(yield* outbox.get(taskId));
+      assert.equal(stored.status, "failed");
+      assert.equal(stored.attemptCount, 1);
       assert.isFalse(yield* worker.runOnce());
     }).pipe(Effect.provide(layerWorker));
   }).pipe(Effect.provide(Layer.merge(layerOutbox, layerRegistries)), Effect.scoped),
@@ -294,23 +290,18 @@ it.effect("recovers only replay-safe plugin tasks that still have attempts", () 
       [ids[1], "cancelled"],
       [ids[2], "failed"],
     ] as const) {
-      const stored = yield* outbox.get(id);
-      assert.isTrue(Option.isSome(stored));
-      if (Option.isSome(stored)) {
-        assert.equal(stored.value.status, status);
-        assert.equal(stored.value.attemptCount, 1);
-      }
+      const stored = Option.getOrThrow(yield* outbox.get(id));
+      assert.equal(stored.status, status);
+      assert.equal(stored.attemptCount, 1);
     }
     assert.isTrue(Option.isNone(yield* outbox.claimNext({ workerId: "restored-worker" })));
     const restored = yield* outbox.claimNext({
       workerId: "restored-worker",
       pluginTasks: eligible,
     });
-    assert.isTrue(Option.isSome(restored));
-    if (Option.isSome(restored)) {
-      assert.equal(restored.value.id, ids[0]);
-      assert.equal(restored.value.attemptCount, 2);
-    }
+    const claim = Option.getOrThrow(restored);
+    assert.equal(claim.id, "task-replay-safe");
+    assert.equal(claim.attemptCount, 2);
     assert.isFalse(
       yield* outbox.succeedFenced({
         effectId: ids[0],
@@ -318,5 +309,13 @@ it.effect("recovers only replay-safe plugin tasks that still have attempts", () 
         attemptCount: 1,
       }),
     );
+    assert.isTrue(
+      yield* outbox.succeedFenced({
+        effectId: "task-replay-safe",
+        workerId: "restored-worker",
+        attemptCount: 2,
+      }),
+    );
+    assert.equal(Option.getOrThrow(yield* outbox.get("task-replay-safe")).status, "succeeded");
   }).pipe(Effect.provide(layerOutbox)),
 );

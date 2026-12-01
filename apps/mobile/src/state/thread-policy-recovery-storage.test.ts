@@ -45,8 +45,6 @@ vi.mock("expo-file-system", () => {
   return { File, Paths: { document: new Directory("file:///documents") } };
 });
 
-import { mobileThreadPolicyRecoveryStore } from "./thread-policy-recovery-storage";
-
 const request = (environmentId: string, commandId: string) => ({
   scope: {
     environmentId: EnvironmentId.make(environmentId),
@@ -63,29 +61,37 @@ const request = (environmentId: string, commandId: string) => ({
 });
 
 describe("mobileThreadPolicyRecoveryStore", () => {
-  it.effect("keeps a pending rebind on disk so a reload reads it back", () =>
+  it.effect("reads the exact pending rebind after a reload", () =>
     Effect.gen(function* () {
+      files.clear();
+      const { mobileThreadPolicyRecoveryStore } = yield* Effect.promise(
+        () => import("./thread-policy-recovery-storage"),
+      );
       const stored = request("remote", "command-1");
       yield* mobileThreadPolicyRecoveryStore.update(() => [stored]);
-      // A reload builds a fresh store over the same document directory.
+      vi.resetModules();
       const { mobileThreadPolicyRecoveryStore: reloaded } = yield* Effect.promise(
         () => import("./thread-policy-recovery-storage"),
       );
       const entries = yield* reloaded.update((current) => current);
-      expect(entries.map((entry) => entry.commandId)).toEqual(["command-1"]);
+      expect(entries).toEqual([stored]);
     }),
   );
 
   it.effect("clears only the removed environment's rebinds", () =>
     Effect.gen(function* () {
       files.clear();
+      const { mobileThreadPolicyRecoveryStore } = yield* Effect.promise(
+        () => import("./thread-policy-recovery-storage"),
+      );
+      const retained = request("other", "command-2");
       yield* mobileThreadPolicyRecoveryStore.update(() => [
         request("remote", "command-1"),
-        request("other", "command-2"),
+        retained,
       ]);
       yield* mobileThreadPolicyRecoveryStore.clearEnvironment(EnvironmentId.make("remote"));
       const entries = yield* mobileThreadPolicyRecoveryStore.update((current) => current);
-      expect(entries.map((entry) => entry.scope.environmentId)).toEqual(["other"]);
+      expect(entries).toEqual([retained]);
     }),
   );
 });

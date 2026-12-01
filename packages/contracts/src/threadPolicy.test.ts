@@ -3,7 +3,6 @@ import * as Schema from "effect/Schema";
 import * as DateTime from "effect/DateTime";
 
 import {
-  BUILTIN_CHAT_POLICY_BINDING,
   ThreadKindDeclaration,
   ThreadPolicyBinding,
   ThreadPolicyHistoryInput,
@@ -15,20 +14,16 @@ import {
   threadPolicySummaryOf,
 } from "./threadPolicy.ts";
 import {
-  OrchestrationV2AppThreadJson,
   OrchestrationV2DomainEventJson,
   OrchestrationV2TurnItem,
   OrchestrationV2TurnItemJson,
 } from "./orchestrationV2.ts";
 
-const decodeThread = Schema.decodeUnknownSync(OrchestrationV2AppThreadJson);
-const encodeThread = Schema.encodeSync(OrchestrationV2AppThreadJson);
 const decodeEvent = Schema.decodeUnknownSync(OrchestrationV2DomainEventJson);
 const decodeBinding = Schema.decodeUnknownSync(ThreadPolicyBinding);
 const bindingJson = Schema.fromJsonString(ThreadPolicyBinding);
 const encodeBindingJson = Schema.encodeSync(bindingJson);
 const decodeBindingJson = Schema.decodeUnknownSync(bindingJson);
-const isTurnItem = Schema.is(OrchestrationV2TurnItem);
 const decodeHistoryInput = Schema.decodeUnknownSync(ThreadPolicyHistoryInput);
 const decodeWorkOwner = Schema.decodeUnknownSync(ThreadPolicyWorkOwner, {
   onExcessProperty: "error",
@@ -76,14 +71,22 @@ describe("thread policy wire compatibility", () => {
       policyInterrupt: marker,
     });
     expect(notice).toMatchObject({ type: "system_notice", policyInterrupt: marker });
-    expect(
-      isTurnItem({
-        ...notice,
-        startedAt: DateTime.makeUnsafe(now),
-        completedAt: DateTime.makeUnsafe(now),
-        updatedAt: DateTime.makeUnsafe(now),
-      }),
-    ).toBe(true);
+    const decodeRuntimeNotice = Schema.decodeUnknownSync(OrchestrationV2TurnItem, {
+      onExcessProperty: "error",
+    });
+    const runtimeNotice = {
+      ...notice,
+      startedAt: DateTime.makeUnsafe(now),
+      completedAt: DateTime.makeUnsafe(now),
+      updatedAt: DateTime.makeUnsafe(now),
+    };
+    expect(decodeRuntimeNotice(runtimeNotice)).toMatchObject({
+      type: "system_notice",
+      policyInterrupt: marker,
+    });
+    expect(() =>
+      decodeRuntimeNotice({ ...runtimeNotice, policyInterrupt: { ...marker, attemptId: null } }),
+    ).toThrow();
   });
   it("round-trips exact owned-work targets and host run provenance without admitting guessed ownership", () => {
     const target = {
@@ -127,7 +130,7 @@ describe("thread policy wire compatibility", () => {
     expect(() => decode({ ...provenance, threadId: "arbitrary-child" })).toThrow();
   });
   it("decodes retained ordinary thread events without changing their kind identity", () => {
-    const thread = decodeThread({
+    const payload = {
       id: "legacy-thread",
       projectId: "project",
       title: "Existing conversation",
@@ -146,25 +149,26 @@ describe("thread policy wire compatibility", () => {
       updatedAt: "2026-11-30T00:00:00.000Z",
       archivedAt: null,
       deletedAt: null,
-    });
+    };
     const event = decodeEvent({
       id: "legacy-created",
-      threadId: thread.id,
+      threadId: "legacy-thread",
       occurredAt: "2026-11-30T00:00:00.000Z",
       type: "thread.created",
-      payload: encodeThread(thread),
+      payload,
     });
-    expect(event.type).toBe("thread.created");
-    expect(thread.policyBinding).toBeUndefined();
-    for (const legacy of [thread, { policyBinding: undefined }]) {
-      expect(threadPolicyBindingOf(legacy)).toEqual(BUILTIN_CHAT_POLICY_BINDING);
-      expect(threadPolicySummaryOf(legacy)).toEqual({
-        kind: BUILTIN_CHAT_POLICY_BINDING.kind,
-        configVersion: 1,
-        revision: 1,
-      });
-    }
-    expect(Object.isFrozen(BUILTIN_CHAT_POLICY_BINDING.config)).toBe(true);
+    if (event.type !== "thread.created") throw new Error(`Unexpected event: ${event.type}`);
+    expect(threadPolicyBindingOf(event.payload)).toEqual({
+      kind: { pluginId: "t3.chat", localId: "chat", contractVersion: "1" },
+      configVersion: 1,
+      config: {},
+      revision: 1,
+    });
+    expect(threadPolicySummaryOf(event.payload)).toEqual({
+      kind: { pluginId: "t3.chat", localId: "chat", contractVersion: "1" },
+      configVersion: 1,
+      revision: 1,
+    });
   });
 
   it("retains a selected identity and rejects unbounded configuration or invalid revisions", () => {
@@ -174,7 +178,8 @@ describe("thread policy wire compatibility", () => {
       config: { threshold: 4, nested: { enabled: true } },
       revision: 7,
     };
-    expect(decodeBindingJson(encodeBindingJson(binding))).toEqual(binding);
+    expect(JSON.parse(encodeBindingJson(binding))).toEqual(binding);
+    expect(decodeBindingJson(JSON.stringify(binding))).toEqual(binding);
     expect(() => decodeBinding({ ...binding, revision: 0 })).toThrow();
     expect(() => decodeBinding({ ...binding, config: "😀".repeat(17_000) })).toThrow();
     expect(() => decodeHistoryInput({ threadId: "thread", limit: 101 })).toThrow();

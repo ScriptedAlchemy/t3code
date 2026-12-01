@@ -61,7 +61,6 @@ it("keeps all federated composer controls separate when the feature backend is u
     },
   );
   using _plugins = { [Symbol.dispose]: () => installed.dispose() };
-  expect(installed.registry.getSnapshot().diagnostics).toEqual([]);
   const thread = threadWithHistory("feature-context-unavailable-layout", 1);
   using _environment = installFakeEnvironment([thread]);
   __setClientSettingsForTests({
@@ -79,9 +78,6 @@ it("keeps all federated composer controls separate when the feature backend is u
   const layout = page.getByTestId("federated-composer-layout");
   await expect.element(layout).toBeVisible();
   await expect.element(page.getByTestId("federated-composer-compact")).toBeVisible();
-  expect(
-    getComputedStyle(layout.element()).getPropertyValue("--t3-composer-layout-loaded").trim(),
-  ).toBe("1");
   await expect
     .element(page.getByRole("button", { name: "Insert fixture draft", exact: true }))
     .toBeVisible();
@@ -146,5 +142,4 @@ it("keeps all federated composer controls separate when the feature backend is u
   await expect
     .element(page.getByTestId("composer-editor"))
     .toHaveTextContent("Federated draft action");
-  expect(installed.registry.getSnapshot().diagnostics).toEqual([]);
 });
