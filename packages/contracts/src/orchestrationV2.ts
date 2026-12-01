@@ -906,6 +906,14 @@ export const OrchestrationV2RunOutputSubmitted = Schema.Struct({
 });
 export type OrchestrationV2RunOutputSubmitted = typeof OrchestrationV2RunOutputSubmitted.Type;
 
+/**
+ * The user took over a policy-owned queued run, so the policy no longer controls it. Its own
+ * event: lifecycle writers hold a copy of the run from when it was queued and must not restore
+ * the released ownership.
+ */
+export const OrchestrationV2RunPolicyReleased = Schema.Struct({ runId: RunId });
+export type OrchestrationV2RunPolicyReleased = typeof OrchestrationV2RunPolicyReleased.Type;
+
 export function orchestrationV2RunWorkStartedAt(
   run: Pick<OrchestrationV2Run, "workStartedAt" | "startedAt" | "requestedAt">,
 ): OrchestrationV2Run["requestedAt"] {
@@ -2305,6 +2313,11 @@ export const OrchestrationV2DomainEvent = Schema.Union([
   }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("run.policy-released"),
+    payload: OrchestrationV2RunPolicyReleased,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
     type: Schema.Literal("run-attempt.created"),
     payload: OrchestrationV2RunAttempt,
   }),
@@ -3282,6 +3295,11 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
     ...OrchestrationV2JsonEventBaseFields,
     type: Schema.Literal("run.output-submitted"),
     payload: OrchestrationV2RunOutputSubmitted,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2JsonEventBaseFields,
+    type: Schema.Literal("run.policy-released"),
+    payload: OrchestrationV2RunPolicyReleased,
   }),
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,
