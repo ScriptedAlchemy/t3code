@@ -43,7 +43,7 @@ type Binding = typeof Binding.Type;
 interface InstalledBinding extends Binding {
   readonly releaseId: string;
 }
-export interface FinalizationTrigger {
+interface FinalizationTrigger {
   readonly phase: typeof FeatureFinalizationDeclaration.Type.phase;
   readonly threadId: ThreadId;
   readonly run: OrchestrationV2Run;
