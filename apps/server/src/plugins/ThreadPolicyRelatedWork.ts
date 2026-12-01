@@ -23,6 +23,7 @@ export const captureRelatedWork = Effect.fn("ThreadPolicyRelatedWork.capture")(f
   readonly domainId: string;
   readonly coreRevisions: ReadonlyArray<DomainStore.CoreRevision>;
   readonly supportsRelatedWorkInterrupts: boolean;
+  readonly supportsInitialRelatedWork: boolean;
 }) {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const domains = yield* DomainStore.DomainStore;
@@ -108,6 +109,7 @@ export const captureRelatedWork = Effect.fn("ThreadPolicyRelatedWork.capture")(f
           parentRunId: task.runId,
           taskId: task.id,
           owner: task.policyOwnership,
+          includeInitial: input.supportsInitialRelatedWork,
         },
         runLimit: FEATURE_THREAD_RELATED_EXECUTION_LIMIT - executionCount + 1,
       })
@@ -194,6 +196,9 @@ export const captureRelatedWork = Effect.fn("ThreadPolicyRelatedWork.capture")(f
         runId: execution.id,
         messageId: execution.userMessageId,
         status: execution.status,
+        ...(execution.policyWork.origin === undefined
+          ? {}
+          : { origin: execution.policyWork.origin }),
         ...(activeExecution === undefined ? {} : { active: activeExecution }),
       });
     }

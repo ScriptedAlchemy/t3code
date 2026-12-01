@@ -34,6 +34,7 @@ export interface ThreadPolicyPin {
   readonly generation: string;
   readonly supportsRelatedWork: boolean;
   readonly supportsRelatedWorkInterrupts: boolean;
+  readonly supportsInitialRelatedWork: boolean;
   readonly isCurrent: () => boolean;
   readonly routing?: {
     readonly declaration: Extract<
@@ -84,6 +85,7 @@ interface ThreadKindDeclaration {
   readonly declaration: FeatureThreadKindDeclaration;
   readonly supportsRelatedWork: boolean;
   readonly supportsRelatedWorkInterrupts: boolean;
+  readonly supportsInitialRelatedWork: boolean;
 }
 
 export class ThreadPolicyResolutionError extends Schema.TaggedError<
@@ -185,14 +187,23 @@ const requestForRelease = (
   request: FeatureThreadRoutingRequest | FeatureThreadContinuationRequest,
   supportsRelatedWork: boolean,
   supportsRelatedWorkInterrupts: boolean,
+  supportsInitialRelatedWork: boolean,
 ) => {
   const { relatedWork, ...legacyRequest } = request;
   if (!supportsRelatedWork || relatedWork === undefined) return legacyRequest;
+  const supportedWork = supportsInitialRelatedWork
+    ? relatedWork
+    : relatedWork.map((work) => ({
+        ...work,
+        executions: work.executions
+          .filter((execution) => execution.origin !== "create")
+          .map(({ origin: _origin, ...execution }) => execution),
+      }));
   return {
     ...legacyRequest,
     relatedWork: supportsRelatedWorkInterrupts
-      ? relatedWork
-      : relatedWork.map((work) => ({
+      ? supportedWork
+      : supportedWork.map((work) => ({
           ...work,
           executions: work.executions.map(({ active: _active, ...execution }) => execution),
         })),
@@ -268,6 +279,7 @@ const resolveBuiltin = Effect.fn("ThreadPolicyRegistry.resolveBuiltin")(function
     generation: "builtin",
     supportsRelatedWork: false,
     supportsRelatedWorkInterrupts: false,
+    supportsInitialRelatedWork: false,
     isCurrent: () => true,
   });
 });
@@ -316,6 +328,7 @@ const make = Effect.gen(function* () {
       return yield* new ThreadPolicyResolutionError({ reason: "unavailable" });
     const supportsRelatedWork = declared.supportsRelatedWork;
     const supportsRelatedWorkInterrupts = declared.supportsRelatedWorkInterrupts;
+    const supportsInitialRelatedWork = declared.supportsInitialRelatedWork;
     const routingDeclaration = registration.implementation.declaration.routing;
     const routing =
       routingDeclaration.type === "builtin"
@@ -334,6 +347,7 @@ const make = Effect.gen(function* () {
                       request,
                       supportsRelatedWork,
                       supportsRelatedWorkInterrupts,
+                      supportsInitialRelatedWork,
                     ),
                     binding,
                   }).pipe(
@@ -385,7 +399,10 @@ const make = Effect.gen(function* () {
                     (!supportsRelatedWork &&
                       (intent.type === "related-work.enqueue" ||
                         intent.type === "related-work.cancel")) ||
-                    (!supportsRelatedWorkInterrupts && intent.type === "related-work.interrupt"),
+                    (!supportsRelatedWorkInterrupts && intent.type === "related-work.interrupt") ||
+                    (!supportsInitialRelatedWork &&
+                      intent.type === "related-work.create" &&
+                      intent.initialExecutionKey !== undefined),
                 )
               )
                 return yield* new ThreadPolicyDecisionError({ reason: "invalid-decision" });
@@ -411,6 +428,7 @@ const make = Effect.gen(function* () {
                       request,
                       supportsRelatedWork,
                       supportsRelatedWorkInterrupts,
+                      supportsInitialRelatedWork,
                     ),
                     binding,
                   }).pipe(
@@ -466,7 +484,10 @@ const make = Effect.gen(function* () {
                     (!supportsRelatedWork &&
                       (intent.type === "related-work.enqueue" ||
                         intent.type === "related-work.cancel")) ||
-                    (!supportsRelatedWorkInterrupts && intent.type === "related-work.interrupt"),
+                    (!supportsRelatedWorkInterrupts && intent.type === "related-work.interrupt") ||
+                    (!supportsInitialRelatedWork &&
+                      intent.type === "related-work.create" &&
+                      intent.initialExecutionKey !== undefined),
                 )
               )
                 return yield* new ThreadPolicyDecisionError({ reason: "invalid-decision" });
@@ -489,6 +510,7 @@ const make = Effect.gen(function* () {
       generation: registration.generation,
       supportsRelatedWork,
       supportsRelatedWorkInterrupts,
+      supportsInitialRelatedWork,
       isCurrent: registration.isCurrent,
       ...(routing === undefined ? {} : { routing }),
       ...(continuation === undefined ? {} : { continuation }),
@@ -510,6 +532,7 @@ const make = Effect.gen(function* () {
               releaseId: release.releaseId,
               supportsRelatedWork: release.format >= 10,
               supportsRelatedWorkInterrupts: release.format >= 11,
+              supportsInitialRelatedWork: release.format >= 12,
               declaration: copyDeclaration(declaration),
             }),
           );

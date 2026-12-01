@@ -408,6 +408,7 @@ it.layer(layerTest)("thread policy persistence", (it) => {
                     generation: "first",
                     supportsRelatedWork: false,
                     supportsRelatedWorkInterrupts: false,
+                    supportsInitialRelatedWork: false,
                     isCurrent: () => current,
                   },
                 },

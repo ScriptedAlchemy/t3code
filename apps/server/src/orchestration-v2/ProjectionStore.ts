@@ -430,6 +430,8 @@ export interface ProjectionRecordFilter {
     readonly parentRunId: RunId;
     readonly taskId: NodeId;
     readonly owner: ThreadPolicyWorkOwner;
+    readonly includeInitial?: boolean;
+    readonly executionKey?: string;
   };
   readonly runLimit?: number;
   /** Without `includeLatestRun`, reads through a status index and sorts the matches, so keep it to statuses few runs hold. */
@@ -4464,7 +4466,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND json_extract(payload_json, '$.policyWork.parentRunId') = ${filter.runPolicyWork.parentRunId}
                 AND json_extract(payload_json, '$.policyWork.taskId') = ${filter.runPolicyWork.taskId}
                 AND json_extract(payload_json, '$.policyWork.owner.key') = ${filter.runPolicyWork.owner.key}
-                AND ${policyOwnerMatches(sql`payload_json`, "$.policyWork.owner", filter.runPolicyWork.owner)}`
+                AND ${policyOwnerMatches(sql`payload_json`, "$.policyWork.owner", filter.runPolicyWork.owner)}
+                ${filter.runPolicyWork.includeInitial === true ? sql`` : sql`AND json_extract(payload_json, '$.policyWork.origin') IS NULL`}
+                ${filter.runPolicyWork.executionKey === undefined ? sql`` : sql`AND json_extract(payload_json, '$.policyWork.key') = ${filter.runPolicyWork.executionKey}`}`
               }
               ${
                 filter?.latestRunLimit !== undefined

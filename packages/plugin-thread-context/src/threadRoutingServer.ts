@@ -65,8 +65,12 @@ export const featurePlugin = {
               runId: execution.runId,
             },
           ];
-        } else if (input.command.text === "test-interrupt") {
-          const execution = work?.executions.find((entry) => entry.key === "follow-up");
+        } else if (
+          input.command.text === "test-interrupt" ||
+          input.command.text === "test-interrupt-initial"
+        ) {
+          const key = input.command.text === "test-interrupt-initial" ? "initial" : "follow-up";
+          const execution = work?.executions.find((entry) => entry.key === key);
           if (work === undefined || execution?.active === undefined)
             return { type: "refused", reason: "invalid-request" };
           relatedWork = [
@@ -83,6 +87,7 @@ export const featurePlugin = {
             {
               type: "related-work.create",
               key: "review",
+              initialExecutionKey: "initial",
               title: "Federated review",
               task: `Review the parent request: ${input.command.text.slice(0, 16_000)}`,
             },

@@ -35,6 +35,7 @@ export type PreparedRelatedWorkOperation =
       readonly owner: ThreadPolicyWorkOwner;
       readonly runId: RunId;
       readonly messageId: MessageId;
+      readonly origin?: "create";
     }
   | ({
       readonly type: "interrupt";
@@ -44,6 +45,7 @@ export type PreparedRelatedWorkOperation =
       readonly owner: ThreadPolicyWorkOwner;
       readonly runId: RunId;
       readonly messageId: MessageId;
+      readonly origin?: "create";
     } & ThreadPolicyActiveExecution);
 
 export function prepareRelatedWorkOperations(input: {
@@ -55,6 +57,7 @@ export function prepareRelatedWorkOperations(input: {
   readonly relatedWork: FeatureThreadRelatedWorkSnapshot;
   readonly supportsRelatedWork: boolean;
   readonly supportsRelatedWorkInterrupts: boolean;
+  readonly supportsInitialRelatedWork: boolean;
 }): ReadonlyArray<PreparedRelatedWorkOperation> {
   const operations: PreparedRelatedWorkOperation[] = [];
   const keys = new Set<string>();
@@ -136,6 +139,8 @@ export function prepareRelatedWorkOperations(input: {
     const execution = executions[0];
     if (executions.length !== 1 || execution === undefined || execution.runId !== intent.runId)
       throw new ThreadPolicyRefusal({ threadId: input.threadId, reason: "invalid-decision" });
+    if (execution.origin === "create" && !input.supportsInitialRelatedWork)
+      throw new ThreadPolicyRefusal({ threadId: input.threadId, reason: "invalid-decision" });
     if (intent.type === "related-work.interrupt") {
       if (execution.status !== "running" || execution.active === undefined)
         throw new ThreadPolicyRefusal({ threadId: input.threadId, reason: "busy" });
@@ -153,6 +158,7 @@ export function prepareRelatedWorkOperations(input: {
         owner,
         runId: execution.runId,
         messageId: execution.messageId,
+        ...(execution.origin === undefined ? {} : { origin: execution.origin }),
         ...execution.active,
       });
       continue;
@@ -166,6 +172,7 @@ export function prepareRelatedWorkOperations(input: {
       owner,
       runId: execution.runId,
       messageId: execution.messageId,
+      ...(execution.origin === undefined ? {} : { origin: execution.origin }),
     });
   }
   return operations;
@@ -176,6 +183,7 @@ export function prepareRelatedWork(input: {
   readonly domainId: string;
   readonly threadId: ThreadId;
   readonly parentRunId: RunId;
+  readonly supportsInitialRelatedWork: boolean;
   readonly intents: ReadonlyArray<FeatureHostIntent>;
   readonly subagents: ReadonlyArray<
     Pick<OrchestrationV2Subagent, "threadId" | "runId" | "origin" | "policyOwnership">
@@ -185,6 +193,8 @@ export function prepareRelatedWork(input: {
   const prepared: PreparedRelatedWork[] = [];
   for (const intent of input.intents) {
     if (intent.type !== "related-work.create") continue;
+    if (intent.initialExecutionKey !== undefined && !input.supportsInitialRelatedWork)
+      throw new ThreadPolicyRefusal({ threadId: input.threadId, reason: "invalid-decision" });
     if (keys.has(intent.key)) throw new Error("A policy plan repeats a related-work key.");
     keys.add(intent.key);
     const owner: ThreadPolicyWorkOwner = {

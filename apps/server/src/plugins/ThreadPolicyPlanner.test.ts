@@ -27,11 +27,28 @@ const input = {
   domainId: "review",
   threadId: ThreadId.make("policy-parent"),
   parentRunId: RunId.make("policy-parent-run"),
+  supportsInitialRelatedWork: false,
   intents: [{ type: "related-work.create", key: "review", task: "Review this change." }] as const,
   subagents: [],
 };
 
 describe("thread policy related-work planning", () => {
+  it("requires initial ownership support for an explicit creation execution key", () => {
+    const initial = { ...input.intents[0], initialExecutionKey: "initial" };
+    expect(() => prepareRelatedWork({ ...input, intents: [initial] })).toThrowError(
+      expect.objectContaining({ _tag: "ThreadPolicyRefusal", reason: "invalid-decision" }),
+    );
+    const prepared = prepareRelatedWork({
+      ...input,
+      intents: [initial],
+      supportsInitialRelatedWork: true,
+    })[0]!;
+    expect(prepared.intent.initialExecutionKey).toBe("initial");
+    expect(prepared.commandId).toBe(prepareRelatedWork(input)[0]!.commandId);
+    expect(
+      prepareRelatedWork({ ...input, supportsInitialRelatedWork: true })[0]!.intent,
+    ).not.toHaveProperty("initialExecutionKey");
+  });
   it("keeps command identities stable for a work episode and separates parent runs and bindings", () => {
     const first = prepareRelatedWork(input)[0]!;
     expect(prepareRelatedWork(input)[0]!.commandId).toBe(first.commandId);
@@ -298,5 +315,64 @@ describe("thread policy related-work planning", () => {
       relatedWork: [{ ...work, executions: [{ ...execution, active: replacement }] }],
     })[0]!;
     expect(next.commandId).not.toBe(prepared.commandId);
+  });
+
+  it("gates both initial-execution controls and retains the origin for final host admission", () => {
+    const execution = {
+      key: "initial",
+      runId: RunId.make("initial-run"),
+      messageId: MessageId.make("initial-message"),
+      status: "queued" as const,
+      origin: "create" as const,
+    };
+    const active = {
+      attemptId: RunAttemptId.make("initial-attempt"),
+      providerThreadId: ProviderThreadId.make("initial-provider-thread"),
+      providerTurnId: ProviderTurnId.make("initial-provider-turn"),
+    };
+    const cancel = {
+      type: "related-work.cancel",
+      target,
+      key: execution.key,
+      runId: execution.runId,
+    } as const;
+    const interrupt = { ...cancel, type: "related-work.interrupt", ...active } as const;
+    for (const candidate of [
+      { intents: [cancel], executions: [execution] },
+      { intents: [interrupt], executions: [{ ...execution, status: "running" as const, active }] },
+    ]) {
+      const request = {
+        ...operations,
+        intents: candidate.intents,
+        relatedWork: [{ ...work, executions: candidate.executions }],
+      };
+      expect(() => prepareRelatedWorkOperations(request)).toThrowError(
+        expect.objectContaining({ _tag: "ThreadPolicyRefusal", reason: "invalid-decision" }),
+      );
+      const prepared = prepareRelatedWorkOperations({
+        ...request,
+        supportsInitialRelatedWork: true,
+      })[0]!;
+      expect(prepared).toMatchObject({
+        origin: "create",
+        runId: execution.runId,
+        messageId: execution.messageId,
+      });
+      expect(() =>
+        prepareRelatedWorkOperations({
+          ...request,
+          supportsInitialRelatedWork: true,
+          relatedWork: [{ ...work, executions: [] }],
+        }),
+      ).toThrowError(expect.objectContaining({ reason: "invalid-decision" }));
+    }
+    expect(() =>
+      prepareRelatedWorkOperations({
+        ...operations,
+        supportsInitialRelatedWork: true,
+        intents: [{ ...enqueue, key: execution.key }],
+        relatedWork: [{ ...work, executions: [execution] }],
+      }),
+    ).toThrowError(expect.objectContaining({ reason: "invalid-decision" }));
   });
 });

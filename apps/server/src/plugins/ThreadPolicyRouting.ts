@@ -171,6 +171,7 @@ const make = Effect.gen(function* () {
           domainId: routing.declaration.domainId,
           coreRevisions: [...revisions.values()],
           supportsRelatedWorkInterrupts: pin.supportsRelatedWorkInterrupts,
+          supportsInitialRelatedWork: pin.supportsInitialRelatedWork,
         }).pipe(
           Effect.provideService(DomainStore.DomainStore, store),
           Effect.provideService(ProjectionStore.ProjectionStoreV2, projections),
@@ -242,6 +243,7 @@ const make = Effect.gen(function* () {
           relatedWork: captured?.relatedWork ?? [],
           supportsRelatedWork: pin.supportsRelatedWork,
           supportsRelatedWorkInterrupts: pin.supportsRelatedWorkInterrupts,
+          supportsInitialRelatedWork: pin.supportsInitialRelatedWork,
         }),
       catch: (error) => (isThreadPolicyRefusal(error) ? error : refusal("invalid-decision")),
     });

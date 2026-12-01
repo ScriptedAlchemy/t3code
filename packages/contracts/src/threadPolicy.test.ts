@@ -117,6 +117,10 @@ describe("thread policy wire compatibility", () => {
     expect(Schema.decodeSync(codec)(Schema.encodeSync(codec)(decode(provenance)))).toEqual(
       provenance,
     );
+    const initial = { ...provenance, key: "initial", queuedOrdinal: 1, origin: "create" };
+    expect(Schema.decodeSync(codec)(Schema.encodeSync(codec)(decode(initial)))).toEqual(initial);
+    expect(() => decode({ ...provenance, origin: "enqueue" })).toThrow();
+    expect(() => decode({ ...initial, origin: null })).toThrow();
     expect(() => decode({ ...provenance, owner: undefined })).toThrow();
     expect(() => decode({ ...provenance, key: "../other" })).toThrow();
     expect(() => decode({ ...provenance, threadId: "arbitrary-child" })).toThrow();
