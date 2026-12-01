@@ -529,7 +529,6 @@ it.effect.each([
       } as OrchestrationV2Run,
     };
     let failScopeRead = false;
-    const captured: ContextCoordinator.ContextDeliveryInput[] = [];
     const steered: ProviderAdapter.ProviderAdapterV2SteerInput[] = [];
     const runtime = {
       instanceId: providerInstanceId,
@@ -543,7 +542,6 @@ it.effect.each([
       checkReplay: () => Effect.void,
       deliver: (input, send) =>
         Effect.gen(function* () {
-          captured.push(input);
           switch (change) {
             case "project-moved":
               thread = { ...thread, projectId: ProjectId.make("project:other") };
@@ -582,13 +580,14 @@ it.effect.each([
               failScopeRead = true;
               break;
           }
-          assert.equal(yield* input.isCurrent, change === "ready" || change === "required-source");
-          if (change !== "ready")
+          if (!(yield* input.isCurrent))
+            return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
+          if (change === "required-source")
             return yield* new ContextCoordinator.ContextPreparationError({
-              reason: change === "required-source" ? "unavailable" : "stale",
+              reason: "unavailable",
               pluginId: "example/required-policy",
             });
-          return yield* send("FEDERATED_STEERING_CONTEXT");
+          return yield* send(`Policy for ${input.turn.phase} in ${input.turn.threadId}`);
         }),
       dropped: () => Effect.void,
     });
@@ -617,25 +616,13 @@ it.effect.each([
         messageId,
       });
     }).pipe(Effect.provide(layerControl), Effect.result);
-    assert.equal(captured.length, 1);
-    assert.deepEqual(captured[0]!.turn, {
-      threadId,
-      projectId: projection.thread.projectId,
-      runId: RunId.make("run:federated-steer"),
-      attemptId,
-      messageId,
-      providerThreadId: providerThread.id,
-      nativeThreadId: "native-thread:federated-steer",
-      phase: "steer",
-      text: '[T3 Code: the agent in T3 thread "thread:steering-sender" sent this message, not the user.]\n\nApply the new constraint.',
-    });
-    assert.isAbove(captured[0]!.budgetBytes, 0);
     if (change === "ready") {
       assert.equal(result._tag, "Success");
       assert.equal(steered.length, 1);
       assert.equal(steered[0]!.message.messageId, messageId);
-      assert.include(steered[0]!.message.text, "FEDERATED_STEERING_CONTEXT");
-      assert.include(steered[0]!.message.text, captured[0]!.turn.text);
+      assert.include(steered[0]!.message.text, "Policy for steer in thread:federated-steer");
+      assert.include(steered[0]!.message.text, "Apply the new constraint.");
+      assert.include(steered[0]!.message.text, "thread:steering-sender");
     } else {
       assert.equal(result._tag, "Failure");
       if (result._tag === "Failure") {

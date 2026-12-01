@@ -105,18 +105,13 @@ describe("feature context contracts", () => {
 
   it("bounds serialized contribution data, including source metadata", () => {
     const decode = Schema.decodeUnknownSync(FeatureContextItems);
-    expect(() =>
-      decode(
-        Array.from({ length: 64 }, (_, index) => ({
-          localId: `item${index}`,
-          sourceId: "s".repeat(2048),
-          sourceRevision: "r".repeat(2048),
-          text: "small",
-        })),
-      ),
-    ).toThrow();
-    expect(
-      decode([{ localId: "item", sourceId: "source", sourceRevision: "1", text: "context" }]),
-    ).toHaveLength(1);
+    const items = Array.from({ length: 32 }, (_, index) => ({
+      localId: `item${index}`,
+      sourceId: "s".repeat(1_024),
+      sourceRevision: "1",
+      text: "small",
+    }));
+    expect(decode(items)).toEqual(items);
+    expect(() => decode(items.map((item) => ({ ...item, sourceId: "é".repeat(1_024) })))).toThrow();
   });
 });

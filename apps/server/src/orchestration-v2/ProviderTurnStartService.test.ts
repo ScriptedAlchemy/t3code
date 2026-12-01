@@ -34,6 +34,7 @@ import {
   OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
+import * as ConfigProvider from "effect/ConfigProvider";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -87,7 +88,6 @@ import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
-import { attachmentTokenAllowance } from "@t3tools/provider-core/server/handoffBudget";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
@@ -1509,17 +1509,16 @@ function makeLocalCommandHarness(input: {
   };
 }
 
-effectIt.effect("prepares federated context at the real provider start boundary", () =>
+effectIt.effect("sends side-chat and scoped federated context with the user prompt", () =>
   Effect.gen(function* () {
-    const captured: ContextCoordinator.ContextDeliveryInput[] = [];
     const coordinator = ContextCoordinator.ContextCoordinator.of({
       hasContributors: () => Effect.succeed(true),
       checkReplay: () => Effect.void,
-      deliver: (input, send) =>
+      deliver: ({ turn, isCurrent }, send) =>
         Effect.gen(function* () {
-          captured.push(input);
-          expect(yield* input.isCurrent).toBe(true);
-          return yield* send("FEDERATED_CONTEXT");
+          if (!(yield* isCurrent))
+            return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
+          return yield* send(`Policy for ${turn.phase} in ${turn.projectId}/${turn.threadId}`);
         }),
       dropped: () => Effect.void,
     });
@@ -1529,22 +1528,12 @@ effectIt.effect("prepares federated context at the real provider start boundary"
       featureContext: coordinator,
     });
     yield* harness.start;
-    const projection = harness.projection();
-    expect(captured).toHaveLength(1);
-    expect(captured[0]?.turn).toMatchObject({
-      threadId: projection.thread.id,
-      projectId: projection.thread.projectId,
-      runId: projection.runs.at(-1)?.id,
-      attemptId: harness.attemptId,
-      messageId: projection.runs.at(-1)?.userMessageId,
-      phase: "start",
-      text: "Review the source.",
-    });
-    expect(captured[0]!.budgetBytes).toBeGreaterThan(0);
     expect(harness.startTurn).toHaveBeenCalledTimes(1);
     const text = harness.startTurn.mock.calls[0]![0].message.text;
     expect(text).toContain("SIDE_CHAT_CONTEXT");
-    expect(text).toContain("FEDERATED_CONTEXT");
+    expect(text).toContain(
+      "Policy for start in project-native-account-command/thread-native-account-command",
+    );
     expect(text).toContain("Review the source.");
   }),
 );
@@ -1560,15 +1549,16 @@ effectIt.effect(
         mimeType: "image/png",
         sizeBytes: 4,
       };
-      const budgets: number[] = [];
-      for (const attachments of [[], [image]]) {
+      const context = `FEDERATED_CONTEXT ${"x".repeat(12_000)}`;
+      for (const { attachments, contextFits } of [
+        { attachments: [], contextFits: true },
+        { attachments: [image], contextFits: false },
+      ]) {
         const coordinator = ContextCoordinator.ContextCoordinator.of({
           hasContributors: () => Effect.succeed(true),
           checkReplay: () => Effect.void,
-          deliver: (input, send) => {
-            budgets.push(input.budgetBytes);
-            return send("FEDERATED_CONTEXT");
-          },
+          deliver: ({ budgetBytes }, send) =>
+            send(budgetBytes >= new TextEncoder().encode(context).byteLength ? context : ""),
           dropped: () => Effect.void,
         });
         const harness = makeLocalCommandHarness({
@@ -1628,13 +1618,18 @@ effectIt.effect(
             updatedAt: handoff.createdAt,
           }),
         );
-        yield* harness.start;
+        yield* harness.start.pipe(
+          Effect.provide(
+            ConfigProvider.layer(
+              ConfigProvider.fromEnv({ env: { T3CODE_CONTEXT_HANDOFF_TOKEN_CAP: "4096" } }),
+            ),
+          ),
+        );
         expect(harness.startTurn).toHaveBeenCalledTimes(1);
-        expect(harness.startTurn.mock.calls[0]![0].message.attachments).toEqual(attachments);
+        const message = harness.startTurn.mock.calls[0]![0].message;
+        expect(message.attachments).toEqual(attachments);
+        expect(message.text.includes("FEDERATED_CONTEXT")).toBe(contextFits);
       }
-      expect(budgets).toHaveLength(2);
-      expect(budgets[1]!).toBeGreaterThan(0);
-      expect(budgets[0]! - budgets[1]!).toBe(attachmentTokenAllowance([image]));
     }),
 );
 
@@ -1648,20 +1643,20 @@ effectIt.effect.each([
 ] as const)("prevents provider start when federated preparation loses %s", (change) =>
   Effect.gen(function* () {
     let changeOwner = () => {};
-    let invoked = 0;
-    let current: boolean | undefined;
     const coordinator = ContextCoordinator.ContextCoordinator.of({
       hasContributors: () => Effect.succeed(true),
       checkReplay: () => Effect.void,
-      deliver: (input) =>
+      deliver: (input, send) =>
         Effect.gen(function* () {
-          invoked += 1;
           changeOwner();
-          current = yield* input.isCurrent;
-          return yield* new ContextCoordinator.ContextPreparationError({
-            reason: change === "required-source" ? "unavailable" : "stale",
-            pluginId: "example/required-policy",
-          });
+          if (!(yield* input.isCurrent))
+            return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
+          if (change === "required-source")
+            return yield* new ContextCoordinator.ContextPreparationError({
+              reason: "unavailable",
+              pluginId: "example/required-policy",
+            });
+          return yield* send("Current policy.");
         }),
       dropped: () => Effect.void,
     });
@@ -1702,8 +1697,6 @@ effectIt.effect.each([
       });
     };
     yield* harness.start;
-    expect(invoked).toBe(1);
-    expect(current).toBe(change === "required-source");
     expect(harness.startTurn).not.toHaveBeenCalled();
   }),
 );

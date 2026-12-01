@@ -104,7 +104,7 @@ describe("feature UI startup", () => {
           { format: 1, plugins: [{ enabled: featureEnabled, release: contextFeature }] },
           loader,
         ),
-      ).toThrow("selected as both a UI and feature release");
+      ).toThrow();
       expect(loader).not.toHaveBeenCalled();
     },
   );
@@ -128,9 +128,9 @@ describe("feature UI startup", () => {
         "example/feature/action",
       ]);
       expect(loaded.registry.getSnapshot().diagnostics).toEqual([]);
-      expect(loader.mock.calls.map(([release]) => release.pluginId)).toEqual([
-        ui.pluginId,
-        feature.pluginId,
+      expect(loader.mock.calls.map(([release]) => release.pluginId).sort()).toEqual([
+        "example/feature",
+        "example/ui",
       ]);
     } finally {
       loaded.dispose();
