@@ -1,121 +1,92 @@
 # Codex
 
-Use a Codex CLI account or ChatGPT subscription sharing to code in T3 Code.
+Use your ChatGPT plan or an existing Codex CLI login to run Codex in T3 Code.
 
-## Use hosted inference accounts
+## Connect with ChatGPT
 
-Choose **Settings > Providers > Inference accounts** to sign in on one host and run Codex threads on environments paired over Tailscale or your trusted LAN. Each thread keeps its workspace and tools on the environment where it runs. [Host and share inference accounts](./providers-claude.md#host-and-share-inference-accounts)
+Connect during onboarding or in **Settings → Providers** (select your target environment first for remote machines). T3 Code manages the Codex runtime and signs you in via OpenAI.
 
-## Connect with ChatGPT sharing
-
-Connect during onboarding or in **Settings → Providers**. For a remote machine,
-select that environment first. T3 Code handles Codex installation; sign in on
-OpenAI and allow sharing of your ChatGPT plan.
-
-Manage shared usage and credits in ChatGPT through **Manage usage** in T3 Code.
-If a request uses a feature that ChatGPT sharing does not support, use another
-provider for that request.
-
-Fast and Ultrafast speeds are unavailable with this connection. To use the speed
-options your account supports, [use an existing Codex login](#use-an-existing-codex-login).
-
-When reconnecting, choose the same account in T3 Code and on OpenAI's sign-in
-page. Disconnecting stops running threads but keeps their history and lets you
-reconnect later.
-
-If remote sign-in cannot return automatically, paste the full URL from the final
-localhost page into the sign-in panel, even if that page could not load.
+- Manage shared usage and credits through **Manage usage** in T3 Code.
+- **Remote sign-in**: If sign-in doesn't return automatically, paste the full `localhost` redirect URL into the sign-in panel.
+- **Speed options**: Fast and Ultrafast speeds are not available through ChatGPT sharing—[use an existing Codex login](#use-an-existing-codex-login) instead.
+- Disconnecting stops running threads while preserving history.
 
 ## Use an existing Codex login
 
-Choose **Use existing Codex CLI** when adding the provider to use the CLI's current
-login and settings. Run `codex login` on the environment's machine to sign in.
-[Provider setup](./install.md#providers) covers installation and custom configuration.
+Run `codex login` on the environment's machine, then add a Codex instance in **Settings → Providers** via **Configure manually**. See [provider setup](./install.md#providers) for installation details.
 
-## Use Traex bridge
-
-Run traex-bridge at `127.0.0.1:8317` on the selected environment's macOS or Linux
-machine. Store its API key in `~/.traex-bridge/api-key` on that machine.
-In **Settings > Providers**, choose **Add provider**, then **Traex**.
-The preset uses Codex from that machine's PATH or a copy T3 Code has installed.
-To use another executable, set its path in **Config**.
-
-Traex stores its sessions and configuration in a separate Codex home.
-
-## Allow more time for provider checks
-
-If an authenticated Codex installation reports “Timed out while checking Codex
-app-server provider status,” set `T3CODE_CODEX_PROBE_TIMEOUT_MS=60000` in the
-T3 server's environment and restart it. See [Provider check timeouts](./install.md#provider-check-timeouts)
-for configuration and other providers.
-
-## Generate images
-
-Codex can generate images directly in a T3 Code thread when your Codex version,
-model, and account support native image generation.
-
-If Codex reports that its image tool is unavailable, image generation may be
-disabled in its configuration. In **Settings → Providers**, edit your existing
-Codex provider and add this to **Launch arguments**, keeping any other arguments:
-
-```text
--c features.image_generation=true
-```
-
-This enables the feature for that T3 Code provider without changing your shared
-Codex configuration. You do not need another provider instance or a separate image
-API key. The flag does not add image support to an unsupported model or account.
-
-Launch arguments apply to Codex sessions started after you save them. Start a new
-thread with the same Codex provider and ask it to generate an image. The completed
-image appears in the thread.
+If provider status checks time out on a slower machine, set `T3CODE_CODEX_PROBE_TIMEOUT_MS=60000` in the server environment and restart. See [Provider check timeouts](./install.md#provider-check-timeouts).
 
 ## Use multiple accounts
 
-Add accounts on the inference host, then turn on **Use CLI proxy** for Codex on each environment that needs them. Threads keep using the normal Codex provider and model names. While the proxy is on, other Codex accounts on that environment are hidden; turn it off to use an individual CLI login again. [Host and share inference accounts](./providers-claude.md#host-and-share-inference-accounts)
+Add another ChatGPT account in **Settings → Providers**, or configure multiple CLI logins with a **shadow home** so work and personal accounts can continue the same threads:
 
-## Answer questions while Codex works
+```bash
+mkdir -p ~/.codex_personal
+CODEX_HOME=~/.codex_personal codex login
+```
 
-Codex can ask a question and keep working. Answer it in the thread's question
-panel. The answer becomes a new message: it reaches the active turn, or starts
-another turn if Codex has finished. Unanswered questions survive reconnects.
-If you do not want to answer, dismiss the question from its panel. Dismissing
-closes it without sending anything to Codex. This requires a Codex version that
-supports async questions.
+| Instance       | CODEX_HOME path | Shadow home path    |
+| -------------- | --------------- | ------------------- |
+| Codex Work     | `~/.codex`      | _(leave empty)_     |
+| Codex Personal | `~/.codex`      | `~/.codex_personal` |
+
+- Both instances must share the same **CODEX_HOME path**. Keep the shadow directory fresh—don't copy your full Codex home into it.
+- The shadow account needs file-based credential storage (`auth.json`); see [OpenAI's credential storage guide](https://learn.chatgpt.com/docs/auth#credential-storage).
+- Use a separate **CODEX_HOME path** (no shadow home) if you want completely isolated sessions.
+
+To switch accounts mid-thread, pick another compatible Codex instance sharing the same **CODEX_HOME path** from the model picker.
+
+## Use an existing CLI proxy
+
+If you already run a [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI), T3 Code can send a Codex instance's model requests through it instead of OpenAI. You still need the Codex CLI installed on the environment's machine.
+
+The default Codex instance and existing manually configured instances can use the connection. [ChatGPT-managed instances](#connect-with-chatgpt) use their native sign-in.
+
+### Add the connection
+
+1. Open **Settings → CLI proxy** and select the environment.
+2. Enter up to four addresses, separated by commas, in order of preference. A trailing `/` or `/v1` is optional: `http://192.168.0.101:8317, https://nas.example.ts.net:8443`.
+3. Enter the proxy's **client key** and save.
+
+T3 Code reaches the addresses from the machine that runs the server, so `localhost` means that machine. The client key is not the management key that [usage hubs](./usage.md#connect-a-cliproxyapi-hub) use.
+
+### Turn it on for an instance
+
+Open the Codex instance's settings and turn on **Use CLI proxy**. T3 Code tries each address in order and uses the first one that answers. The model list then comes from the proxy, so it may differ from the ChatGPT list.
+
+- **No fallback**: While the switch is on, the instance only uses the proxy. It does not fall back to your OpenAI sign-in.
+- **New session**: Turning the switch on or off, or changing the address list, starts a fresh provider session on the next turn.
+- **No terminal**: An interactive provider terminal cannot be opened while the switch is on.
+
+### Status messages
+
+The instance's status shows one of these messages when it cannot use the proxy:
+
+- `Configure at least one CLI proxy address on this machine.` Add an address under **Settings → CLI proxy**.
+- `Set a valid client API key for the CLI proxy, then refresh.` Enter the proxy's client key, then refresh.
+- `Could not reach the CLI proxy at: <addresses>.` None of the addresses answered. Check that the proxy is running and reachable from the machine that runs the server.
+
+To go back to OpenAI, turn off **Use CLI proxy**.
+
+## Features and options
+
+- **Image generation**: Supported when your Codex version, model, and account allow it. If disabled in Codex config, add `-c features.image_generation=true` to the instance's **Launch arguments** (applies to new sessions).
+- **Async questions**: Codex can ask a question while continuing to work; answer in the question panel (steers the active turn or starts a new one) or dismiss it without sending.
+- **App access approvals**: Respond to external app access requests directly in chat (one-time, session, or permanent depending on the tool).
+- **MCP OAuth sign-in**: Click **Sign in** on the thread notice, approve in your browser, and paste the final redirect URL into **Finish sign-in** (requires provider management permission).
+- **Daybreak**: Models with cyber access programs show a **Cyber Access** option (`Standard` or `Daybreak`, initialized from `daybreak = true` in `config.toml`).
+- **Usage limits**: Limit stops display the exhausted window, reset time, and (on workspace plans) whether credits or spend limits need adjustment.
+- **Feedback to OpenAI**: Send `/feedback <description>` in an existing Codex thread to upload conversation and Codex logs to OpenAI.
 
 ## Use Mac apps
 
-If your Codex instance already has native Computer Use configured and enabled,
-ask it to work in a Mac app, such as Calculator. Computer Use controls the server
-environment's Mac, even when you connect from another computer or your phone.
-Native permissions and confirmation requests still apply.
+If native Computer Use is configured in `~/.codex` on the server Mac, ask Codex to work in a Mac app such as Calculator. When a provider starts with its own Codex home, T3 adds the native tool to that home's `config.toml` if it is not already configured. No setup command is needed. T3 leaves existing plugin and `node_repl` settings alone and does not copy account credentials.
 
-## Approve app access
+Ask in plain language. When Codex does not list the installed Computer Use skill in its catalog, T3 can still point Codex to the instructions. The native `node_repl` server is configured in Codex, not in T3’s MCP server settings.
 
-Codex tools can request access to another app. Respond to the named app's request
-in the thread on web, desktop, or mobile. Some tools offer access for one request,
-the current session, or permanently. See [Permission modes](./permission-modes.md)
-for command and file approvals.
+Computer Use controls the server Mac, even from a remote client. macOS permissions, project restrictions and confirmations still apply. To opt a provider out, set `enabled = false` in its `[plugins."computer-use@openai-bundled"]` and `[mcp_servers.node_repl]` tables.
 
-## Use Daybreak
+## OpenAI Chrome extension
 
-Models with cyber access programs show a Cyber Access option in the model
-options. It starts on Standard, or on Daybreak when `config.toml` in your Codex
-home sets `daybreak = true` or the model only runs under Daybreak. Your choice carries
-over to new threads. Custom models do not offer it. If Codex rejects a turn
-because your login lacks the program, switch Cyber Access back to Standard or
-sign in to Codex with an account that has it.
-
-## Codex says I hit a usage limit
-
-When Codex stops on a usage limit, the thread names the window that ran out and
-when it resets, when Codex reports them. Send the message again after the reset. On a workspace plan the
-message also says whether your workspace owner needs to add credits or raise the
-spend limit to continue sooner.
-
-## Send feedback to OpenAI
-
-In an existing Codex thread, send `/feedback` with an optional description, for
-example `/feedback The agent stopped before finishing the tests`. This uploads
-the conversation and Codex logs to OpenAI. The returned thread ID can be shared
-with OpenAI support.
+Using your signed-in Chrome profile via [OpenAI's Chrome extension](https://learn.chatgpt.com/docs/chrome-extension) requires a browser connection for the Codex thread. For remote environments, forward the remote page's port or use a reachable URL—T3 Code's built-in preview browser uses its own separate session.

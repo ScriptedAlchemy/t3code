@@ -3,6 +3,7 @@ import {
   GitCommandError,
   type GitManagerServiceError,
   ProjectId,
+  type ProjectScript,
   type ThreadId,
   VcsProcessSpawnError,
 } from "@t3tools/contracts";
@@ -121,7 +122,10 @@ export class ManagedProjectFolders extends Context.Service<
     }) => Effect.Effect<Option.Option<string>, ScratchFolderError>;
     readonly namedProjectsRoot: string;
     /** Removes failed/cancelled creations' folders only while no project owns them. */
-    readonly createNamedProject: (input: { readonly name: string }) => Effect.Effect<
+    readonly createNamedProject: (input: {
+      readonly name: string;
+      readonly scripts?: readonly ProjectScript[];
+    }) => Effect.Effect<
       {
         readonly projectId: ProjectId;
         readonly workspaceRoot: string;
@@ -353,15 +357,25 @@ const make = Effect.gen(function* () {
       Effect.orElseSucceed(() => false),
     );
 
-  const isScratchProject: ManagedProjectFolders["Service"]["isScratchProject"] = (projectId) =>
-    scratchRoot.pipe(
-      Effect.flatMap(
-        Option.match({
-          onNone: () => Effect.succeed(false),
-          onSome: (root) => isScratchRoot(projectId, root),
-        }),
-      ),
-    );
+  const isScratchProject: ManagedProjectFolders["Service"]["isScratchProject"] = Effect.fn(
+    "ManagedProjectFolders.isScratchProject",
+  )(
+    function* (projectId) {
+      // Existing No project chats keep their identity even when creating new ones is unavailable.
+      const project = yield* projects.getById(projectId);
+      if (Option.isNone(project)) return false;
+      const workspaceRoot = path.resolve(project.value.workspaceRoot);
+      const root = scratchFolderRoot(config.baseDir, path);
+      if (workspaceRoot === root) return true;
+      const real = (dir: string) =>
+        fileSystem.realPath(dir).pipe(
+          Effect.map((resolved) => path.resolve(resolved)),
+          Effect.orElseSucceed(() => dir),
+        );
+      return (yield* real(workspaceRoot)) === (yield* real(root));
+    },
+    Effect.orElseSucceed(() => false),
+  );
 
   const folderForThread: ManagedProjectFolders["Service"]["folderForThread"] = Effect.fn(
     "ManagedProjectFolders.folderForThread",
@@ -488,6 +502,7 @@ const make = Effect.gen(function* () {
         projectId: ProjectId.make(id),
         title: input.name,
         workspaceRoot,
+        ...(input.scripts === undefined ? {} : { scripts: input.scripts }),
       })
       .pipe(
         // Re-check ownership before deleting rejected creations; interruption after commit or conflicts can leave an owner.

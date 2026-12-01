@@ -27,7 +27,6 @@ import * as ProviderRegistry from "./ProviderRegistry.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 
 const ANTIGRAVITY = ProviderDriverKind.make("antigravity");
-const CODEX = ProviderDriverKind.make("codex");
 const hasBinaryPath = Schema.is(Schema.Struct({ binaryPath: Schema.String }));
 const decodeCodexSettings = Schema.decodeUnknownEffect(CodexSettings);
 const decodeAntigravitySettings = Schema.decodeUnknownEffect(AntigravitySettings);
@@ -59,7 +58,8 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const scope = yield* Effect.scope;
-  const accountCheckOperations = new Map<ProviderInstanceId, string>();
+  // A start during a running install joins it, so one operation is checked once whichever instance asked.
+  let accountCheckOperation: string | undefined;
 
   const readEntries = Effect.fn("ProviderInstallation.readEntries")(function* (
     instanceId: ProviderInstanceId,
@@ -84,7 +84,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     managedOnly = false,
   ) {
     const instance = yield* instances.getInstance(instanceId);
-    const isCodex = instance?.driverKind === CODEX;
+    const isCodex = instance?.driverKind === ProviderDriverKind.make("codex");
     if (instance?.driverKind !== ANTIGRAVITY && !isCodex) {
       return yield* new ProviderSetupError({
         instanceId,
@@ -107,15 +107,11 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
       : yield* decodeAntigravitySettings(entries[instanceId]?.config ?? {}).pipe(
           Effect.mapError(invalidConfig),
         );
-    if (
-      isCodex &&
-      (!("setupMode" in config) || (config.setupMode !== "managed" && config.setupMode !== "cli"))
-    ) {
+    if (isCodex && (!("setupMode" in config) || config.setupMode !== "managed")) {
       return yield* new ProviderSetupError({
         instanceId,
         operation,
-        detail:
-          "Choose ChatGPT sharing or the Codex CLI sign-in option to install Codex through T3 Code.",
+        detail: "Choose managed setup to install Codex in T3 Code.",
       });
     }
     if (managedOnly && config.binaryPath && (!isCodex || config.binaryPath !== "codex")) {
@@ -126,11 +122,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
           "This instance uses a custom executable. Clear its binary path to manage installation in T3 Code.",
       });
     }
-    return {
-      installation,
-      driver: instance.driverKind,
-      managedOnly: isCodex && "setupMode" in config && config.setupMode === "cli",
-    };
+    return { installation, driver: instance.driverKind };
   });
 
   const failure =
@@ -142,21 +134,34 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
     ) =>
       new ProviderSetupError({ instanceId, operation: error.operation, detail: error.detail });
 
+  // Every instance without a custom executable runs the one managed runtime, so an install
+  // replaces the runtime behind all of their model lists, not only the instance that asked.
+  const checkManagedRuntimeInstances = Effect.fn(
+    "ProviderInstallation.checkManagedRuntimeInstances",
+  )(function* (instanceId: ProviderInstanceId) {
+    const entries = yield* readEntries(instanceId, "install");
+    for (const instance of yield* instances.listInstances) {
+      if (instance.driverKind !== ANTIGRAVITY || !instance.enabled || !instance.refreshModels) {
+        continue;
+      }
+      const config = yield* decodeAntigravitySettings(
+        entries[instance.instanceId]?.config ?? {},
+      ).pipe(Effect.option);
+      if (Option.isNone(config) || config.value.binaryPath) continue;
+      yield* instance.refreshModels().pipe(Effect.ignore({ log: true }));
+      yield* providers.refreshInstance(instance.instanceId);
+    }
+  });
+
   const start = Effect.fn("ProviderInstallation.start")(function* (input: ProviderSetupInput) {
-    const { installation, driver, managedOnly } = yield* requireInstance(
-      input.instanceId,
-      "install",
-      true,
-    );
-    const start =
-      driver === CODEX ? codexInstallation.start({ managedOnly }) : antigravityInstallation.start;
-    const started = yield* start.pipe(Effect.mapError(failure(input.instanceId)));
+    const { installation, driver } = yield* requireInstance(input.instanceId, "install", true);
+    const started = yield* installation.start.pipe(Effect.mapError(failure(input.instanceId)));
     if (
       driver === ANTIGRAVITY &&
       started.operationId !== null &&
-      accountCheckOperations.get(input.instanceId) !== started.operationId
+      accountCheckOperation !== started.operationId
     ) {
-      accountCheckOperations.set(input.instanceId, started.operationId);
+      accountCheckOperation = started.operationId;
       // Installation outlives the request and may finish while every client is disconnected.
       yield* installation.changes.pipe(
         Stream.filter(
@@ -167,25 +172,14 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
             state.phase === "cancelled",
         ),
         Stream.runHead,
-        Effect.flatMap(
-          Effect.fnUntraced(function* (result) {
-            if (
-              Option.isNone(result) ||
-              result.value.operationId !== started.operationId ||
-              result.value.phase !== "succeeded"
-            )
-              return;
-            const instance = yield* instances.getInstance(input.instanceId);
-            if (
-              instance?.driverKind !== ANTIGRAVITY ||
-              !instance.enabled ||
-              !instance.refreshModels
-            )
-              return;
-            yield* instance.refreshModels().pipe(Effect.ignore({ log: true }));
-            yield* providers.refreshInstance(input.instanceId);
-          }),
+        Effect.flatMap((result) =>
+          Option.isSome(result) &&
+          result.value.operationId === started.operationId &&
+          result.value.phase === "succeeded"
+            ? checkManagedRuntimeInstances(input.instanceId)
+            : Effect.void,
         ),
+        Effect.ignore({ log: true }),
         Effect.forkIn(scope),
       );
     }

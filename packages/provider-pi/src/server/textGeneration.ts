@@ -1,24 +1,24 @@
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
-import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { TextGenerationError } from "@t3tools/contracts";
+import { ProviderDriverKind, TextGenerationError } from "@t3tools/contracts";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
-import { compareSemverVersions } from "@t3tools/shared/semver";
+import {
+  brokenVersionDetail,
+  noCompatibilityPolicy,
+  type ProviderCompatibilityLookup,
+} from "@t3tools/provider-core/server/compatibility";
 import { parseGenericCliVersion } from "@t3tools/provider-core/server/snapshotProbe";
 import type { PiSettings } from "../settings.ts";
 
 import { makePiRpcConnection, piRecordField, piRecordString, resolvePiModelSlug } from "./rpc.ts";
 import { buildPiRpcLaunch, resolvePiLaunchArgs } from "./mcpInjection.ts";
-import { preparePiInferenceEnvironment, runPiVersionCommand } from "./inference.ts";
-import { T3_PI_INFERENCE_EXTENSION_ENV } from "./inferenceExtensionSource.ts";
+import { runPiVersionCommand } from "./status.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import { isPiThinkingLevel } from "./modelCapabilities.ts";
-import { MINIMUM_PI_VERSION } from "./status.ts";
 
 const PI_TIMEOUT_MS = 180_000;
 
@@ -33,16 +33,36 @@ const piTurnErrorDetail = (errorMessage: string | undefined) => {
     : `Pi could not generate text: the model provider returned HTTP ${status}.`;
 };
 
+const ISOLATED_SYSTEM_PROMPTS: Partial<
+  Record<TextGenerationOperations.Operation, { readonly system: string; readonly append: string }>
+> = {
+  generateModelEvaluation: {
+    system: "You evaluate anonymous task outcomes using the supplied rubric and evidence.",
+    append: "Use only the supplied evidence. Do not identify the candidate or use tools.",
+  },
+  generateConversationSummary: {
+    system: "You summarize the supplied conversation sources.",
+    append: "Use only the supplied sources. Do not use tools.",
+  },
+  curateProjectMemory: {
+    system: "You review the supplied project memories.",
+    append: "Use only the supplied facts and evidence. Do not use tools.",
+  },
+  checkFactStanding: {
+    system: "You classify the supplied statements.",
+    append: "Use only the supplied statements. Do not use tools.",
+  },
+};
+const PI_BLIND_ARGS = ["--no-context-files", "--no-skills", "--no-prompt-templates"] as const;
+
 export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* (
   piSettings: PiSettings,
   environment: NodeJS.ProcessEnv = process.env,
-  cacheDir = "",
+  compatibility: ProviderCompatibilityLookup = noCompatibilityPolicy,
 ) {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const fileSystem = yield* FileSystem.FileSystem;
-  const pathService = yield* Path.Path;
   const resolvedLaunchArgs = resolvePiLaunchArgs(piSettings.launchArgs);
-  const supportsBlindEvaluation =
+  const supportsSourceOnlyGeneration =
     resolvedLaunchArgs.ok &&
     !resolvedLaunchArgs.args.some((argument) =>
       [
@@ -68,11 +88,16 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
           Option.isSome(output) && output.value.code === 0
             ? parseGenericCliVersion(`${output.value.stdout}\n${output.value.stderr}`)
             : null;
-        if (version === null || compareSemverVersions(version, MINIMUM_PI_VERSION) < 0) {
-          return yield* new TextGenerationError({
-            operation,
-            detail: `Pi ${MINIMUM_PI_VERSION} or newer is required for text generation thinking options. Update Pi and try again.`,
-          });
+        const broken =
+          version === null
+            ? "T3 Code could not determine the Pi version. Update Pi and try again."
+            : brokenVersionDetail({
+                name: "Pi",
+                version,
+                advisory: yield* compatibility(ProviderDriverKind.make("pi"), version),
+              });
+        if (broken !== undefined) {
+          return yield* new TextGenerationError({ operation, detail: broken });
         }
       }
 
@@ -82,57 +107,37 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
           detail: resolvedLaunchArgs.message,
         });
       }
-      if (operation === "generateModelEvaluation" && !supportsBlindEvaluation) {
+      if (operation === "generateModelEvaluation" && !supportsSourceOnlyGeneration) {
         return yield* new TextGenerationError({
           operation,
           detail:
             "Blind evaluation cannot use Pi launch arguments that add prompts, skills, or extensions. Choose a separate evaluator instance without these arguments.",
         });
       }
-      const preparedEnvironment = yield* preparePiInferenceEnvironment({
-        config: piSettings,
-        environment,
-        cacheDir,
-        cwd,
-      }).pipe(
-        Effect.provideService(FileSystem.FileSystem, fileSystem),
-        Effect.provideService(Path.Path, pathService),
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner),
-        Effect.mapError(
-          (cause) =>
-            new TextGenerationError({
-              operation,
-              detail: cause.detail ?? "Could not prepare Pi inference routing.",
-              cause,
-            }),
-        ),
-      );
       const launch = buildPiRpcLaunch({
         launchArgs: resolvedLaunchArgs.args,
-        environment: preparedEnvironment,
+        environment,
         mcpSession: undefined,
         extensionPath: undefined,
-        trustedProviderExtensionPath: preparedEnvironment[T3_PI_INFERENCE_EXTENSION_ENV],
         ephemeral: true,
         shortLived: true,
         disableExtensions: true,
         // Background naming/content helpers must never mutate the workspace.
         disableTools: true,
       });
+      const isolatedPrompts = ISOLATED_SYSTEM_PROMPTS[operation];
       const connection = yield* makePiRpcConnection({
         command: piSettings.binaryPath || "pi",
         args:
-          operation === "generateModelEvaluation"
+          isolatedPrompts !== undefined
             ? [
                 ...launch.args,
-                "--no-context-files",
-                "--no-skills",
-                "--no-prompt-templates",
+                ...PI_BLIND_ARGS,
                 // Explicit sources suppress discovery of global SYSTEM.md and APPEND_SYSTEM.md.
                 "--system-prompt",
-                "You evaluate anonymous task outcomes using the supplied rubric and evidence.",
+                isolatedPrompts.system,
                 "--append-system-prompt",
-                "Use only the supplied evidence. Do not identify the candidate or use tools.",
+                isolatedPrompts.append,
               ]
             : launch.args,
         cwd,
@@ -206,6 +211,9 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
           }
         }
       });
+      if (turnError !== undefined) {
+        return yield* new TextGenerationError({ operation, detail: turnError });
+      }
       const data = yield* connection.request({ type: "get_last_assistant_text" });
       const text =
         typeof data === "object" &&
@@ -249,6 +257,7 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
 
   return TextGenerationOperations.fromRunner("PiTextGeneration", runPiJson, {
     supportsInvestigation: false,
-    supportsBlindEvaluation,
+    supportsBlindEvaluation: supportsSourceOnlyGeneration,
+    supportsConversationSummary: supportsSourceOnlyGeneration,
   });
 });

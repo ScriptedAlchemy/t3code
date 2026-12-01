@@ -1,16 +1,17 @@
 import * as NodeSqlite from "node:sqlite";
-import type { OrchestrationV2NotificationSource } from "@t3tools/contracts";
+import type {
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2MessageProvenance,
+  OrchestrationV2NotificationSource,
+} from "@t3tools/contracts";
 
 /** How much of a message recall reads. A delegate brief's task starts after the boilerplate. */
 export const RECALL_MESSAGE_CHARS = 8_192;
 export const RECALL_MAX_FACTS = 2;
 const RECALL_MIN_MATCHED_TERMS = 3;
-const RECALL_MONITOR_MIN_MATCHED_TERMS = 8;
 const RECALL_MIN_COVERAGE = 0.3;
 const RECALL_MIN_MESSAGE_COVERAGE = 0.028;
-// Four terms in a row are a statement, not a shared name. No fact judged useful shared one with its message.
-const RECALL_RESTATED_RUN = 4;
-const RECALL_RESTATED_SHARE = 0.1;
+const RECALL_RESTATED_MIN_TERMS = 4;
 // 40 hid a current fact behind near-duplicates. 100 and 200 delivered the same facts here, and 200 slowed the tail.
 export const RECALL_CANDIDATE_LIMIT = 100;
 
@@ -23,9 +24,11 @@ how why same new via per out up down off over under again once here now still ye
 always may might shall one two three first second last next using used uses`.split(/\s+/),
 );
 
-/** The part of a user message that decides recall. Progress is the notification, not who created it. */
+/** Automatic recall serves a direct request; progress and collaborator messages carry their own context. */
 export interface RecallMessage {
   readonly text: string;
+  readonly provenance?: OrchestrationV2MessageProvenance;
+  readonly delegatedCompletion?: OrchestrationV2ConversationMessage["delegatedCompletion"];
   readonly notification?: {
     readonly source: { readonly kind: OrchestrationV2NotificationSource["kind"] };
   };
@@ -33,7 +36,10 @@ export interface RecallMessage {
 
 export type RecallTrigger =
   | { readonly recall: true }
-  | { readonly recall: false; readonly reason: "slash" | "progress_notice" };
+  | {
+      readonly recall: false;
+      readonly reason: "slash" | "progress_notice" | "nonhuman" | "current_correction";
+    };
 
 /** A saved fact as the gate reads it. Trust, sources, and thread identity are decided earlier. */
 export interface RecallFactText {
@@ -83,45 +89,19 @@ export const recallTerms = (
   tokenize: (text: string) => Iterable<string> = tokenizeRecallText,
 ): ReadonlySet<string> => new Set(recallTermSequence(text, tokenize));
 
-const termRuns = (terms: ReadonlyArray<string>): ReadonlySet<string> =>
-  new Set(
-    terms
-      .slice(RECALL_RESTATED_RUN - 1)
-      .map((_, index) => terms.slice(index, index + RECALL_RESTATED_RUN).join(" ")),
-  );
-
-/** Work already under way. A pull-request watch stays eligible and the gate decides. */
-const isProgressNotice = (kind: OrchestrationV2NotificationSource["kind"]): boolean => {
-  switch (kind) {
-    case "command":
-    case "subagent":
-    case "background_task":
-    case "system":
-    case "group":
-    case "delegated_task":
-      return true;
-    case "monitor":
-      return false;
-    default: {
-      const unexpected: never = kind;
-      return unexpected;
-    }
-  }
-};
+// This gate recognizes explicit revisions; it neither proves consistency nor supersedes stored facts.
+const CURRENT_INSTRUCTION_REVISION =
+  /\b(?:no longer|instead|rather than|supersedes?|superseded|stop (?:using|running|building|testing|executing|hosting|deploying)|(?:do not|don['’]t|never) (?:use|run|build|test|execute|host|deploy)|you (?:can|may) (?:use|run|build|test|execute|host|deploy)|(?:is|are) (?:now )?(?:allowed|permitted))\b|(?:^|[.!?\n]\s*)(?:actually|correction|clarification)\b/iu;
 
 export const recallTrigger = (message: RecallMessage): RecallTrigger => {
-  const kind = message.notification?.source.kind;
-  if (kind !== undefined && isProgressNotice(kind))
+  if (message.notification !== undefined || message.delegatedCompletion !== undefined)
     return { recall: false, reason: "progress_notice" };
+  if (message.provenance !== undefined) return { recall: false, reason: "nonhuman" };
   if (message.text.trimStart().startsWith("/")) return { recall: false, reason: "slash" };
+  if (CURRENT_INSTRUCTION_REVISION.test(message.text))
+    return { recall: false, reason: "current_correction" };
   return { recall: true };
 };
-
-/** The message already carries the fact, so attaching it only takes a slot another fact could use. */
-const restates = (messageRuns: ReadonlySet<string>, factRuns: ReadonlySet<string>): boolean =>
-  factRuns.size > 0 &&
-  [...factRuns].filter((run) => messageRuns.has(run)).length / factRuns.size >=
-    RECALL_RESTATED_SHARE;
 
 const idf = (docs: number, corpusSize: number) => Math.log(1 + corpusSize / (1 + docs));
 
@@ -129,17 +109,16 @@ export const rankRecallCandidates = <Fact extends RecallFactText>(
   message: string,
   facts: ReadonlyArray<Fact>,
   stats: TermStats,
-  notification?: RecallMessage["notification"],
 ): ReadonlyArray<RecallMatch<Fact>> => {
-  const minimumMatchedTerms =
-    notification?.source.kind === "monitor"
-      ? RECALL_MONITOR_MIN_MATCHED_TERMS
-      : RECALL_MIN_MATCHED_TERMS;
   const text = message.slice(0, RECALL_MESSAGE_CHARS);
   const tokenize = stats.tokenize ?? tokenizeRecallText;
   const querySequence = recallTermSequence(text, tokenize);
   const queryTerms = new Set(querySequence);
-  const queryRuns = termRuns(querySequence);
+  // Partial overlap loses questions, negation and qualifications that can change the claim.
+  const copiedStatement =
+    message.length <= RECALL_MESSAGE_CHARS && querySequence.length >= RECALL_RESTATED_MIN_TERMS
+      ? text.trim()
+      : undefined;
   const queryMass = [...queryTerms].reduce(
     (sum, term) => sum + idf(stats.docs(term), stats.corpusSize),
     0,
@@ -157,16 +136,15 @@ export const rankRecallCandidates = <Fact extends RecallFactText>(
     const factCoverage = factMass === 0 ? 0 : hit / factMass;
     const relevance = Math.max(queryCoverage, factCoverage);
     const passes =
-      (matched.length >= minimumMatchedTerms ||
-        (minimumMatchedTerms === RECALL_MIN_MATCHED_TERMS &&
-          matched.some(
-            (term) =>
-              /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(term) &&
-              term.length >= 6,
-          ))) &&
+      (matched.length >= RECALL_MIN_MATCHED_TERMS ||
+        matched.some(
+          (term) =>
+            /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(term) &&
+            term.length >= 6,
+        )) &&
       relevance >= RECALL_MIN_COVERAGE &&
       queryCoverage >= RECALL_MIN_MESSAGE_COVERAGE &&
-      !restates(queryRuns, termRuns(sequence));
+      copiedStatement !== fact.content.trim();
     return [{ fact, relevance, passes }];
   });
   // Equal coverage preserves project-local trust and recency order.
@@ -179,7 +157,7 @@ const selectRecallMatches = <Fact extends RecallFactText>(
   facts: ReadonlyArray<Fact>,
   stats: TermStats,
 ): ReadonlyArray<RecallMatch<Fact>> =>
-  rankRecallCandidates(message.text, facts, stats, message.notification)
+  rankRecallCandidates(message.text, facts, stats)
     .filter((match) => match.passes)
     .slice(0, RECALL_MAX_FACTS);
 

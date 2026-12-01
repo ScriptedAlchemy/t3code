@@ -1,7 +1,6 @@
-import { compareSemverVersions } from "@t3tools/shared/semver";
+import { errorDisplayMessage } from "@t3tools/client-runtime/errors";
+import { T, useGT, Var } from "gt-react-native";
 import * as Dialog from "../../components/ui/Dialog";
-import { useAtomValue } from "@effect/atom-react";
-import { nativeAccountProviders } from "@t3tools/client-runtime/state/provider-instance-display";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -13,9 +12,12 @@ import {
   type ProviderAuthResponse,
   type ServerProvider,
 } from "@t3tools/contracts";
-import { useEffect, useRef, useState } from "react";
-import { Linking, Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
+import { useAtomValue } from "@effect/atom-react";
+import { useRef, useState } from "react";
+import { Pressable, ScrollView, TextInput, useWindowDimensions, View } from "react-native";
+import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { useSafeAreaInsets } from "react-native-safe-area-context";
+import { m } from "../../i18n/messages";
 
 import type { MenuAction } from "@react-native-menu/menu";
 
@@ -33,20 +35,20 @@ import { ListActionRow as SettingsActionRow } from "../../components/ui/ListActi
 import { useSettingsEnvironmentMenu } from "./components/SettingsEnvironmentFilterHeader";
 import { SettingsScreen } from "./components/SettingsScreen";
 import { SettingsSection } from "./components/SettingsSection";
-import { InferenceAccounts } from "./InferenceAccounts";
-import { ProviderAccountSync } from "./ProviderAccountSync";
-import { ClaudeAccount } from "./ClaudeAccounts";
+import { AddClaudeAccount, ClaudeAccount } from "./ClaudeAccounts";
 import { CLAUDE_DRIVER } from "./claude-accounts";
+import { CliProxySwitchRow } from "./CliProxySwitchRow";
 import { useSettingsEnvironmentFilter, type SettingsTarget } from "./settings-environment-filter";
 
 export function SettingsProviderAccountsRouteScreen() {
+  const gt = useGT();
   const environmentMenu = useSettingsEnvironmentMenu();
   const { selectedTargets } = useSettingsEnvironmentFilter();
   const permittedEnvironments = useEnvironmentsWithScope(selectedTargets, AuthProvidersManageScope);
   const providersByEnvironment = useAtomValue(environmentPresentations.providersByEnvironmentAtom);
   const insets = useSafeAreaInsets();
   return (
-    <SettingsScreen title="Providers" menus={[environmentMenu]}>
+    <SettingsScreen title={gt("Providers")} menus={[environmentMenu]}>
       <ScreenScrollView
         className="flex-1"
         contentInsetAdjustmentBehavior="automatic"
@@ -54,15 +56,22 @@ export function SettingsProviderAccountsRouteScreen() {
         contentContainerStyle={{ paddingBottom: Math.max(insets.bottom, 18) + 18 }}
       >
         {selectedTargets.length === 0 ? (
-          <Text className="text-foreground-muted">Select a connected environment.</Text>
+          <Text className="text-foreground-muted">
+            <T>Select a connected environment.</T>
+          </Text>
         ) : (
           selectedTargets.map((environment) => (
             <SettingsSection key={environment.environmentId} title={environment.label}>
               {!permittedEnvironments.has(environment.environmentId) ? (
                 <View className="gap-1 p-4">
-                  <Text className="text-base text-foreground">Limited permissions</Text>
+                  <Text className="text-base text-foreground">
+                    <T>Limited permissions</T>
+                  </Text>
                   <Text className="text-sm text-foreground-muted">
-                    {`This session can view ${environment.label}'s providers but can't change their settings.`}
+                    {gt(
+                      "This session can view {environment}''s providers but can't change their settings.",
+                      { environment: environment.label },
+                    )}
                   </Text>
                 </View>
               ) : (
@@ -86,19 +95,19 @@ function EnvironmentProviders({
   readonly environment: SettingsTarget;
   readonly providers: ReadonlyArray<ServerProvider>;
 }) {
-  const directProviders = nativeAccountProviders(
-    providers,
-    environment.serverConfig.settings.providerInstances,
+  const accounts = providers.filter(
+    (provider) => canManageProvider(provider) || provider.driver === "codex",
   );
-  const accounts = directProviders.filter(canManageProvider);
-  const claudeAccounts = directProviders.filter(
+  // Claude has no in-app sign-in; each account is its own instance on a signed-in config folder.
+  const claudeAccounts = providers.filter(
     (provider) => provider.driver === CLAUDE_DRIVER && !canManageProvider(provider),
+  );
+  const canAddClaude = isManagedDriverAllowed(
+    environment.serverConfig.managedPolicy,
+    CLAUDE_DRIVER,
   );
   return (
     <>
-      {environment.serverConfig.environment.capabilities.inferenceProxy && (
-        <InferenceAccounts environment={environment} />
-      )}
       {accounts.map((provider, index) => (
         <ProviderAccount
           key={provider.instanceId}
@@ -109,12 +118,13 @@ function EnvironmentProviders({
       ))}
       {accounts.length === 0 ? (
         <Text className="p-4 text-foreground-muted">
-          Configure a provider with in-app sign-in in web or desktop Settings.
+          <T>Configure a provider with in-app sign-in in web or desktop Settings.</T>
         </Text>
       ) : null}
       {claudeAccounts.map((provider) => (
         <ClaudeAccount key={provider.instanceId} environment={environment} provider={provider} />
       ))}
+      {canAddClaude ? <AddClaudeAccount environment={environment} /> : null}
     </>
   );
 }
@@ -131,9 +141,7 @@ function managedProviders(
 
 function canManageProvider(provider: ServerProvider) {
   return Boolean(
-    provider.setup?.canAuthenticate ||
-    (provider.driver === "codex" && provider.setup?.canInstall === true) ||
-    (provider.driver === "acpRegistry" && provider.installed),
+    provider.setup?.canAuthenticate || (provider.driver === "acpRegistry" && provider.installed),
   );
 }
 
@@ -146,30 +154,20 @@ function ProviderAccount({
   readonly provider: ServerProvider;
   readonly divider: boolean;
 }) {
+  const gt = useGT();
   const environmentId = environment.environmentId;
   const instanceId = provider.instanceId;
   const target = { environmentId, input: { instanceId } };
-  const auth = useEnvironmentQuery(serverEnvironment.providerAuthState(target));
-  const canInstallCodex = provider.driver === "codex" && provider.setup?.canInstall === true;
-  const installationQuery = useEnvironmentQuery(
-    canInstallCodex ? serverEnvironment.providerInstallState(target) : null,
+  const supportsAuth = canManageProvider(provider);
+  const auth = useEnvironmentQuery(
+    supportsAuth ? serverEnvironment.providerAuthState(target) : null,
   );
-  const installation = installationQuery.data;
   const options = { reportFailure: false, reportDefect: false };
   const start = useAtomCommand(serverEnvironment.startProviderAuth, options);
   const respond = useAtomCommand(serverEnvironment.respondProviderAuth, options);
   const complete = useAtomCommand(serverEnvironment.completeProviderAuth, options);
   const cancel = useAtomCommand(serverEnvironment.cancelProviderAuth, options);
   const logout = useAtomCommand(serverEnvironment.logoutProviderAuth, options);
-  const startInstall = useAtomCommand(serverEnvironment.startProviderInstall, options);
-  const cancelInstall = useAtomCommand(serverEnvironment.cancelProviderInstall, options);
-  const refreshProviders = useAtomCommand(serverEnvironment.refreshProviders, options);
-  const canStartInstall = useAtomValue(
-    serverEnvironment.startProviderInstall.permissionAtom(environmentId),
-  );
-  const canCancelInstall = useAtomValue(
-    serverEnvironment.cancelProviderInstall.permissionAtom(environmentId),
-  );
   const removeMethod = useAtomCommand(serverEnvironment.removeProviderAuthMethod, options);
   const canRemoveMethod = useAtomValue(
     serverEnvironment.removeProviderAuthMethod.permissionAtom(environmentId),
@@ -178,29 +176,14 @@ function ProviderAccount({
   const stacked = useWindowDimensions().fontScale >= 1.5;
   const [pending, setPending] = useState(false);
   const pendingRef = useRef(false);
-  const refreshedInstallation = useRef<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [draft, setDraft] = useState({ id: "", values: {} as Record<string, string> });
   const state = auth.data;
   const interaction = state?.interaction;
-  const acceptsCode = interaction?.type === "browser" && interaction.callbackInputKind === "code";
   const draftId = `${state?.flowId ?? ""}:${interaction?.id ?? ""}`;
   const values = draft.id === draftId ? draft.values : {};
   const active =
     state?.phase === "starting" || state?.phase === "waiting" || state?.phase === "verifying";
-  const installActive =
-    installation?.phase === "downloading" ||
-    installation?.phase === "extracting" ||
-    installation?.phase === "verifying";
-  const updateAvailable =
-    installation?.source !== "local" &&
-    installation?.version != null &&
-    installation.installedVersion != null &&
-    compareSemverVersions(installation.version, installation.installedVersion) > 0;
-  const installationKey =
-    installation?.phase === "succeeded" && installation.source === "managed"
-      ? `${installation.operationId ?? ""}:${installation.installedVersion ?? ""}:${installation.executablePath ?? ""}`
-      : null;
   const signedIn =
     provider.auth.status === "authenticated" ||
     (provider.auth.status === "unknown" && state?.phase === "succeeded");
@@ -213,33 +196,15 @@ function ProviderAccount({
   const needsExternalSetup =
     !active &&
     !signedIn &&
-    (provider.setup?.canAuthenticate === false ||
+    (!supportsAuth ||
+      provider.setup?.canAuthenticate === false ||
       (provider.driver === "acpRegistry" && state?.methods?.length === 0));
   const url =
     interaction?.type === "browser" || interaction?.type === "deviceCode"
       ? interaction.url
       : state?.authorizationUrl;
   const disabled = pending || auth.error !== null || isDiscovering;
-  const installDisabled =
-    pending || !canStartInstall || installationQuery.error !== null || installation === null;
-  const cancelInstallDisabled =
-    pending || !canCancelInstall || installationQuery.error !== null || installation === null;
-
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Refresh the server provider registry when the managed CLI installation changes.
-  useEffect(() => {
-    if (!canInstallCodex || installationKey === null) {
-      refreshedInstallation.current = null;
-      return;
-    }
-    if (refreshedInstallation.current === installationKey) return;
-    refreshedInstallation.current = installationKey;
-    void refreshProviders({ environmentId, input: { instanceId } });
-  }, [canInstallCodex, environmentId, instanceId, installationKey, refreshProviders]);
-
-  async function run(
-    command: () => Promise<AtomCommandResult<unknown, unknown>>,
-    failureMessage = "Could not update provider sign-in.",
-  ) {
+  async function run(command: () => Promise<AtomCommandResult<unknown, unknown>>) {
     if (pendingRef.current) return false;
     pendingRef.current = true;
     setPending(true);
@@ -250,7 +215,11 @@ function ProviderAccount({
     if (result._tag === "Success") return true;
     if (!isAtomCommandInterrupted(result)) {
       const failure = squashAtomCommandFailure(result);
-      setError(failure instanceof Error ? failure.message : failureMessage);
+      setError(
+        failure instanceof Error
+          ? (errorDisplayMessage(failure, m) ?? failure.message)
+          : gt("Could not update provider sign-in."),
+      );
     }
     return false;
   }
@@ -272,17 +241,9 @@ function ProviderAccount({
         placeholder={label}
         secureTextEntry={secret}
         autoCapitalize="none"
-        autoComplete="off"
-        keyboardType={name === "callback" && !acceptsCode ? "url" : "default"}
         autoCorrect={false}
         editable={!disabled}
-        maxLength={
-          name === "callback" && acceptsCode
-            ? 4096
-            : secret && interaction?.type === "terminal"
-              ? 4_095
-              : 16_384
-        }
+        maxLength={secret && interaction?.type === "terminal" ? 4_095 : 16_384}
         value={values[name] ?? ""}
         onChangeText={(value) => setDraft({ id: draftId, values: { ...values, [name]: value } })}
       />
@@ -309,19 +270,21 @@ function ProviderAccount({
   const status =
     active || state?.phase === "failed" || state?.phase === "cancelled"
       ? state.message
-      : !provider.enabled
-        ? "Turned off"
-        : signedIn
-          ? "Signed in"
-          : isDiscovering
-            ? "Discovering sign-in methods…"
-            : needsExternalSetup
-              ? "No in-app sign-in advertised. Follow the provider's docs to finish setup."
-              : !provider.installed
-                ? "Not installed"
-                : usesCredentials
-                  ? "Connect to load models"
-                  : "Not signed in";
+      : provider.availability === "unavailable"
+        ? (provider.unavailableReason ?? provider.message ?? gt("Unavailable"))
+        : !provider.enabled
+          ? gt("Turned off")
+          : signedIn
+            ? gt("Signed in")
+            : isDiscovering
+              ? gt("Discovering sign-in methods…")
+              : needsExternalSetup
+                ? gt("No in-app sign-in advertised. Follow the provider's docs to finish setup.")
+                : !provider.installed
+                  ? gt("Not installed")
+                  : usesCredentials
+                    ? gt("Connect to load models")
+                    : gt("Not signed in");
   // A provider with several sign-in methods picks one from a menu on the same control.
   const methodActions: MenuAction[] = methods.map((method) => ({
     id: `method:${method.id}`,
@@ -332,7 +295,7 @@ function ProviderAccount({
     ? [
         {
           id: "remove",
-          title: "Remove incomplete connection",
+          title: gt("Remove incomplete connection"),
           attributes: { disabled: disabled || active || !canRemoveMethod },
           subactions: removableMethods.map((method) => ({
             id: `remove:${method.id}`,
@@ -345,28 +308,17 @@ function ProviderAccount({
   function startSignIn(methodId?: string) {
     void run(() => start(methodId ? { environmentId, input: { instanceId, methodId } } : target));
   }
-  const installDescription =
-    installation?.phase === "downloading"
-      ? `Downloading Codex CLI (${(installation.downloadedBytes / 1_000_000).toFixed(1)} MB${installation.totalBytes === null ? "" : ` of ${(installation.totalBytes / 1_000_000).toFixed(1)} MB`}).`
-      : installation?.phase === "extracting"
-        ? "Extracting Codex CLI."
-        : installation?.phase === "verifying"
-          ? "Checking Codex CLI."
-          : installation?.phase === "succeeded" && installation.source === "local"
-            ? "This provider cannot use the environment's Codex executable. Install Codex CLI for this provider."
-            : installation?.phase === "succeeded"
-              ? "Codex CLI is installed. Checking whether this provider can run it."
-              : installation?.phase === "failed" || installation?.phase === "cancelled"
-                ? (installation.message ?? "Codex CLI installation failed.")
-                : `Install Codex CLI on ${environment.label} before signing in.`;
   function signOut() {
     Dialog.alert(
-      "Sign out?",
-      `Running threads sharing this sign-in on ${environment.label} will stop. Thread history is kept.`,
+      gt("Sign out?"),
+      gt(
+        "Running threads sharing this sign-in on {environment} will stop. Thread history is kept.",
+        { environment: environment.label },
+      ),
       [
-        { text: "Cancel", style: "cancel" },
+        { text: gt("Cancel"), style: "cancel" },
         {
-          text: "Sign out",
+          text: gt("Sign out"),
           style: "destructive",
           onPress: () => {
             void run(() => logout(target));
@@ -393,7 +345,7 @@ function ProviderAccount({
       ? [
           {
             id: "change",
-            title: "Change account",
+            title: gt("Change account"),
             image: "person.crop.circle",
             attributes: { disabled: signInDisabled },
             ...(methodActions.length > 1
@@ -411,7 +363,7 @@ function ProviderAccount({
       ? [
           {
             id: "signOut",
-            title: "Sign out",
+            title: gt("Sign out"),
             image: "rectangle.portrait.and.arrow.right",
             attributes: { destructive: true, disabled: disabled || state === null },
           },
@@ -425,18 +377,18 @@ function ProviderAccount({
   ) : needsExternalSetup && provider.setup?.documentationUrl ? (
     <ControlPill
       variant="pill"
-      label="Docs"
+      label={gt("Docs")}
       onPress={() => {
-        void Linking.openURL(provider.setup!.documentationUrl!).catch(() =>
-          setError("Could not open the provider docs."),
-        );
+        void tryOpenExternalUrl(provider.setup!.documentationUrl!).then((opened) => {
+          if (!opened) setError(gt("Could not open the provider docs."));
+        });
       }}
     />
   ) : active && state?.flowId ? (
     <ControlPill
       variant="pill"
-      label="Cancel"
-      accessibilityLabel={`Cancel ${name} sign-in`}
+      label={gt("Cancel")}
+      accessibilityLabel={gt("Cancel {provider} sign-in", { provider: name })}
       disabled={disabled}
       onPress={() => {
         void run(() => cancel({ environmentId, input: { instanceId, flowId: state.flowId! } }));
@@ -446,29 +398,40 @@ function ProviderAccount({
     <Menu
       accessible
       accessibilityRole="button"
-      accessibilityLabel={`${name} account options`}
+      accessibilityLabel={gt("{provider} account options", { provider: name })}
       title={name}
       actions={accountActions}
       onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
     >
-      <ControlPill icon="ellipsis" accessibilityLabel={`${name} account options`} />
+      <ControlPill
+        icon="ellipsis"
+        accessibilityLabel={gt("{provider} account options", { provider: name })}
+      />
     </Menu>
   ) : canSignIn && !signedIn && methodActions.length > 1 && !signInDisabled ? (
     <Menu
       accessible
       accessibilityRole="button"
-      accessibilityLabel={`Sign in to ${name}`}
-      title="Sign in with"
+      accessibilityLabel={gt("Sign in to {provider}", { provider: name })}
+      title={gt("Sign in with")}
       actions={[...methodActions, ...removeActions]}
       onPressAction={({ nativeEvent }) => onMenuAction(nativeEvent.event)}
     >
-      <ControlPill variant="primary" label="Sign in" accessibilityLabel={`Sign in to ${name}`} />
+      <ControlPill
+        variant="primary"
+        label={gt("Sign in")}
+        accessibilityLabel={gt("Sign in to {provider}", { provider: name })}
+      />
     </Menu>
   ) : canSignIn && !signedIn ? (
     <ControlPill
       variant="primary"
-      label={usesCredentials ? "Connect" : "Sign in"}
-      accessibilityLabel={usesCredentials ? `Connect to ${name}` : `Sign in to ${name}`}
+      label={usesCredentials ? gt("Connect") : gt("Sign in")}
+      accessibilityLabel={
+        usesCredentials
+          ? gt("Connect to {provider}", { provider: name })
+          : gt("Sign in to {provider}", { provider: name })
+      }
       disabled={signInDisabled}
       onPress={() => startSignIn()}
     />
@@ -485,67 +448,19 @@ function ProviderAccount({
         <ProviderAccountSummary key={email} name={name} status={status} email={email} />
         {trailing}
       </View>
-      {canInstallCodex && (!provider.installed || updateAvailable || installActive) ? (
-        <SettingsActionRow
-          icon="arrow.down.circle"
-          label={
-            installActive
-              ? "Cancel installation"
-              : updateAvailable
-                ? "Update Codex CLI"
-                : installation?.phase === "succeeded"
-                  ? installation.source === "local"
-                    ? "Install Codex CLI"
-                    : "Refresh provider status"
-                  : installation?.phase === "failed" || installation?.phase === "cancelled"
-                    ? "Retry installation"
-                    : "Install Codex CLI"
-          }
-          description={
-            installationQuery.error ??
-            (updateAvailable &&
-            !installActive &&
-            installation.phase !== "failed" &&
-            installation.phase !== "cancelled"
-              ? `Codex ${installation.version} is available.`
-              : installDescription)
-          }
-          disabled={(installActive ? cancelInstallDisabled : installDisabled) || active}
-          loading={pending}
-          onPress={() => {
-            if (installActive && installation?.operationId) {
-              void run(
-                () =>
-                  cancelInstall({
-                    environmentId,
-                    input: { instanceId, operationId: installation.operationId! },
-                  }),
-                "Could not cancel Codex installation. Try again.",
-              );
-            } else if (
-              !updateAvailable &&
-              installation?.phase === "succeeded" &&
-              installation.source !== "local"
-            ) {
-              void refreshProviders({ environmentId, input: { instanceId } });
-            } else {
-              void run(() => startInstall(target), "Could not install Codex CLI. Try again.");
-            }
-          }}
-        />
-      ) : null}
-
+      <CliProxySwitchRow environment={environment} provider={provider} />
       {interaction?.type === "deviceCode" ||
       interaction?.type === "terminal" ||
       interaction?.type === "credentials" ||
       showCallback ||
       error ||
-      auth.error ||
-      installationQuery.error ? (
+      auth.error ? (
         <View className="gap-2 px-4 pb-3">
           {interaction?.type === "deviceCode" ? (
             <Text selectable className="text-foreground">
-              Enter code {interaction.userCode} on the sign-in page.
+              <T>
+                Enter code <Var>{interaction.userCode}</Var> on the sign-in page.
+              </T>
             </Text>
           ) : null}
           {interaction?.type === "terminal" ? (
@@ -555,10 +470,10 @@ function ProviderAccount({
                   {interaction.output.replace(/\x1b\[[0-?]*[ -/]*[@-~]/g, "")}
                 </Text>
               </ScrollView>
-              {field("input", "Terminal response", true)}
+              {field("input", gt("Terminal response"), true)}
               <SettingsActionRow
                 icon="arrow.up"
-                label="Send response"
+                label={gt("Send response")}
                 disabled={disabled}
                 onPress={() => {
                   void send({ type: "terminal", data: `${values.input ?? ""}\r` }).then((sent) => {
@@ -575,7 +490,7 @@ function ProviderAccount({
               ))}
               <SettingsActionRow
                 icon="person.crop.circle"
-                label="Connect"
+                label={gt("Connect")}
                 disabled={disabled}
                 onPress={() => {
                   void send({ type: "credentials", values }).then((sent) => {
@@ -587,14 +502,10 @@ function ProviderAccount({
           ) : null}
           {showCallback ? (
             <>
-              {field(
-                "callback",
-                acceptsCode ? "Paste the code from Claude" : "Final localhost URL",
-                false,
-              )}
+              {field("callback", gt("Final localhost URL"), false)}
               <SettingsActionRow
                 icon="arrow.right"
-                label="Continue"
+                label={gt("Continue")}
                 disabled={disabled || !values.callback?.trim()}
                 onPress={() => {
                   if (!state?.flowId) return;
@@ -610,9 +521,9 @@ function ProviderAccount({
               />
             </>
           ) : null}
-          {error || auth.error || installationQuery.error ? (
+          {error || auth.error ? (
             <Text accessibilityRole="alert" className="text-danger-foreground">
-              {error ?? auth.error ?? installationQuery.error}
+              {error ?? auth.error}
             </Text>
           ) : null}
         </View>
@@ -620,7 +531,7 @@ function ProviderAccount({
       {url ? (
         <SettingsActionRow
           icon="globe"
-          label="Open sign-in page"
+          label={gt("Open sign-in page")}
           disabled={disabled}
           onPress={() => {
             void (async () => {
@@ -630,16 +541,12 @@ function ProviderAccount({
                 !(await send({ type: "browser", action: "accept" }))
               )
                 return;
-              await Linking.openURL(url);
-            })().catch(() => setError("Could not open the sign-in page."));
+              if (!(await tryOpenExternalUrl(url, "provider-auth")))
+                setError(gt("Could not open the sign-in page."));
+            })().catch(() => setError(gt("Could not open the sign-in page.")));
           }}
         />
       ) : null}
-      <ProviderAccountSync
-        environment={environment}
-        provider={provider}
-        accountLabel={provider.displayName ?? provider.driver}
-      />
     </View>
   );
 }
@@ -653,6 +560,7 @@ function ProviderAccountSummary({
   readonly status: string | null | undefined;
   readonly email: string | undefined;
 }) {
+  const gt = useGT();
   const [revealed, setRevealed] = useState(false);
   const content = (
     <>
@@ -679,7 +587,7 @@ function ProviderAccountSummary({
     <Pressable
       accessibilityRole="button"
       accessibilityLabel={[name, status, revealed ? email : null].filter(Boolean).join(", ")}
-      accessibilityHint={revealed ? "Hides the account email" : "Reveals the account email"}
+      accessibilityHint={revealed ? gt("Hides the account email") : gt("Reveals the account email")}
       onPress={() => setRevealed((value) => !value)}
       className="min-w-0 shrink grow gap-0.5"
     >

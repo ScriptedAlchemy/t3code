@@ -1,6 +1,7 @@
 import {
   ActiveProjectFact,
   type AssistedLearningRun,
+  type OrchestrationV2ConversationMessage,
   type OrchestrationV2Notification,
   type CommandId,
   ComposerContextId,
@@ -9,6 +10,7 @@ import {
   type ThreadId,
   type KnowledgeConflictHint,
   type KnowledgeFactSource,
+  type KnowledgeMessageRef,
   KnowledgeOrigin,
   KnowledgeScore,
   type KnowledgeSourceUnavailableReason,
@@ -33,12 +35,22 @@ import {
   type ProjectKnowledgeReadFactInput,
   type ProjectKnowledgeStatus,
   type ProjectKnowledgeStatusInput,
+  OrchestrationV2MessageProvenance,
 } from "@t3tools/contracts";
+import {
+  formatMessageWithProvenance,
+  messageEvidenceDigestInput,
+  messageProvenance,
+} from "@t3tools/provider-core/server/messageProvenance";
 import {
   formatComposerContextReference,
   projectComposerContextForProvider,
   projectKnowledgeContextRecord,
 } from "@t3tools/shared/composerContextReferences";
+import {
+  type ProjectMemoryCurationDecision,
+  validateProjectMemoryCuration,
+} from "@t3tools/provider-core/server/textGeneration";
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
 import * as Schema from "effect/Schema";
@@ -80,6 +92,16 @@ type RecallComposer = {
   readonly text: string;
   readonly records: ReadonlyArray<ComposerContextRecord>;
 };
+const decodeMessageProvenance = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(
+    Schema.Struct({
+      ...OrchestrationV2MessageProvenance.fields,
+      notification: Schema.optional(Schema.Unknown),
+      delegatedCompletion: Schema.optional(Schema.Unknown),
+      scheduledTaskId: Schema.optional(Schema.Unknown),
+    }),
+  ),
+);
 
 export type RecallOutcome =
   | {
@@ -89,7 +111,15 @@ export type RecallOutcome =
     }
   | {
       readonly _tag: "Skipped";
-      readonly reason: "slash" | "hand_attached" | "progress_notice" | "no_budget" | "no_match";
+      readonly reason:
+        | "slash"
+        | "hand_attached"
+        | "progress_notice"
+        | "nonhuman"
+        | "current_correction"
+        | "scratch_project"
+        | "no_budget"
+        | "no_match";
       readonly top?: ReadonlyArray<{ readonly factId: string }>;
     }
   | { readonly _tag: "Omitted"; readonly reason: "timed_out" | "failed" };
@@ -105,12 +135,10 @@ const RECALL_MAX_BYTES = 4096;
 const RECALL_ENVELOPE_BYTES = 1024;
 const RECALL_MIN_BYTES = 512;
 // Recall cuts a longer fact at this length. The agent reads the rest by the id in its header.
-const RECALL_FACT_MAX_CHARS = 800;
+const RECALL_FACT_MAX_CHARS = 720;
 type KnowledgeFormat = "attached" | "recalled";
-// The rating instruction is in the recalled block, so a turn with no recall spends no tokens
-// on it.
 const recalledPreamble = (projectId: ProjectId) =>
-  `Saved facts from project ${projectId}, for reference. Rate any you rely on with t3_knowledge_mutate feedback: helpful, or unhelpful if it misled you.`;
+  `Project history may be stale. Follow current human instructions. Call t3_knowledge_mutate with mutation {action:"feedback",projectId:${JSON.stringify(projectId)},commandId:<new id>,factId,expectedRevision,helpful}. Use true if useful, false if misleading, "irrelevant" if off-task.`;
 
 export class ProjectKnowledge extends Context.Service<
   ProjectKnowledge,
@@ -139,6 +167,19 @@ export class ProjectKnowledge extends Context.Service<
     readonly status: (
       input: ProjectKnowledgeStatusInput,
     ) => Effect.Effect<ProjectKnowledgeStatus, ProjectKnowledgeError>;
+    readonly applyCuration: (input: {
+      readonly projectId: ProjectId;
+      readonly facts: ReadonlyArray<{
+        readonly id: ProjectFactId;
+        readonly revision: number;
+        readonly protected?: boolean;
+      }>;
+      readonly decisions: ReadonlyArray<ProjectMemoryCurationDecision>;
+      readonly reviewedSources: ReadonlyArray<KnowledgeMessageRef>;
+    }) => Effect.Effect<
+      { readonly changed: number; readonly skipped: number },
+      ProjectKnowledgeError
+    >;
     readonly readSource: (
       input: ProjectKnowledgeReadSourceInput,
     ) => Effect.Effect<ProjectKnowledgeSource, ProjectKnowledgeError>;
@@ -165,6 +206,10 @@ export class ProjectKnowledge extends Context.Service<
       readonly requestId: CommandId;
       readonly query: string;
       readonly notification?: OrchestrationV2Notification;
+      readonly delegatedCompletion?: OrchestrationV2ConversationMessage["delegatedCompletion"];
+      readonly provenance?: OrchestrationV2MessageProvenance;
+      /** The caller resolves the managed scratch project; its unrelated chats share no automatic memory. */
+      readonly scratchProject?: boolean;
       readonly candidateLimit?: number;
       readonly composer: RecallComposer;
       /** The turn's remaining knowledge budget, in bytes. */
@@ -201,8 +246,8 @@ export class ProjectKnowledge extends Context.Service<
       readonly afterId?: string | undefined;
     }) => Effect.Effect<string | null, ProjectKnowledgeError>;
     /**
-     * Saves an automatically learned fact through the normal create path. An exact duplicate
-     * adds only new validated citations; lexical similarities never replace an existing fact.
+     * Saves a standing automatic fact. An exact duplicate adds only new validated citations and
+     * keeps the existing fact's verdict; similarities never replace a fact.
      */
     readonly saveAutomatic: (
       input: Extract<ProjectKnowledgeMutation, { readonly action: "create" }>,
@@ -248,6 +293,7 @@ const encodeQuery = Schema.encodeEffect(
       includeArchived: Schema.Boolean,
       minTrust: Schema.Number,
       includeSuperseded: Schema.optionalKey(Schema.Boolean),
+      includeSetAside: Schema.optionalKey(Schema.Boolean),
     }),
   ),
 );
@@ -368,9 +414,10 @@ const make = Effect.gen(function* () {
         if (reason !== null) return { state: "unavailable", reason };
         if (!projection || !message || (message.role !== "user" && message.role !== "assistant"))
           return { state: "unavailable", reason: "missing" };
-        const contentDigest = yield* digest(message.text).pipe(
-          Effect.mapError(storageError(input.projectId)),
-        );
+        const provenance = message.role === "user" ? messageProvenance(message) : undefined;
+        const contentDigest = yield* digest(
+          messageEvidenceDigestInput(message.text, provenance),
+        ).pipe(Effect.mapError(storageError(input.projectId)));
         if (source.digest !== undefined && source.digest !== contentDigest)
           return { state: "unavailable", reason: "changed" };
         return {
@@ -385,6 +432,7 @@ const make = Effect.gen(function* () {
           text: message.text,
           title: projection.thread.title,
           role: message.role,
+          ...(provenance === undefined ? {} : { provenance }),
           ...(speakers.has(message.id) ? { speaker: speakers.get(message.id)! } : {}),
           createdAt: DateTime.formatIso(message.createdAt),
           archived: projection.thread.archivedAt !== null,
@@ -449,8 +497,9 @@ const make = Effect.gen(function* () {
       readonly role: string;
       readonly streaming: number;
       readonly text: string | null;
+      readonly provenanceJson: string;
     }>`SELECT message_id AS "messageId", run_id AS "runId", thread_id AS "threadId", role, streaming,
-        json_extract(payload_json, '$.text') AS text
+        json_extract(payload_json, '$.text') AS text, payload_json AS "provenanceJson"
       FROM orchestration_v2_projection_messages
       WHERE ${sql.in("message_id", [...new Set(refs.map((ref) => ref.source.messageId))])}
         AND NOT EXISTS (SELECT 1 FROM orchestration_v2_projection_runs AS run
@@ -473,7 +522,11 @@ const make = Effect.gen(function* () {
       if (reason === null && message) {
         let contentDigest = digests.get(message.messageId);
         if (contentDigest === undefined) {
-          contentDigest = yield* digest(message.text ?? "");
+          const provenance =
+            message.role === "user"
+              ? messageProvenance(yield* decodeMessageProvenance(message.provenanceJson))
+              : undefined;
+          contentDigest = yield* digest(messageEvidenceDigestInput(message.text ?? "", provenance));
           digests.set(message.messageId, contentDigest);
         }
         if (
@@ -519,6 +572,7 @@ const make = Effect.gen(function* () {
           includeSuperseded,
           onlyIds,
           input.origin ?? null,
+          input.verdict === "set_aside",
         )
         .pipe(Effect.mapError(storageError(input.projectId)));
       const facts = rows.slice(0, limit);
@@ -546,6 +600,12 @@ const make = Effect.gen(function* () {
         .withTransaction(
           Effect.gen(function* () {
             yield* requireProject(projectId);
+            if (input.action === "restore" && actor.kind !== "user")
+              return yield* new ProjectKnowledgeError({
+                reason: "user_required",
+                projectId,
+                factId,
+              });
             const prior = yield* store.receipt(input.commandId);
             const existing = yield* store.find(projectId, factId);
             if (prior !== null) {
@@ -675,6 +735,10 @@ const make = Effect.gen(function* () {
                 forgottenAt: null,
                 supersedes: factId,
                 supersededBy: null,
+                // Like an edit, an agent's replacement keeps a set-aside fact out of recall.
+                ...(actor.kind !== "user" && existing.verdict && existing.verdict.by !== "person"
+                  ? { verdict: existing.verdict }
+                  : {}),
               };
               const replaced: ProjectFact = {
                 ...existing,
@@ -742,10 +806,53 @@ const make = Effect.gen(function* () {
                   currentRevision: existing.revision,
                 });
               fact = { ...existing, revision: existing.revision + 1, updatedAt: now };
+              // A person's edit is the owner's way back to recall; an agent's edit keeps the verdict.
+              const clearsAutomaticVerdict =
+                input.action === "edit" &&
+                actor.kind === "user" &&
+                input.content !== existing.content &&
+                (existing.verdict?.by === "check" || existing.verdict?.by === "agent");
               switch (input.action) {
-                case "edit":
+                case "restore": {
+                  if (existing.supersededBy != null) {
+                    const replacement = yield* store.find(projectId, existing.supersededBy);
+                    if (replacement?.supersedes === factId) {
+                      const unlinked: ProjectFact = {
+                        ...replacement,
+                        supersedes: null,
+                        revision: replacement.revision + 1,
+                        updatedAt: now,
+                      };
+                      if (!(yield* store.update(unlinked, replacement.revision)))
+                        return yield* new ProjectKnowledgeError({
+                          reason: "conflict",
+                          projectId,
+                          factId: replacement.id,
+                        });
+                      yield* history(unlinked, "edited", {
+                        relatedFactId: factId,
+                        reason:
+                          "Removed the supersession link because the prior memory was restored.",
+                      });
+                    }
+                  }
                   fact = {
                     ...fact,
+                    supersededBy: null,
+                    verdict: { value: "standing", by: "person", at: now },
+                  };
+                  break;
+                }
+                case "edit": {
+                  const { verdict, ...rest } = fact;
+                  // An owner's restoration approves this content, not a later agent rewrite.
+                  const keepsVerdict =
+                    verdict &&
+                    !clearsAutomaticVerdict &&
+                    (actor.kind === "user" || verdict.by !== "person");
+                  fact = {
+                    ...rest,
+                    ...(keepsVerdict ? { verdict } : {}),
                     content: input.content,
                     entities: input.entities,
                     tags: input.tags,
@@ -754,6 +861,7 @@ const make = Effect.gen(function* () {
                     origin: actor,
                   };
                   break;
+                }
                 case "forget":
                   fact = {
                     ...fact,
@@ -766,6 +874,7 @@ const make = Effect.gen(function* () {
                   };
                   break;
                 case "feedback":
+                  if (input.helpful === "irrelevant") break;
                   fact = {
                     ...fact,
                     trust: Math.max(0, Math.min(1, fact.trust + (input.helpful ? 0.05 : -0.1))),
@@ -775,6 +884,9 @@ const make = Effect.gen(function* () {
               if (!(yield* store.update(fact, input.expectedRevision)))
                 return yield* new ProjectKnowledgeError({ reason: "conflict", projectId, factId });
               switch (input.action) {
+                case "restore":
+                  yield* history(fact, "restored");
+                  break;
                 case "edit":
                   yield* history(fact, "edited");
                   break;
@@ -786,7 +898,7 @@ const make = Effect.gen(function* () {
                 case "feedback":
                   yield* history(fact, "feedback", {
                     trustBefore: existing.trust,
-                    helpful: input.helpful,
+                    helpful: input.helpful === "irrelevant" ? null : input.helpful,
                   });
                   break;
               }
@@ -797,6 +909,161 @@ const make = Effect.gen(function* () {
         )
         .pipe(Effect.mapError(storageError(projectId)));
     },
+  );
+
+  const applyCuration: ProjectKnowledge["Service"]["applyCuration"] = Effect.fn(
+    "ProjectKnowledge.applyCuration",
+  )(
+    function* (input) {
+      yield* requireProject(input.projectId);
+      const changing = input.decisions.filter((decision) => decision.action !== "keep");
+      if (
+        input.facts.length > 24 ||
+        input.reviewedSources.length > 24 ||
+        new Set(input.facts.map((fact) => fact.id)).size !== input.facts.length
+      )
+        return yield* new ProjectKnowledgeError({
+          reason: "invalid_curation",
+          projectId: input.projectId,
+        });
+      const current = yield* store.findMany(
+        input.projectId,
+        input.facts.map((fact) => fact.id),
+      );
+      const snapshots = new Map(input.facts.map((fact) => [fact.id, fact]));
+      if (
+        current.length !== snapshots.size ||
+        current.some(
+          (fact) =>
+            fact.revision !== snapshots.get(fact.id)?.revision ||
+            fact.status !== "saved" ||
+            fact.supersededBy != null,
+        )
+      )
+        return { changed: 0, skipped: changing.length };
+      const active = current.filter(
+        (fact): fact is typeof ActiveProjectFact.Type => fact.status === "saved",
+      );
+      const packet = active.map((fact) => ({
+        id: fact.id,
+        revision: fact.revision,
+        kind: fact.kind,
+        content: fact.content,
+        sources: [],
+        protected:
+          snapshots.get(fact.id)?.protected === true ||
+          !["agent-thread", "agent-client", "assisted"].includes(fact.origin.kind) ||
+          fact.sources.some((source) => source.kind === "user") ||
+          fact.verdict?.by === "person" ||
+          (fact.verdict !== undefined && fact.verdict.value !== "standing"),
+      }));
+      if (!validateProjectMemoryCuration(input.decisions, packet))
+        return yield* new ProjectKnowledgeError({
+          reason: "invalid_curation",
+          projectId: input.projectId,
+        });
+      const citations = active.flatMap((fact) => fact.sources);
+      if (
+        input.reviewedSources.some(
+          (reviewed) =>
+            !citations.some(
+              (source) =>
+                source.kind === "message" &&
+                source.threadId === reviewed.threadId &&
+                source.messageId === reviewed.messageId &&
+                source.digest === reviewed.digest &&
+                (source.runId === undefined || source.runId === reviewed.runId),
+            ),
+        )
+      )
+        return yield* new ProjectKnowledgeError({
+          reason: "invalid_curation",
+          projectId: input.projectId,
+        });
+      if (
+        (yield* unavailableSources(
+          input.projectId,
+          [
+            {
+              id: "reviewed-evidence",
+              sources: input.reviewedSources,
+            },
+          ],
+          true,
+        )).length > 0
+      )
+        return { changed: 0, skipped: changing.length };
+      const lostSources = new Set(
+        (yield* unavailableSources(input.projectId, active, true)).map((source) => source.factId),
+      );
+      const byId = new Map(active.map((fact) => [String(fact.id), fact]));
+      const now = DateTime.formatIso(yield* DateTime.now);
+      const removed: Array<ProjectFactId> = [];
+      let skipped = 0;
+      for (const decision of changing) {
+        const fact = byId.get(decision.factId)!;
+        const replacement =
+          decision.action === "supersede" ? byId.get(decision.replacementFactId)! : undefined;
+        if (
+          lostSources.has(fact.id) ||
+          (replacement !== undefined && lostSources.has(replacement.id))
+        ) {
+          skipped++;
+          continue;
+        }
+        if (replacement?.verdict !== undefined && replacement.verdict.value !== "standing")
+          return yield* new ProjectKnowledgeError({
+            reason: "invalid_curation",
+            projectId: input.projectId,
+          });
+        const changed: ProjectFact = {
+          ...fact,
+          revision: fact.revision + 1,
+          updatedAt: now,
+          status: "forgotten",
+          content: null,
+          entities: [],
+          tags: [],
+          sources: [],
+          forgottenAt: now,
+          ...(decision.action === "set_aside"
+            ? { verdict: { value: decision.verdict, by: "agent" as const, at: now } }
+            : { supersededBy: replacement!.id }),
+        };
+        if (!(yield* store.update(changed, fact.revision)))
+          return yield* new ProjectKnowledgeError({
+            reason: "conflict",
+            projectId: input.projectId,
+            factId: fact.id,
+          });
+        yield* store.recordHistory({
+          projectId: input.projectId,
+          factId: fact.id,
+          revision: changed.revision,
+          event: "curated",
+          actor: { kind: "curator" },
+          at: now,
+          contentDigest: yield* digest(fact.content),
+          content: null,
+          sources: [],
+          trustBefore: null,
+          trustAfter: fact.trust,
+          helpful: null,
+          relatedFactId: replacement?.id ?? null,
+          reason: decision.reason.trim(),
+          reviewedFactIds: input.facts.map((snapshot) => snapshot.id),
+        });
+        removed.push(fact.id);
+      }
+      // A later decision in this batch can quote an earlier removed fact.
+      for (const factId of removed) {
+        yield* store.eraseHistory(input.projectId, factId);
+        yield* store.scrubDeliveries(input.projectId, factId);
+      }
+      return { changed: changing.length - skipped, skipped };
+    },
+    (effect, input) =>
+      sql.withTransaction(effect).pipe(Effect.mapError(storageError(input.projectId))),
   );
 
   const resolveForTurn: ProjectKnowledge["Service"]["resolveForTurn"] = Effect.fn(
@@ -824,7 +1091,7 @@ const make = Effect.gen(function* () {
               projectId: input.projectId,
             });
           parts.push(
-            `[Message ${selection.threadId}/${selection.messageId} sha256:${selection.digest}]\n${source.text}`,
+            `[Message ${selection.threadId}/${selection.messageId} sha256:${selection.digest}]\n${formatMessageWithProvenance(source.text, source.provenance)}`,
           );
           items.push({ label: `Message ${selection.messageId}`, text: source.text });
         } else {
@@ -860,7 +1127,9 @@ const make = Effect.gen(function* () {
                     ? fact.origin.originKind
                     : "agent";
             items.push({ label: `Fact ${fact.id.slice(0, 8)}`, text: content });
-            parts.push(`[fact ${fact.id} rev ${fact.revision}, from ${origin}] ${content}`);
+            parts.push(
+              `[factId=${fact.id} expectedRevision=${fact.revision}, from ${origin}] ${content}`,
+            );
             continue;
           }
           const citations = fact.sources
@@ -879,7 +1148,9 @@ const make = Effect.gen(function* () {
                   ? `Extracted from run ${fact.origin.runId} in thread ${fact.origin.threadId} (${fact.origin.runOutcome})`
                   : fact.origin.kind === "agent-client"
                     ? `Agent observation from ${fact.origin.label}`
-                    : `Origin ${fact.origin.originKind}`;
+                    : fact.origin.kind === "curator"
+                      ? "Memory curator"
+                      : `Origin ${fact.origin.originKind}`;
           parts.push(
             `[Fact ${fact.id} revision:${fact.revision} status:${fact.status} trust:${fact.trust}; ${origin}${citations ? `; ${citations}` : ""}]\n${fact.content}`,
           );
@@ -947,6 +1218,7 @@ const make = Effect.gen(function* () {
       includeArchived: input.includeArchived ?? false,
       minTrust,
       ...(input.includeSuperseded ? { includeSuperseded: true } : {}),
+      ...(input.includeSetAside ? { includeSetAside: true } : {}),
     }).pipe(Effect.flatMap(digest), Effect.mapError(storageError(input.projectId)));
     const { cursor: _messageCursor, ...factInput } = input;
     const requestDigest = yield* encodeSearch(factInput).pipe(
@@ -1002,6 +1274,7 @@ const make = Effect.gen(function* () {
           entities,
           minTrust,
           input.includeSuperseded ?? false,
+          input.includeSetAside ?? false,
         )
         .pipe(Effect.mapError(storageError(input.projectId)));
       const eligible = candidates.facts.filter(
@@ -1093,7 +1366,10 @@ const make = Effect.gen(function* () {
       fact.revision === revision &&
       fact.status !== "forgotten" &&
       fact.content !== null &&
-      (fact.supersededBy == null || input.includeSuperseded === true);
+      (fact.supersededBy == null || input.includeSuperseded === true) &&
+      (fact.verdict === undefined ||
+        fact.verdict.value === "standing" ||
+        input.includeSetAside === true);
     // Walks ranked positions in order and checks citations a batch at a time, so a page reads
     // sources for about as many facts as it returns instead of for the whole ranking.
     const resolveMatches = Effect.fn("ProjectKnowledge.resolveMatches")(function* (
@@ -1254,9 +1530,15 @@ const make = Effect.gen(function* () {
         }).pipe(Effect.andThen(note({ _tag: "Omitted", reason })));
       if (input.composer.records.some((record) => record.kind === "project-knowledge"))
         return yield* note({ _tag: "Skipped", reason: "hand_attached" });
+      if (input.scratchProject === true)
+        return yield* note({ _tag: "Skipped", reason: "scratch_project" });
       const trigger = recallTrigger({
         text: input.query,
         ...(input.notification === undefined ? {} : { notification: input.notification }),
+        ...(input.delegatedCompletion === undefined
+          ? {}
+          : { delegatedCompletion: input.delegatedCompletion }),
+        ...(input.provenance === undefined ? {} : { provenance: input.provenance }),
       });
       if (!trigger.recall) return yield* note({ _tag: "Skipped", reason: trigger.reason });
       const factBytes = Math.min(
@@ -1304,12 +1586,54 @@ const make = Effect.gen(function* () {
           docs: (term) => counted.docs.get(term) ?? 0,
           tokenize,
         };
-        const ranked = rankRecallCandidates(text, active, stats, input.notification);
+        const ranked = rankRecallCandidates(input.query, active, stats);
         const top = ranked.slice(0, 5).map((match) => ({ factId: match.fact.id }));
         const selections = [];
+        const sourcesByKey = new Map<string, ProjectKnowledgeSource>();
+        const sourceKey = (source: Extract<KnowledgeFactSource, { kind: "message" }>) =>
+          JSON.stringify([source.threadId, source.messageId, source.digest]);
         for (const match of ranked) {
           if (!match.passes) continue;
-          if (!(yield* sourcesAvailable(match.fact, false))) continue;
+          const unread = new Map<
+            ThreadId,
+            Array<Extract<KnowledgeFactSource, { kind: "message" }>>
+          >();
+          for (const source of match.fact.sources) {
+            if (source.kind !== "message" || sourcesByKey.has(sourceKey(source))) continue;
+            const sources = unread.get(source.threadId) ?? [];
+            sources.push(source);
+            unread.set(source.threadId, sources);
+          }
+          for (const [threadId, sources] of unread) {
+            const loaded = yield* readSources({ projectId: input.projectId, threadId, sources });
+            for (let index = 0; index < sources.length; index++)
+              sourcesByKey.set(sourceKey(sources[index]!), loaded[index]!);
+          }
+          let available = true;
+          const ownerRestored =
+            match.fact.verdict?.value === "standing" && match.fact.verdict.by === "person";
+          let humanSupport = ownerRestored;
+          for (const source of match.fact.sources) {
+            if (source.kind === "user") {
+              const ownerAssertion = match.fact.origin.kind === "user" || ownerRestored;
+              available &&= ownerAssertion;
+              humanSupport ||= ownerAssertion;
+              continue;
+            }
+            const loaded = sourcesByKey.get(sourceKey(source));
+            if (
+              loaded?.state !== "available" ||
+              (source.runId !== undefined && loaded.source.runId !== source.runId)
+            ) {
+              available = false;
+              break;
+            }
+            humanSupport ||= loaded.role === "user" && loaded.provenance === undefined;
+          }
+          const requiresHumanSupport =
+            match.fact.origin.kind !== "user" &&
+            (match.fact.origin.kind === "assisted" || match.fact.kind !== "note");
+          if (!available || (requiresHumanSupport && !humanSupport)) continue;
           selections.push({
             kind: "fact" as const,
             factId: match.fact.id,
@@ -1628,7 +1952,8 @@ const make = Effect.gen(function* () {
             }
             return { outcome: "duplicate" as const };
           }
-          yield* mutate(input, actor);
+          const saved = yield* mutate(input, actor);
+          yield* store.writeCheckVerdict(input.projectId, saved.id, "standing", saved.createdAt);
           return { outcome: "saved" as const };
         }),
       )
@@ -1714,6 +2039,9 @@ const make = Effect.gen(function* () {
       return yield* Effect.gen(function* () {
         const counts = yield* store.statusCounts(input.projectId, RECALL_THRESHOLD);
         const assistedLearning = yield* store.assistedStatus(input.projectId);
+        const [curation] = yield* sql<NonNullable<ProjectKnowledgeStatus["curation"]>>`
+          SELECT status, last_completed_at AS "completedAt", reviewed, changed, skipped, reason
+          FROM project_knowledge_curation_state WHERE project_id = ${input.projectId}`;
         const cited = yield* store.citedFacts(
           input.projectId,
           "saved",
@@ -1739,11 +2067,16 @@ const make = Effect.gen(function* () {
           recallThreshold: RECALL_THRESHOLD,
           belowRecallThreshold: counts.belowRecallThreshold,
           retrievals: counts.retrievals,
-          feedback: { helpful: counts.helpful, unhelpful: counts.unhelpful },
+          feedback: {
+            helpful: counts.helpful,
+            unhelpful: counts.unhelpful,
+            irrelevant: counts.irrelevant,
+          },
           unavailableSources: unavailable.length,
           unavailableSourcesCoverage:
             cited.length > SOURCE_CHECK_LIMIT ? ("partial" as const) : ("complete" as const),
           assistedLearning,
+          curation: curation ?? null,
         };
       }).pipe(Effect.mapError(storageError(input.projectId)));
     },
@@ -1754,6 +2087,7 @@ const make = Effect.gen(function* () {
     mutateWithHints,
     readFact,
     status,
+    applyCuration,
     readSource,
     readSources,
     search,

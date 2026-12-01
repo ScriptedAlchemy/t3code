@@ -1,6 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off processEnvInEffect:off - fixtures need real paths, the process resource list and the live environment.
+import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
-import * as NodePath from "node:path";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { vi } from "vite-plus/test";
@@ -82,7 +82,7 @@ describe("SpawnWorker", () => {
           { concurrency: "unbounded" },
         );
         expect(stdout).toBe(
-          JSON.stringify(["stdin value", NodePath.resolve(cwd), "inherited value", literal]) +
+          JSON.stringify(["stdin value", NodeFS.realpathSync(cwd), "inherited value", literal]) +
             "\n" +
             "a".repeat(1024 * 1024),
         );
@@ -199,6 +199,36 @@ describe("SpawnWorker", () => {
       });
       const exited = new Promise((resolve) => direct.once("exit", () => resolve(direct.killed)));
       expect(yield* Effect.promise(() => exited)).toBe(true);
+      // Windows has no process groups. Node ends a non-detached grandchild with its parent, but a
+      // detached one, like a CLI's background shell, outlives it unless the kill ends the tree.
+      if (HostProcess.Platform.defaultValue() === "win32") {
+        const cli = SpawnWorker.spawnPiped(
+          process.execPath,
+          [
+            "-e",
+            "const c=require('child_process').spawn(process.execPath,['-e','setInterval(()=>{},1e3)'],{detached:true,stdio:'ignore'});process.stdout.write(String(c.pid));process.stdin.resume()",
+          ],
+          {},
+        );
+        const grandchild = yield* Effect.promise(
+          () =>
+            new Promise<number>((resolve) =>
+              cli.stdout.once("data", (pid) => resolve(Number(String(pid)))),
+            ),
+        );
+        const cliExited = new Promise((resolve) => cli.once("exit", resolve));
+        cli.kill();
+        yield* Effect.promise(() => cliExited);
+        const survived = (() => {
+          try {
+            return process.kill(grandchild, 0);
+          } catch {
+            return false;
+          }
+        })();
+        if (survived) process.kill(grandchild);
+        expect(survived).toBe(false);
+      }
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 });

@@ -14,7 +14,7 @@ import {
 import {
   NO_PROVIDER_MODEL_SELECTION,
   type ProviderInstanceEntry,
-  deriveComposerProviderInstanceEntries,
+  providerInstanceEntriesFor,
 } from "../../providerInstances";
 import { type UnifiedSettings } from "@t3tools/contracts/settings";
 import { getComposerPromptInjectionState, getComposerProviderState } from "./composerProviderState";
@@ -28,7 +28,7 @@ const NO_PROVIDER_MODELS: ServerProvider["models"] = [];
  * hook here; in the composer body they would straddle its later hooks and lose their cache.
  */
 export function useComposerProviderModel(
-  input: Omit<Parameters<typeof resolveComposerProviderSelection>[0], "entries" | "providers"> & {
+  input: Omit<Parameters<typeof resolveComposerProviderSelection>[0], "entries"> & {
     readonly providerStatuses: ReadonlyArray<ServerProvider>;
     readonly settings: UnifiedSettings;
     readonly activeProjectId: ProjectId | null;
@@ -53,14 +53,13 @@ export function useComposerProviderModel(
     threadStarted,
   } = input;
   const draftModelState = useComposerDraftModelState(threadRef);
-  const providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry> =
-    deriveComposerProviderInstanceEntries(providerStatuses, settings, activeProjectId, [
-      ...candidateInstanceIds,
-      lockedInstanceId,
-    ]);
+  const providerInstanceEntries: ReadonlyArray<ProviderInstanceEntry> = providerInstanceEntriesFor(
+    providerStatuses,
+    settings,
+    activeProjectId,
+  );
   const selection = resolveComposerProviderSelection({
     entries: providerInstanceEntries,
-    providers: providerStatuses,
     candidateInstanceIds: [
       draftModelSelectionApplies(draftModelState, threadStarted)
         ? draftModelState.activeProvider

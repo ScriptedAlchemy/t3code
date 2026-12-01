@@ -25,9 +25,11 @@ import {
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
-import { Tool, Toolkit } from "effect/ai";
+import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as ThreadSearch from "../../../orchestration-v2/ThreadSearch.ts";
+import * as ToolSearch from "../../../orchestration-v2/ToolSearch.ts";
+import * as ProviderRegistry from "../../../provider/ProviderRegistry.ts";
 import * as ScheduledTaskService from "../../../scheduledTasks/ScheduledTaskService.ts";
 import * as ThreadGroupService from "../../../orchestration-v2/ThreadGroupService.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
@@ -87,7 +89,7 @@ const QUEUE_READ_ACTIONS = ["list", "read"] as const;
 const QueueTool = Tool.make("t3_queue", {
   ...commandTool,
   description:
-    "Manage a thread's queued messages. Omit `threadId` for this thread. list: send order, paged by `cursor` and `limit`. read: up to 16,000 chars of one. edit: replace its `text`; attachments stay. cancel. reorder: before `beforeRunId`, or to the end with null. promote_to_steer: send it now as steering to active `targetRunId`. Writes fail once the run is no longer queued.",
+    "Manage queued messages (default: this thread). list in send order with cursor/limit; read up to 16,000 chars; edit text without changing attachments; cancel; reorder before beforeRunId (null: end); promote_to_steer sends to active targetRunId now. Writes require a queued run.",
   parameters: Schema.Struct({
     action: Schema.Literals([
       ...QUEUE_READ_ACTIONS,
@@ -165,12 +167,13 @@ const ThreadConfigureTool = Tool.make("t3_thread_configure", {
     modelSelection: Schema.optional(ModelSelection),
   }),
   success: Schema.Union([threadConfiguration, OrchestrationV2DispatchCommandResult]),
+  dependencies: [...commandTool.dependencies, ProviderRegistry.ProviderRegistry],
 }).annotate(Tool.Destructive, true);
 
 const ThreadGroupTool = Tool.make("t3_thread_group", {
   ...commandTool,
   description:
-    "Bring models from any provider into a visible thread as peers who talk to the user and each other, for a shared discussion. To hand off work, use `delegate_task`. Omit `threadId` for this thread. status: read the group. invite: seat `modelSelection`, with values from `orchestrator_capabilities`; fails while group conversations are off in Settings. remove: the seat `handle`. discuss: say `message` to everyone, or only to the `to` handles. end: the thread's own model continues with the full discussion in context.",
+    "Host a visible discussion with peer models across providers; delegate_task hands off work instead. Default threadId: here. status reads; invite takes modelSelection from orchestrator_capabilities (requires groups enabled); remove takes handle; discuss sends message to all or to handles in `to`; end leaves the discussion in the thread's context.",
   parameters: Schema.Struct({
     action: Schema.Literals(["status", "invite", "remove", "discuss", "end"]),
     environmentId: OrchestratorMcpEnvironmentTarget,
@@ -187,7 +190,7 @@ const ThreadGroupTool = Tool.make("t3_thread_group", {
 const ThreadTransferTool = Tool.make("t3_thread_transfer", {
   ...commandTool,
   description:
-    "Move context between threads. Omit `threadId` for this thread. fork: copy it from `sourcePoint` (default latest stable run) into a new thread with the same setup; no turn runs yet. merge_back: merge it from `sourcePoint` into a related `targetThreadId` in the same project. status: its context transfers.",
+    "Move thread context (default: here). fork copies sourcePoint (default latest stable run) to a new thread with the same setup, without running a turn; merge_back copies into a related same-project targetThreadId; status lists transfers.",
   parameters: Schema.Struct({
     action: Schema.Literals(["fork", "merge_back", "status"]),
     environmentId: OrchestratorMcpEnvironmentTarget,
@@ -214,23 +217,31 @@ const ThreadTransferTool = Tool.make("t3_thread_transfer", {
 const ThreadSearchTool = Tool.make("t3_thread_search", {
   ...commandTool,
   description:
-    "Search finished user and assistant messages. Project scope applies before the limit. Omit projectId to use the calling thread project. Callers outside a thread search all projects when projectId is absent. Archived threads require includeArchived. Continue with nextCursor using the same query and scope. Each thread contributes one exact message citation.",
+    "Search finished messages or source=tools output. All words must match one item; quote phrases. One hit per thread. complete=false means indexing. Project filter applies before limit; default here, or all projects outside a thread. Archived requires includeArchived. Page with nextCursor and unchanged query/scope. For compressed history use t3_conversation_summary_search. Read around a hit via t3_thread_read, itemId, view=activity and a small beforePosition/afterPosition page.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
     ...OrchestrationSearchThreadsInput.fields,
     projectId: Schema.optional(ProjectId),
+    source: Schema.optional(Schema.Literals(["messages", "tools"])),
   }),
   success: Schema.Struct({
     ...OrchestrationSearchThreadsResult.fields,
     currentThreadId: Schema.optional(Schema.NullOr(ThreadId)),
     matches: Schema.Array(
-      Schema.Struct({
-        ...OrchestrationThreadSearchMatch.fields,
-        link: Schema.optional(Schema.String),
-      }),
+      Schema.Union([
+        Schema.Struct({
+          ...OrchestrationThreadSearchMatch.fields,
+          link: Schema.optional(Schema.String),
+        }),
+        Schema.Struct({
+          ...ToolSearch.ToolSearchMatch.fields,
+          link: Schema.optional(Schema.String),
+        }),
+      ]),
     ),
+    complete: Schema.optional(Schema.Boolean),
   }),
-  dependencies: [...commandTool.dependencies, ThreadSearch.ThreadSearch],
+  dependencies: [...commandTool.dependencies, ThreadSearch.ThreadSearch, ToolSearch.ToolSearch],
 })
   .annotate(Tool.Readonly, true)
   .annotate(Tool.Destructive, false);
@@ -257,6 +268,19 @@ const ScheduledTaskRunTool = Tool.make("run_scheduled_task_now", {
   .annotate(Tool.Destructive, true)
   .annotate(Tool.OpenWorld, true);
 
+const SubmitOutputTool = Tool.make("t3_submit_output", {
+  ...commandTool,
+  description:
+    "Return this turn's result as data, when the message asked for one. `json`: JSON text matching the schema it gave. A rejection says what did not fit; fix it and call again.",
+  // Stored on the run, which every client of the thread holds.
+  parameters: Schema.Struct({ json: Schema.String.check(Schema.isMaxLength(200000)) }),
+  success: Schema.Struct({ runId: RunId }),
+})
+  // It writes only the caller's own run, so a read-only or plan-mode agent can still answer.
+  .annotate(Tool.Readonly, true)
+  .annotate(Tool.Destructive, false)
+  .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenFromOutsideClients);
+
 export const ThreadToolkit = Toolkit.make(
   ScheduledTaskRunTool,
   ThreadSearchTool,
@@ -266,4 +290,5 @@ export const ThreadToolkit = Toolkit.make(
   ThreadOrganizeTool,
   PendingRequestTool,
   QueueTool,
+  SubmitOutputTool,
 );

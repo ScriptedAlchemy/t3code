@@ -3,7 +3,10 @@ import {
   ConversationSummaryError,
   ConversationSummaryPass,
   ConversationSummarySourceRange,
+  ConversationSummarySearchInput,
+  type ConversationSummarySearch,
   CONVERSATION_SUMMARY_MAX_EXPANSION_CHARS,
+  CONVERSATION_SUMMARY_MAX_SEARCH_EXCERPT_CHARS,
   CONVERSATION_SUMMARY_MAX_SOURCES,
   conversationSummarySourceIdentity,
   conversationSummarySourceKey,
@@ -20,20 +23,27 @@ import {
   type KnowledgeSourceUnavailableReason,
   type MessageId,
   type OrchestrationV2ConversationMessage,
+  type OrchestrationV2MessageProvenance,
   type OrchestrationV2MessageSpeaker,
   type OrchestrationV2RunStatus,
   type OrchestrationV2UserMessageInputIntent,
-  type ProjectId,
+  ProjectId,
+  NonNegativeInt,
   type RunId,
   type ServerSettings as ServerSettingsValue,
   type ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
 import {
+  conversationEvidenceText,
   finalizedToolStatuses,
   summaryToolText,
   summaryToolTypes,
 } from "@t3tools/provider-core/server/conversationEvidence";
+import {
+  messageEvidenceDigestInput,
+  messageProvenance,
+} from "@t3tools/provider-core/server/messageProvenance";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { createOrchestrationV2TurnItemVisibility } from "@t3tools/shared/orchestrationV2Timeline";
 import * as Context from "effect/Context";
@@ -108,9 +118,21 @@ const HANDOFF_CANDIDATE_LIMIT = 40;
 const CLEANUP_LIMIT = 100;
 const SCRUBBED_TEXT = "[Source unavailable: removed or changed.]";
 
+interface StoredSummaryRow extends StoredSummary {
+  readonly revision: string | null;
+}
+
+interface LoadedSummary {
+  readonly summary: ConversationSummary;
+  readonly revision: string | null;
+}
+
 export class ConversationSummaries extends Context.Service<
   ConversationSummaries,
   {
+    readonly search: (
+      input: ConversationSummarySearchInput,
+    ) => Effect.Effect<ConversationSummarySearch, ConversationSummaryError>;
     readonly list: (
       input: ConversationSummaryListInput,
     ) => Effect.Effect<ConversationSummaryList, ConversationSummaryError>;
@@ -122,9 +144,51 @@ export class ConversationSummaries extends Context.Service<
     ) => Effect.Effect<ConversationSummaryExpansion, ConversationSummaryError>;
     readonly summarizeThread: ConversationSummaryRuntimeShape["summarizeThread"];
     readonly hasPendingPass: ConversationSummaryRuntimeShape["hasPendingPass"];
+    readonly stalledThreads: ConversationSummaryRuntimeShape["stalledThreads"];
     readonly forHandoff: ConversationSummaryRuntimeShape["forHandoff"];
   }
 >()("t3/project/conversationSummaries/ConversationSummaries") {}
+
+const SEARCH_CANDIDATE_LIMIT = 100;
+const STALLED_RETRY_BASE_MS = 15 * 60_000;
+const STALLED_RETRY_LIMIT = 6;
+const STALLED_CANDIDATE_LIMIT = 20;
+const BM25_K1 = 1.2;
+const BM25_B = 0.75;
+const SearchCursor = Schema.Struct({
+  projectId: ConversationSummarySearchInput.fields.projectId,
+  threadId: Schema.NullOr(Schema.String),
+  queryDigest: Schema.String,
+  weights: Schema.Array(Schema.Finite),
+  averageChars: Schema.Finite.check(Schema.isGreaterThan(0)),
+  score: Schema.Finite,
+  createdAt: Schema.String,
+  summaryId: Schema.String,
+});
+interface SearchRank {
+  readonly score: number;
+  readonly createdAt: string;
+  readonly summaryId: string;
+}
+const compareSearchRank = (left: SearchRank, right: SearchRank) =>
+  right.score - left.score ||
+  (left.createdAt < right.createdAt ? 1 : left.createdAt > right.createdAt ? -1 : 0) ||
+  (left.summaryId < right.summaryId ? -1 : left.summaryId > right.summaryId ? 1 : 0);
+const bm25 = (
+  frequencies: ReadonlyArray<number>,
+  chars: number,
+  weights: ReadonlyArray<number>,
+  averageChars: number,
+) => {
+  const norm = BM25_K1 * (1 - BM25_B + (BM25_B * chars) / averageChars);
+  return frequencies.reduce(
+    (score, frequency, term) =>
+      score + (weights[term]! * frequency * (BM25_K1 + 1)) / (frequency + norm),
+    0,
+  );
+};
+const decodeSearchCursor = Schema.decodeUnknownOption(Schema.fromJsonString(SearchCursor));
+const encodeSearchCursor = Schema.encodeSync(Schema.fromJsonString(SearchCursor));
 
 const decodeSummary = Schema.decodeUnknownEffect(Schema.fromJsonString(ConversationSummary));
 const decodeSources = Schema.decodeUnknownEffect(
@@ -152,6 +216,8 @@ type ChunkFailure = typeof ChunkFailure.Type;
 const StoredPass = Schema.Struct({
   ...ConversationSummaryPass.fields,
   chunkFailures: Schema.optionalKey(Schema.Array(ChunkFailure)),
+  modelKey: Schema.optionalKey(Schema.String),
+  retries: Schema.optionalKey(NonNegativeInt),
 });
 const decodeStoredPass = Schema.decodeUnknownEffect(Schema.fromJsonString(StoredPass));
 const encodeStoredPass = Schema.encodeSync(Schema.fromJsonString(StoredPass));
@@ -227,6 +293,16 @@ const make = Effect.gen(function* () {
   const textGeneration = yield* TextGeneration.TextGeneration;
   const digest = (text: string) =>
     crypto.digest(Digest.sha256, new TextEncoder().encode(text)).pipe(Effect.map(Hex.encode));
+  const messageDigest = (
+    text: string,
+    speaker?: OrchestrationV2MessageSpeaker,
+    provenance?: OrchestrationV2MessageProvenance,
+  ) =>
+    digest(
+      speaker === undefined
+        ? messageEvidenceDigestInput(text, provenance)
+        : JSON.stringify(["conversation-peer-v1", speaker.label, speaker.model, text]),
+    );
   const afterSummary = (after: SummaryCursor | undefined) =>
     after === undefined
       ? sql``
@@ -251,7 +327,7 @@ const make = Effect.gen(function* () {
     projectId: ProjectId,
     threadId: ThreadId,
   ) {
-    const summaries: Array<StoredSummary> = [];
+    const summaries: Array<StoredSummaryRow> = [];
     let after: SummaryCursor | undefined;
     while (true) {
       const rows = yield* sql<{
@@ -259,9 +335,11 @@ const make = Effect.gen(function* () {
         readonly summary_id: string;
         readonly sources_json: string;
         readonly scrubbed: number;
+        readonly revision: string | null;
       }>`
         SELECT position, summary_id,
           json_extract(payload_json, '$.sources') AS sources_json,
+          json_extract(payload_json, '$._revision') AS revision,
           (coalesce(json_extract(payload_json, '$.scrubbed'), 0) = 1
             OR json_extract(payload_json, '$.statements[0].text') = ${SCRUBBED_TEXT}) AS scrubbed
         FROM conversation_summaries
@@ -276,6 +354,7 @@ const make = Effect.gen(function* () {
           sources: yield* decodeSources(row.sources_json),
           scrubbed: row.scrubbed === 1,
           position: row.position,
+          revision: row.revision,
         });
       if (rows.length < THREAD_SUMMARY_PAGE_SIZE) return summaries;
       after = rows.at(-1)!;
@@ -300,8 +379,12 @@ const make = Effect.gen(function* () {
   const findSummary = Effect.fn("ConversationSummaries.findSummary")(function* (
     input: ConversationSummaryDescribeInput,
   ) {
-    const rows = yield* sql<{ readonly payload_json: string }>`
-      SELECT payload_json FROM conversation_summaries
+    const rows = yield* sql<{
+      readonly payload_json: string;
+      readonly revision: string | null;
+    }>`
+      SELECT payload_json, json_extract(payload_json, '$._revision') AS revision
+      FROM conversation_summaries
       WHERE project_id = ${input.projectId} AND thread_id = ${input.threadId}
         AND summary_id = ${input.summaryId}
     `.pipe(Effect.mapError(storageError(input.projectId)));
@@ -310,9 +393,10 @@ const make = Effect.gen(function* () {
         reason: "missing_summary",
         projectId: input.projectId,
       });
-    return yield* decodeSummary(rows[0].payload_json).pipe(
+    const summary = yield* decodeSummary(rows[0].payload_json).pipe(
       Effect.mapError(storageError(input.projectId)),
     );
+    return { summary, revision: rows[0].revision };
   });
 
   const invisibleMessageIds = Effect.fn("ConversationSummaries.invisibleMessageIds")(function* (
@@ -372,7 +456,10 @@ const make = Effect.gen(function* () {
       (source): source is Extract<ConversationSummaryRangeRef, { kind: "message" }> =>
         source.kind === "message",
     );
-    const messageResults = yield* knowledge.readSources({ ...input, sources: messages });
+    const messageResults = yield* knowledge.readSources({
+      ...input,
+      sources: messages.map(({ messageId }) => ({ messageId })),
+    });
     const invisible =
       messages.length === 0
         ? new Set<MessageId>()
@@ -381,14 +468,30 @@ const make = Effect.gen(function* () {
             messages.map((source) => source.messageId),
           );
     const current = new Map<string, ConversationSummarySourceResult>();
-    messages.forEach((source, index) =>
+    for (const [index, source] of messages.entries()) {
+      const result = messageResults[index]!;
+      const text = result.state === "available" ? conversationEvidenceText(result.text) : null;
       current.set(
         conversationSummarySourceIdentity(source),
         invisible.has(source.messageId)
           ? { state: "unavailable", reason: "missing" }
-          : messageResults[index]!,
-      ),
-    );
+          : result.state === "available" && text !== null
+            ? {
+                ...result,
+                text,
+                source: {
+                  ...result.source,
+                  digest:
+                    text === result.text &&
+                    result.speaker === undefined &&
+                    result.provenance === undefined
+                      ? result.source.digest
+                      : yield* messageDigest(text, result.speaker, result.provenance),
+                },
+              }
+            : result,
+      );
+    }
     const tools = unique.filter(
       (source): source is Extract<ConversationSummaryRangeRef, { kind: "turn_item" }> =>
         source.kind === "turn_item",
@@ -423,15 +526,13 @@ const make = Effect.gen(function* () {
                     ? "missing"
                     : text === null
                       ? "streaming"
-                      : source.digest !== (yield* digest(text))
-                        ? "changed"
-                        : null;
+                      : null;
         current.set(
           conversationSummarySourceIdentity(source),
           reason === null && item !== undefined && text !== null
             ? {
                 state: "available",
-                source,
+                source: { ...source, digest: yield* digest(text) },
                 text,
                 role: "tool",
                 title: records!.thread.title,
@@ -475,10 +576,10 @@ const make = Effect.gen(function* () {
   const verify = Effect.fn("ConversationSummaries.verify")(function* (
     projectId: ProjectId,
     threadId: ThreadId,
-    rows: ReadonlyMap<string, StoredSummary>,
+    rows: ReadonlyMap<string, StoredSummaryRow>,
     ids: ReadonlyArray<string>,
   ) {
-    const leaves: Array<StoredSummary> = [];
+    const leaves: Array<StoredSummaryRow> = [];
     const visited = new Set<string>();
     const collect = (id: string) => {
       const row = rows.get(id);
@@ -535,46 +636,50 @@ const make = Effect.gen(function* () {
       const row = rows.get(id);
       if (row === undefined || reason === null || reason === "archived" || row.scrubbed) continue;
       // Handoff references keep the summary skeleton, not text derived from a removed source.
+      // A regeneration can reuse this id, even with identical text and the same timestamp.
+      // Scrub only the publication whose sources this read verified, in its original project.
       yield* sql`UPDATE conversation_summaries SET payload_json = json_set(payload_json,
         '$.scrubbed', json('true'),
         '$.statements', json(${encodeStatements([
           { text: SCRUBBED_TEXT, citations: [conversationSummarySourceKey(row.sources[0]!)] },
-        ])})) WHERE summary_id = ${id}`;
+        ])})) WHERE summary_id = ${id} AND project_id = ${projectId}
+          AND json_extract(payload_json, '$._revision') IS ${row.revision}`;
     }
     return reasons;
   });
 
-  const storedOf = (summary: ConversationSummary): StoredSummary => ({
+  const storedOf = ({ summary, revision }: LoadedSummary): StoredSummaryRow => ({
     id: summary.id,
     sources: summary.sources,
     scrubbed: isScrubbed(summary),
     position: "",
+    revision,
   });
 
   /** Rows a verification of these summaries needs: themselves, or the thread for a roll-up. */
   const rowsFor = Effect.fn("ConversationSummaries.rowsFor")(function* (
     projectId: ProjectId,
     threadId: ThreadId,
-    summaries: ReadonlyArray<ConversationSummary>,
+    summaries: ReadonlyArray<LoadedSummary>,
   ) {
     return summaries.some((summary) => childIds(storedOf(summary)).length > 0)
       ? new Map((yield* loadThreadSummaries(projectId, threadId)).map((row) => [row.id, row]))
-      : new Map(summaries.map((summary) => [summary.id, storedOf(summary)]));
+      : new Map(summaries.map((stored) => [stored.summary.id, storedOf(stored)]));
   });
 
-  const readAll = Effect.fn("ConversationSummaries.readAll")(function* (
+  const verifyAndReadAll = Effect.fn("ConversationSummaries.readAll")(function* (
     projectId: ProjectId,
     threadId: ThreadId,
-    summaries: ReadonlyArray<ConversationSummary>,
+    summaries: ReadonlyArray<LoadedSummary>,
   ) {
     if (summaries.length === 0) return [];
     const reasons = yield* verify(
       projectId,
       threadId,
       yield* rowsFor(projectId, threadId, summaries),
-      summaries.map((summary) => summary.id),
+      summaries.map(({ summary }) => summary.id),
     );
-    return summaries.map((summary): ConversationSummaryRead => {
+    return summaries.map(({ summary }): ConversationSummaryRead => {
       const reason = reasons.get(summary.id);
       return reason === null
         ? { state: "available", summary }
@@ -588,8 +693,10 @@ const make = Effect.gen(function* () {
     });
   });
 
-  const read = (summary: ConversationSummary) =>
-    readAll(summary.projectId, summary.threadId, [summary]).pipe(Effect.map((reads) => reads[0]!));
+  const read = (stored: LoadedSummary) =>
+    verifyAndReadAll(stored.summary.projectId, stored.summary.threadId, [stored]).pipe(
+      Effect.map((reads) => reads[0]!),
+    );
 
   /** A child summary reads as its statements, or as unavailable with the reason it is stale. */
   const readChildSummaries = Effect.fn("ConversationSummaries.readChildSummaries")(function* (
@@ -671,7 +778,7 @@ const make = Effect.gen(function* () {
       }
       const limit = input.limit ?? 20;
       const query = input.query?.trim().toLowerCase() ?? "";
-      const matching: Array<ConversationSummary> = [];
+      const matching: Array<LoadedSummary> = [];
       const scanLimit = query === "" ? limit + 1 : THREAD_SUMMARY_PAGE_SIZE;
       // Fold Unicode in application code; SQLite lower() only folds ASCII. Each read is
       // bounded, and the cursor remains the last returned summary, even across sparse matches.
@@ -680,8 +787,11 @@ const make = Effect.gen(function* () {
           readonly payload_json: string;
           readonly summary_id: string;
           readonly position: string;
+          readonly revision: string | null;
         }>`
-          SELECT payload_json, summary_id, position FROM conversation_summaries
+          SELECT payload_json, summary_id, position,
+            json_extract(payload_json, '$._revision') AS revision
+          FROM conversation_summaries
           WHERE project_id = ${input.projectId} AND thread_id = ${input.threadId}
           ${afterSummary(after)}
           ORDER BY position, summary_id LIMIT ${scanLimit}
@@ -692,7 +802,7 @@ const make = Effect.gen(function* () {
             query === "" ||
             summary.statements.some((statement) => statement.text.toLowerCase().includes(query))
           )
-            matching.push(summary);
+            matching.push({ summary, revision: row.revision });
           if (matching.length > limit) break;
         }
         if (rows.length < scanLimit) break;
@@ -704,8 +814,189 @@ const make = Effect.gen(function* () {
         enabled: resolveProjectSettings(settings, input.projectId).settings
           .enableConversationSummaries,
         lastPass,
-        summaries: yield* readAll(input.projectId, input.threadId, page),
-        nextCursor: matching.length > limit ? (page.at(-1)?.id ?? null) : null,
+        summaries: yield* verifyAndReadAll(input.projectId, input.threadId, page),
+        nextCursor: matching.length > limit ? (page.at(-1)?.summary.id ?? null) : null,
+      };
+    },
+    (effect, input) => effect.pipe(Effect.mapError(storageError(input.projectId))),
+  );
+
+  const search: ConversationSummaries["Service"]["search"] = Effect.fn(
+    "ConversationSummaries.search",
+  )(
+    function* (input) {
+      yield* requireProject(input.projectId);
+      const query = input.query.trim();
+      const queryDigest = yield* digest(query);
+      const after = input.cursor === undefined ? Option.none() : decodeSearchCursor(input.cursor);
+      if (
+        input.cursor !== undefined &&
+        (Option.isNone(after) ||
+          after.value.projectId !== input.projectId ||
+          after.value.threadId !== (input.threadId ?? null) ||
+          after.value.queryDigest !== queryDigest)
+      ) {
+        return yield* new ConversationSummaryError({
+          reason: "invalid_cursor",
+          projectId: input.projectId,
+        });
+      }
+      const terms = (yield* sql<{ readonly token: string }>`
+        SELECT DISTINCT token FROM conversation_summary_tokenizer WHERE input = ${query}
+      `).map(({ token }) => token);
+      if (terms.length === 0) return { summaries: [], nextCursor: null };
+      terms.sort();
+      if (Option.isSome(after) && after.value.weights.length !== terms.length) {
+        return yield* new ConversationSummaryError({
+          reason: "invalid_cursor",
+          projectId: input.projectId,
+        });
+      }
+      const match = terms.map((token) => `"${token.replaceAll('"', '""')}"`).join(" AND ");
+      const rows = yield* sql<{
+        readonly summary_id: string;
+        readonly created_at: string;
+        readonly chars: number;
+        readonly term: string;
+        readonly frequency: number;
+        readonly documents: number;
+        readonly total: number;
+      }>`
+        WITH matched AS MATERIALIZED (
+          SELECT ids.id AS doc, summary.summary_id, summary.created_at,
+            length(conversation_summary_fts.text) AS chars
+          FROM conversation_summary_fts
+          JOIN conversation_summary_search_ids AS ids ON ids.id = conversation_summary_fts.rowid
+          JOIN conversation_summaries AS summary ON summary.summary_id = ids.summary_id
+          JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = summary.thread_id
+            AND thread.project_id = summary.project_id
+          WHERE conversation_summary_fts MATCH ${match} AND summary.project_id = ${input.projectId}
+            AND thread.deleted_at IS NULL AND thread.archived_at IS NULL
+            ${input.threadId === undefined ? sql`` : sql`AND summary.thread_id = ${input.threadId}`}
+        ), frequencies AS MATERIALIZED (
+          SELECT doc, term, count(*) AS frequency, count(*) OVER (PARTITION BY term) AS documents
+          FROM conversation_summary_terms WHERE term IN ${sql.in(terms)} GROUP BY doc, term
+        )
+        SELECT matched.summary_id, matched.created_at, matched.chars, frequencies.term,
+          frequencies.frequency, frequencies.documents,
+          (SELECT count(*) FROM conversation_summary_search_ids) AS total
+        FROM matched JOIN frequencies USING (doc)
+      `;
+      const matches = new Map<
+        string,
+        { readonly createdAt: string; readonly chars: number; readonly frequencies: number[] }
+      >();
+      const documents = terms.map(() => 0);
+      for (const row of rows) {
+        const term = terms.indexOf(row.term);
+        documents[term] = row.documents;
+        const entry = matches.get(row.summary_id) ?? {
+          createdAt: row.created_at,
+          chars: row.chars,
+          frequencies: terms.map(() => 0),
+        };
+        entry.frequencies[term] = row.frequency;
+        matches.set(row.summary_id, entry);
+      }
+      const total = rows[0]?.total ?? 0;
+      const weights = Option.isSome(after)
+        ? after.value.weights
+        : documents.map(
+            (count) => Math.round(Math.log(1 + (total - count + 0.5) / (count + 0.5)) * 1e4) / 1e4,
+          );
+      const averageChars = Option.isSome(after)
+        ? after.value.averageChars
+        : Math.max(
+            1,
+            Math.round(
+              [...matches.values()].reduce((sum, entry) => sum + entry.chars, 0) /
+                Math.max(1, matches.size),
+            ),
+          );
+      const ranked = [...matches]
+        .map(([summaryId, entry]) => ({
+          summaryId,
+          createdAt: entry.createdAt,
+          score: bm25(entry.frequencies, entry.chars, weights, averageChars),
+        }))
+        .filter((rank) => Option.isNone(after) || compareSearchRank(after.value, rank) < 0)
+        .sort(compareSearchRank);
+      const candidates = ranked.slice(0, SEARCH_CANDIDATE_LIMIT);
+      const loaded = new Map(
+        candidates.length === 0
+          ? []
+          : (yield* sql<{
+              readonly summary_id: string;
+              readonly payload_json: string;
+              readonly excerpt: string;
+              readonly revision: string | null;
+            }>`
+              SELECT summary.summary_id, summary.payload_json,
+                json_extract(summary.payload_json, '$._revision') AS revision,
+                snippet(conversation_summary_fts, 0, char(1), char(2), ' … ', 64) AS excerpt
+              FROM conversation_summary_fts
+              JOIN conversation_summary_search_ids AS ids ON ids.id = conversation_summary_fts.rowid
+              JOIN conversation_summaries AS summary ON summary.summary_id = ids.summary_id
+              WHERE conversation_summary_fts MATCH ${match}
+                AND summary.summary_id IN ${sql.in(candidates.map((rank) => rank.summaryId))}
+            `).map((row) => [row.summary_id, row] as const),
+      );
+      const summaries: Array<ConversationSummarySearch["summaries"][number]> = [];
+      const limit = Math.max(1, Math.min(input.limit ?? 10, 20));
+      let index = 0;
+      while (index < candidates.length && summaries.length < limit) {
+        const batch = candidates
+          .slice(index, index + limit - summaries.length)
+          .flatMap((rank) => loaded.get(rank.summaryId) ?? []);
+        index += Math.min(limit - summaries.length, candidates.length - index);
+        const decoded = yield* Effect.forEach(batch, (row) =>
+          decodeSummary(row.payload_json).pipe(
+            Effect.map((summary): LoadedSummary => ({ summary, revision: row.revision })),
+          ),
+        );
+        const byThread = Map.groupBy(decoded, ({ summary }) => summary.threadId);
+        const verifiedById = new Map<string, ConversationSummaryRead>();
+        for (const [threadId, group] of byThread) {
+          const reads = yield* verifyAndReadAll(input.projectId, threadId, group);
+          group.forEach(({ summary }, position) => verifiedById.set(summary.id, reads[position]!));
+        }
+        for (const row of batch) {
+          const verified = verifiedById.get(row.summary_id)!;
+          if (verified.state !== "available") continue;
+          const summary = verified.summary;
+          const preview = row.excerpt.replaceAll("\u0001", "").replaceAll("\u0002", "");
+          const matchStart = Math.max(0, row.excerpt.indexOf("\u0001") - 250);
+          const start = isTextBoundary(preview, matchStart) ? matchStart : matchStart + 1;
+          const end = boundedTextEnd(preview, start, CONVERSATION_SUMMARY_MAX_SEARCH_EXCERPT_CHARS);
+          summaries.push({
+            id: summary.id,
+            projectId: summary.projectId,
+            threadId: summary.threadId,
+            createdAt: summary.createdAt,
+            excerpt: preview.slice(start, end),
+            sourceCount: summary.sources.length,
+            kind: summary.sources[0]?.kind === "summary" ? "rollup" : "leaf",
+            truncated:
+              start > 0 ||
+              end < preview.length ||
+              preview !== summary.statements.map((statement) => statement.text).join(" "),
+          });
+        }
+      }
+      const last = candidates[index - 1];
+      return {
+        summaries,
+        nextCursor:
+          index < ranked.length && last !== undefined
+            ? encodeSearchCursor({
+                projectId: input.projectId,
+                threadId: input.threadId ?? null,
+                queryDigest,
+                weights,
+                averageChars,
+                ...last,
+              })
+            : null,
       };
     },
     (effect, input) => effect.pipe(Effect.mapError(storageError(input.projectId))),
@@ -726,7 +1017,8 @@ const make = Effect.gen(function* () {
   )(
     function* (input) {
       yield* requireProject(input.projectId);
-      const summary = yield* findSummary(input);
+      const stored = yield* findSummary(input);
+      const { summary } = stored;
       const offset = input.offset ?? 0;
       const textOffset = input.textOffset ?? 0;
       if (
@@ -793,7 +1085,7 @@ const make = Effect.gen(function* () {
         }
       }
       return {
-        summary: yield* read(summary),
+        summary: yield* read(stored),
         sources,
         nextOffset,
         nextTextOffset,
@@ -858,8 +1150,10 @@ const make = Effect.gen(function* () {
       const enabled = (settings: ServerSettingsValue, projectId: ProjectId) =>
         resolveProjectSettings(settings, projectId).settings.enableConversationSummaries;
       const rows = yield* sql<{ readonly project_id: ProjectId }>`
-        SELECT DISTINCT project_id FROM conversation_summary_passes
-        WHERE json_extract(payload_json, '$.chunkFailures') IS NOT NULL
+        SELECT DISTINCT thread.project_id FROM conversation_summary_passes AS pass
+        JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = pass.thread_id
+        WHERE json_extract(pass.payload_json, '$.chunkFailures') IS NOT NULL
+          OR json_extract(pass.payload_json, '$.retries') IS NOT NULL
       `;
       const reenabled = rows
         .map((row) => row.project_id)
@@ -867,8 +1161,11 @@ const make = Effect.gen(function* () {
       if (reenabled.length === 0) return;
       yield* sql`
         UPDATE conversation_summary_passes
-        SET payload_json = json_remove(payload_json, '$.chunkFailures')
-        WHERE ${sql.in("project_id", reenabled)}
+        SET payload_json = json_remove(payload_json, '$.chunkFailures', '$.retries')
+        WHERE thread_id IN (
+          SELECT thread_id FROM orchestration_v2_projection_threads
+          WHERE ${sql.in("project_id", reenabled)}
+        )
       `;
     },
   );
@@ -889,7 +1186,7 @@ const make = Effect.gen(function* () {
   const summarizeThread: ConversationSummaries["Service"]["summarizeThread"] = Effect.fn(
     "ConversationSummaries.summarizeThread",
   )(
-    function* ({ threadId, runId }) {
+    function* ({ threadId, runId, retry }) {
       yield* cleanupDeleted();
       const records = yield* projections
         .getThreadRecords(threadId, ["messages", "turnItems"], {
@@ -960,16 +1257,20 @@ const make = Effect.gen(function* () {
       };
       // Re-enabling summaries may clear the ledger while this pass runs. The reset wins, so only
       // this pass's own failures survive it.
+      let retryRound = retry ?? 0;
       const keepReset = Effect.fnUntraced(function* () {
-        if (prior?.chunkFailures === undefined) return;
+        if (prior?.chunkFailures === undefined && prior?.retries === undefined) return;
         const cleared = yield* sql<{ readonly cleared: number }>`
-          SELECT json_extract(payload_json, '$.chunkFailures') IS NULL AS cleared
+          SELECT (json_extract(payload_json, '$.chunkFailures') IS NULL
+            AND json_extract(payload_json, '$.retries') IS NULL) AS cleared
           FROM conversation_summary_passes WHERE thread_id = ${threadId}
         `;
         if (cleared[0]?.cleared !== 1) return;
+        retryRound = 0;
         chunkFailures.clear();
         for (const failure of charges) charge(failure);
       });
+      let passModelKey: string | undefined;
       const finish = (
         result: ConversationSummaryPass["result"],
         reason: string | null,
@@ -988,6 +1289,7 @@ const make = Effect.gen(function* () {
               ...open.filter((failure) => failure.failures > 0),
               ...failures.filter((failure) => failure.skipped === true).slice(-MAX_SKIPPED_CHUNKS),
             ].slice(-MAX_CHUNK_FAILURES);
+            const retries = result !== "failed" ? 0 : retryRound;
             return recordPass(projectId, threadId, {
               runId,
               result,
@@ -996,10 +1298,17 @@ const make = Effect.gen(function* () {
               waitingMessages,
               at: DateTime.formatIso(now),
               ...(stored.length === 0 ? {} : { chunkFailures: stored }),
+              ...(passModelKey === undefined ? {} : { modelKey: passModelKey }),
+              ...(retries === 0 ? {} : { retries }),
             });
           }),
           sql.withTransaction,
-          Effect.as({ hasMore }),
+          Effect.as({
+            hasMore,
+            ...(generated > 0 && passModelKey !== undefined
+              ? { summarizedWithModelKey: passModelKey }
+              : {}),
+          }),
         );
       if (records.thread.deletedAt !== null)
         return yield* finish("skipped", "The thread was deleted.", 0, 0);
@@ -1011,8 +1320,10 @@ const make = Effect.gen(function* () {
       ).settings;
       if (!settings.enableConversationSummaries)
         return yield* finish("skipped", "Conversation summaries are off for this project.", 0, 0);
+      passModelKey = encodeModelSelection(settings.textGenerationModelSelection);
       const project = yield* projects.get(projectId);
-      if (Option.isNone(project) || project.value.deletedAt !== null) return { hasMore: false };
+      if (Option.isNone(project) || project.value.deletedAt !== null)
+        return yield* finish("skipped", "The project was deleted.", 0, 0);
       const cwd = records.thread.worktreePath ?? project.value.workspaceRoot;
 
       const rolledBack = yield* sql<{ readonly run_id: string }>`
@@ -1036,21 +1347,29 @@ const make = Effect.gen(function* () {
       const settledMessageIds = new Set(
         finalized.slice(0, freshIndex).map((message) => message.id),
       );
+      const speakers = yield* projections.getPeerSpeakers(
+        threadId,
+        finalized.filter((message) => message.role === "assistant").map((message) => message.id),
+      );
+      const provenanceByMessage = new Map<MessageId, OrchestrationV2MessageProvenance>();
       const all: Array<SummarySource> = [];
       for (const message of finalized) {
+        const text = conversationEvidenceText(message.text);
+        if (text.trim() === "") continue;
+        const provenance = message.role === "user" ? messageProvenance(message) : undefined;
+        if (provenance !== undefined) provenanceByMessage.set(message.id, provenance);
         all.push({
           ref: {
             kind: "message",
             threadId,
             messageId: message.id,
-            digest: yield* digest(message.text),
+            digest: yield* messageDigest(text, speakers.get(message.id), provenance),
           },
           role: message.role,
-          text: message.text,
+          text,
           createdAt: message.createdAt,
         });
       }
-      const speakers = yield* projections.getPeerSpeakers(threadId);
       for (const item of records.turnItems) {
         if (item.runId !== null && excluded.has(item.runId)) continue;
         const text = summaryToolText(item);
@@ -1109,8 +1428,9 @@ const make = Effect.gen(function* () {
           {
             readonly text: string;
             readonly range?: (typeof ConversationSummarySourceRange)["Type"];
+            readonly provenance?: OrchestrationV2MessageProvenance;
           } & (
-            | { readonly role: "user" | "assistant" | "tool" | "summary" }
+            | { readonly role: "user" | "assistant" | "tool" | "summary" | "agent" | "system" }
             | {
                 readonly role: "peer";
                 readonly speaker: OrchestrationV2MessageSpeaker;
@@ -1147,7 +1467,10 @@ const make = Effect.gen(function* () {
         if (!reply.ok) return reply;
         const cited: Array<ConversationSummaryStatement> = [];
         for (const statement of reply.statements.slice(0, MAX_STATEMENTS)) {
-          const text = statement.text.trim().slice(0, MAX_STATEMENT_CHARS).trim();
+          const text = conversationEvidenceText(statement.text)
+            .trim()
+            .slice(0, MAX_STATEMENT_CHARS)
+            .trim();
           const citations = [
             ...new Set(statement.citations.flatMap((ref) => refs.get(ref.trim()) ?? [])),
           ].slice(0, MAX_CITATIONS);
@@ -1190,21 +1513,46 @@ const make = Effect.gen(function* () {
           modelSelection: settings.textGenerationModelSelection,
           createdAt: DateTime.formatIso(yield* DateTime.now),
         };
-        yield* sql`
+        // This private publication token is excluded by the public summary codec and id digest.
+        const published = yield* sql<{ readonly revision: string }>`
           INSERT INTO conversation_summaries (
             summary_id, project_id, thread_id, position, created_at, payload_json
           ) VALUES (
             ${id}, ${projectId}, ${threadId}, ${input.position},
-            ${summary.createdAt}, ${encodeSummary(summary)}
+            ${summary.createdAt},
+            json_set(${encodeSummary(summary)}, '$._revision', lower(hex(randomblob(16))))
           )
           ON CONFLICT (summary_id) DO UPDATE SET
+            project_id = excluded.project_id,
             created_at = excluded.created_at, payload_json = excluded.payload_json
-          WHERE coalesce(json_extract(conversation_summaries.payload_json, '$.scrubbed'), 0) = 1
+          WHERE conversation_summaries.project_id != excluded.project_id
+            OR coalesce(json_extract(conversation_summaries.payload_json, '$.scrubbed'), 0) = 1
             OR json_extract(conversation_summaries.payload_json, '$.statements[0].text') = ${SCRUBBED_TEXT}
+          RETURNING json_extract(payload_json, '$._revision') AS revision
         `;
+        // A no-op conflict retains the existing publication, including a legacy null revision.
+        const stored =
+          published[0] ??
+          (yield* sql<{ readonly revision: string | null }>`
+          SELECT json_extract(payload_json, '$._revision') AS revision
+          FROM conversation_summaries WHERE summary_id = ${id}
+            AND project_id = ${projectId} AND thread_id = ${threadId}
+        `)[0];
+        if (stored === undefined)
+          return {
+            ok: false as const,
+            reason: "The summary was removed while it was being saved.",
+            unusableReply: false,
+          };
         return {
           ok: true as const,
-          row: { id, sources: input.sources, scrubbed: false, position: input.position },
+          row: {
+            id,
+            sources: input.sources,
+            scrubbed: false,
+            position: input.position,
+            revision: stored.revision,
+          },
         };
       });
 
@@ -1213,7 +1561,18 @@ const make = Effect.gen(function* () {
           messages: chunk.map((source) => {
             const speaker =
               source.ref.kind === "message" ? speakers.get(source.ref.messageId) : undefined;
+            const provenance =
+              source.ref.kind === "message"
+                ? provenanceByMessage.get(source.ref.messageId)
+                : undefined;
             const range = source.ref.range === undefined ? {} : { range: source.ref.range };
+            if (provenance !== undefined)
+              return {
+                role: provenance.createdBy === "system" ? ("system" as const) : ("agent" as const),
+                provenance,
+                text: source.text,
+                ...range,
+              };
             return speaker === undefined
               ? { role: source.role, text: source.text, ...range }
               : { role: "peer" as const, speaker, text: source.text, ...range };
@@ -1249,7 +1608,7 @@ const make = Effect.gen(function* () {
         });
       });
 
-      const modelKey = encodeModelSelection(settings.textGenerationModelSelection);
+      const modelKey = passModelKey;
       const keys = new Map<string, string>();
       const keyOf = Effect.fnUntraced(function* (raw: string) {
         const known = keys.get(raw);
@@ -1619,12 +1978,86 @@ const make = Effect.gen(function* () {
       ),
   );
 
+  const stalledThreads: ConversationSummaries["Service"]["stalledThreads"] = Effect.fn(
+    "ConversationSummaries.stalledThreads",
+  )(
+    function* ({ modelKey, limit }) {
+      const now = DateTime.toEpochMillis(yield* DateTime.now);
+      const settings = yield* serverSettings.getSettings;
+      const usesRecoveredModel = (projectId: ProjectId | null) => {
+        const resolved = resolveProjectSettings(settings, projectId).settings;
+        return (
+          resolved.enableConversationSummaries &&
+          encodeModelSelection(resolved.textGenerationModelSelection) === modelKey
+        );
+      };
+      const overriddenProjects = Object.keys(settings.projectSettingsOverrides).map((id) =>
+        ProjectId.make(id),
+      );
+      const eligibleOverrides = overriddenProjects.filter(usesRecoveredModel);
+      const eligibleProjects = usesRecoveredModel(null)
+        ? sql`(NOT ${sql.in("thread.project_id", overriddenProjects)} OR ${sql.in("thread.project_id", eligibleOverrides)})`
+        : sql.in("thread.project_id", eligibleOverrides);
+      const rows = yield* sql<{ readonly threadId: ThreadId; readonly payload: string }>`
+        SELECT passes.thread_id AS "threadId", passes.payload_json AS payload
+        FROM conversation_summary_passes AS passes
+        INNER JOIN orchestration_v2_projection_threads AS thread
+          ON thread.thread_id = passes.thread_id
+        WHERE json_extract(passes.payload_json, '$.result') = 'failed'
+          AND ${eligibleProjects}
+          AND EXISTS (
+            SELECT 1 FROM projection_projects AS project
+            WHERE project.project_id = thread.project_id AND project.deleted_at IS NULL
+          )
+          AND coalesce(json_extract(passes.payload_json, '$.retries'), 0) < ${STALLED_RETRY_LIMIT}
+          AND thread.deleted_at IS NULL
+          AND thread.archived_at IS NULL
+          AND NOT EXISTS (
+            SELECT 1 FROM orchestration_v2_effect_outbox AS effect
+            WHERE effect.thread_id = passes.thread_id
+              AND effect.effect_type = 'conversation-summary.generate'
+              AND effect.status IN ('pending', 'running')
+          )
+        ORDER BY julianday(json_extract(passes.payload_json, '$.at')) +
+          ${STALLED_RETRY_BASE_MS / 86_400_000} *
+          (1 << coalesce(json_extract(passes.payload_json, '$.retries'), 0)) ASC
+        LIMIT ${STALLED_CANDIDATE_LIMIT}
+      `;
+      const due: Array<{ threadId: ThreadId; runId: RunId; retry: number; retryAt: string }> = [];
+      for (const row of rows) {
+        const pass = yield* decodeStoredPass(row.payload).pipe(Effect.option);
+        if (pass._tag === "None") continue;
+        const retries = pass.value.retries ?? 0;
+        const waitMs = STALLED_RETRY_BASE_MS * 2 ** retries;
+        if (Date.parse(pass.value.at) + waitMs > now) continue;
+        due.push({
+          threadId: row.threadId,
+          runId: pass.value.runId,
+          retry: retries + 1,
+          retryAt: pass.value.at,
+        });
+        if (due.length >= limit) break;
+      }
+      return due;
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.catchCause((cause) =>
+          Effect.logWarning("Stalled conversation summaries unreadable", { cause }).pipe(
+            Effect.as([]),
+          ),
+        ),
+      ),
+  );
+
   return ConversationSummaries.of({
+    search,
     list,
     describe,
     expand,
     summarizeThread,
     hasPendingPass,
+    stalledThreads,
     forHandoff,
   });
 });
@@ -1639,6 +2072,7 @@ export const layerRuntime = Layer.effect(
     return {
       summarizeThread: service.summarizeThread,
       hasPendingPass: service.hasPendingPass,
+      stalledThreads: service.stalledThreads,
       forHandoff: service.forHandoff,
     };
   }),

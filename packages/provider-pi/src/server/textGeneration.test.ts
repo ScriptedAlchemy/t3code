@@ -143,7 +143,7 @@ it.effect("names the model and the disabled extensions when Pi cannot load it", 
 );
 
 it.effect(
-  "blind evaluation disables tools and context loading and rejects custom prompt injection",
+  "blind evaluation and the standing check disable tools and context loading and reject custom prompts",
   () =>
     Effect.gen(function* () {
       const pi = yield* makeFakePi(
@@ -218,10 +218,57 @@ it.effect(
           Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, pi.spawner),
         );
         assert.notInclude(custom.supportedOperations, "generateModelEvaluation");
+        assert.notInclude(custom.supportedOperations, "checkFactStanding");
+        assert.notInclude(custom.supportedOperations, "curateProjectMemory");
         const error = yield* custom.generateModelEvaluation(input).pipe(Effect.flip);
         assert.include(error.detail, "cannot isolate");
       }
       assert.equal(pi.launchArguments.length, 1);
+
+      for (const operation of ["checkFactStanding", "curateProjectMemory"] as const) {
+        const checking = yield* makeFakePi(
+          JSON.stringify(
+            operation === "checkFactStanding"
+              ? { results: [{ ref: 1, verdict: "standing", selfContained: true }] }
+              : { decisions: [] },
+          ),
+        );
+        const checker = yield* makePiTextGeneration(settings, {}).pipe(
+          Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, checking.spawner),
+        );
+        assert.include(checker.supportedOperations, operation);
+        if (operation === "checkFactStanding")
+          yield* checker.checkFactStanding({
+            cwd: "/empty-check-directory",
+            modelSelection: input.modelSelection,
+            statements: [{ kind: "convention", content: "Acme uses the shared test runner." }],
+          });
+        else
+          yield* checker.curateProjectMemory({
+            cwd: "/empty-check-directory",
+            modelSelection: input.modelSelection,
+            facts: [
+              {
+                id: "fact",
+                revision: 1,
+                kind: "convention",
+                content: "Acme uses pnpm.",
+                sources: [],
+                protected: false,
+              },
+            ],
+          });
+        for (const flag of [
+          "--no-tools",
+          "--no-extensions",
+          "--no-context-files",
+          "--no-skills",
+          "--no-prompt-templates",
+          "--system-prompt",
+          "--append-system-prompt",
+        ])
+          assert.include(checking.launchArguments[0]!, flag);
+      }
 
       const rejected = yield* makeFakePi("", {
         set_thinking_level: "Unsupported thinking level for this model",
@@ -234,6 +281,44 @@ it.effect(
       assert.include(error.detail, "thinking level");
       assert.isUndefined(rejected.received.find((request) => request["type"] === "prompt"));
     }).pipe(Effect.provide(NodeServices.layer)),
+);
+
+it.effect("summarizes without context files, skills, prompt templates, or tools", () =>
+  Effect.gen(function* () {
+    const summary = { statements: [{ text: "The user asked for a rename.", citations: ["M1"] }] };
+    const pi = yield* makeFakePi(JSON.stringify(summary));
+    const settings = { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] };
+    const input = {
+      cwd: process.cwd(),
+      modelSelection: createModelSelection(ProviderInstanceId.make("pi"), "default"),
+      messages: [{ ref: "M1", role: "user" as const, text: "Rename parseDate." }],
+    };
+    const textGeneration = yield* makePiTextGeneration(settings, {}).pipe(
+      Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, pi.spawner),
+    );
+
+    assert.deepEqual(yield* textGeneration.generateConversationSummary(input), summary);
+    assert.include(textGeneration.supportedOperations, "generateConversationSummary");
+    for (const flag of [
+      "--no-tools",
+      "--no-extensions",
+      "--no-context-files",
+      "--no-skills",
+      "--no-prompt-templates",
+      "--system-prompt",
+      "--append-system-prompt",
+    ])
+      assert.include(pi.launchArguments[0]!, flag);
+
+    const custom = yield* makePiTextGeneration(
+      { ...settings, launchArgs: "--append-system-prompt='Mention the release train'" },
+      {},
+    ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, pi.spawner));
+    assert.notInclude(custom.supportedOperations, "generateConversationSummary");
+    const error = yield* custom.generateConversationSummary(input).pipe(Effect.flip);
+    assert.include(error.detail, "cannot isolate");
+    assert.equal(pi.launchArguments.length, 1);
+  }).pipe(Effect.provide(NodeServices.layer)),
 );
 
 it.effect("selects the provider and id Pi reported when the provider contains a slash", () =>
@@ -301,6 +386,34 @@ it.effect("reports Pi's turn error when the reply is empty", () =>
   }).pipe(Effect.provide(NodeServices.layer)),
 );
 
+it.effect("reports a provider failure when Pi has already streamed valid commit text", () =>
+  Effect.gen(function* () {
+    const reply = JSON.stringify({ subject: "Update README", body: "" });
+    const result = yield* generateCommitMessage(
+      [
+        {
+          type: "message_end",
+          message: {
+            role: "assistant",
+            content: [{ type: "text", text: reply }],
+            stopReason: "error",
+            errorMessage: "Stream ended without finish_reason",
+          },
+        },
+      ],
+      reply,
+    ).pipe(Effect.result);
+
+    assert.equal(result._tag, "Failure");
+    if (result._tag === "Failure") {
+      assert.equal(
+        result.failure.detail,
+        "Pi could not generate text: the model provider reported an error.",
+      );
+    }
+  }).pipe(Effect.provide(NodeServices.layer)),
+);
+
 it.effect("keeps Pi's raw error text out of the error", () =>
   Effect.gen(function* () {
     const error = yield* generateCommitMessage([
@@ -356,6 +469,17 @@ it.effect.each([
       const textGeneration = yield* makePiTextGeneration(
         { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
         {},
+        (_driver, detected) =>
+          Effect.succeed(
+            detected === "0.84.2"
+              ? {
+                  status: "broken" as const,
+                  message: null,
+                  recommendedVersion: null,
+                  recommendedRange: ">=1.0.0",
+                }
+              : undefined,
+          ),
       ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, pi.spawner));
 
       const generation = textGeneration.generateCommitMessage({
@@ -371,7 +495,7 @@ it.effect.each([
       });
       if (version === "0.84.2") {
         const error = yield* generation.pipe(Effect.flip);
-        assert.include(error.detail, "Pi 0.84.3 or newer");
+        assert.include(error.detail, "Pi 0.84.2 does not work");
         assert.deepEqual(pi.received, []);
         return;
       }

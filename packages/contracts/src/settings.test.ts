@@ -17,7 +17,6 @@ import {
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
   idleCompactionPatch,
-  machineLocalSettingsFields,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
@@ -45,6 +44,7 @@ const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 const decodeClientServerSettingsPatch = Schema.decodeUnknownSync(ClientServerSettingsPatch);
 const encodeServerSettings = Schema.encodeSync(ServerSettings);
 const encodeServerSettingsPatch = Schema.encodeSync(ServerSettingsPatch);
+const decodeCodexSettings = Schema.decodeSync(CodexSettings);
 const decodeClaudeSettings = Schema.decodeUnknownSync(ClaudeSettings);
 
 describe("opt-in experimental settings", () => {
@@ -149,6 +149,12 @@ describe("storage cleanup settings", () => {
     expect(() =>
       decodeServerSettingsPatch({ storageCleanup: { worktreeKeepWhen: "unknown" } }),
     ).toThrow();
+  });
+});
+
+describe("ClientSettings terminal close confirmation", () => {
+  it("keeps confirmation enabled for settings without a saved preference", () => {
+    expect(decodeClientSettings({}).confirmTerminalClose).toBe(true);
   });
 });
 
@@ -539,6 +545,11 @@ describe("voice settings", () => {
       speechPostProcessingEnabled: true,
     };
     expect(decodeClientSettings({}).speechSilenceFiltering).toBe(true);
+    expect(decodeClientSettings({}).speechStreaming).toBe(true);
+    expect(decodeClientSettings({ speechStreaming: false }).speechStreaming).toBe(false);
+    expect(decodeClientSettingsPatch({ speechStreaming: false })).toEqual({
+      speechStreaming: false,
+    });
     expect(decodeClientSettingsPatch({ speechSilenceFiltering: false })).toEqual({
       speechSilenceFiltering: false,
     });
@@ -568,41 +579,46 @@ describe("server model preferences", () => {
   });
 });
 
-describe("machine-local provider settings", () => {
-  const routingFields = [
-    "inferenceEnabled",
-    "inferenceHostId",
-    "inferenceHostLabel",
-    "inferenceBaseUrl",
-    "inferenceKey",
-    "inferenceModels",
-    "inferenceHomePath",
-    "inferenceConnection",
-  ];
-  it("keeps native paths and inference routes local on Codex", () => {
-    expect(machineLocalSettingsFields(CodexSettings)).toEqual([
-      ...routingFields,
-      "binaryPath",
-      "homePath",
-      "shadowHomePath",
-    ]);
-  });
-
-  it("marks home and binary paths on Claude", () => {
-    expect(machineLocalSettingsFields(ClaudeSettings)).toEqual([
-      ...routingFields,
-      "binaryPath",
-      "homePath",
-      "shareProfile",
-    ]);
-    expect(decodeClaudeSettings({ setupMode: "cli" }).shareProfile).toBe(true);
-    expect(decodeClaudeSettings({ shareProfile: false }).shareProfile).toBe(false);
-  });
-
-  it("keeps proxy grant keys secret as well as local to their consumer", () => {
+describe("provider secret settings", () => {
+  it("finds only the API key and no native paths", () => {
     expect(secretSettingsFields(AntigravitySettings)).toEqual(["apiKey"]);
-    expect(machineLocalSettingsFields(AntigravitySettings)).toEqual(["binaryPath"]);
-    expect(secretSettingsFields(CodexSettings)).toEqual(["inferenceKey"]);
-    expect(secretSettingsFields(ClaudeSettings)).toEqual(["inferenceKey"]);
+    expect(secretSettingsFields(CodexSettings)).toEqual([]);
+    expect(secretSettingsFields(ClaudeSettings)).toEqual([]);
+  });
+});
+
+describe("CLI proxy settings", () => {
+  it("normalizes proxy addresses for persistence and defaults existing settings to off", () => {
+    expect(decodeServerSettings({}).cliProxy).toBeUndefined();
+    expect(decodeCodexSettings({}).useCliProxy).toBe(false);
+    expect(decodeClaudeSettings({}).useCliProxy).toBe(false);
+    const decoded = decodeServerSettings({
+      cliProxy: {
+        addresses: ["HTTP://example.test:80", "https://example.test/", "http://[::1]:8317/v1"],
+      },
+    });
+    expect(encodeServerSettings(decoded).cliProxy).toEqual({
+      addresses: ["http://example.test", "https://example.test", "http://[::1]:8317"],
+      apiKey: "",
+    });
+  });
+
+  it.each([
+    "ftp://example.test",
+    "https://name:pass@example.test",
+    "https://@example.test",
+    "http://example.test?",
+    "http://example.test#",
+    "http://example.test/v1/",
+    "http://example.test/elsewhere",
+    "http://example.test/dot/../v1",
+  ])("rejects %s", (address) => {
+    expect(() => decodeServerSettingsPatch({ cliProxy: { addresses: [address] } })).toThrow();
+  });
+
+  it("caps the address list at four", () => {
+    expect(() =>
+      decodeServerSettings({ cliProxy: { addresses: Array(5).fill("http://example.test") } }),
+    ).toThrow();
   });
 });

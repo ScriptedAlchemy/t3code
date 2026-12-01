@@ -5,10 +5,72 @@ import * as Exit from "effect/Exit";
 import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { migrationManifest, runMigrations } from "./Migrations.ts";
+import { DEFERRED_COMMAND_MESSAGE_CONDITION } from "../orchestration-v2/deferredCommandMessage.ts";
+
+import { migrationManifest, runMigrations, skippedV2Migrations } from "./Migrations.ts";
 import PullRequestFilesViewed from "./Migrations/053_PullRequestFilesViewed.ts";
 import RemoveRedundantProjectionIndexes from "./Migrations/056_RemoveRedundantProjectionIndexes.ts";
 import OrchestrationV2 from "./Migrations/055_OrchestrationV2.ts";
+import ShellStopRequestIndex from "./Migrations/078_ShellStopRequestIndex.ts";
+
+const upstreamHistory = [
+  ...migrationManifest.filter(([id]) => id < 68).map(([id, name]) => ({ id, name })),
+  ...[
+    "ShellStopRequestIndex",
+    "ThreadMessageSearch",
+    "PeerLinks",
+    "PeerLinkFence",
+    "WaitingLinkRequestIndex",
+    "ActiveTurnItemIndexes",
+    "ExcludeAttachmentPlaceholdersFromSearch",
+    "SubagentDeliveryState",
+    "ProjectionProjectsPinArchive",
+    "RepairBooleanSettledOverride",
+    "DropOrchestrationEventCorrelationIndex",
+    "DelegatedRecoveryIndexes",
+    "ScheduledTaskThreadMode",
+    "ProjectionMessageSearchText",
+    "TurnItemConversationIndex",
+    "CommandReadIndexes",
+    "LastExecutedRunIndex",
+    "TurnItemCounts",
+    "QueuedTurnInputIndex",
+    "ProjectionProjectsCustomTitle",
+    "TurnItemTypeStatusIndex",
+    "ShellThreadReadIndexes",
+    "AuthConnectDevices",
+    "AuthConnectDeniedRequests",
+    "QueuedTurnInputIndexJsonValid",
+    "ProviderTurnAttemptIndex",
+    "TurnItemMessageOrdinalIndex",
+    "TurnItemInlineWorkOutput",
+    "RepairStaleTitleRegeneration",
+    "IssueTrackerBindings",
+    "ActiveShellIndexIndexes",
+    "BackgroundRecoveryIndexes",
+    "TurnStartReadIndexes",
+    "DelegatedTaskReadIndexes",
+    "ThreadItemCounts",
+    "IssueTrackerAdditionalScopes",
+    "ProjectionProjectsTrackedFolders",
+    "TaskFolders",
+    "WorktreePathKeyIndex",
+    "DeferredSlashCommandIndex",
+    "AgentFeedback",
+    "IssueTrackerAccounts",
+    "Workflows",
+    "SupersededRunAttemptIndex",
+    "LayoutCommandApprovals",
+    "WorkflowSkippedRuns",
+    "WorkflowRunIndexes",
+    "WorkflowRunTags",
+    "ForkHistoryMembership",
+    "WorkflowMailSender",
+    "WorkflowPools",
+    "WorkflowRunSubject",
+    "PeerLinkReachabilityErrors",
+  ].map((name, index) => ({ id: 68 + index, name })),
+];
 
 const seedPreview = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -94,6 +156,35 @@ describe("V2 preview upgrade", () => {
         [112, "TurnItemInlineWorkOutput"],
         [113, "RepairSubagentGroups"],
         [114, "ProjectKnowledgeRecallIndex"],
+        [115, "ProjectKnowledgeFactVerdict"],
+        [116, "ConversationSummarySearch"],
+        [117, "ToolOutputSearch"],
+        [118, "RepairStaleTitleRegeneration"],
+        [119, "IssueTrackerBindings"],
+        [120, "ActiveShellIndexIndexes"],
+        [121, "ProjectMemoryCuration"],
+        [122, "BackgroundRecoveryIndexes"],
+        [123, "TurnStartReadIndexes"],
+        [124, "DelegatedTaskReadIndexes"],
+        [125, "ThreadItemCounts"],
+        [126, "IssueTrackerAdditionalScopes"],
+        [127, "ProjectionProjectsTrackedFolders"],
+        [128, "TaskFolders"],
+        [129, "WorktreePathKeyIndex"],
+        [130, "DeferredSlashCommandIndex"],
+        [131, "AgentFeedback"],
+        [132, "IssueTrackerAccounts"],
+        [133, "Workflows"],
+        [134, "SupersededRunAttemptIndex"],
+        [135, "LayoutCommandApprovals"],
+        [136, "WorkflowSkippedRuns"],
+        [137, "WorkflowRunIndexes"],
+        [138, "WorkflowRunTags"],
+        [139, "ForkHistoryMembership"],
+        [140, "WorkflowMailSender"],
+        [141, "WorkflowPools"],
+        [142, "WorkflowRunSubject"],
+        [143, "PeerLinkReachabilityErrors"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -231,8 +322,131 @@ describe("V2 preview upgrade", () => {
         [112, "TurnItemInlineWorkOutput"],
         [113, "RepairSubagentGroups"],
         [114, "ProjectKnowledgeRecallIndex"],
+        [115, "ProjectKnowledgeFactVerdict"],
+        [116, "ConversationSummarySearch"],
+        [117, "ToolOutputSearch"],
+        [118, "RepairStaleTitleRegeneration"],
+        [119, "IssueTrackerBindings"],
+        [120, "ActiveShellIndexIndexes"],
+        [121, "ProjectMemoryCuration"],
+        [122, "BackgroundRecoveryIndexes"],
+        [123, "TurnStartReadIndexes"],
+        [124, "DelegatedTaskReadIndexes"],
+        [125, "ThreadItemCounts"],
+        [126, "IssueTrackerAdditionalScopes"],
+        [127, "ProjectionProjectsTrackedFolders"],
+        [128, "TaskFolders"],
+        [129, "WorktreePathKeyIndex"],
+        [130, "DeferredSlashCommandIndex"],
+        [131, "AgentFeedback"],
+        [132, "IssueTrackerAccounts"],
+        [133, "Workflows"],
+        [134, "SupersededRunAttemptIndex"],
+        [135, "LayoutCommandApprovals"],
+        [136, "WorkflowSkippedRuns"],
+        [137, "WorkflowRunIndexes"],
+        [138, "WorkflowRunTags"],
+        [139, "ForkHistoryMembership"],
+        [140, "WorkflowMailSender"],
+        [141, "WorkflowPools"],
+        [142, "WorkflowRunSubject"],
+        [143, "PeerLinkReachabilityErrors"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect.each(["valid", "gap", "wrong name"] as const)(
+    "reconciles only a contiguous, recognized upstream history (%s)",
+    (historyKind) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        for (const through of [102, 103, 104, 105, 106, 107, 119, 120]) {
+          const history = upstreamHistory
+            .filter(({ id }) => id <= through && (historyKind !== "gap" || id !== 70))
+            .map((row) =>
+              historyKind === "wrong name" && row.id === through
+                ? { ...row, name: "UnknownFork" }
+                : row,
+            );
+          assert.strictEqual(skippedV2Migrations(history).length > 0, historyKind !== "valid");
+        }
+        yield* runMigrations({ toMigrationInclusive: 67 });
+        yield* Migrator.make({})({
+          loader: Migrator.fromRecord({ "68_ShellStopRequestIndex": ShellStopRequestIndex }),
+        });
+        yield* sql`
+        UPDATE effect_sql_migrations SET created_at = '2026-11-19 00:00:00'
+        WHERE migration_id = 68
+      `;
+        if (historyKind !== "valid") {
+          if (historyKind === "gap") {
+            yield* sql`INSERT INTO effect_sql_migrations (migration_id, name) VALUES (70, 'PeerLinks')`;
+          } else {
+            yield* sql`UPDATE effect_sql_migrations SET name = 'UnknownFork' WHERE migration_id = 68`;
+          }
+          const history = yield* sql`SELECT * FROM effect_sql_migrations ORDER BY migration_id`;
+          assert.ok(Exit.isFailure(yield* Effect.exit(runMigrations())));
+          assert.deepStrictEqual(
+            yield* sql`SELECT * FROM effect_sql_migrations ORDER BY migration_id`,
+            history,
+          );
+          return;
+        }
+        yield* runMigrations();
+        assert.deepStrictEqual(yield* runMigrations(), []);
+        assert.deepStrictEqual(
+          yield* sql`SELECT created_at FROM effect_sql_migrations WHERE migration_id = 78`,
+          [{ created_at: "2026-11-19 00:00:00" }],
+        );
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect.each([121, 128])(
+    "appends the new upstream migrations to an existing fork database at %s",
+    (through) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: through });
+        const history = yield* sql`SELECT * FROM effect_sql_migrations ORDER BY migration_id`;
+        if (through === 128) {
+          yield* sql`DROP INDEX orchestration_v2_projection_messages_deferred_command_idx`;
+          yield* sql`
+            CREATE INDEX orchestration_v2_projection_messages_deferred_command_idx
+            ON orchestration_v2_projection_messages(thread_id, created_at, message_id)
+            WHERE role = 'user' AND json_extract(payload_json, '$.text') = '/compact'
+          `;
+        }
+        for (const text of ["/compact", "/help", "ordinary prompt"]) {
+          yield* sql`
+            INSERT INTO orchestration_v2_projection_messages
+              (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+            VALUES (${text}, 'thread-1', 'user', 0, '2026-11-22', '2026-11-22',
+              ${JSON.stringify({ text })})
+          `;
+        }
+        assert.deepStrictEqual(
+          yield* runMigrations(),
+          migrationManifest.filter(([id]) => id > through),
+        );
+        assert.deepStrictEqual(
+          yield* sql`SELECT * FROM effect_sql_migrations WHERE migration_id <= ${through} ORDER BY migration_id`,
+          history,
+        );
+        assert.deepStrictEqual(
+          yield* sql.unsafe(`
+            SELECT message_id FROM orchestration_v2_projection_messages
+            INDEXED BY orchestration_v2_projection_messages_deferred_command_idx
+            WHERE ${DEFERRED_COMMAND_MESSAGE_CONDITION} ORDER BY message_id
+          `),
+          [{ message_id: "/compact" }, { message_id: "/help" }],
+        );
+        assert.lengthOf(
+          yield* sql`SELECT name FROM sqlite_master
+            WHERE name = 'orchestration_v2_projection_threads_worktree_path_key_idx'`,
+          1,
+        );
+        assert.deepStrictEqual(yield* runMigrations(), []);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
   it.effect("refuses unexpected later migrations without modifying their history", () =>

@@ -1,7 +1,14 @@
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
 
-import { NonNegativeInt, settingsSecretLiteral, TextGenerationError } from "@t3tools/contracts";
+import {
+  NonNegativeInt,
+  ProviderDriverKind,
+  settingsSecretLiteral,
+  TextGenerationError,
+} from "@t3tools/contracts";
+import { brokenVersionDetail } from "@t3tools/provider-core/server/compatibility";
 import type { OpenCodeSettings } from "../settings.ts";
 import { getModelSelectionStringOptionValue } from "@t3tools/shared/model";
 
@@ -23,6 +30,8 @@ const OpenCodeTextGenerationOperation = Schema.Literals([
   "generateConversationSummary",
   "generateModelEvaluation",
   "generateTranscriptionPostProcessing",
+  "checkFactStanding",
+  "curateProjectMemory",
 ]);
 
 const openCodeTextGenerationErrorContext = {
@@ -187,6 +196,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
   const processEnvironment = options.environment ?? process.env;
   const processDirectory = options.directory ?? process.cwd();
   const host = yield* ProviderHost.ProviderHost;
+  const fileSystem = yield* FileSystem.FileSystem;
   const openCodeRuntime = yield* OpenCodeRuntime.OpenCodeRuntime;
   const serverOwner = yield* OpenCodeServerOwner.OpenCodeServerOwner;
 
@@ -194,7 +204,13 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
     input: TextGenerationOperations.Request<S>,
   ) {
     const blindEvaluation = input.operation === "generateModelEvaluation";
-    if (blindEvaluation) {
+    // The standing check gets the evaluator's isolation, without its exact-model checks.
+    const blind =
+      blindEvaluation ||
+      input.operation === "checkFactStanding" ||
+      input.operation === "curateProjectMemory";
+    const isolated = BlindEvaluation.runsIsolated(input.operation);
+    if (isolated && input.operation !== "checkFactStanding") {
       yield* BlindEvaluation.validateBlindEvaluationSelection(
         input.modelSelection,
         input.operation,
@@ -208,9 +224,10 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
       });
     }
 
-    const fileParts = OpenCodeRuntime.toOpenCodeFileParts({
+    const fileParts = yield* OpenCodeRuntime.toOpenCodeFileParts({
       attachments: input.attachments?.filter((attachment) => attachment.type === "image"),
       resolveAttachmentPath: host.resolveAttachmentPath,
+      fileSystem,
     });
 
     const runAgainstServer = Effect.fn("runOpenCodeJson.runAgainstServer")(
@@ -219,10 +236,20 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
           OpenCodeRuntime.OpenCodeServerConnection,
           "url" | "serverPassword" | "version"
         >,
+        directory: string = input.cwd,
       ) {
+        // Text generation does not open a session, so the shared session check never sees it.
+        const broken = brokenVersionDetail({
+          name: "OpenCode",
+          version: server.version,
+          advisory: yield* host.compatibility(ProviderDriverKind.make("opencode"), server.version),
+        });
+        if (broken !== undefined) {
+          return yield* new TextGenerationError({ operation: input.operation, detail: broken });
+        }
         const client = openCodeRuntime.createOpenCodeSdkClient({
           baseUrl: server.url,
-          directory: input.cwd,
+          directory,
           ...(server.serverPassword !== undefined ? { serverPassword: server.serverPassword } : {}),
         });
         const session = yield* Effect.tryPromise({
@@ -232,7 +259,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
                 title: `T3 Code ${input.operation}`,
                 permission: [
                   { permission: "*", pattern: "*", action: "deny" },
-                  ...(!blindEvaluation
+                  ...(!isolated
                     ? [{ permission: "read", pattern: "*", action: "allow" as const }]
                     : []),
                 ],
@@ -242,14 +269,14 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
           catch: (cause) =>
             new OpenCodeTextGenerationSessionRequestError({
               operation: input.operation,
-              cwd: input.cwd,
+              cwd: directory,
               cause,
             }),
         });
         if (!session.data) {
           return yield* new OpenCodeTextGenerationSessionPayloadError({
             operation: input.operation,
-            cwd: input.cwd,
+            cwd: directory,
           });
         }
         yield* Effect.addFinalizer(() =>
@@ -258,10 +285,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
           ).pipe(Effect.timeout("5 seconds"), Effect.ignore({ log: "Warn" })),
         );
         const selectedAgent = getModelSelectionStringOptionValue(input.modelSelection, "agent");
-        const requestedVariant = getModelSelectionStringOptionValue(
-          input.modelSelection,
-          "variant",
-        );
+        const requestedVariant = OpenCodeRuntime.openCodeVariant(input.modelSelection);
         const selectedVariant = yield* OpenCodeRuntime.resolveOpenCodeVariant(
           client,
           parsedModel,
@@ -275,7 +299,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
         }
         const promptContext = {
           operation: input.operation,
-          cwd: input.cwd,
+          cwd: directory,
           sessionId: session.data.id,
           providerId: parsedModel.providerID,
           modelId: parsedModel.modelID,
@@ -287,7 +311,8 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
               {
                 sessionID: session.data.id,
                 model: parsedModel,
-                ...(selectedAgent ? { agent: selectedAgent } : {}),
+                // A custom agent brings its own prompt.
+                ...(selectedAgent && !blind ? { agent: selectedAgent } : {}),
                 ...(selectedVariant ? { variant: selectedVariant } : {}),
                 parts: [{ type: "text", text: input.prompt }, ...fileParts],
               },
@@ -341,7 +366,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
           });
         }
         const responseParts = result.data?.parts ?? [];
-        if (blindEvaluation && BlindEvaluation.hasBlindEvaluationPartActivity(responseParts)) {
+        if (blind && BlindEvaluation.hasBlindEvaluationPartActivity(responseParts)) {
           return yield* new TextGenerationError({
             operation: input.operation,
             detail: "OpenCode reported tool activity during blind evaluation.",
@@ -404,7 +429,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
     );
 
     const isolatedOutput = Effect.gen(function* () {
-      const environment = yield* BlindEvaluation.makeBlindEvaluationEnvironment({
+      const { environment, directory } = yield* BlindEvaluation.makeIsolatedGenerationEnvironment({
         generation: "v1",
         operation: input.operation,
         directory: processDirectory,
@@ -412,12 +437,12 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
       });
       const server = yield* openCodeRuntime.startOpenCodeServerProcess({
         binaryPath: openCodeSettings.binaryPath,
-        directory: input.cwd,
+        directory,
         environment,
       });
-      return yield* runAgainstServer(server);
+      return yield* runAgainstServer(server, directory);
     }).pipe(Effect.scoped);
-    const serverOutput = blindEvaluation
+    const serverOutput = isolated
       ? isolatedOutput
       : openCodeSettings.serverUrl.length > 0
         ? openCodeRuntime
@@ -457,8 +482,10 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
     return yield* TextGenerationOperations.decodeJsonReply(input, "OpenCode", rawOutput);
   });
 
+  const ownsServer = openCodeSettings.serverUrl.trim().length === 0;
   return TextGenerationOperations.fromRunner("OpenCodeTextGeneration", runOpenCodeJson, {
     supportsInvestigation: false,
-    supportsBlindEvaluation: openCodeSettings.serverUrl.trim().length === 0,
+    supportsBlindEvaluation: ownsServer,
+    supportsConversationSummary: ownsServer,
   });
 });

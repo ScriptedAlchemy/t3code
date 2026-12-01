@@ -4,6 +4,7 @@ import {
   ProjectKnowledgeMutation,
   type AssistedLearningRun,
   type KnowledgeMessageRef,
+  type KnowledgeOrigin,
   type MessageId,
   type OrchestrationV2MessageSpeaker,
   type ProjectId,
@@ -12,9 +13,14 @@ import {
   AssistedLearningRunOutcome,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
+import {
+  messageEvidenceDigestInput,
+  messageProvenance,
+} from "@t3tools/provider-core/server/messageProvenance";
 import * as Digest from "effect/crypto/Digest";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -28,6 +34,7 @@ import * as ProjectStore from "../../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../../orchestration-v2/ProjectionStore.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as TextGeneration from "../../textGeneration/TextGeneration.ts";
+import * as ManagedProjectFolders from "../ManagedProjectFolders.ts";
 import {
   AssistedLearningError,
   AssistedLearningRunner,
@@ -41,6 +48,8 @@ const MAX_TRANSCRIPT_CHARS = 32_000;
 const MAX_CANDIDATES = 3;
 const MAX_CANDIDATE_CHARS = 2_000;
 const MAX_ENTITIES = 5;
+const MAX_CHECK_ATTEMPTS = 3;
+const CHECK_RETRY_MS = 30 * 60 * 1000;
 const ACKNOWLEDGEMENTS = new Set([
   "ok",
   "okay",
@@ -88,6 +97,8 @@ const make = Effect.gen(function* () {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
   const textGeneration = yield* TextGeneration.TextGeneration;
+  const managedFolders = yield* ManagedProjectFolders.ManagedProjectFolders;
+  const fileSystem = yield* FileSystem.FileSystem;
   const digest = (text: string) =>
     crypto.digest(Digest.sha256, new TextEncoder().encode(text)).pipe(Effect.map(Hex.encode));
 
@@ -126,6 +137,8 @@ const make = Effect.gen(function* () {
             }
           }),
         );
+      if (yield* managedFolders.isScratchProject(projectId))
+        return yield* finish("skipped", "Automatic memory is off for threads without a project.");
       const settings = resolveProjectSettings(
         yield* serverSettings.getSettings,
         projectId,
@@ -133,6 +146,17 @@ const make = Effect.gen(function* () {
       // The setting can change between scheduling and running; the latest choice wins.
       if (!settings.enableAssistedLearning)
         return yield* finish("skipped", "Automatic memory is off for this project.");
+      // Without the check nothing can be saved, so don't pay for extraction.
+      if (
+        !(yield* textGeneration.supportsOperation(
+          "checkFactStanding",
+          settings.textGenerationModelSelection.instanceId,
+        ))
+      )
+        return yield* finish(
+          "skipped",
+          "The text generation model's provider can't check memories. Choose another model in Settings → Threads → Text generation.",
+        );
       const evidence = [];
       // A seat's reply published into its parent and the seat's own thread are one speaker.
       const speakerThreads = new Map<RunId, ThreadId>();
@@ -175,18 +199,42 @@ const make = Effect.gen(function* () {
       );
       if (!finalized.some((message) => message.role === "assistant"))
         return yield* finish("skipped", "The run has no finished reply to learn from.");
-      const userEvidence = finalized.some(
+      const humanMessages = finalized.filter(
         (message) =>
-          message.role === "user" && message.createdBy === "user" && supportsLearning(message.text),
+          message.role === "user" &&
+          message.notification === undefined &&
+          message.delegatedCompletion === undefined &&
+          messageProvenance(message) === undefined &&
+          supportsLearning(message.text),
       );
+      const evidenceSpeaker = (message: (typeof finalized)[number]) => {
+        if (message.role === "assistant") {
+          const thread = speakerThreads.get(message.runId!);
+          return thread === undefined ? undefined : JSON.stringify(["local", thread]);
+        }
+        if (message.linkedSender !== undefined)
+          return JSON.stringify([
+            "linked",
+            message.linkedSender.environmentId,
+            message.linkedSender.threadId,
+          ]);
+        return message.senderThreadId === undefined
+          ? undefined
+          : JSON.stringify(["local", message.senderThreadId]);
+      };
+      const speakersByRef = new Map<string, string>();
       const completedEvidence = finalized.filter((message) =>
         batch.some((entry) => entry.runId === message.runId && entry.runOutcome === "completed"),
       );
       if (
-        !userEvidence &&
+        humanMessages.length === 0 &&
         (new Set(completedEvidence.map((message) => message.runId)).size < 2 ||
-          new Set(completedEvidence.map((message) => speakerThreads.get(message.runId!))).size <
-            2 ||
+          new Set(
+            completedEvidence.flatMap((message) => {
+              const speaker = evidenceSpeaker(message);
+              return speaker === undefined ? [] : [speaker];
+            }),
+          ).size < 2 ||
           new Set(completedEvidence.map((message) => message.text.trim().toLowerCase())).size < 2)
       )
         return yield* finish(
@@ -197,10 +245,6 @@ const make = Effect.gen(function* () {
       const kept: typeof finalized = [];
       const textLimits = new Map<string, number>();
       let budget = MAX_TRANSCRIPT_CHARS;
-      const humanMessages = finalized.filter(
-        (message) =>
-          message.role === "user" && message.createdBy === "user" && supportsLearning(message.text),
-      );
       const prioritized = new Set([
         ...humanMessages.toReversed(),
         finalized[0]!,
@@ -239,18 +283,16 @@ const make = Effect.gen(function* () {
       > = [];
       for (const [index, message] of transcript.entries()) {
         const ref = `M${index + 1}`;
-        if (
-          message.role === "user" &&
-          message.createdBy === "user" &&
-          supportsLearning(message.text)
-        )
-          userRefs.add(ref);
+        if (humanMessages.includes(message)) userRefs.add(ref);
+        const provenance = message.role === "user" ? messageProvenance(message) : undefined;
+        const evidenceSpeakerId = evidenceSpeaker(message);
+        if (evidenceSpeakerId !== undefined) speakersByRef.set(ref, evidenceSpeakerId);
         refs.set(ref, {
           kind: "message",
           threadId: message.threadId,
           runId: message.runId!,
           messageId: message.id,
-          digest: yield* digest(message.text),
+          digest: yield* digest(messageEvidenceDigestInput(message.text, provenance)),
         });
         const speaker =
           message.role === "assistant" ? speakersByMessage.get(message.id) : undefined;
@@ -260,10 +302,19 @@ const make = Effect.gen(function* () {
           runId: message.runId!,
           runOutcome: batch.find((entry) => entry.runId === message.runId)!.runOutcome,
           text: message.text.slice(0, textLimits.get(message.id)),
+          ...(provenance === undefined ? {} : { provenance }),
         };
         messages.push(
           speaker === undefined
-            ? { ...shared, role: message.role as "user" | "assistant" }
+            ? {
+                ...shared,
+                role:
+                  provenance === undefined
+                    ? (message.role as "user" | "assistant")
+                    : provenance.createdBy === "system"
+                      ? "system"
+                      : "agent",
+              }
             : { ...shared, role: "peer" as const, speaker },
         );
       }
@@ -285,6 +336,121 @@ const make = Effect.gen(function* () {
           }),
         );
       if (!generated.ok) return yield* finish("failed", generated.detail.slice(0, 300));
+      let dropped = 0;
+      const proposed: Array<{
+        readonly create: Extract<ProjectKnowledgeMutation, { readonly action: "create" }>;
+        readonly actor: Extract<KnowledgeOrigin, { readonly kind: "assisted" }>;
+        readonly userSupported: boolean;
+      }> = [];
+      for (const raw of generated.candidates.slice(0, MAX_CANDIDATES)) {
+        const candidate = Option.getOrNull(decodeCandidate(raw));
+        const sources = [...new Set((candidate?.citations ?? []).map((ref) => ref.trim()))].flatMap(
+          (ref) => {
+            const source = refs.get(ref);
+            return source ? [source] : [];
+          },
+        );
+        const citedMessages = messages.filter((message) =>
+          (candidate?.citations ?? []).some((ref) => ref.trim() === message.ref),
+        );
+        const corroborated =
+          citedMessages.every((message) => message.runOutcome === "completed") &&
+          new Set(citedMessages.map((message) => message.runId)).size >= 2 &&
+          new Set(
+            citedMessages.flatMap((message) => {
+              const speaker = speakersByRef.get(message.ref);
+              return speaker === undefined ? [] : [speaker];
+            }),
+          ).size >= 2 &&
+          new Set(citedMessages.map((message) => message.text.trim().toLowerCase())).size >= 2;
+        const userSupported = (candidate?.citations ?? []).some((ref) => userRefs.has(ref.trim()));
+        if (
+          candidate === null ||
+          sources.length === 0 ||
+          candidate.citations.some((ref) => !refs.has(ref.trim())) ||
+          (!userSupported && (!corroborated || candidate.kind === "decision"))
+        ) {
+          dropped += 1;
+          continue;
+        }
+        const support =
+          citedMessages.find((message) => userRefs.has(message.ref)) ?? citedMessages[0]!;
+        const actor = {
+          kind: "assisted" as const,
+          threadId: support.threadId,
+          runId: support.runId,
+          runOutcome: support.runOutcome,
+        };
+        const notePrefix = "Unverified agent report: ";
+        const content = userSupported
+          ? candidate.content
+          : notePrefix + candidate.content.slice(0, MAX_CANDIDATE_CHARS - notePrefix.length);
+        const runContentId = `assisted:${actor.runId}:${(yield* digest(content)).slice(0, 32)}`;
+        const create = {
+          action: "create" as const,
+          commandId: CommandId.make(runContentId),
+          factId: ProjectFactId.make(runContentId),
+          projectId,
+          kind: userSupported ? candidate.kind : ("note" as const),
+          content,
+          entities: [
+            ...new Set(
+              candidate.entities
+                .map((entity) => entity.trim().slice(0, 200))
+                .filter((entity) => entity !== ""),
+            ),
+          ].slice(0, MAX_ENTITIES),
+          tags: [],
+          sources,
+        };
+        if (!isMutation(create)) {
+          dropped += 1;
+          continue;
+        }
+        proposed.push({ create, actor, userSupported });
+      }
+      // The check reads only the statements, from an empty directory, never the transcript.
+      const checked = yield* (
+        proposed.length === 0
+          ? Effect.succeed({ verdicts: [] })
+          : fileSystem.makeTempDirectoryScoped({ prefix: "t3-memory-check-" }).pipe(
+              Effect.flatMap((emptyDirectory) =>
+                textGeneration.checkFactStanding({
+                  cwd: emptyDirectory,
+                  statements: proposed.map(({ create }) => ({
+                    kind: create.kind,
+                    content: create.content,
+                  })),
+                  modelSelection: settings.textGenerationModelSelection,
+                }),
+              ),
+              Effect.scoped,
+            )
+      ).pipe(
+        Effect.map((result) => ({ ok: true as const, verdicts: result.verdicts })),
+        Effect.catchTags({
+          TextGenerationError: (error) =>
+            Effect.succeed({ ok: false as const, detail: error.detail }),
+        }),
+      );
+      if (!checked.ok) {
+        // Saving unchecked is the failure the check exists to prevent; retry the whole batch later.
+        const runIds = batch.map((entry) => entry.runId);
+        const [previous] = yield* sql<{ readonly attempts: number | null }>`
+          SELECT MAX(check_attempts) AS attempts FROM project_knowledge_learning_queue
+          WHERE ${sql.in("run_id", runIds)}`;
+        const attempts = (previous?.attempts ?? 0) + 1;
+        if (attempts >= MAX_CHECK_ATTEMPTS)
+          return yield* finish("failed", `Standing check failed: ${checked.detail}`.slice(0, 300));
+        const retryAt = DateTime.toEpochMillis(yield* DateTime.now) + CHECK_RETRY_MS;
+        yield* sql`UPDATE project_knowledge_learning_queue
+          SET check_attempts = ${attempts}, retry_at = ${retryAt} WHERE ${sql.in("run_id", runIds)}`;
+        return yield* Effect.logWarning("Automatic memory standing check deferred", {
+          projectId,
+          attempts,
+          detail: checked.detail,
+        });
+      }
       yield* sql.withTransaction(
         Effect.gen(function* () {
           if (
@@ -300,65 +466,13 @@ const make = Effect.gen(function* () {
             return yield* finish("skipped", "Automatic memory is off for this project.");
           let saved = 0;
           let duplicates = 0;
-          let dropped = 0;
-          for (const raw of generated.candidates.slice(0, MAX_CANDIDATES)) {
-            const candidate = Option.getOrNull(decodeCandidate(raw));
-            const sources = [
-              ...new Set((candidate?.citations ?? []).map((ref) => ref.trim())),
-            ].flatMap((ref) => {
-              const source = refs.get(ref);
-              return source ? [source] : [];
-            });
-            const citedMessages = messages.filter((message) =>
-              (candidate?.citations ?? []).some((ref) => ref.trim() === message.ref),
-            );
-            const corroborated =
-              citedMessages.every((message) => message.runOutcome === "completed") &&
-              new Set(citedMessages.map((message) => message.runId)).size >= 2 &&
-              new Set(citedMessages.map((message) => speakerThreads.get(message.runId))).size >=
-                2 &&
-              new Set(citedMessages.map((message) => message.text.trim().toLowerCase())).size >= 2;
-            const userSupported = (candidate?.citations ?? []).some((ref) =>
-              userRefs.has(ref.trim()),
-            );
-            if (
-              candidate === null ||
-              sources.length === 0 ||
-              candidate.citations.some((ref) => !refs.has(ref.trim())) ||
-              (!userSupported && (!corroborated || candidate.kind === "decision"))
-            ) {
-              dropped += 1;
-              continue;
-            }
-            const support =
-              citedMessages.find((message) => userRefs.has(message.ref)) ?? citedMessages[0]!;
-            const actor = {
-              kind: "assisted" as const,
-              threadId: support.threadId,
-              runId: support.runId,
-              runOutcome: support.runOutcome,
-            };
+          const discarded = { task: 0, code: 0 };
+          for (const [index, { create, actor, userSupported }] of proposed.entries()) {
             if (yield* knowledge.hasAssistedRun(projectId, actor.runId)) continue;
-            const runContentId = `assisted:${actor.runId}:${(yield* digest(candidate.content)).slice(0, 32)}`;
-            const create = {
-              action: "create" as const,
-              commandId: CommandId.make(runContentId),
-              factId: ProjectFactId.make(runContentId),
-              projectId,
-              kind: candidate.kind,
-              content: candidate.content,
-              entities: [
-                ...new Set(
-                  candidate.entities
-                    .map((entity) => entity.trim().slice(0, 200))
-                    .filter((entity) => entity !== ""),
-                ),
-              ].slice(0, MAX_ENTITIES),
-              tags: [],
-              sources,
-            };
-            if (!isMutation(create)) {
-              dropped += 1;
+            // Repetition and a text-only classifier cannot verify an agent's causal claim.
+            const verdict = userSupported ? (checked.verdicts[index] ?? "task") : "task";
+            if (verdict !== "standing") {
+              discarded[verdict] += 1;
               continue;
             }
             const result = yield* knowledge.saveAutomatic(create, actor).pipe(
@@ -375,13 +489,22 @@ const make = Effect.gen(function* () {
             } else if (result.outcome === "duplicate") duplicates += 1;
             else if (result.outcome === "dropped") dropped += 1;
           }
+          const plural = (count: number, noun: string) =>
+            `${count} ${noun}${count === 1 ? "" : "s"}`;
+          const discardedTotal = discarded.task + discarded.code;
           const notes = [
-            ...(duplicates > 0
-              ? [`${duplicates} duplicate${duplicates === 1 ? "" : "s"} skipped.`]
+            ...(discardedTotal > 0
+              ? [
+                  `${discardedTotal} discarded: ${[
+                    ...(discarded.task > 0 ? [plural(discarded.task, "task note")] : []),
+                    ...(discarded.code > 0 ? [plural(discarded.code, "code description")] : []),
+                  ].join(", ")}.`,
+                ]
               : []),
+            ...(duplicates > 0 ? [`${plural(duplicates, "duplicate")} skipped.`] : []),
             ...(dropped > 0
               ? [
-                  `${dropped} candidate${dropped === 1 ? "" : "s"} dropped: citations did not verify or exceeded the limit.`,
+                  `${plural(dropped, "candidate")} dropped: citations did not verify or exceeded the limit.`,
                 ]
               : []),
           ];
@@ -433,7 +556,8 @@ const make = Effect.gen(function* () {
       SELECT project_id AS "projectId", root_thread_id AS "rootThreadId",
         SUM(CASE WHEN run_outcome = 'completed' THEN 1 ELSE 0 END) AS completed,
         MAX(queued_at) AS "lastQueuedAt"
-      FROM project_knowledge_learning_queue GROUP BY project_id, root_thread_id`;
+      FROM project_knowledge_learning_queue GROUP BY project_id, root_thread_id
+      HAVING COALESCE(MAX(retry_at), 0) <= ${now}`;
         if (families.length === 0) return;
         const settings = yield* serverSettings.getSettings;
         for (const family of families) {
@@ -487,6 +611,7 @@ const make = Effect.gen(function* () {
         .getThreadRecords(input.threadId, [])
         .pipe(Effect.catchTags({ ProjectionStoreThreadNotFoundError: () => Effect.succeed(null) }));
       if (records === null) return;
+      if (yield* managedFolders.isScratchProject(records.thread.projectId)) return;
       const now = DateTime.toEpochMillis(yield* DateTime.now);
       yield* sql`INSERT INTO project_knowledge_learning_queue
         (run_id, project_id, root_thread_id, thread_id, run_outcome, queued_at)

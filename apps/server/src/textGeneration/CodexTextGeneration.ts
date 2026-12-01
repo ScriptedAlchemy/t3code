@@ -25,6 +25,7 @@ import {
   codexMcpListLaunchArgs,
   resolveCodexLaunchArgs,
 } from "../provider/codexLaunchArgs.ts";
+import { codexAppServerEnvironment } from "../provider/CodexProvider.ts";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import {
   normalizeCliError,
@@ -41,7 +42,10 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 const CODEX_TIMEOUT_MS = 180_000;
 const CODEX_MCP_LIST_TIMEOUT_MS = 10_000;
 // Plugins/apps add MCP servers; use trailing config overrides because --disable loses to user -c flags.
+// Codex also reads the legacy connectors key for apps.
 const CODEX_NO_PLUGIN_ARGS = [
+  "--config",
+  "features.connectors=false",
   "--config",
   "features.plugins=false",
   "--config",
@@ -71,6 +75,23 @@ const CODEX_JUDGE_FEATURES = [
   "in_app_browser",
   "in_app_local_automation",
   "workspace_dependencies",
+] as const;
+const CODEX_JUDGE_ARGS = [
+  "--ignore-rules",
+  "--json",
+  "--config",
+  "project_doc_max_bytes=0",
+  "--config",
+  "tools.experimental_request_user_input.enabled=false",
+  "--config",
+  "tools.update_plan.enabled=false",
+  "--config",
+  "skills.include_instructions=false",
+  "--config",
+  "features.skip_host_skill_discovery=true",
+  "--config",
+  'web_search="disabled"',
+  ...CODEX_JUDGE_FEATURES.flatMap((feature) => ["--config", `features.${feature}=false`]),
 ] as const;
 const CODEX_ROUTING_KEYS = new Set([
   "model_provider",
@@ -248,15 +269,15 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         { concurrency: "unbounded" },
       );
       if (exitCode !== 0) {
-        yield* Effect.logWarning("codex mcp list failed; text generation keeps its MCP servers", {
+        yield* Effect.logWarning("codex mcp list failed", {
           reason: "exit",
           exitCode,
         });
-        return [];
+        return undefined;
       }
       const servers = yield* decodeCodexMcpServers(stdout).pipe(
         Effect.tapError(() =>
-          Effect.logWarning("codex mcp list failed; text generation keeps its MCP servers", {
+          Effect.logWarning("codex mcp list failed", {
             reason: "decode",
           }),
         ),
@@ -268,21 +289,25 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
     Effect.flatMap(
       Option.match({
         onNone: () =>
-          Effect.logWarning("codex mcp list failed; text generation keeps its MCP servers", {
+          Effect.logWarning("codex mcp list failed", {
             reason: "timeout",
-          }).pipe(Effect.as<ReadonlyArray<string>>([])),
+          }).pipe(Effect.as<ReadonlyArray<string> | undefined>(undefined)),
         onSome: (names) => Effect.succeed(names),
       }),
     ),
-    Effect.orElseSucceed((): ReadonlyArray<string> => []),
+    Effect.orElseSucceed(() => undefined),
   );
 
-  const evaluationConfiguration = Effect.fn("CodexTextGeneration.evaluationConfiguration")(
-    function* (homePath: string, launchArgs: string) {
+  const readIsolatedConfiguration = Effect.fn("CodexTextGeneration.evaluationConfiguration")(
+    function* (
+      homePath: string,
+      launchArgs: string,
+      operation: TextGenerationOperations.Operation,
+    ) {
       const invalid = (cause: unknown) =>
         new TextGenerationError({
-          operation: "generateModelEvaluation",
-          detail: "Failed to isolate the Codex evaluator configuration.",
+          operation,
+          detail: "Failed to isolate the Codex configuration.",
           cause,
         });
       const parseConfig = (source: string) =>
@@ -345,42 +370,18 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           : [routingConfig(yield* readConfig(`${profile}.config.toml`))]),
         ...overrides,
       ].reduce(mergeRoutingConfig, {});
+      // Codex keys a keyring login by its home path, so a separate home cannot reach it.
       if (
         routing.cli_auth_credentials_store !== undefined &&
         routing.cli_auth_credentials_store !== "file"
-      ) {
-        return yield* new TextGenerationError({
-          operation: "generateModelEvaluation",
-          detail:
-            "Codex blind evaluation requires file-backed login or a model API. Keyring login cannot be isolated.",
-        });
-      }
+      )
+        return { source: null, args: CODEX_JUDGE_ARGS };
       const source = yield* Effect.try({ try: () => stringify(routing), catch: invalid });
-      return {
-        source,
-        args: [
-          ...switches,
-          "--ignore-rules",
-          "--json",
-          "--config",
-          "project_doc_max_bytes=0",
-          "--config",
-          "tools.experimental_request_user_input.enabled=false",
-          "--config",
-          "tools.update_plan.enabled=false",
-          "--config",
-          "skills.include_instructions=false",
-          "--config",
-          "features.skip_host_skill_discovery=true",
-          "--config",
-          'web_search="disabled"',
-          ...CODEX_JUDGE_FEATURES.flatMap((feature) => ["--config", `features.${feature}=false`]),
-        ],
-      };
+      return { source, args: [...switches, ...CODEX_JUDGE_ARGS] };
     },
   );
 
-  const isolatedEvaluatorHome = Effect.fn("CodexTextGeneration.isolatedEvaluatorHome")(function* (
+  const createIsolatedHome = Effect.fn("CodexTextGeneration.isolatedEvaluatorHome")(function* (
     originalHome: string,
     operation: TextGenerationOperations.Operation,
     configuration: string,
@@ -392,7 +393,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           (cause) =>
             new TextGenerationError({
               operation,
-              detail: "Failed to create the Codex evaluator home.",
+              detail: "Failed to create the isolated Codex home.",
               cause,
             }),
         ),
@@ -404,7 +405,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           (cause) =>
             new TextGenerationError({
               operation,
-              detail: "Failed to prepare the Codex evaluator configuration.",
+              detail: "Failed to prepare the isolated Codex configuration.",
               cause,
             }),
         ),
@@ -425,7 +426,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         (cause) =>
           new TextGenerationError({
             operation,
-            detail: "Failed to prepare the Codex evaluator login.",
+            detail: "Failed to prepare the isolated Codex login.",
             cause,
           }),
       ),
@@ -479,7 +480,9 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
         )?.slug ??
         listed.find((candidate) => codexModelFamily(candidate.slug) === requestedFamily)?.slug;
       const model =
-        operation === "generateModelEvaluation"
+        operation === "generateModelEvaluation" ||
+        operation === "generateConversationSummary" ||
+        operation === "curateProjectMemory"
           ? requestedModel
           : (matchedModel ??
             listed.find((candidate) => candidate.isDefault)?.slug ??
@@ -501,7 +504,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           : getCodexServiceTierOptionValue(modelSelection);
       const binary = effectiveConfig.binaryPath || "codex";
       const env = {
-        ...effectiveEnvironment,
+        ...codexAppServerEnvironment(effectiveEnvironment),
         ...(effectiveConfig.homePath
           ? {
               CODEX_HOME: expandHomePath(
@@ -512,36 +515,64 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           : {}),
       };
       const originalHome = env.CODEX_HOME ?? path.join(yield* HostProcess.HomeDirectory, ".codex");
-      const judgeConfiguration =
-        operation === "generateModelEvaluation"
-          ? yield* evaluationConfiguration(originalHome, launchArgs).pipe(
+      const isolatedConfiguration =
+        operation === "generateModelEvaluation" ||
+        operation === "generateConversationSummary" ||
+        operation === "generateKnowledgeCandidates" ||
+        operation === "checkFactStanding" ||
+        operation === "curateProjectMemory"
+          ? yield* readIsolatedConfiguration(originalHome, launchArgs, operation).pipe(
               Effect.mapError(
                 (cause) =>
                   new TextGenerationError({
                     operation,
-                    detail: "Failed to isolate the Codex evaluator configuration.",
+                    detail: "Failed to isolate the Codex configuration.",
                     cause,
                   }),
               ),
             )
           : undefined;
-      const enabledMcpServers = judgeConfiguration
-        ? []
-        : yield* listEnabledMcpServers({
-            binary,
-            cwd,
-            env,
-            launchArgs: codexMcpListLaunchArgs(launchArgs),
-          });
+      // The standing check keeps a keyring login working in its own home, without tools or
+      // developer instructions; that home's global AGENTS.md still reaches it.
+      const sharedHome = isolatedConfiguration?.source === null;
+      if (sharedHome && operation !== "checkFactStanding")
+        return yield* new TextGenerationError({
+          operation,
+          detail:
+            "Isolated Codex requests require file-backed login or a model API. Keyring login cannot be isolated.",
+        });
+      const discoveredMcpServers =
+        isolatedConfiguration && !sharedHome
+          ? []
+          : yield* listEnabledMcpServers({
+              binary,
+              cwd,
+              env,
+              launchArgs: codexMcpListLaunchArgs(launchArgs),
+            });
+      if (sharedHome && discoveredMcpServers === undefined)
+        return yield* new TextGenerationError({
+          operation,
+          detail: "Codex MCP discovery failed; cannot disable tools for the standing check.",
+        });
+      const enabledMcpServers = discoveredMcpServers ?? [];
       const mcpServersOff = codexMcpServersOff(enabledMcpServers);
-      const execLaunchArgs = judgeConfiguration?.args ?? codexExecLaunchArgs(launchArgs);
+      const execLaunchArgs =
+        isolatedConfiguration && !sharedHome
+          ? isolatedConfiguration.args
+          : [
+              ...codexExecLaunchArgs(launchArgs),
+              ...(isolatedConfiguration
+                ? [...isolatedConfiguration.args, "--config", 'developer_instructions=""']
+                : []),
+            ];
       // A launch-arg mcp_servers={...} table replaces ours and can re-enable dotted names.
       const launchArgsSetMcpTable = execLaunchArgs.some((arg) => /\bmcp_servers\s*=/.test(arg));
-      if (judgeConfiguration)
-        env.CODEX_HOME = yield* isolatedEvaluatorHome(
+      if (isolatedConfiguration && isolatedConfiguration.source !== null)
+        env.CODEX_HOME = yield* createIsolatedHome(
           originalHome,
           operation,
-          judgeConfiguration.source,
+          isolatedConfiguration.source,
         );
       const spawnCommand = yield* resolveSpawnCommand(
         binary,
@@ -552,7 +583,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           ...execLaunchArgs,
           // A user's MCP server could act on the text-generation prompt.
           ...CODEX_NO_PLUGIN_ARGS,
-          // Memory candidates cite the supplied exchange; checkout instructions add unrelated input.
+          // Memory reads only the supplied exchange; checkout instructions add unrelated input.
           ...(operation === "generateKnowledgeCandidates"
             ? ["--config", "project_doc_max_bytes=0"]
             : []),
@@ -625,7 +656,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
               : `Codex CLI command failed with code ${exitCode}.`,
         });
       }
-      if (judgeConfiguration) {
+      if (isolatedConfiguration) {
         const events = yield* Effect.try({
           try: () =>
             stdout
@@ -650,7 +681,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
             ) {
               return yield* new TextGenerationError({
                 operation,
-                detail: "Codex evaluator attempted tool activity.",
+                detail: "Codex attempted tool activity in an isolated run.",
               });
             }
           }
@@ -679,7 +710,9 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
 
       const decodeOutput = Schema.decodeEffect(
         Schema.fromJsonString(outputSchemaJson),
-        operation === "generateModelEvaluation" ? { onExcessProperty: "error" } : undefined,
+        operation === "generateModelEvaluation" || operation === "curateProjectMemory"
+          ? { onExcessProperty: "error" }
+          : undefined,
       );
 
       return yield* fileSystem.readFileString(outputPath).pipe(

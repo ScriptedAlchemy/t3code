@@ -12,7 +12,6 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Function from "effect/Function";
 import * as Layer from "effect/Layer";
-import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import * as Semaphore from "effect/Semaphore";
 
@@ -36,12 +35,6 @@ export class ProviderAuthService extends Context.Service<
     readonly importProfile: (
       input: ProviderAuthTarget & { profile: ChatGptTransferredProfile },
     ) => Effect.Effect<ProviderAuthState, ProviderSetupError>;
-    readonly readStaticCredential: (
-      input: ProviderAuthTarget,
-    ) => Effect.Effect<
-      Option.Option<{ readonly name: string; readonly value: string }>,
-      ProviderSetupError
-    >;
     readonly start: (
       input: ProviderAuthStartInput,
       ownerSessionId: string,
@@ -69,7 +62,12 @@ export class ProviderAuthService extends Context.Service<
       ownerSessionId: string,
     ) => Stream.Stream<ProviderAuthState, ProviderSetupError>;
     readonly tryHandlePromptCommand: (
-      input: ProviderAuthTarget & { readonly text: string; readonly hasAttachments: boolean },
+      input: ProviderAuthTarget & {
+        readonly text: string;
+        readonly hasAttachments: boolean;
+        /** False for agent, system and scheduled messages: no RPC scope check covered them. */
+        readonly sentByPerson: boolean;
+      },
     ) => Effect.Effect<boolean, ProviderSetupError>;
   }
 >()("t3/provider/ProviderAuthService") {}
@@ -233,16 +231,6 @@ export const makeProviderAuthService = Effect.gen(function* () {
         }),
       );
     }),
-    readStaticCredential: Effect.fn("ProviderAuthService.readStaticCredential")(function (input) {
-      return credentialChanges.withPermit(
-        Effect.gen(function* () {
-          const auth = (yield* registry.getInstance(input.instanceId))?.auth;
-          return auth?.exportStaticCredential === undefined
-            ? Option.none()
-            : yield* auth.exportStaticCredential;
-        }),
-      );
-    }),
     start: Effect.fn("ProviderAuthService.start")(function* (input, ownerSessionId) {
       return yield* credentialChanges.withPermit(
         Effect.gen(function* () {
@@ -322,6 +310,13 @@ export const makeProviderAuthService = Effect.gen(function* () {
         const instance = yield* registry.getInstance(input.instanceId);
         if (!instance?.auth?.isLogoutPrompt?.(input.text, input.hasAttachments)) {
           return false;
+        }
+        if (!input.sentByPerson) {
+          return yield* new ProviderSetupError({
+            instanceId: input.instanceId,
+            operation: "logout",
+            detail: "Only a person can sign out of a provider from chat. Sign out in Settings.",
+          });
         }
         return yield* credentialChanges.withPermit(
           Effect.gen(function* () {

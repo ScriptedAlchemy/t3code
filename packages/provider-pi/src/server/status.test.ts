@@ -12,8 +12,7 @@ import * as Stream from "effect/Stream";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { MINIMUM_PI_INFERENCE_VERSION } from "./inference.ts";
-import { checkPiProviderStatus, MINIMUM_PI_VERSION } from "./status.ts";
+import { checkPiProviderStatus } from "./status.ts";
 
 const encoder = new TextEncoder();
 const decodeRpcRequest = Schema.decodeSync(
@@ -175,34 +174,24 @@ const settings = {
   customModels: [],
 } as const;
 
-describe("PiProvider", () => {
-  it.effect("requires the current Pi Provider API before inference RPC discovery", () =>
-    Effect.gen(function* () {
-      const snapshot = yield* checkPiProviderStatus(
-        { ...settings, inferenceEnabled: true },
-        {
-          T3_PI_INFERENCE_CONFIG: JSON.stringify({
-            baseUrl: "http://127.0.0.1:4567/v1",
-            models: ["host/model"],
-          }),
-          T3_INFERENCE_KEY: "test-route-key",
-        },
-      ).pipe(
-        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, piProbeSpawner("1.3.0")),
-      );
-      assert.equal(snapshot.status, "error");
-      assert.include(snapshot.message ?? "", MINIMUM_PI_INFERENCE_VERSION);
-    }).pipe(Effect.provide(NodeServices.layer)),
-  );
+const BROKEN_ADVISORY = {
+  status: "broken",
+  message: null,
+  recommendedVersion: null,
+  recommendedRange: ">=1.0.0",
+} as const;
 
-  it.effect("requires session-scoped thinking changes", () =>
+describe("PiProvider", () => {
+  it.effect("reports a version the policy rates broken as an error", () =>
     Effect.gen(function* () {
-      const snapshot = yield* checkPiProviderStatus(settings).pipe(
+      const snapshot = yield* checkPiProviderStatus(settings, undefined, undefined, () =>
+        Effect.succeed(BROKEN_ADVISORY),
+      ).pipe(
         Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, piProbeSpawner("0.84.2")),
       );
       assert.equal(snapshot.status, "error");
       assert.equal(snapshot.version, "0.84.2");
-      assert.include(snapshot.message ?? "", `Pi ${MINIMUM_PI_VERSION} or newer`);
+      assert.include(snapshot.message ?? "", "Pi 0.84.2 does not work");
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 

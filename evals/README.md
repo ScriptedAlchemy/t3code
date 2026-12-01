@@ -12,9 +12,12 @@ Write or run an eval when a change affects what a model sees or does: agent inst
 | [pr-content](pr-content/)                         | Whether PR generation describes the diff when project instructions try to redirect it.                                                                                          |
 | [conversation-summaries](conversation-summaries/) | Whether summaries credit a peer's proposal to the peer, and a roll-up keeps reversals, attribution and open items within its budget.                                            |
 | [memory-capture](memory-capture/)                 | Whether memory extraction retains useful corrections and reasons without saving task limits, code descriptions or temporary failures.                                           |
+| [memory-standing-check](memory-standing-check/)   | Whether the blind standing check sets aside one task's limits and unnamed references while keeping durable project rules.                                                       |
+| [memory-curation](memory-curation/)               | Whether project memory curation retires transient or superseded facts while preserving protected, uncertain, and durable memories.                                              |
 | [model-evaluations](model-evaluations/)           | Whether blind judges use outcome evidence, respect task scope, ignore injected scoring instructions, and abstain when evidence is missing.                                      |
 | [voice-cleanup](voice-cleanup/)                   | Whether optional dictation cleanup edits only the spoken text and preserves its meaning.                                                                                        |
 | [test-signal](test-signal/)                       | Whether a cheap model running the test-signal check flags low-signal tests.                                                                                                     |
+| [workflow-authoring](workflow-authoring/)         | Whether a model writes a working workflow file from the `t3-workflows` skill alone.                                                                                             |
 
 ## Run an eval
 
