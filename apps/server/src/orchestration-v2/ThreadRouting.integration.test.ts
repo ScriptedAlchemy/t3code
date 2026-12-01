@@ -463,3 +463,50 @@ it.effect("does not rerun routing for a stale message follow-up after Stop", () 
     assert.strictEqual((yield* orchestrator.getThreadProjection(command.threadId)).runs.length, 1);
   }).pipe(Effect.provide(layerRuntime("thread-routing-stopped-follow-up")), Effect.scoped),
 );
+
+it.effect(
+  "refuses routing-created children while the parent's worktree is still being prepared",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      let decisions = 0;
+      const scope = yield* activate(() => {
+        decisions += 1;
+        return {
+          type: "augment",
+          plan: {
+            state: { count: 1 },
+            events: [{ localId: "routed", version: 1, payload: { count: 1 } }],
+            intents: [
+              { type: "related-work.create", key: "review", task: "Review the parent change" },
+            ],
+            jobs: [],
+            result: null,
+          },
+        };
+      });
+      yield* createProject;
+      // A worktree strategy holds the parent in `preparing` until its workspace is bound.
+      const command = {
+        ...create("routing-preparing"),
+        initialMessage: {
+          messageId: MessageId.make("routing-preparing:message"),
+          text: "Review the change",
+          attachments: [],
+          workspaceStrategy: { type: "worktree" as const, baseRef: "main" as const },
+        },
+      };
+      const refusal = yield* orchestrator.dispatch(command).pipe(Effect.flip);
+      assert.strictEqual(refusal._tag, "ThreadPolicyRefusal");
+      if (refusal._tag === "ThreadPolicyRefusal")
+        assert.strictEqual(refusal.reason, "invalid-decision");
+      // Nothing landed: no parent thread, no child, no receipt, no effects.
+      assert.isNull(yield* projections.findThread(command.threadId));
+      assert.isTrue(Option.isNone(yield* receipts.getByCommandId(command.commandId)));
+      assert.isEmpty(yield* outbox.listByCommandId(command.commandId));
+      yield* Scope.close(scope, Exit.void);
+    }).pipe(Effect.provide(layerRuntime("thread-routing-preparing-parent")), Effect.scoped),
+);
