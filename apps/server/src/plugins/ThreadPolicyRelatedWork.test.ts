@@ -223,6 +223,7 @@ it.layer(layerTest)("policy child work persistence", (it) => {
         const legacy = {
           ...staleRun,
           id: RunId.make("provenance:legacy"),
+          ordinal: execution.ordinal + 1,
           userMessageId: MessageId.make("provenance:legacy-message"),
         };
         yield* projections.apply(runEvent(legacy));
