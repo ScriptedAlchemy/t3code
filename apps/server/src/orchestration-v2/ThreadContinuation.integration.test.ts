@@ -304,15 +304,12 @@ const identity = (threadId: ThreadId) => ({
 
 const settle = Effect.fn("ThreadContinuation.integration.settle")(function* (
   threadId: ThreadId,
-  options: { readonly checkpointPending?: boolean; readonly runId?: RunId } = {},
+  options: { readonly checkpointPending?: boolean } = {},
 ) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const sink = yield* EventSink.EventSinkV2;
   const projection = yield* orchestrator.getThreadProjection(threadId);
-  const run =
-    options.runId === undefined
-      ? projection.runs.at(-1)!
-      : projection.runs.find((entry) => entry.id === options.runId)!;
+  const run = projection.runs.at(-1)!;
   const now = yield* DateTime.now;
   const events: OrchestrationV2DomainEvent[] = [
     ...projection.turnItems

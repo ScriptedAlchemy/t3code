@@ -41,7 +41,7 @@ const ContinuationObservationSchema = Schema.Struct({
   commandId: CommandId,
   runOrdinal: Schema.Int.check(Schema.isGreaterThan(0)),
 });
-export type ContinuationObservation = typeof ContinuationObservationSchema.Type;
+type ContinuationObservation = typeof ContinuationObservationSchema.Type;
 
 export interface ContinuationClaim extends ContinuationObservation {
   readonly workerId: string;
@@ -58,7 +58,7 @@ const ContinuationReceiptSchema = Schema.Struct({
 });
 export type ContinuationReceipt = typeof ContinuationReceiptSchema.Type;
 
-export interface ContinuationRecord extends ContinuationObservation {
+interface ContinuationRecord extends ContinuationObservation {
   readonly status: "pending" | "running" | "processed" | "cancelled" | "failed";
   readonly attemptCount: number;
   readonly availableAt: string;
@@ -67,7 +67,7 @@ export interface ContinuationRecord extends ContinuationObservation {
   readonly receipt: ContinuationReceipt | null;
 }
 
-export interface ContinuationTrigger {
+interface ContinuationTrigger {
   readonly stored: OrchestrationV2StoredEvent;
   readonly run: OrchestrationV2Run;
   readonly binding: ThreadPolicyBinding;
@@ -97,9 +97,10 @@ export class ThreadPolicyContinuationStore extends Context.Service<
     readonly capture: (
       triggers: ReadonlyArray<ContinuationTrigger>,
     ) => Effect.Effect<void, ContinuationStoreError>;
-    readonly listReady: (
-      limit?: number,
-    ) => Effect.Effect<ReadonlyArray<ContinuationObservation>, ContinuationStoreError>;
+    readonly listReady: () => Effect.Effect<
+      ReadonlyArray<ContinuationObservation>,
+      ContinuationStoreError
+    >;
     readonly get: (
       observationId: string,
     ) => Effect.Effect<ContinuationRecord | null, ContinuationStoreError>;
@@ -497,7 +498,7 @@ const make = Effect.gen(function* () {
       Effect.mapError(storageError("capture")),
     ),
     listReady: Effect.fn("ThreadPolicyContinuationStore.listReady")(
-      function* (limit = 32) {
+      function* () {
         yield* reconcile;
         const now = DateTime.formatIso(yield* DateTime.now);
         yield* sql`
@@ -511,7 +512,7 @@ const make = Effect.gen(function* () {
               OR (candidate.status = 'running' AND candidate.lease_expires_at <= ${now}))
             AND candidate.attempt_count < ${MAX_ATTEMPTS} AND ${readiness(now)}
           ORDER BY candidate.source_sequence, candidate.observation_id
-          LIMIT ${Math.min(100, Math.max(1, Math.floor(limit)))}
+          LIMIT 32
         `;
         return yield* Effect.forEach(rows, (row) => decodeObservation(row.payload_json));
       },
