@@ -20,6 +20,8 @@ on:
         codex/federated-policy-continuations,
         codex/federated-owned-child-operations,
         codex/federated-owned-child-interruption,
+        codex/federated-initial-child-ownership,
+        codex/federated-policy-lifecycle,
       ]
     paths:
       - .github/workflows/federated-provider-pilot.yml

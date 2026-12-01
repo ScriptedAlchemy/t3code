@@ -123,6 +123,7 @@ export function layerRuntime(
   name: string,
   afterDecision?: () => Effect.Effect<void>,
   adapters: Layer.Layer<ProviderAdapterRegistry.ProviderAdapterRegistryV2> = providerLayer,
+  wrapEventSink?: (sink: EventSink.EventSinkV2Shape) => EventSink.EventSinkV2Shape,
 ) {
   const database = SqlitePersistence.layerMemory;
   const environment = Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
@@ -163,6 +164,7 @@ export function layerRuntime(
     runEffectWorker: false,
     runContinuationWorker: false,
     useRealThreadManagement: true,
+    ...(wrapEventSink === undefined ? {} : { wrapEventSink }),
   }).pipe(
     Layer.provideMerge(
       Layer.mergeAll(
