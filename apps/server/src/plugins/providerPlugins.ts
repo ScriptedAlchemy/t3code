@@ -74,7 +74,7 @@ const Driver = Schema.Struct({
 });
 const decodeDriver = Schema.decodeUnknownSync(Driver);
 
-export type ProviderRemoteLoader = (release: ProviderPluginRelease) => Promise<unknown>;
+type ProviderRemoteLoader = (release: ProviderPluginRelease) => Promise<unknown>;
 
 const loadRemote: ProviderRemoteLoader = async (release) => {
   const { providerNodeShares } = await import("./providerShares.ts");
@@ -158,6 +158,7 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
   const providerPlugins: Array<ServerProviderPlugin> = [];
 
   for (const { enabled, release } of selection.plugins) {
+    const driverKinds = release.providers.map(({ driverKind }) => driverKind);
     // Selection owns the slot even when disabled, incompatible or unavailable.
     for (const provider of release.providers) {
       drivers.delete(provider.driverKind);
@@ -184,14 +185,14 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
       yield* Effect.logInfo("Loaded provider plugin", {
         pluginId: release.pluginId,
         releaseId: release.releaseId,
-        driverKinds: release.providers.map((provider) => provider.driverKind),
+        driverKinds,
       });
     }
     providerPlugins.push({
       pluginId: release.pluginId,
       releaseId: release.releaseId,
       hostApiVersion: release.hostApiVersion,
-      driverKinds: release.providers.map((provider) => provider.driverKind),
+      driverKinds,
       available: contribution !== undefined,
     });
   }
