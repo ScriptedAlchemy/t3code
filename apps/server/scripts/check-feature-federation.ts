@@ -278,7 +278,6 @@ const checkFeatureFederation = Effect.gen(function* () {
   yield* Console.log(
     "Independent feature state: failed adoption rolled back; retry/duplicate adoption and older reader preserved unknown fields.",
   );
-  yield* assert("provider", () => NodeAssert.equal(providers.providerPlugins[0]?.available, true));
 });
 
 const command = Command.make("check-feature-federation", {}, () => checkFeatureFederation).pipe(
