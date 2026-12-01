@@ -16,7 +16,7 @@ import {
 } from "../orchestration-v2/EffectOutbox.ts";
 import type { PinnedDomainRegistration } from "./DomainRegistry.ts";
 
-export interface PinnedTaskRegistration extends PluginTaskEligibility {
+interface PinnedTaskRegistration extends PluginTaskEligibility {
   readonly domain: PinnedDomainRegistration;
   readonly handler: FeatureTaskHandler;
   readonly decodePayload: (payload: unknown) => Effect.Effect<unknown, Schema.SchemaError>;

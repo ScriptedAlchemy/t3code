@@ -195,7 +195,7 @@ const setSource = Effect.fn("ContextProof.setSource")(function* (
   );
 });
 
-export const checkFeatureContextRuntime = Effect.gen(function* () {
+const checkFeatureContextRuntime = Effect.gen(function* () {
   const notesArtifact = yield* acquireContextNotesArtifacts(0);
   const policyArtifact = yield* acquireContextPolicyArtifacts(0);
   // Deliberately select the optional contributor first; host ordering must still put policy first.

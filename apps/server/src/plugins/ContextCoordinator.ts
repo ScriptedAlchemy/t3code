@@ -98,7 +98,8 @@ const render = (entries: ReadonlyArray<Collected>) =>
       ),
     )
     .join("\n\n");
-const byteLength = (value: string) => new TextEncoder().encode(value).byteLength;
+const utf8 = new TextEncoder();
+const byteLength = (value: string) => utf8.encode(value).byteLength;
 
 export const layer = Layer.effect(
   ContextCoordinator,

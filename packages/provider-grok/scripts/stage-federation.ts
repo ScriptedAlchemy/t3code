@@ -18,7 +18,7 @@ class GrokWebArtifactsMissing extends Schema.TaggedError<GrokWebArtifactsMissing
   }
 }
 
-export const stageFederation = Effect.fn("stageGrokFederation")(function* () {
+const stageFederation = Effect.fn("stageGrokFederation")(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const packageRoot = yield* path.fromFileUrl(new URL("../", import.meta.url));
