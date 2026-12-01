@@ -172,7 +172,7 @@ const verifyRelease = Effect.fn("FeatureFederationCheck.verifyRelease")(function
 const stateLayer = (filename: string) =>
   FeatureStateStore.layer.pipe(Layer.provideMerge(SqlitePersistence.layerFromPath(filename)));
 
-export const checkFeatureFederation = Effect.gen(function* () {
+const checkFeatureFederation = Effect.gen(function* () {
   const providerArtifact = yield* Effect.acquireRelease(
     Effect.tryPromise({
       try: () => serveFixtureArtifacts(),
