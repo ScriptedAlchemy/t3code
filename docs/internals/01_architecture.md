@@ -27,6 +27,43 @@ their owning server. An unavailable settings target must never fall back to anot
 **All environments** is an explicit bulk edit of currently connected servers, not a durable global
 default or sync promise.
 
+## Browser and secret provider extension boundary
+
+The [federated extension design](https://chatgpt.com/space/page_924153ab19408191a044e9794562c481)
+requires browser contributions and external vault providers. These are planned host capabilities;
+the existing federation pilot's browser artifacts extend T3's React interface, not the embedded
+browser runtime. The [pilot runbook](../operations/federated-provider-pilot.md) records the current
+implementation boundary.
+
+Federated vault drivers should extend the existing secret-provider catalog and `SecretReference`
+format. Load and validate that catalog before provider-specific settings validation and account
+hydration, without making settings bootstrap depend on the full feature runtime. Preserve provider
+instance IDs, unknown configuration and references while code is missing. Retain unknown config
+on the server and require an explicit public/redacted projection for recognized config. Disabling
+a plugin must not invoke the configured-provider deletion path or silently choose another backend.
+
+Secret selection, vault unlock and permission to consume a value are separate decisions. The host
+owns approval and delivers values only to the intended browser field, process or transport; ordinary
+plugin operations return metadata and receipts. A cached value does not confer permission. Keep
+interactive use leases separate from the settings resolver's existing refresh/cache semantics.
+Read-only vaults cannot replace write/refresh credential flows without an additional declared
+capability. Host authentication and bootstrap keys must remain available before plugins load.
+
+Browser plugins need a typed host facade and UI contribution points around the existing preview,
+not raw Electron, Playwright, CDP or preload access. The host derives the destination from the real
+browser and binds credential use to its environment, profile, tab incarnation, frame/document and
+control ownership. It rechecks after approval/unlock and at the existing action queue before filling.
+Navigation, target replacement, revocation and stale activation invalidate pending use. A lost fill
+acknowledgement is uncertain and must not cause automatic replay. Filling and submission are
+separate actions.
+
+Keep browser execution and vault execution locations explicit. A remote environment cannot silently
+borrow a desktop client's vault. Preserve the current native/streamed preview and guest isolation.
+Values must stay out of plugin state, transcripts and ordinary RPC; stronger protection from agent
+readback also requires mediation of browser observation paths. Trusted native plugins and a website
+that receives a password are not isolated by the credential broker. Chrome extension compatibility
+requires its own proof for the exact packaged browser and extension.
+
 ## Durable intent and side effects
 
 Orchestration state is decided as events, and persisted projections are the source of truth once
