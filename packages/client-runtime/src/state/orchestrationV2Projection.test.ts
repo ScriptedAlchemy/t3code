@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
   BUILTIN_CHAT_POLICY_BINDING,
+  CommandId,
   EventId,
   type ThreadPullRequestLink,
   type OrchestrationV2DomainEvent,
@@ -42,6 +43,23 @@ const run = {
   checkpointId: null,
   contextHandoffId: null,
 } satisfies OrchestrationV2Run;
+
+const policyWork = {
+  parentThreadId: ThreadId.make("policy-parent"),
+  parentRunId: RunId.make("policy-parent-run"),
+  taskId: NodeId.make("policy-task"),
+  owner: {
+    pluginId: "example/review",
+    domainId: "review",
+    kindLocalId: "review",
+    kindContractVersion: "1",
+    bindingRevision: 1,
+    key: "review",
+  },
+  key: "follow-up",
+  commandId: CommandId.make("policy-enqueue"),
+  queuedOrdinal: 0,
+} satisfies NonNullable<OrchestrationV2Run["policyWork"]>;
 
 function commandItem(id: string, output = "done", ordinal = 1): OrchestrationV2TurnItem {
   return {
@@ -109,6 +127,71 @@ const emptyProjection = {
 } as OrchestrationV2ThreadProjection;
 
 describe("applyOrchestrationV2ProjectionEvent", () => {
+  it.each(["run.created", "run.updated"] as const)(
+    "keeps policy ownership released when a delayed %s carries the old owner",
+    (type) => {
+      const owned = { ...run, status: "queued" as const, policyWork };
+      const released = applyOrchestrationV2ProjectionEvent(
+        { ...emptyProjection, runs: [owned] },
+        {
+          id: EventId.make("policy-release"),
+          type: "run.policy-released",
+          threadId,
+          runId,
+          occurredAt: now,
+          payload: { runId },
+        },
+      );
+      expect(released?.runs[0]?.policyWork).toBeUndefined();
+      const next = applyOrchestrationV2ProjectionEvent(released, {
+        id: EventId.make("policy-stale-run"),
+        type,
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: { ...owned, status: "running" },
+      });
+      expect(next?.runs[0]?.policyWork).toBeUndefined();
+      expect(next?.runs[0]?.status).toBe("running");
+      expect(next?.runs[0]?.userMessageId).toBe(owned.userMessageId);
+      expect(owned.policyWork).toBe(policyWork);
+    },
+  );
+
+  it("retains the recorded owner when a lifecycle update omits policy ownership", () => {
+    const next = applyOrchestrationV2ProjectionEvent(
+      { ...emptyProjection, runs: [{ ...run, policyWork }] },
+      {
+        id: EventId.make("policy-owner-omitted"),
+        type: "run.updated",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: { ...run, status: "running" },
+      },
+    );
+    expect(next?.runs[0]?.policyWork).toBe(policyWork);
+    expect(next?.runs[0]?.status).toBe("running");
+  });
+
+  it.each([
+    { threadId: ThreadId.make("different-thread") },
+    { userMessageId: MessageId.make("different-message") },
+  ])("does not transfer policy ownership to changed run identity %j", (identity) => {
+    const next = applyOrchestrationV2ProjectionEvent(
+      { ...emptyProjection, runs: [{ ...run, policyWork }] },
+      {
+        id: EventId.make("policy-owner-identity"),
+        type: "run.updated",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: { ...run, ...identity, policyWork },
+      },
+    );
+    expect(next?.runs[0]?.policyWork).toBeUndefined();
+  });
+
   it("keeps a selected policy when later background events carry an old thread copy", () => {
     const binding = {
       kind: { pluginId: "example/review", localId: "review", contractVersion: "1" },
