@@ -337,6 +337,16 @@ const send = (
   dispatchMode: { type: "queue_after_active" },
 });
 
+const steer = (
+  threadId: ThreadId,
+  id: string,
+  text: string,
+  targetRunId: RunId,
+): Extract<OrchestrationV2Command, { type: "message.dispatch" }> => ({
+  ...send(threadId, id, text),
+  dispatchMode: { type: "steer_active", targetRunId },
+});
+
 const identity = (threadId: ThreadId) => ({
   pluginId: release.pluginId,
   domainId: domain.declaration.localId,
@@ -430,6 +440,7 @@ const makeControlledProvider = Effect.fn("ThreadPolicyChildWork.integration.make
       readonly beforeExact?: Effect.Effect<void>;
       readonly failExact?: boolean;
       readonly supportsExact?: boolean;
+      readonly steers?: boolean;
     } = {},
   ) {
     const driver = ProviderDriverKind.make("codex");
@@ -439,6 +450,9 @@ const makeControlledProvider = Effect.fn("ThreadPolicyChildWork.integration.make
     const genericCalls = yield* Ref.make<
       ReadonlyArray<ProviderAdapter.ProviderAdapterV2InterruptInput>
     >([]);
+    const steerCalls = yield* Ref.make<ReadonlyArray<ProviderAdapter.ProviderAdapterV2SteerInput>>(
+      [],
+    );
     const executions = new Map<
       RunId,
       {
@@ -558,7 +572,10 @@ const makeControlledProvider = Effect.fn("ThreadPolicyChildWork.integration.make
                   providerTurn: turn,
                 });
               }),
-            steerTurn: () => Effect.die("The fixture must not steer another execution."),
+            steerTurn: (input) =>
+              options.steers === true
+                ? Ref.update(steerCalls, (calls) => [...calls, input])
+                : Effect.die("The fixture must not steer another execution."),
             interruptTurn: (input) =>
               Ref.update(genericCalls, (calls) => [...calls, input]).pipe(
                 Effect.andThen(Effect.die("Policy interruption must not use generic Stop.")),
@@ -604,6 +621,7 @@ const makeControlledProvider = Effect.fn("ThreadPolicyChildWork.integration.make
       finish,
       exactCalls,
       genericCalls,
+      steerCalls,
     };
   },
 );
@@ -1217,6 +1235,151 @@ it.effect(
         );
         assert.deepEqual((yield* domains.inspect(identity(active.parentId)))?.state, { count: 3 });
       }).pipe(Effect.provide(layerRuntime("child-work-interrupt", undefined, provider.layer)));
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a user steer into a policy attempt makes a later exact interrupt refused", () =>
+  Effect.gen(function* () {
+    const provider = yield* makeControlledProvider({ steers: true });
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const domains = yield* DomainStore.DomainStore;
+      const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+      const active = yield* seedActivePolicyExecution("child-work-steered", provider);
+      const userSteer = steer(
+        active.childId,
+        "child-work:steer",
+        "Actually, keep going and add tests",
+        active.run.id,
+      );
+      yield* orchestrator.dispatch(userSteer);
+      yield* worker.drain();
+      const steered = yield* orchestrator.getThreadProjection(active.childId);
+      const steeredRun = steered.runs.find((run) => run.id === active.run.id)!;
+      // The steer joins the live turn: same run, same attempt, no policy ownership.
+      assert.strictEqual(steeredRun.status, "running");
+      assert.strictEqual(steeredRun.activeAttemptId, active.attempt.id);
+      assert.strictEqual(steeredRun.userMessageId, active.run.userMessageId);
+      assert.strictEqual(steeredRun.policyWork, undefined);
+      assert.strictEqual((yield* Ref.get(provider.steerCalls)).length, 1);
+      const command = send(active.parentId, "child-work:steered-interrupt", "interrupt");
+      const error = yield* orchestrator.dispatch(command).pipe(Effect.flip);
+      assert.strictEqual(error._tag, "ThreadPolicyRefusal");
+      assert.isTrue(Option.isNone(yield* receipts.getByCommandId(command.commandId)));
+      assert.isEmpty(yield* outbox.listByCommandId(command.commandId));
+      assert.deepEqual(yield* orchestrator.getThreadProjection(active.childId), steered);
+      // The refusal commits no plan, so the domain is unchanged from create + enqueue.
+      assert.deepEqual((yield* domains.inspect(identity(active.parentId)))?.state, { count: 2 });
+      yield* worker.drain();
+      assert.isEmpty(yield* Ref.get(provider.exactCalls));
+      assert.isEmpty(yield* Ref.get(provider.genericCalls));
+      assert.strictEqual(
+        (yield* orchestrator.getThreadProjection(active.childId)).runs.find(
+          (run) => run.id === active.run.id,
+        )?.status,
+        "running",
+      );
+    }).pipe(Effect.provide(layerRuntime("child-work-steered", undefined, provider.layer)));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("a user steer after an exact interrupt is queued leaves the turn running", () =>
+  Effect.gen(function* () {
+    const provider = yield* makeControlledProvider({ steers: true });
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const active = yield* seedActivePolicyExecution("child-work-steered-late", provider);
+      const command = send(active.parentId, "child-work:late-interrupt", "interrupt");
+      yield* orchestrator.dispatch(command);
+      const effects = yield* outbox.listByCommandId(command.commandId);
+      const interrupt = effects.find(
+        (effect) => effect.request.type === "provider-turn.interrupt-exact",
+      );
+      assert.isDefined(interrupt);
+      assert.strictEqual(interrupt?.status, "pending");
+      // The user steers while the interrupt is still queued, before the outbox delivers it.
+      const userSteer = steer(
+        active.childId,
+        "child-work:late-steer",
+        "Wait, add tests first",
+        active.run.id,
+      );
+      yield* orchestrator.dispatch(userSteer);
+      // Ownership is released when the steer commits, before any effect runs.
+      const steered = yield* orchestrator.getThreadProjection(active.childId);
+      assert.strictEqual(
+        steered.runs.find((run) => run.id === active.run.id)?.policyWork,
+        undefined,
+      );
+      yield* worker.drain();
+      assert.strictEqual((yield* Ref.get(provider.steerCalls)).length, 1);
+      // Delivery re-checks ownership and goes stale; the provider is never asked to interrupt.
+      assert.isEmpty(yield* Ref.get(provider.exactCalls));
+      assert.isEmpty(yield* Ref.get(provider.genericCalls));
+      const after = yield* orchestrator.getThreadProjection(active.childId);
+      const run = after.runs.find((candidate) => candidate.id === active.run.id)!;
+      assert.strictEqual(run.status, "running");
+      assert.strictEqual(
+        after.attempts.find((attempt) => attempt.id === active.attempt.id)?.status,
+        "running",
+      );
+      assert.strictEqual(
+        after.messages.find((message) => message.id === userSteer.messageId)?.text,
+        userSteer.text,
+      );
+      assert.notStrictEqual(
+        (yield* outbox.listByCommandId(command.commandId)).find(
+          (effect) => effect.request.type === "provider-turn.interrupt-exact",
+        )?.status,
+        "pending",
+      );
+    }).pipe(Effect.provide(layerRuntime("child-work-steered-late", undefined, provider.layer)));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "a queued user message beside a policy attempt leaves its interrupt authority intact",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* makeControlledProvider({ steers: true });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const active = yield* seedActivePolicyExecution("child-work-beside", provider);
+        // A plain send queues a separate turn; it never joins the policy's live turn.
+        const user = send(active.childId, "child-work:beside-user", "A later user request");
+        yield* orchestrator.dispatch(user);
+        yield* worker.drain();
+        const beside = yield* orchestrator.getThreadProjection(active.childId);
+        const besideRun = beside.runs.find((run) => run.id === active.run.id)!;
+        assert.strictEqual(besideRun.status, "running");
+        assert.deepEqual(besideRun.policyWork, active.run.policyWork);
+        assert.strictEqual(
+          beside.runs.find((run) => run.userMessageId === user.messageId)?.status,
+          "queued",
+        );
+        assert.isEmpty(yield* Ref.get(provider.steerCalls));
+        // The policy still owns its turn, so its exact interrupt is accepted and delivered.
+        const command = send(active.parentId, "child-work:beside-interrupt", "interrupt");
+        yield* orchestrator.dispatch(command);
+        const interrupt = (yield* outbox.listByCommandId(command.commandId)).find(
+          (effect) => effect.request.type === "provider-turn.interrupt-exact",
+        );
+        assert.isDefined(interrupt);
+        yield* worker.drain();
+        assert.strictEqual((yield* Ref.get(provider.exactCalls)).length, 1);
+        assert.strictEqual(
+          (yield* orchestrator.getThreadProjection(active.childId)).runs.find(
+            (run) => run.id === active.run.id,
+          )?.status,
+          "interrupted",
+        );
+      }).pipe(Effect.provide(layerRuntime("child-work-beside", undefined, provider.layer)));
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
