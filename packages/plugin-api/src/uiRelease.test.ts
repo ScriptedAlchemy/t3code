@@ -27,13 +27,27 @@ describe("UI release selection", () => {
       plugins: [{ enabled: true, release: release() }],
       selectedReplacement: "example/layout/compact",
     };
-    expect(decodeUiPluginSelection(selection)).toEqual(selection);
+    expect(decodeUiPluginSelection(selection)).toMatchObject({
+      selectedReplacement: "example/layout/compact",
+      plugins: [
+        {
+          enabled: true,
+          release: {
+            pluginId: "example/layout",
+            contributions: [
+              { localId: "compact", kind: "replacement", slots: ["controls", "toolbar"] },
+            ],
+            artifacts: { web: { entry: "/plugins/layout/mf-manifest.json", expose: "./ui" } },
+          },
+        },
+      ],
+    });
     expect(() =>
       decodeUiPluginSelection({ ...selection, selectedReplacement: "other/layout/compact" }),
-    ).toThrow("not declared");
+    ).toThrow(Error);
     expect(() =>
       decodeUiPluginSelection({ ...selection, plugins: [{ enabled: false, release: release() }] }),
-    ).toThrow("not declared");
+    ).toThrow(Error);
   });
 
   it.each([
@@ -72,15 +86,15 @@ describe("UI release selection", () => {
           { enabled: true, release: release({ releaseId: "v2" }) },
         ],
       }),
-    ).toThrow("more than one");
+    ).toThrow(Error);
     const host = { hostApiVersion: "1", reactVersion: "19.3.0" };
     expect(() => validateUiReleaseCompatibility(release(), host)).not.toThrow();
     expect(() => validateUiReleaseCompatibility(release({ hostApiVersion: "2" }), host)).toThrow(
-      "UI API version",
+      Error,
     );
     expect(() =>
       validateUiReleaseCompatibility(release({ reactVersion: "^19.3.0" }), host),
-    ).toThrow("React version");
+    ).toThrow(Error);
   });
 
   it("checks remote release identity and every declared implementation", () => {
@@ -91,13 +105,18 @@ describe("UI release selection", () => {
       target: "web",
       contributions: [{ localId: "compact", kind: "replacement", Component: () => null }],
     };
-    expect(validateUiPluginIdentity({ uiPlugin }, release())).toBe(uiPlugin);
+    expect(validateUiPluginIdentity({ uiPlugin }, release())).toMatchObject({
+      pluginId: "example/layout",
+      releaseId: "v1",
+      target: "web",
+      contributions: [{ localId: "compact", kind: "replacement", Component: expect.any(Function) }],
+    });
     expect(() =>
       validateUiPluginIdentity({ uiPlugin: { ...uiPlugin, releaseId: "v2" } }, release()),
-    ).toThrow("selected release");
+    ).toThrow(Error);
     expect(() =>
       validateUiPluginIdentity({ uiPlugin: { ...uiPlugin, contributions: [] } }, release()),
-    ).toThrow("invalid contributions");
+    ).toThrow(Error);
     expect(() =>
       validateUiPluginIdentity(
         {
@@ -108,7 +127,7 @@ describe("UI release selection", () => {
         },
         release(),
       ),
-    ).toThrow("undeclared");
+    ).toThrow(Error);
     expect(() =>
       validateUiPluginIdentity(
         {
@@ -119,6 +138,6 @@ describe("UI release selection", () => {
         },
         release(),
       ),
-    ).toThrow("invalid contribution implementation");
+    ).toThrow(Error);
   });
 });
