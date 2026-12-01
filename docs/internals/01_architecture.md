@@ -30,12 +30,12 @@ default or sync promise.
 ## Browser and secret provider extension boundary
 
 The [federated extension design](https://chatgpt.com/space/page_924153ab19408191a044e9794562c481)
-requires browser contributions and external vault providers. These are planned host capabilities;
-the existing federation pilot's browser artifacts extend T3's React interface, not the embedded
-browser runtime. The [pilot runbook](../operations/federated-provider-pilot.md) records the current
-implementation boundary.
+requires browser contributions and external vault providers. Secret-provider artifacts now extend
+the existing server resolver; browser actions and approved filling remain separate capabilities.
+The federation pilot's web artifacts extend T3's React interface. The
+[pilot runbook](../operations/federated-provider-pilot.md) records the implementation boundary.
 
-Federated vault drivers should extend the existing secret-provider catalog and `SecretReference`
+Federated vault drivers extend the existing secret-provider catalog and `SecretReference`
 format. Load and validate that catalog before provider-specific settings validation and account
 hydration, without making settings bootstrap depend on the full feature runtime. Preserve provider
 instance IDs, unknown configuration and references while code is missing. Retain unknown config

@@ -99,6 +99,7 @@
     "@t3tools/plugin-draft-action": "workspace:*",
     "@t3tools/plugin-index-progress": "workspace:*",
     "@t3tools/plugin-thread-context": "workspace:*",
+    "@t3tools/secret-provider-fixture": "workspace:*",
     "@tailwindcss/vite": "^4.0.0",
     "@tanstack/router-plugin": "^1.161.0",
     "@types/canvas-confetti": "1.9.0",

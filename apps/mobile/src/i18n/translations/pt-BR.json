@@ -5833,5 +5833,6 @@
   "f8d74a70cac08a67": "A resposta pode ter sido salva. Verifique o status antes de responder novamente.",
   "b150f9aae62b969a": "Salvando resposta…",
   "064d81c444b9172c": "Esta conexão não pode aprovar nem recusar esta solicitação.",
-  "88f2a0b2c7aee463": "A resposta não foi aceita. A solicitação pode ter mudado."
+  "88f2a0b2c7aee463": "A resposta não foi aceita. A solicitação pode ter mudado.",
+  "972be7e4b4a995a0": "Enter a valid secret reference."
 }

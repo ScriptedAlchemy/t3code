@@ -60,7 +60,11 @@ import {
 } from "@t3tools/shared/serverSettings";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
-import { secretProviderDefinitions } from "./secrets/secretProviderDefinitions.ts";
+import * as SecretProviderCatalog from "./secrets/SecretProviderCatalog.ts";
+import {
+  prepareSecretProviderPatch,
+  publicSecretProviderConfigs,
+} from "./secrets/secretProviderSettings.ts";
 import { watchDirectoryReplacements } from "./watchDirectoryReplacements.ts";
 import {
   readSecretFieldValues,
@@ -160,6 +164,7 @@ export interface SettingsClient {
 export function redactServerSettingsForClient(
   settings: ServerSettings,
   client: SettingsClient,
+  catalog: typeof SecretProviderCatalog.SecretProviderCatalog.Service = SecretProviderCatalog.SecretProviderCatalog.defaultValue(),
 ): ServerSettings {
   const redacted = mapSettingsSecrets(settings, (secret) =>
     secret.sensitive
@@ -174,7 +179,7 @@ export function redactServerSettingsForClient(
       );
   return redactMcpServerSecrets({
     ...shaped,
-    secretProviders: withoutUnknownSecretProviderConfigs(shaped),
+    secretProviders: publicSecretProviderConfigs(shaped.secretProviders, catalog),
     // Older clients decode only "cliproxy" sources and reject the whole settings payload otherwise.
     usageLimitSources: client.httpUsageLimitSources
       ? shaped.usageLimitSources
@@ -197,19 +202,6 @@ function withEchoedSecretReferences(current: ServerSettings, next: ServerSetting
   return mapSettingsSecretValues(next, (value, secretName) =>
     value === SECRET_REDACTED ? (references.get(secretName) ?? value) : value,
   );
-}
-
-// A newer kind's config may hold credentials this build cannot recognize, so it never leaves the server.
-function withoutUnknownSecretProviderConfigs(
-  settings: ServerSettings,
-): ServerSettings["secretProviders"] {
-  return Object.fromEntries(
-    Object.entries(settings.secretProviders).map(([id, entry]) => {
-      if (secretProviderConfigGuards.has(entry.kind)) return [id, entry];
-      const { config: _config, ...envelope } = entry;
-      return [id, envelope];
-    }),
-  ) as ServerSettings["secretProviders"];
 }
 
 export function applyProviderInstanceMutation(
@@ -244,40 +236,6 @@ function setProjectMcpServer(
       },
     },
   };
-}
-
-const secretProviderConfigGuards = new Map(
-  secretProviderDefinitions.definitions.map((definition) => [
-    definition.kind as string,
-    Schema.is(definition.configSchema),
-  ]),
-);
-
-// Rejects a kind this server has not loaded rather than storing a config it cannot check.
-function ensureSecretProviderWritesAllowed(
-  patch: ServerSettingsPatch,
-  settingsPath: string,
-): Effect.Effect<void, ServerSettingsError> {
-  for (const [id, entry] of Object.entries(patch.secretProviders ?? {})) {
-    if (entry === null) continue;
-    const isConfig = secretProviderConfigGuards.get(entry.kind);
-    const problem =
-      isConfig === undefined
-        ? `Unsupported secret provider kind: ${entry.kind}.`
-        : isConfig(entry.config)
-          ? undefined
-          : `Invalid ${entry.kind} config for secret provider ${id}.`;
-    if (problem !== undefined) {
-      return Effect.fail(
-        new ServerSettingsError({
-          settingsPath,
-          operation: "write-secret-provider",
-          cause: new Error(problem),
-        }),
-      );
-    }
-  }
-  return Effect.void;
 }
 
 function ensureProviderInstanceMutationAllowed(
@@ -842,6 +800,7 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const pathService = yield* Path.Path;
   const secretStore = yield* ServerSecretStore.ServerSecretStore;
+  const secretProviders = yield* SecretProviderCatalog.SecretProviderCatalog;
   const sql = yield* SqlClient.SqlClient;
   const {
     settings: managed,
@@ -1666,9 +1625,15 @@ const make = Effect.gen(function* () {
       updateAndPersistSettings(
         patch,
         (current) =>
-          ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-            Effect.as(applyServerSettingsPatch(current, patch)),
-          ),
+          Effect.try({
+            try: () =>
+              applyServerSettingsPatch(
+                current,
+                prepareSecretProviderPatch(current, patch, secretProviders),
+              ),
+            catch: (cause) =>
+              new ServerSettingsError({ settingsPath, operation: "write-secret-provider", cause }),
+          }),
         options,
       ),
     updateProviderInstance: (mutation, patch = {}, options) =>
@@ -1676,9 +1641,17 @@ const make = Effect.gen(function* () {
         patch,
         (current) =>
           Effect.gen(function* () {
-            yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
+            const secretPatch = yield* Effect.try({
+              try: () => prepareSecretProviderPatch(current, patch, secretProviders),
+              catch: (cause) =>
+                new ServerSettingsError({
+                  settingsPath,
+                  operation: "write-secret-provider",
+                  cause,
+                }),
+            });
             yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
-            const patched = applyServerSettingsPatch(current, patch);
+            const patched = applyServerSettingsPatch(current, secretPatch);
             return applyProviderInstanceMutation(patched, mutation);
           }),
         options,

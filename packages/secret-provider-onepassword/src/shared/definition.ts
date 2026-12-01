@@ -35,6 +35,17 @@ export const definition = defineSecretProvider({
   kind: SecretProviderKind.make("one_password"),
   label: "1Password",
   configSchema: OnePasswordSecretProviderConfig,
+  configFields: [
+    {
+      key: "account",
+      label: "Account",
+      description:
+        "The account shorthand, sign-in address without https://, or ID that op account list shows.",
+      placeholder: "my.1password.com",
+      required: true,
+      maxLength: 253,
+    },
+  ],
   isReference: (reference) => reference.length <= MAX_REFERENCE_LENGTH && REFERENCE.test(reference),
   referencePlaceholder: "op://vault/item/field",
   invalidReferenceMessage: "Use a 1Password reference like op://vault/item/field.",

@@ -204,7 +204,12 @@ function CloudChoices({ environment, active, onClose }: Props & { onClose: () =>
     canUseReferences &&
     hasFeatureFlag(environment.serverConfig, "secretProviders") &&
     environment.serverConfig?.secretReferences
-      ? configuredSecretSources(environment.serverConfig.settings.secretProviders, messages)
+      ? configuredSecretSources(
+          environment.serverConfig.settings.secretProviders,
+          messages,
+          environment.serverConfig,
+          { includeUnavailable: true },
+        )
       : [];
   const source = sources.find((candidate) => candidate.id === sourceId);
   const credential =
@@ -450,10 +455,14 @@ function CloudChoices({ environment, active, onClose }: Props & { onClose: () =>
                   {sources.map((candidate) => (
                     <Chip
                       key={candidate.id}
-                      label={candidate.label}
+                      label={
+                        candidate.available
+                          ? candidate.label
+                          : gt("{label} (unavailable)", { label: candidate.label })
+                      }
                       size="small"
                       selected={sourceId === candidate.id}
-                      disabled={saving}
+                      disabled={saving || !candidate.available}
                       onPress={() => {
                         setDraft("");
                         setSourceId(candidate.id);

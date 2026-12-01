@@ -5841,5 +5841,6 @@
   "f8d74a70cac08a67": "The response may have been saved. Check its status before responding again.",
   "b150f9aae62b969a": "Saving response…",
   "064d81c444b9172c": "This connection cannot approve or decline this request.",
-  "88f2a0b2c7aee463": "The response was not accepted. The request may have changed."
+  "88f2a0b2c7aee463": "The response was not accepted. The request may have changed.",
+  "972be7e4b4a995a0": "Enter a valid secret reference."
 }

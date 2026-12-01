@@ -376,7 +376,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     Effect.gen(function* () {
       const settings = yield* decodeServerSettings({
         secretProviders: {
-          personal: { kind: "one_password", label: "Personal", config: { account: "my" } },
+          personal: {
+            kind: "one_password",
+            label: "Personal",
+            config: { account: "my", privateField: "not-public" },
+          },
           vault: { kind: "openbao", label: "Vault", config: { token: "bao-token" } },
         },
       });
@@ -407,6 +411,98 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         assert.deepInclude(yield* write(entry), { operation: "write-secret-provider" });
       }
       assert.deepStrictEqual((yield* service.getSettings).secretProviders, {});
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect(
+    "edits public vault configuration without losing hidden fields or unavailable provider envelopes",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const personal = SecretProviderId.make("personal");
+        const external = SecretProviderId.make("external");
+        yield* fs.writeFileString(
+          config.settingsPath,
+          JSON.stringify({
+            secretProviders: {
+              [personal]: {
+                kind: "one_password",
+                label: "Personal",
+                config: { account: "my", retainedHint: "private-metadata" },
+              },
+              [external]: {
+                kind: "future_vault",
+                label: "External",
+                config: { privateToken: "private-token" },
+              },
+            },
+          }),
+        );
+        const current = yield* service.getSettings;
+        const visible = ServerSettingsModule.redactServerSettingsForClient(current, {
+          secretReferences: true,
+        });
+        assert.deepStrictEqual(visible.secretProviders[personal]?.config, { account: "my" });
+        assert.isUndefined(visible.secretProviders[external]?.config);
+        yield* service.updateSettings({
+          secretProviders: {
+            [personal]: { ...current.secretProviders[personal]!, config: { account: "work" } },
+            [external]: visible.secretProviders[external]!,
+          },
+        });
+        const saved = yield* service.getSettings;
+        assert.deepStrictEqual(saved.secretProviders[personal]?.config, {
+          account: "work",
+          retainedHint: "private-metadata",
+        });
+        assert.deepStrictEqual(saved.secretProviders[external], current.secretProviders[external]);
+        const failed = yield* service
+          .updateSettings({
+            secretProviders: {
+              [personal]: {
+                ...saved.secretProviders[personal]!,
+                config: { account: "other", retainedHint: "overwrite" },
+              },
+            },
+          })
+          .pipe(Effect.result);
+        assert.equal(failed._tag, "Failure");
+        assert.deepStrictEqual(
+          (yield* service.getSettings).secretProviders[personal],
+          saved.secretProviders[personal],
+        );
+        const switched = yield* service
+          .updateSettings({
+            secretProviders: {
+              [personal]: visible.secretProviders[external]!,
+            },
+          })
+          .pipe(Effect.result);
+        assert.equal(switched._tag, "Failure");
+        const persisted = yield* decodeServerSettingsJson(
+          yield* fs.readFileString(config.settingsPath),
+        );
+        assert.deepStrictEqual(persisted.secretProviders, saved.secretProviders);
+      }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("creates secret providers with ids that also name inherited object properties", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const ids = ["constructor", "toString", "valueOf"].map((id) => SecretProviderId.make(id));
+      const instances = Object.fromEntries(
+        ids.map((id) => [id, { kind: "one_password", label: id, config: { account: "my" } }]),
+      );
+      yield* service.updateSettings(
+        yield* decodeServerSettingsPatch({ secretProviders: instances }),
+      );
+      const saved = yield* service.getSettings;
+      for (const id of ids) {
+        assert.isTrue(Object.hasOwn(saved.secretProviders, id));
+        assert.deepStrictEqual(saved.secretProviders[id], instances[id]);
+      }
     }).pipe(Effect.provide(layerServerSettings())),
   );
 

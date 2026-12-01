@@ -199,7 +199,12 @@ export function CloudVoiceConfiguration({
     canUseReferences &&
     hasFeatureFlag(environment.serverConfig, "secretProviders") &&
     environment.serverConfig?.secretReferences
-      ? configuredSecretSources(environment.serverConfig.settings?.secretProviders ?? {}, messages)
+      ? configuredSecretSources(
+          environment.serverConfig.settings?.secretProviders ?? {},
+          messages,
+          environment.serverConfig,
+          { includeUnavailable: true },
+        )
       : [];
   const reference =
     isSecretReference(existing) && sources.some((s) => s.id === existing.provider)

@@ -444,11 +444,30 @@ This is a controlled-provider proof in packaged Linux Electron. It does not clai
 
 ## Browser and secret provider extension boundary
 
-The pilot's `web` artifacts contribute to T3's interface. They do not extend an embedded browser
-session or register a vault driver. T3's existing external secret references and 1Password driver
-are statically registered; the current plugin API does not expose a federated secret catalog,
-browser action slots or an approved credential-fill operation. LastPass is not available through
-this pilot.
+The pilot loads independent Node secret-provider artifacts through Module Federation before
+settings validation and provider hydration. Set `T3CODE_SECRET_PROVIDER_PLUGINS` to a format-1
+secret-provider selection for the owning server. Its selected release supplies public field and
+reference metadata; its Node artifact supplies the driver. Settings and client configuration use
+the existing transport, and the resolver calls the loaded driver directly. The configured provider
+IDs and references keep their existing format. Selection changes take effect on server restart.
+
+Build and exercise the independent vault fixture with:
+
+```bash
+vp run --filter @t3tools/secret-provider-fixture build:federation
+node apps/server/scripts/check-federated-secret-provider.ts
+```
+
+The checker uses synthetic credentials, persistent isolated settings and the real provider
+instance registry. It checks selected, disabled, missing, incompatible and restored artifacts;
+retained ownership/configuration/references; public configuration redaction; existing local
+credentials and 1Password configuration; and refusal to reuse a closed catalog's cached value.
+The fixture has no private host imports. The generic Settings browser test configures the fixture,
+retains a failed save, selects its reference and preserves that reference across unavailability.
+
+The pilot's `web` artifacts contribute to T3's interface. Browser action slots, approved credential
+filling and LastPass are still separate capabilities. This read-only catalog does not replace
+writable credential stores or automatically migrate existing credentials.
 
 The [architecture](../internals/01_architecture.md#browser-and-secret-provider-extension-boundary)
 defines the host boundary, and the

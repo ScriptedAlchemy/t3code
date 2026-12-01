@@ -10021,25 +10021,12 @@
   "a8fad08ceff4e04f": "Wyłączone zadania pozostają zapisane, ale się nie uruchamiają.",
   "af3bf76ebab013ff": "Zapisany sekret, wprowadź nową wartość, aby go zastąpić",
   "6d5cbb6a55929e77": "Nie ustawiono",
-  "6855de06fd5c0e7f": "Podaj nazwę.",
-  "eb91d60b57d46345": "Podaj konto 1Password.",
   "67678fd68bb24d27": "Nazwa musi zawierać co najmniej jedną literę lub cyfrę.",
   "fe6fc15c3bb8022e": "Dostawca sekretów o tej nazwie już istnieje.",
   "0c816bce39329beb": "Edytuj {label}",
-  "02f531b974fc3dd5": "Dodaj dostawcę 1Password",
   "acbf0b4710755dc1": "Osobiste",
   "bc714daca44e1826": "Zapisz zmiany",
-  "787b3fff435313e4": [
-    "Zmienne dostawcy w ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " mogą odczytywać z niej wartości po nazwie. Wartości są odczytywane za pomocą CLI op na tym serwerze przy uruchamianiu dostawcy."
-  ],
   "daf8daec701f0863": "Konto",
-  "c3d6c8494c7d4b8f": "Skrót konta, adres logowania bez https:// lub identyfikator pokazywany przez op account list.",
   "afa8b4a2e025dd36": "Wartość",
   "13f8f1e086293635": "Źródło {label}",
   "4579dce838e7c0a3": "Nie udało się połączyć z serwerem",
@@ -10053,9 +10040,7 @@
   "f7b9aef971c1ce37": "Sprawdź {label}",
   "3e3cabe47b0b5c07": "Głos · {provider}",
   "cd90b098a17bca20": "Nie skonfigurowano żadnych dostawców sekretów.",
-  "1c9374501ee389d3": "Dodaj konto 1Password, a następnie wybierz je jako źródło zmiennej dostawcy.",
   "382541febe15f472": "Przełącz widoczność konta",
-  "40426afd511710f8": "Nieobsługiwany dostawca ({kind})",
   "69dc1b9968c66243": [
     "Zaktualizuj T3 Code na ",
     {
@@ -13253,5 +13238,26 @@
   "f8d74a70cac08a67": "Odpowiedź mogła zostać zapisana. Sprawdź jej stan przed ponownym udzieleniem odpowiedzi.",
   "b150f9aae62b969a": "Zapisywanie odpowiedzi…",
   "064d81c444b9172c": "To połączenie nie pozwala zatwierdzić ani odrzucić tej prośby.",
-  "88f2a0b2c7aee463": "Odpowiedź nie została przyjęta. Prośba mogła się zmienić."
+  "88f2a0b2c7aee463": "Odpowiedź nie została przyjęta. Prośba mogła się zmienić.",
+  "0aef6ed72724ccc3": "This secret provider is unavailable.",
+  "b2e0fc1db95dc732": "Enter a name of up to 64 characters.",
+  "1fb4b02292168a75": "Enter {field}.",
+  "c8a770e8260d6a30": "Use at most {count} characters.",
+  "a118c278889fed9d": "Check this value.",
+  "9b1ae7fd3cf2b193": "Add a secret provider",
+  "8507539c9b467db5": "Secret provider type",
+  "7a13ae3b70a050fb": "{label} (unavailable)",
+  "b11d9dac8bbeab8a": [
+    "Secrets are read by the selected provider on ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ". Saved settings keep a reference to the value."
+  ],
+  "9c3cadd160139f46": "The provider was not saved. Check the settings and try again.",
+  "a4a2e0534e01bf2c": "This secret provider is unavailable. The saved reference is retained.",
+  "e001044a680a0f91": "Add an available secret provider, then pick it as the source of a provider variable.",
+  "5afab7c9258a168d": "{label} is unavailable. Saved configuration and references are retained."
 }

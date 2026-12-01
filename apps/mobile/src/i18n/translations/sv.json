@@ -5839,5 +5839,6 @@
   "f8d74a70cac08a67": "Svaret kan ha sparats. Kontrollera dess status innan du svarar igen.",
   "b150f9aae62b969a": "Sparar svar…",
   "064d81c444b9172c": "Den här anslutningen kan inte godkänna eller avslå begäran.",
-  "88f2a0b2c7aee463": "Svaret accepterades inte. Begäran kan ha ändrats."
+  "88f2a0b2c7aee463": "Svaret accepterades inte. Begäran kan ha ändrats.",
+  "972be7e4b4a995a0": "Enter a valid secret reference."
 }

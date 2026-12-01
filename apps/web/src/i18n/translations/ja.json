@@ -9967,24 +9967,12 @@
   "a8fad08ceff4e04f": "無効にしたタスクは保存されたままですが、実行されません。",
   "af3bf76ebab013ff": "保存済みのシークレットです。置き換えるには新しい値を入力してください",
   "6d5cbb6a55929e77": "未設定",
-  "6855de06fd5c0e7f": "名前を入力してください。",
-  "eb91d60b57d46345": "1Password アカウントを入力してください。",
   "67678fd68bb24d27": "名前には英字か数字を 1 文字以上含めてください。",
   "fe6fc15c3bb8022e": "この名前のシークレットプロバイダーはすでに存在します。",
   "0c816bce39329beb": "{label} を編集",
-  "02f531b974fc3dd5": "1Password プロバイダーを追加",
   "acbf0b4710755dc1": "個人",
   "bc714daca44e1826": "変更を保存",
-  "787b3fff435313e4": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " のプロバイダー変数は、名前を指定してここから値を読み取れます。値はプロバイダーの起動時に、そのサーバー上の op CLI で読み取られます。"
-  ],
   "daf8daec701f0863": "アカウント",
-  "c3d6c8494c7d4b8f": "op account list に表示されるアカウントの短縮名、https:// を除いたサインインアドレス、または ID。",
   "afa8b4a2e025dd36": "値",
   "13f8f1e086293635": "{label} のソース",
   "4579dce838e7c0a3": "サーバーに接続できませんでした",
@@ -9998,9 +9986,7 @@
   "f7b9aef971c1ce37": "{label} を確認",
   "3e3cabe47b0b5c07": "音声 · {provider}",
   "cd90b098a17bca20": "シークレットプロバイダーが設定されていません。",
-  "1c9374501ee389d3": "1Password アカウントを追加してから、プロバイダー変数のソースとして選択してください。",
   "382541febe15f472": "アカウントの表示を切り替え",
-  "40426afd511710f8": "未対応のプロバイダー ({kind})",
   "69dc1b9968c66243": [
     "シークレットプロバイダーを管理するには、",
     {
@@ -13181,5 +13167,26 @@
   "f8d74a70cac08a67": "回答が保存されている可能性があります。再度回答する前に状態を確認してください。",
   "b150f9aae62b969a": "回答を保存中…",
   "064d81c444b9172c": "この接続では、このリクエストを承認または拒否できません。",
-  "88f2a0b2c7aee463": "回答は受け付けられませんでした。リクエストが変更された可能性があります。"
+  "88f2a0b2c7aee463": "回答は受け付けられませんでした。リクエストが変更された可能性があります。",
+  "0aef6ed72724ccc3": "This secret provider is unavailable.",
+  "b2e0fc1db95dc732": "Enter a name of up to 64 characters.",
+  "1fb4b02292168a75": "Enter {field}.",
+  "c8a770e8260d6a30": "Use at most {count} characters.",
+  "a118c278889fed9d": "Check this value.",
+  "9b1ae7fd3cf2b193": "Add a secret provider",
+  "8507539c9b467db5": "Secret provider type",
+  "7a13ae3b70a050fb": "{label} (unavailable)",
+  "b11d9dac8bbeab8a": [
+    "Secrets are read by the selected provider on ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ". Saved settings keep a reference to the value."
+  ],
+  "9c3cadd160139f46": "The provider was not saved. Check the settings and try again.",
+  "a4a2e0534e01bf2c": "This secret provider is unavailable. The saved reference is retained.",
+  "e001044a680a0f91": "Add an available secret provider, then pick it as the source of a provider variable.",
+  "5afab7c9258a168d": "{label} is unavailable. Saved configuration and references are retained."
 }
