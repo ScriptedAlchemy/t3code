@@ -301,7 +301,7 @@ try {
         await dialog.getByRole("button", { name: "Next", exact: true }).click();
         await dialog.getByRole("button", { name: "Next", exact: true }).click();
         await dialog
-          .getByRole("textbox", { name: fieldNames[0], exact: true })
+          .getByRole("textbox", { name: fieldNames[0]!, exact: true })
           .waitFor({ state: "visible" });
         await page.screenshot({ path: NodePath.join(artifactsDir, `${evidenceName}-add.png`) });
       } else {
