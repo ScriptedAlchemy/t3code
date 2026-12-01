@@ -39,9 +39,11 @@ import * as CodexClient from "effect-codex-app-server/client";
 import * as CodexReplay from "effect-codex-app-server/replay";
 import * as CodexError from "effect-codex-app-server/errors";
 import type * as CodexSchema from "effect-codex-app-server/schema";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as FileSystem from "effect/FileSystem";
@@ -2037,9 +2039,32 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           "stale",
         );
         assert.lengthOf(calls, 0);
-        const result = yield* interrupt(target).pipe(Effect.exit, Effect.forkScoped);
+        const clock = yield* Clock.Clock;
+        const confirmationTimers = yield* Queue.unbounded<{
+          readonly duration: Duration.Duration;
+          readonly elapsed: Deferred.Deferred<void>;
+        }>();
+        const confirmationClock: Clock.Clock = {
+          ...clock,
+          sleep: (duration) =>
+            Effect.gen(function* () {
+              const elapsed = yield* Deferred.make<void>();
+              yield* Queue.offer(confirmationTimers, { duration, elapsed });
+              yield* Deferred.await(elapsed);
+            }),
+        };
+        const interruptTarget = interrupt(target).pipe(
+          Effect.provideService(Clock.Clock, outcome === "timeout" ? confirmationClock : clock),
+        );
+        const expireConfirmation = Effect.gen(function* () {
+          // The confirmation timer starts after the native request response, not its send hook.
+          const timer = yield* Queue.take(confirmationTimers);
+          assert.equal(Duration.toMillis(timer.duration), 10_000);
+          yield* Deferred.succeed(timer.elapsed, undefined);
+        });
+        const result = yield* interruptTarget.pipe(Effect.exit, Effect.forkScoped);
         yield* Deferred.await(requested);
-        if (outcome === "timeout") yield* TestClock.adjust("11 seconds");
+        if (outcome === "timeout") yield* expireConfirmation;
         const exit = yield* Fiber.join(result);
         assert.deepEqual(calls, [{ threadId: nativeThreadId, turnId: nativeTurnId }]);
         if (outcome !== "timeout") {
@@ -2055,8 +2080,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           if (Exit.isFailure(exit))
             assert.match(Cause.pretty(exit.cause), /ProviderAdapterInterruptTimeoutError/);
           assert.isEmpty(harness.terminalEvents());
-          const replay = yield* interrupt(target).pipe(Effect.exit, Effect.forkScoped);
-          yield* TestClock.adjust("11 seconds");
+          const replay = yield* interruptTarget.pipe(Effect.exit, Effect.forkScoped);
+          yield* expireConfirmation;
           assert.isTrue(Exit.isFailure(yield* Fiber.join(replay)));
           assert.lengthOf(
             calls,
