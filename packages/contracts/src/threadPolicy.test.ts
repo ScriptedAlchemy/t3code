@@ -28,6 +28,7 @@ const decodeBinding = Schema.decodeUnknownSync(ThreadPolicyBinding);
 const bindingJson = Schema.fromJsonString(ThreadPolicyBinding);
 const encodeBindingJson = Schema.encodeSync(bindingJson);
 const decodeBindingJson = Schema.decodeUnknownSync(bindingJson);
+const isTurnItem = Schema.is(OrchestrationV2TurnItem);
 const decodeHistoryInput = Schema.decodeUnknownSync(ThreadPolicyHistoryInput);
 const decodeWorkOwner = Schema.decodeUnknownSync(ThreadPolicyWorkOwner, {
   onExcessProperty: "error",
@@ -76,7 +77,7 @@ describe("thread policy wire compatibility", () => {
     });
     expect(notice).toMatchObject({ type: "system_notice", policyInterrupt: marker });
     expect(
-      Schema.is(OrchestrationV2TurnItem)({
+      isTurnItem({
         ...notice,
         startedAt: DateTime.makeUnsafe(now),
         completedAt: DateTime.makeUnsafe(now),
