@@ -367,25 +367,19 @@ const isThreadPolicyOperationError = Schema.is(ThreadPolicyOperationError);
 const isPolicyThreadNotFound = Schema.is(ProjectionStoreThreadNotFoundError);
 const hasErrorCause = Schema.is(Schema.Struct({ cause: Schema.Unknown }));
 
-function threadPolicyRefusalCause(error: unknown): ThreadPolicyRefusal | undefined {
+function wrappedCause<T>(error: unknown, isTarget: (value: unknown) => value is T): T | undefined {
   let current = error;
   for (let depth = 0; depth < 8; depth += 1) {
-    if (isThreadPolicyRefusal(current)) return current;
+    if (isTarget(current)) return current;
     if (!hasErrorCause(current)) return undefined;
     current = current.cause;
   }
   return undefined;
 }
 
-function threadPolicyOperationCause(error: unknown): ThreadPolicyOperationError | undefined {
-  let current = error;
-  for (let depth = 0; depth < 8; depth += 1) {
-    if (isThreadPolicyOperationError(current)) return current;
-    if (!hasErrorCause(current)) return undefined;
-    current = current.cause;
-  }
-  return undefined;
-}
+const threadPolicyRefusalCause = (error: unknown) => wrappedCause(error, isThreadPolicyRefusal);
+const threadPolicyOperationCause = (error: unknown) =>
+  wrappedCause(error, isThreadPolicyOperationError);
 
 const scopedPolicyRequestCodec = Schema.fromJsonString(ThreadPolicyRebindRequest);
 const encodeScopedPolicyRequest = Schema.encodeEffect(scopedPolicyRequestCodec);
