@@ -13,9 +13,12 @@ import {
   UsageLimitSourceConfig,
   type UsageLimitSourceId,
   isSecretReference,
+  isSecretSetting,
   secretSettingsFields,
 } from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
+import * as SchemaAST from "effect/SchemaAST";
 import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
 import { cursorClient } from "@t3tools/provider-cursor/client";
 import { grokClient } from "@t3tools/provider-grok/client";
@@ -49,6 +52,28 @@ const providerSecretFields = new Map([
       [definition.driverKind, secretSettingsFields(definition.settingsSchema)] as const,
   ),
 ]);
+/**
+ * Secret fields of drivers a provider plugin contributes. The catalog registers them once its
+ * artifact loads, and they stay known after the artifact becomes unavailable, so a stored secret
+ * is never handed back as plain text while the plugin cannot be loaded.
+ */
+const rememberedProviderSecretFields = new Map<string, ReadonlyArray<string>>();
+
+export function rememberProviderSecretFields(driverKind: string, configSchema: Schema.Top): void {
+  const ast = configSchema.ast;
+  const fields = SchemaAST.isObjects(ast)
+    ? ast.propertySignatures.flatMap((property) =>
+        typeof property.name === "string" && isSecretSetting(Schema.make(property.type))
+          ? [property.name]
+          : [],
+      )
+    : [];
+  rememberedProviderSecretFields.set(driverKind, fields);
+}
+
+const providerSecretFieldsFor = (driver: string): ReadonlyArray<string> =>
+  providerSecretFields.get(driver) ?? rememberedProviderSecretFields.get(driver) ?? [];
+
 const usageLimitSecretFields = secretSettingsFields(UsageLimitSourceConfig);
 const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
 const voiceSecretFields = secretSettingsFields(CloudSpeechCredentials);
@@ -175,7 +200,7 @@ function mapSecretFieldGroups(
             ? {
                 config: mapFields(
                   config as Record<string, unknown>,
-                  providerSecretFields.get(instance.driver) ?? [],
+                  providerSecretFieldsFor(instance.driver),
                   (field, serverHost) =>
                     `provider-config-${encode(instanceId)}-${encode(instance.driver)}-${encode(field)}` +
                     (serverHost === null ? "" : `-${encode(serverHost)}`),
