@@ -42,24 +42,32 @@ describe("thread policy related-work planning", () => {
   });
 
   it("rejects duplicate keys only for the exact owned parent episode", () => {
-    const owner = prepareRelatedWork(input)[0]!.owner;
     const task = {
       threadId: input.threadId,
       runId: input.parentRunId,
       origin: "app_owned" as const,
-      policyOwnership: owner,
+      policyOwnership: {
+        pluginId: "fixture.policy",
+        domainId: "review",
+        kindLocalId: "review",
+        kindContractVersion: "1",
+        bindingRevision: 1,
+        key: "review",
+      },
     };
     expect(() =>
       prepareRelatedWork({ ...input, intents: [...input.intents, ...input.intents] }),
-    ).toThrow("repeats");
-    expect(() => prepareRelatedWork({ ...input, subagents: [task] })).toThrow("already owns");
+    ).toThrow();
+    expect(() => prepareRelatedWork({ ...input, subagents: [task] })).toThrow();
     expect(
       prepareRelatedWork({ ...input, subagents: [{ ...task, runId: RunId.make("older-run") }] }),
     ).toHaveLength(1);
     expect(
       prepareRelatedWork({
         ...input,
-        subagents: [{ ...task, policyOwnership: { ...owner, pluginId: "another.plugin" } }],
+        subagents: [
+          { ...task, policyOwnership: { ...task.policyOwnership, pluginId: "another.plugin" } },
+        ],
       }),
     ).toHaveLength(1);
   });

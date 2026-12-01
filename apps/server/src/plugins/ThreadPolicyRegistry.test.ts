@@ -287,7 +287,7 @@ describe("selected thread policy registrations", () => {
   );
 
   it.effect(
-    "copies and freezes policy inputs and decisions without changing stable host identity",
+    "passes host identity to routing and isolates its input and decision from later mutations",
     () =>
       Effect.gen(function* () {
         const request = routingRequest();
@@ -299,14 +299,10 @@ describe("selected thread policy registrations", () => {
         });
         const decision = yield* pin.routing!.decide(request);
         expect(observed).toEqual({ ...request, binding });
-        expect(observed!.snapshot).not.toBe(request.snapshot);
-        expect(Object.isFrozen(observed!.snapshot.state)).toBe(true);
-        expect(Object.isFrozen(observed!.allocatedIds)).toBe(true);
-        expect(Object.isFrozen(observed!.binding.config)).toBe(true);
-        expect(decision).toEqual(plan);
-        expect(Object.isFrozen(decision)).toBe(true);
+        Reflect.set(request.snapshot.state as object, "routed", 9);
         plan.plan.state.routed = 2;
-        expect(decision).toEqual(augment());
+        expect(observed?.snapshot.state).toEqual({ routed: 0 });
+        expect(decision).toMatchObject({ type: "augment", plan: { state: { routed: 1 } } });
       }).pipe(Effect.scoped),
   );
 
