@@ -95,7 +95,7 @@ describe("RPC authorization scopes", () => {
 
   it.effect("requires read permission before dispatching a plugin operation", () =>
     Effect.gen(function* () {
-      let invoked = false;
+      const dispatched: string[] = [];
       const group = WsRpcGroup.omit(
         ...[...WsRpcGroup.requests.keys()].filter(
           (
@@ -107,14 +107,11 @@ describe("RPC authorization scopes", () => {
       const handlers = group.toLayer({
         [WS_METHODS.pluginsInvoke]: ({ requestId }) =>
           Effect.sync(() => {
-            invoked = true;
-            return { requestId, value: null };
+            dispatched.push(requestId);
+            return { requestId, value: "Thread context" };
           }),
       });
-      const client = yield* RpcTest.makeClient(group).pipe(
-        Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthSettingsWriteScope]))),
-      );
-      const error = yield* client[WS_METHODS.pluginsInvoke]({
+      const input = {
         pluginId: "example/context",
         releaseId: "v1",
         generation: "generation",
@@ -127,12 +124,25 @@ describe("RPC authorization scopes", () => {
           threadId: ThreadId.make("thread:scope"),
         },
         input: {},
-      }).pipe(Effect.flip);
+      };
+      const denied = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthSettingsWriteScope]))),
+      );
+      const error = yield* denied[WS_METHODS.pluginsInvoke](input).pipe(Effect.flip);
       expect(error).toMatchObject({
         _tag: "EnvironmentAuthorizationError",
         requiredPermission: AuthOrchestrationReadScope,
       });
-      expect(invoked).toBe(false);
+      expect(dispatched).toEqual([]);
+
+      const allowed = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope]))),
+      );
+      expect(yield* allowed[WS_METHODS.pluginsInvoke](input)).toEqual({
+        requestId: "request:scope",
+        value: "Thread context",
+      });
+      expect(dispatched).toEqual(["request:scope"]);
     }).pipe(Effect.scoped),
   );
 
