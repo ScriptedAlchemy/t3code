@@ -964,11 +964,12 @@ it.effect("Stop interrupts a live turn behind a steer its policy refused", () =>
       const parked = yield* outbox.get(steerEffectId);
       assert.isTrue(Option.exists(parked, (effect) => effect.status === "pending"));
 
-      yield* orchestrator.dispatch({
+      const stop = {
         type: "thread.stop",
         commandId: CommandId.make("policy-steer-stop:stop"),
         threadId,
-      });
+      } satisfies OrchestrationV2Command;
+      yield* orchestrator.dispatch(stop);
       // This provider never confirms Stop, so the interrupt gives up waiting at its bound.
       const drained = yield* Effect.forkChild(worker.drain());
       yield* TestClock.adjust("2 seconds");
@@ -976,6 +977,63 @@ it.effect("Stop interrupts a live turn behind a steer its policy refused", () =>
       const stopped = yield* orchestrator.getThreadProjection(threadId);
       assert.strictEqual(stopped.runs.find((run) => run.id === liveRun.id)?.status, "interrupted");
       assert.strictEqual(Option.getOrThrow(yield* outbox.get(steerEffectId)).status, "cancelled");
+
+      yield* activate();
+      const nextTurnRunning = yield* watch(
+        (event) => event.type === "provider-turn.updated" && event.payload.status === "running",
+      );
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("policy-steer-stop:later"),
+        threadId,
+        createdBy: "user",
+        creationSource: "web",
+        messageId: MessageId.make("policy-steer-stop:later"),
+        text: "Start later user work",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* worker.drain();
+      yield* Fiber.join(nextTurnRunning);
+      const later = yield* orchestrator.getThreadProjection(threadId);
+      const laterRun = later.runs.find((run) => run.status === "running");
+      assert.isDefined(laterRun);
+      if (laterRun === undefined) return;
+      const laterTurn = later.providerTurns.find(
+        (turn) => turn.runAttemptId === laterRun.activeAttemptId,
+      );
+      assert.isDefined(laterTurn);
+      if (laterTurn === undefined) return;
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("policy-steer-stop:later-steer"),
+        threadId,
+        createdBy: "user",
+        creationSource: "web",
+        messageId: MessageId.make("policy-steer-stop:later-steer"),
+        text: "Steer later user work",
+        attachments: [],
+        dispatchMode: { type: "steer_active", targetRunId: laterRun.id },
+      });
+      const laterSteerId = `effect:policy-steer-stop:later-steer:provider-turn.steer:${laterTurn.id}`;
+      assert.strictEqual(Option.getOrThrow(yield* outbox.get(laterSteerId)).status, "pending");
+      assert.isTrue((yield* orchestrator.dispatch(stop)).replayed);
+      const stale = yield* orchestrator
+        .dispatch({
+          type: "run.interrupt",
+          commandId: CommandId.make("policy-steer-stop:stale-interrupt"),
+          threadId,
+          runId: liveRun.id,
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(stale._tag, "OrchestratorDispatchError");
+      assert.strictEqual(Option.getOrThrow(yield* outbox.get(laterSteerId)).status, "pending");
+      assert.strictEqual(
+        (yield* orchestrator.getThreadProjection(threadId)).runs.find(
+          (run) => run.id === laterRun.id,
+        )?.status,
+        "running",
+      );
     }).pipe(Effect.provide(layerRuntime));
   }),
 );
