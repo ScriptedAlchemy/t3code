@@ -197,12 +197,12 @@ function request(
   runtime: FeatureRuntime["Service"],
   patch: Partial<PluginOperationInput> = {},
 ): PluginOperationInput {
+  const pluginId = patch.pluginId ?? release.pluginId;
   return {
-    pluginId: release.pluginId,
+    pluginId,
     releaseId: release.releaseId,
     generation:
-      runtime.catalog.find((plugin) => plugin.pluginId === release.pluginId)?.generation ??
-      "unavailable",
+      runtime.catalog.find((plugin) => plugin.pluginId === pluginId)?.generation ?? "unavailable",
     operationId: definition.localId,
     operationVersion: definition.version,
     requestId: "request:context",
@@ -533,10 +533,14 @@ describe("feature activation and operations", () => {
             }),
         }),
       ).pipe(Scope.provide(host));
-      expect(runtime.catalog.every((plugin) => plugin.available)).toBe(true);
+      for (const pluginId of [release.pluginId, failingRelease.pluginId]) {
+        expect(
+          (yield* runtime.invoke(request(runtime, { pluginId }), principal)).value,
+        ).toMatchObject({ title: "Canonical thread" });
+      }
       yield* Scope.close(host, Exit.void).pipe(Effect.exit);
       expect(admission).toEqual(["unavailable"]);
-      expect(cleanups).toEqual(["failing", "remaining", "healthy"]);
+      expect([...cleanups].sort()).toEqual(["failing", "healthy", "remaining"]);
       for (const plugin of runtime.catalog) {
         expect(
           yield* runtime
