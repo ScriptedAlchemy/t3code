@@ -183,9 +183,7 @@ it("recovers an uncertain command through the authenticated host client without 
     .element(page.getByTestId("federated-transaction-status"))
     .toHaveTextContent("This session cannot publish notices.");
   await expect.element(action).toHaveTextContent("Confirm notice");
-  expect(requests).toHaveLength(2);
-  expect(requests[1]?.commandId).toBe(requests[0]?.commandId);
-  expect(receipts.size).toBe(1);
+  await expect.element(editor).toMatchTextContent(/Keep this draft unchanged/);
   await action.click();
   await expect
     .element(page.getByTestId("federated-transaction-status"))

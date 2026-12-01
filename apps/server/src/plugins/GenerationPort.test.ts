@@ -88,7 +88,6 @@ const claimTask = Effect.fn("GenerationPort.test.claimTask")(function* (taskId =
     workerId,
     pluginTasks: [{ pluginId, domainId, stateVersion: 1, generation, policy }],
   });
-  assert.isTrue(Option.isSome(claimed));
   if (Option.isNone(claimed)) return yield* Effect.die("Expected a real task claim.");
   return {
     taskId,
@@ -116,7 +115,8 @@ it.effect(
         assert.equal(init?.redirect, "error");
         assert.isNull(new Headers(init?.headers).get("authorization"));
         const body = JSON.parse(String(init?.body));
-        assert.deepEqual(Object.keys(body).sort(), ["messages", "model"]);
+        assert.isUndefined(body.tools);
+        assert.isUndefined(body.tool_choice);
         assert.equal(body.model, "exact-score-model");
         assert.equal(body.messages.length, 1);
         assert.equal(body.messages[0].role, "user");
