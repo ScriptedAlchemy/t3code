@@ -9,6 +9,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { afterEach, vi } from "vite-plus/test";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
@@ -17,6 +18,10 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import { ServerActivation } from "../serverActivation.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+
+const scheduledTaskLayer = ScheduledTaskService.layer.pipe(
+  Layer.provide(ThreadCommandExecutor.layer),
+);
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -35,7 +40,7 @@ const dependencies = Layer.mergeAll(
   Layer.mock(ThreadManagementService.ThreadManagementService)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),
 );
-const serviceLayer = ScheduledTaskService.layer.pipe(Layer.provide(dependencies));
+const serviceLayer = scheduledTaskLayer.pipe(Layer.provide(dependencies));
 const decodeInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
 const input = {
   commandId: "interval-duration",
@@ -135,7 +140,7 @@ it.effect.each([
 );
 
 // Each launch takes two minutes, so a manual run can start before the run time and end after it.
-const slowLaunchLayer = ScheduledTaskService.layer.pipe(
+const slowLaunchLayer = scheduledTaskLayer.pipe(
   Layer.provide(
     Layer.merge(
       dependencies,
@@ -230,9 +235,7 @@ it.effect.each([
           });
         }),
       );
-      const layer = ScheduledTaskService.layer.pipe(
-        Layer.provide(Layer.merge(dependencies, writeMidSave)),
-      );
+      const layer = scheduledTaskLayer.pipe(Layer.provide(Layer.merge(dependencies, writeMidSave)));
       yield* Effect.gen(function* () {
         const service = yield* ScheduledTaskService.ScheduledTaskService;
         const worktree = { type: "worktree", baseRef: "main" };
@@ -300,7 +303,7 @@ it.effect("reports the stored task when the row was replaced during the run", ()
         });
       }),
     );
-    const layer = ScheduledTaskService.layer.pipe(
+    const layer = scheduledTaskLayer.pipe(
       Layer.provide(Layer.merge(dependencies, replaceRowDuringLaunch)),
     );
     yield* Effect.gen(function* () {

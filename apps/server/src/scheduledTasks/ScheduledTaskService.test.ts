@@ -29,6 +29,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import { OrchestratorDispatchError } from "../orchestration-v2/Orchestrator.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
@@ -36,6 +37,10 @@ import * as ManagedProjectFolders from "../project/ManagedProjectFolders.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+
+const scheduledTaskLayer = ScheduledTaskService.layer.pipe(
+  Layer.provide(ThreadCommandExecutor.layer),
+);
 
 const isScheduledTaskError = Schema.is(ScheduledTaskError);
 
@@ -199,7 +204,7 @@ it.effect(
         Effect.gen(function* () {
           yield* Layer.build(
             Layer.provideMerge(
-              ScheduledTaskService.layer,
+              scheduledTaskLayer,
               Layer.mergeAll(
                 ManagedPolicy.layerTest(),
                 Layer.mock(ThreadLaunchService.ThreadLaunchService)({
@@ -293,7 +298,7 @@ it.effect(
         Effect.gen(function* () {
           yield* Layer.build(
             Layer.provideMerge(
-              ScheduledTaskService.layer,
+              scheduledTaskLayer,
               Layer.mergeAll(
                 ManagedPolicy.layerTest(),
                 Layer.mock(ThreadLaunchService.ThreadLaunchService)({
@@ -357,7 +362,7 @@ it.effect("thread cleanup notifies subscribers and a finishing run cannot recrea
     const subscribed = yield* Deferred.make<void>();
     const running = yield* Deferred.make<void>();
     const removed = yield* Deferred.make<void>();
-    const layer = ScheduledTaskService.layer.pipe(
+    const layer = scheduledTaskLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
           ManagedPolicy.layerTest(),
@@ -432,7 +437,7 @@ it.effect.each([
     const ended = yield* Deferred.make<void>();
     const sent = yield* Ref.make("");
     const run = { id: "run:2", status: outcome.status, rootNodeId: "node:root" };
-    const layer = ScheduledTaskService.layer.pipe(
+    const layer = scheduledTaskLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
           ManagedPolicy.layerTest(),
@@ -523,7 +528,7 @@ it.effect("a one-time task is removed once its turn completes", () =>
     const ended = yield* Deferred.make<void>();
     const sent = yield* Ref.make("");
     const run = { id: "run:1", status: "completed", rootNodeId: "node:root" };
-    const layer = ScheduledTaskService.layer.pipe(
+    const layer = scheduledTaskLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
           ManagedPolicy.layerTest(),
@@ -595,7 +600,7 @@ it.effect("a paused one-time task run by hand before its time is kept", () =>
     const outcomeRead = yield* Deferred.make<void>();
     const sent = yield* Ref.make("");
     const run = { id: "run:1", status: "completed", rootNodeId: "node:root" };
-    const layer = ScheduledTaskService.layer.pipe(
+    const layer = scheduledTaskLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
           ManagedPolicy.layerTest(),
@@ -661,7 +666,7 @@ it.effect("a bound run follows its thread when promotion moves it mid-send", () 
     // Saving reads it first. Then the rebind lands, and the promotion commits between the shell
     // read and the retry.
     const shellProjects = yield* Ref.make([promoted, scratch, promoted]);
-    const layer = ScheduledTaskService.layer.pipe(
+    const layer = scheduledTaskLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
           ManagedPolicy.layerTest(),
@@ -731,7 +736,7 @@ it.effect("a fresh-session task launches one thread, then starts each later run 
     const launches = yield* Ref.make(0);
     const sends = yield* Ref.make<Array<{ threadId: ThreadId; freshContext?: boolean }>>([]);
     const launched = ThreadId.make("thread:fresh-session-task");
-    const layer = ScheduledTaskService.layer.pipe(
+    const layer = scheduledTaskLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
           ManagedPolicy.layerTest(),
@@ -830,7 +835,7 @@ it.effect("an unbound task's launch carries its name as a chosen title", () =>
       Array<{ readonly title: string; readonly titleRenamed: boolean | undefined }>
     >([]);
     const launched = ThreadId.make("thread:named-task");
-    const layer = ScheduledTaskService.layer.pipe(
+    const layer = scheduledTaskLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
           ManagedPolicy.layerTest(),
@@ -893,7 +898,7 @@ it.effect("a refused dispatch records its refusal, and opaque causes stay generi
       [new Error("private-nested-secret"), generic],
     ] as const;
     const failure = yield* Ref.make<unknown>(undefined);
-    const layer = ScheduledTaskService.layer.pipe(
+    const layer = scheduledTaskLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
           ManagedPolicy.layerTest(),
@@ -940,7 +945,7 @@ it.effect("a refused dispatch records its refusal, and opaque causes stay generi
 
 it.effect("a first run whose thread was deleted before it bound removes the task", () =>
   Effect.gen(function* () {
-    const layer = ScheduledTaskService.layer.pipe(
+    const layer = scheduledTaskLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
           ManagedPolicy.layerTest(),
@@ -993,7 +998,7 @@ it.effect.each(["recreated under the same id", "moved to another project"] as co
     Effect.gen(function* () {
       const launching = yield* Deferred.make<void>();
       const proceed = yield* Deferred.make<void>();
-      const layer = ScheduledTaskService.layer.pipe(
+      const layer = scheduledTaskLayer.pipe(
         Layer.provide(
           Layer.mergeAll(
             ManagedPolicy.layerTest(),
@@ -1054,7 +1059,7 @@ it.effect.each(["recreated under the same id", "moved to another project"] as co
 
 it.effect("refuses saving an enabled task above the policy ceiling", () =>
   Effect.gen(function* () {
-    const layer = ScheduledTaskService.layer.pipe(
+    const layer = scheduledTaskLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
           ManagedPolicy.layerTest({
@@ -1137,7 +1142,7 @@ it.effect("checks a task's destination thread only when the destination changes"
       ]),
     );
     const consumed = yield* Ref.make(0);
-    const layer = ScheduledTaskService.layer.pipe(
+    const layer = scheduledTaskLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
           ManagedPolicy.layerTest(),
@@ -1215,7 +1220,7 @@ it.effect("checks a task's destination thread only when the destination changes"
 it.effect("a run interrupted right after it reserves the task does not block the next run", () =>
   Effect.gen(function* () {
     const launches = yield* Ref.make(0);
-    const layer = ScheduledTaskService.layer.pipe(
+    const layer = scheduledTaskLayer.pipe(
       Layer.provide(
         Layer.mergeAll(
           ManagedPolicy.layerTest(),
@@ -1285,7 +1290,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const strategies = yield* Ref.make<Array<unknown>>([]);
-      const layer = ScheduledTaskService.layer.pipe(
+      const layer = scheduledTaskLayer.pipe(
         Layer.provide(
           Layer.mergeAll(
             ManagedPolicy.layerTest(),

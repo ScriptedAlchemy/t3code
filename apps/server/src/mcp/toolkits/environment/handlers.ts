@@ -6,6 +6,7 @@ import {
   OrchestratorMcpFailure,
   type ProjectId,
   type SecretRef,
+  type SecretRequestError,
   type ServerSettings,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -87,7 +88,7 @@ interface McpServerInput {
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
 
-const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function* (
+const mcpServerEntries = Effect.fn("EnvironmentToolkit.mcpServerEntries")(function* (
   server: McpServerInput,
   existing: McpServerEntry | undefined,
   projectId: ProjectId | undefined,
@@ -104,7 +105,7 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
   const entries = Object.entries(
     (server.command === undefined ? server.headers : server.env) ?? {},
   );
-  // Keys are stored per transport (env or header), so one survives only on the same transport.
+  // A retained value belongs to its current transport. Recheck against fresh settings at commit.
   const transport = existing?.transport;
   const sameTransport =
     transport !== undefined && (server.command !== undefined) === (transport.type === "stdio");
@@ -113,7 +114,6 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
       (variable) => (variable.sensitive && variable.value !== "" ? [variable.name] : []),
     ),
   );
-  // Checked before any secretRef is used: each one is good for a single save.
   for (const [name, value] of entries) {
     if (typeof value === "string") continue;
     if ("stored" in value && !stored.has(name)) {
@@ -123,22 +123,31 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
       return yield* invalid("A `secretRef` can only be used from the thread that asked for it.");
     }
   }
-  const secretRequests = yield* SecretRequests.SecretRequests;
+  return entries;
+});
+
+const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function* (
+  server: McpServerInput,
+  existing: McpServerEntry | undefined,
+  projectId: ProjectId | undefined,
+  resolved: ReadonlyMap<SecretRef, string>,
+) {
+  const entries = yield* mcpServerEntries(server, existing, projectId);
   const variables = yield* Effect.forEach(
     entries,
-    ([name, value]): Effect.Effect<McpServerVariable, OrchestratorMcpFailure> =>
-      typeof value === "string"
-        ? Effect.succeed({ name, value, sensitive: false })
-        : "stored" in value
-          ? Effect.succeed({ name, value: "", sensitive: true, valueRedacted: true })
-          : secretRequests.consume({ ref: value.secretRef, projectId: projectId! }).pipe(
-              Effect.mapError((error) => invalid(error.message)),
-              Effect.map((secret) => ({
-                name,
-                value: (value.prefix ?? "") + secret,
-                sensitive: true,
-              })),
-            ),
+    ([name, value]): Effect.Effect<McpServerVariable, OrchestratorMcpFailure> => {
+      if (typeof value === "string") return Effect.succeed({ name, value, sensitive: false });
+      if ("stored" in value)
+        return Effect.succeed({ name, value: "", sensitive: true, valueRedacted: true });
+      const secret = resolved.get(value.secretRef);
+      return secret === undefined
+        ? Effect.fail(invalid("The approved secret is no longer available."))
+        : Effect.succeed({
+            name,
+            value: (value.prefix ?? "") + secret,
+            sensitive: true,
+          });
+    },
   );
   return {
     enabled: server.enabled ?? true,
@@ -160,9 +169,10 @@ const projectServerEntry = Effect.fn("EnvironmentToolkit.projectServerEntry")(fu
   existing: McpServerProjectOverride | undefined,
   inherited: McpServerConfig | undefined,
   projectId: ProjectId | undefined,
+  resolved: ReadonlyMap<SecretRef, string>,
 ) {
   if (server.command !== undefined || server.url !== undefined) {
-    return yield* mcpServerConfig(server, existing, projectId);
+    return yield* mcpServerConfig(server, existing, projectId, resolved);
   }
   if (server.args !== undefined || server.env !== undefined || server.headers !== undefined) {
     return yield* invalid(
@@ -266,41 +276,93 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
     Effect.gen(function* () {
       const scope = yield* McpInvocationContext.McpInvocationContext;
       const executor = yield* ThreadCommandExecutor.ThreadCommandExecutor;
-      const update = Effect.gen(function* () {
-        const { caller } = yield* check;
-        const { settings } = yield* access;
-        const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
-        if (projectId !== undefined) {
-          yield* requireProject(projectId);
-          const entry =
+      const secretRequests = yield* SecretRequests.SecretRequests;
+      const { caller } = yield* check;
+      const { settings } = yield* access;
+      const initial = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+      if (projectId !== undefined) yield* requireProject(projectId);
+      const existing =
+        projectId === undefined
+          ? initial.mcpServers[name]
+          : initial.projectSettingsOverrides[projectId]?.mcpServers?.[name];
+      let entries: ReadonlyArray<readonly [string, McpValue]> = [];
+      if (server !== null) {
+        if (projectId !== undefined && server.command === undefined && server.url === undefined) {
+          yield* projectServerEntry(
+            server,
+            existing,
+            initial.mcpServers[name],
+            caller?.projectId,
+            new Map<SecretRef, string>(),
+          );
+        } else {
+          entries = yield* mcpServerEntries(server, existing, caller?.projectId);
+        }
+      }
+      const inputs = entries.flatMap(([, value]) =>
+        typeof value === "string" || !("secretRef" in value)
+          ? []
+          : [{ ref: value.secretRef, projectId: caller!.projectId, caller: scope.thread }],
+      );
+      // Vault work must not hold the lock Stop needs. Every approval stays monitored
+      // through this callback, including while the final write waits for the lock.
+      const save = (
+        values: ReadonlyArray<string>,
+        validate: Effect.Effect<void, SecretRequestError>,
+      ) => {
+        const resolved = new Map<SecretRef, string>(
+          inputs.map((input, index) => [input.ref, values[index]!]),
+        );
+        const update = Effect.gen(function* () {
+          const { caller: currentCaller } = yield* check;
+          const current = yield* settings.getSettings.pipe(Effect.mapError(unavailable));
+          if (projectId !== undefined) {
+            yield* requireProject(projectId);
+            const entry =
+              server === null
+                ? null
+                : yield* projectServerEntry(
+                    server,
+                    current.projectSettingsOverrides[projectId]?.mcpServers?.[name],
+                    current.mcpServers[name],
+                    currentCaller?.projectId,
+                    resolved,
+                  );
+            yield* validate;
+            const saved = yield* settings
+              .updateProjectMcpServer(projectId, name, entry)
+              .pipe(Effect.mapError(unavailable));
+            return mcpServersView(saved.projectSettingsOverrides[projectId]?.mcpServers ?? {});
+          }
+          const config =
             server === null
               ? null
-              : yield* projectServerEntry(
+              : yield* mcpServerConfig(
                   server,
-                  current.projectSettingsOverrides[projectId]?.mcpServers?.[name],
                   current.mcpServers[name],
-                  caller?.projectId,
+                  currentCaller?.projectId,
+                  resolved,
                 );
+          const patch: { readonly [key in McpServerName]: McpServerConfig | null } = {
+            [name]: config,
+          };
+          yield* validate;
           const saved = yield* settings
-            .updateProjectMcpServer(projectId, name, entry)
+            .updateSettings({ mcpServers: patch })
             .pipe(Effect.mapError(unavailable));
-          return mcpServersView(saved.projectSettingsOverrides[projectId]?.mcpServers ?? {});
-        }
-        const config =
-          server === null
-            ? null
-            : yield* mcpServerConfig(server, current.mcpServers[name], caller?.projectId);
-        const patch: { readonly [key in McpServerName]: McpServerConfig | null } = {
-          [name]: config,
-        };
-        const saved = yield* settings
-          .updateSettings({ mcpServers: patch })
-          .pipe(Effect.mapError(unavailable));
-        return mcpServersView(saved.mcpServers);
-      });
-      return yield* scope.thread === undefined
-        ? update
-        : executor.withLock(scope.thread.threadId, update);
+          return mcpServersView(saved.mcpServers);
+        });
+        return scope.thread === undefined
+          ? update
+          : executor.withLock(scope.thread.threadId, update);
+      };
+      return yield* (
+        inputs.length === 0 ? save([], Effect.void) : secretRequests.withConsumed(inputs, save)
+      ).pipe(
+        Effect.mapError((error) =>
+          error._tag === "SecretRequestError" ? invalid(error.message) : error,
+        ),
+      );
     }),
   ),
 });

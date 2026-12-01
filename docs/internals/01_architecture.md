@@ -46,6 +46,19 @@ Secret selection, vault unlock and permission to consume a value are separate de
 owns approval and delivers values only to the intended browser field, process or transport; ordinary
 plugin operations return metadata and receipts. A cached value does not confer permission. Keep
 interactive use leases separate from the settings resolver's existing refresh/cache semantics.
+
+An interactive approval belongs to its original request, authenticated grantor and execution
+lifetime. The broker reads the selected driver afresh and keeps that approval active through the
+final privileged write. Do not hold the thread command lock while waiting for a vault: Stop must
+remain able to cancel the request. Relevant configuration changes invalidate approval even when
+an account is changed back; unrelated settings writes must not invalidate the approved sink itself.
+Existing consumers retain their own credential storage contracts after delivery. This boundary
+does not authorize browser credential fill.
+
+Federation loads implementations into their execution process. Drivers call server services
+directly, and UI contributions call typed renderer host interfaces. Crossing to another process
+or machine uses the existing T3 transport; these hooks do not introduce a plugin RPC layer.
+
 Read-only vaults cannot replace write/refresh credential flows without an additional declared
 capability. Host authentication and bootstrap keys must remain available before plugins load.
 

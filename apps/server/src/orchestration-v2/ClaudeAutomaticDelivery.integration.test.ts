@@ -46,6 +46,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ThreadLaunchService from "./ThreadLaunchService.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
@@ -337,6 +338,7 @@ it.effect.each(deliveries)(
           }).pipe(
             Effect.provide(
               ScheduledTaskService.layer.pipe(
+                Layer.provide(ThreadCommandExecutor.layer),
                 Layer.provide(ThreadManagementService.layer),
                 Layer.provide(ServerSettings.layerTest()),
                 Layer.provide(

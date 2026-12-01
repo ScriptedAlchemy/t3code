@@ -510,6 +510,62 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect(
+    "secret-use fences survive unrelated writes but never restore after relevant replacements",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const secretProviderId = SecretProviderId.make("approval-vault");
+        const providerInstanceId = ProviderInstanceId.make("codex");
+        const projectId = ProjectId.make("approval-project");
+        const selection = { secretProviderId, providerInstanceId, projectId };
+        const provider = {
+          kind: SecretProviderKind.make("one_password"),
+          label: "Personal",
+          config: { account: "one" },
+        };
+        yield* service.updateSettings({ secretProviders: { [secretProviderId]: provider } });
+        const original = yield* service.getSecretUseSnapshot(selection);
+        // Every write reloads and decodes the file, so this also exercises fresh object allocation.
+        yield* service.updateSettings({ enableAgentBrowserAccess: true });
+        const unrelated = yield* service.getSecretUseSnapshot(selection);
+        assert.equal(unrelated.revision, original.revision);
+        assert.notStrictEqual(unrelated.settings, original.settings);
+        yield* service.updateSettings({ secretProviders: { [secretProviderId]: provider } });
+        const replaced = yield* service.getSecretUseSnapshot(selection);
+        assert.notEqual(replaced.revision, original.revision);
+        for (const enabled of [false, true]) {
+          yield* service.updateSettings({
+            projectSettingsOverrides: {
+              [projectId]: {
+                providerInstances: { [providerInstanceId]: { enabled } },
+              },
+            },
+          });
+        }
+        const restored = yield* service.getSecretUseSnapshot(selection);
+        assert.notEqual(restored.revision, replaced.revision);
+        const instance = restored.settings.providerInstances[providerInstanceId];
+        yield* service.updateProviderInstance({
+          operation: "upsert",
+          instanceId: providerInstanceId,
+          instance: {
+            ...(instance ?? { driver: ProviderDriverKind.make("codex") }),
+            enabled: false,
+          },
+        });
+        yield* service.updateProviderInstance(
+          instance === undefined
+            ? { operation: "remove", instanceId: providerInstanceId }
+            : { operation: "upsert", instanceId: providerInstanceId, instance },
+        );
+        assert.notEqual(
+          (yield* service.getSecretUseSnapshot(selection)).revision,
+          restored.revision,
+        );
+      }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("saves through a symlinked settings file without replacing the link", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;

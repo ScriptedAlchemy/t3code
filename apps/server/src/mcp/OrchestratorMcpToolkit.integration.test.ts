@@ -32,12 +32,13 @@ import { CodexOrchestratorReplayHarness } from "../orchestration-v2/Adapters/Cod
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
-import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as ApprovedSecretUse from "../secrets/ApprovedSecretUse.ts";
 import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import {
@@ -283,8 +284,9 @@ describe("orchestrator MCP toolkit", () => {
         ),
         Layer.provideMerge(
           SecretRequests.layer.pipe(
+            Layer.provide(ThreadCommandExecutor.layer),
             Layer.provide(layerMemorySecretStore),
-            Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+            Layer.provide(Layer.mock(ApprovedSecretUse.ApprovedSecretUse)({})),
             Layer.provide(layerOrchestration),
           ),
         ),

@@ -30,6 +30,7 @@ on:
         codex/federated-policy-approval-visibility,
         codex/federated-browser-secret-design,
         codex/federated-secret-catalog,
+        codex/federated-approved-secret-use,
       ]
     paths:
       - .github/workflows/federated-provider-pilot.yml
@@ -120,6 +121,7 @@ on:
       - apps/server/src/ws.ts
       - apps/server/src/serverSettings*
       - apps/server/src/secrets/**
+      - apps/server/src/scheduledTasks/**
       - apps/server/src/settingsSecrets*
       - apps/server/src/policy/**
       - apps/server/src/processRunner*
@@ -230,6 +232,7 @@ jobs:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
+          fetch-depth: 2
           sparse-checkout: |
             /*
             !/.repos/
@@ -245,6 +248,33 @@ jobs:
         uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/evals...
+
+      - name: Check formatting and lint for changed sources
+        shell: bash
+        env:
+          CHANGE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
+        run: |
+          git diff --name-only --diff-filter=ACMR -z "$CHANGE_BASE_SHA" HEAD > "$RUNNER_TEMP/federated-changed-paths"
+          format_files=()
+          lint_files=()
+          while IFS= read -r -d '' source_path; do
+            case "$source_path" in
+              *.ts|*.tsx|*.mts|*.cts|*.js|*.jsx|*.mjs|*.cjs|*.json|*.jsonc|*.yaml|*.yml|*.md) format_files+=("$source_path") ;;
+            esac
+            case "$source_path" in
+              *.ts|*.tsx|*.mts|*.cts|*.js|*.jsx|*.mjs|*.cjs) lint_files+=("$source_path") ;;
+            esac
+          done < "$RUNNER_TEMP/federated-changed-paths"
+          if [ "${#format_files[@]}" -gt 0 ]; then
+            if ! vp fmt --check "${format_files[@]}"; then
+              vp fmt "${format_files[@]}"
+              git diff --no-ext-diff --no-color -- "${format_files[@]}"
+              exit 1
+            fi
+          fi
+          if [ "${#lint_files[@]}" -gt 0 ]; then
+            vp lint --report-unused-disable-directives "${lint_files[@]}"
+          fi
 
       - name: Typecheck the affected packages
         id: typecheck
@@ -327,6 +357,16 @@ jobs:
           src/plugins/providerPlugins.test.ts
           src/plugins/providerOwnership.test.ts
           src/secrets/SecretProviderCatalog.test.ts
+          src/secrets/ApprovedSecretUse.test.ts
+          src/secrets/SecretRequests.test.ts
+          src/mcp/toolkits/environment/handlers.test.ts
+          src/mcp/OrchestratorMcpToolkit.integration.test.ts
+          src/scheduledTasks/ScheduledTaskService.test.ts
+          src/scheduledTasks/ScheduledTaskService.webhook.test.ts
+          src/scheduledTasks/ScheduledTaskService.schedule.test.ts
+          src/scheduledTasks/ScheduledTaskService.interval.test.ts
+          src/orchestration-v2/runtimeLayer.test.ts
+          src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts
           src/plugins/FeatureRuntime.test.ts
           src/plugins/FeatureStateStore.test.ts
           src/plugins/DomainCommit.test.ts
