@@ -58,16 +58,14 @@ const mapDomainReason = (error: DomainStore.DomainError): ThreadPolicyRefusal["r
   }
 };
 
-const compileStateValidator = (domain: FeatureDomainImplementation) =>
-  Schema.decodeUnknownResult(domain.state);
 const stateValidators = new WeakMap<
   FeatureDomainImplementation,
-  ReturnType<typeof compileStateValidator>
+  (input: unknown) => Result.Result<unknown, Schema.SchemaError>
 >();
 const stateValidatorFor = (domain: FeatureDomainImplementation) => {
   const existing = stateValidators.get(domain);
   if (existing !== undefined) return existing;
-  const compiled = compileStateValidator(domain);
+  const compiled = Schema.decodeUnknownResult(domain.state);
   stateValidators.set(domain, compiled);
   return compiled;
 };
