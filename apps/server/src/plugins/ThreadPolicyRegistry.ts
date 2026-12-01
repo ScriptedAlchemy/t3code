@@ -210,6 +210,24 @@ const requestForRelease = (
   };
 };
 
+// A refusal carries no plan. Each control needs the release format that introduced it.
+const requestsUnsupportedWork = (
+  decision: FeatureThreadRoutingDecision | FeatureThreadContinuationDecision,
+  supportsRelatedWork: boolean,
+  supportsRelatedWorkInterrupts: boolean,
+  supportsInitialRelatedWork: boolean,
+) =>
+  decision.type !== "refused" &&
+  decision.plan.intents.some(
+    (intent) =>
+      (!supportsRelatedWork &&
+        (intent.type === "related-work.enqueue" || intent.type === "related-work.cancel")) ||
+      (!supportsRelatedWorkInterrupts && intent.type === "related-work.interrupt") ||
+      (!supportsInitialRelatedWork &&
+        intent.type === "related-work.create" &&
+        intent.initialExecutionKey !== undefined),
+  );
+
 const validRelatedWork = (
   input: Pick<FeatureThreadRoutingRequest, "relatedWork" | "revisions" | "snapshot">,
 ) => {
@@ -393,16 +411,11 @@ const make = Effect.gen(function* () {
               if (!registration.isCurrent())
                 return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
               if (
-                decision.type !== "refused" &&
-                decision.plan.intents.some(
-                  (intent) =>
-                    (!supportsRelatedWork &&
-                      (intent.type === "related-work.enqueue" ||
-                        intent.type === "related-work.cancel")) ||
-                    (!supportsRelatedWorkInterrupts && intent.type === "related-work.interrupt") ||
-                    (!supportsInitialRelatedWork &&
-                      intent.type === "related-work.create" &&
-                      intent.initialExecutionKey !== undefined),
+                requestsUnsupportedWork(
+                  decision,
+                  supportsRelatedWork,
+                  supportsRelatedWorkInterrupts,
+                  supportsInitialRelatedWork,
                 )
               )
                 return yield* new ThreadPolicyDecisionError({ reason: "invalid-decision" });
@@ -478,16 +491,11 @@ const make = Effect.gen(function* () {
               if (!registration.isCurrent())
                 return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
               if (
-                decision.type !== "refused" &&
-                decision.plan.intents.some(
-                  (intent) =>
-                    (!supportsRelatedWork &&
-                      (intent.type === "related-work.enqueue" ||
-                        intent.type === "related-work.cancel")) ||
-                    (!supportsRelatedWorkInterrupts && intent.type === "related-work.interrupt") ||
-                    (!supportsInitialRelatedWork &&
-                      intent.type === "related-work.create" &&
-                      intent.initialExecutionKey !== undefined),
+                requestsUnsupportedWork(
+                  decision,
+                  supportsRelatedWork,
+                  supportsRelatedWorkInterrupts,
+                  supportsInitialRelatedWork,
                 )
               )
                 return yield* new ThreadPolicyDecisionError({ reason: "invalid-decision" });
