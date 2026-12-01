@@ -57,7 +57,10 @@ import * as FinalizationContributions from "../plugins/FinalizationContributions
 import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
 import * as ThreadPolicyApprovalStore from "../plugins/ThreadPolicyApprovalStore.ts";
 import * as PolicyApproval from "./PolicyApproval.ts";
-import type { ContinuationReadSet } from "../plugins/ThreadPolicyContinuation.ts";
+import type {
+  CapturedContinuationApproval,
+  ContinuationReadSet,
+} from "../plugins/ThreadPolicyContinuation.ts";
 const isDomainError = Schema.is(DomainStore.DomainError);
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
@@ -245,19 +248,24 @@ export interface EventSinkV2Shape {
     readonly approvalProposal?: {
       readonly record: ThreadPolicyApprovalStore.StoredApproval;
       readonly plan: DomainPlanner.CompiledDomainPlan;
+      readonly continuationClaim?: ThreadPolicyContinuationStore.ContinuationClaim;
     };
     readonly approvalResolution?: {
       readonly request: ThreadPolicyApprovalRespondRequest;
       readonly principal: string;
       readonly sourceCommandId: CommandId;
       readonly status: Exclude<ThreadPolicyApproval["status"], "pending">;
+      readonly continuation?: {
+        readonly outcome: "complete" | "continue";
+        readonly followupRunId?: RunId;
+      };
     };
     readonly approvalExpiryScope?: ThreadPolicyScope;
     readonly domainPlan?: DomainPlanner.CompiledDomainPlan;
     /** The host consumes the observation in the same transaction as its decision. */
     readonly continuation?: {
       readonly claim: ThreadPolicyContinuationStore.ContinuationClaim;
-      readonly outcome: ThreadPolicyContinuationStore.ContinuationReceipt["outcome"];
+      readonly outcome: "complete" | "continue" | "refused";
       readonly followupRunId?: RunId;
       readonly isCurrent: () => boolean;
       readonly readSet?: ContinuationReadSet;
@@ -1330,6 +1338,7 @@ const layerBase: Layer.Layer<
           if (resolution !== undefined) {
             if (
               approvals === undefined ||
+              input.continuation !== undefined ||
               input.commandType !== "thread.policy.approval.respond" ||
               input.commandId !== resolution.request.commandId ||
               input.threadId !== resolution.request.scope.threadId
@@ -1376,6 +1385,7 @@ const layerBase: Layer.Layer<
                   )
                     return false;
                   const payload = PolicyApproval.readPayload(proposal);
+                  if (!("routing" in payload)) return false;
                   return PolicyApproval.matchesSource(stored, {
                     command: payload.command,
                     principal: proposal.requestingPrincipal,
@@ -1398,6 +1408,14 @@ const layerBase: Layer.Layer<
           const commitNow = yield* DateTime.now;
           const resolvedAt = DateTime.formatIso(commitNow);
           let resolvingApproval: ThreadPolicyApprovalStore.StoredApproval | undefined;
+          let approvedContinuation:
+            | {
+                readonly identity: ThreadPolicyContinuationStore.ContinuationApprovalIdentity;
+                readonly capture: CapturedContinuationApproval;
+                readonly outcome: "complete" | "continue";
+                readonly followupRunId?: RunId;
+              }
+            | undefined;
           if (resolution !== undefined && approvals !== undefined) {
             const record = yield* approvals.get(
               resolution.request.proposalId,
@@ -1445,9 +1463,32 @@ const layerBase: Layer.Layer<
               return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
             if (
               resolution.status !== "approved" &&
-              (input.events.length > 0 || input.effects.length > 0)
+              (input.events.length > 0 ||
+                input.effects.length > 0 ||
+                resolution.continuation !== undefined)
             )
               return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
+            if (resolution.status === "stale") {
+              const payload = yield* Effect.try({
+                try: () => PolicyApproval.readPayload(record),
+                catch: () => new ThreadPolicyOperationError({ code: "invalid-input" }),
+              });
+              if ("continuation" in payload) {
+                if (continuations === undefined)
+                  return yield* new ThreadPolicyOperationError({ code: "unavailable" });
+                // A temporary provider-side blocker can arrive between preparation reads.
+                // It must not turn a captured decision into a terminal stale result.
+                if (
+                  (yield* continuations.checkApproval(
+                    PolicyApproval.continuationIdentity(record, payload.continuation),
+                  )) === "blocked"
+                )
+                  return yield* new ThreadPolicyRefusal({
+                    threadId: input.threadId,
+                    reason: "busy",
+                  });
+              }
+            }
             if (resolution.status === "approved") {
               if (resolution.request.decision !== "approve" || record.expiresAt <= resolvedAt)
                 return yield* new ThreadPolicyRefusal({
@@ -1458,15 +1499,35 @@ const layerBase: Layer.Layer<
                 try: () => PolicyApproval.readPayload(record),
                 catch: () => new ThreadPolicyOperationError({ code: "invalid-input" }),
               });
+              if ("continuation" in payload) {
+                const outcome = resolution.continuation;
+                if (
+                  continuations === undefined ||
+                  outcome === undefined ||
+                  outcome.outcome !== payload.continuation.decision.type
+                )
+                  return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
+                const identity = PolicyApproval.continuationIdentity(record, payload.continuation);
+                const admission = yield* continuations.checkApproval(identity);
+                if (admission !== "ready")
+                  return yield* new ThreadPolicyRefusal({
+                    threadId: input.threadId,
+                    reason: admission === "blocked" ? "busy" : "stale-decision",
+                  });
+                approvedContinuation = { identity, capture: payload.continuation, ...outcome };
+              } else if (resolution.continuation !== undefined) {
+                return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
+              }
               const witness = yield* PolicyApproval.readWitness(input.threadId).pipe(
                 Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
               );
+              const captured = PolicyApproval.capturedPlan(payload);
               if (
                 witness !== payload.witness ||
                 domainPlan === undefined ||
-                domainPlan.write.logicalTime !== payload.routing.request.logicalTime ||
+                domainPlan.write.logicalTime !== captured.logicalTime ||
                 DomainPlanner.canonicalJson(domainPlan.write.plan) !==
-                  DomainPlanner.canonicalJson(payload.routing.plan)
+                  DomainPlanner.canonicalJson(captured.plan)
               )
                 return yield* new ThreadPolicyRefusal({
                   threadId: input.threadId,
@@ -1485,7 +1546,11 @@ const layerBase: Layer.Layer<
               resolution !== undefined ||
               input.events.length > 0 ||
               input.effects.length > 0 ||
-              input.commandType !== "message.dispatch" ||
+              input.continuation !== undefined ||
+              input.commandType !==
+                (proposal.continuationClaim === undefined
+                  ? "message.dispatch"
+                  : "thread.policy.continue") ||
               input.commandId !== proposal.record.sourceCommandId ||
               input.threadId !== proposal.record.scope.threadId ||
               proposal.plan.write.commandId !== input.commandId ||
@@ -1502,9 +1567,11 @@ const layerBase: Layer.Layer<
             const witness = yield* PolicyApproval.readWitness(input.threadId).pipe(
               Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
             );
+            const captured = PolicyApproval.capturedPlan(payload);
             if (
               witness !== payload.witness ||
-              DomainPlanner.canonicalJson(payload.routing.plan) !==
+              captured.logicalTime !== proposal.plan.write.logicalTime ||
+              DomainPlanner.canonicalJson(captured.plan) !==
                 DomainPlanner.canonicalJson(proposal.plan.write.plan) ||
               (yield* featureDomains.check(proposal.plan.write)) !== null
             )
@@ -1512,29 +1579,83 @@ const layerBase: Layer.Layer<
                 threadId: input.threadId,
                 reason: "stale-decision",
               });
+            const claim = proposal.continuationClaim;
+            if ("continuation" in payload) {
+              const owner = input.threadPolicyPins?.find(
+                (entry) => entry.threadId === input.threadId,
+              )?.pin;
+              if (
+                continuations === undefined ||
+                claim === undefined ||
+                owner?.supportsContinuationApprovals !== true ||
+                owner.continuation === undefined ||
+                claim.commandId !== input.commandId ||
+                claim.observation.threadId !== input.threadId ||
+                !bindingsEqual(claim.binding, payload.continuation.binding) ||
+                !bindingsEqual(owner.binding, claim.binding) ||
+                DomainPlanner.canonicalJson(claim.observation) !==
+                  DomainPlanner.canonicalJson(payload.continuation.request.observation) ||
+                owner.continuation.declaration.localId !== payload.continuation.handler.localId ||
+                owner.continuation.declaration.contractVersion !==
+                  payload.continuation.handler.contractVersion ||
+                owner.continuation.declaration.domainId !== payload.continuation.handler.domainId ||
+                (payload.continuation.decision.type === "continue" &&
+                  claim.observation.lineage.depth >=
+                    Math.min(
+                      claim.observation.lineage.maxContinuations,
+                      owner.continuation.declaration.maxContinuations,
+                    ))
+              )
+                return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
+              if (!(yield* continuations.isClaimCurrent(claim)))
+                return yield* new ThreadPolicyRefusal({
+                  threadId: input.threadId,
+                  reason: "stale-decision",
+                });
+            } else if (claim !== undefined) {
+              return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
+            }
             yield* approvals.insert(proposal.record);
           }
           const continuation = input.continuation;
-          if (continuation !== undefined) {
+          const continuationSource =
+            continuation === undefined
+              ? approvedContinuation === undefined
+                ? undefined
+                : {
+                    binding: approvedContinuation.capture.binding,
+                    observation: approvedContinuation.capture.request.observation,
+                    commandId: approvedContinuation.identity.commandId,
+                    outcome: approvedContinuation.outcome,
+                    followupRunId: approvedContinuation.followupRunId,
+                  }
+              : {
+                  binding: continuation.claim.binding,
+                  observation: continuation.claim.observation,
+                  commandId: continuation.claim.commandId,
+                  outcome: continuation.outcome,
+                  followupRunId: continuation.followupRunId,
+                };
+          if (continuationSource !== undefined) {
             const owner = input.threadPolicyPins?.find(
               (entry) => entry.threadId === input.threadId,
             )?.pin;
-            const handler = continuation.claim.observation.lineage.handler;
-            const lineage = continuation.claim.observation.lineage;
+            const handler = continuationSource.observation.lineage.handler;
+            const lineage = continuationSource.observation.lineage;
             const invalidCreatedRun = input.events.some((event) => {
               if (event.type !== "run.created") return false;
               if (event.threadId === input.threadId)
                 return (
-                  continuation.outcome !== "continue" ||
-                  event.payload.id !== continuation.followupRunId
+                  continuationSource.outcome !== "continue" ||
+                  event.payload.id !== continuationSource.followupRunId
                 );
               const work = event.payload.policyWork;
               return (
                 owner?.supportsRelatedWork !== true ||
-                continuation.outcome === "refused" ||
+                continuationSource.outcome === "refused" ||
                 work === undefined ||
                 work.parentThreadId !== input.threadId ||
-                work.commandId !== input.commandId ||
+                work.commandId !== continuationSource.commandId ||
                 work.queuedOrdinal !== event.payload.ordinal ||
                 event.payload.delegatedTaskId !== work.taskId ||
                 work.owner.pluginId !== owner.binding.kind.pluginId ||
@@ -1559,52 +1680,54 @@ const layerBase: Layer.Layer<
             if (
               continuations === undefined ||
               owner?.continuation === undefined ||
-              !bindingsEqual(owner.binding, continuation.claim.binding) ||
+              !bindingsEqual(owner.binding, continuationSource.binding) ||
               owner.continuation.declaration.localId !== handler.localId ||
               owner.continuation.declaration.contractVersion !== handler.contractVersion ||
               owner.continuation.declaration.domainId !== handler.domainId ||
-              (continuation.outcome === "continue" &&
+              (continuationSource.outcome === "continue" &&
                 lineage.depth >=
                   Math.min(
                     lineage.maxContinuations,
                     owner.continuation.declaration.maxContinuations,
                   )) ||
-              continuation.claim.commandId !== input.commandId ||
-              continuation.claim.observation.threadId !== input.threadId ||
-              input.commandType !== "thread.policy.continue" ||
-              (continuation.outcome !== "refused" && domainPlan === undefined) ||
-              (continuation.outcome === "refused" &&
-                (domainPlan !== undefined || continuation.readSet === undefined)) ||
+              (continuation !== undefined &&
+                (continuationSource.commandId !== input.commandId ||
+                  input.commandType !== "thread.policy.continue")) ||
+              continuationSource.observation.threadId !== input.threadId ||
+              (continuationSource.outcome !== "refused" && domainPlan === undefined) ||
+              (continuationSource.outcome === "refused" &&
+                (domainPlan !== undefined || continuation?.readSet === undefined)) ||
               invalidCreatedRun ||
-              (continuation.outcome === "continue"
-                ? continuation.followupRunId === undefined ||
+              (continuationSource.outcome === "continue"
+                ? continuationSource.followupRunId === undefined ||
                   !input.events.some(
                     (event) =>
                       event.type === "run.created" &&
                       event.threadId === input.threadId &&
-                      event.payload.id === continuation.followupRunId,
+                      event.payload.id === continuationSource.followupRunId,
                   )
-                : continuation.followupRunId !== undefined)
+                : continuationSource.followupRunId !== undefined)
             )
               return yield* new ThreadPolicyRefusal({
                 threadId: input.threadId,
                 reason: "invalid-decision",
               });
             if (
-              !continuation.isCurrent() ||
-              !(yield* continuations.isClaimCurrent(continuation.claim))
+              continuation !== undefined &&
+              (!continuation.isCurrent() ||
+                !(yield* continuations.isClaimCurrent(continuation.claim)))
             )
               return yield* new ThreadPolicyRefusal({
                 threadId: input.threadId,
                 reason: "stale-decision",
               });
-            const readSet = continuation.readSet;
+            const readSet = continuation?.readSet;
             if (readSet !== undefined) {
               if (
                 featureDomains === undefined ||
                 readSet.scope.threadId !== input.threadId ||
-                readSet.pluginId !== continuation.claim.binding.kind.pluginId ||
-                readSet.domainId !== continuation.claim.observation.lineage.handler.domainId ||
+                readSet.pluginId !== continuationSource.binding.kind.pluginId ||
+                readSet.domainId !== continuationSource.observation.lineage.handler.domainId ||
                 !readSet.coreRevisions.some((entry) => entry.threadId === input.threadId)
               )
                 return yield* new ThreadPolicyRefusal({
@@ -1936,6 +2059,34 @@ const layerBase: Layer.Layer<
             for (const event of input.events)
               if (event.type === "thread.deleted") yield* approvals.purgeThread(event.threadId);
           if (
+            proposal?.continuationClaim !== undefined &&
+            (continuations === undefined ||
+              !(yield* continuations.transferApproval(proposal.continuationClaim, {
+                proposalId: proposal.record.id,
+                resultSequence: sequence,
+              })))
+          )
+            return yield* new ThreadPolicyRefusal({
+              threadId: input.threadId,
+              reason: "stale-decision",
+            });
+          if (
+            approvedContinuation !== undefined &&
+            (continuations === undefined ||
+              !(yield* continuations.completeApproval(approvedContinuation.identity, {
+                outcome: approvedContinuation.outcome,
+                commandId: approvedContinuation.identity.commandId,
+                resultSequence: sequence,
+                ...(approvedContinuation.followupRunId === undefined
+                  ? {}
+                  : { followupRunId: approvedContinuation.followupRunId }),
+              })))
+          )
+            return yield* new ThreadPolicyRefusal({
+              threadId: input.threadId,
+              reason: "stale-decision",
+            });
+          if (
             continuation !== undefined &&
             continuations !== undefined &&
             !(yield* continuations.complete(continuation.claim, {
@@ -1999,6 +2150,12 @@ const layerBase: Layer.Layer<
           if (policyRefusal !== undefined) return policyRefusal;
           if (input.approvalProposal !== undefined && !input.approvalProposal.plan.isCurrent())
             return new ThreadPolicyRefusal({ threadId: input.threadId, reason: "unavailable" });
+          if (
+            input.approvalProposal?.continuationClaim !== undefined &&
+            clock.currentTimeMillisUnsafe() >=
+              Date.parse(input.approvalProposal.continuationClaim.expiresAt)
+          )
+            return new ThreadPolicyRefusal({ threadId: input.threadId, reason: "stale-decision" });
           if (
             approvedExpiresAt !== undefined &&
             clock.currentTimeMillisUnsafe() >= Date.parse(approvedExpiresAt)

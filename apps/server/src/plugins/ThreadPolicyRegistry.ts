@@ -14,6 +14,7 @@ import {
   FeatureThreadRoutingInput,
   validateFeatureThreadKindImplementation,
   type FeatureThreadContinuationRequest,
+  type FeatureThreadContinuationReadyDecision,
   type FeatureThreadRoutingRequest,
   type FeatureThreadKindDeclaration,
   type FeatureThreadKindImplementation,
@@ -36,6 +37,7 @@ export interface ThreadPolicyPin {
   readonly supportsRelatedWorkInterrupts: boolean;
   readonly supportsInitialRelatedWork: boolean;
   readonly supportsApprovals?: boolean;
+  readonly supportsContinuationApprovals?: boolean;
   readonly isCurrent: () => boolean;
   readonly routing?: {
     readonly declaration: Extract<
@@ -88,6 +90,7 @@ interface ThreadKindDeclaration {
   readonly supportsRelatedWorkInterrupts: boolean;
   readonly supportsInitialRelatedWork: boolean;
   readonly supportsApprovals: boolean;
+  readonly supportsContinuationApprovals: boolean;
 }
 
 export class ThreadPolicyResolutionError extends Schema.TaggedError<
@@ -214,7 +217,7 @@ const requestForRelease = (
 
 // A refusal carries no plan. Each control needs the release format that introduced it.
 const requestsUnsupportedWork = (
-  decision: FeatureThreadRoutingDecision | FeatureThreadContinuationDecision,
+  decision: FeatureThreadRoutingDecision | FeatureThreadContinuationReadyDecision,
   supportsRelatedWork: boolean,
   supportsRelatedWorkInterrupts: boolean,
   supportsInitialRelatedWork: boolean,
@@ -301,6 +304,7 @@ const resolveBuiltin = Effect.fn("ThreadPolicyRegistry.resolveBuiltin")(function
     supportsRelatedWorkInterrupts: false,
     supportsInitialRelatedWork: false,
     supportsApprovals: false,
+    supportsContinuationApprovals: false,
     isCurrent: () => true,
   });
 });
@@ -351,6 +355,7 @@ const make = Effect.gen(function* () {
     const supportsRelatedWorkInterrupts = declared.supportsRelatedWorkInterrupts;
     const supportsInitialRelatedWork = declared.supportsInitialRelatedWork;
     const supportsApprovals = declared.supportsApprovals;
+    const supportsContinuationApprovals = declared.supportsContinuationApprovals;
     const routingDeclaration = registration.implementation.declaration.routing;
     const routing =
       routingDeclaration.type === "builtin"
@@ -496,9 +501,12 @@ const make = Effect.gen(function* () {
               );
               if (!registration.isCurrent())
                 return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
+              if (decision.type === "needs-approval" && !supportsContinuationApprovals)
+                return yield* new ThreadPolicyDecisionError({ reason: "invalid-decision" });
+              const ready = decision.type === "needs-approval" ? decision.decision : decision;
               if (
                 requestsUnsupportedWork(
-                  decision,
+                  ready,
                   supportsRelatedWork,
                   supportsRelatedWorkInterrupts,
                   supportsInitialRelatedWork,
@@ -506,7 +514,7 @@ const make = Effect.gen(function* () {
               )
                 return yield* new ThreadPolicyDecisionError({ reason: "invalid-decision" });
               if (
-                decision.type === "continue" &&
+                ready.type === "continue" &&
                 observation.lineage.depth >=
                   Math.min(
                     observation.lineage.maxContinuations,
@@ -526,6 +534,7 @@ const make = Effect.gen(function* () {
       supportsRelatedWorkInterrupts,
       supportsInitialRelatedWork,
       supportsApprovals,
+      supportsContinuationApprovals,
       isCurrent: registration.isCurrent,
       ...(routing === undefined ? {} : { routing }),
       ...(continuation === undefined ? {} : { continuation }),
@@ -549,6 +558,7 @@ const make = Effect.gen(function* () {
               supportsRelatedWorkInterrupts: release.format >= 11,
               supportsInitialRelatedWork: release.format >= 12,
               supportsApprovals: release.format >= 13,
+              supportsContinuationApprovals: release.format >= 14,
               declaration: copyDeclaration(declaration),
             }),
           );

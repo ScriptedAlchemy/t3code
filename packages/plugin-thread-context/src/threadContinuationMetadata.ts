@@ -6,12 +6,13 @@ import * as Schema from "effect/Schema";
 
 export const threadContinuationIdentity = {
   pluginId: "t3/thread-continuation-fixture",
-  releaseId: "thread-continuation-v1",
+  releaseId: "thread-continuation-v2",
   hostApiVersion: "1",
 } as const;
 
 export const ThreadContinuationConfig = Schema.Struct({
   followups: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 32 })),
+  requireApproval: Schema.optionalKey(Schema.Boolean),
 });
 export const ThreadContinuationState = Schema.Struct({
   routed: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
@@ -58,7 +59,7 @@ export const threadContinuationDeclaration = {
 
 export function threadContinuationRelease(nodeEntry: string): FeaturePluginRelease {
   return {
-    format: 9,
+    format: 14,
     ...threadContinuationIdentity,
     ...featureHostCompatibility,
     threadKinds: [threadContinuationDeclaration],

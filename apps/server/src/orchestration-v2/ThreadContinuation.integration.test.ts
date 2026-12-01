@@ -1,6 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   CheckpointScopeId,
   CommandId,
   EnvironmentId,
@@ -13,6 +15,8 @@ import {
   type OrchestrationV2Command,
   type OrchestrationV2DomainEvent,
   type RunId,
+  type ThreadPolicyApproval,
+  type ThreadPolicyApprovalRespondRequest,
 } from "@t3tools/contracts";
 import {
   defineFeatureDomainCommand,
@@ -36,6 +40,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -136,7 +141,11 @@ const providerLayer = ProviderAdapterRegistry.layerFromAdaptersEffect(
   ),
 );
 
-function layerRuntime(name: string, afterDecision?: () => Effect.Effect<void>) {
+function layerRuntime(
+  name: string,
+  afterDecision?: () => Effect.Effect<void>,
+  afterApprovalRead?: () => Effect.Effect<void>,
+) {
   // Every store and the harness must share one connection for transactional joins.
   // Each test's Effect.provide already creates an independent layer memo map.
   const database = SqlitePersistence.layerMemory;
@@ -150,9 +159,23 @@ function layerRuntime(name: string, afterDecision?: () => Effect.Effect<void>) {
     CommandReceiptStore.layer,
   ).pipe(Layer.provide(Layer.merge(database, NodeCrypto.layer)));
   const features = Layer.merge(DomainRegistry.layer, ThreadPolicyRegistry.layer);
-  const continuationStore = ThreadPolicyContinuationStore.layer.pipe(
+  const baseContinuationStore = ThreadPolicyContinuationStore.layer.pipe(
     Layer.provide(Layer.mergeAll(stores, environment, database, NodeCrypto.layer)),
   );
+  const continuationStore =
+    afterApprovalRead === undefined
+      ? baseContinuationStore
+      : Layer.effect(
+          ThreadPolicyContinuationStore.ThreadPolicyContinuationStore,
+          Effect.gen(function* () {
+            const store = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
+            return {
+              ...store,
+              checkApproval: (input: Parameters<typeof store.checkApproval>[0]) =>
+                store.checkApproval(input).pipe(Effect.tap(afterApprovalRead)),
+            };
+          }),
+        ).pipe(Layer.provide(baseContinuationStore));
   const routing = ThreadPolicyRouting.layer.pipe(
     Layer.provide(Layer.mergeAll(features, stores, environment)),
   );
@@ -234,7 +257,11 @@ const plan = (count: number): FeatureDomainPlan => ({
 
 const activate = Effect.fn("ThreadContinuation.integration.activate")(function* (
   continuation: NonNullable<FeatureThreadKindImplementation["continuation"]>,
-  options: { readonly onRouting?: () => void; readonly isCurrent?: () => boolean } = {},
+  options: {
+    readonly onRouting?: () => void;
+    readonly isCurrent?: () => boolean;
+    readonly approvals?: boolean;
+  } = {},
 ) {
   const registry = yield* ThreadPolicyRegistry.ThreadPolicyRegistry;
   const domains = yield* DomainRegistry.DomainRegistry;
@@ -243,7 +270,8 @@ const activate = Effect.fn("ThreadContinuation.integration.activate")(function* 
     Scope.close(owned, Exit.void),
   );
   const isCurrent = options.isCurrent ?? (() => true);
-  yield* registry.configure({ format: 1, plugins: [{ enabled: true, release }] });
+  const activeRelease = options.approvals ? { ...release, format: 14 as const } : release;
+  yield* registry.configure({ format: 1, plugins: [{ enabled: true, release: activeRelease }] });
   yield* domains
     .register({
       pluginId: release.pluginId,
@@ -270,7 +298,7 @@ const activate = Effect.fn("ThreadContinuation.integration.activate")(function* 
       isCurrent,
     })
     .pipe(Scope.provide(scope));
-  yield* store.install(release, isCurrent);
+  yield* store.install(activeRelease, isCurrent);
   yield* registry.finish;
   return scope;
 });
@@ -377,6 +405,447 @@ const claimFor = Effect.fn("ThreadContinuation.integration.claimFor")(function* 
   assert.isNotNull(claim);
   return claim!;
 });
+
+const approvalScopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+const approvalPrincipal = "continuation-approver";
+const approvalResponse = (approval: ThreadPolicyApproval): ThreadPolicyApprovalRespondRequest => ({
+  scope: approval.scope,
+  proposalId: approval.id,
+  digest: approval.digest,
+  commandId: CommandId.make(`${approval.scope.threadId}:approve`),
+  decision: "approve",
+});
+
+const prepareApprovalSource = Effect.fn("ThreadContinuation.integration.prepareApprovalSource")(
+  function* (id: string, onDecision: () => void = () => undefined, onRouting?: () => void) {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* activate(
+      () => {
+        onDecision();
+        return {
+          type: "needs-approval",
+          summary: "Send the proposed review follow-up",
+          decision: { type: "continue", plan: plan(9), message: { text: "Approved follow-up" } },
+        };
+      },
+      { approvals: true, ...(onRouting === undefined ? {} : { onRouting }) },
+    );
+    yield* createProject;
+    const command = create(id);
+    yield* orchestrator.dispatch(command);
+    const runId = yield* settle(command.threadId);
+    const claim = yield* claimFor(command.threadId, runId);
+    return { command, claim };
+  },
+);
+
+const pendingApproval = Effect.fn("ThreadContinuation.integration.pendingApproval")(function* (
+  threadId: ThreadId,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const approvals = yield* orchestrator.listThreadPolicyApprovals(
+    { scope: identity(threadId).scope },
+    approvalScopes,
+  );
+  assert.strictEqual(approvals.length, 1);
+  assert.strictEqual(approvals[0]?.status, "pending");
+  return approvals[0]!;
+});
+
+it.effect(
+  "hands an inert continuation to approval beyond its lease and preserves the approved chain",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const store = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
+      const domains = yield* DomainStore.DomainStore;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      let decisions = 0;
+      let routingCalls = 0;
+      const { command, claim } = yield* prepareApprovalSource(
+        "continuation-approval",
+        () => decisions++,
+        () => routingCalls++,
+      );
+      yield* orchestrator.processThreadContinuation(claim);
+      const approval = yield* pendingApproval(command.threadId);
+      const handed = yield* store.get(claim.observation.observationId);
+      assert.strictEqual(handed?.status, "processed");
+      assert.strictEqual(handed?.receipt?.outcome, "approval");
+      assert.strictEqual(handed?.leaseExpiresAt, null);
+      assert.strictEqual(approval.sourceCommandId, claim.commandId);
+      assert.strictEqual(
+        (yield* orchestrator.getThreadProjection(command.threadId)).runs.length,
+        1,
+      );
+      assert.deepEqual((yield* domains.inspect(identity(command.threadId)))?.state, { count: 0 });
+      assert.deepEqual(yield* outbox.listByCommandId(claim.commandId), []);
+      yield* TestClock.adjust("1 hour");
+      assert.deepEqual(yield* store.listReady(), []);
+      assert.strictEqual(yield* ThreadPolicyContinuationWorker.processOnce("after-lease"), 0);
+      assert.strictEqual(
+        (yield* store.get(claim.observation.observationId))?.attemptCount,
+        handed?.attemptCount,
+      );
+      assert.strictEqual(decisions, 1);
+
+      const request = approvalResponse(approval);
+      const accepted = yield* orchestrator.respondThreadPolicyApproval(
+        request,
+        approvalScopes,
+        approvalPrincipal,
+      );
+      assert.strictEqual(accepted.approval.status, "approved");
+      assert.deepEqual(
+        yield* orchestrator.respondThreadPolicyApproval(request, approvalScopes, approvalPrincipal),
+        accepted,
+      );
+      assert.deepEqual(
+        yield* orchestrator.recoverThreadPolicyApproval(request, approvalScopes, approvalPrincipal),
+        { status: "committed", ...accepted },
+      );
+      const projection = yield* orchestrator.getThreadProjection(command.threadId);
+      assert.strictEqual(projection.runs.length, 2);
+      assert.strictEqual(projection.messages.at(-1)?.text, "Approved follow-up");
+      const source = yield* store.get(claim.observation.observationId);
+      assert.strictEqual(source?.receipt?.outcome, "continue");
+      assert.strictEqual(source?.receipt?.followupRunId, projection.runs.at(-1)?.id);
+      assert.strictEqual(source?.receipt?.commandId, claim.commandId);
+      assert.deepEqual((yield* domains.inspect(identity(command.threadId)))?.state, { count: 9 });
+      assert.strictEqual(decisions, 1);
+      assert.strictEqual(routingCalls, 1);
+      const nextRun = yield* settle(command.threadId);
+      const next = yield* store.findByRun(command.threadId, nextRun);
+      assert.strictEqual(next?.observation.lineage.depth, claim.observation.lineage.depth + 1);
+      assert.strictEqual(
+        next?.observation.lineage.originRunId,
+        claim.observation.lineage.originRunId,
+      );
+    }).pipe(Effect.provide(layerRuntime("continuation-approval"))),
+);
+
+it.effect.each(["handoff", "resolution"] as const)(
+  "rolls back every continuation approval write when the %s receipt fails",
+  (point) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const store = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
+      const domains = yield* DomainStore.DomainStore;
+      const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sql = yield* SqlClient.SqlClient;
+      let decisions = 0;
+      const { command, claim } = yield* prepareApprovalSource(
+        `continuation-approval-${point}`,
+        () => decisions++,
+      );
+      if (point === "handoff") {
+        yield* sql`CREATE TRIGGER refuse_approval_handoff BEFORE UPDATE OF receipt_json ON plugin_thread_policy_observations
+        WHEN json_extract(NEW.receipt_json, '$.outcome') = 'approval'
+        BEGIN SELECT RAISE(ABORT, 'fixture handoff failure'); END`;
+        assert.isTrue(
+          Result.isFailure(
+            yield* orchestrator.processThreadContinuation(claim).pipe(Effect.result),
+          ),
+        );
+        assert.deepEqual(
+          yield* orchestrator.listThreadPolicyApprovals(
+            { scope: identity(command.threadId).scope },
+            approvalScopes,
+          ),
+          [],
+        );
+        assert.isTrue(Option.isNone(yield* receipts.getByCommandId(claim.commandId)));
+        assert.strictEqual((yield* store.get(claim.observation.observationId))?.status, "running");
+        yield* sql`DROP TRIGGER refuse_approval_handoff`;
+      }
+      yield* orchestrator.processThreadContinuation(claim);
+      const approval = yield* pendingApproval(command.threadId);
+      const request = approvalResponse(approval);
+      if (point === "resolution") {
+        yield* sql`CREATE TRIGGER refuse_approval_resolution BEFORE UPDATE OF receipt_json ON plugin_thread_policy_observations
+        WHEN json_extract(NEW.receipt_json, '$.outcome') = 'continue'
+        BEGIN SELECT RAISE(ABORT, 'fixture resolution failure'); END`;
+        assert.isTrue(
+          Result.isFailure(
+            yield* orchestrator
+              .respondThreadPolicyApproval(request, approvalScopes, approvalPrincipal)
+              .pipe(Effect.result),
+          ),
+        );
+        assert.deepEqual(
+          yield* orchestrator.recoverThreadPolicyApproval(
+            request,
+            approvalScopes,
+            approvalPrincipal,
+          ),
+          { status: "missing", commandId: request.commandId },
+        );
+        assert.isTrue(Option.isNone(yield* receipts.getByCommandId(request.commandId)));
+        yield* pendingApproval(command.threadId);
+        assert.strictEqual(
+          (yield* store.get(claim.observation.observationId))?.receipt?.outcome,
+          "approval",
+        );
+        yield* sql`DROP TRIGGER refuse_approval_resolution`;
+      }
+      assert.strictEqual(
+        (yield* orchestrator.getThreadProjection(command.threadId)).runs.length,
+        1,
+      );
+      assert.deepEqual((yield* domains.inspect(identity(command.threadId)))?.state, { count: 0 });
+      assert.deepEqual(yield* outbox.listByCommandId(claim.commandId), []);
+      const beforeApproval = decisions;
+      assert.strictEqual(
+        (yield* orchestrator.respondThreadPolicyApproval(
+          request,
+          approvalScopes,
+          approvalPrincipal,
+        )).approval.status,
+        "approved",
+      );
+      assert.strictEqual(decisions, beforeApproval);
+    }).pipe(Effect.provide(layerRuntime(`continuation-approval-${point}`))),
+);
+
+it.effect.each(["stop", "lease-expiry"] as const)(
+  "refuses a prepared approval handoff after %s",
+  (change) =>
+    Effect.gen(function* () {
+      const prepared = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+        const { command, claim } = yield* prepareApprovalSource(`continuation-handoff-${change}`);
+        const deciding = yield* orchestrator
+          .processThreadContinuation(claim)
+          .pipe(Effect.result, Effect.forkScoped);
+        yield* Deferred.await(prepared);
+        if (change === "stop")
+          yield* orchestrator.dispatch({
+            type: "thread.stop",
+            commandId: CommandId.make("handoff-stop"),
+            threadId: command.threadId,
+          });
+        else yield* TestClock.adjust("31 seconds");
+        yield* Deferred.succeed(resume, undefined);
+        assert.isTrue(Result.isFailure(yield* Fiber.join(deciding)));
+        assert.deepEqual(
+          yield* orchestrator.listThreadPolicyApprovals(
+            { scope: identity(command.threadId).scope },
+            approvalScopes,
+          ),
+          [],
+        );
+        assert.isTrue(Option.isNone(yield* receipts.getByCommandId(claim.commandId)));
+        assert.strictEqual(
+          (yield* orchestrator.getThreadProjection(command.threadId)).runs.length,
+          1,
+        );
+      }).pipe(
+        Effect.provide(
+          layerRuntime(`continuation-handoff-${change}`, () =>
+            Deferred.succeed(prepared, undefined).pipe(Effect.andThen(Deferred.await(resume))),
+          ),
+        ),
+      );
+    }),
+);
+
+it.effect.each(["presentation", "semantic", "expiry", "stop"] as const)(
+  "revalidates captured continuation approval after a concurrent %s change",
+  (change) =>
+    Effect.gen(function* () {
+      const prepared = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      let pause = false;
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const domains = yield* DomainStore.DomainStore;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        let decisions = 0;
+        const { command, claim } = yield* prepareApprovalSource(
+          `continuation-resolution-${change}`,
+          () => decisions++,
+        );
+        yield* orchestrator.processThreadContinuation(claim);
+        const request = approvalResponse(yield* pendingApproval(command.threadId));
+        pause = true;
+        const deciding = yield* orchestrator
+          .respondThreadPolicyApproval(request, approvalScopes, approvalPrincipal)
+          .pipe(Effect.forkScoped);
+        yield* Deferred.await(prepared);
+        if (change === "expiry") yield* TestClock.adjust("24 hours");
+        else if (change === "stop")
+          yield* sink.commitCommand({
+            commandId: CommandId.make("continuation-resolution-stop"),
+            threadId: command.threadId,
+            commandType: "thread.stop",
+            acceptedAt: yield* DateTime.now,
+            events: [],
+            effects: [],
+          });
+        else {
+          const before = yield* orchestrator.getThreadProjection(command.threadId);
+          const now = yield* DateTime.now;
+          yield* sink.write({
+            events: [
+              {
+                type: "thread.metadata-updated",
+                id: EventId.make(`continuation-resolution-${change}`),
+                threadId: command.threadId,
+                occurredAt: now,
+                payload: {
+                  ...before.thread,
+                  ...(change === "presentation"
+                    ? { title: "A harmless title change" }
+                    : { branch: "changed-source-branch" }),
+                  updatedAt: now,
+                },
+              },
+            ],
+          });
+        }
+        yield* Deferred.succeed(resume, undefined);
+        const result = yield* Fiber.join(deciding);
+        assert.strictEqual(
+          result.approval.status,
+          change === "presentation"
+            ? "approved"
+            : change === "semantic"
+              ? "stale"
+              : change === "expiry"
+                ? "expired"
+                : "cancelled",
+        );
+        const applied = change === "presentation";
+        assert.strictEqual(
+          (yield* orchestrator.getThreadProjection(command.threadId)).runs.length,
+          applied ? 2 : 1,
+        );
+        assert.deepEqual((yield* domains.inspect(identity(command.threadId)))?.state, {
+          count: applied ? 9 : 0,
+        });
+        if (!applied) assert.deepEqual(yield* outbox.listByCommandId(claim.commandId), []);
+        assert.strictEqual(decisions, 1);
+        assert.deepEqual(
+          yield* orchestrator.respondThreadPolicyApproval(
+            request,
+            approvalScopes,
+            approvalPrincipal,
+          ),
+          result,
+        );
+      }).pipe(
+        Effect.provide(
+          layerRuntime(`continuation-resolution-${change}`, () =>
+            Effect.suspend(() => {
+              if (!pause) return Effect.void;
+              pause = false;
+              return Deferred.succeed(prepared, undefined).pipe(
+                Effect.andThen(Deferred.await(resume)),
+              );
+            }),
+          ),
+        ),
+      );
+    }).pipe(Effect.scoped),
+);
+
+it.effect("keeps approval pending when archival races between readiness and witness reads", () =>
+  Effect.gen(function* () {
+    const checked = yield* Deferred.make<void>();
+    const resume = yield* Deferred.make<void>();
+    let pause = true;
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const domains = yield* DomainStore.DomainStore;
+      const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+      const store = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
+      let decisions = 0;
+      const { command, claim } = yield* prepareApprovalSource(
+        "continuation-approval-archive-read-race",
+        () => decisions++,
+      );
+      yield* orchestrator.processThreadContinuation(claim);
+      const request = approvalResponse(yield* pendingApproval(command.threadId));
+      const deciding = yield* orchestrator
+        .respondThreadPolicyApproval(request, approvalScopes, approvalPrincipal)
+        .pipe(Effect.result, Effect.forkScoped);
+      yield* Deferred.await(checked);
+      const before = yield* orchestrator.getThreadProjection(command.threadId);
+      const now = yield* DateTime.now;
+      yield* sink.write({
+        events: [
+          {
+            type: "thread.archived",
+            id: EventId.make("continuation-approval-archive-read-race:archive"),
+            threadId: command.threadId,
+            occurredAt: now,
+            payload: { ...before.thread, archivedAt: now, updatedAt: now },
+          },
+        ],
+      });
+      yield* Deferred.succeed(resume, undefined);
+      const result = yield* Fiber.join(deciding);
+      assert.isTrue(Result.isFailure(result));
+      if (Result.isFailure(result)) {
+        assert.strictEqual(result.failure.code, "refused");
+        assert.strictEqual(result.failure.refusal?.reason, "busy");
+      }
+      yield* pendingApproval(command.threadId);
+      assert.isTrue(Option.isNone(yield* receipts.getByCommandId(request.commandId)));
+      assert.strictEqual(
+        (yield* store.get(claim.observation.observationId))?.receipt?.outcome,
+        "approval",
+      );
+      assert.deepEqual((yield* domains.inspect(identity(command.threadId)))?.state, { count: 0 });
+      assert.strictEqual(
+        (yield* orchestrator.getThreadProjection(command.threadId)).runs.length,
+        1,
+      );
+      yield* sink.write({
+        events: [
+          {
+            type: "thread.unarchived",
+            id: EventId.make("continuation-approval-archive-read-race:unarchive"),
+            threadId: command.threadId,
+            occurredAt: now,
+            payload: { ...before.thread, archivedAt: null, updatedAt: now },
+          },
+        ],
+      });
+      assert.strictEqual(
+        (yield* orchestrator.respondThreadPolicyApproval(
+          request,
+          approvalScopes,
+          approvalPrincipal,
+        )).approval.status,
+        "approved",
+      );
+      assert.strictEqual(decisions, 1);
+      assert.strictEqual(
+        (yield* orchestrator.getThreadProjection(command.threadId)).runs.length,
+        2,
+      );
+    }).pipe(
+      Effect.provide(
+        layerRuntime("continuation-approval-archive-read-race", undefined, () =>
+          Effect.suspend(() => {
+            if (!pause) return Effect.void;
+            pause = false;
+            return Deferred.succeed(checked, undefined).pipe(
+              Effect.andThen(Deferred.await(resume)),
+            );
+          }),
+        ),
+      ),
+    );
+  }).pipe(Effect.scoped),
+);
 
 it.effect("commits one follow-up with domain state and its receipt without rerunning routing", () =>
   Effect.gen(function* () {

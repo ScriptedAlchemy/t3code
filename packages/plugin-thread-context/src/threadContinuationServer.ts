@@ -1,6 +1,9 @@
 import { FeatureDomainPlan } from "@t3tools/plugin-api/feature-domain";
 import type { ServerFeaturePlugin } from "@t3tools/plugin-api/feature-server";
-import { FeatureThreadContinuationInput } from "@t3tools/plugin-api/feature-thread-policy";
+import {
+  FeatureThreadContinuationInput,
+  type FeatureThreadContinuationReadyDecision,
+} from "@t3tools/plugin-api/feature-thread-policy";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -16,6 +19,12 @@ import {
 
 const decodeConfig = Schema.decodeUnknownSync(ThreadContinuationConfig);
 const decodeState = Schema.decodeUnknownSync(ThreadContinuationState);
+let routingInvocations = 0;
+let continuationInvocations = 0;
+export const policyInvocations = () => ({
+  routing: routingInvocations,
+  continuation: continuationInvocations,
+});
 
 export const featurePlugin = {
   ...threadContinuationIdentity,
@@ -38,6 +47,7 @@ export const featurePlugin = {
       declaration: threadContinuationDeclaration,
       config: ThreadContinuationConfig,
       routing: (input) => {
+        routingInvocations++;
         const state = decodeState(input.snapshot.state);
         return {
           type: "augment",
@@ -53,6 +63,7 @@ export const featurePlugin = {
         };
       },
       continuation: (input) => {
+        continuationInvocations++;
         const config = decodeConfig(input.binding.config);
         const state = decodeState(input.snapshot.state);
         const shouldContinue = input.observation.lineage.depth < config.followups;
@@ -79,7 +90,7 @@ export const featurePlugin = {
           jobs: [],
           result: { action },
         };
-        return shouldContinue
+        const decision: FeatureThreadContinuationReadyDecision = shouldContinue
           ? {
               type: "continue",
               plan,
@@ -88,6 +99,13 @@ export const featurePlugin = {
               },
             }
           : { type: "complete", plan };
+        return config.requireApproval === true
+          ? {
+              type: "needs-approval",
+              summary: "Review the captured continuation decision.",
+              decision,
+            }
+          : decision;
       },
     },
   ],

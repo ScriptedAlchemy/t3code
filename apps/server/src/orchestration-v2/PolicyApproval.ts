@@ -1,10 +1,10 @@
 import {
   EventId,
+  CommandId,
   OrchestrationV2Command,
   ThreadPolicyRefusal,
   TurnItemId,
   threadPolicyBindingOf,
-  type CommandId,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2ServerCommand,
   type ThreadId,
@@ -19,6 +19,7 @@ import * as Schema from "effect/Schema";
 import { canonicalJson, stableId } from "../plugins/DomainPlanner.ts";
 import { StoredApproval } from "../plugins/ThreadPolicyApprovalStore.ts";
 import { CapturedRoutingApproval } from "../plugins/ThreadPolicyRouting.ts";
+import { CapturedContinuationApproval } from "../plugins/ThreadPolicyContinuation.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
 export const RequestPrincipal = Context.Reference<string>(
@@ -40,7 +41,7 @@ export function sourceFingerprint(command: OrchestrationV2Command): string {
   return stableId("thread-policy-approval-source", canonicalJson(command));
 }
 
-export const ApprovalPayload = Schema.Struct({
+const RoutingApprovalPayload = Schema.Struct({
   command: OrchestrationV2Command,
   routing: CapturedRoutingApproval,
   witness: Schema.String.check(Schema.isMaxLength(1_048_576)),
@@ -48,6 +49,13 @@ export const ApprovalPayload = Schema.Struct({
     Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128)),
   ),
 });
+const ContinuationApprovalPayload = Schema.Struct({
+  source: Schema.Literal("continuation"),
+  commandId: CommandId,
+  continuation: CapturedContinuationApproval,
+  witness: Schema.String.check(Schema.isMaxLength(1_048_576)),
+});
+export const ApprovalPayload = Schema.Union([RoutingApprovalPayload, ContinuationApprovalPayload]);
 export type ApprovalPayload = typeof ApprovalPayload.Type;
 
 const payloadCodec = Schema.fromJsonString(ApprovalPayload);
@@ -145,6 +153,18 @@ export const readWitness = Effect.fn("PolicyApproval.readWitness")(function* (th
 
 export function readPayload(record: StoredApproval): ApprovalPayload {
   const payload = decodePayload(encodeJson(record.payload));
+  if ("continuation" in payload) {
+    if (
+      payload.commandId !== record.sourceCommandId ||
+      payload.continuation.request.observation.threadId !== record.scope.threadId ||
+      canonicalJson(payload.continuation.binding) !== canonicalJson(record.binding)
+    )
+      throw new ThreadPolicyRefusal({
+        threadId: record.scope.threadId,
+        reason: "invalid-decision",
+      });
+    return payload;
+  }
   if (
     !supportsSource(payload.command) ||
     payload.command.commandId !== record.sourceCommandId ||
@@ -174,9 +194,64 @@ export function matchesSource(
   )
     return false;
   const payload = readPayload(record);
+  if (!("routing" in payload)) return false;
   return payload.sourceFingerprint === undefined
     ? canonicalJson(payload.command) === canonicalJson(input.command)
     : payload.sourceFingerprint === input.sourceFingerprint;
+}
+
+export function capturedPlan(payload: ApprovalPayload) {
+  return "routing" in payload
+    ? { plan: payload.routing.plan, logicalTime: payload.routing.request.logicalTime }
+    : {
+        plan: payload.continuation.decision.plan,
+        logicalTime: payload.continuation.request.logicalTime,
+      };
+}
+
+export function continuationIdentity(
+  record: StoredApproval,
+  capture: CapturedContinuationApproval,
+) {
+  return {
+    observationId: capture.request.observation.observationId,
+    commandId: record.sourceCommandId,
+    proposalId: record.id,
+  };
+}
+
+export function createContinuationProposal(input: {
+  readonly scope: ThreadPolicyScope;
+  readonly commandId: CommandId;
+  readonly continuation: CapturedContinuationApproval;
+  readonly witness: string;
+  readonly summary: string;
+  readonly now: DateTime.Utc;
+}): StoredApproval {
+  const payload = decodeJson(
+    encodePayload({
+      source: "continuation",
+      commandId: input.commandId,
+      continuation: input.continuation,
+      witness: input.witness,
+    }),
+  );
+  const immutable = {
+    scope: input.scope,
+    sourceCommandId: input.commandId,
+    binding: input.continuation.binding,
+    summary: input.summary,
+    requestedAt: DateTime.formatIso(input.now),
+    expiresAt: DateTime.formatIso(DateTime.add(input.now, { hours: 24 })),
+    payload,
+    requestingPrincipal: "host/thread-policy-continuation",
+  };
+  return decodeStored({
+    ...immutable,
+    id: stableId("thread-policy-approval", canonicalJson(input.scope), input.commandId),
+    digest: stableId("thread-policy-approval-digest", canonicalJson(immutable)),
+    status: "pending",
+  });
 }
 
 export function createProposal(input: {

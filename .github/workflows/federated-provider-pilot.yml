@@ -23,6 +23,7 @@ on:
         codex/federated-initial-child-ownership,
         codex/federated-policy-lifecycle,
         codex/federated-policy-approvals,
+        codex/federated-continuation-approvals,
       ]
     paths:
       - .github/workflows/federated-provider-pilot.yml
@@ -305,6 +306,7 @@ jobs:
           src/plugins/ThreadPolicyPlanner.test.ts
           src/plugins/ThreadPolicyRelatedWork.test.ts
           src/plugins/ThreadPolicyContinuationStore.test.ts
+          src/plugins/ThreadPolicyContinuation.test.ts
           src/orchestration-v2/ThreadPolicyProjection.test.ts
           src/orchestration-v2/ThreadPolicy.integration.test.ts
           src/orchestration-v2/ThreadPolicyApproval.integration.test.ts
