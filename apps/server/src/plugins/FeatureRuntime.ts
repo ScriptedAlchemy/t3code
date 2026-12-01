@@ -542,12 +542,6 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   });
 });
 
-export const layerFromSelection = (
-  selection: unknown,
-  remoteLoader: FeatureRemoteLoader = loadRemote,
-  providerPlugins: ReadonlyArray<FeaturePluginIdentity> = [],
-) => Layer.effect(FeatureRuntime, make(selection, remoteLoader, providerPlugins));
-
 export const layerFromSelectionWithDomains = (
   selection: unknown,
   remoteLoader: FeatureRemoteLoader = loadRemote,
@@ -583,13 +577,6 @@ const configuredSelection = Effect.gen(function* () {
   return { selection, providerPlugins: providerCatalog.providerPlugins ?? [] };
 });
 
-export const layer = Layer.unwrap(
-  configuredSelection.pipe(
-    Effect.map(({ selection, providerPlugins }) =>
-      layerFromSelection(selection, loadRemote, providerPlugins),
-    ),
-  ),
-).pipe(Layer.provide(FeatureStateStore.layer));
 export const layerWithDomains = Layer.unwrap(
   configuredSelection.pipe(
     Effect.map(({ selection, providerPlugins }) =>
