@@ -36,6 +36,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -620,11 +621,12 @@ it.effect(
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const sink = yield* EventSink.EventSinkV2;
       yield* activate();
       const { parentId, childId } = yield* seed("child-work-stop");
+      yield* orchestrator.dispatch(send(parentId, "child-work:stop-enqueue", "enqueue"));
       const user = send(childId, "child-work:stop-user", "Keep this queued user message");
       yield* orchestrator.dispatch(user);
-      yield* orchestrator.dispatch(send(parentId, "child-work:stop-enqueue", "enqueue"));
       const child = yield* orchestrator.getThreadProjection(childId);
       const policyRun = child.runs.find((run) => run.policyWork !== undefined)!;
       const userRun = child.runs.find((run) => run.userMessageId === user.messageId)!;
@@ -636,18 +638,38 @@ it.effect(
           (effect) => effect.request.type === "delegated-tasks.stop" && effect.status === "pending",
         ),
       );
+      const afterSequence = yield* sink.latestSequence({ threadId: childId });
       yield* settleRun(childId, child.runs[0]!.id);
-      yield* orchestrator
-        .dispatch({
-          type: "queued-run.start",
-          commandId: CommandId.make("child-work:late-start"),
-          threadId: childId,
-          runId: policyRun.id,
-        })
-        .pipe(Effect.result);
+      const cancelled = yield* sink
+        .stream({ threadId: childId, afterSequence, eventType: "run.updated" })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "run.updated" &&
+              event.payload.id === policyRun.id &&
+              event.payload.status === "cancelled",
+          ),
+          Stream.runHead,
+        );
+      assert.isTrue(Option.isSome(cancelled));
+      const started = yield* sink
+        .stream({ threadId: childId, afterSequence, eventType: "run.updated" })
+        .pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "run.updated" &&
+              event.payload.id === userRun.id &&
+              event.payload.status === "starting",
+          ),
+          Stream.runHead,
+        );
+      assert.isTrue(Option.isSome(started));
       const after = yield* orchestrator.getThreadProjection(childId);
       assert.strictEqual(after.runs.find((run) => run.id === policyRun.id)?.status, "cancelled");
-      assert.strictEqual(after.runs.find((run) => run.id === userRun.id)?.status, "queued");
+      const retainedUserRun = after.runs.find((run) => run.id === userRun.id);
+      assert.strictEqual(retainedUserRun?.userMessageId, user.messageId);
+      assert.notStrictEqual(retainedUserRun?.status, "cancelled");
+      assert.notStrictEqual(retainedUserRun?.queueHeld, true);
       assert.strictEqual(
         after.messages.find((message) => message.id === user.messageId)?.text,
         user.text,
