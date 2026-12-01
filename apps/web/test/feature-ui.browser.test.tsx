@@ -184,7 +184,12 @@ it("keeps a pending context read when only composer submission status changes", 
   expect(appended).toEqual(["Project: Status project\nThread: Status thread"]);
 });
 
-it("runs the emitted feature UI through the host client and prevents stale edits after editing, navigation and unmount", async () => {
+it("keeps a focused mobile composer's pending emitted context read alive and prevents stale edits after editing, navigation and unmount", async () => {
+  const previousViewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(414, 896);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(previousViewport.width, previousViewport.height),
+  };
   const release = threadContextRelease("file:///unused-node-fixture/mf-manifest.json");
   const installed = await initializeFederatedFeaturePlugins(
     undefined,
@@ -251,9 +256,19 @@ it("runs the emitted feature UI through the host client and prevents stale edits
   });
   const action = page.getByTestId("federated-thread-context");
   const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await cdp().send("Input.insertText", { text: "Retained context draft" });
+  await expect.element(editor).toHaveFocus();
+  await expect.element(editor).toMatchTextContent(/Retained context draft/);
   await expect.element(action).toBeEnabled();
   await action.click();
   await vi.waitFor(() => expect(pending).toHaveLength(1));
+  // Becoming disabled used to blur the editor, unmount the mobile footer and abort this RPC.
+  await expect.element(action).toBeDisabled();
+  await expect.element(editor).toHaveFocus();
+  await expect
+    .element(screen.container.querySelector<HTMLDivElement>('[data-chat-composer-footer="true"]'))
+    .toBeVisible();
   expect(pending[0]!.input).toMatchObject({
     pluginId: release.pluginId,
     releaseId: release.releaseId,
@@ -264,6 +279,7 @@ it("runs the emitted feature UI through the host client and prevents stale edits
   });
   expect(pending[0]!.finished).toBe(false);
   await act(() => pending[0]!.reply("First thread"));
+  await expect.element(editor).toMatchTextContent(/Retained context draft/);
   await expect
     .element(editor)
     .toMatchTextContent(/Workspace: Shared project\s*Conversation: First thread/);
