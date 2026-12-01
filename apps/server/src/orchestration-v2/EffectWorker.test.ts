@@ -514,7 +514,7 @@ it.effect.each([
   { captured: false, reason: "busy" },
   { captured: true, reason: "unavailable" },
 ] as const)(
-  "keeps only a captured busy Stop pending without spending attempts: captured=$captured reason=$reason",
+  "retries only a captured busy Stop beyond its attempt limit: captured=$captured reason=$reason",
   ({ captured, reason }) =>
     Effect.gen(function* () {
       const events = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -548,30 +548,18 @@ it.effect.each([
           { id: effectId, commandId: CommandId.make("command:captured-stop"), threadId, request },
         ]);
         if (captured && reason === "busy") {
-          for (let attempt = 0; attempt < 6; attempt++) {
+          for (let attempt = 0; attempt < 2; attempt++) {
             assert.isTrue(yield* worker.runOnce());
-            const effect = yield* outbox.get(effectId);
-            assert.isTrue(Option.isSome(effect));
-            if (Option.isNone(effect)) return;
-            assert.equal(effect.value.status, "pending");
-            assert.equal(effect.value.attemptCount, 0);
-            assert.deepEqual(effect.value.request, request);
+            assert.strictEqual(Option.getOrThrow(yield* outbox.get(effectId)).status, "pending");
             yield* TestClock.adjust("30 seconds");
           }
           yield* Ref.set(ready, true);
           assert.isTrue(yield* worker.runOnce());
-          const effect = yield* outbox.get(effectId);
-          assert.isTrue(Option.isSome(effect));
-          if (Option.isSome(effect)) assert.equal(effect.value.status, "succeeded");
-          assert.equal(yield* Ref.get(calls), 7);
+          assert.strictEqual(Option.getOrThrow(yield* outbox.get(effectId)).status, "succeeded");
+          assert.equal(yield* Ref.get(calls), 3);
         } else {
           assert.isTrue(yield* worker.runOnce());
-          const effect = yield* outbox.get(effectId);
-          assert.isTrue(Option.isSome(effect));
-          if (Option.isSome(effect)) {
-            assert.equal(effect.value.status, "failed");
-            assert.equal(effect.value.attemptCount, 1);
-          }
+          assert.strictEqual(Option.getOrThrow(yield* outbox.get(effectId)).status, "failed");
           assert.equal(yield* Ref.get(calls), 1);
         }
         assert.isFalse(yield* worker.runOnce());

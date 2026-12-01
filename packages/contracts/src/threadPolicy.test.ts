@@ -105,14 +105,7 @@ describe("thread policy wire compatibility", () => {
     expect(encodeNoticeJson(notice)).toMatchObject({
       policyApproval: approval,
     });
-    expect(
-      isTurnItem({
-        ...notice,
-        startedAt: DateTime.makeUnsafe(now),
-        completedAt: DateTime.makeUnsafe(now),
-        updatedAt: DateTime.makeUnsafe(now),
-      }),
-    ).toBe(true);
+    expect(isTurnItem(notice)).toBe(true);
   });
   it("round-trips a distinct attempt-scoped control marker in runtime and JSON notices", () => {
     const marker = {

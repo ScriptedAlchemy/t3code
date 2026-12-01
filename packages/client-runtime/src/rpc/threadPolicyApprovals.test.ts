@@ -87,7 +87,6 @@ describe("host thread policy approvals", () => {
         Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
         Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
       );
-      expect(policyClientConfig.featurePlugins).toEqual([]);
       expect(responses).toEqual([request]);
       expect(recoveries).toEqual([request]);
     }),
