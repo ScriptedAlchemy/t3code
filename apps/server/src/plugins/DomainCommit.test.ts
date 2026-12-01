@@ -52,6 +52,7 @@ import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStor
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as DomainCommit from "./DomainCommit.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
+import * as DomainPlanner from "./DomainPlanner.ts";
 import * as DomainStore from "./DomainStore.ts";
 import * as TaskRegistry from "./TaskRegistry.ts";
 
@@ -367,6 +368,279 @@ function completionPlan(snapshot: FeatureDomainSnapshot, text: string): FeatureD
 }
 
 describe("domain command transactions", () => {
+  it.effect("commits a routing domain with its core command and replays after unload", () =>
+    Effect.gen(function* () {
+      let rejectEnqueue = false;
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const store = yield* DomainStore.DomainStore;
+        const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const pluginScope = yield* Effect.acquireRelease(Scope.make(), (owned) =>
+          Scope.close(owned, Exit.void),
+        );
+        const registration = yield* register().pipe(Scope.provide(pluginScope));
+        yield* seedThreads;
+        yield* store.install(pluginId, registration.domain.declaration);
+        const snapshot = yield* store.snapshot({ pluginId, domainId, scope }, registration.domain);
+        const commandId = CommandId.make("routing-domain-atomic");
+        const plan = DomainPlanner.compile({
+          registration,
+          snapshot,
+          thread: thread(threadId),
+          coreRevisions: yield* store.coreRevisions([threadId]),
+          commandId,
+          commandName: "routing",
+          commandVersion: "1",
+          fingerprint: "routing-domain-atomic",
+          logicalTime: DateTime.formatIso(now),
+          plan: {
+            ...completionPlan(snapshot, "Routing notice"),
+            jobs: [
+              {
+                localId: "maintain",
+                version: 1,
+                key: "routing",
+                serializationKey: "routing",
+                payload: { text: "Routing task" },
+              },
+            ],
+          },
+        });
+        const input = {
+          commandId,
+          threadId,
+          commandType: "message.dispatch",
+          acceptedAt: now,
+          events: plan.events,
+          effects: plan.effects,
+          domainPlan: plan,
+        };
+        expect(() =>
+          DomainPlanner.compile({
+            registration,
+            snapshot,
+            thread: thread(threadId),
+            coreRevisions: plan.write.coreRevisions,
+            commandId,
+            commandName: "unsupported-domain-work",
+            commandVersion: "1",
+            fingerprint: "unsupported-domain-work",
+            logicalTime: DateTime.formatIso(now),
+            plan: {
+              ...completionPlan(snapshot, "Must not commit"),
+              intents: [{ type: "related-work.create", key: "review", task: "Review this change" }],
+            },
+          }),
+        ).toThrow("requires a host thread-policy planner");
+        const before = yield* persistedRows;
+        rejectEnqueue = true;
+        expect(Exit.isFailure(yield* sink.commitCommand(input).pipe(Effect.exit))).toBe(true);
+        expect(yield* persistedRows).toEqual(before);
+        expect(Option.isNone(yield* receipts.getByCommandId(commandId))).toBe(true);
+        rejectEnqueue = false;
+        expect((yield* sink.commitCommand(input)).committed).toBe(true);
+        expect(yield* store.inspect({ pluginId, domainId, scope })).toMatchObject({
+          revision: 1,
+          state: { count: 1 },
+        });
+        expect(yield* store.receipt(pluginId, domainId, commandId)).toMatchObject({
+          revision: 1,
+          value: { count: 1 },
+        });
+        expect(yield* outbox.listByCommandId(commandId)).toMatchObject([
+          { status: "pending", request: { type: "plugin.task" } },
+        ]);
+        const committed = yield* persistedRows;
+        yield* Scope.close(pluginScope, Exit.void);
+        expect((yield* sink.commitCommand(input)).committed).toBe(false);
+        expect(yield* persistedRows).toEqual(committed);
+      }).pipe(
+        Effect.provide(
+          testLayer({
+            wrapOutbox: (delegate) => ({
+              ...delegate,
+              enqueue: (effects) =>
+                delegate
+                  .enqueue(effects)
+                  .pipe(
+                    Effect.andThen(
+                      Effect.suspend(() =>
+                        rejectEnqueue
+                          ? Effect.fail(
+                              new EffectOutbox.EffectOutboxError({ operation: "routing-write" }),
+                            )
+                          : Effect.void,
+                      ),
+                    ),
+                  ),
+            }),
+          }),
+        ),
+      );
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["domain revision", "target revision", "closed generation"] as const)(
+    "rejects routing domain plans with a stale %s without reserving the core receipt",
+    (scenario) =>
+      Effect.gen(function* () {
+        let invalidate: Effect.Effect<void> = Effect.void;
+        yield* Effect.gen(function* () {
+          const sink = yield* EventSink.EventSinkV2;
+          const store = yield* DomainStore.DomainStore;
+          const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+          const commits = yield* DomainCommit.DomainCommit;
+          const pluginScope = yield* Effect.acquireRelease(Scope.make(), (owned) =>
+            Scope.close(owned, Exit.void),
+          );
+          const registration = yield* register().pipe(Scope.provide(pluginScope));
+          yield* seedThreads;
+          yield* store.install(pluginId, registration.domain.declaration);
+          const snapshot = yield* store.snapshot(
+            { pluginId, domainId, scope },
+            registration.domain,
+          );
+          const commandId = CommandId.make(`routing-stale-${scenario}`);
+          const plan = DomainPlanner.compile({
+            registration,
+            snapshot,
+            thread: thread(threadId),
+            coreRevisions: yield* store.coreRevisions([threadId, relatedThreadId]),
+            commandId,
+            commandName: "routing",
+            commandVersion: "1",
+            fingerprint: commandId,
+            logicalTime: DateTime.formatIso(now),
+            plan: completionPlan(snapshot, "Must not commit"),
+          });
+          if (scenario === "domain revision") {
+            yield* commits.execute(command("concurrent-domain-change"), principal);
+          } else if (scenario === "target revision") {
+            yield* sink.write({
+              events: [
+                {
+                  id: EventId.make("routing-target-changed"),
+                  type: "thread.metadata-updated",
+                  threadId: relatedThreadId,
+                  occurredAt: now,
+                  payload: { ...thread(relatedThreadId), title: "Changed target" },
+                },
+              ],
+            });
+          } else {
+            invalidate = Scope.close(pluginScope, Exit.void);
+          }
+          const before = yield* persistedRows;
+          expect(
+            Exit.isFailure(
+              yield* sink
+                .commitCommand({
+                  commandId,
+                  threadId,
+                  commandType: "message.dispatch",
+                  acceptedAt: now,
+                  events: plan.events,
+                  effects: plan.effects,
+                  domainPlan: plan,
+                })
+                .pipe(Effect.exit),
+            ),
+          ).toBe(true);
+          expect(yield* persistedRows).toEqual(before);
+          expect(Option.isNone(yield* receipts.getByCommandId(commandId))).toBe(true);
+        }).pipe(
+          Effect.provide(
+            testLayer({
+              wrapOutbox: (delegate) => ({
+                ...delegate,
+                enqueue: (effects) =>
+                  delegate.enqueue(effects).pipe(Effect.andThen(Effect.suspend(() => invalidate))),
+              }),
+            }),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["live target", "deleted target", "duplicate planned target"] as const)(
+    "refuses a routing creation collision with a %s atomically",
+    (scenario) =>
+      Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const store = yield* DomainStore.DomainStore;
+        const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const registration = yield* register();
+        yield* seedThreads;
+        yield* store.install(pluginId, registration.domain.declaration);
+        if (scenario === "deleted target") {
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make("routing-collision-delete"),
+                type: "thread.deleted",
+                threadId: relatedThreadId,
+                occurredAt: now,
+                payload: { ...thread(relatedThreadId), deletedAt: now },
+              },
+            ],
+          });
+        }
+        const snapshot = yield* store.snapshot({ pluginId, domainId, scope }, registration.domain);
+        const commandId = CommandId.make(`routing-collision-${scenario}`);
+        const plan = DomainPlanner.compile({
+          registration,
+          snapshot,
+          thread: thread(threadId),
+          coreRevisions: yield* store.coreRevisions([threadId]),
+          commandId,
+          commandName: "routing",
+          commandVersion: "1",
+          fingerprint: commandId,
+          logicalTime: DateTime.formatIso(now),
+          plan: completionPlan(snapshot, "Must not commit"),
+        });
+        const targetId =
+          scenario === "duplicate planned target"
+            ? ThreadId.make("routing-new-target")
+            : relatedThreadId;
+        const created = {
+          id: EventId.make("routing-collision-created"),
+          type: "thread.created" as const,
+          threadId: targetId,
+          occurredAt: now,
+          payload: { ...thread(targetId), title: "Must not replace target" },
+        };
+        const before = yield* persistedRows;
+        const targetBefore = yield* projections.findThread(targetId);
+        expect(
+          Exit.isFailure(
+            yield* sink
+              .commitCommand({
+                commandId,
+                threadId,
+                commandType: "message.dispatch",
+                acceptedAt: now,
+                events: [
+                  ...plan.events,
+                  created,
+                  ...(scenario === "duplicate planned target"
+                    ? [{ ...created, id: EventId.make("routing-collision-duplicate") }]
+                    : []),
+                ],
+                effects: plan.effects,
+                domainPlan: plan,
+              })
+              .pipe(Effect.exit),
+          ),
+        ).toBe(true);
+        expect(yield* projections.findThread(targetId)).toEqual(targetBefore);
+        expect(yield* persistedRows).toEqual(before);
+        expect(Option.isNone(yield* receipts.getByCommandId(commandId))).toBe(true);
+      }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
+
   it.effect.each(["interrupted write", "failed write", "interrupted publication"] as const)(
     "keeps publication, relations, cancellation, state, receipts and jobs atomic after %s",
     (scenario) =>

@@ -36,7 +36,10 @@ it.each([
   { reason: "unavailable", guidance: "Restore its plugin" },
   { reason: "incompatible", guidance: "compatible plugin version" },
   { reason: "invalid-config", guidance: "Correct it before sending" },
+  { reason: "invalid-decision", guidance: "Update or correct its plugin" },
+  { reason: "refused", guidance: "Review its configuration" },
   { reason: "stale-binding", guidance: "Refresh the thread" },
+  { reason: "stale-decision", guidance: "Retry the message" },
   { reason: "busy", guidance: "Finish or cancel queued and active work" },
 ] as const)(
   "preserves actionable policy refusal guidance for MCP: $reason",

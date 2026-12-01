@@ -6,6 +6,7 @@ import {
   ThreadKindDeclaration,
   ThreadPolicyBinding,
   ThreadPolicyHistoryInput,
+  ThreadPolicyWorkOwner,
   threadPolicyBindingOf,
   threadPolicySummaryOf,
 } from "./threadPolicy.ts";
@@ -19,6 +20,9 @@ const bindingJson = Schema.fromJsonString(ThreadPolicyBinding);
 const encodeBindingJson = Schema.encodeSync(bindingJson);
 const decodeBindingJson = Schema.decodeUnknownSync(bindingJson);
 const decodeHistoryInput = Schema.decodeUnknownSync(ThreadPolicyHistoryInput);
+const decodeWorkOwner = Schema.decodeUnknownSync(ThreadPolicyWorkOwner, {
+  onExcessProperty: "error",
+});
 const decodeDeclaration = Schema.decodeUnknownSync(ThreadKindDeclaration, {
   onExcessProperty: "error",
 });
@@ -76,6 +80,17 @@ describe("thread policy wire compatibility", () => {
     expect(() => decodeBinding({ ...binding, revision: 0 })).toThrow();
     expect(() => decodeBinding({ ...binding, config: "😀".repeat(17_000) })).toThrow();
     expect(() => decodeHistoryInput({ threadId: "thread", limit: 101 })).toThrow();
+    const owner = {
+      pluginId: binding.kind.pluginId,
+      domainId: "review-work",
+      kindLocalId: binding.kind.localId,
+      kindContractVersion: binding.kind.contractVersion,
+      bindingRevision: binding.revision,
+      key: "first-review",
+    };
+    expect(decodeWorkOwner(owner)).toEqual(owner);
+    expect(() => decodeWorkOwner({ ...owner, bindingRevision: 0 })).toThrow();
+    expect(() => decodeWorkOwner({ ...owner, key: "../different-work" })).toThrow();
   });
 
   it("refuses unsupported policy implementations instead of silently treating them as builtin", () => {

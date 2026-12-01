@@ -108,4 +108,61 @@ describe("feature thread kind admission", () => {
       validateFeatureThreadKindImplementation({ ...implementation, config: {} }, declaration),
     ).toThrow();
   });
+
+  it("requires format 8 and an exact declared domain for an active routing hook", () => {
+    const routing = {
+      type: "plugin",
+      localId: "review-message",
+      contractVersion: "1",
+      domainId: "reviews",
+    } as const;
+    const customDeclaration = { ...declaration, routing };
+    const customRelease = {
+      ...release,
+      format: 8,
+      threadKinds: [customDeclaration],
+      domains: [{ localId: "reviews", stateVersion: 1, commands: [], events: [], tasks: [] }],
+    };
+    expect(decodeFeaturePluginSelection(selection(customRelease)).plugins[0]?.release).toEqual(
+      customRelease,
+    );
+    for (const invalid of [
+      { ...customRelease, format: 7 },
+      { ...customRelease, domains: undefined },
+      { ...customRelease, threadKinds: [declaration] },
+      {
+        ...customRelease,
+        threadKinds: [{ ...customDeclaration, routing: { ...routing, domainId: "different" } }],
+      },
+      { ...customRelease, threadKinds: [{ ...customDeclaration, continuation: routing }] },
+    ])
+      expect(() => decodeFeaturePluginSelection(selection(invalid))).toThrow();
+
+    const customImplementation = {
+      ...implementation,
+      declaration: customDeclaration,
+      routing: () => ({ type: "refused", reason: "unsupported" }) as const,
+    };
+    expect(
+      validateFeatureThreadKindImplementation(customImplementation, customDeclaration),
+    ).toEqual(customImplementation);
+    expect(() =>
+      validateFeatureThreadKindImplementation(
+        { ...implementation, declaration: customDeclaration },
+        customDeclaration,
+      ),
+    ).toThrow();
+    expect(() =>
+      validateFeatureThreadKindImplementation(
+        { ...customImplementation, declaration },
+        declaration,
+      ),
+    ).toThrow();
+    expect(() =>
+      validateFeatureThreadKindImplementation(customImplementation, {
+        ...customDeclaration,
+        routing: { ...routing, domainId: "different" },
+      }),
+    ).toThrow();
+  });
 });
