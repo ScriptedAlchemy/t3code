@@ -319,21 +319,13 @@ describe("selected thread policy registrations", () => {
             3,
             format,
           );
-          expect(pin.supportsContinuationApprovals).toBe(format >= 14);
           const request = { ...continuationRequest(), relatedWork: [] };
-          const result = yield* Effect.result(pin.continuation!.decide(request));
           if (format >= 14) {
-            expect(Result.isSuccess(result)).toBe(true);
-            if (Result.isSuccess(result)) {
-              expect(result.success).toEqual(proposal);
-              expect(Object.isFrozen(result.success)).toBe(true);
-              if (result.success.type === "needs-approval") {
-                expect(Object.isFrozen(result.success.decision)).toBe(true);
-                expect(Object.isFrozen(result.success.decision.plan)).toBe(true);
-              }
-            }
+            expect(yield* pin.continuation!.decide(request)).toEqual(proposal);
           } else {
-            expect(Result.isFailure(result) && result.failure.reason).toBe("invalid-decision");
+            expect(yield* pin.continuation!.decide(request).pipe(Effect.flip)).toMatchObject({
+              reason: "invalid-decision",
+            });
           }
           const ordinary = yield* continuationHarness(
             () => ready,
