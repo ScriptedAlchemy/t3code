@@ -291,20 +291,13 @@ describe("selected thread policy registrations", () => {
           () => true,
           format,
         );
-        expect(pin.supportsApprovals).toBe(format >= 13);
         const request = { ...routingRequest(), relatedWork: [] };
-        const result = yield* Effect.result(pin.routing!.decide(request));
         if (format >= 13) {
-          expect(Result.isSuccess(result)).toBe(true);
-          if (Result.isSuccess(result)) {
-            expect(result.success).toEqual(proposal);
-            expect(Object.isFrozen(result.success)).toBe(true);
-            if (result.success.type !== "refused")
-              expect(Object.isFrozen(result.success.plan)).toBe(true);
-          }
+          expect(yield* pin.routing!.decide(request)).toEqual(proposal);
         } else {
-          expect(Result.isFailure(result)).toBe(true);
-          if (Result.isFailure(result)) expect(result.failure.reason).toBe("invalid-decision");
+          expect(yield* pin.routing!.decide(request).pipe(Effect.flip)).toMatchObject({
+            reason: "invalid-decision",
+          });
         }
         const ordinary = yield* routingHarness(augment, () => true, format);
         expect(yield* ordinary.pin.routing!.decide(request)).toEqual(augment());

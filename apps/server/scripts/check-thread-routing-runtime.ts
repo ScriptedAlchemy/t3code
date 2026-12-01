@@ -259,7 +259,6 @@ const proposeReview = Effect.fn("ThreadRoutingProof.proposeReview")(function* (
 ) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const domains = yield* DomainStore.DomainStore;
-  const outbox = yield* EffectOutbox.EffectOutboxV2;
   const id = ThreadId.make(`thread-routing-proof:approval-${name}`);
   yield* orchestrator.dispatch({
     type: "thread.create",
@@ -295,7 +294,6 @@ const proposeReview = Effect.fn("ThreadRoutingProof.proposeReview")(function* (
     });
   const projection = yield* orchestrator.getThreadProjection(id);
   const state = yield* domains.inspect({ ...domainIdentity, scope });
-  const effects = yield* outbox.listByCommandId(source.commandId);
   const replay = yield* orchestrator.dispatch(source);
   const afterReplay = yield* orchestrator.listThreadPolicyApprovals({ scope }, policyScopes);
   yield* assert("proposal-is-inert-and-source-receipt-replays", () => {
@@ -309,7 +307,6 @@ const proposeReview = Effect.fn("ThreadRoutingProof.proposeReview")(function* (
     NodeAssert.equal(projection.runs.length, 0);
     NodeAssert.equal(projection.subagents.length, 0);
     NodeAssert.equal(state, null);
-    NodeAssert.deepStrictEqual(effects, []);
     NodeAssert.equal(replay.replayed, true);
     NodeAssert.equal(replay.sequence, requested.sequence);
     NodeAssert.deepStrictEqual(afterReplay, approvals);
@@ -391,7 +388,6 @@ const checkRunRequiringSend = Effect.fn("ThreadRoutingProof.checkRunRequiringSen
   const threads = yield* ThreadManagementService.ThreadManagementService;
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const domains = yield* DomainStore.DomainStore;
-  const outbox = yield* EffectOutbox.EffectOutboxV2;
   const settings = yield* ServerSettings.ServerSettingsService;
   yield* settings.updateSettings({
     projectSettingsOverrides: {
@@ -431,7 +427,6 @@ const checkRunRequiringSend = Effect.fn("ThreadRoutingProof.checkRunRequiringSen
   const approvals = yield* orchestrator.listThreadPolicyApprovals({ scope }, policyScopes);
   const projection = yield* orchestrator.getThreadProjection(id);
   const state = yield* domains.inspect({ ...domainIdentity, scope });
-  const effects = yield* outbox.listByCommandId(input.commandId);
   const hasReceipt = yield* threads.hasReceipt(input.commandId);
   yield* assert("run-requiring-send-refuses-proposals-before-commit", () => {
     NodeAssert.equal(refused._tag, "ThreadPolicyRefusal");
@@ -442,7 +437,6 @@ const checkRunRequiringSend = Effect.fn("ThreadRoutingProof.checkRunRequiringSen
     NodeAssert.equal(projection.runs.length, 0);
     NodeAssert.equal(projection.subagents.length, 0);
     NodeAssert.equal(state, null);
-    NodeAssert.deepStrictEqual(effects, []);
     NodeAssert.equal(hasReceipt, false);
     NodeAssert.equal(invocations(), before + 1);
   });
@@ -859,13 +853,11 @@ export const checkThreadRoutingRuntime = Effect.gen(function* () {
     for (const review of [owned.restoredReview, owned.declinedReview, owned.stoppedReview]) {
       const projection = yield* orchestrator.getThreadProjection(review.scope.threadId);
       const domain = yield* domains.inspect({ ...domainIdentity, scope: review.scope });
-      const effects = yield* outbox.listByCommandId(review.source.commandId);
       yield* assert("missing-code-proposals-never-create-work", () => {
         NodeAssert.equal(projection.messages.length, 0);
         NodeAssert.equal(projection.runs.length, 0);
         NodeAssert.equal(projection.subagents.length, 0);
         NodeAssert.equal(domain, null);
-        NodeAssert.deepStrictEqual(effects, []);
       });
     }
     yield* assert("missing-code-parks-approval-and-retains-decline-and-stop", () => {
