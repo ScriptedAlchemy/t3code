@@ -69,11 +69,12 @@ const check = (stage: SecretFederationProofError["stage"], assertion: () => void
     catch: (cause) => new SecretFederationProofError({ stage, cause }),
   });
 const decodeRecord = Schema.decodeUnknownEffect(Schema.Record(Schema.String, Schema.Unknown));
-const decodeRecordJson = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown)),
-);
+const RecordJson = Schema.fromJsonString(Schema.Record(Schema.String, Schema.Unknown));
+const decodeRecordJson = Schema.decodeUnknownEffect(RecordJson);
+const encodeRecordJson = Schema.encodeEffect(RecordJson);
 
 const vaultId = SecretProviderId.make("fixture-vault");
+const existingId = SecretProviderId.make("existing");
 const boundInstanceId = ProviderInstanceId.make("vault-bound-consumer");
 const localInstanceId = ProviderInstanceId.make("local-secret-consumer");
 const reference: SecretReference = { provider: vaultId, reference: "fixture://api-token" };
@@ -179,7 +180,7 @@ const verifyPhase = Effect.fn("SecretFederationProof.phase")(function* (input: {
     yield* settings.updateSettings({
       secretProviders: {
         [vaultId]: { ...providerConfig, config: { account: "work" } },
-        existing: {
+        [existingId]: {
           kind: SecretProviderKind.make("one_password"),
           label: "Existing vault",
           config: { account: "work" },
@@ -217,7 +218,7 @@ const verifyPhase = Effect.fn("SecretFederationProof.phase")(function* (input: {
   yield* check("persistence", () => {
     NodeAssert.deepStrictEqual(before.secretProviders[vaultId], expectedProvider);
     NodeAssert.deepStrictEqual(after.secretProviders[vaultId], expectedProvider);
-    NodeAssert.deepStrictEqual(after.secretProviders.existing, {
+    NodeAssert.deepStrictEqual(after.secretProviders[existingId], {
       kind: "one_password",
       label: "Existing vault",
       config: { account: "work" },
@@ -331,7 +332,7 @@ export const checkFederatedSecretProvider = Effect.gen(function* () {
       const providers = yield* decodeRecord(persisted.secretProviders);
       yield* fs.writeFileString(
         settingsPath,
-        JSON.stringify({
+        yield* encodeRecordJson({
           ...persisted,
           secretProviders: { ...providers, [vaultId]: providerConfig },
         }),

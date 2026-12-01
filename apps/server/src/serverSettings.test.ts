@@ -21,6 +21,7 @@ import {
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
   SecretProviderId,
+  SecretProviderKind,
   ServerSettings,
   ServerSettingsPatch,
   UsageLimitSourceConfig,
@@ -493,7 +494,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       const service = yield* ServerSettingsModule.ServerSettingsService;
       const ids = ["constructor", "toString", "valueOf"].map((id) => SecretProviderId.make(id));
       const instances = Object.fromEntries(
-        ids.map((id) => [id, { kind: "one_password", label: id, config: { account: "my" } }]),
+        ids.map((id) => [
+          id,
+          { kind: SecretProviderKind.make("one_password"), label: id, config: { account: "my" } },
+        ]),
       );
       yield* service.updateSettings(
         yield* decodeServerSettingsPatch({ secretProviders: instances }),

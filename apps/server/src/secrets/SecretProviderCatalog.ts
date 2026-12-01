@@ -100,6 +100,24 @@ const decodeOwners = Schema.decodeEffect(OwnersJson);
 const encodeOwners = Schema.encodeEffect(OwnersJson);
 const decodeSelectionJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
+const sameConfigFields = (
+  left: SecretProviderDescriptor["configFields"],
+  right: SecretProviderDescriptor["configFields"],
+) =>
+  left.length === right.length &&
+  left.every((field, index) => {
+    const other = right[index];
+    return (
+      other !== undefined &&
+      field.key === other.key &&
+      field.label === other.label &&
+      field.description === other.description &&
+      field.placeholder === other.placeholder &&
+      field.required === other.required &&
+      field.maxLength === other.maxLength
+    );
+  });
+
 export type SecretProviderRemoteLoader = (release: SecretProviderPluginRelease) => Promise<unknown>;
 
 const loadRemote: SecretProviderRemoteLoader = async (release) => {
@@ -157,7 +175,7 @@ const loadRelease = Effect.fn("SecretProviderCatalog.loadRelease")(function* (
           definition.label !== declaration.label ||
           definition.referencePlaceholder !== declaration.referencePlaceholder ||
           definition.invalidReferenceMessage !== declaration.invalidReferenceMessage ||
-          JSON.stringify(definition.configFields ?? []) !== JSON.stringify(declaration.configFields)
+          !sameConfigFields(definition.configFields ?? [], declaration.configFields)
         )
           throw new Error("The secret provider module exported different metadata.");
       }
@@ -227,12 +245,12 @@ const make = Effect.fn("SecretProviderCatalog.make")(function* (
                 : missing;
             }),
             Effect.raceFirst(Deferred.await(closed).pipe(Effect.as(missing))),
-            Effect.catchCause((cause) =>
-              Cause.hasInterrupts(cause)
-                ? Effect.failCause(cause)
-                : Effect.logWarning("Secret provider read failed", {
-                    pluginId: release.pluginId,
-                  }).pipe(Effect.as(missing)),
+            Effect.catchCauseIf(
+              (cause) => !Cause.hasInterrupts(cause),
+              () =>
+                Effect.logWarning("Secret provider read failed", {
+                  pluginId: release.pluginId,
+                }).pipe(Effect.as(missing)),
             ),
           );
         },

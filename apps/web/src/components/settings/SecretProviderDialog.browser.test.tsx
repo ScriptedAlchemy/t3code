@@ -4,7 +4,7 @@ import {
   type SecretProviderDescriptor,
   type SecretReference,
   type ServerSettings,
-  type UnifiedSettingsPatch,
+  type ServerSettingsPatch,
 } from "@t3tools/contracts";
 import {
   configuredSecretSources,
@@ -22,15 +22,15 @@ import { SecretSourceInput } from "./SecretSourceInput";
 
 interface SaveRequest {
   readonly environmentId: string;
-  readonly patch: UnifiedSettingsPatch;
-  readonly callbacks?: { readonly onSaved?: () => void; readonly onFailed?: () => void };
+  readonly patch: ServerSettingsPatch;
+  readonly callbacks: { readonly onSaved?: () => void; readonly onFailed?: () => void } | undefined;
 }
 
 const requests = vi.hoisted(() => [] as Array<SaveRequest>);
 vi.mock(import("../../hooks/useSettings"), async (original) => ({
   ...(await original()),
   useUpdateEnvironmentSettings: ((environmentId: string) =>
-    (patch: UnifiedSettingsPatch, callbacks?: SaveRequest["callbacks"]) => {
+    (patch: ServerSettingsPatch, callbacks?: SaveRequest["callbacks"]) => {
       requests.push({ environmentId, patch, callbacks });
     }) as never,
 }));

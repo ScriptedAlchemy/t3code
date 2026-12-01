@@ -262,7 +262,7 @@ export function SecretSourceInput({
         value={provider}
         sources={sources}
         label={label}
-        disabled={input.disabled}
+        disabled={input.disabled ?? false}
         onValueChange={(next) => {
           setRejectedReference(null);
           if (next === null) {
