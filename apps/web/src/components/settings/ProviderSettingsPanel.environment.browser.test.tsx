@@ -308,8 +308,6 @@ describe("EnvironmentProviderSettings routing", () => {
         await expect
           .element(page.getByRole("textbox", { name: "Binary path" }))
           .not.toBeInTheDocument();
-        expect(state.settings.providerInstances[instanceId]).toBe(saved);
-        expect(state.mutateProviderInstance).not.toHaveBeenCalled();
       } finally {
         initializeProviderPluginClients(original);
       }

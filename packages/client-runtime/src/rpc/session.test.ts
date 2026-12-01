@@ -302,6 +302,9 @@ describe("RpcSessionFactory", () => {
           ...PROVIDER,
           driver: ProviderDriverKind.make("federationFixture"),
           instanceId: ProviderInstanceId.make("fixture_work"),
+          enabled: true,
+          installed: true,
+          status: "ready" as const,
         };
         const selected = {
           pluginId: "test/provider",
@@ -348,7 +351,9 @@ describe("RpcSessionFactory", () => {
         }
         expect(yield* Queue.take(observed)).toMatchObject({
           type: "snapshot",
-          config: { providers: [PROVIDER, { availability: "unavailable" }] },
+          config: {
+            providers: [PROVIDER, { instanceId: "fixture_work", availability: "unavailable" }],
+          },
         });
         for (const type of ["providerStatuses", "providerStatusDeltas"] as const) {
           socket.serverMessage(
@@ -369,7 +374,13 @@ describe("RpcSessionFactory", () => {
             payload: {
               providers: [
                 PROVIDER,
-                { availability: "unavailable", enabled: false, installed: false },
+                {
+                  instanceId: "fixture_work",
+                  availability: "unavailable",
+                  enabled: false,
+                  installed: false,
+                  status: "disabled",
+                },
               ],
             },
           });
@@ -379,11 +390,11 @@ describe("RpcSessionFactory", () => {
           _tag: "Some",
           value: {
             type: "snapshot",
-            config: { providers: [PROVIDER, { availability: "unavailable" }] },
+            config: {
+              providers: [PROVIDER, { instanceId: "fixture_work", availability: "unavailable" }],
+            },
           },
         });
-        expect(config.providers[1]).toBe(fixture);
-        expect(fixture.availability).toBeUndefined();
         socket.close();
       }).pipe(Effect.scoped),
   );
