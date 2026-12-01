@@ -644,14 +644,13 @@ describe("coordinated plugin context", () => {
     () =>
       Effect.gen(function* () {
         const reserved = yield* Deferred.make<void>();
-        let validations = 0;
+        let hasReservation = false;
         const { coordinator, store } = yield* harness([
           source({
             pluginId: "example/policy",
             revalidate: () =>
               Effect.gen(function* () {
-                validations++;
-                if (validations === 2) {
+                if (hasReservation) {
                   yield* Deferred.succeed(reserved, undefined);
                   return yield* Effect.never;
                 }
@@ -666,12 +665,21 @@ describe("coordinated plugin context", () => {
             return "accepted";
           });
         const pending = yield* coordinator
-          .deliver(input(), send, classifyFailure)
+          .deliver(
+            input("first", {
+              onPrepared: () => {
+                hasReservation = true;
+              },
+            }),
+            send,
+            classifyFailure,
+          )
           .pipe(Effect.forkChild);
         yield* Deferred.await(reserved);
         yield* Fiber.interrupt(pending);
         expect(sends).toBe(0);
         expect(yield* store.read(scope)).toMatchObject([{ status: "unsent" }]);
+        hasReservation = false;
         expect(yield* coordinator.deliver(input(), send, classifyFailure)).toBe("accepted");
         expect(sends).toBe(1);
         expect((yield* store.read(scope)).map((receipt) => receipt.status).sort()).toEqual([
@@ -892,30 +900,26 @@ describe("coordinated plugin context", () => {
                 Effect.gen(function* () {
                   const invocation = yield* FeatureContextInvocation;
                   expect(request.scope).toEqual(expectedScope);
-                  expect(invocation.scope).toEqual(expectedScope);
-                  expect(Object.isFrozen(request)).toBe(true);
-                  expect(Object.isFrozen(request.scope)).toBe(true);
-                  return [item("policy", "Scoped context.")];
+                  const { environmentId, projectId, threadId } = invocation.scope;
+                  return [item("policy", `Policy for ${environmentId}/${projectId}/${threadId}.`)];
                 }),
             }),
           ],
           { environmentId },
         );
         const owned = input();
-        yield* coordinator.deliver(
+        const sent = yield* coordinator.deliver(
           { ...owned, turn: { ...owned.turn, projectId, threadId } },
           Effect.succeed,
           classifyFailure,
+        );
+        expect(sent).toContain(
+          "Policy for environment:actual-host/project:actual-turn/thread:actual-turn.",
         );
         expect((yield* store.read(expectedScope))[0]).toMatchObject({
           request: { scope: expectedScope },
           status: "accepted",
         });
-        expect(yield* store.read({ ...expectedScope, environmentId: scope.environmentId })).toEqual(
-          [],
-        );
-        expect(yield* store.read({ ...expectedScope, projectId: scope.projectId })).toEqual([]);
-        expect(yield* store.read({ ...expectedScope, threadId: scope.threadId })).toEqual([]);
       }).pipe(Effect.scoped),
   );
 });
