@@ -442,6 +442,14 @@ Policy approval notices append after the current transcript when first created, 
 
 This is a controlled-provider proof in packaged Linux Electron. It does not claim behavior from a live model, exactly-once external effects, a new crash-recovery boundary, or support for other packaged/native targets. The separate policy and context checkers retain their more exhaustive failure and recovery cases.
 
+### Packaged policy lifecycle across restarts
+
+Add `--feature-policy-lifecycle-smoke` to the combined command above to keep the same isolated home across three application and backend processes. The runner records each process identity and changes only the selected routing artifact's Node entry: available, missing, then restored. The release descriptor and persisted policy bindings remain present. Automatic continuation after server updates is disabled because the controlled provider does not support native-session resume.
+
+The first process creates a held parent and owned child, queues one exact child execution, and leaves routing approval proposals pending. The missing-code process proves that the queued execution remains unstarted before host Stop cancels it and the owner's pending proposal. Separate empty threads establish code-independent decline and an approval refusal that preserves the untouched proposal. The restored process approves that proposal into exactly one built-in child and verifies that stopped and declined work remains inert. Host approval cards are driven in the packaged renderer. When only held queued work and proposals remain, Stop uses the authenticated public host command if the composer does not expose a Stop control; the evidence records which path ran.
+
+Each phase writes public identities, approval states, screenshots and a read-only SQLite snapshot under `policy-lifecycle`. The durable verifier correlates ownership, source commands, queued run and message IDs, outbox admission, and approval receipts. Turns that were already accepted before shutdown are reconciled by the application lifecycle; the later Stop is credited only with cancelling the exact unstarted work and proposal. Each process obtains a fresh authenticated session, so this scenario establishes public-state and durable-identity recovery without claiming cross-session exact response recovery or native provider resume.
+
 ## Legacy Grok pilot and remaining limits
 
 With no generic selection, the original Grok-only variables still support the earlier experiment. With neither generic nor legacy selection, built-in behavior remains active. Legacy and generic selection cannot be combined in one host. The legacy bootstrap and artifact checks remain in CI, while packaged checks use coordinated generic releases.
