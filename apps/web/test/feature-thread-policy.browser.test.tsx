@@ -23,6 +23,7 @@ import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
+import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { initializeFederatedFeaturePlugins } from "~/federation/featurePlugins";
@@ -195,16 +196,20 @@ it("uses the scoped host policy port and recovers the original change before per
   const chat = page.getByTestId("thread-policy-chat");
   const recover = page.getByTestId("thread-policy-recover");
   const status = page.getByTestId("thread-policy-status");
+  const controls = page.getByTestId("federated-thread-policy-controls");
   const editor = page.getByTestId("composer-editor");
   await expect.element(read).toBeEnabled();
   await userEvent.click(editor);
   await cdp().send("Input.insertText", { text: "Keep the policy review draft" });
-  await page.screenshot({ path: "__screenshots__/thread-policy-before.png" });
+  await expect.element(controls).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: "__screenshots__/thread-policy-before.png", fullPage: false });
   await read.click();
   await expect
     .element(status)
     .toHaveTextContent("Policy code is unavailable. Its saved selection and history are retained.");
-  await expect.element(page.getByTestId("thread-policy-current")).toMatchTextContent("revision 2");
+  await expect
+    .element(page.getByTestId("thread-policy-current"))
+    .toMatchTextContent(/revision 2\./);
   expect(reads[0]?.scope).toMatchObject({ environmentId: ENVIRONMENT_ID, threadId: first.id });
   await chat.click();
   await expect
@@ -216,7 +221,8 @@ it("uses the scoped host policy port and recovers the original change before per
   await expect.element(chat).toBeDisabled();
   expect(mutations).toHaveLength(1);
   expect(receipts.size).toBe(1);
-  await page.screenshot({ path: "__screenshots__/thread-policy-uncertain.png" });
+  await expect.element(controls).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: "__screenshots__/thread-policy-uncertain.png", fullPage: false });
 
   await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${second.id}` }));
   await expect.element(read).toBeEnabled();
@@ -226,7 +232,7 @@ it("uses the scoped host policy port and recovers the original change before per
   await recover.click();
   await expect
     .element(status)
-    .toMatchTextContent("Recovered the saved policy change at revision 3");
+    .toMatchTextContent(/^Recovered the saved policy change at revision 3\./);
   expect(recoveries).toEqual([mutations[0]]);
   expect(mutations).toHaveLength(1);
   await expect.element(editor).toMatchTextContent(/Keep the policy review draft/);
@@ -254,7 +260,7 @@ it("uses the scoped host policy port and recovers the original change before per
   await recover.click();
   await expect.element(recover).toHaveTextContent("Retry original policy change");
   await recover.click();
-  await expect.element(status).toMatchTextContent("Policy change saved at revision 4");
+  await expect.element(status).toMatchTextContent(/^Policy change saved at revision 4\./);
   expect(mutations).toHaveLength(4);
   expect(mutations[2]).toEqual(mutations[1]);
   expect(mutations[3]).toEqual(mutations[1]);
@@ -272,5 +278,6 @@ it("uses the scoped host policy port and recovers the original change before per
   await expect
     .element(screen.container.querySelector<HTMLDivElement>('[data-chat-composer-footer="true"]'))
     .toBeVisible();
-  await page.screenshot({ path: "__screenshots__/thread-policy-after.png" });
+  await expect.element(controls).toBeInViewport({ ratio: 1 });
+  await page.screenshot({ path: "__screenshots__/thread-policy-after.png", fullPage: false });
 });
