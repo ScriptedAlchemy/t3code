@@ -48,7 +48,7 @@ class FeatureFederationCheckError extends Schema.TaggedError<FeatureFederationCh
 const assert = (stage: FeatureFederationCheckError["stage"], check: () => void) =>
   Effect.try({ try: check, catch: (cause) => new FeatureFederationCheckError({ stage, cause }) });
 
-export const checkFeatureFederation = Effect.gen(function* () {
+const checkFeatureFederation = Effect.gen(function* () {
   const providerArtifact = yield* Effect.acquireRelease(
     Effect.tryPromise({
       try: () => serveFixtureArtifacts(),
