@@ -197,6 +197,7 @@ export const seedThread = Effect.fn("ThreadContinuationProof.seedThread")(functi
 export const settleRun = Effect.fn("ThreadContinuationProof.settleRun")(function* (
   id: ThreadId,
   runId: RunId,
+  resultText = "The controlled fixture step is complete.",
 ) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const sink = yield* EventSink.EventSinkV2;
@@ -260,7 +261,7 @@ export const settleRun = Effect.fn("ThreadContinuationProof.settleRun")(function
         type: "assistant_message",
         messageId: MessageId.make(`${runId}:proof-answer`),
         phase: "final_answer",
-        text: "The controlled fixture step is complete.",
+        text: resultText,
         streaming: false,
       },
     },
