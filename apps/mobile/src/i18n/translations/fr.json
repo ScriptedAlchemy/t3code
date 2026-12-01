@@ -5821,5 +5821,9 @@
   "c799f2ecb8c6429a": "Sur deux lignes",
   "c92ca6d427aa7a3f": "This provider's plugin is unavailable in this client.",
   "af3f8662f74980d2": "This provider's plugin is unavailable on this device.",
-  "77933cfe309bee66": "The client and device need the same provider plugin release."
+  "77933cfe309bee66": "The client and device need the same provider plugin release.",
+  "f56e62a97cf69e15": "Reset to chat policy",
+  "eb6a2c177ac3f61e": "Retry policy reset",
+  "14d32d0496a2f21e": "This thread's policy is unavailable. Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
+  "9cf2d437a1a5dbbd": "The policy change was refused."
 }
