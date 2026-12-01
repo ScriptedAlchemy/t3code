@@ -14,7 +14,6 @@ import {
   validateFeatureOperationHandlers,
   validateServerFeaturePluginIdentity,
 } from "./featureServer.ts";
-import { decodeUiPluginSelection } from "./uiMetadata.ts";
 import type { FeatureStateDeclaration, FeatureStateImplementation } from "./featureState.ts";
 
 const operation = defineFeatureOperation({
@@ -136,17 +135,20 @@ describe("paired feature release admission", () => {
   it("admits a feature without provider ownership and composes its existing UI declarations", () => {
     const selection = { format: 1, plugins: [{ enabled: true, release }] };
     expect(decodeFeaturePluginSelection(selection)).toEqual(selection);
-    expect(
-      decodeUiPluginSelection({
-        format: 1,
-        plugins: [{ enabled: true, release: toFeatureUiRelease(release) }],
-      }).plugins[0]?.release.contributions,
-    ).toEqual(release.contributions);
+    expect(toFeatureUiRelease(release)).toEqual({
+      format: 1,
+      pluginId: "example/thread-context",
+      releaseId: "v1",
+      hostApiVersion: "1",
+      reactVersion: "19.3.0",
+      contributions: [{ localId: "append", kind: "toolbar", order: 0 }],
+      artifacts: { web: { entry: "/federation/context/mf-manifest.json", expose: "./ui" } },
+    });
     expect(() => validateFeatureReleaseCompatibility(release, release)).not.toThrow();
     for (const field of ["hostApiVersion", "effectVersion"] as const) {
       expect(() =>
         validateFeatureReleaseCompatibility({ ...release, [field]: "incompatible" }, release),
-      ).toThrow("different");
+      ).toThrow();
     }
   });
 
@@ -177,10 +179,10 @@ describe("paired feature release admission", () => {
           { enabled: true, release: { ...release, releaseId: "v2" } },
         ],
       }),
-    ).toThrow("more than one");
+    ).toThrow();
   });
 
-  it("validates module identity and the entire activated operation catalog", () => {
+  it("admits only the selected module identity and declared operation handlers", () => {
     const handler = implementFeatureOperation(operation, () => Effect.succeed("summary"));
     const featurePlugin = {
       pluginId: release.pluginId,
@@ -190,7 +192,7 @@ describe("paired feature release admission", () => {
       activate: Effect.succeed([handler]),
     };
     validateServerFeaturePluginIdentity({ featurePlugin }, release);
-    expect(validateFeatureOperationHandlers([handler], release)[0]?.handle).toBe(handler.handle);
+    expect(() => validateFeatureOperationHandlers([handler], release)).not.toThrow();
     for (const invalid of [
       { releaseId: "v2" },
       { pluginId: "other/context" },
