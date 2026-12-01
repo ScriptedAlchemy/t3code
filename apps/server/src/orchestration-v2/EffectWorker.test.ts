@@ -14,6 +14,7 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  ThreadPolicyRefusal,
   VcsProcessExitError,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
@@ -46,6 +47,7 @@ import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationServic
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 
 const threadId = ThreadId.make("thread:effect-worker-restart");
 const oldSessionId = ProviderSessionId.make("provider-session:effect-worker-restart:old");
@@ -496,8 +498,84 @@ it.effect.each([
       );
       assert.deepEqual(yield* Ref.get(events), [operation]);
       assert.deepEqual(deferred, [
-        { effectId: effect.id, workerId, attemptCount: 5, delayMs: 30_000 },
+        {
+          effectId: effect.id,
+          workerId,
+          attemptCount: 5,
+          delayMs: 30_000,
+          ...(operation === "start" ? { policyAdmission: true } : {}),
+        },
       ]);
+    }),
+);
+
+it.effect.each([
+  { captured: true, reason: "busy" },
+  { captured: false, reason: "busy" },
+  { captured: true, reason: "unavailable" },
+] as const)(
+  "keeps only a captured busy Stop pending without spending attempts: captured=$captured reason=$reason",
+  ({ captured, reason }) =>
+    Effect.gen(function* () {
+      const events = yield* Ref.make<ReadonlyArray<string>>([]);
+      const ready = yield* Ref.make(false);
+      const calls = yield* Ref.make(0);
+      const workerId = "worker:captured-stop";
+      const effectId = "effect:captured-stop";
+      const request: EffectOutbox.OrchestrationEffectRequestV2 = {
+        type: "delegated-tasks.stop",
+        ...(captured ? { scope: { taskIds: [], threads: [], policyWork: [] } } : {}),
+      };
+      const outboxLayer = EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
+      const executor = layerExecutorFor({
+        events,
+        threads: {
+          stopDelegatedTasks: () =>
+            Effect.gen(function* () {
+              yield* Ref.update(calls, (count) => count + 1);
+              if (!(yield* Ref.get(ready)))
+                return yield* new ThreadPolicyRefusal({ threadId, reason });
+            }),
+        },
+      });
+      const workerLayer = EffectWorker.layerWithOptions({ workerId, maxAttempts: 1 }).pipe(
+        Layer.provide(Layer.merge(outboxLayer, executor)),
+      );
+      yield* Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* outbox.enqueue([
+          { id: effectId, commandId: CommandId.make("command:captured-stop"), threadId, request },
+        ]);
+        if (captured && reason === "busy") {
+          for (let attempt = 0; attempt < 6; attempt++) {
+            assert.isTrue(yield* worker.runOnce());
+            const effect = yield* outbox.get(effectId);
+            assert.isTrue(Option.isSome(effect));
+            if (Option.isNone(effect)) return;
+            assert.equal(effect.value.status, "pending");
+            assert.equal(effect.value.attemptCount, 0);
+            assert.deepEqual(effect.value.request, request);
+            yield* TestClock.adjust("30 seconds");
+          }
+          yield* Ref.set(ready, true);
+          assert.isTrue(yield* worker.runOnce());
+          const effect = yield* outbox.get(effectId);
+          assert.isTrue(Option.isSome(effect));
+          if (Option.isSome(effect)) assert.equal(effect.value.status, "succeeded");
+          assert.equal(yield* Ref.get(calls), 7);
+        } else {
+          assert.isTrue(yield* worker.runOnce());
+          const effect = yield* outbox.get(effectId);
+          assert.isTrue(Option.isSome(effect));
+          if (Option.isSome(effect)) {
+            assert.equal(effect.value.status, "failed");
+            assert.equal(effect.value.attemptCount, 1);
+          }
+          assert.equal(yield* Ref.get(calls), 1);
+        }
+        assert.isFalse(yield* worker.runOnce());
+      }).pipe(Effect.provide(Layer.fresh(Layer.merge(outboxLayer, workerLayer))));
     }),
 );
 

@@ -67,6 +67,9 @@ on:
       - apps/server/src/orchestration-v2/ThreadPolicy.integration.test.ts
       - apps/server/src/orchestration-v2/ThreadRouting.integration.test.ts
       - apps/server/src/orchestration-v2/ThreadPolicyChildWork.integration.test.ts
+      - apps/server/src/orchestration-v2/PolicyAdmissionRecovery.test.ts
+      - apps/server/src/orchestration-v2/PolicyWorkStop.integration.test.ts
+      - apps/server/src/orchestration-v2/PolicyWorkStopDescendants.integration.test.ts
       - apps/server/src/orchestration-v2/ThreadContinuation.integration.test.ts
       - apps/server/src/orchestration-v2/ThreadPolicyContinuationWorker*
       - apps/server/src/orchestration-v2/ContextHandoffDelivery*
@@ -90,6 +93,8 @@ on:
       - apps/server/src/orchestration-v2/UserFacingErrors*
       - apps/server/src/orchestration-v2/runtimeLayer.ts
       - apps/server/src/orchestration-v2/testkit/ProviderReplayHarness.ts
+      - apps/server/src/orchestration-v2/testkit/ControlledProvider.ts
+      - apps/server/src/orchestration-v2/testkit/ThreadPolicyChildWorkFixture.ts
       - apps/server/src/provider/**
       - apps/server/src/relay/AgentAwarenessRelay*
       - apps/server/src/usage/**
@@ -288,6 +293,9 @@ jobs:
           src/orchestration-v2/ThreadPolicy.integration.test.ts
           src/orchestration-v2/ThreadRouting.integration.test.ts
           src/orchestration-v2/ThreadPolicyChildWork.integration.test.ts
+          src/orchestration-v2/PolicyAdmissionRecovery.test.ts
+          src/orchestration-v2/PolicyWorkStop.integration.test.ts
+          src/orchestration-v2/PolicyWorkStopDescendants.integration.test.ts
           src/orchestration-v2/ThreadContinuation.integration.test.ts
           src/orchestration-v2/ProjectionMaintenance.test.ts
           src/orchestration-v2/ThreadPolicyCommands.test.ts
@@ -439,7 +447,7 @@ jobs:
         timeout-minutes: 3
         run: node apps/server/scripts/check-thread-policy-runtime.ts
 
-      - name: Create, enqueue, and cancel exact owned child work through an independent artifact
+      - name: Interrupt owned executions and preserve later user work through an independent artifact
         timeout-minutes: 3
         run: node apps/server/scripts/check-thread-routing-runtime.ts
 

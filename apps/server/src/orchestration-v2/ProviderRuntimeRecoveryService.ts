@@ -260,9 +260,27 @@ export const make = Effect.gen(function* () {
       stoppedThisPass: ReadonlyMap<string, RecoverySession> = new Map(),
     ) {
       const now = yield* DateTime.now;
+      const admissionWaits = stored.runs.some((run) => run.policyWork !== undefined)
+        ? yield* outbox.policyAdmissionWaits(stored.thread.id).pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderRuntimeRecoveryError({
+                  operation: "read-projections",
+                  threadId: stored.thread.id,
+                  cause,
+                }),
+            ),
+          )
+        : [];
+      const awaitingPolicy = new Set(
+        admissionWaits.flatMap((effect) =>
+          effect.request.type === "provider-turn.start" ? [effect.request.runId] : [],
+        ),
+      );
       const projection = yield* rewindUnacceptedRuns(stored);
       let runs = [] as Array<OrchestrationV2ThreadProjection["runs"][number]>;
       for (const run of nonterminalRuns(projection)) {
+        if (awaitingPolicy.has(run.id)) continue;
         if (run.status === "waiting") {
           const checkpointEffects = yield* outbox
             .listByCommandId(CommandId.make(`command:effect:checkpoint.capture:${run.id}`))
@@ -445,15 +463,18 @@ export const make = Effect.gen(function* () {
       );
       // Nobody reviews a delegated, agent-sent or scheduled prompt, so it is sent again instead.
       const unattendedRuns = continueAfterRestart
-        ? unstartedRuns.filter((run) =>
-            queuedMessages.some(
-              (message) =>
-                message.id === run.userMessageId &&
-                !retryableMessageIds.has(message.id) &&
-                message.notification === undefined &&
-                message.delegatedCompletion === undefined &&
-                (message.scheduledTaskId !== undefined || message.creationSource === "mcp"),
-            ),
+        ? unstartedRuns.filter(
+            (run) =>
+              // Owned work resumes only from its exact, durable before-I/O admission wait.
+              run.policyWork === undefined &&
+              queuedMessages.some(
+                (message) =>
+                  message.id === run.userMessageId &&
+                  !retryableMessageIds.has(message.id) &&
+                  message.notification === undefined &&
+                  message.delegatedCompletion === undefined &&
+                  (message.scheduledTaskId !== undefined || message.creationSource === "mcp"),
+              ),
           )
         : [];
       const resentRuns: Array<OrchestrationV2ThreadProjection["runs"][number]> = [];
@@ -1057,6 +1078,7 @@ export const make = Effect.gen(function* () {
             threadId: projection.thread.id,
             effectTypes: EffectOutbox.PROCESS_BOUND_EFFECT_TYPES,
             reason: detail,
+            preservePolicyAdmission: true,
           })
           .pipe(
             Effect.mapError(
@@ -1082,6 +1104,7 @@ export const make = Effect.gen(function* () {
             cancelUnsettledEffects: {
               effectTypes: EffectOutbox.PROCESS_BOUND_EFFECT_TYPES,
               reason: detail,
+              preservePolicyAdmission: true,
             },
           })
           .pipe(
@@ -1174,7 +1197,7 @@ export const make = Effect.gen(function* () {
         (cause) => new ProviderRuntimeRecoveryError({ operation: "drain-outbox", cause }),
       ),
     );
-    // After the drain, which cancels every unsettled provider start. A crash before this write
+    // After the drain, which cancels process-bound provider starts. A crash before this write
     // leaves the run unstarted, so the next recovery sends it again.
     if (resends.length > 0) {
       yield* eventSink

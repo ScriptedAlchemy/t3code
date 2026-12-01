@@ -212,6 +212,7 @@ export function runOrchestratorV2ProviderReplayScenario<
     >;
     readonly runEffectWorker?: boolean;
     readonly runContinuationWorker?: boolean;
+    readonly useRealThreadManagement?: boolean;
     readonly recoverOnStartup?: boolean;
     readonly continueThreadsAfterServerUpdate?: boolean;
     readonly managedPolicy?: ManagedPolicyDocument;
@@ -258,6 +259,7 @@ export function layerProviderReplay<Transcript extends ProviderReplayTranscript,
     >;
     readonly runEffectWorker?: boolean;
     readonly runContinuationWorker?: boolean;
+    readonly useRealThreadManagement?: boolean;
     readonly recoverOnStartup?: boolean;
     readonly continueThreadsAfterServerUpdate?: boolean;
     readonly managedPolicy?: ManagedPolicyDocument;
@@ -295,6 +297,7 @@ export function layerWithRegistry<Error>(
     >;
     readonly runEffectWorker?: boolean;
     readonly runContinuationWorker?: boolean;
+    readonly useRealThreadManagement?: boolean;
     readonly recoverOnStartup?: boolean;
     readonly continueThreadsAfterServerUpdate?: boolean;
     /** Lets a test hold a projection read open to order concurrent dispatches. */
@@ -569,20 +572,33 @@ export function layerWithRegistry<Error>(
       ),
     ),
   );
-  const layerThreadManagementProvided = Layer.unwrap(
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      return Layer.mock(ThreadManagementService.ThreadManagementService)({
-        dispatch: orchestrator.dispatch,
-        getThreadRecords: orchestrator.getThreadRecords,
-        getThreadProjection: orchestrator.getThreadProjection,
-        recoverDelegatedTask: orchestrator.recoverDelegatedTask,
-        cancelDelegatedTask: orchestrator.cancelDelegatedTask,
-        delegatedTaskResultPending: orchestrator.delegatedTaskResultPending,
-        streamStoredEventsFrom: orchestrator.streamStoredEventsFrom,
-      });
-    }),
-  ).pipe(Layer.provide(layerOrchestratorProvided));
+  // Replay scenarios use a dispatch facade; lifecycle proofs require production cleanup.
+  const layerThreadManagementProvided =
+    options.useRealThreadManagement === true
+      ? ThreadManagementService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              layerOrchestratorProvided,
+              layerProviderSessionManagerProvided,
+              layerServerSettings,
+              layerStores,
+            ),
+          ),
+        )
+      : Layer.unwrap(
+          Effect.gen(function* () {
+            const orchestrator = yield* Orchestrator.OrchestratorV2;
+            return Layer.mock(ThreadManagementService.ThreadManagementService)({
+              dispatch: orchestrator.dispatch,
+              getThreadRecords: orchestrator.getThreadRecords,
+              getThreadProjection: orchestrator.getThreadProjection,
+              recoverDelegatedTask: orchestrator.recoverDelegatedTask,
+              cancelDelegatedTask: orchestrator.cancelDelegatedTask,
+              delegatedTaskResultPending: orchestrator.delegatedTaskResultPending,
+              streamStoredEventsFrom: orchestrator.streamStoredEventsFrom,
+            });
+          }),
+        ).pipe(Layer.provide(layerOrchestratorProvided));
   const layerContinuationWorkerProvided =
     options.runContinuationWorker === true
       ? ProviderContinuationService.layer.pipe(
