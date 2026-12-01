@@ -42,13 +42,15 @@ export const featurePlugin = {
       config: ThreadRoutingConfig,
       routing: (input) => {
         routingInvocationCount++;
-        if (input.command.text === "/refuse") return { type: "refused", reason: "unsupported" };
+        const userRequest = input.source?.createdBy === "user";
+        if (userRequest && input.command.text === "/refuse")
+          return { type: "refused", reason: "unsupported" };
         const config = decodeConfig(input.binding.config);
         const state = decodeState(input.snapshot.state);
         const count = state.routed + 1;
         const work = input.relatedWork?.find((entry) => entry.target.key === "review");
         let relatedWork: FeatureHostIntent[] = [];
-        if (input.command.text === "test-enqueue") {
+        if (userRequest && input.command.text === "test-enqueue") {
           if (work === undefined) return { type: "refused", reason: "invalid-request" };
           relatedWork = [
             {
@@ -58,7 +60,7 @@ export const featurePlugin = {
               text: "Review the follow-up through the same owned child.",
             },
           ];
-        } else if (input.command.text === "test-cancel") {
+        } else if (userRequest && input.command.text === "test-cancel") {
           const execution = work?.executions.find((entry) => entry.key === "follow-up");
           if (work === undefined || execution === undefined)
             return { type: "refused", reason: "invalid-request" };
@@ -71,8 +73,9 @@ export const featurePlugin = {
             },
           ];
         } else if (
-          input.command.text === "test-interrupt" ||
-          input.command.text === "test-interrupt-initial"
+          userRequest &&
+          (input.command.text === "test-interrupt" ||
+            input.command.text === "test-interrupt-initial")
         ) {
           const key = input.command.text === "test-interrupt-initial" ? "initial" : "follow-up";
           const execution = work?.executions.find((entry) => entry.key === key);
@@ -87,7 +90,7 @@ export const featurePlugin = {
               ...execution.active,
             },
           ];
-        } else if (config.delegate && state.routed === 0 && input.parent.nodeId !== null) {
+        } else if (userRequest && config.delegate && input.parent.nodeId !== null) {
           relatedWork = [
             {
               type: "related-work.create",
@@ -118,7 +121,7 @@ export const featurePlugin = {
           jobs: [],
           result: { count },
         } satisfies FeatureDomainPlan;
-        return input.command.text === "test-approval"
+        return userRequest && input.command.text === "test-approval"
           ? { type: "needs-approval", summary: "Create a review child for this request.", plan }
           : { type: "augment", plan };
       },

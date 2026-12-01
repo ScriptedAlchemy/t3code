@@ -6,7 +6,7 @@ import * as Schema from "effect/Schema";
 
 export const threadRoutingIdentity = {
   pluginId: "t3/thread-routing-fixture",
-  releaseId: "thread-routing-v5",
+  releaseId: "thread-routing-v6",
   hostApiVersion: "1",
 } as const;
 
@@ -38,7 +38,7 @@ export const threadRoutingDeclaration = {
 
 export function threadRoutingRelease(nodeEntry: string): FeaturePluginRelease {
   return {
-    format: 13,
+    format: 15,
     ...threadRoutingIdentity,
     ...featureHostCompatibility,
     threadKinds: [threadRoutingDeclaration],

@@ -16901,6 +16901,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const domainPlan = yield* threadRouting.prepare({
       pin,
       command: { commandId: command.commandId, messageId: message.id, text: message.text },
+      source: { createdBy: message.createdBy, creationSource: message.creationSource },
       thread: projection.thread,
       parent: {
         threadId: command.threadId,

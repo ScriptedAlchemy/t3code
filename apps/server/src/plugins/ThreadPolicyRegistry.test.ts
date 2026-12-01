@@ -21,7 +21,7 @@ import {
   type FeatureThreadContinuationInput,
   type FeatureThreadContinuationRequest,
   type FeatureThreadKindDeclaration,
-  type FeatureThreadRoutingInput,
+  FeatureThreadRoutingInput,
   type FeatureThreadRoutingRequest,
   type FeatureThreadRelatedWorkSnapshot,
 } from "@t3tools/plugin-api/feature-thread-policy";
@@ -276,7 +276,66 @@ const continuationHarness = Effect.fn("ThreadPolicyRegistry.test.continuationHar
   return { registry, scope, pin: yield* registry.resolve(binding), implementation };
 });
 
+const { source: _routingSource, ...legacyRoutingFields } = FeatureThreadRoutingInput.fields;
+const decodeLegacyRoutingInput = Schema.decodeUnknownSync(Schema.Struct(legacyRoutingFields), {
+  onExcessProperty: "error",
+});
+
 describe("selected thread policy registrations", () => {
+  it.effect.each([8, 9, 10, 11, 12, 13, 14, 15] as const)(
+    "only exposes authored routing source to format 15 while preserving format %s callbacks",
+    (format) =>
+      Effect.gen(function* () {
+        let observed: FeatureThreadRoutingInput | undefined;
+        const { pin } = yield* routingHarness(
+          (input) => {
+            observed = format < 15 ? decodeLegacyRoutingInput(input) : input;
+            return augment();
+          },
+          undefined,
+          format,
+        );
+        const request = {
+          ...routingRequest(),
+          source: { createdBy: "agent", creationSource: "server" },
+          relatedWork: [],
+        } as const satisfies FeatureThreadRoutingRequest;
+        expect(yield* pin.routing!.decide(request)).toEqual(augment());
+        const { source, relatedWork, ...legacy } = request;
+        expect(observed).toEqual({
+          ...legacy,
+          binding,
+          ...(format >= 10 ? { relatedWork } : {}),
+          ...(format >= 15 ? { source } : {}),
+        });
+        expect(pin.supportsRoutingSource).toBe(format >= 15);
+        if (format >= 15) {
+          expect(observed!.source).not.toBe(request.source);
+          expect(Object.isFrozen(observed!.source)).toBe(true);
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses a fresh source-aware request without authorship before calling its hook", () =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const { pin } = yield* routingHarness(
+        () => {
+          calls++;
+          return augment();
+        },
+        undefined,
+        15,
+      );
+      const result = yield* Effect.result(
+        pin.routing!.decide({ ...routingRequest(), relatedWork: [] }),
+      );
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) expect(result.failure.reason).toBe("invalid-input");
+      expect(calls).toBe(0);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect(
     "captures distribution defaults without allowing invalid reconfiguration to replace them",
     () =>

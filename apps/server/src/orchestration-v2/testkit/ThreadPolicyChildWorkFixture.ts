@@ -253,7 +253,7 @@ export const activate = Effect.fn("ThreadPolicyChildWork.integration.activate")(
     type: "refused",
     reason: "unsupported",
   }),
-  format: 10 | 11 | 12 | 13 = 10,
+  format: FeaturePluginRelease["format"] = 10,
 ) {
   const activeRelease = { ...release, format } satisfies FeaturePluginRelease;
   const registry = yield* ThreadPolicyRegistry.ThreadPolicyRegistry;

@@ -89,13 +89,16 @@ const declaration: FeatureThreadKindDeclaration = {
   continuation: { type: "builtin", localId: "chat", contractVersion: "1" },
 };
 
-const harness = Effect.fn("ThreadPolicyRouting.test.harness")(function* (name: string) {
+const harness = Effect.fn("ThreadPolicyRouting.test.harness")(function* (
+  name: string,
+  format: FeaturePluginRelease["format"] = 15,
+) {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const registry = yield* ThreadPolicyRegistry.ThreadPolicyRegistry;
   const domains = yield* DomainRegistry.DomainRegistry;
   const compiler = yield* ThreadPolicyRouting.ThreadPolicyRouting;
   const release: FeaturePluginRelease = {
-    format: 13,
+    format,
     pluginId: `fixture.routing-approval/${name}`,
     releaseId: "routing-v1",
     hostApiVersion: "1",
@@ -154,11 +157,15 @@ const harness = Effect.fn("ThreadPolicyRouting.test.harness")(function* (name: s
   const activate = Effect.fn("ThreadPolicyRouting.test.activate")(function* (
     generation: string,
     implementation = domain,
+    activeFormat = format,
   ) {
     const scope = yield* Effect.acquireRelease(Scope.make(), (owned) =>
       Scope.close(owned, Exit.void),
     );
-    yield* registry.configure({ format: 1, plugins: [{ enabled: true, release }] });
+    yield* registry.configure({
+      format: 1,
+      plugins: [{ enabled: true, release: { ...release, format: activeFormat } }],
+    });
     yield* domains
       .register({
         pluginId: release.pluginId,
@@ -224,6 +231,7 @@ const harness = Effect.fn("ThreadPolicyRouting.test.harness")(function* (name: s
     pin,
     thread,
     command,
+    source: { createdBy: "user", creationSource: "web" } as const,
     parent,
     logicalTime: DateTime.formatIso(now),
     coreRevisions: yield* compiler.readRevisions(threadId),
@@ -284,73 +292,102 @@ it.layer(layerTest)("captured routing approval", (it) => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect.each(["domain", "binding", "target", "parent", "command", "handler"] as const)(
-    "refuses changed %s evidence without rerunning the policy",
-    (changed) =>
-      Effect.gen(function* () {
-        const { input, target, decisions } = yield* harness(`changed-${changed}`);
-        const compiler = yield* ThreadPolicyRouting.ThreadPolicyRouting;
-        const store = yield* DomainStore.DomainStore;
-        const projections = yield* ProjectionStore.ProjectionStoreV2;
-        const sql = yield* SqlClient.SqlClient;
-        const prepared = yield* compiler.prepare(input);
-        const approved = prepared.approval!.capture;
-        if (changed === "domain")
-          yield* sql.withTransaction(
-            store.persist(
-              {
-                ...prepared.write,
-                commandId: `${input.command.commandId}:external-change`,
-                fingerprint: "external-change",
-                plan: { ...prepared.write.plan, state: { count: 2 } },
-              },
-              0,
-            ),
-          );
-        if (changed === "target")
-          yield* projections.apply({
-            id: EventId.make(`${target.id}:archived`),
-            type: "thread.archived",
-            threadId: target.id,
-            occurredAt: now,
-            payload: { ...target, archivedAt: now },
-          });
-        const result = yield* Effect.result(
-          compiler.prepare({
-            ...input,
-            ...(changed === "parent" ? { thread: { ...input.thread, archivedAt: now } } : {}),
-            ...(changed === "binding"
-              ? { pin: { ...input.pin, binding: { ...input.pin.binding, revision: 2 } } }
-              : {}),
-            ...(changed === "command"
-              ? { command: { ...input.command, text: "A different proposal." } }
-              : {}),
-            ...(changed === "handler"
-              ? {
-                  pin: {
-                    ...input.pin,
-                    routing: {
-                      ...input.pin.routing!,
-                      declaration: { ...input.pin.routing!.declaration, localId: "replacement" },
-                    },
-                  },
-                }
-              : {}),
-            approved,
-          }),
+  it.effect("retains a legacy capture without adding authorship or rerunning its callback", () =>
+    Effect.gen(function* () {
+      const { input, decisions, scope, activate } = yield* harness("legacy-source", 13);
+      const { source: _source, ...legacy } = input;
+      const compiler = yield* ThreadPolicyRouting.ThreadPolicyRouting;
+      const prepared = yield* compiler.prepare(legacy);
+      const approved = prepared.approval!.capture;
+      assert.isUndefined(approved.request.source);
+      yield* Scope.close(scope, Exit.void);
+      const modern = yield* activate("source-aware-generation", domain, 15);
+      assert.isTrue(modern.pin.supportsRoutingSource);
+      const resumed = yield* compiler.prepare({ ...input, pin: modern.pin, approved });
+      assert.equal(resumed.write.fingerprint, prepared.write.fingerprint);
+      assert.deepEqual(resumed.write.plan, prepared.write.plan);
+      assert.deepEqual(resumed.events, prepared.events);
+      assert.deepEqual(resumed.effects, prepared.effects);
+      assert.equal(decisions(), 1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    "domain",
+    "binding",
+    "target",
+    "parent",
+    "command",
+    "source",
+    "handler",
+  ] as const)("refuses changed %s evidence without rerunning the policy", (changed) =>
+    Effect.gen(function* () {
+      const { input, target, decisions } = yield* harness(`changed-${changed}`);
+      const compiler = yield* ThreadPolicyRouting.ThreadPolicyRouting;
+      const store = yield* DomainStore.DomainStore;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const sql = yield* SqlClient.SqlClient;
+      const prepared = yield* compiler.prepare(input);
+      const approved = prepared.approval!.capture;
+      if (changed === "domain")
+        yield* sql.withTransaction(
+          store.persist(
+            {
+              ...prepared.write,
+              commandId: `${input.command.commandId}:external-change`,
+              fingerprint: "external-change",
+              plan: { ...prepared.write.plan, state: { count: 2 } },
+            },
+            0,
+          ),
         );
-        assert.isTrue(Result.isFailure(result));
-        if (Result.isFailure(result))
-          assert.equal(
-            result.failure.reason,
-            changed === "binding"
-              ? "stale-binding"
-              : changed === "handler"
-                ? "incompatible"
-                : "stale-decision",
-          );
-        assert.equal(decisions(), 1);
-      }).pipe(Effect.scoped),
+      if (changed === "target")
+        yield* projections.apply({
+          id: EventId.make(`${target.id}:archived`),
+          type: "thread.archived",
+          threadId: target.id,
+          occurredAt: now,
+          payload: { ...target, archivedAt: now },
+        });
+      const result = yield* Effect.result(
+        compiler.prepare({
+          ...input,
+          ...(changed === "parent" ? { thread: { ...input.thread, archivedAt: now } } : {}),
+          ...(changed === "binding"
+            ? { pin: { ...input.pin, binding: { ...input.pin.binding, revision: 2 } } }
+            : {}),
+          ...(changed === "command"
+            ? { command: { ...input.command, text: "A different proposal." } }
+            : {}),
+          ...(changed === "source"
+            ? { source: { createdBy: "agent", creationSource: "server" } as const }
+            : {}),
+          ...(changed === "handler"
+            ? {
+                pin: {
+                  ...input.pin,
+                  routing: {
+                    ...input.pin.routing!,
+                    declaration: { ...input.pin.routing!.declaration, localId: "replacement" },
+                  },
+                },
+              }
+            : {}),
+          approved,
+        }),
+      );
+      assert.isTrue(Result.isFailure(result));
+      if (Result.isFailure(result))
+        assert.equal(
+          result.failure.reason,
+          changed === "binding"
+            ? "stale-binding"
+            : changed === "handler"
+              ? "incompatible"
+              : "stale-decision",
+        );
+      assert.equal(decisions(), 1);
+    }).pipe(Effect.scoped),
   );
 
   it.effect(

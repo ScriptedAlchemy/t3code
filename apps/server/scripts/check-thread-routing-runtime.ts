@@ -423,7 +423,7 @@ const checkRunRequiringSend = Effect.fn("ThreadRoutingProof.checkRunRequiringSen
     text: "test-approval",
     attachments: [],
     mode: "auto",
-    createdBy: "agent",
+    createdBy: "user",
     creationSource: "server",
   } as const satisfies ThreadManagementService.ThreadManagementSendInput;
   const before = invocations();
@@ -947,7 +947,7 @@ export const checkThreadRoutingRuntime = Effect.gen(function* () {
   );
 
   yield* Console.log(
-    "Emitted format 13 routing artifact: shared public SDK/Effect identity; inert pending approval with 24-hour host expiry; atomic captured-plan approval and receipt recovery without rerunning its callback; irrelevant title changes; run-requiring send surfaces refusing proposals before commit while preserving ordinary routing; pending approval, decline and Stop with missing code; restored-code approval across reopened SQLite; and existing original execution ownership, exact enqueue/cancel/interruption, and delayed parent Stop isolation passed. Effect delivery used explicit drains and persisted events; the continuation daemon stayed disabled. No live provider or model call was made.",
+    "Emitted format 15 routing artifact: shared public SDK/Effect identity; inert pending approval with 24-hour host expiry; atomic captured-plan approval and receipt recovery without rerunning its callback; irrelevant title changes; run-requiring send surfaces refusing proposals before commit while preserving ordinary routing; pending approval, decline and Stop with missing code; restored-code approval across reopened SQLite; and existing original execution ownership, exact enqueue/cancel/interruption, and delayed parent Stop isolation passed. Effect delivery used explicit drains and persisted events; the continuation daemon stayed disabled. No live provider or model call was made.",
   );
 });
 

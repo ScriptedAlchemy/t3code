@@ -29,6 +29,7 @@ on:
         codex/federated-platform-composition,
         codex/federated-policy-approval-visibility,
         codex/federated-distribution-defaults,
+        codex/federated-policy-lifecycle-packaged,
       ]
     paths:
       - .github/workflows/federated-provider-pilot.yml
@@ -694,7 +695,7 @@ jobs:
               --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/fixture-mismatch"
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
-              --federated-provider-fixture --composer-plugins --feature-index-smoke --feature-composition-smoke \
+              --federated-provider-fixture --composer-plugins --feature-index-smoke --feature-composition-smoke --feature-policy-lifecycle-smoke \
               --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/composition"
 
       - name: Upload packaged federation evidence

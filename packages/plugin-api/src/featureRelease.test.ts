@@ -45,6 +45,20 @@ const release: FeaturePluginRelease = {
 };
 
 describe("paired feature release admission", () => {
+  it("requires a format-15 host before admitting source-aware routing", () => {
+    const current = { ...release, format: 15 } as const;
+    expect(
+      decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release: current }] })
+        .plugins[0]?.release,
+    ).toEqual(current);
+    const olderHost = Schema.Struct({
+      ...FeaturePluginRelease.fields,
+      format: Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]),
+    });
+    expect(() => Schema.decodeUnknownSync(olderHost)(current)).toThrow();
+    expect(Schema.decodeSync(olderHost)({ ...release, format: 14 }).format).toBe(14);
+  });
+
   it("requires an explicit selection version and an enabled compatible distribution default", () => {
     const kind = {
       localId: "review",

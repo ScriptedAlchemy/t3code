@@ -9,6 +9,7 @@ import {
   type ThreadPolicyWorkTarget,
 } from "@t3tools/contracts";
 import type { FeatureHostIntent } from "@t3tools/plugin-api/feature-domain";
+import type { FeatureThreadRoutingInput } from "@t3tools/plugin-api/feature-thread-policy";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -47,6 +48,46 @@ import {
   awaitRunStatus,
   seedActivePolicyExecution,
 } from "./testkit/ThreadPolicyChildWorkFixture.ts";
+
+it.effect("preserves admitted message authorship at the source-aware routing boundary", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const observed: Array<FeatureThreadRoutingInput["source"]> = [];
+    yield* activate(
+      (input) => {
+        observed.push(input.source);
+        assert.isTrue(Object.isFrozen(input.source));
+        return { type: "augment", plan: plan(decodeState(input.snapshot.state).count + 1, []) };
+      },
+      undefined,
+      15,
+    );
+    yield* createProject();
+    const first = create("source-aware-routing");
+    yield* orchestrator.dispatch(first);
+    const sources = [
+      { createdBy: "user", creationSource: "mobile" },
+      { createdBy: "agent", creationSource: "mcp" },
+      { createdBy: "system", creationSource: "server" },
+    ] as const;
+    for (const [index, source] of sources.entries())
+      yield* orchestrator.dispatch({
+        ...send(
+          first.threadId,
+          `source-aware-routing:${index}`,
+          "Identical text has a different author.",
+        ),
+        ...source,
+      });
+    assert.deepEqual(observed, [{ createdBy: "user", creationSource: "web" }, ...sources]);
+    const projection = yield* orchestrator.getThreadProjection(first.threadId);
+    assert.deepEqual(
+      projection.messages.map(({ createdBy, creationSource }) => ({ createdBy, creationSource })),
+      observed,
+    );
+    assert.isEmpty(projection.subagents);
+  }).pipe(Effect.provide(layerRuntime("source-aware-routing")), Effect.scoped),
+);
 
 it.effect(
   "commits original execution ownership atomically and keeps its key reserved after downgrade",

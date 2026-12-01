@@ -71,6 +71,7 @@ interface RoutingPreparation {
   readonly pin: ThreadPolicyRegistry.ThreadPolicyPin;
   readonly thread: OrchestrationV2AppThread;
   readonly command: FeatureThreadRoutingRequest["command"];
+  readonly source?: FeatureThreadRoutingRequest["source"];
   readonly parent: FeatureThreadRoutingRequest["parent"];
   readonly logicalTime: string;
   readonly coreRevisions: ReadonlyArray<DomainStore.CoreRevision>;
@@ -174,6 +175,8 @@ const make = Effect.gen(function* () {
       if (!sameJson(approved.binding, pin.binding)) return yield* refusal("stale-binding");
       if (
         !sameJson(approved.request.command, input.command) ||
+        (approved.request.source !== undefined &&
+          !sameJson(approved.request.source, input.source)) ||
         !sameJson(approved.request.parent, parent)
       )
         return yield* refusal("stale-decision");
@@ -285,8 +288,10 @@ const make = Effect.gen(function* () {
       return yield* refusal("stale-decision");
     // Broad revisions include streaming events. Only this fresh vector fences the next commit;
     // the durable approval is checked against the semantic snapshots above instead.
+    const source = approved === undefined ? input.source : approved.request.source;
     const request: FeatureThreadRoutingRequest = {
       phase: "after-message-plan",
+      ...(source === undefined ? {} : { source }),
       command: input.command,
       parent,
       snapshot,
@@ -352,6 +357,7 @@ const make = Effect.gen(function* () {
             phase: "after-message-plan",
             binding: pin.binding,
             command: input.command,
+            ...(source === undefined ? {} : { source }),
             parent,
             scope,
           }),
