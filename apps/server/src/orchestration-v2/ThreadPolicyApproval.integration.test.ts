@@ -1,11 +1,15 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   ChatAttachmentId,
   CommandId,
+  ContextTransferId,
   EventId,
+  ProjectId,
   ThreadId,
+  ThreadPolicyOperationError,
   type ChatAttachment,
   type ThreadPolicyApproval,
   type ThreadPolicyApprovalRespondRequest,
@@ -15,18 +19,32 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as DomainStore from "../plugins/DomainStore.ts";
+import { StoredApproval } from "../plugins/ThreadPolicyApprovalStore.ts";
+import { createPendingAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
+import * as ServerConfig from "../config.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as DeviceService from "../device/DeviceService.ts";
+import * as PreviewManager from "../preview/Manager.ts";
+import * as DocumentText from "../provider/DocumentText.ts";
+import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
+import * as TerminalManager from "../terminal/Manager.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PolicyApproval from "./PolicyApproval.ts";
+import * as ResourceCleanupService from "./ResourceCleanupService.ts";
+import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
 import {
   activate,
   create,
@@ -35,12 +53,34 @@ import {
   identity,
   layerRuntime,
   plan,
+  providerInstanceId,
   send,
+  settleRun,
 } from "./testkit/ThreadPolicyChildWorkFixture.ts";
 
 const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
 const principal = "approval-integration-session";
 const sourceText = "Private source content awaiting review.";
+const decodeStored = Schema.decodeSync(Schema.fromJsonString(StoredApproval));
+const encodePayload = Schema.encodeSync(Schema.fromJsonString(PolicyApproval.ApprovalPayload));
+const decodeJson = Schema.decodeSync(Schema.fromJsonString(Schema.Json));
+const isThreadPolicyOperationError = Schema.is(ThreadPolicyOperationError);
+
+const layerAttachmentCleanup = ResourceCleanupService.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      Layer.mock(TerminalManager.TerminalManager)({}),
+      Layer.mock(PreviewManager.PreviewManager)({}),
+      Layer.mock(DeviceService.DeviceService)({}),
+      Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
+    ),
+  ),
+  Layer.provideMerge(
+    ServerConfig.layerTest(process.cwd(), { prefix: "t3-approval-cleanup-" }).pipe(
+      Layer.provideMerge(DocumentText.layer.pipe(Layer.provideMerge(NodeServices.layer))),
+    ),
+  ),
+);
 
 const response = (
   approval: ThreadPolicyApproval,
@@ -116,6 +156,328 @@ const assertNoSourceWork = Effect.fn("ThreadPolicyApproval.integration.assertNoS
     assert.isNull(yield* domains.inspect(identity(staged.scope.threadId)));
     assert.isEmpty(yield* outbox.listByCommandId(staged.source.commandId));
   },
+);
+
+it.effect.each(["raw", "captured"] as const)(
+  "fences racing source receipts by scope and exact %s source identity",
+  (fingerprintMode) =>
+    Effect.gen(function* () {
+      const prepared = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const resume = [yield* Deferred.make<void>(), yield* Deferred.make<void>()];
+      const ids = [
+        `approval-source-race-${fingerprintMode}-a`,
+        `approval-source-race-${fingerprintMode}-b`,
+      ];
+      const captured = new Map<
+        ThreadId,
+        Parameters<EventSink.EventSinkV2Shape["commitCommand"]>[0]
+      >();
+      let pause = true;
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const sql = yield* SqlClient.SqlClient;
+        let decisions = 0;
+        yield* activate(
+          () => {
+            decisions += 1;
+            return { type: "needs-approval", summary: "Review this source.", plan: plan(1, []) };
+          },
+          undefined,
+          13,
+        );
+        yield* createProject();
+        for (const id of ids) {
+          const { initialMessage: _initialMessage, ...thread } = create(id);
+          yield* orchestrator.dispatch(thread);
+        }
+        const sources = ids.map((id) =>
+          send(ThreadId.make(id), `approval-source-race-${fingerprintMode}:shared`, sourceText),
+        );
+        const fibers = yield* Effect.forEach(sources, (source) =>
+          orchestrator
+            .dispatch(source)
+            .pipe(
+              Effect.provideService(PolicyApproval.RequestPrincipal, principal),
+              Effect.provideService(
+                PolicyApproval.SourceFingerprint,
+                fingerprintMode === "raw" ? PolicyApproval.sourceFingerprint(source) : undefined,
+              ),
+              Effect.result,
+              Effect.forkScoped,
+            ),
+        );
+        for (const ready of prepared) yield* Deferred.await(ready);
+        yield* Deferred.succeed(resume[0]!, undefined);
+        const accepted = yield* Fiber.join(fibers[0]!);
+        assert.isTrue(Result.isSuccess(accepted));
+        yield* Deferred.succeed(resume[1]!, undefined);
+        const refused = yield* Fiber.join(fibers[1]!);
+        assert.isTrue(Result.isFailure(refused));
+        if (Result.isFailure(refused)) {
+          assert.strictEqual(refused.failure._tag, "ThreadPolicyOperationError");
+          if (refused.failure._tag === "ThreadPolicyOperationError")
+            assert.strictEqual(refused.failure.code, "command-conflict");
+        }
+        pause = false;
+        const original = captured.get(ThreadId.make(ids[0]!))!;
+        const proposal = original.approvalProposal!;
+        const payload = PolicyApproval.readPayload(proposal.record);
+        const capturedSource = payload.command;
+        if (capturedSource.type !== "message.dispatch")
+          return yield* Effect.die("Expected a captured message source.");
+        const later = DateTime.add(original.acceptedAt, { minutes: 1 });
+        const replacement = PolicyApproval.createProposal({
+          scope: proposal.record.scope,
+          command:
+            fingerprintMode === "raw"
+              ? {
+                  ...capturedSource,
+                  attachments: [
+                    {
+                      type: "image",
+                      id: ChatAttachmentId.make("replacement-00000000-0000-4000-8000-000000000001"),
+                      name: "reclaimed.png",
+                      mimeType: "image/png",
+                      sizeBytes: 3,
+                    },
+                  ],
+                }
+              : capturedSource,
+          routing: payload.routing,
+          witness: payload.witness,
+          summary: proposal.record.summary,
+          principal,
+          ...(payload.sourceFingerprint === undefined
+            ? {}
+            : { sourceFingerprint: payload.sourceFingerprint }),
+          now: later,
+        });
+        assert.notStrictEqual(replacement.digest, proposal.record.digest);
+        const replay = yield* sink.commitCommand({
+          ...original,
+          acceptedAt: later,
+          approvalProposal: { ...proposal, record: replacement },
+        });
+        assert.isFalse(replay.committed);
+        if (Result.isSuccess(accepted))
+          assert.strictEqual(replay.receipt.resultSequence, accepted.success.sequence);
+        for (const record of [
+          { ...replacement, requestingPrincipal: "another-principal" },
+          {
+            ...replacement,
+            scope: { ...replacement.scope, projectId: ProjectId.make("another-project") },
+          },
+          {
+            ...replacement,
+            payload: decodeJson(
+              encodePayload({
+                ...payload,
+                ...(fingerprintMode === "raw"
+                  ? { sourceFingerprint: "a-different-raw-source" }
+                  : { command: { ...capturedSource, text: "A different captured source." } }),
+              }),
+            ),
+          },
+        ]) {
+          const conflict = yield* sink
+            .commitCommand({
+              ...original,
+              approvalProposal: { ...proposal, record },
+            })
+            .pipe(Effect.flip);
+          assert.instanceOf(conflict.cause, ThreadPolicyOperationError);
+          if (isThreadPolicyOperationError(conflict.cause))
+            assert.strictEqual(conflict.cause.code, "command-conflict");
+        }
+        assert.deepEqual(yield* sql`SELECT thread_id FROM plugin_thread_policy_approvals`, [
+          { thread_id: ids[0] },
+        ]);
+        const loser = yield* orchestrator.getThreadProjection(ThreadId.make(ids[1]!));
+        assert.isEmpty(loser.turnItems);
+        assert.isEmpty(loser.messages);
+        assert.isEmpty(loser.runs);
+        assert.strictEqual(decisions, 2);
+      }).pipe(
+        Effect.provide(
+          layerRuntime(`approval-source-race-${fingerprintMode}`, undefined, undefined, (sink) => ({
+            ...sink,
+            commitCommand: (input) => {
+              if (!pause || input.approvalProposal === undefined) return sink.commitCommand(input);
+              captured.set(input.threadId, input);
+              const index = ids.indexOf(input.threadId);
+              return Deferred.succeed(prepared[index]!, undefined).pipe(
+                Effect.andThen(Deferred.await(resume[index]!)),
+                Effect.andThen(sink.commitCommand(input)),
+              );
+            },
+          })),
+        ),
+      );
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "deletes proposal-only upload files and sidecars while retaining files shown by a live fork",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const cleanup = yield* ResourceCleanupService.ResourceCleanupService;
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const sql = yield* SqlClient.SqlClient;
+      const registration = yield* activate(
+        (input) => ({
+          type: "needs-approval",
+          summary: "Review the uploaded files.",
+          plan: plan(decodeState(input.snapshot.state).count + 1, []),
+        }),
+        undefined,
+        13,
+      );
+      yield* createProject();
+      const id = "approval-file-delete";
+      const { initialMessage: _initialMessage, ...thread } = create(id);
+      yield* orchestrator.dispatch(thread);
+      const settings = yield* ServerSettings.ServerSettingsService;
+      yield* settings.updateSettings({
+        projectSettingsOverrides: {
+          [thread.projectId]: { providerInstances: { [providerInstanceId]: { enabled: true } } },
+        },
+      });
+      const claimed: Array<ChatAttachment> = [];
+      const paths: Array<string> = [];
+      for (const [index, commandId] of [
+        `${id}:approved-source`,
+        `${id}:pending-source`,
+      ].entries()) {
+        const attachment: ChatAttachment = {
+          type: "image",
+          id: ChatAttachmentId.make(createPendingAttachmentId()),
+          name: "review.png",
+          mimeType: "image/png",
+          sizeBytes: 3,
+        };
+        const pendingPath = resolveAttachmentPath({
+          attachmentsDir: config.attachmentsDir,
+          attachment,
+        })!;
+        yield* fs.writeFile(pendingPath, new Uint8Array([1, 2, 3]));
+        yield* fs.writeFileString(`${pendingPath}.txt`, "Retained extracted text.");
+        const source = {
+          ...send(thread.threadId, commandId, sourceText),
+          attachments: [...claimed, attachment],
+        };
+        yield* ThreadMessageIntake.dispatchCommand(source, { managesProviders: true }).pipe(
+          Effect.provideService(PolicyApproval.RequestPrincipal, principal),
+        );
+        const records = yield* sql<{ readonly record_json: string }>`
+        SELECT record_json FROM plugin_thread_policy_approvals WHERE source_command_id = ${source.commandId}
+      `;
+        const record = decodeStored(records[0]!.record_json);
+        const capturedSource = PolicyApproval.readPayload(record).command;
+        if (capturedSource.type !== "message.dispatch")
+          return yield* Effect.die("Expected a captured message.");
+        const owned = capturedSource.attachments.at(-1)!;
+        claimed.push(owned);
+        const path = resolveAttachmentPath({
+          attachmentsDir: config.attachmentsDir,
+          attachment: owned,
+        })!;
+        paths.push(path);
+        assert.isTrue(yield* fs.exists(path));
+        assert.isTrue(yield* fs.exists(`${path}.txt`));
+        if (index === 0) {
+          yield* orchestrator.respondThreadPolicyApproval(response(record), scopes, principal);
+          const parent = yield* orchestrator.getThreadProjection(thread.threadId);
+          const run = parent.runs[0]!;
+          yield* settleRun(thread.threadId, run.id);
+          const forkId = ThreadId.make(`${id}:fork`);
+          const now = yield* DateTime.now;
+          yield* sink.write({
+            events: [
+              {
+                type: "thread.created",
+                id: EventId.make(`${id}:fork-created`),
+                threadId: forkId,
+                occurredAt: now,
+                payload: {
+                  ...parent.thread,
+                  id: forkId,
+                  lineage: {
+                    parentThreadId: thread.threadId,
+                    relationshipToParent: "fork",
+                    rootThreadId: thread.threadId,
+                  },
+                  forkedFrom: { type: "run", threadId: thread.threadId, runId: run.id },
+                },
+              },
+              {
+                type: "context-transfer.created",
+                id: EventId.make(`${id}:fork-transfer`),
+                threadId: forkId,
+                occurredAt: now,
+                payload: {
+                  id: ContextTransferId.make(`${id}:fork-transfer`),
+                  type: "fork",
+                  sourceThreadId: thread.threadId,
+                  targetThreadId: forkId,
+                  sourcePoint: { threadId: thread.threadId, runId: run.id },
+                  basePoint: null,
+                  sourceProviderInstanceId: providerInstanceId,
+                  targetProviderInstanceId: providerInstanceId,
+                  targetRunId: null,
+                  status: "pending",
+                  resolution: null,
+                  createdBy: "user",
+                  error: null,
+                  createdAt: now,
+                  updatedAt: now,
+                  consumedAt: null,
+                },
+              },
+            ],
+          });
+        }
+      }
+      yield* Scope.close(registration, Exit.void);
+      const deletionId = CommandId.make(`${id}:delete`);
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: deletionId,
+        threadId: thread.threadId,
+      });
+      const attachmentIds = (yield* outbox.listByCommandId(deletionId)).flatMap((effect) =>
+        effect.request.type === "attachment.cleanup" ? effect.request.attachmentIds : [],
+      );
+      assert.deepEqual(attachmentIds, [claimed[1]!.id]);
+      assert.isEmpty(
+        yield* sql`SELECT proposal_id FROM plugin_thread_policy_approvals WHERE thread_id = ${thread.threadId}`,
+      );
+      yield* cleanup.cleanupAttachments(attachmentIds);
+      assert.isFalse(yield* fs.exists(paths[1]!));
+      assert.isFalse(yield* fs.exists(`${paths[1]}.txt`));
+      assert.isTrue(yield* fs.exists(paths[0]!));
+      assert.isTrue(yield* fs.exists(`${paths[0]}.txt`));
+      const forkDeletionId = CommandId.make(`${id}:delete-fork`);
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: forkDeletionId,
+        threadId: ThreadId.make(`${id}:fork`),
+      });
+      const forkIds = (yield* outbox.listByCommandId(forkDeletionId)).flatMap((effect) =>
+        effect.request.type === "attachment.cleanup" ? effect.request.attachmentIds : [],
+      );
+      assert.deepEqual(forkIds, [claimed[0]!.id]);
+      yield* cleanup.cleanupAttachments(forkIds);
+      assert.isFalse(yield* fs.exists(paths[0]!));
+      assert.isFalse(yield* fs.exists(`${paths[0]}.txt`));
+    }).pipe(
+      Effect.provide(Layer.merge(layerRuntime("approval-file-delete"), layerAttachmentCleanup)),
+      Effect.scoped,
+    ),
 );
 
 it.effect(

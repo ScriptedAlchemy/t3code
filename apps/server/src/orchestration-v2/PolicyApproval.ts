@@ -156,6 +156,29 @@ export function readPayload(record: StoredApproval): ApprovalPayload {
   return payload;
 }
 
+export function matchesSource(
+  record: StoredApproval,
+  input: {
+    readonly command: OrchestrationV2ServerCommand;
+    readonly principal: string;
+    readonly sourceFingerprint?: string;
+    readonly scope?: ThreadPolicyScope;
+  },
+): boolean {
+  if (
+    !supportsSource(input.command) ||
+    record.sourceCommandId !== input.command.commandId ||
+    record.scope.threadId !== input.command.threadId ||
+    record.requestingPrincipal !== input.principal ||
+    (input.scope !== undefined && canonicalJson(record.scope) !== canonicalJson(input.scope))
+  )
+    return false;
+  const payload = readPayload(record);
+  return payload.sourceFingerprint === undefined
+    ? canonicalJson(payload.command) === canonicalJson(input.command)
+    : payload.sourceFingerprint === input.sourceFingerprint;
+}
+
 export function createProposal(input: {
   readonly scope: ThreadPolicyScope;
   readonly command: OrchestrationV2Command;

@@ -122,13 +122,12 @@ const domain: FeatureDomainImplementation = {
           };
           return { state, events: [progress(state)], intents: [], jobs: [], result: state };
         }
-        const output = helper.success;
         const completed = input.offset + 1;
         const done = completed === sources.length;
         const state: IndexState = {
           ...previous,
           completed,
-          symbols: previous.symbols + output.symbols,
+          symbols: previous.symbols + helper.success.symbols,
           status: done ? "completed" : "running",
         };
         return {

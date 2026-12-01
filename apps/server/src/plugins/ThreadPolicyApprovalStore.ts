@@ -1,4 +1,5 @@
 import {
+  ChatAttachmentId,
   CommandId,
   NonNegativeInt,
   ThreadPolicyApproval,
@@ -67,6 +68,9 @@ export class ThreadPolicyApprovalStore extends Context.Service<
     readonly getBySourceCommandId: (
       commandId: CommandId,
     ) => Effect.Effect<StoredApproval | null, ApprovalStoreError>;
+    readonly getThreadAttachmentIds: (
+      threadId: ThreadId,
+    ) => Effect.Effect<ReadonlyArray<ChatAttachmentId>, ApprovalStoreError>;
     readonly list: (
       input: ThreadPolicyApprovalListInput,
     ) => Effect.Effect<ReadonlyArray<ThreadPolicyApproval>, ApprovalStoreError>;
@@ -103,6 +107,7 @@ interface ApprovalRow {
 }
 
 const decodeStored = Schema.decodeUnknownEffect(Schema.fromJsonString(StoredApproval));
+const decodeAttachmentIds = Schema.decodeUnknownEffect(Schema.Array(ChatAttachmentId));
 const decodeResult = Schema.decodeUnknownEffect(
   Schema.fromJsonString(ThreadPolicyApprovalRespondResult),
 );
@@ -235,6 +240,21 @@ const make = Effect.gen(function* () {
       );
     },
     Effect.mapError(storageError("list")),
+  );
+
+  const getThreadAttachmentIds = Effect.fn("ThreadPolicyApprovalStore.getThreadAttachmentIds")(
+    function* (threadId: ThreadId) {
+      const id = yield* capture(ThreadId, threadId, "get-thread-attachment-ids");
+      const rows = yield* sql<{ readonly id: unknown }>`
+        SELECT DISTINCT json_extract(attachment.value, '$.id') AS id
+        FROM plugin_thread_policy_approvals AS approval,
+          json_each(approval.record_json, '$.payload.command.attachments') AS attachment
+        WHERE approval.thread_id = ${id}
+          AND json_extract(approval.record_json, '$.payload.command.type') = 'message.dispatch'
+      `;
+      return yield* decodeAttachmentIds(rows.map((row) => row.id));
+    },
+    Effect.mapError(storageError("get-thread-attachment-ids")),
   );
 
   const finalize = Effect.fn("ThreadPolicyApprovalStore.finalize")(
@@ -387,6 +407,7 @@ const make = Effect.gen(function* () {
     insert,
     get,
     getBySourceCommandId,
+    getThreadAttachmentIds,
     list,
     finalize,
     expire,
