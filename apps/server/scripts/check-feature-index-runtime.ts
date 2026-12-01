@@ -219,7 +219,7 @@ function runtimeLayer(
 
 type RemoteModule = typeof import("../../../packages/plugin-index-progress/src/server.ts");
 
-export const checkFeatureIndexRuntime = Effect.gen(function* () {
+const checkFeatureIndexRuntime = Effect.gen(function* () {
   const artifact = yield* acquireIndexArtifacts(0);
   const release = indexRelease(artifact.entry);
   const fs = yield* FileSystem.FileSystem;

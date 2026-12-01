@@ -15,7 +15,6 @@ type UiRelease = ReturnType<typeof decodeUiPluginSelection>["plugins"][number]["
 type RemoteLoader = (release: UiRelease, index: number) => Promise<unknown>;
 
 let initialization = 0;
-export { getUiComposition } from "./uiComposition";
 
 const loadRemoteUi: RemoteLoader = async (release, index) => {
   const name = `t3_ui_${index}`;

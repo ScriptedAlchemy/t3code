@@ -1326,7 +1326,6 @@ export const layerWithOptions = (options: OrchestrationEffectWorkerOptions = {})
 export const layerWithTasksAndOptions = (options: OrchestrationEffectWorkerOptions = {}) =>
   layerWorkerWithOptions(options).pipe(Layer.provide(layerPluginTaskExecution));
 
-export const layerWithTasks = layerWithTasksAndOptions();
 export const layerWithFeaturesAndOptions = (options: OrchestrationEffectWorkerOptions = {}) =>
   Layer.unwrap(
     Effect.map(GenerationPort.GenerationPort, (port) =>

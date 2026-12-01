@@ -105,7 +105,7 @@ export interface DomainWrite extends DomainIdentity {
   readonly plan: FeatureDomainPlan;
 }
 
-export interface DomainStoreShape {
+interface DomainStoreShape {
   readonly install: (
     pluginId: string,
     declaration: FeatureDomainDeclaration,
