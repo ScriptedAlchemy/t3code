@@ -41,7 +41,7 @@ const PluginRoutingPolicy = Schema.Struct({
   domainId: Identifier.check(Schema.isPattern(/^[a-zA-Z0-9][a-zA-Z0-9._/-]*$/)),
 });
 
-export const THREAD_POLICY_MAX_CONTINUATIONS = 32;
+const THREAD_POLICY_MAX_CONTINUATIONS = 32;
 
 export const ThreadPolicyContinuationHandler = Schema.Struct({
   localId: PluginRoutingPolicy.fields.localId,
