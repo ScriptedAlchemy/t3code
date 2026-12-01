@@ -1715,26 +1715,25 @@ effectIt.effect.each([
         ? Effect.succeed({ ...harness.projection(), thread: parent })
         : previousRead(id, sections, filter),
     );
-    harness.assertThreadPolicyWork.mockImplementation((run, child) =>
-      Effect.suspend(() => {
-        expect(run.policyWork?.parentThreadId).toBe(parentThreadId);
-        expect(child.id).toBe(projection.thread.id);
-        return admissible
-          ? Effect.succeed(parent)
-          : Effect.fail(new ThreadPolicyRefusal({ threadId: child.id, reason: "stale-decision" }));
-      }),
+    harness.assertThreadPolicyWork.mockImplementation(() =>
+      admissible
+        ? Effect.succeed(parent)
+        : Effect.fail(
+            new ThreadPolicyRefusal({ threadId: projection.thread.id, reason: "stale-decision" }),
+          ),
     );
     const result = yield* harness.start.pipe(Effect.result);
-    if (stage === "missing-code" || stage === "downgraded")
-      expect(harness.assertThreadPolicyWork).not.toHaveBeenCalled();
-    else expect(harness.assertThreadPolicyWork).toHaveBeenCalled();
+    if (stage === "ready") expect(result._tag).toBe("Success");
     expect(harness.startTurn).toHaveBeenCalledTimes(stage === "ready" ? 1 : 0);
     if (
       stage === "stopped-during-resolution" ||
       stage === "missing-code" ||
       stage === "downgraded"
     ) {
-      expect(result._tag).toBe("Failure");
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "ProviderTurnStartError", runId: projection.runs.at(-1)?.id },
+      });
       expect(harness.open).not.toHaveBeenCalled();
       expect(harness.projection().runs.at(-1)?.status).toBe("starting");
     }

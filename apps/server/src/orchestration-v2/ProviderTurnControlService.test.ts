@@ -810,7 +810,13 @@ it.effect.each([
       },
     };
     let current = change !== "missing-marker";
-    let nativeCalls = 0;
+    const nativeCalls: Array<{
+      runId: RunId;
+      attemptId: RunAttemptId;
+      providerTurnId: ProviderTurnId;
+      nativeThreadId: string;
+      nativeTurnId: string;
+    }> = [];
     const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
       instanceId: providerInstanceId,
       driver,
@@ -843,7 +849,13 @@ it.effect.each([
         Effect.gen(function* () {
           if (change === "changed-before-native") current = false;
           if (!(yield* input.isCurrent)) return "stale" as const;
-          nativeCalls += 1;
+          nativeCalls.push({
+            runId: input.runId,
+            attemptId: input.attemptId,
+            providerTurnId: input.providerTurnId,
+            nativeThreadId: input.nativeThreadId,
+            nativeTurnId: input.nativeTurnId,
+          });
           if (change === "timeout")
             return yield* new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
               driver,
@@ -888,7 +900,20 @@ it.effect.each([
       ),
       Effect.result,
     );
-    assert.equal(nativeCalls, change === "current" || change === "timeout" ? 1 : 0);
+    assert.deepEqual(
+      nativeCalls,
+      change === "current" || change === "timeout"
+        ? [
+            {
+              runId: target.runId,
+              attemptId: target.attemptId,
+              providerTurnId: target.providerTurnId,
+              nativeThreadId: "native-thread",
+              nativeTurnId: "native-turn",
+            },
+          ]
+        : [],
+    );
     if (change === "timeout") {
       assert.equal(result._tag, "Failure");
       if (result._tag === "Failure") assert.isTrue(result.failure.unresponsive);
