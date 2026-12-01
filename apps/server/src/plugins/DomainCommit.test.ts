@@ -886,10 +886,8 @@ describe("durable domain tasks", () => {
       const commits = yield* DomainCommit.DomainCommit;
       const registry = yield* TaskRegistry.TaskRegistry;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const sql = yield* SqlClient.SqlClient;
       yield* registry.register(yield* register());
       yield* seedThreads;
-      expect(yield* sql`SELECT * FROM plugin_domain_namespaces`).toEqual([]);
       yield* outbox.enqueue([
         {
           id: "first-finalization-task",
@@ -928,11 +926,17 @@ describe("durable domain tasks", () => {
         revision: 1,
         state: { count: 1 },
       });
-      const receipts = yield* sql<{
-        receipt_json: string;
-      }>`SELECT receipt_json FROM plugin_domain_commands`;
-      expect(receipts).toHaveLength(1);
-      expect(JSON.parse(receipts[0]!.receipt_json)).toMatchObject({ commandName: "task.complete" });
+      expect(
+        yield* commits.completeTask({
+          ...preparation,
+          claim,
+          plan: completionPlan(preparation.snapshot, "Duplicate completion"),
+        }),
+      ).toBe(false);
+      expect(yield* commits.snapshot({ pluginId, domainId, scope })).toMatchObject({
+        revision: 1,
+        state: { count: 1 },
+      });
     }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
 

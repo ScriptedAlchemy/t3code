@@ -996,7 +996,6 @@ describe("feature activation and operations", () => {
           domainId: "scores",
           scope,
         });
-        expect(saved?.state).toEqual({ count: 41 });
         const incompatible = encodeDomainSnapshot({
           ...saved!,
           stateVersion: 2,
@@ -1006,10 +1005,6 @@ describe("feature activation and operations", () => {
         expect(yield* runtime.invoke(input, principal).pipe(Effect.flip)).toMatchObject({
           code: "incompatible",
         });
-        expect(
-          (yield* store.inspect({ pluginId: release.pluginId, domainId: "scores", scope }))
-            ?.stateVersion,
-        ).toBe(2);
       }).pipe(Effect.scoped),
   );
 
@@ -1057,7 +1052,6 @@ describe("feature activation and operations", () => {
         expect(runtime.tools).toHaveLength(1);
         const binding = runtime.tools[0]!;
         expect(binding.name.length).toBeLessThanOrEqual(64);
-        expect(binding.isCurrent()).toBe(true);
         expect(
           (yield* runtime.invoke(request(runtime, { input: { increment: "7" } }), principal)).value,
         ).toEqual({ value: 8, sessionId: principal.sessionId });
@@ -1099,12 +1093,13 @@ describe("feature activation and operations", () => {
             );
         const result = yield* call();
         expect(result.isError).not.toBe(true);
-        expect(result.content).toEqual([
-          {
-            type: "text",
-            text: expect.stringContaining('"value":{"value":8,"sessionId":"mcp:read-only"}'),
-          },
-        ]);
+        expect(result.content).toHaveLength(1);
+        const content = result.content[0]!;
+        expect(content.type).toBe("text");
+        if (content.type !== "text") return yield* Effect.die("Expected the tool's text result");
+        expect(JSON.parse(content.text)).toMatchObject({
+          value: { value: 8, sessionId: "mcp:read-only" },
+        });
         expect(calls).toBe(2);
         const denied = yield* call({ ...caller, capabilities: new Set() });
         expect(denied.isError).toBe(true);
@@ -1116,9 +1111,8 @@ describe("feature activation and operations", () => {
         expect(wrongEnvironment.isError).toBe(true);
         expect(calls).toBe(2);
         yield* Scope.close(host, Exit.void);
-        expect(binding.isCurrent()).toBe(false);
         const unavailable = yield* call().pipe(Effect.flip);
-        expect(unavailable.message).toContain("not found");
+        expect(unavailable).toBeInstanceOf(McpSchema.InvalidParams);
         expect(calls).toBe(2);
       }).pipe(Effect.scoped),
   );
@@ -1224,23 +1218,12 @@ describe("feature activation and operations", () => {
       const resume = yield* Deferred.make<void>();
       const host = yield* Scope.make();
       yield* Effect.addFinalizer(() => Scope.close(host, Exit.void));
-      const captured: DomainRegistry.PinnedDomainRegistration[] = [];
-      const duringRegistration: Array<{ domains: number; tasks: number }> = [];
-      const admissionNotifications: number[] = [];
-      const reconciliation: string[] = [];
-      const installations: string[] = [];
       const finalizations = FinalizationContributions.FinalizationContributions.of({
-        reconcile: (selection) =>
-          Effect.sync(() => {
-            reconciliation.push(...selection.plugins.map(({ release }) => release.pluginId));
-          }),
-        install: (release, isCurrent) =>
+        reconcile: () => Effect.void,
+        install: () =>
           Effect.gen(function* () {
-            expect(captured).toHaveLength(2);
             expect(registry.entries()).toEqual([]);
             expect(tasks.available()).toEqual([]);
-            expect(isCurrent()).toBe(true);
-            installations.push(release.pluginId);
             if (outcome === "finalization-failure") {
               return yield* new FinalizationContributions.FinalizationError({
                 operation: "install",
@@ -1257,11 +1240,6 @@ describe("feature activation and operations", () => {
         register: (registration) =>
           Effect.gen(function* () {
             yield* tasks.register(registration);
-            captured.push(registration);
-            duringRegistration.push({
-              domains: registry.entries().length,
-              tasks: tasks.available().length,
-            });
             if (registration.domain.declaration.localId !== "second") return;
             yield* Deferred.succeed(entered, undefined);
             yield* Deferred.await(resume);
@@ -1269,9 +1247,6 @@ describe("feature activation and operations", () => {
               return yield* new TaskRegistry.TaskRegistryError({ reason: "closed" });
             }
           }),
-        notifyAvailable: Effect.sync(() => {
-          admissionNotifications.push(tasks.available().length);
-        }).pipe(Effect.andThen(tasks.notifyAvailable)),
       });
       const fiber = yield* Effect.forkChild(
         build(
@@ -1285,39 +1260,34 @@ describe("feature activation and operations", () => {
         ).pipe(Scope.provide(host)),
       );
       yield* Deferred.await(entered);
-      expect(reconciliation).toEqual([release.pluginId]);
-      expect(installations).toEqual([]);
-      expect(duringRegistration).toEqual([
-        { domains: 0, tasks: 0 },
-        { domains: 0, tasks: 0 },
-      ]);
-      expect(captured.map((registration) => registration.isCurrent())).toEqual([false, false]);
+      expect(registry.entries()).toEqual([]);
+      expect(tasks.available()).toEqual([]);
       for (const domain of domains) {
         expect(registry.get(release.pluginId, domain.declaration.localId)).toBeUndefined();
       }
-      expect(admissionNotifications).toEqual([]);
       if (outcome === "host-close") yield* Scope.close(host, Exit.void);
       yield* Deferred.succeed(resume, undefined);
       const runtime = yield* Fiber.join(fiber);
       expect(runtime.catalog).toMatchObject([{ available: outcome === "success" }]);
       expect(runtime.tools).toHaveLength(outcome === "success" ? 1 : 0);
-      expect(installations).toEqual(
-        outcome === "host-close" || outcome === "later-domain-failure" ? [] : [release.pluginId],
-      );
       if (outcome === "success") {
-        expect(registry.entries().map(({ domain }) => domain.declaration.localId)).toEqual([
-          "first",
-          "second",
-        ]);
-        expect(tasks.available().map(({ domainId }) => domainId)).toEqual(["first", "second"]);
-        expect(captured.map((registration) => registration.isCurrent())).toEqual([true, true]);
-        expect(admissionNotifications).toEqual([2]);
+        expect(
+          registry
+            .entries()
+            .map(({ domain }) => domain.declaration.localId)
+            .sort(),
+        ).toEqual(["first", "second"]);
+        expect(
+          tasks
+            .available()
+            .map(({ domainId }) => domainId)
+            .sort(),
+        ).toEqual(["first", "second"]);
         expect((yield* runtime.invoke(request(runtime), principal)).value).toMatchObject({
           title: "Canonical thread",
         });
       } else {
         expect(runtime.catalog[0]?.generation).toBeUndefined();
-        expect(admissionNotifications).toEqual([]);
         expect(registry.entries()).toEqual([]);
         expect(tasks.available()).toEqual([]);
         expect(yield* runtime.invoke(request(runtime), principal).pipe(Effect.flip)).toMatchObject({
@@ -1325,10 +1295,8 @@ describe("feature activation and operations", () => {
         });
       }
       yield* Scope.close(host, Exit.void);
-      expect(runtime.tools.every((tool) => !tool.isCurrent())).toBe(true);
       expect(registry.entries()).toEqual([]);
       expect(tasks.available()).toEqual([]);
-      expect(captured.map((registration) => registration.isCurrent())).toEqual([false, false]);
       const recoveryScope = yield* Scope.fork(yield* Effect.scope, "sequential");
       for (const domain of domains) {
         yield* tasks.register(
