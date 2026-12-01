@@ -401,6 +401,15 @@ export function applyOrchestrationV2ProjectionEvent(
           run.id === event.payload.runId ? { ...run, output: event.payload.output } : run,
         ),
       };
+    case "run.policy-released":
+      return {
+        ...base,
+        runs: base.runs.map((run) => {
+          if (run.id !== event.payload.runId) return run;
+          const { policyWork: _policyWork, ...released } = run;
+          return released;
+        }),
+      };
     case "run-attempt.created":
     case "run-attempt.updated": {
       const next = { ...base, attempts: upsertEntity(base.attempts, event.payload) };

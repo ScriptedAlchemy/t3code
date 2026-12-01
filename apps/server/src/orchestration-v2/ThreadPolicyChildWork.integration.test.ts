@@ -735,6 +735,52 @@ it.effect(
     }).pipe(Effect.provide(layerRuntime("child-work-exact")), Effect.scoped),
 );
 
+it.effect("a user edit releases a queued policy prompt so a later policy cancel is refused", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const domains = yield* DomainStore.DomainStore;
+    const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+    const seen: Array<number> = [];
+    yield* activate((input) => {
+      const work = input.relatedWork?.find((entry) => entry.target.key === "review");
+      seen.push(work?.executions.length ?? 0);
+      return route(input);
+    });
+    const { parentId, childId } = yield* seed("child-work-edited");
+    yield* orchestrator.dispatch(send(parentId, "child-work:edited-enqueue", "enqueue"));
+    const before = yield* orchestrator.getThreadProjection(childId);
+    const policyRun = before.runs.find((run) => run.policyWork?.key === "follow-up")!;
+    assert.strictEqual(policyRun.status, "queued");
+    const editedText = "The user replaced the policy's prompt";
+    yield* orchestrator.dispatch({
+      type: "queued-run.edit",
+      commandId: CommandId.make("child-work:edit"),
+      threadId: childId,
+      runId: policyRun.id,
+      text: editedText,
+    });
+    const edited = yield* orchestrator.getThreadProjection(childId);
+    const editedRun = edited.runs.find((run) => run.id === policyRun.id)!;
+    // The message keeps its ID; only the policy's authority over it is gone.
+    assert.strictEqual(editedRun.userMessageId, policyRun.userMessageId);
+    assert.strictEqual(editedRun.status, "queued");
+    assert.strictEqual(editedRun.policyWork, undefined);
+    assert.strictEqual(
+      edited.messages.find((message) => message.id === policyRun.userMessageId)?.text,
+      editedText,
+    );
+    // The edited run is no longer policy work, so the policy cannot even see it to cancel it.
+    assert.deepEqual(seen, [0, 0]);
+    const cancel = send(parentId, "child-work:edited-cancel", "cancel");
+    const error = yield* orchestrator.dispatch(cancel).pipe(Effect.flip);
+    assert.strictEqual(error._tag, "ThreadPolicyRefusal");
+    if (error._tag === "ThreadPolicyRefusal") assert.strictEqual(error.reason, "refused");
+    assert.deepEqual(yield* orchestrator.getThreadProjection(childId), edited);
+    assert.isTrue(Option.isNone(yield* receipts.getByCommandId(cancel.commandId)));
+    assert.deepEqual((yield* domains.inspect(identity(parentId)))?.state, { count: 2 });
+  }).pipe(Effect.provide(layerRuntime("child-work-edited")), Effect.scoped),
+);
+
 it.effect(
   "rolls child, parent, and domain changes back when the source receipt cannot commit",
   () =>
