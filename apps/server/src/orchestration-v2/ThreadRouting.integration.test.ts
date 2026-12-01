@@ -121,7 +121,7 @@ const providerLayer = ProviderAdapterRegistry.layerFromAdaptersEffect(
 );
 
 function layerRuntime(name: string) {
-  const database = Layer.fresh(SqlitePersistence.layerMemory);
+  const database = SqlitePersistence.layerMemory;
   const environment = Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
     getEnvironmentId: Effect.succeed(environmentId),
   });

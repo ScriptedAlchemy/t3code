@@ -137,7 +137,8 @@ const providerLayer = ProviderAdapterRegistry.layerFromAdaptersEffect(
 );
 
 function layerRuntime(name: string, afterDecision?: () => Effect.Effect<void>) {
-  const database = Layer.fresh(SqlitePersistence.layerMemory);
+  // Layer.fresh here would give each consumer a different in-memory database.
+  const database = SqlitePersistence.layerMemory;
   const environment = Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
     getEnvironmentId: Effect.succeed(environmentId),
   });

@@ -120,7 +120,7 @@ const providerLayer = ProviderAdapterRegistry.layerFromAdaptersEffect(
 );
 
 function layerRuntime(name: string, afterDecision?: () => Effect.Effect<void>) {
-  const database = Layer.fresh(SqlitePersistence.layerMemory);
+  const database = SqlitePersistence.layerMemory;
   const environment = Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
     getEnvironmentId: Effect.succeed(environmentId),
   });
@@ -700,7 +700,11 @@ it.effect(
         (yield* continuations.get(claim!.observation.observationId))?.receipt?.outcome,
         "complete",
       );
-      yield* orchestrator.processThreadContinuation(claim!);
+      const replay = yield* orchestrator.processThreadContinuation(claim!).pipe(Effect.flip);
+      assert.strictEqual(replay._tag, "ThreadPolicyRefusal");
+      if (replay._tag === "ThreadPolicyRefusal") {
+        assert.strictEqual(replay.reason, "stale-decision");
+      }
       assert.deepEqual(yield* orchestrator.getThreadProjection(childId), child);
       assert.strictEqual(decisions, 1);
     }).pipe(Effect.provide(layerRuntime("child-work-continuation")), Effect.scoped),
