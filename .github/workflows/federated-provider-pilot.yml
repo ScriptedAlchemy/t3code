@@ -391,7 +391,7 @@ jobs:
 
       - name: Retain the original command after uncertain recovery
         working-directory: packages/plugin-thread-context
-        run: vp test run --config ../../vite.config.ts src/commandRecovery.test.ts src/threadPolicyRecovery.test.ts --maxWorkers=1
+        run: vp test run --config ../../vite.config.ts src/commandRecovery.test.ts src/threadPolicyRecovery.test.ts src/threadRoutingServer.test.ts --maxWorkers=1
 
       - name: Resolve installed helper resources for the desktop backend
         working-directory: apps/desktop
