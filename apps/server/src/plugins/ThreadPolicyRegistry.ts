@@ -78,7 +78,7 @@ export class ThreadPolicyRegistryError extends Schema.TaggedError<
   reason: Schema.Literals(["duplicate", "closed", "undeclared", "incompatible"]),
 }) {}
 
-export class ThreadPolicyDecisionError extends Schema.TaggedError<
+class ThreadPolicyDecisionError extends Schema.TaggedError<
   ThreadPolicyDecisionError,
   { readonly brand: unique symbol }
 >()("ThreadPolicyDecisionError", {

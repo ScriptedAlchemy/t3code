@@ -10,7 +10,7 @@ import type { FeatureHostIntent } from "@t3tools/plugin-api/feature-domain";
 
 import { stableId } from "./DomainPlanner.ts";
 
-export interface PreparedRelatedWork {
+interface PreparedRelatedWork {
   readonly intent: Extract<FeatureHostIntent, { readonly type: "related-work.create" }>;
   readonly commandId: CommandId;
   readonly owner: ThreadPolicyWorkOwner;
