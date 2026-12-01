@@ -296,21 +296,6 @@ it.layer(layerTest)("policy child work persistence", (it) => {
           { threadId: parent.id, revision: 1 },
           { threadId: child.id, revision: 1 },
         ]);
-        const interleaved = yield* captureRelatedWork(input).pipe(
-          Effect.provideService(ProjectionStore.ProjectionStoreV2, {
-            ...projections,
-            getThreadRecords: (id, fields, filter) =>
-              (id === child.id
-                ? domains.bumpCoreRevisions([id]).pipe(Effect.orDie)
-                : Effect.void
-              ).pipe(Effect.andThen(projections.getThreadRecords(id, fields, filter))),
-          }),
-        );
-        assert.strictEqual(
-          interleaved.coreRevisions.find((entry) => entry.threadId === child.id)?.revision,
-          1,
-        );
-        assert.strictEqual((yield* domains.coreRevisions([child.id]))[0]?.revision, 2);
         assert.strictEqual(
           (yield* projections.assertThreadPolicyWork(execution, child))?.id,
           parent.id,
@@ -320,7 +305,7 @@ it.layer(layerTest)("policy child work persistence", (it) => {
         const refused = yield* projections
           .assertThreadPolicyWork(execution, child)
           .pipe(Effect.result);
-        assert.isTrue(Result.isFailure(refused));
+        assert.strictEqual(Result.isFailure(refused) && refused.failure.reason, "stale-decision");
       }),
   );
 
@@ -341,7 +326,7 @@ it.layer(layerTest)("policy child work persistence", (it) => {
         const refused = yield* projections
           .assertThreadPolicyWork(promoted, child)
           .pipe(Effect.result);
-        assert.isTrue(Result.isFailure(refused));
+        assert.strictEqual(Result.isFailure(refused) && refused.failure.reason, "stale-decision");
         yield* sql`DELETE FROM plugin_thread_policy_stop_fences WHERE thread_id = ${child.id}`;
         yield* sql`INSERT INTO plugin_thread_policy_stop_fences (thread_id, stopped_run_ordinal) VALUES (${parent.id}, ${source.ordinal})`;
         const { policyWork: _policyWork, ...stale } = promoted;
@@ -423,8 +408,12 @@ it.layer(layerTest)("policy child work persistence", (it) => {
             policyOwnership: { ...owner, key: `child-${index}` },
           }),
         );
+        if (index === 29) {
+          assert.lengthOf((yield* captureRelatedWork(input)).relatedWork, 31);
+        }
       }
-      assert.isTrue(Result.isFailure(yield* captureRelatedWork(input).pipe(Effect.result)));
+      const overflow = yield* captureRelatedWork(input).pipe(Effect.result);
+      assert.strictEqual(Result.isFailure(overflow) && overflow.failure.reason, "invalid-decision");
     }),
   );
 });

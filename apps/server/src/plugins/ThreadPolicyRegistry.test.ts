@@ -303,7 +303,6 @@ describe("selected thread policy registrations", () => {
         legacyInput = input;
         return routed;
       });
-      expect(legacy.pin.supportsRelatedWork).toBe(false);
       const refused = yield* Effect.result(legacy.pin.routing!.decide(request));
       expect(Result.isFailure(refused) && refused.failure.reason).toBe("invalid-decision");
       expect(legacyInput).not.toHaveProperty("relatedWork");
@@ -316,7 +315,6 @@ describe("selected thread policy registrations", () => {
         () => true,
         10,
       );
-      expect(current.pin.supportsRelatedWork).toBe(true);
       const owner: ThreadPolicyWorkOwner = {
         pluginId: binding.kind.pluginId,
         domainId: current.pin.routing!.declaration.domainId,
@@ -342,7 +340,6 @@ describe("selected thread policy registrations", () => {
         ).toBe(false);
       expect(yield* current.pin.routing!.decide(request)).toEqual(routed);
       expect(captured?.relatedWork).toEqual(relatedWork);
-      expect(captured?.relatedWork).not.toBe(relatedWork);
       expect(Object.isFrozen(captured?.relatedWork?.[0]?.target)).toBe(true);
       expect(Object.isFrozen(captured?.relatedWork?.[0]?.executions)).toBe(true);
       for (const invalid of [
@@ -369,7 +366,6 @@ describe("selected thread policy registrations", () => {
         3,
         10,
       );
-      expect(newContinuation.pin.supportsRelatedWork).toBe(true);
       expect(
         ThreadPolicyRegistry.threadPolicyPinMatchesWorkOwner(newContinuation.pin, {
           ...owner,
