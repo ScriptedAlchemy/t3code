@@ -200,7 +200,10 @@ export const layer = Layer.effect(
               domainId: continuation.declaration.domainId,
               coreRevisions: [...revisions.values()],
               supportsRelatedWorkInterrupts: pin.supportsRelatedWorkInterrupts,
-            })
+            }).pipe(
+              Effect.provideService(DomainStore.DomainStore, store),
+              Effect.provideService(ProjectionStore.ProjectionStoreV2, projections),
+            )
           : undefined;
         for (const entry of captured?.coreRevisions ?? []) revisions.set(entry.threadId, entry);
         if (!isCurrent()) return yield* refusal("unavailable");

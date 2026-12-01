@@ -200,7 +200,7 @@ import * as ThreadPolicyRouting from "../plugins/ThreadPolicyRouting.ts";
 import * as ThreadPolicyContinuation from "../plugins/ThreadPolicyContinuation.ts";
 import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
 import * as ThreadPolicyPlanner from "../plugins/ThreadPolicyPlanner.ts";
-import type * as DomainPlanner from "../plugins/DomainPlanner.ts";
+import * as DomainPlanner from "../plugins/DomainPlanner.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import {
@@ -16562,7 +16562,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                         providerTurnId: operation.providerTurnId,
                       },
                     },
-                  },
+                  } satisfies OrchestrationV2DomainEvent,
                 ]);
                 yield* Ref.update(input.effects, (effects) => [
                   ...effects,
@@ -16571,7 +16571,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                     commandId: input.commandId,
                     threadId: target.childThreadId,
                     request: { type: "provider-turn.interrupt-exact", target: interrupt },
-                  },
+                  } satisfies PendingOrchestrationEffectV2,
                 ]);
                 return;
               }

@@ -874,12 +874,10 @@ it.effect.each([
               }),
               Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
                 getExactInterruptRuntime: () =>
-                  Effect.succeed(
-                    Option.some({
-                      runtime,
-                      generation: change === "new-runtime" ? "generation-2" : "generation-1",
-                    }),
-                  ),
+                  Effect.succeedSome({
+                    runtime,
+                    generation: change === "new-runtime" ? "generation-2" : "generation-1",
+                  }),
               }),
               Layer.mock(EventSink.EventSinkV2)({ latestSequence: () => Effect.succeed(0) }),
               Layer.mock(McpAppModelContext.McpAppModelContext)({}),

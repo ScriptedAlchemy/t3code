@@ -8676,12 +8676,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 }),
               );
               if (!eligible) return "stale" as const;
-              const unsent = (completion: Deferred.Deferred<"interrupted" | "stale">) =>
-                Effect.gen(function* () {
-                  if (exactInterrupts.get(target.nativeTurnId) === completion)
-                    exactInterrupts.delete(target.nativeTurnId);
-                  yield* Deferred.succeed(completion, "stale");
-                });
+              const unsent = Effect.fn("CodexAdapterV2.clearUnsentExactInterrupt")(function* (
+                completion: Deferred.Deferred<"interrupted" | "stale">,
+              ) {
+                if (exactInterrupts.get(target.nativeTurnId) === completion)
+                  exactInterrupts.delete(target.nativeTurnId);
+                yield* Deferred.succeed(completion, "stale");
+              });
               return yield* Effect.acquireUseRelease(
                 Effect.sync(() => {
                   const existing = exactInterrupts.get(target.nativeTurnId);
@@ -8706,16 +8707,17 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                         })
                         .pipe(
                           Effect.catchTags({
-                            CodexAppServerRequestError: (cause) =>
-                              Effect.gen(function* () {
-                                if (
-                                  cause.operation === "encode-payload" ||
-                                  (cause.operation === "receive-response" &&
-                                    [-32600, -32601, -32602].includes(cause.code))
-                                )
-                                  yield* unsent(accepted.completion);
-                                return yield* cause;
-                              }),
+                            CodexAppServerRequestError: Effect.fn(
+                              "CodexAdapterV2.onExactInterruptRequestError",
+                            )(function* (cause: CodexErrors.CodexAppServerRequestError) {
+                              if (
+                                cause.operation === "encode-payload" ||
+                                (cause.operation === "receive-response" &&
+                                  [-32600, -32601, -32602].includes(cause.code))
+                              )
+                                yield* unsent(accepted.completion);
+                              return yield* cause;
+                            }),
                           }),
                         );
                     }

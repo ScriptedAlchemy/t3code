@@ -353,8 +353,10 @@ const seed = Effect.fn("ThreadPolicyChildWork.integration.seed")(function* (
   yield* orchestrator.dispatch(command);
   const parent = yield* orchestrator.getThreadProjection(command.threadId);
   const task = parent.subagents[0]!;
+  const parentRunId = task.runId;
+  if (parentRunId === null) return yield* Effect.die("The fixture requires a parent run.");
   assert.isNotNull(task.childThreadId);
-  return { parentId: command.threadId, task, childId: task.childThreadId! };
+  return { parentId: command.threadId, parentRunId, task, childId: task.childThreadId! };
 });
 
 const settleRun = Effect.fn("ThreadPolicyChildWork.integration.settleRun")(function* (
@@ -492,6 +494,8 @@ const makeControlledProvider = Effect.fn("ThreadPolicyChildWork.integration.make
       planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
       openSession: (opened) =>
         Effect.gen(function* () {
+          const cwd = opened.runtimePolicy.cwd;
+          if (cwd === null) return yield* Effect.die("The fixture requires a workspace.");
           const now = yield* DateTime.now;
           const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
           yield* Effect.addFinalizer(() => Queue.shutdown(events));
@@ -504,7 +508,7 @@ const makeControlledProvider = Effect.fn("ThreadPolicyChildWork.integration.make
               providerInstanceId,
               driver,
               status: "ready",
-              cwd: opened.runtimePolicy.cwd,
+              cwd,
               model: opened.modelSelection.model,
               capabilities: CodexProviderCapabilitiesV2,
               createdAt: now,
@@ -654,7 +658,7 @@ it.effect(
         assert.isTrue(Object.isFrozen(input.relatedWork));
         return route(input);
       });
-      const { parentId, childId, task } = yield* seed("child-work-exact");
+      const { parentId, parentRunId, childId, task } = yield* seed("child-work-exact");
       const user = send(childId, "child-work:user", "Keep the user's queued request");
       yield* orchestrator.dispatch(user);
       const enqueue = send(parentId, "child-work:enqueue", "enqueue");
@@ -667,7 +671,7 @@ it.effect(
       assert.strictEqual(policyRun.delegatedTaskId, task.id);
       assert.deepEqual(policyRun.policyWork, {
         parentThreadId: parentId,
-        parentRunId: task.runId,
+        parentRunId,
         taskId: task.id,
         owner: task.policyOwnership,
         key: "follow-up",
@@ -785,8 +789,8 @@ it.effect("ordinary child follow-ups do not inherit ownership or revive an old t
     const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
     let retained: ThreadPolicyWorkTarget | undefined;
     yield* activate((input) => route(input, retained));
-    const { parentId, childId, task } = yield* seed("child-work-user-episode");
-    retained = { parentRunId: task.runId, taskId: task.id, childThreadId: childId, key: "review" };
+    const { parentId, parentRunId, childId, task } = yield* seed("child-work-user-episode");
+    retained = { parentRunId, taskId: task.id, childThreadId: childId, key: "review" };
     const child = yield* orchestrator.getThreadProjection(childId);
     yield* settleRun(childId, child.runs[0]!.id);
     const now = yield* DateTime.now;
@@ -796,7 +800,7 @@ it.effect("ordinary child follow-ups do not inherit ownership or revive an old t
           id: EventId.make("child-work:original-result"),
           type: "subagent.updated",
           threadId: parentId,
-          runId: task.runId,
+          runId: parentRunId,
           nodeId: task.id,
           occurredAt: now,
           payload: {
@@ -974,9 +978,9 @@ it.effect(
           ]),
         };
       });
-      const { parentId, childId, task } = yield* seed("child-work-continuation");
-      yield* settleRun(parentId, task.runId);
-      const record = yield* continuations.findByRun(parentId, task.runId);
+      const { parentId, parentRunId, childId, task } = yield* seed("child-work-continuation");
+      yield* settleRun(parentId, parentRunId);
+      const record = yield* continuations.findByRun(parentId, parentRunId);
       assert.isNotNull(record);
       const claim = yield* continuations.claim({
         observationId: record!.observation.observationId,
@@ -1344,10 +1348,10 @@ it.effect(
           },
         );
         const parent = yield* orchestrator.getThreadProjection(active.parentId);
-        const source = parent.runs.find((run) => run.id !== active.task.runId)!;
+        const source = parent.runs.find((run) => run.id !== active.parentRunId)!;
         const afterSequence = yield* sink.latestSequence({ threadId: active.parentId });
-        yield* provider.finish(active.task.runId, "completed");
-        yield* awaitRunStatus(active.parentId, active.task.runId, "completed", afterSequence);
+        yield* provider.finish(active.parentRunId, "completed");
+        yield* awaitRunStatus(active.parentId, active.parentRunId, "completed", afterSequence);
         yield* worker.drain();
         yield* awaitRunStatus(active.parentId, source.id, "starting", afterSequence);
         yield* worker.drain();

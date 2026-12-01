@@ -78,6 +78,7 @@ const seed = Effect.fn("ThreadPolicyRelatedWork.test.seed")(function* (name: str
   const parentId = ThreadId.make(`${name}:parent`);
   const childId = ThreadId.make(`${name}:child`);
   const sourceId = RunId.make(`${name}:source`);
+  const sourceRootNodeId = NodeId.make(`${name}:root`);
   const taskId = NodeId.make(`${name}:task`);
   const parent: OrchestrationV2AppThread = {
     id: parentId,
@@ -118,7 +119,7 @@ const seed = Effect.fn("ThreadPolicyRelatedWork.test.seed")(function* (name: str
     modelSelection: parent.modelSelection,
     providerThreadId: null,
     userMessageId: MessageId.make(`${name}:source-message`),
-    rootNodeId: NodeId.make(`${name}:root`),
+    rootNodeId: sourceRootNodeId,
     activeAttemptId: null,
     status: "completed",
     requestedAt: now,
@@ -131,7 +132,7 @@ const seed = Effect.fn("ThreadPolicyRelatedWork.test.seed")(function* (name: str
     id: taskId,
     threadId: parentId,
     runId: sourceId,
-    parentNodeId: source.rootNodeId,
+    parentNodeId: sourceRootNodeId,
     origin: "app_owned",
     createdBy: "agent",
     driver: ProviderDriverKind.make("codex"),
@@ -317,7 +318,7 @@ it.layer(layerTest)("policy child work persistence", (it) => {
             ownerNodeId: null,
             nativeThreadRef: null,
             nativeConversationHeadRef: null,
-            status: "running",
+            status: "active",
             firstRunOrdinal: activeRun.ordinal,
             lastRunOrdinal: activeRun.ordinal,
             handoffIds: [],

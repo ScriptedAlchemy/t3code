@@ -406,6 +406,8 @@ it.layer(layerTest)("thread policy persistence", (it) => {
                     binding,
                     releaseId: "fixture-v1",
                     generation: "first",
+                    supportsRelatedWork: false,
+                    supportsRelatedWorkInterrupts: false,
                     isCurrent: () => current,
                   },
                 },
