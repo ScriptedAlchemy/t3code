@@ -189,7 +189,8 @@ export function readFeaturePolicyLifecycleSmokeEvidence(
     const runHistory = (run: typeof RunEvidence.Type) =>
       database
         .prepare(`SELECT event_id, sequence, command_id,
-          json_extract(payload_json, '$.status') AS status
+          json_extract(payload_json, '$.status') AS status,
+          LAG(json_extract(payload_json, '$.status')) OVER (ORDER BY sequence) AS previous_status
           FROM orchestration_events WHERE stream_id = ? AND event_type IN ('run.created', 'run.updated')
             AND json_extract(payload_json, '$.id') = ? ORDER BY sequence`)
         .all(run.threadId, run.id);
@@ -493,12 +494,20 @@ export function readFeaturePolicyLifecycleSmokeEvidence(
       );
     const accepted = { parent: acceptedTurn(parent), child: acceptedTurn(initial) };
     const recovered = [parent, initial].map((run) => {
-      const cancelled = runHistory(run).filter((event) => event.status === "cancelled");
+      const history = runHistory(run);
+      const cancelled = history.filter(
+        (event) => event.status === "cancelled" && event.previous_status !== "cancelled",
+      );
       if (input.phase === "available") {
         NodeAssert.equal(cancelled.length, 0);
         return undefined;
       }
       const event = one(cancelled, "Recovery terminalizes the accepted run exactly once.");
+      NodeAssert.ok(typeof event.sequence === "number");
+      for (const later of history) {
+        NodeAssert.ok(typeof later.sequence === "number");
+        if (later.sequence >= event.sequence) NodeAssert.equal(later.status, "cancelled");
+      }
       NodeAssert.ok(typeof event.command_id === "string");
       NodeAssert.ok(
         event.command_id.startsWith(`command:runtime-reconcile:shutdown:${run.threadId}:`) ||
@@ -550,7 +559,9 @@ export function readFeaturePolicyLifecycleSmokeEvidence(
         { runId: queued.id, attemptId: queued.activeAttemptId },
       ]);
       const cancellation = one(
-        runHistory(queued).filter((event) => event.status === "cancelled"),
+        runHistory(queued).filter(
+          (event) => event.status === "cancelled" && event.previous_status !== "cancelled",
+        ),
         "The queued execution is cancelled once.",
       );
       NodeAssert.equal(cancellation.command_id, `${effect.command_id}:policy-stop:${queued.id}`);
@@ -641,6 +652,10 @@ export function readFeaturePolicyLifecycleSmokeEvidence(
       childRuns,
       queuedAttempt,
       accepted,
+      runHistories: [parent, initial, queued].map((run) => ({
+        runId: run.id,
+        events: runHistory(run),
+      })),
       recovered,
       stop,
       proposals,
