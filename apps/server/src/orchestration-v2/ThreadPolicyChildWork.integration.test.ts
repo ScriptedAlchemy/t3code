@@ -740,6 +740,9 @@ it.effect(
       assert.strictEqual(parent.subagents.length, 1);
       const task = parent.subagents[0]!;
       if (task.childThreadId === null) return yield* Effect.die("The owned child is missing.");
+      if (task.runId === null) return yield* Effect.die("The owned child requires a parent run.");
+      if (task.policyOwnership === undefined)
+        return yield* Effect.die("The child requires persisted policy ownership.");
       const childId = task.childThreadId;
       const child = yield* orchestrator.getThreadProjection(childId);
       assert.strictEqual(child.runs.length, 1);
@@ -819,6 +822,8 @@ it.effect(
         return route(input);
       });
       const { parentId, parentRunId, childId, task } = yield* seed("child-work-exact");
+      if (task.policyOwnership === undefined)
+        return yield* Effect.die("The child requires persisted policy ownership.");
       const user = send(childId, "child-work:user", "Keep the user's queued request");
       yield* orchestrator.dispatch(user);
       const enqueue = send(parentId, "child-work:enqueue", "enqueue");
