@@ -22,6 +22,23 @@ Done.`),
 }`);
   });
 
+  it("extracts a top-level array of objects without keeping only its first element", () => {
+    expect(
+      extractJsonObject(`Sure, here is the JSON:
+\`\`\`json
+[{"label":"first","score":11},{"label":"second","score":22}]
+\`\`\`
+Done.`),
+    ).toBe('[{"label":"first","score":11},{"label":"second","score":22}]');
+  });
+
+  it("keeps nested arrays and brackets inside strings while finding the boundary", () => {
+    expect(extractJsonObject('prefix {"list":[1,2],"note":"a ] b"} suffix')).toBe(
+      '{"list":[1,2],"note":"a ] b"}',
+    );
+    expect(extractJsonObject("prefix [[1,2],[3]] suffix")).toBe("[[1,2],[3]]");
+  });
+
   it("ignores braces inside strings while finding the object boundary", () => {
     expect(
       extractJsonObject('prefix {"message":"literal } brace","nested":{"ok":true}} suffix'),

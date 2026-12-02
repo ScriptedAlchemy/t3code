@@ -265,6 +265,8 @@ const make = Effect.gen(function* () {
       AND NOT EXISTS (
         SELECT 1 FROM orchestration_v2_projection_runs AS newer
         WHERE newer.thread_id = thread.thread_id AND newer.ordinal > run.ordinal
+          -- A queued turn the user retracted never ran, so it does not supersede the turn before it.
+          AND NOT (newer.status = 'cancelled' AND json_extract(newer.payload_json, '$.startedAt') IS NULL)
       )
   `;
   const sourceIsCurrent = sql`${stopAllowed} AND EXISTS (${sourceRun})`;
