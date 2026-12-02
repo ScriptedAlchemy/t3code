@@ -1,5 +1,6 @@
 import { deriveProviderInstanceConfigMap } from "./provider/ProviderInstanceRegistryHydration.ts";
 import {
+  BUILT_IN_PROVIDER_PLUGIN_ID,
   type ProviderPluginRelease,
   type ProviderPluginSelection,
 } from "@t3tools/plugin-api/release";
@@ -158,7 +159,6 @@ function strictSecretReferencePaths(
   return [];
 }
 
-const contributedDriverKind = ProviderDriverKind.make("contributedProvider");
 const ContributedSettings = makeProviderSettingsSchema({
   apiKey: SettingsSecretValue.pipe(
     secretSetting,
@@ -166,42 +166,48 @@ const ContributedSettings = makeProviderSettingsSchema({
     Schema.annotateKey({ title: "API key" }),
   ),
 });
-const contributedDriver = {
-  driverKind: contributedDriverKind,
-  metadata: { displayName: "Contributed" },
-  configSchema: ContributedSettings,
-  defaultConfig: () => ({ apiKey: "" }),
-  create: () => Effect.die("A settings test never launches this driver."),
-} as const;
-const contributedRelease: ProviderPluginRelease = {
-  format: 1,
-  pluginId: "example/contributed",
-  releaseId: "contributed-v1",
-  ...providerHostCompatibility,
-  providers: [{ localId: "contributed", driverKind: contributedDriverKind, driverOrder: 50 }],
-  artifacts: {
-    node: {
-      entry: "https://plugins.example.test/contributed/v1/mf-manifest.json",
-      expose: "./provider",
+
+function contributedProviderFixture(kind: "grok" | "contributedProvider") {
+  const driverKind = ProviderDriverKind.make(kind);
+  const pluginId = kind === "grok" ? BUILT_IN_PROVIDER_PLUGIN_ID : "example/contributed";
+  const release: ProviderPluginRelease = {
+    format: 1,
+    pluginId,
+    releaseId: "contributed-v1",
+    ...providerHostCompatibility,
+    providers: [{ localId: kind, driverKind, driverOrder: 3 }],
+    artifacts: {
+      node: {
+        entry: "https://plugins.example.test/contributed/v1/mf-manifest.json",
+        expose: "./provider",
+      },
+      web: { entry: "/federation/contributed/v1/mf-manifest.json", expose: "./provider" },
     },
-    web: { entry: "/federation/contributed/v1/mf-manifest.json", expose: "./provider" },
-  },
-};
-const contributedSelection: ProviderPluginSelection = {
-  format: 1,
-  plugins: [{ enabled: true, release: contributedRelease }],
-};
-const contributedRemote = {
-  providerPlugin: {
-    pluginId: contributedRelease.pluginId,
-    releaseId: contributedRelease.releaseId,
-    hostApiVersion: contributedRelease.hostApiVersion,
-    target: "node",
-    providers: [
-      { localId: "contributed", driverKind: contributedDriverKind, driver: contributedDriver },
-    ],
-  },
-};
+  };
+  const selection: ProviderPluginSelection = { format: 1, plugins: [{ enabled: true, release }] };
+  const remote = {
+    providerPlugin: {
+      pluginId,
+      releaseId: release.releaseId,
+      hostApiVersion: release.hostApiVersion,
+      target: "node",
+      providers: [
+        {
+          localId: kind,
+          driverKind,
+          driver: {
+            driverKind,
+            metadata: { displayName: "Contributed" },
+            configSchema: ContributedSettings,
+            defaultConfig: () => ({ apiKey: "" }),
+            create: () => Effect.die("A settings test never launches this driver."),
+          },
+        },
+      ],
+    },
+  };
+  return { driverKind, selection, remote };
+}
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
   it.effect("serializes concurrent model preference edits without cancelling duplicate adds", () =>
@@ -1727,16 +1733,22 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect.each([true, false])(
-    "retains a contributed credential on the server while redacting it (artifact available=%s)",
-    (available) =>
+  it.effect.each([
+    { kind: "contributedProvider", available: true },
+    { kind: "contributedProvider", available: false },
+    { kind: "grok", available: true },
+    { kind: "grok", available: false },
+  ] as const)(
+    "retains a contributed credential on the server while redacting it (%j)",
+    ({ kind, available }) =>
       Effect.gen(function* () {
-        const loaded = yield* loadProviderPlugins(contributedSelection, () =>
-          Promise.resolve(contributedRemote),
-        );
+        const { driverKind, selection, remote } = contributedProviderFixture(kind);
+        const loaded = yield* loadProviderPlugins(selection, () => Promise.resolve(remote));
+        assert.isTrue(loaded.providerPlugins[0]?.available);
+
         const catalog = available
           ? loaded
-          : yield* loadProviderPlugins(contributedSelection, () =>
+          : yield* loadProviderPlugins(selection, () =>
               Promise.reject(new Error("artifact unavailable")),
             );
 
@@ -1750,7 +1762,7 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
             JSON.stringify({
               providerInstances: {
                 [instance]: {
-                  driver: "contributedProvider",
+                  driver: driverKind,
                   config: { apiKey: "contributed-key" },
                 },
               },
