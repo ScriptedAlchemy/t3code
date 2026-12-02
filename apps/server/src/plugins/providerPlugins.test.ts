@@ -94,7 +94,7 @@ describe("provider plugin loading", () => {
       }),
   );
 
-  it.effect.each([
+  it.effect.each<[string, string]>([
     ["127.0.0.1", "http://127.0.0.1:3111/fixture/v1/mf-manifest.json"],
     ["localhost", "http://localhost:3111/fixture/v1/mf-manifest.json"],
     ["[::1]", "http://[::1]:3111/fixture/v1/mf-manifest.json"],
