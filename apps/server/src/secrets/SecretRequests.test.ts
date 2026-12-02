@@ -524,7 +524,12 @@ it.effect("a reference-derived file cannot replay its approval, including after 
           );
           assert.equal(yield* fs.readFileString(file), "ghp_from_vault");
           const replay = yield* service
-            .saveToFile({ threadId, turnItemId, caller })
+            .saveToFile({
+              threadId,
+              turnItemId,
+              caller,
+              destination: fileDestination(threadId, turnItemId),
+            })
             .pipe(Effect.flip);
           assert.equal(replay.reason, "ref_unavailable");
           return file;
@@ -536,7 +541,12 @@ it.effect("a reference-derived file cannot replay its approval, including after 
       ({ service }) =>
         Effect.gen(function* () {
           const stale = yield* service
-            .saveToFile({ threadId, turnItemId, caller })
+            .saveToFile({
+              threadId,
+              turnItemId,
+              caller,
+              destination: fileDestination(threadId, turnItemId),
+            })
             .pipe(Effect.flip);
           assert.equal(stale.reason, "ref_unavailable");
         }),
@@ -551,7 +561,12 @@ it.effect("a reference-derived file cannot replay its approval, including after 
       ({ service }) =>
         Effect.gen(function* () {
           const malformed = yield* service
-            .saveToFile({ threadId, turnItemId, caller })
+            .saveToFile({
+              threadId,
+              turnItemId,
+              caller,
+              destination: fileDestination(threadId, turnItemId),
+            })
             .pipe(Effect.flip);
           assert.equal(malformed.reason, "ref_unavailable");
         }),
