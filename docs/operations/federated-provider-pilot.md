@@ -32,7 +32,9 @@ export T3CODE_PROVIDER_PLUGINS="$(node scripts/provider-plugin-smoke-selection.t
 vp run dev --home-dir /tmp/t3-provider-plugin-pilot
 ```
 
-Use a new directory name if that home already contains data. The selection is read by the server at startup and captured by the Vite configuration at build or development-server startup. Do not also set the legacy `T3CODE_GROK_NODE_REMOTE` or `VITE_T3CODE_GROK_CLIENT_REMOTE` variables. The browser uses the derived `VITE_T3CODE_PROVIDER_PLUGINS` value; operators configure the common `T3CODE_PROVIDER_PLUGINS` input.
+Use a new directory name if that home already contains data. The selection is read by the server at startup and captured by the Vite configuration at build or development-server startup. The browser uses the derived `VITE_T3CODE_PROVIDER_PLUGINS` value; operators configure the common `T3CODE_PROVIDER_PLUGINS` input.
+
+To update an earlier Grok-only pilot checkout, rebuild and stage its Node and browser artifacts with the updated host, remove the previous Grok-specific environment settings, and keep just the `t3/builtin` entry in the selection. The provider instance ID and saved settings stay the same.
 
 The generated selection contains two entries:
 
@@ -76,7 +78,7 @@ vp run --filter t3 check:federation:grok \
   --entry http://127.0.0.1:3101/mf-manifest.json
 ```
 
-It independently verifies host module provisioning and service identity, the remote schema, and maintenance resolution through Node built-ins. Guards prevent CLI spawning and provider HTTP calls.
+It loads the selected release through the Node host and verifies host service identity, the remote schema, and maintenance resolution through Node built-ins. Guards prevent CLI spawning and provider HTTP calls.
 
 For the actual browser artifact checks, install Chromium once and run the explicit test configuration:
 
@@ -125,7 +127,7 @@ cd apps/web
 vp test run --config test/composer-ui.vite.config.ts
 ```
 
-The packaged Linux job additionally checks the real composer with `--composer-plugins` in its available-provider launch. Its evidence includes independently requested JS/CSS, the desktop CSP, button and keyboard rejection, and draft/attachment retention after a view failure. The browser check also verifies exact shared module identities and exactly one valid dispatch through the existing host send path.
+The packaged Linux job additionally checks the real composer with `--composer-plugins` in its available-provider launch. Its evidence includes independently requested JS/CSS, the desktop CSP, button and keyboard rejection, and draft/attachment retention after a view failure. The browser check uses the normal loader and verifies that each artifact can use the host composer context and that corrected text dispatches once through the host send path.
 
 ## Scoped feature queries
 
@@ -502,22 +504,16 @@ vp test run --config test/browser-ui.vite.config.ts
 
 This loads emitted manifests and chunks in Chromium, verifies shared module identities and uses the
 real host toolbar with controlled native and stream transports. It exercises stale target/control,
-disconnect, hidden surface, contribution removal and render failure. It does not establish actual
-Electron credential fill. Approved browser filling and LastPass remain separate capabilities. The
-read-only catalog does not replace writable stores or migrate existing credentials.
+disconnect, hidden surface, contribution removal and render failure. Federated 1Password loading
+and approved browser credential filling require separate proofs. The read-only catalog leaves
+writable credential stores and existing credentials in place.
 
-The [architecture](../internals/01_architecture.md#browser-and-secret-provider-extension-boundary)
-defines the host boundary, and the
-[extension design](https://chatgpt.com/space/page_924153ab19408191a044e9794562c481) records the
-implementation sequence and acceptance cases. Browser fill must be proven through an independently
-built provider artifact and the actual desktop/server browser paths, including target changes while
-approval is pending, one-use consumption, lost replies, reference preservation, redaction and the
-existing preview. Ordinary React federation or provider registration checks do not establish those
-capabilities. A read-only vault proof also does not establish replacement of writable application
-credential storage or support for a Chrome extension.
+Prove browser fill with an independently built vault artifact and the actual desktop and server
+browser paths. Cover preview behavior, target changes during approval, one-use consumption, lost
+replies, reference preservation and redaction. Prove write and refresh flows separately. Chrome
+extension compatibility requires a run with the exact packaged browser and extension. See the
+[extension design](https://chatgpt.com/space/page_924153ab19408191a044e9794562c481).
 
-## Legacy Grok pilot and remaining limits
-
-With no generic selection, the original Grok-only variables still support the earlier experiment. With neither generic nor legacy selection, built-in behavior remains active. Legacy and generic selection cannot be combined in one host. The legacy bootstrap and artifact checks remain in CI, while packaged checks use coordinated generic releases.
+## Remaining limits
 
 The existing stack proofs cover Node, HTTP Chromium, and packaged Linux Electron. The context, routing and continuation fixtures have emitted Node and SQLite proofs, plus the packaged composition scenario above. The combined policy checks add cold load-order comparison and abrupt host-process recovery at the boundaries described above. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The provider contribution supplies metadata and settings schemas, with opt-in controlled execution for conformance checks; the UI fixtures prove a bounded composer footer and client draft hook; the paired features prove scoped activation, a read-only unary query, environment-owned state with migration and adoption, thread-scoped transactional commands with durable maintenance work, checkpoint-triggered HTTP generation, read-only MCP adapters, resumable committed domain feeds and declared Node helper resources. The context slice adds coordinated provider context preparation and delivery receipts. Persisted thread kinds add explicit and environment/project default selection, configuration, binding history and admission fences. Format-8 routing augments the host message plan and can create owned delegated work; format-9 continuation durably decides one same-thread follow-up or completion; format 10 enqueues and exactly cancels policy-owned queued child executions; format 11 requests interruption of one captured active execution on a precise adapter; format 12 explicitly owns an opted-in original child execution. Formats 13 and 14 retain inert routing and continuation approvals with host-owned response recovery, expiry and Stop. Full editor replacement and draft codecs, broader streaming APIs, broader generation policies, mutating tool adapters, distribution defaults, replacement routing, policy-owned restart, child-source continuation and native UI composition remain separate increments. This pilot does not add plugin installation or updates, signatures, offline artifact management, code isolation, or a marketplace.

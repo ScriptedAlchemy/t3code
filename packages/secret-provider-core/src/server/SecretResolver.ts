@@ -77,11 +77,19 @@ export const make = Effect.fn("SecretResolver.make")(function* (options: {
     )
       return undefined;
     const { driver, decodeConfig } = entry;
-    if (!driver.definition.isReference(reference.reference)) return undefined;
-    const config = decodeConfig(provider.config);
-    return Option.isNone(config)
-      ? undefined
-      : { driver, config: config.value, configKey: JSON.stringify([provider.kind, config.value]) };
+    try {
+      if (!driver.definition.isReference(reference.reference)) return undefined;
+      const config = decodeConfig(provider.config);
+      return Option.isNone(config)
+        ? undefined
+        : {
+            driver,
+            config: config.value,
+            configKey: JSON.stringify([provider.kind, config.value]),
+          };
+    } catch {
+      return undefined;
+    }
   };
 
   const isCached = (reference: SecretReference, plan: ReadablePlan) =>

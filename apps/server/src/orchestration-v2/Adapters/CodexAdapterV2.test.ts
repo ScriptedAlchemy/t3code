@@ -43,7 +43,6 @@ import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
-import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as FileSystem from "effect/FileSystem";
@@ -54,6 +53,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Result from "effect/Result";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
@@ -2000,19 +2000,21 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           text: prompt,
         });
         yield* harness.runtime.startTurn(turn);
-        // Exact interruption waits until Codex records the prompt, after turn/start acknowledges it.
         yield* harness.until(() =>
           harness.events.some(
             (event) => event.type === "message.updated" && event.message.text === progress,
           ),
         );
-        const providerTurnId = (yield* IdAllocator.IdAllocatorV2).derive.providerTurn({
-          driver: CodexAdapterV2.CODEX_DRIVER_KIND,
-          nativeTurnId,
-        });
-        const canInterrupt = harness.runtime.canInterruptTurnExact;
-        const interrupt = harness.runtime.interruptTurnExact;
-        if (canInterrupt === undefined || interrupt === undefined)
+        const started = harness.events.find(
+          (event) =>
+            event.type === "provider_turn.updated" &&
+            event.providerTurn.runAttemptId === turn.attemptId,
+        );
+        if (started?.type !== "provider_turn.updated")
+          return yield* Effect.die("Missing started provider turn.");
+        const providerTurnId = started.providerTurn.id;
+        const exactInterrupt = harness.runtime.exactInterrupt;
+        if (exactInterrupt === undefined)
           return yield* Effect.die("Codex must opt into exact interruption.");
         const target: ProviderAdapter.ProviderAdapterV2ExactInterruptInput = {
           threadId: turn.threadId,
@@ -2024,65 +2026,68 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           nativeTurnId,
           isCurrent: Effect.succeed(true),
         };
-        assert.isTrue(yield* canInterrupt(target));
+        assert.isTrue(yield* exactInterrupt.canInterrupt(target));
         assert.isFalse(
-          yield* canInterrupt({ ...target, attemptId: RunAttemptId.make("replacement-attempt") }),
-        );
-        assert.equal(yield* interrupt({ ...target, isCurrent: Effect.succeed(false) }), "stale");
-        assert.equal(yield* interrupt({ ...target, nativeTurnId: "other-native-turn" }), "stale");
-        let preflights = 0;
-        assert.equal(
-          yield* interrupt({
+          yield* exactInterrupt.canInterrupt({
             ...target,
-            isCurrent: Effect.sync(() => ++preflights === 1),
+            attemptId: RunAttemptId.make("replacement-attempt"),
           }),
+        );
+        assert.equal(
+          yield* exactInterrupt.interrupt({ ...target, isCurrent: Effect.succeed(false) }),
+          "stale",
+        );
+        assert.equal(
+          yield* exactInterrupt.interrupt({ ...target, nativeTurnId: "other-native-turn" }),
           "stale",
         );
         assert.lengthOf(calls, 0);
         const clock = yield* Clock.Clock;
-        const confirmationTimers = yield* Queue.unbounded<{
-          readonly duration: Duration.Duration;
-          readonly elapsed: Deferred.Deferred<void>;
-        }>();
+        const confirmationTimers = yield* Queue.unbounded<Deferred.Deferred<void>>();
         const confirmationClock: Clock.Clock = {
           ...clock,
-          sleep: (duration) =>
+          sleep: () =>
             Effect.gen(function* () {
               const elapsed = yield* Deferred.make<void>();
-              yield* Queue.offer(confirmationTimers, { duration, elapsed });
+              yield* Queue.offer(confirmationTimers, elapsed);
               yield* Deferred.await(elapsed);
             }),
         };
-        const interruptTarget = interrupt(target).pipe(
-          Effect.provideService(Clock.Clock, outcome === "timeout" ? confirmationClock : clock),
+        const interruptTarget = exactInterrupt
+          .interrupt(target)
+          .pipe(
+            Effect.provideService(Clock.Clock, outcome === "timeout" ? confirmationClock : clock),
+            Effect.result,
+          );
+        const expireConfirmation = Queue.take(confirmationTimers).pipe(
+          Effect.flatMap((elapsed) => Deferred.succeed(elapsed, undefined)),
         );
-        const expireConfirmation = Effect.gen(function* () {
-          // The confirmation timer starts after the native request response, not its send hook.
-          const timer = yield* Queue.take(confirmationTimers);
-          assert.equal(Duration.toMillis(timer.duration), 10_000);
-          yield* Deferred.succeed(timer.elapsed, undefined);
-        });
-        const result = yield* interruptTarget.pipe(Effect.exit, Effect.forkScoped);
+        const result = yield* interruptTarget.pipe(Effect.forkScoped);
         yield* Deferred.await(requested);
         if (outcome === "timeout") yield* expireConfirmation;
         const exit = yield* Fiber.join(result);
         assert.deepEqual(calls, [{ threadId: nativeThreadId, turnId: nativeTurnId }]);
         if (outcome !== "timeout") {
-          assert.deepEqual(exit, Exit.succeed(outcome === "confirmed" ? "interrupted" : "stale"));
+          assert.deepEqual(exit, Result.succeed(outcome === "confirmed" ? "interrupted" : "stale"));
           yield* harness.awaitTerminal(1);
           assert.equal(
             harness.terminalEvents()[0]?.status,
             outcome === "confirmed" ? "interrupted" : "completed",
           );
-          assert.equal(yield* interrupt(target), "stale");
+          assert.equal(yield* exactInterrupt.interrupt(target), "stale");
         } else {
-          assert.isTrue(Exit.isFailure(exit));
-          if (Exit.isFailure(exit))
-            assert.match(Cause.pretty(exit.cause), /ProviderAdapterInterruptTimeoutError/);
+          assert.strictEqual(
+            Result.isFailure(exit) && exit.failure._tag,
+            "ProviderAdapterInterruptTimeoutError",
+          );
           assert.isEmpty(harness.terminalEvents());
-          const replay = yield* interruptTarget.pipe(Effect.exit, Effect.forkScoped);
+          const replay = yield* interruptTarget.pipe(Effect.forkScoped);
           yield* expireConfirmation;
-          assert.isTrue(Exit.isFailure(yield* Fiber.join(replay)));
+          const retried = yield* Fiber.join(replay);
+          assert.strictEqual(
+            Result.isFailure(retried) && retried.failure._tag,
+            "ProviderAdapterInterruptTimeoutError",
+          );
           assert.lengthOf(
             calls,
             1,

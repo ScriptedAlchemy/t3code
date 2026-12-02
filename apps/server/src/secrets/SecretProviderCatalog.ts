@@ -7,7 +7,10 @@ import {
 } from "@t3tools/plugin-api/secret-provider-release";
 import { secretProviderHostCompatibility } from "@t3tools/plugin-api/secret-provider-sharing";
 import type { ServerSecretProviderPlugin } from "@t3tools/plugin-api/secret-provider-server";
-import type { SecretProviderDriver } from "@t3tools/secret-provider-core/server/driver";
+import type {
+  SecretProviderDriver,
+  SecretProviderDriverServices,
+} from "@t3tools/secret-provider-core/server/driver";
 import { makeSecretProviderDefinitionRegistry } from "@t3tools/secret-provider-core/shared/definition";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -15,9 +18,11 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
+import * as Tracer from "effect/Tracer";
 
 import { loadNodePluginArtifact, validateNodePluginArtifact } from "../plugins/nodeArtifact.ts";
 import { reservePluginOwnership } from "../plugins/pluginOwnership.ts";
@@ -236,6 +241,12 @@ const make = Effect.fn("SecretProviderCatalog.make")(function* (
           return Effect.suspend(() =>
             open ? driver.read(config, references) : Effect.succeed(missing),
           ).pipe(
+            // Vault diagnostics can contain credentials, including annotations on the caller's span.
+            Effect.provideService(Logger.CurrentLoggers, new Set()),
+            Effect.updateContext((context: Context.Context<SecretProviderDriverServices>) =>
+              Context.omit(Tracer.ParentSpan)(context),
+            ),
+            Effect.withTracerEnabled(false),
             Effect.timeoutOption("45 seconds"),
             Effect.map((result) => {
               if (!open || Option.isNone(result)) return missing;

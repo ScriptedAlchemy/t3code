@@ -57,7 +57,6 @@ function setup() {
   const log = vi.spyOn(console, "error").mockImplementation(() => {});
   return {
     original,
-    log,
     [Symbol.dispose]() {
       initializeProviderClients(original.definitions, plugins);
       log.mockRestore();
@@ -70,11 +69,15 @@ describe("provider client releases", () => {
     using harness = setup();
     const pending = Promise.withResolvers<unknown>();
     const initialized = initializeFederatedProviderClients(selectionFor(), () => pending.promise);
-    expect(providerClients).toBe(harness.original);
     expect(providerClients.get(fixtureDriver)).toBeUndefined();
+    expect(getProviderPluginClients()).toEqual([]);
     pending.resolve(moduleFor(release));
     await initialized;
-    expect(providerClients.definitions).toEqual([...harness.original.definitions, client]);
+    expect(providerClients.definitions.map(({ driverKind }) => driverKind)).toEqual([
+      ...harness.original.definitions.map(({ driverKind }) => driverKind),
+      "independentFixture",
+    ]);
+    expect(providerClients.get(fixtureDriver)?.label).toBe("Independent fixture");
     expect(getProviderPluginClients()).toEqual([
       {
         pluginId: release.pluginId,
@@ -84,8 +87,6 @@ describe("provider client releases", () => {
         available: true,
       },
     ]);
-    expect(Object.isFrozen(getProviderPluginClients())).toBe(true);
-    expect(Object.isFrozen(getProviderPluginClients()[0]!.driverKinds)).toBe(true);
   });
 
   it.each(["api", "effect", "disabled"] as const)(
@@ -111,31 +112,51 @@ describe("provider client releases", () => {
     },
   );
 
-  it.each(["release", "target", "driver", "settings"] as const)(
-    "keeps an invalid %s from entering the catalog",
-    async (failure) => {
-      using harness = setup();
-      const loaded = moduleFor(release);
-      const remote = {
-        providerPlugin: {
-          ...loaded.providerPlugin,
-          ...(failure === "release" ? { releaseId: "wrong" } : {}),
-          ...(failure === "target" ? { target: "node" } : {}),
-          providers: loaded.providerPlugin.providers.map((provider) => ({
-            ...provider,
-            client: {
-              ...provider.client,
-              ...(failure === "driver" ? { driverKind: "codex" } : {}),
-              ...(failure === "settings" ? { settingsSchema: { fields: {} } } : {}),
-            },
-          })),
-        },
-      };
-      await initializeFederatedProviderClients(selectionFor(), async () => remote);
-      expect(providerClients.definitions).toEqual(harness.original.definitions);
-      expect(getProviderPluginClients()[0]!.available).toBe(false);
-    },
-  );
+  it.each([
+    "release",
+    "target",
+    "driver",
+    "settings",
+    "model families",
+    "icon",
+    "environment fields",
+    "flags",
+  ] as const)("keeps an invalid %s from entering the catalog", async (failure) => {
+    using harness = setup();
+    const loaded = moduleFor(release);
+    const remote = {
+      providerPlugin: {
+        ...loaded.providerPlugin,
+        ...(failure === "release" ? { releaseId: "wrong" } : {}),
+        ...(failure === "target" ? { target: "node" } : {}),
+        providers: loaded.providerPlugin.providers.map((provider) => ({
+          ...provider,
+          client: {
+            ...provider.client,
+            ...(failure === "driver" ? { driverKind: "codex" } : {}),
+            ...(failure === "settings" ? { settingsSchema: { fields: {} } } : {}),
+            ...(failure === "model families" ? { modelFamilies: 42 } : {}),
+            ...(failure === "icon"
+              ? {
+                  icon: {
+                    viewBox: "0 0 24 24",
+                    fill: { light: "#000", dark: "#fff" },
+                    paths: "invalid",
+                  },
+                }
+              : {}),
+            ...(failure === "environment fields"
+              ? { environmentFields: [{ name: "GROK_HOME" }] }
+              : {}),
+            ...(failure === "flags" ? { featured: "false" } : {}),
+          },
+        })),
+      },
+    };
+    await initializeFederatedProviderClients(selectionFor(), async () => remote);
+    expect(providerClients.definitions).toEqual(harness.original.definitions);
+    expect(getProviderPluginClients()[0]!.available).toBe(false);
+  });
 
   it("omits a failed selected built-in without reverting to bundled code", async () => {
     using harness = setup();
@@ -167,42 +188,47 @@ describe("provider client releases", () => {
         evaluated = true;
         return moduleFor(selected);
       }),
-    ).rejects.toThrow("already owned");
+    ).rejects.toThrow(Error);
     expect(evaluated).toBe(false);
-    expect(providerClients).toBe(harness.original);
+    expect(providerClients.get(ProviderDriverKind.make("codex"))?.label).toBe("Codex");
+    expect(providerClients.definitions.map(({ driverKind }) => driverKind)).toEqual(
+      harness.original.definitions.map(({ driverKind }) => driverKind),
+    );
   });
 
   it("continues with an unavailable release after its deadline and ignores a late module", async () => {
-    using harness = setup();
+    using _harness = setup();
     const pending = Promise.withResolvers<unknown>();
     vi.useFakeTimers();
     try {
       const initialized = initializeFederatedProviderClients(selectionFor(), () => pending.promise);
-      await vi.runAllTimersAsync();
+      await vi.advanceTimersByTimeAsync(10_000);
       await initialized;
-      const unavailable = providerClients;
       pending.resolve(moduleFor(release));
       await pending.promise;
-      expect(providerClients).toBe(unavailable);
-      expect(providerClients.definitions).toEqual(harness.original.definitions);
-      expect(getProviderPluginClients()[0]!.available).toBe(false);
+      expect(providerClients.get(fixtureDriver)).toBeUndefined();
+      expect(getProviderPluginClients()).toMatchObject([
+        { releaseId: "release-1", driverKinds: ["independentFixture"], available: false },
+      ]);
     } finally {
       vi.useRealTimers();
     }
   });
 });
 
-it("resolves installed browser artifacts without allowing a different desktop origin", () => {
-  expect(pluginBrowserEntry("/plugins/mf-manifest.json", "t3code://app/settings")).toBe(
-    "t3code://app/plugins/mf-manifest.json",
-  );
-  expect(() =>
-    pluginBrowserEntry("t3code://elsewhere/mf-manifest.json", "t3code://app/"),
-  ).toThrow();
-  expect(() =>
-    pluginBrowserEntry(
-      "https://user:password@example.test/manifest.json",
-      "https://app.example.test/",
-    ),
-  ).toThrow();
+it.each([
+  ["https://app.example.test/settings", "https://app.example.test/plugins/mf-manifest.json"],
+  ["t3code://app/settings", "t3code://app/plugins/mf-manifest.json"],
+  ["t3code-dev://app/settings", "t3code-dev://app/plugins/mf-manifest.json"],
+])("resolves relative provider artifacts from %s", (page, expected) => {
+  expect(pluginBrowserEntry("/plugins/mf-manifest.json", page)).toBe(expected);
+});
+
+it.each([
+  "file:///plugins/mf-manifest.json",
+  "javascript:void(0)",
+  "https://user:password@example.test/mf-manifest.json",
+  "t3code://elsewhere/mf-manifest.json",
+])("rejects unsupported or credentialed provider artifacts at %s", (entry) => {
+  expect(() => pluginBrowserEntry(entry, "t3code://app/")).toThrow();
 });

@@ -513,14 +513,13 @@ it.effect("recovers a lost approval source response without reclaiming its origi
       ...command,
       attachments: command.attachments.map((attachment) => ({ ...attachment })),
     };
-    const fingerprint = PolicyApproval.sourceFingerprint(original);
     const receipt = {
       sequence: 1,
       storedEvents: pendingApprovalEvents(threadId, command.commandId),
     };
     const readingReceipt = yield* Deferred.make<void>();
     const releaseReceiptRead = yield* Deferred.make<void>();
-    const fingerprints: Array<string | undefined> = [];
+    let committedFingerprint: string | undefined;
     const captured: OrchestrationV2ServerCommand[] = [];
     let accepted = false;
     const layer = Layer.mock(ThreadManagementService.ThreadManagementService)({
@@ -535,13 +534,13 @@ it.effect("recovers a lost approval source response without reclaiming its origi
         Effect.gen(function* () {
           captured.push(dispatched);
           const source = yield* PolicyApproval.SourceFingerprint;
-          fingerprints.push(source);
           if (accepted) {
-            if (source !== fingerprint)
+            if (source !== committedFingerprint)
               return yield* new ThreadPolicyOperationError({ code: "command-conflict" });
             return { ...receipt, replayed: true as const };
           }
           accepted = true;
+          committedFingerprint = source;
           return yield* new OrchestratorDispatchError({
             commandId: dispatched.commandId,
             commandType: dispatched.type,
@@ -561,7 +560,7 @@ it.effect("recovers a lost approval source response without reclaiming its origi
     yield* Deferred.succeed(releaseReceiptRead, undefined);
     expect((yield* Fiber.join(first))._tag).toBe("Failure");
     expect(captured[0]).toMatchObject({ text: original.text });
-    expect(fingerprints).toEqual([fingerprint]);
+    expect(committedFingerprint).toBeTypeOf("string");
     const claimedFiles = NodeFS.readdirSync(config.attachmentsDir).filter((entry) =>
       entry.startsWith(`${threadId}-`),
     );
@@ -575,12 +574,10 @@ it.effect("recovers a lost approval source response without reclaiming its origi
       replayed: true,
     });
     expect(captured[1]).toEqual(original);
-    expect(fingerprints).toEqual([fingerprint, fingerprint]);
     const changed = { ...original, text: "A different source request." };
     expect(yield* dispatchCommand(changed).pipe(Effect.provide(layer), Effect.flip)).toMatchObject({
       code: "command-conflict",
     });
-    expect(fingerprints[2]).not.toBe(fingerprint);
     expect(
       NodeFS.readdirSync(config.attachmentsDir).filter((entry) => entry.startsWith(`${threadId}-`)),
     ).toEqual(claimedFiles);

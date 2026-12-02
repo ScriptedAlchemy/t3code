@@ -5,9 +5,11 @@ import {
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   AuthSessionId,
+  CommandId,
   DEFAULT_SERVER_SETTINGS,
+  EventId,
   McpServerName,
-  type OrchestrationV2StoredEvent,
+  MessageId,
   ProjectId,
   ProviderInstanceId,
   SecretProviderId,
@@ -27,8 +29,10 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -39,6 +43,12 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerConfig from "../config.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
+import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import { planProjectCommand } from "../orchestration-v2/ProjectCommands.ts";
+import { makeControlledProvider } from "../orchestration-v2/testkit/ControlledProvider.ts";
+import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
 import * as Settings from "../serverSettings.ts";
 import * as Catalog from "./SecretProviderCatalog.ts";
@@ -68,7 +78,6 @@ const input = {
 
 interface State {
   status: "pending" | "saved" | "cancelled";
-  runStatus: "running" | "cancelled";
   nodeId: string;
   attemptId: string;
   label: string;
@@ -86,14 +95,6 @@ interface Harness {
   readonly entered: Deferred.Deferred<void>;
   readonly release: Deferred.Deferred<void>;
   readonly revoked: Deferred.Deferred<void>;
-  readonly emit: (
-    type:
-      | "run.updated"
-      | "thread.archived"
-      | "thread.unarchived"
-      | "provider-session.detached"
-      | "turn-item.updated",
-  ) => Effect.Effect<void>;
   readonly settings: typeof Settings.ServerSettingsService.Service;
   readonly approve: Effect.Effect<string, SecretRequestError>;
   readonly deliver: (approvalId: string) => Effect.Effect<string, SecretRequestError>;
@@ -108,7 +109,6 @@ const withBroker = <A, E, R>(
   Effect.gen(function* () {
     const state: State = {
       status: "pending",
-      runStatus: "running",
       nodeId: "node",
       attemptId: "attempt",
       label: "API token",
@@ -122,48 +122,17 @@ const withBroker = <A, E, R>(
     const entered = yield* Deferred.make<void>();
     const release = yield* Deferred.make<void>();
     const revoked = yield* Deferred.make<void>();
-    const events = yield* PubSub.unbounded<OrchestrationV2StoredEvent>();
-    const history: OrchestrationV2StoredEvent[] = [];
     const changes = yield* PubSub.unbounded<ServerSettings>();
     let revision = 0;
-    let archived = false;
     const run = () => ({
       id: "run",
       ordinal: 1,
-      status: state.runStatus,
+      status: "running",
       rootNodeId: state.nodeId,
       activeAttemptId: state.attemptId,
       providerInstanceId: instanceId,
       providerThreadId: "provider-thread",
     });
-    const emit: Harness["emit"] = (type) =>
-      Effect.suspend(() => {
-        if (type === "thread.archived") archived = true;
-        if (type === "thread.unarchived") archived = false;
-        const stored = {
-          sequence: history.length + 1,
-          commandId: null,
-          event: {
-            threadId,
-            type,
-            payload:
-              type === "run.updated"
-                ? run()
-                : type === "turn-item.updated"
-                  ? {
-                      id: "interrupt-request",
-                      type: "run_interrupt_request",
-                      runId: "run",
-                      nodeId: "node",
-                    }
-                  : type === "provider-session.detached"
-                    ? { providerSessionId: caller.providerSessionId }
-                    : { archivedAt: archived ? "2026-12-01T00:00:00Z" : null },
-          },
-        } as OrchestrationV2StoredEvent;
-        history.push(stored);
-        return PubSub.publish(events, stored).pipe(Effect.asVoid);
-      });
     let current: ServerSettings = {
       ...DEFAULT_SERVER_SETTINGS,
       secretProviders: { [vault]: { kind, label: "Vault", config: { account: "one" } } },
@@ -244,25 +213,8 @@ const withBroker = <A, E, R>(
         awaitInvalidation: () => Deferred.await(revoked),
       }),
       Layer.mock(Threads.ThreadManagementService)({
-        getThreadEventSequence: () => Effect.sync(() => history.length),
-        streamStoredEventsFrom: ({ afterSequence = 0 } = {}) =>
-          Stream.unwrap(
-            Effect.gen(function* () {
-              const subscription = yield* PubSub.subscribe(events);
-              const highWater = history.length;
-              return Stream.fromIterable(
-                history.filter(
-                  (stored) => stored.sequence > afterSequence && stored.sequence <= highWater,
-                ),
-              ).pipe(
-                Stream.concat(
-                  Stream.fromSubscription(subscription).pipe(
-                    Stream.filter((stored) => stored.sequence > Math.max(afterSequence, highWater)),
-                  ),
-                ),
-              );
-            }),
-          ),
+        getThreadEventSequence: () => Effect.succeed(0),
+        streamStoredEventsFrom: () => Stream.never,
         getThreadRecords: () =>
           Effect.sync(
             () =>
@@ -270,7 +222,7 @@ const withBroker = <A, E, R>(
                 thread: {
                   id: threadId,
                   projectId,
-                  archivedAt: archived ? "2026-12-01T00:00:00Z" : null,
+                  archivedAt: null,
                   deletedAt: null,
                 },
                 runs: [run()],
@@ -293,9 +245,6 @@ const withBroker = <A, E, R>(
                     label: state.label,
                     reason: "Configure an integration.",
                   },
-                  ...history.flatMap(({ event }) =>
-                    event.type === "turn-item.updated" ? [event.payload] : [],
-                  ),
                 ],
               }) as never,
           ),
@@ -331,7 +280,6 @@ const withBroker = <A, E, R>(
         entered,
         release,
         revoked,
-        emit,
         settings: settingsService,
         approve,
         deliver,
@@ -386,52 +334,6 @@ it.effect("simultaneous consumers claim once before asynchronous vault work", ()
   ),
 );
 
-it.effect("Stop interrupts an in-flight vault read before any sink receives plaintext", () =>
-  withBroker(({ approve, deliver, state, entered, emit }) =>
-    Effect.gen(function* () {
-      const id = yield* approve;
-      state.blocked = true;
-      const pending = yield* deliver(id).pipe(Effect.forkChild);
-      yield* Deferred.await(entered);
-      state.runStatus = "cancelled";
-      yield* emit("run.updated");
-      const result = yield* Fiber.join(pending).pipe(Effect.result);
-      assert.equal(result._tag, "Failure");
-      assert.deepEqual(state.delivered, []);
-      assert.equal((yield* deliver(id).pipe(Effect.flip)).reason, "ref_unavailable");
-    }),
-  ),
-);
-
-it.effect("a durable Stop request revokes access before the provider reports a terminal run", () =>
-  Effect.forEach(["before-approval", "idle", "reading"] as const, (phase) =>
-    withBroker(({ approve, deliver, state, entered, emit }) =>
-      Effect.gen(function* () {
-        if (phase === "before-approval") {
-          yield* emit("turn-item.updated");
-          assert.equal((yield* approve.pipe(Effect.flip)).reason, "agent_stopped");
-          assert.equal(state.reads, 0);
-          return;
-        }
-        const id = yield* approve;
-        if (phase === "idle") {
-          yield* emit("turn-item.updated");
-          assert.equal((yield* deliver(id).pipe(Effect.result))._tag, "Failure");
-          assert.equal(state.reads, 0);
-        } else {
-          state.blocked = true;
-          const pending = yield* deliver(id).pipe(Effect.forkChild);
-          yield* Deferred.await(entered);
-          yield* emit("turn-item.updated");
-          assert.equal((yield* Fiber.join(pending).pipe(Effect.result))._tag, "Failure");
-        }
-        assert.equal(state.runStatus, "running");
-        assert.deepEqual(state.delivered, []);
-      }),
-    ),
-  ),
-);
-
 it.effect("grantor revocation interrupts the read and denies later reuse", () =>
   withBroker(({ approve, deliver, state, entered, revoked }) =>
     Effect.gen(function* () {
@@ -471,6 +373,186 @@ it.effect("expired approval cannot read the vault", () =>
       assert.equal(state.reads, 0);
     }),
   ),
+);
+
+it.effect.each([
+  { name: "live Stop", action: "stop", idle: false },
+  { name: "idle Stop", action: "stop", idle: true },
+  { name: "live archive and restore", action: "archive", idle: false },
+  { name: "idle archive and restore", action: "archive", idle: true },
+  { name: "provider session detach", action: "detach", idle: false },
+] as const)("$name revokes the approved vault read", ({ action, idle }) =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-live-secret-stop-" });
+    const vaultRead = yield* Deferred.make<void>();
+    const releaseStop = yield* Deferred.make<void>();
+    const provider = yield* makeControlledProvider(instanceId, {
+      beforeGeneric: Deferred.await(releaseStop),
+    });
+    const runtime = ProviderReplayHarness.layerWithRegistry(
+      { name: "approved-secret-stop" },
+      provider.layer,
+      { useRealThreadManagement: true },
+    );
+    const definition = defineSecretProvider({
+      kind,
+      label: "Test vault",
+      configSchema: Schema.Struct({}),
+      isReference: (reference) => reference === input.reference.reference,
+      referencePlaceholder: "test://token",
+      invalidReferenceMessage: "Use a test reference.",
+    });
+    const driver = defineSecretProviderDriver({
+      kind,
+      definition,
+      read: () =>
+        Deferred.succeed(vaultRead, undefined).pipe(
+          Effect.andThen(idle ? Effect.succeed(["synthetic-vault-value"]) : Effect.never),
+        ),
+    });
+    const broker = Approved.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Settings.layerTest({
+            secretProviders: { [vault]: { kind, label: "Vault", config: {} } },
+          }),
+          Layer.succeed(Catalog.SecretProviderCatalog, {
+            drivers: [driver],
+            definitions: makeSecretProviderDefinitionRegistry([definition]),
+            descriptors: [],
+            isAvailable: (candidate) => candidate === kind,
+          }),
+          Layer.mock(SessionStore.SessionStore)({
+            cookieName: "t3-secret-test",
+            legacyCookieName: undefined,
+            listActive: () =>
+              Effect.succeed([
+                { ...principal, expiresAt: DateTime.makeUnsafe("2099-01-01T00:00:00Z") },
+              ] as never),
+            awaitInvalidation: () => Effect.never,
+          }),
+        ),
+      ),
+      Layer.provideMerge(runtime),
+    );
+    yield* Effect.gen(function* () {
+      const service = yield* Approved.ApprovedSecretUse;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const sink = yield* EventSink.EventSinkV2;
+      const threads = yield* Threads.ThreadManagementService;
+      const now = yield* DateTime.now;
+      const commandId = CommandId.make("live-secret:project");
+      yield* sink.commitProjectCommand({
+        commandId,
+        projectId,
+        commandType: "project.create",
+        acceptedAt: now,
+        event: Result.getOrThrow(
+          planProjectCommand({
+            command: {
+              type: "project.create",
+              commandId,
+              projectId,
+              title: "Approved use",
+              workspaceRoot,
+            },
+            state: { project: undefined, workspaceOwner: undefined },
+            eventId: EventId.make("live-secret:project"),
+            now,
+          }),
+        ),
+      });
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("live-secret:thread"),
+        threadId,
+        projectId,
+        createdBy: "user",
+        creationSource: "web",
+        title: "Approval while stopping",
+        modelSelection: { instanceId, model: "fixture" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        initialMessage: {
+          messageId: MessageId.make("live-secret:message"),
+          text: "Configure the integration",
+          attachments: [],
+        },
+      });
+      yield* worker.drain();
+      const projection = yield* orchestrator.getThreadProjection(threadId);
+      const run = Threads.latestActiveRun(projection);
+      const providerThread = projection.providerThreads.find(
+        (entry) => entry.id === run?.providerThreadId,
+      );
+      if (!run?.rootNodeId || !providerThread?.providerSessionId)
+        return yield* Effect.die("Expected a live provider session");
+      const record = (status: "pending" | "saved") =>
+        threads.dispatch({
+          type: "secret_request.record",
+          commandId: CommandId.make(`live-secret:${status}`),
+          threadId,
+          turnItemId,
+          runId: run.id,
+          nodeId: run.rootNodeId!,
+          label: "API token",
+          reason: "Configure the integration",
+          secretStatus: status,
+        });
+      yield* record("pending");
+      const approved = yield* Deferred.make<string>();
+      yield* service.approve(input, (id) =>
+        record("saved").pipe(Effect.andThen(Deferred.succeed(approved, id)), Effect.asVoid),
+      );
+      const approvalId = yield* Deferred.await(approved);
+      const deliver = service.deliver(
+        {
+          approvalId,
+          ref,
+          projectId,
+          delivery: "secretRef",
+          caller: { ...caller, providerSessionId: providerThread.providerSessionId },
+        },
+        () => Effect.die("A revoked approval reached the sink"),
+      );
+      const live = idle ? undefined : yield* deliver.pipe(Effect.forkChild);
+      if (live !== undefined) yield* Deferred.await(vaultRead);
+      if (action === "detach") {
+        yield* orchestrator.dispatch({
+          type: "provider-session.detach",
+          commandId: CommandId.make("live-secret:detach"),
+          threadId,
+          providerSessionId: providerThread.providerSessionId,
+        });
+      } else if (action === "archive") {
+        yield* orchestrator.dispatch({
+          type: "thread.archive",
+          commandId: CommandId.make("live-secret:archive"),
+          threadId,
+        });
+        yield* orchestrator.dispatch({
+          type: "thread.unarchive",
+          commandId: CommandId.make("live-secret:unarchive"),
+          threadId,
+        });
+      } else {
+        yield* orchestrator.dispatch({
+          type: "thread.stop",
+          commandId: CommandId.make("live-secret:stop"),
+          threadId,
+        });
+      }
+      const refused = yield* (live === undefined ? deliver : Fiber.join(live)).pipe(Effect.flip);
+      assert.instanceOf(refused, SecretRequestError);
+      if (idle) assert.isFalse(yield* Deferred.isDone(vaultRead));
+      yield* Deferred.succeed(releaseStop, undefined);
+      yield* worker.drain();
+    }).pipe(Effect.provide(broker));
+  }).pipe(Effect.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer))),
 );
 
 it.effect(
@@ -598,40 +680,6 @@ it.effect("approval requires both live scopes and delivery cannot change the app
       assert.equal(state.reads, 0);
       assert.equal(yield* deliver(id), "delivered");
     }),
-  ),
-);
-
-it.effect("durable archive and unarchive revoke an idle approval before a fast vault read", () =>
-  withBroker(({ approve, deliver, state, emit }) =>
-    Effect.gen(function* () {
-      const id = yield* approve;
-      yield* emit("thread.archived");
-      yield* emit("thread.unarchived");
-      assert.equal((yield* deliver(id).pipe(Effect.result))._tag, "Failure");
-      assert.equal(state.reads, 0);
-      assert.deepEqual(state.delivered, []);
-    }),
-  ),
-);
-
-it.effect("archive restoration and provider session detach interrupt live vault reads", () =>
-  Effect.forEach(["archive", "detach"] as const, (change) =>
-    withBroker(({ approve, deliver, state, entered, emit }) =>
-      Effect.gen(function* () {
-        const id = yield* approve;
-        state.blocked = true;
-        const pending = yield* deliver(id).pipe(Effect.forkChild);
-        yield* Deferred.await(entered);
-        if (change === "archive") {
-          yield* emit("thread.archived");
-          yield* emit("thread.unarchived");
-        } else {
-          yield* emit("provider-session.detached");
-        }
-        assert.equal((yield* Fiber.join(pending).pipe(Effect.result))._tag, "Failure");
-        assert.deepEqual(state.delivered, []);
-      }),
-    ),
   ),
 );
 

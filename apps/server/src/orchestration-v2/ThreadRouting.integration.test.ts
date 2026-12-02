@@ -43,6 +43,7 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { planProjectCommand } from "./ProjectCommands.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
@@ -151,26 +152,20 @@ const createProject = Effect.gen(function* () {
     projectId,
     commandType: "project.create",
     acceptedAt: now,
-    event: {
-      eventId: EventId.make("routing:project"),
-      aggregateKind: "project",
-      aggregateId: projectId,
-      commandId,
-      causationEventId: null,
-      correlationId: null,
-      metadata: {},
-      occurredAt: DateTime.formatIso(now),
-      type: "project.created",
-      payload: {
-        projectId,
-        title: "Routing",
-        workspaceRoot: "/fixture",
-        defaultModelSelection: null,
-        scripts: [],
-        createdAt: DateTime.formatIso(now),
-        updatedAt: DateTime.formatIso(now),
-      },
-    },
+    event: Result.getOrThrow(
+      planProjectCommand({
+        command: {
+          type: "project.create",
+          commandId,
+          projectId,
+          title: "Routing",
+          workspaceRoot: "/fixture",
+        },
+        state: { project: undefined, workspaceOwner: undefined },
+        eventId: EventId.make("routing:project"),
+        now,
+      }),
+    ),
   });
 });
 
@@ -233,86 +228,102 @@ const identity = (threadId: ThreadId) => ({
   scope: { environmentId, projectId, threadId },
 });
 
-it.effect(
-  "commits routing state and owned delegated work with the parent receipt and keeps Stop independent of code",
-  () =>
-    Effect.gen(function* () {
-      const orchestrator = yield* Orchestrator.OrchestratorV2;
-      const store = yield* DomainStore.DomainStore;
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
-      let decisions = 0;
-      const scope = yield* activate((input) => {
-        decisions += 1;
-        assert.isTrue(Object.isFrozen(input));
-        assert.isTrue(Object.isFrozen(input.snapshot.state));
-        assert.strictEqual(input.phase, "after-message-plan");
-        assert.strictEqual(input.parent.status, "starting");
-        const count = decodeState(input.snapshot.state).count + 1;
-        return {
-          type: "augment",
-          plan: {
-            state: { count },
-            events: [{ localId: "routed", version: 1, payload: { count } }],
-            intents: [
-              { type: "notice.publish", text: "Review scheduled" },
-              { type: "related-work.create", key: "review", task: "Review the parent change" },
-            ],
-            jobs: [],
-            result: null,
-          },
-        };
-      });
-      yield* createProject;
-      const command = create("routing-owned");
-      const result = yield* orchestrator.dispatch(command);
-      const parent = yield* orchestrator.getThreadProjection(command.threadId);
-      assert.strictEqual(parent.runs.length, 1);
-      assert.strictEqual(parent.subagents.length, 1);
-      const work = parent.subagents[0]!;
-      assert.strictEqual(work.runId, parent.runs[0]!.id);
-      assert.strictEqual(work.parentNodeId, parent.runs[0]!.rootNodeId);
-      assert.deepEqual(work.policyOwnership, {
-        pluginId: release.pluginId,
-        domainId: "routing",
-        kindLocalId: "review",
-        kindContractVersion: "1",
-        bindingRevision: 1,
-        key: "review",
-      });
-      assert.isNotNull(work.childThreadId);
-      const child = yield* orchestrator.getThreadProjection(work.childThreadId!);
-      assert.deepEqual(child.thread.policyBinding, BUILTIN_CHAT_POLICY_BINDING);
-      assert.strictEqual(child.runs.length, 1);
-      assert.strictEqual(child.messages[0]?.text, "Review the parent change");
-      const snapshot = yield* store.inspect(identity(command.threadId));
-      assert.deepEqual(snapshot?.state, { count: 1 });
-      assert.strictEqual(snapshot?.revision, 1);
-      const observations = yield* store.readCommitted(identity(command.threadId));
-      assert.strictEqual(observations.length, 1);
-      assert.strictEqual(observations[0]?.coreSequence, result.sequence);
-      const effects = yield* outbox.listByCommandId(command.commandId);
-      assert.strictEqual(
-        effects.filter((effect) => effect.request.type === "provider-turn.start").length,
-        2,
-      );
-      yield* Scope.close(scope, Exit.void);
-      const replay = yield* orchestrator.dispatch(command);
-      assert.isTrue(replay.replayed);
-      assert.strictEqual(replay.sequence, result.sequence);
-      assert.strictEqual(decisions, 1);
-      yield* orchestrator.dispatch({
-        type: "thread.stop",
-        commandId: CommandId.make("routing-owned:stop"),
-        threadId: command.threadId,
-      });
-      const stopped = yield* orchestrator.getThreadProjection(command.threadId);
-      assert.isTrue(stopped.runs.every((run) => run.status !== "starting"));
-      assert.strictEqual(decisions, 1);
-    }).pipe(Effect.provide(layerRuntime("thread-routing-owned")), Effect.scoped),
+it.effect("refuses owned work during preparation, then commits it with a ready parent", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const store = yield* DomainStore.DomainStore;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const projections = yield* ProjectionStore.ProjectionStoreV2;
+    const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+    const observedStatuses: string[] = [];
+    const scope = yield* activate((input) => {
+      observedStatuses.push(input.parent.status);
+      assert.isTrue(Object.isFrozen(input));
+      assert.isTrue(Object.isFrozen(input.snapshot.state));
+      assert.strictEqual(input.phase, "after-message-plan");
+      const count = decodeState(input.snapshot.state).count + 1;
+      return {
+        type: "augment",
+        plan: {
+          state: { count },
+          events: [{ localId: "routed", version: 1, payload: { count } }],
+          intents: [
+            { type: "notice.publish", text: "Review scheduled" },
+            { type: "related-work.create", key: "review", task: "Review the parent change" },
+          ],
+          jobs: [],
+          result: null,
+        },
+      };
+    });
+    yield* createProject;
+    const command = create("routing-owned");
+    const preparing = {
+      ...command,
+      initialMessage: {
+        ...command.initialMessage!,
+        workspaceStrategy: { type: "worktree", baseRef: "main" },
+      },
+    } satisfies OrchestrationV2Command;
+    const refused = yield* orchestrator.dispatch(preparing).pipe(Effect.flip);
+    assert.strictEqual(refused._tag, "ThreadPolicyRefusal");
+    if (refused._tag === "ThreadPolicyRefusal")
+      assert.strictEqual(refused.reason, "invalid-decision");
+    assert.deepEqual(observedStatuses, ["preparing"]);
+    assert.isNull(yield* projections.findThread(command.threadId));
+    assert.isNull(yield* store.inspect(identity(command.threadId)));
+    assert.isTrue(Option.isNone(yield* receipts.getByCommandId(command.commandId)));
+    assert.isEmpty(yield* outbox.listByCommandId(command.commandId));
+
+    const result = yield* orchestrator.dispatch(command);
+    const parent = yield* orchestrator.getThreadProjection(command.threadId);
+    assert.strictEqual(parent.runs.length, 1);
+    assert.strictEqual(parent.subagents.length, 1);
+    const work = parent.subagents[0]!;
+    assert.strictEqual(work.runId, parent.runs[0]!.id);
+    assert.strictEqual(work.parentNodeId, parent.runs[0]!.rootNodeId);
+    assert.deepEqual(work.policyOwnership, {
+      pluginId: release.pluginId,
+      domainId: "routing",
+      kindLocalId: "review",
+      kindContractVersion: "1",
+      bindingRevision: 1,
+      key: "review",
+    });
+    assert.isNotNull(work.childThreadId);
+    const child = yield* orchestrator.getThreadProjection(work.childThreadId!);
+    assert.deepEqual(child.thread.policyBinding, BUILTIN_CHAT_POLICY_BINDING);
+    assert.strictEqual(child.runs.length, 1);
+    assert.strictEqual(child.messages[0]?.text, "Review the parent change");
+    const snapshot = yield* store.inspect(identity(command.threadId));
+    assert.deepEqual(snapshot?.state, { count: 1 });
+    assert.strictEqual(snapshot?.revision, 1);
+    const observations = yield* store.readCommitted(identity(command.threadId));
+    assert.strictEqual(observations.length, 1);
+    assert.strictEqual(observations[0]?.coreSequence, result.sequence);
+    const effects = yield* outbox.listByCommandId(command.commandId);
+    assert.strictEqual(
+      effects.filter((effect) => effect.request.type === "provider-turn.start").length,
+      2,
+    );
+    yield* Scope.close(scope, Exit.void);
+    const replay = yield* orchestrator.dispatch(command);
+    assert.isTrue(replay.replayed);
+    assert.strictEqual(replay.sequence, result.sequence);
+    assert.deepEqual(observedStatuses, ["preparing", "starting"]);
+    yield* orchestrator.dispatch({
+      type: "thread.stop",
+      commandId: CommandId.make("routing-owned:stop"),
+      threadId: command.threadId,
+    });
+    const stopped = yield* orchestrator.getThreadProjection(command.threadId);
+    assert.isTrue(stopped.runs.every((run) => run.status !== "starting"));
+    assert.deepEqual(observedStatuses, ["preparing", "starting"]);
+  }).pipe(Effect.provide(layerRuntime("thread-routing-owned")), Effect.scoped),
 );
 
 it.effect(
-  "refuses an invalid related-work plan atomically and retries the same uncommitted command",
+  "refuses invalid routing intents atomically and retries the same uncommitted command",
   () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -320,7 +331,14 @@ it.effect(
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
-      let invalid: "duplicate" | "elevated-mode" | "missing-provider" | undefined = "duplicate";
+      const invalidCases = [
+        "duplicate",
+        "elevated-mode",
+        "missing-provider",
+        "self-relation",
+      ] as const;
+      const command = { ...create("routing-invalid"), runtimeMode: "approval-required" as const };
+      let invalid: (typeof invalidCases)[number] | undefined = "duplicate";
       let decisions = 0;
       yield* activate(() => {
         decisions += 1;
@@ -347,6 +365,15 @@ it.effect(
               ...(invalid === "duplicate"
                 ? [{ type: "related-work.create" as const, key: "review", task: "Duplicate" }]
                 : []),
+              ...(invalid === "self-relation"
+                ? [
+                    {
+                      type: "relation.put" as const,
+                      localId: "related",
+                      targetThreadId: command.threadId,
+                    },
+                  ]
+                : []),
             ],
             jobs: [],
             result: null,
@@ -354,8 +381,7 @@ it.effect(
         };
       });
       yield* createProject;
-      const command = { ...create("routing-invalid"), runtimeMode: "approval-required" as const };
-      for (const reason of ["duplicate", "elevated-mode", "missing-provider"] as const) {
+      for (const reason of invalidCases) {
         invalid = reason;
         const refusal = yield* orchestrator.dispatch(command).pipe(Effect.flip);
         assert.strictEqual(refusal._tag, "ThreadPolicyRefusal");
@@ -368,7 +394,7 @@ it.effect(
       }
       invalid = undefined;
       yield* orchestrator.dispatch(command);
-      assert.strictEqual(decisions, 4);
+      assert.strictEqual(decisions, invalidCases.length + 1);
       assert.strictEqual(
         (yield* orchestrator.getThreadProjection(command.threadId)).subagents.length,
         1,

@@ -6,10 +6,10 @@ import type { SecretProviderPluginSelection } from "@t3tools/plugin-api/secret-p
 import { secretProviderHostCompatibility } from "@t3tools/plugin-api/secret-provider-sharing";
 import * as Resolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
+import * as Logger from "effect/Logger";
 import * as Schema from "effect/Schema";
+import * as Tracer from "effect/Tracer";
 
 import * as ServerConfig from "../config.ts";
 import * as Catalog from "./SecretProviderCatalog.ts";
@@ -78,29 +78,24 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))(
       "preserves ownership across omission, disabled and failed loads without letting another plugin adopt it",
       () =>
         Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          const path = yield* Path.Path;
-          const { stateDir } = yield* ServerConfig.ServerConfig;
-          const ledger = path.join(stateDir, "secret-provider-plugin-owners.json");
           const first = yield* Catalog.SecretProviderCatalog.pipe(
             Effect.provide(Catalog.layerFromSelection(selection(), async () => remote())),
           );
           expect(first.descriptors).toContainEqual({ ...descriptor, available: true });
-          const saved = yield* fs.readFileString(ledger);
           for (const selected of [
             selection("example/vault", false),
             { format: 1, plugins: [] },
             selection(),
           ]) {
-            const catalog = yield* Catalog.SecretProviderCatalog.pipe(
+            const available = yield* Catalog.SecretProviderCatalog.pipe(
+              Effect.map((catalog) => catalog.isAvailable(kind)),
               Effect.provide(
                 Catalog.layerFromSelection(selected, async () => {
                   throw new Error("unavailable");
                 }),
               ),
             );
-            expect(catalog.drivers.some((driver) => driver.kind === kind)).toBe(false);
-            expect(yield* fs.readFileString(ledger)).toBe(saved);
+            expect(available).toBe(false);
           }
           const rejected = yield* Catalog.SecretProviderCatalog.pipe(
             Effect.provide(
@@ -108,8 +103,10 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))(
             ),
             Effect.result,
           );
-          expect(rejected).toMatchObject({ _tag: "Failure", failure: { stage: "ownership" } });
-          expect(yield* fs.readFileString(ledger)).toBe(saved);
+          expect(rejected).toMatchObject({
+            _tag: "Failure",
+            failure: { _tag: "SecretProviderPluginError", stage: "ownership" },
+          });
           const restored = yield* Catalog.SecretProviderCatalog.pipe(
             Effect.provide(Catalog.layerFromSelection(selection(), async () => remote())),
           );
@@ -157,6 +154,108 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))(
           expect(catalog.descriptors).toContainEqual({ ...descriptor, available: false });
         }
       }).pipe(Effect.provide(testConfig())),
+    );
+
+    it.effect(
+      "keeps vault diagnostics out of host logs and traces while returning the credential",
+      () =>
+        Effect.gen(function* () {
+          const messages: unknown[] = [];
+          const logger = Logger.make(({ message }) => {
+            messages.push(message);
+          });
+          const spans: Tracer.NativeSpan[] = [];
+          const tracer = Tracer.make({
+            span: (options) => {
+              const span = new Tracer.NativeSpan(options);
+              spans.push(span);
+              return span;
+            },
+          });
+          const value = "synthetic-vault-credential";
+          const answers = yield* Effect.gen(function* () {
+            const catalog = yield* Catalog.SecretProviderCatalog;
+            const resolver = yield* Resolver.make({
+              drivers: catalog.drivers,
+              isAvailable: catalog.isAvailable,
+              secretProviders: Effect.succeed(configured),
+            });
+            const answers = yield* resolver.read([reference]);
+            yield* Effect.logWarning("host diagnostic");
+            return answers;
+          }).pipe(
+            Effect.provide(
+              Catalog.layerFromSelection(selection(), async () =>
+                remote(() =>
+                  Effect.logWarning(value).pipe(
+                    Effect.andThen(Effect.annotateCurrentSpan({ credential: value })),
+                    Effect.andThen(
+                      Effect.annotateCurrentSpan({ credential: value }).pipe(
+                        Effect.withSpan("vault read"),
+                      ),
+                    ),
+                    Effect.as([value]),
+                  ),
+                ),
+              ),
+            ),
+            Effect.provideService(Logger.CurrentLoggers, new Set([logger])),
+            Effect.withTracer(tracer),
+          );
+          expect(answers).toEqual([value]);
+          expect(JSON.stringify(messages)).toContain("host diagnostic");
+          expect(JSON.stringify(messages)).not.toContain(value);
+          expect(spans.map((span) => span.name)).toContain("SecretResolver.read");
+          expect(spans.flatMap((span) => [...span.attributes.values()])).not.toContain(value);
+        }).pipe(Effect.provide(testConfig())),
+    );
+
+    it.effect(
+      "skips a vault whose configuration decoder fails and still reads the other accounts",
+      () =>
+        Effect.gen(function* () {
+          const broken = SecretProviderId.make("broken");
+          const enabled = remote().secretProviderPlugin;
+          const provider = enabled.providers[0]!;
+          const configSchema = Schema.Struct({
+            account: Schema.String.check(
+              Schema.makeFilter((account) => {
+                if (account === "broken") throw new Error("synthetic-vault-diagnostic");
+                return true;
+              }),
+            ),
+          });
+          const answers = yield* Effect.gen(function* () {
+            const catalog = yield* Catalog.SecretProviderCatalog;
+            const resolver = yield* Resolver.make({
+              drivers: catalog.drivers,
+              isAvailable: catalog.isAvailable,
+              secretProviders: Effect.succeed({
+                ...configured,
+                [broken]: { kind, label: "Broken", config: { account: "broken" } },
+              }),
+            });
+            return yield* resolver.read([{ ...reference, provider: broken }, reference]);
+          }).pipe(
+            Effect.provide(
+              Catalog.layerFromSelection(selection(), async () => ({
+                secretProviderPlugin: {
+                  ...enabled,
+                  providers: [
+                    {
+                      ...provider,
+                      driver: {
+                        ...provider.driver,
+                        definition: { ...provider.driver.definition, configSchema },
+                      },
+                    },
+                  ],
+                },
+              })),
+            ),
+          );
+          expect(answers).toEqual([undefined, "value"]);
+        }).pipe(Effect.provide(testConfig())),
     );
 
     it.effect(

@@ -7,7 +7,7 @@ import {
   RunId,
   ThreadId,
   TurnItemId,
-  type ThreadPolicyApprovalStatus,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -15,7 +15,6 @@ import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as PolicyApproval from "./PolicyApproval.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 
 const layerTest = TurnItemPositionStore.layer.pipe(
@@ -90,92 +89,77 @@ it.effect("places a run-start item ahead of the run's items, then appends once t
 );
 
 it.effect(
-  "appends only policy notices across run ranges and preserves their identity on updates",
+  "allocates approvals after this thread's history and keeps ordinary notices separate",
   () =>
     Effect.gen(function* () {
       const positions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
-      const threadId = ThreadId.make("thread:policy-notice-position");
+      const threadId = ThreadId.make("thread:policy-notice");
+      const otherThread = ThreadId.make("thread:other-history");
       const now = yield* DateTime.now;
-      const notice = (
-        id: string,
-        status: ThreadPolicyApprovalStatus = "pending",
-        target = threadId,
-      ) => {
-        const event = PolicyApproval.notice(
-          {
-            id,
-            scope: {
-              environmentId: EnvironmentId.make("position-environment"),
-              projectId: ProjectId.make("position-project"),
-              threadId: target,
-            },
-            sourceCommandId: CommandId.make(`${id}:source`),
-            binding: BUILTIN_CHAT_POLICY_BINDING,
-            digest: `${id}:digest`,
-            summary: "Review this captured policy decision.",
-            status,
-            requestedAt: DateTime.formatIso(now),
-            expiresAt: DateTime.formatIso(DateTime.add(now, { hours: 24 })),
-          },
-          CommandId.make(`${id}:${status}`),
-          now,
-        );
-        assert.strictEqual(event.type, "turn-item.updated");
-        if (event.type !== "turn-item.updated") throw new Error("Expected an approval notice.");
-        return event.payload;
-      };
-      const first = yield* positions.normalize(notice("policy:no-runs"));
-      assert.strictEqual(first.ordinal, 1);
-      assert.isNull(first.runId);
-      yield* positions.allocate({
-        threadId: ThreadId.make("thread:other-history"),
-        turnItemId: TurnItemId.make("item:other-result"),
-        runId: RunId.make("run:other"),
-        runOrdinal: 9,
-      });
-      const history = yield* positions.allocate({
+      const ordinary = {
+        type: "system_notice",
+        id: TurnItemId.make("notice:ordinary"),
         threadId,
-        turnItemId: TurnItemId.make("item:result"),
-        runId: RunId.make("run:2"),
+        ordinal: 0,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        startedAt: now,
+        updatedAt: now,
+        completedAt: now,
+        title: null,
+        message: "Local notice",
+        status: "completed",
+      } satisfies OrchestrationV2TurnItem;
+      const approval = {
+        ...ordinary,
+        id: TurnItemId.make("notice:pending-review"),
+        policyApproval: {
+          id: "review-approval",
+          scope: {
+            environmentId: EnvironmentId.make("position-environment"),
+            projectId: ProjectId.make("position-project"),
+            threadId,
+          },
+          sourceCommandId: CommandId.make("review-command"),
+          binding: BUILTIN_CHAT_POLICY_BINDING,
+          digest: "review-digest",
+          summary: "Approve the review.",
+          status: "pending",
+          requestedAt: DateTime.formatIso(now),
+          expiresAt: DateTime.formatIso(DateTime.add(now, { hours: 24 })),
+        },
+      } satisfies OrchestrationV2TurnItem;
+
+      const localHistory = yield* positions.allocate({
+        threadId,
+        turnItemId: TurnItemId.make("item:local-result"),
+        runId: RunId.make("run:local"),
         runOrdinal: 2,
       });
-      const pending = yield* positions.normalize(notice("policy:after-history"));
-      assert.strictEqual(pending.ordinal, history + 1);
-      assert.isNull(pending.runId);
-      assert.isNull(pending.nodeId);
-      assert.isNull(pending.providerThreadId);
-      assert.isNull(pending.providerTurnId);
-
-      const laterHistory = yield* positions.allocate({
-        threadId,
-        turnItemId: TurnItemId.make("item:later-result"),
-        runId: RunId.make("run:3"),
+      const otherHistory = yield* positions.allocate({
+        threadId: otherThread,
+        turnItemId: TurnItemId.make("item:other-result"),
+        runId: RunId.make("run:other"),
         runOrdinal: 3,
       });
-      for (const status of ["approved", "declined", "cancelled", "expired", "stale"] as const) {
-        const updated = yield* positions.normalize(notice("policy:after-history", status));
-        assert.strictEqual(updated.id, pending.id);
-        assert.strictEqual(updated.ordinal, pending.ordinal);
-        assert.isNull(updated.runId);
-      }
+      const ordinaryPosition = (yield* positions.normalize(ordinary)).ordinal;
+      const approvalPosition = (yield* positions.normalize(approval)).ordinal;
+      assert.isBelow(ordinaryPosition, localHistory);
+      assert.strictEqual(approvalPosition, localHistory + 1);
       assert.strictEqual(
-        (yield* positions.normalize(notice("policy:no-runs", "approved"))).ordinal,
-        first.ordinal,
+        (yield* positions.normalize({
+          ...approval,
+          threadId: otherThread,
+          policyApproval: {
+            ...approval.policyApproval,
+            scope: { ...approval.policyApproval.scope, threadId: otherThread },
+          },
+        })).ordinal,
+        otherHistory + 1,
       );
-      assert.strictEqual(
-        (yield* positions.normalize(notice("policy:latest"))).ordinal,
-        laterHistory + 1,
-      );
-      assert.strictEqual(
-        (yield* positions.normalize(
-          notice("policy:fresh", "pending", ThreadId.make("thread:fresh")),
-        )).ordinal,
-        1,
-      );
-      const ordinary = notice("ordinary:runless");
-      assert.strictEqual(ordinary.type, "system_notice");
-      if (ordinary.type !== "system_notice") throw new Error("Expected a system notice.");
-      const { policyApproval: _approval, ...withoutPolicy } = ordinary;
-      assert.strictEqual((yield* positions.normalize(withoutPolicy)).ordinal, first.ordinal + 1);
     }).pipe(Effect.provide(layerTest)),
 );

@@ -42,6 +42,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { forkParked } from "../serverActivation.ts";
 import { DelegatedStopScope } from "./PolicyWorkStop.ts";
+import { isBeforeProviderStart } from "./ProviderStartEvidence.ts";
 
 export const PluginTaskRequest = Schema.Struct({
   type: Schema.Literal("plugin.task"),
@@ -328,13 +329,15 @@ export interface EffectOutboxV2Shape {
     threadId: ThreadId,
     messageId: MessageId,
   ) => Effect.Effect<Option.Option<OrchestrationEffectV2>, EffectOutboxError>;
-  readonly cancelUnsettled: (input: {
-    readonly threadId: ThreadId;
-    readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
-    readonly reason: string;
-    readonly preservePolicyAdmission?: true;
-    readonly excludeEffectIds?: ReadonlyArray<string>;
-  }) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
+  readonly cancelUnsettled: (
+    input: { readonly threadId: ThreadId; readonly reason: string } & (
+      | {
+          readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
+          readonly preservePolicyAdmission?: true;
+        }
+      | { readonly providerStartRunId: RunId }
+    ),
+  ) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
   readonly policyAdmissionWaits: (
     threadId: ThreadId,
   ) => Effect.Effect<ReadonlyArray<OrchestrationEffectV2>, EffectOutboxError>;
@@ -453,11 +456,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         available,
         Array.from({ length: Math.min(64, Math.max(0, Math.floor(count))) }, () => undefined),
       ).pipe(Effect.asVoid);
-    // A claim is still safe while admission has not entered the durable running boundary.
-    // Never use recovery's rewound run here: it may conceal an uncertain provider send.
-    const admissionRequest = sql`CASE
+    const effectPayload = sql`CASE
       WHEN json_valid(orchestration_v2_effect_outbox.payload_json)
       THEN orchestration_v2_effect_outbox.payload_json ELSE '{}' END`;
+    // A claim is still safe while admission has not entered the durable running boundary.
+    // Never use recovery's rewound run here: it may conceal an uncertain provider send.
     const policyAdmissionState = (requireWait: boolean) => sql`
       SELECT json_object(
         'reason', 'thread-policy',
@@ -470,28 +473,15 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         AND attempt.attempt_id = json_extract(run.payload_json, '$.activeAttemptId')
       WHERE orchestration_v2_effect_outbox.effect_type = 'provider-turn.start'
         AND run.thread_id = orchestration_v2_effect_outbox.thread_id
-        AND run.run_id = json_extract(${admissionRequest}, '$.runId')
-        AND run.status = 'starting' AND json_extract(run.payload_json, '$.startedAt') IS NULL
+        AND run.run_id = json_extract(${effectPayload}, '$.runId')
+        AND run.status = 'starting'
         AND json_type(run.payload_json, '$.policyWork') = 'object'
-        AND attempt.status = 'pending' AND attempt.provider_turn_id IS NULL
-        AND json_extract(attempt.payload_json, '$.startedAt') IS NULL
-        AND NOT EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_run_attempts AS previous
-          WHERE previous.thread_id = run.thread_id AND previous.run_id = run.run_id
-            AND (previous.provider_turn_id IS NOT NULL
-              OR json_extract(previous.payload_json, '$.startedAt') IS NOT NULL)
-        )
-        AND NOT EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_provider_turns AS turn
-          JOIN orchestration_v2_projection_run_attempts AS previous
-            ON previous.attempt_id = turn.run_attempt_id
-          WHERE previous.thread_id = run.thread_id AND previous.run_id = run.run_id
-        )
+        AND ${isBeforeProviderStart(sql, { runningAttemptsAreEvidence: false })}
         AND ${
           requireWait
-            ? sql`json_extract(${admissionRequest}, '$.admissionWait.reason') = 'thread-policy'
-                AND json_extract(${admissionRequest}, '$.admissionWait.attemptId') = attempt.attempt_id
-                AND json_extract(${admissionRequest}, '$.admissionWait.policyWork') = json_extract(run.payload_json, '$.policyWork')`
+            ? sql`json_extract(${effectPayload}, '$.admissionWait.reason') = 'thread-policy'
+                AND json_extract(${effectPayload}, '$.admissionWait.attemptId') = attempt.attempt_id
+                AND json_extract(${effectPayload}, '$.admissionWait.policyWork') = json_extract(run.payload_json, '$.policyWork')`
             : sql`1 = 1`
         }
       LIMIT 1
@@ -718,8 +708,14 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           ),
         ),
       cancelUnsettled: Effect.fn("EffectOutbox.cancelUnsettled")(
-        function* ({ threadId, effectTypes, reason, preservePolicyAdmission, excludeEffectIds }) {
-          if (effectTypes.length === 0) return [];
+        function* (input) {
+          if ("effectTypes" in input && input.effectTypes.length === 0) return [];
+          const selection =
+            "providerStartRunId" in input
+              ? sql`effect_type = 'provider-turn.start'
+                  AND json_extract(${effectPayload}, '$.runId') = ${input.providerStartRunId}`
+              : sql`effect_type IN ${sql.in(input.effectTypes)}
+                  AND ${input.preservePolicyAdmission ? sql`(${policyAdmissionState(true)}) IS NULL` : sql`1 = 1`}`;
           const now = DateTime.formatIso(yield* DateTime.now);
           const rows = yield* sql<{ readonly effect_id: string }>`
             UPDATE orchestration_v2_effect_outbox
@@ -728,12 +724,10 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               lease_owner = NULL,
               completed_at = ${now},
               updated_at = ${now},
-              last_error = ${reason}
-            WHERE thread_id = ${threadId}
+              last_error = ${input.reason}
+            WHERE thread_id = ${input.threadId}
               AND status IN ('pending', 'running')
-              AND effect_type IN ${sql.in(effectTypes)}
-              AND ${preservePolicyAdmission ? sql`(${policyAdmissionState(true)}) IS NULL` : sql`1 = 1`}
-              AND ${excludeEffectIds === undefined || excludeEffectIds.length === 0 ? sql`1 = 1` : sql`effect_id NOT IN ${sql.in(excludeEffectIds)}`}
+              AND ${selection}
             RETURNING effect_id
           `;
           return rows.map(({ effect_id }) => effect_id);
@@ -1015,7 +1009,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                 effect_type IN ('plugin.task', 'provider-turn.start', 'provider-turn.steer',
                   'provider-turn.restart', 'provider-session.detach', 'provider-runtime.continue')
                 OR (effect_type = 'delegated-tasks.stop'
-                  AND json_type(${admissionRequest}, '$.scope') = 'object')
+                  AND json_type(${effectPayload}, '$.scope') = 'object')
               )
               AND status = 'running'
               AND lease_owner = ${workerId} AND attempt_count = ${attemptCount}

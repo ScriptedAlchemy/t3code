@@ -49,6 +49,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import type { DelegatedStopScope, PolicyWorkStopTarget } from "./PolicyWorkStop.ts";
+import { isBeforeProviderStart } from "./ProviderStartEvidence.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
@@ -285,7 +286,6 @@ export interface EventSinkV2Shape {
       readonly effectTypes: ReadonlyArray<EffectOutbox.OrchestrationEffectRequestV2["type"]>;
       readonly reason: string;
       readonly preservePolicyAdmission?: true;
-      readonly excludeEffectIds?: ReadonlyArray<string>;
     };
     /** Like writeWithEffects' updateDelegatedCompletionOnly, for this run's run.updated only. */
     readonly updateDelegatedCompletionOnlyRunId?: RunId;
@@ -834,38 +834,16 @@ const layerBase: Layer.Layer<
                   AND attempt.attempt_id = json_extract(run.payload_json, '$.activeAttemptId')
                 WHERE run.thread_id = ${input.threadId} AND run.run_id = ${input.runId}
                   AND run.status IN ('preparing', 'starting')
-                  AND json_extract(run.payload_json, '$.startedAt') IS NULL
-                  AND attempt.status = 'pending' AND attempt.provider_turn_id IS NULL
-                  AND json_extract(attempt.payload_json, '$.startedAt') IS NULL
-                  AND NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_run_attempts AS previous
-                    WHERE previous.thread_id = run.thread_id AND previous.run_id = run.run_id
-                      AND (previous.provider_turn_id IS NOT NULL
-                        OR json_extract(previous.payload_json, '$.startedAt') IS NOT NULL
-                        OR previous.status = 'running')
-                  )
-                  AND NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_provider_turns AS turn
-                    JOIN orchestration_v2_projection_run_attempts AS previous
-                      ON previous.attempt_id = turn.run_attempt_id
-                    WHERE previous.thread_id = run.thread_id AND previous.run_id = run.run_id
-                  )
+                  AND ${isBeforeProviderStart(sql, { runningAttemptsAreEvidence: true })}
               `;
               if (unstarted.length === 0)
                 return {
                   committed: false as const,
                   storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
                 };
-              const unrelated = yield* sql<{ readonly effect_id: string }>`
-                SELECT effect_id FROM orchestration_v2_effect_outbox
-                WHERE thread_id = ${input.threadId} AND effect_type = 'provider-turn.start'
-                  AND status IN ('pending', 'running')
-                  AND json_extract(payload_json, '$.runId') IS NOT ${input.runId}
-              `;
               cancelledEffectIds = yield* effectOutbox.cancelUnsettled({
                 threadId: input.threadId,
-                effectTypes: ["provider-turn.start"],
-                excludeEffectIds: unrelated.map((row) => row.effect_id),
+                providerStartRunId: input.runId,
                 reason: "Owned execution stopped before provider start.",
               });
             }
@@ -1063,7 +1041,7 @@ const layerBase: Layer.Layer<
     const captureDelegatedStopScope = Effect.fn("EventSink.captureDelegatedStopScope")(function* (
       rootThreadId: ThreadId,
     ) {
-      const taskIds: Array<NodeId> = [];
+      const taskIds = new Set<NodeId>();
       const threads: Array<DelegatedStopScope["threads"][number]> = [];
       const policyWork: Array<PolicyWorkStopTarget> = [];
       const stopSources = new Map<RunId, OrchestrationV2Run>();
@@ -1140,7 +1118,7 @@ const layerBase: Layer.Layer<
           if (task.origin !== "app_owned") continue;
           if (task.policyOwnership === undefined) {
             if (task.childThreadId !== null && policyChildren.has(task.childThreadId)) continue;
-            if (!taskIds.includes(task.id)) taskIds.push(task.id);
+            taskIds.add(task.id);
             if (task.childThreadId !== null) pending.push({ threadId: task.childThreadId });
             continue;
           }
@@ -1191,7 +1169,7 @@ const layerBase: Layer.Layer<
         }
       }
       return {
-        scope: { taskIds, threads, policyWork } satisfies DelegatedStopScope,
+        scope: { taskIds: [...taskIds], threads, policyWork } satisfies DelegatedStopScope,
         stopSources: Array.from(stopSources.values()),
       };
     });

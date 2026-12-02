@@ -1,17 +1,14 @@
 import {
   MessageId,
   NodeId,
-  ProviderInstanceId,
-  ProviderSessionId,
   ProviderThreadId,
   ProviderTurnId,
-  RunId,
-  ThreadId,
   TurnItemId,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
+  type ProviderInstanceId,
 } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
@@ -21,6 +18,10 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import {
+  FIXTURE_PROVIDER_EVIDENCE_PREFIX,
+  FixtureProviderEvidence,
+} from "./conformanceEvidence.ts";
 import { fixtureDriverKind as driver } from "./identity.ts";
 
 const capabilities = {
@@ -117,24 +118,7 @@ const capabilities = {
   },
 } satisfies OrchestrationV2ProviderCapabilities;
 
-const Evidence = Schema.Struct({
-  phase: Schema.Literals(["start", "steer"]),
-  instanceId: ProviderInstanceId,
-  sessionId: ProviderSessionId,
-  threadId: ThreadId,
-  runId: RunId,
-  providerTurnId: ProviderTurnId,
-  messageId: MessageId,
-  messageText: Schema.String,
-  appContext: Schema.Array(
-    Schema.Struct({
-      key: Schema.String,
-      text: Schema.String,
-      updatedAt: Schema.optionalKey(Schema.String),
-    }),
-  ),
-});
-const encodeEvidence = Schema.encodeEffect(Schema.fromJsonString(Evidence));
+const encodeEvidence = Schema.encodeEffect(FixtureProviderEvidence);
 
 interface ActiveTurn {
   readonly input: ProviderAdapter.ProviderAdapterV2TurnInput;
@@ -212,7 +196,7 @@ export const makeConformanceAdapter = (
       Queue.offer(events, event).pipe(Effect.asVoid);
     const reply = Effect.fn("FixtureAdapter.reply")(function* (
       execution: ActiveTurn,
-      phase: typeof Evidence.Type.phase,
+      phase: typeof FixtureProviderEvidence.Type.phase,
       message: ProviderAdapter.ProviderAdapterV2TurnMessage,
       appContext: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"],
     ) {
@@ -229,7 +213,7 @@ export const makeConformanceAdapter = (
         messageText: message.text,
         appContext: appContext ?? [],
       }).pipe(
-        Effect.map((encoded) => `T3_FIXTURE_EVIDENCE:${encoded}`),
+        Effect.map((encoded) => `${FIXTURE_PROVIDER_EVIDENCE_PREFIX}${encoded}`),
         Effect.mapError(
           (cause) =>
             new ProviderAdapter.ProviderAdapterProtocolError({
@@ -512,15 +496,17 @@ export const makeConformanceAdapter = (
           });
         yield* finish(active, "interrupted");
       }, useSession),
-      canInterruptTurnExact: (input) => useSession(Effect.sync(() => matchesExact(input))),
-      interruptTurnExact: Effect.fn("FixtureAdapter.interruptTurnExact")(function* (
-        input: ProviderAdapter.ProviderAdapterV2ExactInterruptInput,
-      ) {
-        if (!(yield* input.isCurrent) || !matchesExact(input) || active === undefined)
-          return "stale" as const;
-        yield* finish(active, "interrupted");
-        return "interrupted" as const;
-      }, useSession),
+      exactInterrupt: {
+        canInterrupt: (input) => useSession(Effect.sync(() => matchesExact(input))),
+        interrupt: Effect.fn("FixtureAdapter.interruptTurnExact")(function* (
+          input: ProviderAdapter.ProviderAdapterV2ExactInterruptInput,
+        ) {
+          if (!(yield* input.isCurrent) || !matchesExact(input) || active === undefined)
+            return "stale" as const;
+          yield* finish(active, "interrupted");
+          return "interrupted" as const;
+        }, useSession),
+      },
       readThreadSnapshot: Effect.fn("FixtureAdapter.readThreadSnapshot")(function* ({
         providerThread,
       }: ProviderAdapter.ProviderAdapterV2ReadThreadSnapshotInput) {
