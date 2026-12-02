@@ -98,7 +98,6 @@ export type ThreadPolicyApprovalClientState =
   | {
       readonly phase: "responding" | "checking" | "uncertain" | "missing" | "failed";
       readonly request: ThreadPolicyApprovalRespondRequest;
-      readonly code?: string;
     }
   | {
       readonly phase: "resolved";
@@ -183,7 +182,6 @@ export function createThreadPolicyApprovalCommands<R, E>(
         // A retry can fail before dispatch while the original uncertain attempt is still running.
         phase: result.uncertain || previous?.phase === "missing" ? "uncertain" : "failed",
         request,
-        code: result.code,
       });
       return yield* operationFailure(result);
     }),
@@ -205,6 +203,7 @@ export function createThreadPolicyApprovalCommands<R, E>(
       const previous = registry.get(atom);
       if (previous !== null && !sameRequest(previous.request, request))
         return yield* new ThreadPolicyOperationError({ code: "command-conflict" });
+      if (previous?.phase === "resolved") return { ...previous.result, status: "committed" };
       registry.set(atom, { phase: "checking", request });
       const result = yield* recoverThreadPolicyApproval(request);
       if (result.ok && result.value.status === "committed") {
@@ -213,7 +212,6 @@ export function createThreadPolicyApprovalCommands<R, E>(
         registry.set(atom, {
           phase: result.ok ? "missing" : "uncertain",
           request,
-          ...(result.ok ? {} : { code: result.code }),
         });
       }
       return result.ok ? result.value : yield* operationFailure(result);

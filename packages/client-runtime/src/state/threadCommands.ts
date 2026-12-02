@@ -1,8 +1,14 @@
-import { CommandId, type ModelSelection, type ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  type ModelSelection,
+  type ThreadId,
+  type ThreadPolicyHistoryInput,
+  type ThreadPolicyState,
+} from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import {
   WS_METHODS,
   ORCHESTRATION_V2_WS_METHODS,
@@ -11,8 +17,10 @@ import {
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 
+import type { EnvironmentRpcFailure, EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
 import type { EnvironmentShellStatus } from "./shell.ts";
+import { createThreadPolicyRecovery } from "./threadPolicyRecovery.ts";
 import { createThreadTriageOutbox } from "./threadTriageOutbox.ts";
 import * as DateTime from "effect/DateTime";
 
@@ -20,6 +28,7 @@ import {
   type AtomCommand,
   createAtomCommandScheduler,
   createEnvironmentCommand,
+  createEnvironmentQueryAtomFamily,
   createEnvironmentRpcCommand,
   withEnvironmentRpcPermissions,
   environmentConnectionAtom,
@@ -275,6 +284,10 @@ export function createThreadEnvironmentAtoms<R, E>(
       tag: ORCHESTRATION_V2_WS_METHODS.getThreadPolicy,
       label: "environment-data:commands:thread:read-policy",
       execute: readThreadPolicy,
+    }),
+    recoverPolicy: createEnvironmentRpcCommand(runtime, {
+      tag: ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy,
+      label: "environment-data:commands:thread:recover-policy",
     }),
     delete: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:delete",
@@ -606,6 +619,50 @@ export function createThreadEnvironmentAtoms<R, E>(
             input: { threadId, commandId, snoozedUntil: action.snoozedUntil },
           }),
   });
+  // The server resolves the thread's binding against its loaded plugins, so this is the
+  // one place a client learns that sends will be refused until the policy is rebound.
+  const policyStateAtom = createEnvironmentQueryAtomFamily<
+    R,
+    E,
+    ThreadPolicyHistoryInput,
+    ThreadPolicyState,
+    | EnvironmentRpcFailure<typeof ORCHESTRATION_V2_WS_METHODS.getThreadPolicy>
+    | EnvironmentRpcUnavailableError
+  >(runtime, {
+    label: "environment-data:queries:thread:policy-state",
+    // A guarded read: the session's scopes are checked against the registry before the request.
+    execute: Effect.fn("ThreadCommands.readPolicyState")(function* (input) {
+      const registry = yield* AtomRegistry.AtomRegistry;
+      const environmentId = yield* EnvironmentSupervisor.EnvironmentSupervisor.pipe(
+        Effect.map((supervisor) => supervisor.target.environmentId),
+      );
+      return yield* withEnvironmentRpcPermissions(
+        runtime,
+        registry,
+        environmentId,
+        ORCHESTRATION_V2_WS_METHODS.getThreadPolicy,
+        input,
+      )(readThreadPolicy(input));
+    }),
+    staleTimeMs: 30_000,
+  });
+  const policyRecovery = createThreadPolicyRecovery({
+    runtime,
+    send: (registry, request) =>
+      commands.recoverPolicy.run(registry, {
+        environmentId: request.scope.environmentId,
+        input: request,
+      }),
+    onSettled: (registry, request) =>
+      Effect.sync(() =>
+        registry.refresh(
+          policyStateAtom({
+            environmentId: request.scope.environmentId,
+            input: { threadId: request.scope.threadId },
+          }),
+        ),
+      ),
+  });
   const optimistic = createOptimisticThreadLifecycle(triage.snapshotAtom);
   const settle = optimistic.wrap(commands.settle, (thread, _input, now, accepted) =>
     applySettle(thread, now, accepted),
@@ -649,6 +706,8 @@ export function createThreadEnvironmentAtoms<R, E>(
     snapshotAtom: optimistic.snapshotAtom,
     pendingThreadIdsAtom: optimistic.pendingThreadIdsAtom,
     pendingSyncAtom: triage.pendingSyncAtom,
+    policyRecovery,
+    policyStateAtom,
     // Queued inside the optimistic update, so it stays shown until the queued entry replaces it.
     settle: optimistic.wrap(
       triage.queueWhenOffline(commands.settle, () => ({ type: "settle" as const })),

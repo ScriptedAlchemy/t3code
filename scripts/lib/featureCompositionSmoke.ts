@@ -25,6 +25,10 @@ import {
   threadRoutingDeclaration,
   threadRoutingIdentity,
 } from "@t3tools/plugin-thread-context/thread-routing-metadata";
+import {
+  FIXTURE_PROVIDER_EVIDENCE_PREFIX,
+  FixtureProviderEvidence,
+} from "@t3tools/provider-fixture/conformance-evidence";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -47,33 +51,15 @@ class FeatureCompositionSmokeError extends Schema.TaggedError<FeatureComposition
   }
 }
 
-const FixtureEvidence = Schema.Struct({
-  phase: Schema.Literals(["start", "steer"]),
-  instanceId: Schema.String,
-  sessionId: Schema.String,
-  threadId: Schema.String,
-  runId: Schema.String,
-  providerTurnId: Schema.String,
-  messageId: Schema.String,
-  messageText: Schema.String,
-  appContext: Schema.Array(
-    Schema.Struct({
-      key: Schema.String,
-      text: Schema.String,
-      updatedAt: Schema.optionalKey(Schema.String),
-    }),
-  ),
-});
-const decodeFixtureEvidence = Schema.decodeUnknownSync(Schema.fromJsonString(FixtureEvidence));
+const decodeFixtureEvidence = Schema.decodeUnknownSync(FixtureProviderEvidence);
 const encodeEvidence = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-const EVIDENCE_PREFIX = "T3_FIXTURE_EVIDENCE:";
 const POLICY_MARKER = "[Plugin context: t3/context-policy-fixture/policy/policy]";
 const NOTE_MARKER = "[Plugin context: t3/context-notes-fixture/notes/note]";
 
 const providerEvidence = (projection: OrchestrationV2ThreadProjection) =>
   projection.messages.flatMap((message) =>
-    message.role === "assistant" && message.text.startsWith(EVIDENCE_PREFIX)
-      ? [decodeFixtureEvidence(message.text.slice(EVIDENCE_PREFIX.length))]
+    message.role === "assistant" && message.text.startsWith(FIXTURE_PROVIDER_EVIDENCE_PREFIX)
+      ? [decodeFixtureEvidence(message.text.slice(FIXTURE_PROVIDER_EVIDENCE_PREFIX.length))]
       : [],
   );
 
@@ -474,35 +460,47 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
       NodeAssert.equal(child.thread.policyBinding?.kind.pluginId, "t3.chat");
       NodeAssert.equal(child.thread.lineage.parentThreadId, routingId);
       NodeAssert.ok(providerEvidence(child).length > 0);
-      options.onStep("observing the delegated completion without routing another child");
+      options.onStep("verifying automatic delivery of the delegated result");
+      const ownedTaskId = owned[0]!.id;
       const completedRouting = await run(
-        waitProjection(routingId, (value) => {
-          const delivery = value.subagents.find(
-            (item) => item.id === owned[0]!.id,
-          )?.completionDelivery;
-          return (
-            delivery?.state === "delivered" &&
-            value.runs.some(
-              (item) => item.id === delivery.observedByRunId && item.status === "completed",
-            )
-          );
-        }),
+        waitProjection(routingId, (value) =>
+          value.subagents.some(
+            (task) => task.id === ownedTaskId && task.completionDelivery?.state === "delivered",
+          ),
+        ).pipe(
+          Effect.mapError(
+            (cause) =>
+              new FeatureCompositionSmokeError({ stage: "automatic delegated completion", cause }),
+          ),
+        ),
       );
-      NodeAssert.equal(completedRouting.subagents.length, 1);
-      NodeAssert.equal(completedRouting.subagents[0]?.id, owned[0]!.id);
+      NodeAssert.deepEqual(
+        completedRouting.subagents.map(({ id }) => id),
+        [ownedTaskId],
+        "Receiving an automatic delegated result must leave exactly the original child.",
+      );
       NodeAssert.equal(completedRouting.runs.length, 2);
-      const completionRunId = completedRouting.subagents[0]?.completionDelivery?.observedByRunId;
-      NodeAssert.ok(completionRunId && completionRunId !== routedStart.runId);
       const completionMessages = completedRouting.messages.filter(
-        (item) => item.runId === completionRunId && item.role === "user",
+        (item) => item.delegatedCompletion?.parentRunId === routedStart.runId,
       );
-      NodeAssert.equal(completionMessages.length, 1);
+      NodeAssert.equal(
+        completionMessages.length,
+        1,
+        "The child result must produce one wake message.",
+      );
       const completionMessage = completionMessages[0]!;
+      NodeAssert.deepEqual(completionMessage.delegatedCompletion?.taskIds, [ownedTaskId]);
+      NodeAssert.equal(completionMessage.role, "user");
       NodeAssert.equal(completionMessage.createdBy, "agent");
       NodeAssert.equal(completionMessage.creationSource, "server");
+      const completionRunId = completionMessage.runId;
+      NodeAssert.ok(completionRunId && completionRunId !== routedStart.runId);
+      const completionRun = completedRouting.runs.find((item) => item.id === completionRunId);
+      NodeAssert.equal(completionRun?.userMessageId, completionMessage.id);
       NodeAssert.equal(
-        completedRouting.runs.find((item) => item.id === completionRunId)?.userMessageId,
-        completionMessage.id,
+        completionRun?.status,
+        "completed",
+        "The automatic delegated result must reach a completed parent run.",
       );
       const completionReplies = providerEvidence(completedRouting).filter(
         (item) => item.runId === completionRunId,
@@ -512,6 +510,7 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
       NodeAssert.equal((await run(approvals(routingId))).length, 1);
       await screenshot("composition-routing-approved.png");
 
+      options.onStep("verifying persisted provider delivery and policy decisions");
       const durable = readFeatureCompositionSmokeEvidence(
         path.join(options.t3Home, "userdata/statev2.sqlite"),
         {
@@ -599,6 +598,11 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
                 id,
                 status,
                 activeAttemptId,
+              })),
+              subagents: latest?.subagents.map(({ id, status, completionDelivery }) => ({
+                id,
+                status,
+                completionDelivery,
               })),
               notices: latest?.turnItems
                 .filter((item) => item.type === "system_notice")

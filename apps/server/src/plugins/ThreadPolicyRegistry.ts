@@ -42,7 +42,6 @@ export interface ThreadPolicyPin {
   readonly supportsInitialRelatedWork: boolean;
   readonly supportsApprovals?: boolean;
   readonly supportsContinuationApprovals?: boolean;
-  readonly supportsRoutingSource?: boolean;
   readonly isCurrent: () => boolean;
   readonly routing?: {
     readonly declaration: Extract<
@@ -360,15 +359,16 @@ const resolveBuiltin = Effect.fn("ThreadPolicyRegistry.resolveBuiltin")(function
     supportsInitialRelatedWork: false,
     supportsApprovals: false,
     supportsContinuationApprovals: false,
-    supportsRoutingSource: false,
     isCurrent: () => true,
   });
 });
 
 const make = Effect.gen(function* () {
   const ready = yield* Deferred.make<void>();
-  let declarations = new Map<string, ThreadKindDeclaration>();
-  let distributionDefault: ThreadPolicyBinding | undefined;
+  let configuration: {
+    readonly declarations: ReadonlyMap<string, ThreadKindDeclaration>;
+    readonly distributionDefault: ThreadPolicyBinding | undefined;
+  } = { declarations: new Map(), distributionDefault: undefined };
   const registrations = new Map<string, ThreadKindRegistration>();
   const validators = new WeakMap<
     ThreadKindRegistration,
@@ -384,7 +384,7 @@ const make = Effect.gen(function* () {
     const binding = yield* copyBinding(input);
     yield* Deferred.await(ready);
     const key = keyOf(binding.kind.pluginId, binding.kind.localId);
-    const declared = declarations.get(key);
+    const declared = configuration.declarations.get(key);
     const registration = registrations.get(key);
     if (declared === undefined || registration === undefined || !registration.isCurrent())
       return yield* new ThreadPolicyResolutionError({ reason: "unavailable" });
@@ -560,7 +560,6 @@ const make = Effect.gen(function* () {
       supportsInitialRelatedWork,
       supportsApprovals,
       supportsContinuationApprovals,
-      supportsRoutingSource,
       isCurrent: registration.isCurrent,
       ...(routing === undefined ? {} : { routing }),
       ...(continuation === undefined ? {} : { continuation }),
@@ -601,23 +600,23 @@ const make = Effect.gen(function* () {
           );
         }
       }
-      declarations = selected;
-      distributionDefault = nextDefault;
+      configuration = { declarations: selected, distributionDefault: nextDefault };
     }),
     ready: Deferred.await(ready),
     finish: Deferred.succeed(ready, undefined).pipe(Effect.asVoid),
     resolve,
     resolveDistributionDefault: Deferred.await(ready).pipe(
-      Effect.flatMap(() =>
-        distributionDefault === undefined
+      Effect.flatMap(() => {
+        const { distributionDefault } = configuration;
+        return distributionDefault === undefined
           ? Effect.fail(new ThreadPolicyResolutionError({ reason: "unavailable" }))
-          : resolve(distributionDefault),
-      ),
+          : resolve(distributionDefault);
+      }),
     ),
     register: Effect.fn("ThreadPolicyRegistry.register")(function* (input) {
       const scope = yield* Effect.scope;
       const key = keyOf(input.pluginId, input.implementation.declaration.localId);
-      const declared = declarations.get(key);
+      const declared = configuration.declarations.get(key);
       if (declared === undefined || declared.releaseId !== input.releaseId)
         return yield* new ThreadPolicyRegistryError({ reason: "undeclared" });
       const implementation = yield* Effect.try({
@@ -632,7 +631,7 @@ const make = Effect.gen(function* () {
         isCurrent: () =>
           live &&
           input.isCurrent() &&
-          declarations.get(key) === declared &&
+          configuration.declarations.get(key) === declared &&
           registrations.get(key) === registration,
       });
       yield* Scope.addFinalizer(

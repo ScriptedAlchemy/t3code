@@ -1,6 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   CheckpointId,
   CommandId,
   EnvironmentId,
@@ -25,6 +27,7 @@ import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter"
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
@@ -32,6 +35,7 @@ import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import { CodexProviderCapabilitiesV2 } from "../src/orchestration-v2/Adapters/CodexAdapterV2.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
+import { planProjectCommand } from "../src/orchestration-v2/ProjectCommands.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
@@ -57,6 +61,7 @@ export const assert = (stage: string, check: () => void) =>
 
 export const environmentId = EnvironmentId.make("thread-continuation-proof-environment");
 export const projectId = ProjectId.make("thread-continuation-proof-project");
+export const approvalScopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope] as const;
 const providerInstanceId = ProviderInstanceId.make("thread-continuation-proof-provider");
 export const modelSelection = { instanceId: providerInstanceId, model: "fixture" };
 const binding: ThreadPolicyBinding = {
@@ -85,6 +90,7 @@ export function runtimeLayer(
   filename: string,
   releases: ReadonlyArray<FeaturePluginRelease>,
   loader: FeatureRuntime.FeatureRemoteLoader,
+  adapters = providerLayer,
   wrapContinuation?: (
     service: ThreadPolicyContinuation.ThreadPolicyContinuation["Service"],
   ) => ThreadPolicyContinuation.ThreadPolicyContinuation["Service"],
@@ -127,7 +133,7 @@ export function runtimeLayer(
         ).pipe(Layer.provide(baseContinuation));
   return ProviderReplayHarness.layerWithRegistry(
     { name: "emitted-thread-continuation" },
-    providerLayer,
+    adapters,
     { databaseLayer: database, runEffectWorker: false, runContinuationWorker: false },
   ).pipe(Layer.provideMerge(Layer.mergeAll(feature, routing, continuation)));
 }
@@ -141,26 +147,20 @@ export const seedProject = Effect.gen(function* () {
     projectId,
     commandType: "project.create",
     acceptedAt: now,
-    event: {
-      eventId: EventId.make("thread-continuation-proof:project-created"),
-      aggregateKind: "project",
-      aggregateId: projectId,
-      commandId,
-      causationEventId: null,
-      correlationId: null,
-      metadata: {},
-      occurredAt: DateTime.formatIso(now),
-      type: "project.created",
-      payload: {
-        projectId,
-        title: "Thread continuation proof",
-        workspaceRoot: "/fixture",
-        defaultModelSelection: null,
-        scripts: [],
-        createdAt: DateTime.formatIso(now),
-        updatedAt: DateTime.formatIso(now),
-      },
-    },
+    event: Result.getOrThrow(
+      planProjectCommand({
+        command: {
+          type: "project.create",
+          commandId,
+          projectId,
+          title: "Thread continuation proof",
+          workspaceRoot: "/fixture",
+        },
+        state: { project: undefined, workspaceOwner: undefined },
+        eventId: EventId.make("thread-continuation-proof:project-created"),
+        now,
+      }),
+    ),
   });
 });
 
@@ -207,6 +207,7 @@ export const seedThread = Effect.fn("ThreadContinuationProof.seedThread")(functi
 export const settleRun = Effect.fn("ThreadContinuationProof.settleRun")(function* (
   id: ThreadId,
   runId: RunId,
+  resultText = "The controlled fixture step is complete.",
 ) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const sink = yield* EventSink.EventSinkV2;
@@ -270,7 +271,7 @@ export const settleRun = Effect.fn("ThreadContinuationProof.settleRun")(function
         type: "assistant_message",
         messageId: MessageId.make(`${runId}:proof-answer`),
         phase: "final_answer",
-        text: "The controlled fixture step is complete.",
+        text: resultText,
         streaming: false,
       },
     },

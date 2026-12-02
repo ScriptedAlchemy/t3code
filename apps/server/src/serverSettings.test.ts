@@ -1,12 +1,12 @@
 import { deriveProviderInstanceConfigMap } from "./provider/ProviderInstanceRegistryHydration.ts";
 import {
+  BUILT_IN_PROVIDER_PLUGIN_ID,
   type ProviderPluginRelease,
   type ProviderPluginSelection,
 } from "@t3tools/plugin-api/release";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import { ProviderDriverCatalog } from "./provider/ProviderDriverCatalog.ts";
 import { loadProviderPlugins } from "./plugins/providerPlugins.ts";
-import { BUILT_IN_DRIVERS } from "./provider/builtInDrivers.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -160,7 +160,6 @@ function strictSecretReferencePaths(
   return [];
 }
 
-const contributedDriverKind = ProviderDriverKind.make("contributedProvider");
 const ContributedSettings = makeProviderSettingsSchema({
   apiKey: SettingsSecretValue.pipe(
     secretSetting,
@@ -168,42 +167,48 @@ const ContributedSettings = makeProviderSettingsSchema({
     Schema.annotateKey({ title: "API key" }),
   ),
 });
-const contributedDriver = {
-  driverKind: contributedDriverKind,
-  metadata: { displayName: "Contributed" },
-  configSchema: ContributedSettings,
-  defaultConfig: () => ({ apiKey: "" }),
-  create: () => Effect.die("A settings test never launches this driver."),
-} as const;
-const contributedRelease: ProviderPluginRelease = {
-  format: 1,
-  pluginId: "example/contributed",
-  releaseId: "contributed-v1",
-  ...providerHostCompatibility,
-  providers: [{ localId: "contributed", driverKind: contributedDriverKind, driverOrder: 50 }],
-  artifacts: {
-    node: {
-      entry: "https://plugins.example.test/contributed/v1/mf-manifest.json",
-      expose: "./provider",
+
+function contributedProviderFixture(kind: "grok" | "contributedProvider") {
+  const driverKind = ProviderDriverKind.make(kind);
+  const pluginId = kind === "grok" ? BUILT_IN_PROVIDER_PLUGIN_ID : "example/contributed";
+  const release: ProviderPluginRelease = {
+    format: 1,
+    pluginId,
+    releaseId: "contributed-v1",
+    ...providerHostCompatibility,
+    providers: [{ localId: kind, driverKind, driverOrder: 3 }],
+    artifacts: {
+      node: {
+        entry: "https://plugins.example.test/contributed/v1/mf-manifest.json",
+        expose: "./provider",
+      },
+      web: { entry: "/federation/contributed/v1/mf-manifest.json", expose: "./provider" },
     },
-    web: { entry: "/federation/contributed/v1/mf-manifest.json", expose: "./provider" },
-  },
-};
-const contributedSelection: ProviderPluginSelection = {
-  format: 1,
-  plugins: [{ enabled: true, release: contributedRelease }],
-};
-const contributedRemote = {
-  providerPlugin: {
-    pluginId: contributedRelease.pluginId,
-    releaseId: contributedRelease.releaseId,
-    hostApiVersion: contributedRelease.hostApiVersion,
-    target: "node",
-    providers: [
-      { localId: "contributed", driverKind: contributedDriverKind, driver: contributedDriver },
-    ],
-  },
-};
+  };
+  const selection: ProviderPluginSelection = { format: 1, plugins: [{ enabled: true, release }] };
+  const remote = {
+    providerPlugin: {
+      pluginId,
+      releaseId: release.releaseId,
+      hostApiVersion: release.hostApiVersion,
+      target: "node",
+      providers: [
+        {
+          localId: kind,
+          driverKind,
+          driver: {
+            driverKind,
+            metadata: { displayName: "Contributed" },
+            configSchema: ContributedSettings,
+            defaultConfig: () => ({ apiKey: "" }),
+            create: () => Effect.die("A settings test never launches this driver."),
+          },
+        },
+      ],
+    },
+  };
+  return { driverKind, selection, remote };
+}
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
   it.effect("serializes concurrent model preference edits without cancelling duplicate adds", () =>
@@ -581,21 +586,30 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect.each([
-    { label: "missing", raw: undefined, autoPull: false },
-    { label: "valid", raw: '{"defaultAutoPull": true}', autoPull: true },
-  ])("accepts strict settings snapshots for a $label settings file", ({ raw, autoPull }) =>
+  it.effect("reads policy defaults after an external edit without waiting for the watcher", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const fs = yield* FileSystem.FileSystem;
-      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-      if (raw !== undefined) yield* fs.writeFileString(config.settingsPath, raw);
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const selection: ThreadPolicySelection = {
+        kind: { pluginId: "example/policy", localId: "review", contractVersion: "1" },
+        configVersion: 1,
+        config: { label: "Review" },
+      };
+      const read = service.getDefaultThreadPolicySelection(null);
+      assert.isNull((yield* service.getSettings).defaultThreadPolicySelection);
+      assert.isNull(yield* read);
 
-      const selected = yield* serverSettings.withSettingsSnapshot(
-        (settings) => Effect.succeed(settings.defaultAutoPull),
-        { requireValidFile: true },
+      yield* fs.writeFileString(config.settingsPath, '{"defaultThreadPolicySelection":');
+      const invalid = yield* read.pipe(Effect.result);
+      assert.equal(invalid._tag, "Failure");
+      if (invalid._tag === "Failure") assert.equal(invalid.failure.operation, "read-file");
+
+      yield* fs.writeFileString(
+        config.settingsPath,
+        JSON.stringify({ defaultThreadPolicySelection: selection }),
       );
-      assert.equal(selected, autoPull);
+      assert.deepEqual(yield* read, selection);
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
@@ -1875,86 +1889,77 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect("moves a contributed driver's secret field to the secret store and redacts it", () =>
-    Effect.gen(function* () {
-      // The plugin's artifact loads, so the server learns which field is a secret from its schema.
-      yield* loadProviderPlugins(contributedSelection, () => Promise.resolve(contributedRemote));
-      const service = yield* ServerSettingsModule.ServerSettingsService;
-      const config = yield* ServerConfig.ServerConfig;
-      const fs = yield* FileSystem.FileSystem;
-      const secrets = yield* ServerSecretStore.ServerSecretStore;
-      yield* fs.writeFileString(
-        config.settingsPath,
-        JSON.stringify({
-          providerInstances: {
-            contributed: { driver: contributedDriverKind, config: { apiKey: "contributed-key" } },
-          },
-        }),
-      );
-      const saved = yield* service.getSettings;
-      assert.propertyVal(
-        saved.providerInstances[ProviderInstanceId.make("contributed")]?.config,
-        "apiKey",
-        "contributed-key",
-      );
-      const client = ServerSettingsModule.redactServerSettingsForClient(saved, {
-        secretReferences: true,
-      });
-      const raw = yield* fs.readFileString(config.settingsPath);
-      assert.notInclude(raw, "contributed-key");
-      assert.notInclude(JSON.stringify(client), "contributed-key");
-      assert.deepInclude(client.providerInstances[ProviderInstanceId.make("contributed")]?.config, {
-        apiKey: SECRET_REDACTED,
-      });
-      const encode = (value: string) => Buffer.from(value, "utf8").toString("base64url");
-      const stored = yield* secrets.get(
-        `provider-config-${encode("contributed")}-${encode(contributedDriverKind)}-${encode("apiKey")}`,
-      );
-      assert.strictEqual(
-        Option.isSome(stored) ? new TextDecoder().decode(stored.value) : null,
-        "contributed-key",
-      );
-    }).pipe(
-      Effect.provide(layerServerSettingsWithSecrets()),
-      Effect.provideService(ProviderDriverCatalog, {
-        drivers: [...ProviderDriverCatalog.defaultValue().drivers, contributedDriver],
-        usageDrivers: ProviderDriverCatalog.defaultValue().usageDrivers,
-      }),
-    ),
-  );
-
-  it.effect(
-    "keeps a contributed driver's secret out of settings once its artifact is unavailable",
-    () =>
+  it.effect.each([
+    { kind: "contributedProvider", available: true },
+    { kind: "contributedProvider", available: false },
+    { kind: "grok", available: true },
+    { kind: "grok", available: false },
+  ] as const)(
+    "retains a contributed credential on the server while redacting it (%j)",
+    ({ kind, available }) =>
       Effect.gen(function* () {
-        const service = yield* ServerSettingsModule.ServerSettingsService;
-        const config = yield* ServerConfig.ServerConfig;
-        const fs = yield* FileSystem.FileSystem;
-        yield* fs.writeFileString(
-          config.settingsPath,
-          JSON.stringify({
-            providerInstances: {
-              contributed: { driver: contributedDriverKind, config: { apiKey: "contributed-key" } },
-            },
-          }),
+        const { driverKind, selection, remote } = contributedProviderFixture(kind);
+        const loaded = yield* loadProviderPlugins(selection, () => Promise.resolve(remote));
+        assert.isTrue(loaded.providerPlugins[0]?.available);
+
+        const catalog = available
+          ? loaded
+          : yield* loadProviderPlugins(selection, () =>
+              Promise.reject(new Error("artifact unavailable")),
+            );
+
+        yield* Effect.gen(function* () {
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+          const { settingsPath } = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const instance = ProviderInstanceId.make("contributed");
+          yield* fs.writeFileString(
+            settingsPath,
+            JSON.stringify({
+              providerInstances: {
+                [instance]: {
+                  driver: driverKind,
+                  config: { apiKey: "contributed-key" },
+                },
+              },
+            }),
+          );
+
+          const saved = yield* service.getSettings;
+          assert.propertyVal(
+            saved.providerInstances[instance]?.config,
+            "apiKey",
+            "contributed-key",
+          );
+          const client = ServerSettingsModule.redactServerSettingsForClient(saved, {
+            secretReferences: true,
+          });
+          assert.deepInclude(client.providerInstances[instance]?.config, {
+            apiKey: SECRET_REDACTED,
+          });
+          assert.notInclude(JSON.stringify(client), "contributed-key");
+          assert.notInclude(yield* fs.readFileString(settingsPath), "contributed-key");
+
+          const reloaded = yield* Effect.gen(function* () {
+            const fresh = yield* ServerSettingsModule.ServerSettingsService;
+            return yield* fresh.getSettings;
+          }).pipe(
+            Effect.provide(
+              Layer.fresh(ServerSettingsModule.layer).pipe(
+                Layer.provide(ManagedPolicy.layerTest()),
+              ),
+            ),
+          );
+          assert.propertyVal(
+            reloaded.providerInstances[instance]?.config,
+            "apiKey",
+            "contributed-key",
+          );
+        }).pipe(
+          Effect.provide(layerServerSettingsWithSecrets()),
+          Effect.provideService(ProviderDriverCatalog, catalog),
         );
-        // Earlier in this process the plugin loaded, so the server learned which field is secret.
-        yield* loadProviderPlugins(contributedSelection, () => Promise.resolve(contributedRemote));
-        // Its artifact now fails to load, so the catalog no longer carries the schema.
-        const unavailable = yield* loadProviderPlugins(contributedSelection, () =>
-          Promise.reject(new Error("artifact unavailable")),
-        );
-        assert.deepStrictEqual(unavailable.drivers, BUILT_IN_DRIVERS);
-        const saved = yield* service.getSettings;
-        const client = ServerSettingsModule.redactServerSettingsForClient(saved, {
-          secretReferences: true,
-        });
-        assert.notInclude(JSON.stringify(client), "contributed-key");
-        assert.notInclude(yield* fs.readFileString(config.settingsPath), "contributed-key");
-      }).pipe(
-        Effect.provide(layerServerSettingsWithSecrets()),
-        Effect.provideService(ProviderDriverCatalog, ProviderDriverCatalog.defaultValue()),
-      ),
+      }),
   );
 
   it.effect(
@@ -3405,23 +3410,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.equal(settings.defaultRuntimeMode, "approval-required");
       assert.deepEqual(settings.projectSettingsOverrides, {});
 
-      let snapshotUsed = false;
-      const strict = yield* serverSettings
-        .withSettingsSnapshot(
-          () =>
-            Effect.sync(() => {
-              snapshotUsed = true;
-            }),
-          { requireValidFile: true },
-        )
-        .pipe(Effect.result);
-      assert.equal(strict._tag, "Failure");
-      if (strict._tag === "Failure") {
-        assert.equal(strict.failure.operation, "read-file");
-        assert.equal(strict.failure.settingsPath, serverConfig.settingsPath);
-        assert.instanceOf(strict.failure.cause, Error);
-      }
-      assert.isFalse(snapshotUsed);
+      const strict = yield* serverSettings.getDefaultThreadPolicySelection(null).pipe(Effect.flip);
+      assert.equal(strict.operation, "read-file");
+      assert.equal(strict.settingsPath, serverConfig.settingsPath);
+      assert.instanceOf(strict.cause, Error);
       assert.isFalse(
         yield* serverSettings.withSettingsSnapshot((snapshot) =>
           Effect.succeed(snapshot.defaultAutoPull),

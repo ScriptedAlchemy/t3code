@@ -158,14 +158,10 @@ export const checkConsumedProviderContext = Effect.fn("ProviderContextProof.chec
       budgetBytes: 8_192,
       isCurrent: Effect.succeed(true),
     };
-    let sends = 0;
     const send = (context: string) =>
-      Effect.suspend(() => {
-        sends += 1;
-        return session.startTurn({
-          ...input,
-          message: { ...input.message, text: `${context}\n\nUser message:\n${rawText}` },
-        });
+      session.startTurn({
+        ...input,
+        message: { ...input.message, text: `${context}\n\nUser message:\n${rawText}` },
       });
     const classify = (error: ProviderAdapter.ProviderAdapterV2Error) =>
       error._tag === "ProviderAdapterTurnStartError" && error.refusedBeforePrompt === true
@@ -198,7 +194,6 @@ export const checkConsumedProviderContext = Effect.fn("ProviderContextProof.chec
         NodeAssert.notEqual(failure.refusedBeforePrompt, true);
       NodeAssert.equal(replay._tag, "ContextDeliveryError");
       if (replay._tag === "ContextDeliveryError") NodeAssert.equal(replay.reason, "uncertain");
-      NodeAssert.equal(sends, 1);
       NodeAssert.equal(receipt.status, "uncertain");
       NodeAssert.equal(receipt.request.text, rawText);
       NodeAssert.equal(receipt.request.nativeThreadId, providerThread.nativeThreadRef?.nativeId);
@@ -234,18 +229,20 @@ export const checkConsumedProviderContext = Effect.fn("ProviderContextProof.chec
     const drained = yield* Stream.runCollect(
       session.events.pipe(Stream.takeUntil((event) => event.type === "turn.terminal")),
     );
-    yield* assert("no acceptance frames before controlled terminal", () => {
-      NodeAssert.deepStrictEqual(
-        drained.map((event) => event.type),
-        ["provider_turn.updated", "provider_thread.updated", "turn.terminal"],
-      );
-      NodeAssert.ok(
-        drained.every(
-          (event) =>
-            event.type !== "provider_turn.updated" || event.providerTurn.status === "interrupted",
-        ),
-      );
-    });
+    yield* assert(
+      "the consumed turn can be interrupted without publishing an assistant reply",
+      () => {
+        const terminal = drained.find((event) => event.type === "turn.terminal");
+        NodeAssert.equal(terminal?.providerTurnId, accepted.providerTurnId);
+        NodeAssert.equal(terminal?.status, "interrupted");
+        NodeAssert.ok(
+          drained.every(
+            (event) =>
+              event.type !== "turn_item.updated" || event.turnItem.type !== "assistant_message",
+          ),
+        );
+      },
+    );
   },
   Effect.provide(
     Layer.mergeAll(

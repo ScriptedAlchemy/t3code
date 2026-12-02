@@ -11,6 +11,10 @@
       "types": "./src/client.ts",
       "import": "./src/client.ts"
     },
+    "./conformance-evidence": {
+      "types": "./src/conformanceEvidence.ts",
+      "import": "./src/conformanceEvidence.ts"
+    },
     "./server": {
       "types": "./src/server.ts",
       "import": "./src/server.ts"
