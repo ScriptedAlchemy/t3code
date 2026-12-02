@@ -17,6 +17,7 @@ import {
   FeatureProvidedService,
   FeatureServiceDependency,
   featureServiceKey,
+  NATIVE_SERVICE_TARGET_REFUSAL,
 } from "./featureServices.ts";
 import {
   UiContributionDeclaration,
@@ -211,6 +212,9 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
   const providedIds = new Set<string>();
   const providedTokens = new Set<string>();
   for (const service of release.providedServices ?? []) {
+    if (service.token.target === "native") throw new Error(NATIVE_SERVICE_TARGET_REFUSAL);
+    if (release.artifacts[service.token.target] === undefined)
+      throw new Error("A provided service requires an artifact for its own target.");
     const key = featureServiceKey(service.token);
     if (providedIds.has(service.localId) || providedTokens.has(key))
       throw new Error("A feature provides the same service more than once.");
@@ -222,6 +226,7 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     ...(release.requiredServices ?? []),
     ...(release.optionalServices ?? []),
   ]) {
+    if (service.token.target === "native") throw new Error(NATIVE_SERVICE_TARGET_REFUSAL);
     if (
       dependencies.has(service.localId) ||
       new Set(service.providers).size !== service.providers.length

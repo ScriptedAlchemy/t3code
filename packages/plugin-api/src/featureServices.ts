@@ -15,6 +15,14 @@ export const FeatureServiceToken = Schema.Struct({
   target: Schema.Literals(["node", "web", "native"]),
 });
 export type FeatureServiceToken = typeof FeatureServiceToken.Type;
+export type FeatureServiceTarget = FeatureServiceToken["target"];
+
+/**
+ * Platform policy, not missing code: React Native has no Module Federation loader, and
+ * App Store guideline 2.5.2 and Google Play policy forbid downloading code that changes app behavior.
+ */
+export const NATIVE_SERVICE_TARGET_REFUSAL =
+  "Native-target feature services are refused: React Native has no Module Federation loader, and App Store guideline 2.5.2 and Google Play policy forbid downloading code that changes app behavior." as const;
 
 export const FeatureProvidedService = Schema.Struct({
   localId: PluginOperationDeclaration.fields.localId,
@@ -216,8 +224,9 @@ const decodeImplementation = Schema.decodeUnknownSync(
 export function validateFeatureServiceImplementations(
   input: ReadonlyArray<unknown> | undefined,
   declarations: ReadonlyArray<FeatureProvidedService> | undefined,
+  target: FeatureServiceTarget,
 ): ReadonlyArray<FeatureServiceImplementation> {
-  const expected = declarations?.filter(({ token }) => token.target === "node") ?? [];
+  const expected = declarations?.filter(({ token }) => token.target === target) ?? [];
   if ((input?.length ?? 0) !== expected.length)
     throw new Error("A feature exported a different provided service catalog.");
   const seen = new Set<string>();

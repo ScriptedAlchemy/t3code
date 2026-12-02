@@ -15,6 +15,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
+import { planFeatureDependencies } from "@t3tools/plugin-api/feature-dependency-plan";
 import {
   FEATURE_PLUGIN_API_VERSION,
   decodeFeaturePluginSelection,
@@ -65,7 +66,6 @@ import * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
 import * as ThreadPolicyContinuationStore from "./ThreadPolicyContinuationStore.ts";
 import { toolName } from "./featureToolNames.ts";
 import { freezeSnapshot } from "./DomainPlanner.ts";
-import { planFeatureDependencies } from "./FeatureDependencyPlan.ts";
 import { bindFeatureServices, type ActivatedFeatureService } from "./FeatureServiceBindings.ts";
 
 export const FEATURE_PLUGIN_STARTUP_TIMEOUT_MS = 10_000;

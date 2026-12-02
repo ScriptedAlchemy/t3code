@@ -316,7 +316,6 @@ jobs:
           src/plugins/providerPlugins.test.ts
           src/plugins/providerOwnership.test.ts
           src/plugins/FeatureRuntime.test.ts
-          src/plugins/FeatureDependencyPlan.test.ts
           src/plugins/FeatureServices.integration.test.ts
           src/plugins/FeatureStateStore.test.ts
           src/plugins/DomainCommit.test.ts

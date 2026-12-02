@@ -1,4 +1,5 @@
 import type { EnvironmentId } from "@t3tools/contracts";
+import type { PlannedFeatureService } from "@t3tools/plugin-api/feature-dependency-plan";
 import {
   FeatureServiceError,
   FeatureServiceInvocation,
@@ -14,8 +15,6 @@ import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
-
-import type { PlannedFeatureService } from "./FeatureDependencyPlan.ts";
 
 export interface ActivatedFeatureService {
   readonly definition: FeatureServiceImplementation["definition"];

@@ -1,10 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
-import type {
-  FeatureServiceDependency,
-  FeatureServiceToken,
-} from "@t3tools/plugin-api/feature-services";
+import type { FeatureServiceDependency, FeatureServiceToken } from "./featureServices.ts";
 
-import { planFeatureDependencies } from "./FeatureDependencyPlan.ts";
+import {
+  featureDependencyUnavailableKind,
+  planFeatureDependencies,
+} from "./featureDependencyPlan.ts";
 
 const token: FeatureServiceToken = {
   id: "example/text",
@@ -135,5 +135,47 @@ describe("planFeatureDependencies", () => {
       plan([{ ...provider("self"), requiredServices: [dependency(["self"])] }]).plugins[0]
         ?.unavailable,
     ).toBe("dependency-cycle");
+  });
+  it("plans a web target so only web providers satisfy web dependencies", () => {
+    const webToken = { ...token, target: "web" as const };
+    const result = planFeatureDependencies(
+      [
+        provider("node/provider"),
+        provider("web/provider", webToken),
+        {
+          pluginId: "web/consumer",
+          requiredServices: [dependency(["node/provider"], { token: webToken })],
+        },
+        {
+          pluginId: "web/satisfied",
+          requiredServices: [dependency(["web/provider"], { token: webToken })],
+        },
+      ],
+      new Set(["node/provider", "web/provider", "web/consumer", "web/satisfied"]),
+      "web",
+    );
+    expect(result.plugins.find(({ pluginId }) => pluginId === "web/consumer")?.unavailable).toBe(
+      "missing-service:text",
+    );
+    expect(
+      result.plugins.find(({ pluginId }) => pluginId === "web/satisfied")?.services[0]?.provider,
+    ).toEqual({ pluginId: "web/provider", localId: "text" });
+    expect(result.order.indexOf("web/provider")).toBeLessThan(
+      result.order.indexOf("web/satisfied"),
+    );
+    expect(result.plugins.find(({ pluginId }) => pluginId === "node/provider")?.services).toEqual(
+      [],
+    );
+  });
+  it("classifies unavailability reasons without exposing template details", () => {
+    expect(featureDependencyUnavailableKind("definition-unavailable")).toBe(
+      "definition-unavailable",
+    );
+    expect(featureDependencyUnavailableKind("dependency-cycle")).toBe("dependency-cycle");
+    expect(featureDependencyUnavailableKind("ambiguous-service:label")).toBe("ambiguous-service");
+    expect(featureDependencyUnavailableKind("missing-service:label")).toBe("missing-service");
+    expect(featureDependencyUnavailableKind("unavailable-provider:label")).toBe(
+      "unavailable-provider",
+    );
   });
 });

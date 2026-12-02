@@ -134,6 +134,7 @@ export function validateServerFeaturePluginIdentity(
   const providedServices = validateFeatureServiceImplementations(
     exportedServices,
     release.providedServices,
+    "node",
   );
   if ((release.threadKinds?.length ?? 0) !== (exportedThreadKinds?.length ?? 0))
     throw new Error("A feature exported a different thread kind catalog.");

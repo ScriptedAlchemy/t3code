@@ -5,7 +5,12 @@ import * as Schema from "effect/Schema";
 import { decodeFeaturePluginSelection, type FeaturePluginRelease } from "./featureRelease.ts";
 import { validateServerFeaturePluginIdentity } from "./featureServer.ts";
 import { featureHostCompatibility } from "./featureSharing.ts";
-import { defineFeatureService, implementFeatureService } from "./featureServices.ts";
+import {
+  defineFeatureService,
+  implementFeatureService,
+  NATIVE_SERVICE_TARGET_REFUSAL,
+  validateFeatureServiceImplementations,
+} from "./featureServices.ts";
 
 const definition = defineFeatureService({
   id: "example/text",
@@ -92,5 +97,64 @@ describe("declared feature services", () => {
       expect(() => admit([invalid])).toThrow(Error);
     expect(() => admit([implementation, implementation])).toThrow(Error);
     expect(() => admit([])).toThrow(Error);
+  });
+  it("refuses native-target services at admission for platform policy", () => {
+    const decode = (value: unknown) =>
+      decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release: value }] });
+    const nativeToken = { ...token, target: "native" as const };
+    expect(() =>
+      decode({ ...release, providedServices: [{ localId: "text", token: nativeToken }] }),
+    ).toThrow(NATIVE_SERVICE_TARGET_REFUSAL);
+    expect(() =>
+      decode({
+        ...release,
+        requiredServices: [{ localId: "text", token: nativeToken, providers: ["x"] }],
+      }),
+    ).toThrow(NATIVE_SERVICE_TARGET_REFUSAL);
+  });
+  it("requires a provided service to ship an artifact for its own target", () => {
+    const decode = (value: unknown) =>
+      decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release: value }] });
+    const webToken = { ...token, target: "web" as const };
+    const webArtifact = {
+      entry: "https://plugins.example.test/provider/web/mf-manifest.json",
+      expose: "./ui",
+    };
+    expect(
+      decode({
+        ...release,
+        artifacts: { ...release.artifacts, web: webArtifact },
+        providedServices: [{ localId: "text", token: webToken }],
+      }).plugins[0]?.release.providedServices,
+    ).toEqual([{ localId: "text", token: webToken }]);
+    expect(() =>
+      decode({ ...release, providedServices: [{ localId: "text", token: webToken }] }),
+    ).toThrow("A provided service requires an artifact for its own target.");
+  });
+  it("validates implementations per target so a web host never admits node factories", () => {
+    const webDefinition = defineFeatureService({ ...definition, target: "web" });
+    const webToken = { ...token, target: "web" as const };
+    const webImplementation = implementFeatureService({
+      localId: "text",
+      definition: webDefinition,
+      acquire: Effect.succeed((text: string) => Effect.succeed({ text })),
+    });
+    const nodeImplementation = implementFeatureService({
+      localId: "text",
+      definition,
+      acquire: Effect.succeed((text: string) => Effect.succeed({ text })),
+    });
+    const declarations = [{ localId: "text", token: webToken }];
+    expect(
+      validateFeatureServiceImplementations([webImplementation], declarations, "web").map(
+        ({ localId, token }) => ({ localId, token }),
+      ),
+    ).toEqual(declarations);
+    expect(() =>
+      validateFeatureServiceImplementations([nodeImplementation], declarations, "web"),
+    ).toThrow(Error);
+    expect(() =>
+      validateFeatureServiceImplementations([webImplementation], declarations, "node"),
+    ).toThrow(Error);
   });
 });

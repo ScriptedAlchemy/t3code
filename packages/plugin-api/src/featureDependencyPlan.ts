@@ -1,9 +1,9 @@
-import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
+import type { FeaturePluginRelease } from "./featureRelease.ts";
 import {
   featureServiceKey,
   type FeatureServiceDependency,
   type FeatureServiceToken,
-} from "@t3tools/plugin-api/feature-services";
+} from "./featureServices.ts";
 
 export interface PlannedFeatureService {
   readonly localId: string;
@@ -16,27 +16,43 @@ export interface FeatureDependencyPlan {
   readonly order: ReadonlyArray<string>;
   readonly plugins: ReadonlyArray<{
     readonly pluginId: string;
-    readonly unavailable?: UnavailableReason;
+    readonly unavailable?: FeatureDependencyUnavailableReason;
     readonly services: ReadonlyArray<PlannedFeatureService>;
   }>;
 }
 
-type UnavailableReason =
+export type FeatureDependencyUnavailableReason =
   | "definition-unavailable"
   | "dependency-cycle"
   | `ambiguous-service:${string}`
   | `missing-service:${string}`
   | `unavailable-provider:${string}`;
 
-type Definition = Pick<
+export type FeatureDependencyDefinition = Pick<
   FeaturePluginRelease,
   "pluginId" | "providedServices" | "requiredServices" | "optionalServices"
 >;
 
+export type FeatureDependencyUnavailableKind =
+  | "definition-unavailable"
+  | "dependency-cycle"
+  | "ambiguous-service"
+  | "missing-service"
+  | "unavailable-provider";
+
+export function featureDependencyUnavailableKind(
+  reason: FeatureDependencyUnavailableReason,
+): FeatureDependencyUnavailableKind {
+  if (reason === "definition-unavailable" || reason === "dependency-cycle") return reason;
+  if (reason.startsWith("ambiguous-service:")) return "ambiguous-service";
+  if (reason.startsWith("missing-service:")) return "missing-service";
+  return "unavailable-provider";
+}
+
 const compareText = (a: string, b: string) => (a < b ? -1 : a > b ? 1 : 0);
 
 export function planFeatureDependencies(
-  definitions: ReadonlyArray<Definition>,
+  definitions: ReadonlyArray<FeatureDependencyDefinition>,
   available: ReadonlySet<string>,
   target: FeatureServiceToken["target"] = "node",
 ): FeatureDependencyPlan {
@@ -45,7 +61,7 @@ export function planFeatureDependencies(
     string,
     Array<{ readonly pluginId: string; readonly localId: string }>
   >();
-  const unavailable = new Map<string, UnavailableReason>();
+  const unavailable = new Map<string, FeatureDependencyUnavailableReason>();
   for (const definition of ordered) {
     if (!available.has(definition.pluginId)) {
       unavailable.set(definition.pluginId, "definition-unavailable");
