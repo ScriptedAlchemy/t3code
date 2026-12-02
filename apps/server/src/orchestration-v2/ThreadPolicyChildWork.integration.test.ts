@@ -506,6 +506,33 @@ it.effect("ordinary child follow-ups do not inherit ownership or revive an old t
   ),
 );
 
+it.effect("reserves a wake when policy-owned work finishes before its parent turn", () =>
+  withControlledProvider("child-work-early-result", (provider, workspaceRoot) =>
+    Effect.gen(function* () {
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* activate(routeInitial, undefined, 12);
+      const { parentId, childId, task } = yield* seed("child-work-early-result", workspaceRoot);
+      const parentRun = (yield* orchestrator.getThreadProjection(parentId)).runs[0]!;
+      const childRun = (yield* orchestrator.getThreadProjection(childId)).runs[0]!;
+      yield* worker.drain();
+      yield* awaitProviderTurn(parentId, parentRun.id);
+      yield* awaitProviderTurn(childId, childRun.id);
+      yield* provider.finish(childRun.id, "completed");
+      yield* awaitTaskCompletion(parentId, task.id);
+
+      const parent = yield* orchestrator.getThreadProjection(parentId);
+      const source = parent.runs.find((run) => run.id === parentRun.id);
+      assert.strictEqual(source?.status, "running", "The child settles before the parent.");
+      assert.deepEqual(
+        source?.delegatedCompletion?.delivery?.taskIds,
+        [task.id],
+        "The early child result must reserve one wake for the original parent run.",
+      );
+    }),
+  ),
+);
+
 it.effect("a child revision change after preparation rolls the entire stale decision back", () =>
   Effect.gen(function* () {
     const prepared = yield* Deferred.make<void>();
