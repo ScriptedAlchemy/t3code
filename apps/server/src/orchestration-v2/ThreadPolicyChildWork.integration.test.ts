@@ -1531,3 +1531,47 @@ it.effect(
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+it.effect("refuses a plan that would open more owned children than the snapshot can hold", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+    let creates = 0;
+    const createMany = (input: FeatureThreadRoutingInput): ReturnType<typeof route> => ({
+      type: "augment",
+      plan: plan(
+        decodeState(input.snapshot.state).count + 1,
+        Array.from({ length: creates }, (_, index) => ({
+          type: "related-work.create" as const,
+          key: `review-${index}`,
+          task: "Review the change",
+        })),
+      ),
+    });
+    yield* activate(createMany);
+    yield* createProject();
+
+    creates = 32;
+    const crowded = create("child-work-crowded");
+    const refusal = yield* orchestrator.dispatch(crowded).pipe(Effect.flip);
+    assert.strictEqual(refusal._tag, "ThreadPolicyRefusal");
+    if (refusal._tag === "ThreadPolicyRefusal")
+      assert.strictEqual(refusal.reason, "invalid-decision");
+    assert.isTrue(Option.isNone(yield* receipts.getByCommandId(crowded.commandId)));
+    const missing = yield* orchestrator.getThreadProjection(crowded.threadId).pipe(Effect.flip);
+    assert.strictEqual(missing._tag, "OrchestratorProjectionError");
+
+    creates = 31;
+    const full = create("child-work-full");
+    yield* orchestrator.dispatch(full);
+    const parent = yield* orchestrator.getThreadProjection(full.threadId);
+    assert.strictEqual(parent.subagents.length, 31);
+    creates = 0;
+    const followUp = send(full.threadId, "child-work-full:follow", "Keep reviewing");
+    yield* orchestrator.dispatch(followUp);
+    assert.strictEqual(
+      (yield* orchestrator.getThreadProjection(full.threadId)).subagents.length,
+      31,
+    );
+  }).pipe(Effect.provide(layerRuntime("child-work-crowded")), Effect.scoped),
+);
