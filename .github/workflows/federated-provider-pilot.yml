@@ -3,34 +3,7 @@ name: Federated Plugin Stack
 on:
   pull_request:
     branches:
-      [
-        original-base,
-        codex/federated-provider-pilot,
-        codex/provider-contributions-release-selection,
-        codex/federated-composer-ui,
-        codex/federated-feature-runtime,
-        codex/federated-feature-state,
-        codex/federated-domain-transactions,
-        codex/federated-feature-operations,
-        codex/federated-feature-subscriptions,
-        codex/federated-context-pipeline,
-        codex/federated-thread-policy-bindings,
-        codex/federated-thread-policy-controls,
-        codex/federated-thread-policy-decisions,
-        codex/federated-policy-continuations,
-        codex/federated-owned-child-operations,
-        codex/federated-owned-child-interruption,
-        codex/federated-initial-child-ownership,
-        codex/federated-policy-lifecycle,
-        codex/federated-policy-approvals,
-        codex/federated-continuation-approvals,
-        codex/federated-composition-recovery,
-        codex/federated-policy-defaults,
-        codex/federated-platform-composition,
-        codex/federated-policy-approval-visibility,
-        codex/federated-distribution-defaults,
-        codex/federated-policy-lifecycle-packaged,
-      ]
+      [main, original-base, codex/provider-contributions-release-selection, "codex/federated-*"]
     paths:
       - .github/workflows/federated-provider-pilot.yml
       - .github/actions/drop-checkout-credentials/**
