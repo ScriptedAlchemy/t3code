@@ -32,7 +32,7 @@ import {
   ThreadPolicyRefusal,
   threadPolicyBindingOf,
   type ThreadPolicyBinding,
-  type ThreadPolicyWorkOwner,
+  ThreadPolicyWorkOwner,
   type ThreadPolicyHistoryInput,
   type ThreadPolicyState,
   type ThreadPolicyScope,
@@ -200,7 +200,7 @@ import * as ThreadPolicyRouting from "../plugins/ThreadPolicyRouting.ts";
 import * as ThreadPolicyContinuation from "../plugins/ThreadPolicyContinuation.ts";
 import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
 import * as ThreadPolicyPlanner from "../plugins/ThreadPolicyPlanner.ts";
-import * as DomainPlanner from "../plugins/DomainPlanner.ts";
+import type * as DomainPlanner from "../plugins/DomainPlanner.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import {
@@ -741,6 +741,7 @@ function wakeWorkStartedAt(
 }
 
 const threadPullRequestLinksEqual = Schema.toEquivalence(Schema.NullOr(ThreadLinkedPullRequest));
+const sameThreadPolicyWorkOwner = Schema.toEquivalence(ThreadPolicyWorkOwner);
 
 /** Unfinished runs (including queued) or open requests block moving a thread to another project. */
 export function threadHasUnfinishedWork(records: {
@@ -16487,8 +16488,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 work.parentRunId !== target.parentRunId ||
                 work.taskId !== target.taskId ||
                 work.key !== operation.intent.key ||
-                DomainPlanner.canonicalJson(work.owner) !==
-                  DomainPlanner.canonicalJson(operation.owner)
+                !sameThreadPolicyWorkOwner(work.owner, operation.owner)
               )
                 return yield* refuse("invalid-decision");
               if (operation.type === "cancel" && run.status !== "queued")
@@ -16673,9 +16673,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
         );
       }
-      yield* Ref.update(input.effects, (pending) =>
-        pending.map((effect) => ({ ...effect, commandId: input.commandId })),
-      );
     },
     (effect, input) =>
       effect.pipe(
@@ -18657,7 +18654,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               },
               threadPolicyPins: [{ threadId, pin }],
               events: [...(yield* Ref.get(events)), ...(plan?.events ?? [])],
-              effects: [...(yield* Ref.get(effects)), ...(plan?.effects ?? [])],
+              effects: [
+                ...(yield* Ref.get(effects)).map((effect) => ({
+                  ...effect,
+                  commandId: claim.commandId,
+                })),
+                ...(plan?.effects ?? []),
+              ],
             });
             if (
               !committed.committed ||
