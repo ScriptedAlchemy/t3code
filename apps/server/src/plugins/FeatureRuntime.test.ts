@@ -1598,6 +1598,53 @@ describe("feature activation and operations", () => {
     }).pipe(Effect.scoped, Effect.provide(stateStorageLayer())),
   );
 
+  it.effect("bounds cleanup after a failed activation and still admits the next plugin", () =>
+    Effect.gen(function* () {
+      const hangingRelease = { ...release, pluginId: "example/hanging-cleanup" };
+      const cleanupStarted = yield* Deferred.make<void>();
+      const fiber = yield* Effect.forkChild(
+        build(
+          fixture({
+            selected: {
+              format: 1,
+              plugins: [
+                { enabled: true, release: hangingRelease },
+                { enabled: true, release },
+              ],
+            },
+            load: (selected) =>
+              Promise.resolve({
+                featurePlugin: {
+                  pluginId: selected.pluginId,
+                  releaseId: selected.releaseId,
+                  hostApiVersion: selected.hostApiVersion,
+                  target: "node",
+                  activate:
+                    selected.pluginId === hangingRelease.pluginId
+                      ? Effect.addFinalizer(() =>
+                          Deferred.succeed(cleanupStarted, undefined).pipe(
+                            Effect.andThen(Effect.never),
+                          ),
+                        ).pipe(Effect.andThen(Effect.die(new Error("Activation failed"))))
+                      : Effect.succeed([readContext]),
+                },
+              }),
+          }),
+        ),
+      );
+      yield* Deferred.await(cleanupStarted);
+      yield* TestClock.adjust(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
+      const runtime = yield* Fiber.join(fiber);
+      expect(runtime.catalog.map(({ pluginId, available }) => ({ pluginId, available }))).toEqual([
+        { pluginId: hangingRelease.pluginId, available: false },
+        { pluginId: release.pluginId, available: true },
+      ]);
+      expect((yield* runtime.invoke(request(runtime), principal)).value).toMatchObject({
+        title: "Canonical thread",
+      });
+    }).pipe(Effect.scoped),
+  );
+
   it.effect.each(["deadline", "host-close"] as const)(
     "a load that resolves after %s cannot activate or publish",
     (kind) =>
