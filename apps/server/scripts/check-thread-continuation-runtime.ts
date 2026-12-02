@@ -37,6 +37,7 @@ import { featureNodeShares } from "../src/plugins/featureShares.ts";
 import { loadNodePluginArtifact } from "../src/plugins/nodeArtifact.ts";
 import {
   PluginPolicyProofError,
+  approvalScopes,
   assert,
   environmentId,
   projectId,
@@ -48,7 +49,6 @@ import {
 
 const threadId = ThreadId.make("thread-continuation-proof-thread");
 const stoppedThreadId = ThreadId.make("thread-continuation-proof-stopped");
-const policyScopes = ["orchestration:read", "orchestration:operate"];
 const approvalPrincipal = "continuation-proof-user";
 const domainIdentity = {
   pluginId: threadContinuationIdentity.pluginId,
@@ -113,7 +113,7 @@ const proposeContinuation = Effect.fn("ThreadContinuationProof.proposeContinuati
   const beforeState = yield* domains.inspect(identity);
   const beforeProjection = yield* orchestrator.getThreadProjection(id);
   yield* orchestrator.processThreadContinuation(claim);
-  const proposals = yield* orchestrator.listThreadPolicyApprovals({ scope }, policyScopes);
+  const proposals = yield* orchestrator.listThreadPolicyApprovals({ scope }, approvalScopes);
   const proposal = proposals.find((entry) => entry.sourceCommandId === source.commandId);
   if (proposal === undefined)
     return yield* new PluginPolicyProofError({
@@ -166,7 +166,7 @@ const approveContinuation = Effect.fn("ThreadContinuationProof.approveContinuati
   const before = invocations();
   const accepted = yield* orchestrator.respondThreadPolicyApproval(
     review.response,
-    policyScopes,
+    approvalScopes,
     approvalPrincipal,
   );
   const source = yield* ledger.get(review.source.observation.observationId);
@@ -177,12 +177,12 @@ const approveContinuation = Effect.fn("ThreadContinuationProof.approveContinuati
   const committed = events.find((entry) => entry.commandId === review.source.commandId);
   const replay = yield* orchestrator.respondThreadPolicyApproval(
     review.response,
-    policyScopes,
+    approvalScopes,
     approvalPrincipal,
   );
   const recovered = yield* orchestrator.recoverThreadPolicyApproval(
     review.response,
-    policyScopes,
+    approvalScopes,
     approvalPrincipal,
   );
   const unchanged = yield* domains.inspect(identity);
@@ -387,11 +387,11 @@ const checkThreadContinuationRuntime = Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const before = invocations();
     const missing = yield* orchestrator
-      .respondThreadPolicyApproval(pending.restored.response, policyScopes, approvalPrincipal)
+      .respondThreadPolicyApproval(pending.restored.response, approvalScopes, approvalPrincipal)
       .pipe(Effect.flip);
     const retained = yield* orchestrator.listThreadPolicyApprovals(
       { scope: pending.restored.scope },
-      policyScopes,
+      approvalScopes,
     );
     const declined = yield* orchestrator.respondThreadPolicyApproval(
       {
@@ -399,7 +399,7 @@ const checkThreadContinuationRuntime = Effect.gen(function* () {
         commandId: CommandId.make(`${pending.declined.source.commandId}:decline`),
         decision: "decline",
       },
-      policyScopes,
+      approvalScopes,
       approvalPrincipal,
     );
     yield* orchestrator.dispatch({
@@ -409,7 +409,7 @@ const checkThreadContinuationRuntime = Effect.gen(function* () {
     });
     const stopped = yield* orchestrator.respondThreadPolicyApproval(
       pending.stopped.response,
-      policyScopes,
+      approvalScopes,
       approvalPrincipal,
     );
     const declinedProjection = yield* orchestrator.getThreadProjection(
@@ -487,7 +487,7 @@ const checkThreadContinuationRuntime = Effect.gen(function* () {
     const before = invocations();
     const recovered = yield* orchestrator.recoverThreadPolicyApproval(
       pending.restored.response,
-      policyScopes,
+      approvalScopes,
       approvalPrincipal,
     );
     const scanned = yield* ThreadPolicyContinuationWorker.processOnce("emitted-approved-reopen");

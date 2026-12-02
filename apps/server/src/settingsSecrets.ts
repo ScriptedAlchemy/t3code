@@ -68,11 +68,14 @@ export function rememberProviderSecretFields(driverKind: string, configSchema: S
           : [],
       )
     : [];
-  rememberedProviderSecretFields.set(driverKind, fields);
+  const known = providerSecretFieldsFor(driverKind);
+  if (fields.some((field) => !known.includes(field))) {
+    rememberedProviderSecretFields.set(driverKind, [...new Set([...known, ...fields])]);
+  }
 }
 
 const providerSecretFieldsFor = (driver: string): ReadonlyArray<string> =>
-  providerSecretFields.get(driver) ?? rememberedProviderSecretFields.get(driver) ?? [];
+  rememberedProviderSecretFields.get(driver) ?? providerSecretFields.get(driver) ?? [];
 
 const usageLimitSecretFields = secretSettingsFields(UsageLimitSourceConfig);
 const textGeneratorSecretFields = secretSettingsFields(TextGeneratorConfig);
