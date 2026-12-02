@@ -17154,6 +17154,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : undefined;
     const policyPins = new Map<ThreadId, ThreadPolicyRegistry.ThreadPolicyPin>();
     if (selectedPolicy !== undefined) policyPins.set(commandThreadId(command), selectedPolicy);
+    // An edit replaces the text a queued turn will send, so it meets the same routing as a new send.
+    const editedQueuedRun =
+      command.type === "queued-run.edit"
+        ? (yield* loadProjectionForCommand(command, ["runs"])).runs.find(
+            (run) => run.id === command.runId,
+          )
+        : undefined;
     const routingMessage =
       command.type === "message.dispatch"
         ? command
@@ -17161,7 +17168,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? threadCreateInitialMessage(command)
           : command.type === "thread.metadata.update"
             ? metadataUpdateContinuation(command)
-            : undefined;
+            : command.type === "queued-run.edit" && editedQueuedRun !== undefined
+              ? {
+                  type: "message.dispatch" as const,
+                  commandId: command.commandId,
+                  threadId: command.threadId,
+                  messageId: editedQueuedRun.userMessageId,
+                  text: command.text,
+                  attachments: command.attachments ?? [],
+                  dispatchMode: { type: "queue_after_active" as const },
+                  createdBy: "agent" as const,
+                  creationSource: "mcp" as const,
+                }
+              : undefined;
     // These commands can promote queued work before dispatchOnce runs.
     if (
       command.type === "message.dispatch" ||
