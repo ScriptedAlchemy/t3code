@@ -7,7 +7,7 @@ import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 import { BUILT_IN_DRIVERS } from "../provider/builtInDrivers.ts";
-import { ProviderPluginError } from "./providerPlugins.ts";
+import { ProviderPluginError } from "./ProviderPluginError.ts";
 import { reservePluginOwnership } from "./pluginOwnership.ts";
 
 const OwnersJson = Schema.fromJsonString(Schema.Array(ProviderOwnership));
