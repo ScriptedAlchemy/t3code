@@ -138,6 +138,7 @@ import Migration0124 from "./Migrations/124_FeatureContextDeliveries.ts";
 import Migration0125 from "./Migrations/125_ThreadPolicyBindings.ts";
 import Migration0126 from "./Migrations/126_ThreadPolicyCommands.ts";
 import Migration0127 from "./Migrations/127_ThreadPolicyContinuations.ts";
+import Migration0128 from "./Migrations/128_ThreadPolicyWorkKeys.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -268,6 +269,7 @@ const migrationEntries = [
   [125, "ThreadPolicyBindings", Migration0125],
   [126, "ThreadPolicyCommands", Migration0126],
   [127, "ThreadPolicyContinuations", Migration0127],
+  [128, "ThreadPolicyWorkKeys", Migration0128],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

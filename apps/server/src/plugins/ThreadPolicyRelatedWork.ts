@@ -3,6 +3,7 @@ import {
   ThreadPolicyRefusal,
   threadPolicyBindingOf,
   type OrchestrationV2AppThread,
+  type OrchestrationV2Run,
   type RunId,
   type ThreadPolicyActiveExecution,
   type ThreadPolicyBinding,
@@ -16,6 +17,14 @@ import * as Effect from "effect/Effect";
 
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as DomainStore from "./DomainStore.ts";
+
+const settledExecutionStatuses: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
+  "completed",
+  "failed",
+  "cancelled",
+  "interrupted",
+  "rolled_back",
+]);
 
 export const captureRelatedWork = Effect.fn("ThreadPolicyRelatedWork.capture")(function* (input: {
   readonly thread: OrchestrationV2AppThread;
@@ -190,6 +199,9 @@ export const captureRelatedWork = Effect.fn("ThreadPolicyRelatedWork.capture")(f
     const executions: Array<FeatureThreadRelatedWorkSnapshot[number]["executions"][number]> = [];
     for (const execution of child.runs) {
       if (execution.policyWork === undefined) return yield* refusal("invalid-decision");
+      // A settled execution can no longer be cancelled or interrupted, so it is not sent to the
+      // plugin; otherwise a long-lived child's history would exhaust the callback budget.
+      if (settledExecutionStatuses.has(execution.status)) continue;
       const activeExecution = active.get(execution.id);
       executions.push({
         key: execution.policyWork.key,

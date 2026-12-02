@@ -206,6 +206,7 @@ import * as ThreadPolicyRouting from "../plugins/ThreadPolicyRouting.ts";
 import * as ThreadPolicyContinuation from "../plugins/ThreadPolicyContinuation.ts";
 import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
 import * as ThreadPolicyPlanner from "../plugins/ThreadPolicyPlanner.ts";
+import { FEATURE_THREAD_RELATED_WORK_LIMIT } from "@t3tools/plugin-api/feature-thread-policy";
 import type * as DomainPlanner from "../plugins/DomainPlanner.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -16649,9 +16650,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   run.rootNodeId === null
                 )
                   return yield* refuse("busy");
-                const requestId = TurnItemId.make(
-                  `turn-item:policy-interrupt:${operation.commandId}`,
-                );
+                // Key the obligation on the requesting command, not only the attempt: a later
+                // request must be able to replace one whose effect failed permanently.
+                const requestId = TurnItemId.make(`turn-item:policy-interrupt:${sourceCommandId}`);
                 const persisted = yield* projectionStore.getTurnItem({
                   threadId: target.childThreadId,
                   itemId: requestId,
@@ -16689,7 +16690,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   thread: child.thread,
                   run,
                   target: interrupt,
-                  effectId: `effect:${operation.commandId}:provider-turn.interrupt-exact`,
+                  effectId: `effect:${sourceCommandId}:provider-turn.interrupt-exact`,
                   events: input.events,
                   effects: input.effects,
                 });
@@ -16729,6 +16730,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               },
             );
             if (existing.messages.length !== 0 || existing.runs.length !== 0)
+              return yield* refuse("invalid-decision");
+            // The key stays reserved after the run that first held it releases its ownership.
+            if (
+              yield* projectionStore.hasThreadPolicyWorkKey({
+                parentThreadId: input.threadId,
+                taskId: target.taskId,
+                owner: operation.policyWork.owner,
+                key: operation.intent.key,
+              })
+            )
               return yield* refuse("invalid-decision");
             const parent = yield* projectionStore.getThread(input.threadId);
             if (exceededDispatchModeLimit(parent, child.thread) !== undefined)
@@ -16837,6 +16848,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       coreRevisions,
       logicalTime: DateTime.formatIso(message.updatedAt),
     });
+    // Count the owned work the way the next snapshot reads it, so a plan cannot open more than
+    // the plugin can later be shown. A thread created in this plan holds nothing yet.
+    const parentCreatedInPlan = (yield* Ref.get(events)).some(
+      (event) => event.type === "thread.created" && event.threadId === command.threadId,
+    );
+    const ownedWorkCount = parentCreatedInPlan
+      ? 0
+      : (yield* projectionStore
+          .getThreadRecords(command.threadId, ["subagents"], {
+            subagentPolicyOwner: {
+              pluginId: pin.binding.kind.pluginId,
+              domainId: routing.declaration.domainId,
+              kindLocalId: pin.binding.kind.localId,
+              kindContractVersion: pin.binding.kind.contractVersion,
+              bindingRevision: pin.binding.revision,
+            },
+            subagentLimit: FEATURE_THREAD_RELATED_WORK_LIMIT + 1,
+          })
+          .pipe(mapDispatchError(command))).subagents.length;
     const relatedWork = yield* Effect.try({
       try: () =>
         ThreadPolicyPlanner.prepareRelatedWork({
@@ -16845,6 +16875,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           parentRunId: parentRun.id,
           intents: domainPlan.write.plan.intents,
+          ownedWorkCount,
           subagents: projection.subagents,
           supportsInitialRelatedWork: pin.supportsInitialRelatedWork,
         }),
