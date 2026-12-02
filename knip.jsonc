@@ -58,6 +58,7 @@
         "src/bin.ts!",
         "src/claude-history-worker.ts!",
         "scripts/cli.ts",
+        "scripts/seed-feature-scoring-smoke.ts",
         "scripts/fetch-expo-schema.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",
         "scripts/update-test-shard-weights.ts",
@@ -182,10 +183,10 @@
     "packages/plugin-thread-context": {
       "includeEntryExports": true,
       "entry": [
-        "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer}.{ts,tsx}!",
+        "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer,scoringClient,scoringServer}.{ts,tsx}!",
       ],
       "ignoreIssues": {
-        "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer}.{ts,tsx}": [
+        "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer,scoringClient,scoringServer}.{ts,tsx}": [
           "exports",
         ],
       },

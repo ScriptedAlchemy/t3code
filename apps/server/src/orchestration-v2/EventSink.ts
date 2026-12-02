@@ -41,6 +41,7 @@ import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 import * as DomainPlanner from "../plugins/DomainPlanner.ts";
+import * as FinalizationContributions from "../plugins/FinalizationContributions.ts";
 const isDomainError = Schema.is(DomainStore.DomainError);
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
@@ -296,6 +297,9 @@ const layerBase: Layer.Layer<
     const featureDomains = Option.getOrUndefined(
       yield* Effect.serviceOption(DomainStore.DomainStore),
     );
+    const finalizations = Option.getOrUndefined(
+      yield* Effect.serviceOption(FinalizationContributions.FinalizationContributions),
+    );
     const threadViewers = yield* ThreadViewers.ThreadViewers;
     const commandReceipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
     const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
@@ -333,6 +337,11 @@ const layerBase: Layer.Layer<
       runOutcomes
         .record(outcomes)
         .pipe(
+          Effect.andThen(
+            finalizations !== undefined && FinalizationContributions.mayFinalize(events)
+              ? effectOutbox.notifyAvailable()
+              : Effect.void,
+          ),
           Effect.andThen(eventStore.publishCommitted(events)),
           Effect.andThen(publishLiveEvents(events)),
         );
@@ -462,9 +471,13 @@ const layerBase: Layer.Layer<
     const applyStoredEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) {
+        const triggers =
+          finalizations === undefined ? [] : yield* finalizations.prepare(storedEvents);
         yield* Effect.forEach(storedEvents, (stored) => projectionStore.apply(stored.event), {
           concurrency: 1,
         });
+        if (finalizations !== undefined && triggers.length > 0)
+          yield* finalizations.enqueue(triggers);
         if (featureDomains !== undefined && storedEvents.length > 0) {
           yield* featureDomains.bumpCoreRevisions(
             storedEvents.map((stored) => stored.event.threadId),
@@ -1470,6 +1483,21 @@ export const layerFromStoresWithDomains = Layer.unwrap(
   Effect.map(DomainStore.DomainStore, (store) =>
     layerBase.pipe(Layer.provide(Layer.succeed(DomainStore.DomainStore, store))),
   ),
+);
+
+export const layerFromStoresWithFeatures = Layer.unwrap(
+  Effect.gen(function* () {
+    const domains = yield* DomainStore.DomainStore;
+    const finalizations = yield* FinalizationContributions.FinalizationContributions;
+    return layerBase.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(DomainStore.DomainStore, domains),
+          Layer.succeed(FinalizationContributions.FinalizationContributions, finalizations),
+        ),
+      ),
+    );
+  }),
 );
 
 export const layer: Layer.Layer<

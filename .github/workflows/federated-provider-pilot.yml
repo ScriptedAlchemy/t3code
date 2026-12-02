@@ -10,6 +10,7 @@ on:
         codex/federated-composer-ui,
         codex/federated-feature-runtime,
         codex/federated-feature-state,
+        codex/federated-domain-transactions,
       ]
     paths:
       - .github/workflows/federated-provider-pilot.yml
@@ -30,6 +31,9 @@ on:
       - apps/server/scripts/check-provider-federation.ts
       - apps/server/scripts/check-feature-federation.ts
       - apps/server/scripts/check-feature-domain-runtime.ts
+      - apps/server/scripts/check-feature-scoring-runtime.ts
+      - apps/server/scripts/seed-feature-scoring-smoke.ts
+      - apps/server/src/mcp/**
       - apps/server/src/auth/RpcAuthorization*
       - apps/server/src/observability/RpcInstrumentation*
       - apps/server/src/ws.test.ts
@@ -37,6 +41,7 @@ on:
       - apps/server/src/persistence/Migrations.ts
       - apps/server/src/persistence/Migrations/121_FeaturePluginState.ts
       - apps/server/src/persistence/Migrations/122_FeatureDomainTransactions.ts
+      - apps/server/src/persistence/Migrations/123_FeatureFinalizationContributions.ts
       - apps/server/src/orchestration-v2/Domain*
       - apps/server/src/orchestration-v2/EffectOutbox*
       - apps/server/src/orchestration-v2/EffectWorker*
@@ -186,6 +191,8 @@ jobs:
           src/plugins/FeatureRuntime.test.ts
           src/plugins/FeatureStateStore.test.ts
           src/plugins/DomainCommit.test.ts
+          src/plugins/GenerationPort.test.ts
+          src/plugins/FinalizationContributions.test.ts
           src/orchestration-v2/PluginTaskWorker.test.ts
           src/orchestration-v2/FoundationPersistence.test.ts
           src/orchestration-v2/EffectWorker.test.ts
@@ -261,6 +268,15 @@ jobs:
           vp test run --config test/feature-ui.vite.config.ts test/feature-ui.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-transaction.browser.test.tsx
+          vp test run --config test/feature-ui.vite.config.ts test/feature-scoring.browser.test.tsx
+
+      - name: Upload federated browser evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: federated-plugin-browser
+          path: apps/web/**/__screenshots__/*.png
+          if-no-files-found: ignore
 
       - name: Verify real feature artifacts, state upgrades, adoption, and retained data
         timeout-minutes: 3
@@ -273,6 +289,10 @@ jobs:
       - name: Commit a real feature transaction and recover its durable task
         timeout-minutes: 3
         run: node apps/server/scripts/check-feature-domain-runtime.ts
+
+      - name: Score a checkpoint through controlled HTTP generation and read it through UI and MCP
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-feature-scoring-runtime.ts
 
       - name: Load the selected Grok Node release and verify host service identity
         timeout-minutes: 3
@@ -375,7 +395,7 @@ jobs:
         run: |
           provider_selection="$(node scripts/provider-plugin-smoke-selection.ts)"
           ui_selection="$(node scripts/composer-plugin-smoke-selection.ts)"
-          feature_selection="$(node scripts/feature-plugin-smoke-selection.ts --transaction)"
+          feature_selection="$(node scripts/feature-plugin-smoke-selection.ts --transaction --scoring)"
           printf 'T3CODE_FEATURE_PLUGINS=%s\n' "$feature_selection" >> "$GITHUB_ENV"
           printf 'T3CODE_UI_PLUGINS=%s\n' "$ui_selection" >> "$GITHUB_ENV"
           printf 'T3CODE_PROVIDER_PLUGINS=%s\n' "$provider_selection" >> "$GITHUB_ENV"
@@ -434,7 +454,7 @@ jobs:
           drain_pid=$!
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
-              --federated-grok --composer-plugins --feature-plugins --feature-transaction-smoke --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/available"
+              --federated-grok --composer-plugins --feature-plugins --feature-transaction-smoke --feature-scoring-smoke --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/available"
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
               --federated-grok --grok-server-unavailable --feature-plugins --feature-server-unavailable \

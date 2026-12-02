@@ -1031,6 +1031,65 @@ describe("durable domain tasks", () => {
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
   );
 
+  it.effect("commits a finalization task before the domain has received any user command", () =>
+    Effect.gen(function* () {
+      const commits = yield* DomainCommit.DomainCommit;
+      const registry = yield* TaskRegistry.TaskRegistry;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* registry.register(yield* register());
+      yield* seedThreads;
+      yield* outbox.enqueue([
+        {
+          id: "first-finalization-task",
+          commandId: CommandId.make("first-finalization-task"),
+          threadId,
+          request: {
+            type: "plugin.task",
+            pluginId,
+            releaseId: "domain-v1",
+            domainId,
+            stateVersion: 1,
+            scope,
+            task: {
+              localId: taskDeclaration.localId,
+              version: taskDeclaration.version,
+              key: "first-finalization-task",
+              serializationKey: "counter-maintenance",
+              payload: { text: "Completed result" },
+            },
+            policy: taskDeclaration,
+          },
+        },
+      ]);
+      const claim = yield* claimTask();
+      const preparation = yield* commits.prepareTask(claim);
+      expect(preparation.snapshot.revision).toBe(0);
+      expect(
+        yield* commits.completeTask({
+          ...preparation,
+          claim,
+          plan: completionPlan(preparation.snapshot, "First task completed"),
+        }),
+      ).toBe(true);
+      expect(Option.getOrThrow(yield* outbox.get(claim.taskId)).status).toBe("succeeded");
+      expect(yield* commits.snapshot({ pluginId, domainId, scope })).toMatchObject({
+        revision: 1,
+        state: { count: 1 },
+      });
+      expect(
+        yield* commits.completeTask({
+          ...preparation,
+          claim,
+          plan: completionPlan(preparation.snapshot, "Duplicate completion"),
+        }),
+      ).toBe(false);
+      expect(yield* commits.snapshot({ pluginId, domainId, scope })).toMatchObject({
+        revision: 1,
+        state: { count: 1 },
+      });
+    }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
+
   it.effect(
     "fences stale leases and generations and atomically settles a task with its outcome",
     () =>
