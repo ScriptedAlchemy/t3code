@@ -580,21 +580,30 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
-  it.effect.each([
-    { label: "missing", raw: undefined, autoPull: false },
-    { label: "valid", raw: '{"defaultAutoPull": true}', autoPull: true },
-  ])("accepts strict settings snapshots for a $label settings file", ({ raw, autoPull }) =>
+  it.effect("reads policy defaults after an external edit without waiting for the watcher", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
       const fs = yield* FileSystem.FileSystem;
-      const serverSettings = yield* ServerSettingsModule.ServerSettingsService;
-      if (raw !== undefined) yield* fs.writeFileString(config.settingsPath, raw);
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const selection: ThreadPolicySelection = {
+        kind: { pluginId: "example/policy", localId: "review", contractVersion: "1" },
+        configVersion: 1,
+        config: { label: "Review" },
+      };
+      const read = service.getDefaultThreadPolicySelection(null);
+      assert.isNull((yield* service.getSettings).defaultThreadPolicySelection);
+      assert.isNull(yield* read);
 
-      const selected = yield* serverSettings.withSettingsSnapshot(
-        (settings) => Effect.succeed(settings.defaultAutoPull),
-        { requireValidFile: true },
+      yield* fs.writeFileString(config.settingsPath, '{"defaultThreadPolicySelection":');
+      const invalid = yield* read.pipe(Effect.result);
+      assert.equal(invalid._tag, "Failure");
+      if (invalid._tag === "Failure") assert.equal(invalid.failure.operation, "read-file");
+
+      yield* fs.writeFileString(
+        config.settingsPath,
+        JSON.stringify({ defaultThreadPolicySelection: selection }),
       );
-      assert.equal(selected, autoPull);
+      assert.deepEqual(yield* read, selection);
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
@@ -3369,23 +3378,10 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.equal(settings.defaultRuntimeMode, "approval-required");
       assert.deepEqual(settings.projectSettingsOverrides, {});
 
-      let snapshotUsed = false;
-      const strict = yield* serverSettings
-        .withSettingsSnapshot(
-          () =>
-            Effect.sync(() => {
-              snapshotUsed = true;
-            }),
-          { requireValidFile: true },
-        )
-        .pipe(Effect.result);
-      assert.equal(strict._tag, "Failure");
-      if (strict._tag === "Failure") {
-        assert.equal(strict.failure.operation, "read-file");
-        assert.equal(strict.failure.settingsPath, serverConfig.settingsPath);
-        assert.instanceOf(strict.failure.cause, Error);
-      }
-      assert.isFalse(snapshotUsed);
+      const strict = yield* serverSettings.getDefaultThreadPolicySelection(null).pipe(Effect.flip);
+      assert.equal(strict.operation, "read-file");
+      assert.equal(strict.settingsPath, serverConfig.settingsPath);
+      assert.instanceOf(strict.cause, Error);
       assert.isFalse(
         yield* serverSettings.withSettingsSnapshot((snapshot) =>
           Effect.succeed(snapshot.defaultAutoPull),

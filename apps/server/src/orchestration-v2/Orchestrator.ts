@@ -13,7 +13,6 @@ import {
   runRanAfter,
   usageLimitBlockedRun,
 } from "@t3tools/shared/orchestrationV2ThreadError";
-import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { threadIssueKeysEqual } from "@t3tools/contracts";
 import { canonicalizeGitCafePullRequestUrl } from "@t3tools/source-control-definitions/registry";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
@@ -1955,24 +1954,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       command.workflowRun !== undefined
     )
       return resolveThreadPolicy(command.threadId, BUILTIN_CHAT_POLICY_BINDING);
-    return serverSettings
-      .withSettingsSnapshot(
-        (settings) =>
-          resolveThreadPolicy(command.threadId, {
-            ...(resolveProjectSettings(settings, command.projectId).settings
-              .defaultThreadPolicySelection ?? BUILTIN_CHAT_POLICY_BINDING),
-            revision: 1,
-          }),
-        { requireValidFile: true },
-      )
-      .pipe(
-        Effect.catchTags({
-          ServerSettingsError: () =>
-            Effect.fail(
-              new ThreadPolicyRefusal({ threadId: command.threadId, reason: "unavailable" }),
-            ),
+    return serverSettings.getDefaultThreadPolicySelection(command.projectId).pipe(
+      Effect.catchTags({
+        ServerSettingsError: () =>
+          Effect.fail(
+            new ThreadPolicyRefusal({ threadId: command.threadId, reason: "unavailable" }),
+          ),
+      }),
+      Effect.flatMap((selection) =>
+        resolveThreadPolicy(command.threadId, {
+          ...(selection ?? BUILTIN_CHAT_POLICY_BINDING),
+          revision: 1,
         }),
-      );
+      ),
+    );
   });
   const runtimePolicy = yield* RuntimePolicyV2;
   const threadForkService = yield* ThreadForkServiceV2;
