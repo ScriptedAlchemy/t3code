@@ -113,6 +113,7 @@
         "test/federation.vite.config.ts",
         "test/composer-ui.vite.config.ts",
         "test/feature-ui.vite.config.ts",
+        "test/feature-web-services.vite.config.ts",
       ],
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still

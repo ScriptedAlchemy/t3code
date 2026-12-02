@@ -86,11 +86,23 @@
     "./service-consumer-server": {
       "types": "./src/serviceConsumerServer.ts",
       "import": "./src/serviceConsumerServer.ts"
+    },
+    "./web-service-metadata": {
+      "types": "./src/webServiceMetadata.ts",
+      "import": "./src/webServiceMetadata.ts"
+    },
+    "./web-service-provider": {
+      "types": "./src/webServiceProvider.ts",
+      "import": "./src/webServiceProvider.ts"
+    },
+    "./web-service-consumer": {
+      "types": "./src/webServiceConsumer.tsx",
+      "import": "./src/webServiceConsumer.tsx"
     }
   },
   "scripts": {
     "typecheck": "effect-tsgo tsrs --noEmit",
-    "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts && rslib build --config rslib.transaction-node.config.ts && rslib build --config rslib.transaction-web.config.ts && rslib build --config rslib.scoring-node.config.ts && rslib build --config rslib.scoring-web.config.ts && rslib build --config rslib.context-notes-node.config.ts && rslib build --config rslib.context-policy-node.config.ts && rslib build --config rslib.thread-policy-node.config.ts && rslib build --config rslib.thread-policy-web.config.ts && rslib build --config rslib.thread-routing-node.config.ts && rslib build --config rslib.thread-continuation-node.config.ts && rslib build --config rslib.service-provider-node.config.ts && rslib build --config rslib.service-consumer-node.config.ts",
+    "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts && rslib build --config rslib.transaction-node.config.ts && rslib build --config rslib.transaction-web.config.ts && rslib build --config rslib.scoring-node.config.ts && rslib build --config rslib.scoring-web.config.ts && rslib build --config rslib.context-notes-node.config.ts && rslib build --config rslib.context-policy-node.config.ts && rslib build --config rslib.thread-policy-node.config.ts && rslib build --config rslib.thread-policy-web.config.ts && rslib build --config rslib.thread-routing-node.config.ts && rslib build --config rslib.thread-continuation-node.config.ts && rslib build --config rslib.service-provider-node.config.ts && rslib build --config rslib.service-consumer-node.config.ts && rslib build --config rslib.web-service-provider.config.ts && rslib build --config rslib.web-service-consumer.config.ts",
     "serve:federation": "node scripts/serve-federation.ts"
   },
   "dependencies": {

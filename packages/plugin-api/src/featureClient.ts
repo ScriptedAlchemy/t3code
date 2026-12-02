@@ -116,11 +116,13 @@ export type FeatureCommandResult<Output, Error> =
 export interface FeatureClient {
   readonly threadPolicy: FeatureThreadPolicyClient;
   /**
-   * Calls a web service the named plugin declared for the mounted scope. A web dependency is
-   * satisfied only by a web provider; a service that needs server data calls the authorized operation RPC.
+   * Calls a web service the named plugin declared for the mounted scope. `localId` is the alias the
+   * plugin declared for this dependency. A web dependency is satisfied only by a web provider; a
+   * service that needs server data calls the authorized operation RPC.
    */
   readonly service: <Input, Output, Error>(
     pluginId: string,
+    localId: string,
     definition: FeatureServiceDefinition<Input, Output, Error>,
     input: Input,
   ) => Promise<FeatureResult<Output, Error>>;

@@ -19,10 +19,16 @@ type RemoteLoader = (release: UiRelease, index: number) => Promise<unknown>;
 
 let initialization = 0;
 
-const loadRemoteUi: RemoteLoader = async (release, index) => {
-  const name = `t3_ui_${index}`;
+// Module Federation caches containers by name on the page, so the name must identify the plugin,
+// not its position in the selection; otherwise a re-initialization at another index reuses a
+// stale container and asks it for an expose it does not have.
+const containerName = (release: UiRelease) =>
+  `t3_ui_${release.pluginId.replace(/[^a-zA-Z0-9_]/g, "_")}`;
+
+const loadRemoteUi: RemoteLoader = async (release) => {
+  const name = containerName(release);
   const federation = createInstance({
-    name: `t3_web_ui_host_${index}`,
+    name: `t3_web_ui_host_${name}`,
     remotes: [
       { name, entry: pluginBrowserEntry(release.artifacts.web.entry, window.location.href) },
     ],

@@ -94,31 +94,38 @@ function reportComposerExtensionError(error: unknown, contributionId: string) {
 }
 
 // One complete sentence per reason; the plugin id is a variable so nothing is composed from fragments.
-const unavailableReasonCopy: Record<UiUnavailableReason, Parameters<MessageResolver>[0]> = {
-  "definition-unavailable": msg(
-    "The {plugin} extension is unavailable because its plugin release could not be loaded.",
-    { plugin: "{plugin}" },
-  ),
-  "dependency-cycle": msg(
-    "The {plugin} extension is unavailable because its services depend on each other in a cycle.",
-    { plugin: "{plugin}" },
-  ),
-  "ambiguous-service": msg(
-    "The {plugin} extension is unavailable because more than one plugin provides a service it needs.",
-    { plugin: "{plugin}" },
-  ),
-  "missing-service": msg(
-    "The {plugin} extension is unavailable because no loaded plugin provides a service it needs.",
-    { plugin: "{plugin}" },
-  ),
-  "unavailable-provider": msg(
-    "The {plugin} extension is unavailable because a plugin providing a service it needs is unavailable.",
-    { plugin: "{plugin}" },
-  ),
-  "acquisition-failed": msg(
-    "The {plugin} extension is unavailable because a service it needs failed to start.",
-    { plugin: "{plugin}" },
-  ),
+const unavailableReasonCopy: Record<
+  UiUnavailableReason,
+  (plugin: string) => Parameters<MessageResolver>[0]
+> = {
+  "definition-unavailable": (plugin) =>
+    msg("The {plugin} extension is unavailable because its plugin release could not be loaded.", {
+      plugin,
+    }),
+  "dependency-cycle": (plugin) =>
+    msg(
+      "The {plugin} extension is unavailable because its services depend on each other in a cycle.",
+      { plugin },
+    ),
+  "ambiguous-service": (plugin) =>
+    msg(
+      "The {plugin} extension is unavailable because more than one plugin provides a service it needs.",
+      { plugin },
+    ),
+  "missing-service": (plugin) =>
+    msg(
+      "The {plugin} extension is unavailable because no loaded plugin provides a service it needs.",
+      { plugin },
+    ),
+  "unavailable-provider": (plugin) =>
+    msg(
+      "The {plugin} extension is unavailable because a plugin providing a service it needs is unavailable.",
+      { plugin },
+    ),
+  "acquisition-failed": (plugin) =>
+    msg("The {plugin} extension is unavailable because a service it needs failed to start.", {
+      plugin,
+    }),
 };
 
 /**
@@ -141,7 +148,7 @@ function UnavailableExtensionsNotice() {
     <p data-testid="unavailable-extensions" role="status">
       {withheld.map((diagnostic) => (
         <span key={diagnostic.pluginId}>
-          {m(unavailableReasonCopy[diagnostic.unavailable!], { plugin: diagnostic.pluginId })}
+          {m(unavailableReasonCopy[diagnostic.unavailable!](diagnostic.pluginId))}
         </span>
       ))}
     </p>

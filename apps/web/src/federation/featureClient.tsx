@@ -309,12 +309,13 @@ function createHostFeatureClient(
   };
   const service: FeatureClient["service"] = async <Input, Output, Error>(
     pluginId: string,
+    localId: string,
     definition: FeatureServiceDefinition<Input, Output, Error>,
     input: Input,
   ): Promise<FeatureResult<Output, Error>> => {
     if (services === null || container === null)
       return { ok: false, code: "unavailable", retryable: false };
-    const request = resolveFeatureService(definition.id, definition).pipe(
+    const request = resolveFeatureService(localId, definition).pipe(
       Effect.provideService(FeatureServices, container.bind(services, pluginId)),
       Effect.flatMap((binding) =>
         binding.status === "bound"
