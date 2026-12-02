@@ -277,7 +277,7 @@ const approvedDestination = {
   name: McpServerName.make("approved-integration"),
   target: "https://integration.example.test/mcp",
 } as const;
-const fileDestination = (threadId: ThreadId, turnItemId: string) =>
+const fileDestination = (threadId: ThreadId, turnItemId: TurnItemId) =>
   ({ kind: "secret-file", threadId, turnItemId }) as const;
 
 const consumeApproved = (
