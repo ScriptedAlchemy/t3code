@@ -1008,3 +1008,81 @@ it.effect.each([3, 4])(
       );
     }),
 );
+
+it.effect("a deferred-only cancellation spares claimable and running steers", () =>
+  Effect.gen(function* () {
+    const outboxLayer = EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
+    const steerRequest: EffectOutbox.OrchestrationEffectRequestV2 = {
+      type: "provider-turn.steer",
+      providerSessionId: oldSessionId,
+      providerThreadId,
+      providerTurnId,
+      messageId: MessageId.make("message:steer"),
+    };
+    const effectId = (name: string) => `effect:${name}`;
+    yield* Effect.gen(function* () {
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      // A running effect blocks every later claim on its thread, so the held steer gets its own.
+      const heldThreadId = ThreadId.make("thread:effect-worker-held-steer");
+      yield* outbox.enqueue([
+        {
+          id: effectId("deferred"),
+          commandId: CommandId.make("deferred"),
+          threadId,
+          request: steerRequest,
+        },
+        {
+          id: effectId("claimable"),
+          commandId: CommandId.make("claimable"),
+          threadId,
+          request: steerRequest,
+        },
+        {
+          id: effectId("running"),
+          commandId: CommandId.make("running"),
+          threadId: heldThreadId,
+          request: steerRequest,
+        },
+      ]);
+      // Claim the first steer, then park it the way a policy refusal does: put back with a delay.
+      const first = yield* outbox.claimNext({ workerId: "worker:deferred" });
+      assert.isTrue(Option.isSome(first));
+      assert.strictEqual(Option.getOrThrow(first).id, effectId("deferred"));
+      assert.isTrue(
+        yield* outbox.deferFenced({
+          effectId: effectId("deferred"),
+          workerId: "worker:deferred",
+          attemptCount: Option.getOrThrow(first).attemptCount,
+          delayMs: 30_000,
+        }),
+      );
+      // The next claim skips the parked steer's thread entirely: its claimable steer is blocked
+      // behind the parked one, which is what blocks Stop's interrupt, and lands on the other thread.
+      const held = yield* outbox.claimNext({ workerId: "worker:running" });
+      assert.isTrue(Option.isSome(held));
+      assert.strictEqual(Option.getOrThrow(held).id, effectId("running"));
+
+      for (const target of [threadId, heldThreadId]) {
+        const cancelled = yield* outbox.cancelUnsettled({
+          threadId: target,
+          effectTypes: ["provider-turn.steer"],
+          deferredOnly: true,
+          reason: "Run was stopped.",
+        });
+        assert.deepEqual(cancelled, target === threadId ? [effectId("deferred")] : []);
+      }
+      assert.strictEqual(
+        Option.getOrThrow(yield* outbox.get(effectId("deferred"))).status,
+        "cancelled",
+      );
+      assert.strictEqual(
+        Option.getOrThrow(yield* outbox.get(effectId("claimable"))).status,
+        "pending",
+      );
+      assert.strictEqual(
+        Option.getOrThrow(yield* outbox.get(effectId("running"))).status,
+        "running",
+      );
+    }).pipe(Effect.provide(Layer.fresh(outboxLayer)));
+  }),
+);

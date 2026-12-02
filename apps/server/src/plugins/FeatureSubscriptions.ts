@@ -156,7 +156,13 @@ const make = Effect.gen(function* () {
       const encoded = yield* encodeFrame(frame).pipe(Effect.mapError(() => failure("internal")));
       if (utf8.encode(encoded).byteLength > PLUGIN_SUBSCRIPTION_MAX_BYTES) {
         if (read.events.length > 0) return resync("overflow");
-        return yield* failure("internal");
+        // Only the snapshot is left, so replay cannot help. The plugin can still shrink its
+        // domain through commands, which need no subscription, and then resubscribe.
+        return yield* new PluginSubscriptionError({
+          requestId: input.requestId,
+          code: "oversized",
+          retryable: true,
+        });
       }
       const validated = yield* decodeFrame(frame).pipe(Effect.mapError(() => failure("internal")));
       previous = position;

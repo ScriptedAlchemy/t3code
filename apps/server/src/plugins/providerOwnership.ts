@@ -16,6 +16,8 @@ const encodeOwners = Schema.encodeEffect(OwnersJson);
 
 export const reserveProviderOwnership = Effect.fn("ProviderPlugins.reserveOwnership")(function* (
   selection: ProviderPluginSelection,
+  /** Owners a loaded artifact just described; they replace what the ledger retained. */
+  declaredOwners?: ReadonlyArray<ProviderOwnership>,
 ) {
   return yield* reservePluginOwnership({
     fileName: "provider-plugin-owners.json",
@@ -24,7 +26,7 @@ export const reserveProviderOwnership = Effect.fn("ProviderPlugins.reserveOwners
     plan: (retained) =>
       planProviderOwnership(
         selection,
-        retained,
+        declaredOwners ?? retained,
         BUILT_IN_DRIVERS.map((driver) => driver.driverKind),
       ),
   }).pipe(Effect.mapError((cause) => new ProviderPluginError({ stage: "ownership", cause })));
