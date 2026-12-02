@@ -115,12 +115,17 @@ export const layer = Layer.effect(
 
     const makeRequest = Effect.fn("ContextCoordinator.makeRequest")(function* (input: ContextTurn) {
       const { threadId, projectId, ...turn } = input;
+      // The prompt's size only matters to a plugin that will receive it. Without a contributor for
+      // this phase nothing reads the text, and the replay key does not include it, so the host's
+      // own input limit governs and the plugin-facing cap must not reject the turn.
+      const shown = hasContributorsFor(input.phase);
       const request = yield* decodeRequest({
         ...turn,
+        text: shown ? input.text : "",
         scope: { environmentId, projectId, threadId },
       }).pipe(Effect.mapError(() => new ContextPreparationError({ reason: "invalid-input" })));
       Object.freeze(request.scope);
-      return Object.freeze(request);
+      return Object.freeze(shown ? request : { ...request, text: input.text });
     });
 
     const call = <A>(

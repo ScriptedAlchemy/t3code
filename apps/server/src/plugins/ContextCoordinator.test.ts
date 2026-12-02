@@ -205,6 +205,82 @@ const classifyFailure = (error: ProviderFailure) =>
   error.kind === "refused" ? ("unsent" as const) : ("uncertain" as const);
 
 describe("coordinated plugin context", () => {
+  it.effect("accepts a long prompt on a server with no context contributors", () =>
+    Effect.gen(function* () {
+      const { coordinator, store } = yield* harness([]);
+      const longText = "x".repeat(256_001);
+      const turn = {
+        projectId: scope.projectId,
+        threadId: scope.threadId,
+        runId: RunId.make("run:long"),
+        attemptId: RunAttemptId.make("attempt:long"),
+        messageId: MessageId.make("message:long"),
+        providerThreadId: ProviderThreadId.make("provider-thread:context-coordinator"),
+        phase: "start" as const,
+        text: longText,
+      };
+      yield* coordinator.checkReplay(turn);
+      expect(yield* coordinator.hasContributors("start")).toBe(false);
+      const sent: string[] = [];
+      expect(
+        yield* coordinator.deliver(
+          { turn, budgetBytes: 65_536, isCurrent: Effect.succeed(true) },
+          (context) =>
+            Effect.sync(() => {
+              sent.push(context);
+            }),
+          classifyFailure,
+        ),
+      ).toBe(undefined);
+      expect(sent).toEqual([""]);
+      // No contributor ran, so nothing about the prompt needs journaling.
+      expect(yield* store.read(scope)).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps a long prompt out of the journal after its last contributor is disabled", () =>
+    Effect.gen(function* () {
+      const { coordinator, store, registry } = yield* harness([
+        source({ pluginId: "example/policy", items: [item("policy", "Policy.")] }),
+      ]);
+      const sent: string[] = [];
+      const send = (context: string) =>
+        Effect.sync(() => {
+          sent.push(context);
+        });
+      // The first attempt is refused before the provider, so the same turn may be retried.
+      yield* coordinator
+        .deliver(
+          input("retry"),
+          () => Effect.fail(new ProviderFailure({ kind: "refused" })),
+          classifyFailure,
+        )
+        .pipe(Effect.result);
+      expect((yield* store.read(scope)).map((receipt) => receipt.status)).toEqual(["unsent"]);
+      yield* registry.configure({ format: 1, plugins: [] });
+      const longText = "x".repeat(256_001);
+      const turn = {
+        projectId: scope.projectId,
+        threadId: scope.threadId,
+        runId: RunId.make("run:retry"),
+        attemptId: RunAttemptId.make("attempt:retry"),
+        messageId: MessageId.make("message:retry"),
+        providerThreadId: ProviderThreadId.make("provider-thread:context-coordinator"),
+        phase: "start" as const,
+        text: longText,
+      };
+      yield* coordinator.checkReplay(turn);
+      yield* coordinator.deliver(
+        { turn, budgetBytes: 65_536, isCurrent: Effect.succeed(true) },
+        send,
+        classifyFailure,
+      );
+      expect(sent).toEqual([""]);
+      const receipts = yield* store.read(scope);
+      expect(receipts.map((receipt) => receipt.status).sort()).toEqual(["accepted", "unsent"]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect.each([
     { policy: "required", when: "collect" },
     { policy: "optional", when: "collect" },
