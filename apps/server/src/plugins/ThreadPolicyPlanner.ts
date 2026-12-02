@@ -102,6 +102,33 @@ function workOwner(
   };
 }
 
+/**
+ * The snapshot entries a plan's control intents point at. A proposal stays valid while unrelated
+ * children settle; only a targeted child whose captured state changed makes it stale.
+ */
+export function referencedRelatedWork(
+  intents: ReadonlyArray<FeatureHostIntent>,
+  relatedWork: FeatureThreadRelatedWorkSnapshot | undefined,
+): FeatureThreadRelatedWorkSnapshot {
+  if (relatedWork === undefined) return [];
+  return intents.flatMap((intent) => {
+    if (
+      intent.type !== "related-work.enqueue" &&
+      intent.type !== "related-work.cancel" &&
+      intent.type !== "related-work.interrupt"
+    )
+      return [];
+    const { target } = intent;
+    return relatedWork.filter(
+      (work) =>
+        work.target.parentRunId === target.parentRunId &&
+        work.target.taskId === target.taskId &&
+        work.target.childThreadId === target.childThreadId &&
+        work.target.key === target.key,
+    );
+  });
+}
+
 export function prepareRelatedWorkOperations(input: {
   readonly binding: ThreadPolicyBinding;
   readonly domainId: string;
