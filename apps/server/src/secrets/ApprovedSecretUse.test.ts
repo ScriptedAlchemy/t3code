@@ -702,8 +702,10 @@ it.effect("delivery is bound to one concrete destination and hands it to the sin
       const id = yield* approve;
       // Without a destination the approval cannot be consumed at all.
       const unbound = yield* service
-        .deliver({ approvalId: id, ref, projectId, delivery: "secretRef", caller }, () =>
-          Effect.die("an unbound delivery reached the sink"),
+        .deliver(
+          // Deliberately unbound: the type is cast because this is the attack being refused.
+          { approvalId: id, ref, projectId, delivery: "secretRef", caller } as never,
+          () => Effect.die("an unbound delivery reached the sink"),
         )
         .pipe(Effect.flip);
       assert.equal(unbound.reason, "ref_unavailable");
