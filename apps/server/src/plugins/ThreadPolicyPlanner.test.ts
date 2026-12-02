@@ -12,7 +12,11 @@ import {
 } from "@t3tools/contracts";
 import type { FeatureThreadRelatedWork } from "@t3tools/plugin-api/feature-thread-policy";
 
-import { prepareRelatedWork, prepareRelatedWorkOperations } from "./ThreadPolicyPlanner.ts";
+import {
+  prepareRelatedWork,
+  prepareRelatedWorkOperations,
+  referencedRelatedWork,
+} from "./ThreadPolicyPlanner.ts";
 
 const binding: ThreadPolicyBinding = {
   kind: { pluginId: "fixture.policy", localId: "review", contractVersion: "1" },
@@ -27,6 +31,7 @@ const input = {
   parentRunId: RunId.make("policy-parent-run"),
   supportsInitialRelatedWork: false,
   intents: [{ type: "related-work.create", key: "review", task: "Review this change." }] as const,
+  ownedWorkCount: 0,
   subagents: [],
 };
 
@@ -67,6 +72,20 @@ describe("thread policy related-work planning", () => {
       { ...input, threadId: ThreadId.make("other-parent") },
     ].map((variant) => prepareRelatedWork(variant)[0]!.commandId);
     expect(new Set([first.commandId, ...variants]).size).toBe(variants.length + 1);
+  });
+
+  it("refuses a plan that would open more owned work than the snapshot can hold", () => {
+    const many = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        type: "related-work.create" as const,
+        key: `review-${index}`,
+        task: "Review this change.",
+      }));
+    expect(prepareRelatedWork({ ...input, intents: many(31) })).toHaveLength(31);
+    expect(() => prepareRelatedWork({ ...input, intents: many(32) })).toThrow();
+    expect(prepareRelatedWork({ ...input, intents: many(1), ownedWorkCount: 30 })).toHaveLength(1);
+    expect(() => prepareRelatedWork({ ...input, intents: many(2), ownedWorkCount: 30 })).toThrow();
+    expect(prepareRelatedWork({ ...input, intents: [], ownedWorkCount: 31 })).toHaveLength(0);
   });
 
   it("rejects duplicate keys only for the exact owned parent episode", () => {
@@ -217,6 +236,46 @@ describe("thread policy related-work planning", () => {
           relatedWork: [{ ...work, executions: [{ ...execution, status }] }],
         }),
       ).toThrowError(expect.objectContaining({ _tag: "ThreadPolicyRefusal", reason: "busy" }));
+  });
+
+  it("keeps a proposal valid while unrelated children settle and stale only for a targeted child", () => {
+    const sibling = {
+      target: {
+        ...target,
+        taskId: NodeId.make("sibling-task"),
+        childThreadId: ThreadId.make("sibling-child"),
+      },
+      status: "running" as const,
+      executions: [],
+    };
+    const captured = [sibling, { ...work, executions: [] }];
+    const settled = [
+      { ...sibling, status: "completed" as const },
+      { ...work, executions: [] },
+    ];
+    const create = [{ type: "related-work.create", key: "review", task: "Review." }] as const;
+    expect(referencedRelatedWork(create, captured)).toEqual([]);
+    expect(referencedRelatedWork(create, settled)).toEqual([]);
+    const enqueueIntent = { ...enqueue, key: "revision-one" };
+    const referenced = referencedRelatedWork([enqueueIntent], captured);
+    expect(referenced).toEqual([{ ...work, executions: [] }]);
+    expect(referencedRelatedWork([enqueueIntent], settled)).toEqual(referenced);
+    const targetedChange = [
+      sibling,
+      {
+        ...work,
+        executions: [
+          {
+            key: "revision-one",
+            runId: RunId.make("queued-run"),
+            messageId: MessageId.make("queued-message"),
+            status: "queued" as const,
+          },
+        ],
+      },
+    ];
+    expect(referencedRelatedWork([enqueueIntent], targetedChange)).not.toEqual(referenced);
+    expect(referencedRelatedWork([enqueueIntent], undefined)).toEqual([]);
   });
 
   it("binds interruption to the captured active attempt and keeps its operation stable across decisions", () => {

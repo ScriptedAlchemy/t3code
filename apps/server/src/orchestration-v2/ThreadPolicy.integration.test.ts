@@ -10,6 +10,8 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderThreadId,
+  ProviderTurnId,
   ThreadId,
   type OrchestrationV2Command,
   type RunId,
@@ -23,7 +25,10 @@ import { checkpointWorkspace } from "@t3tools/provider-testing/replayWorkspace";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -881,6 +886,232 @@ it.effect(
       assert.deepEqual(policy.availability, { available: false, reason: "unavailable" });
     }).pipe(Effect.provide(layerRuntime("thread-policy-queue")), Effect.scoped),
 );
+
+it.effect("a delegated child starts its own binding history at revision 1", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const scope = yield* activate();
+    const parent = create("policy-delegated-parent", selection);
+    yield* orchestrator.dispatch(parent);
+    yield* orchestrator.dispatch({
+      type: "thread.policy.rebind",
+      commandId: CommandId.make("policy-delegated-parent:rebind"),
+      threadId: parent.threadId,
+      expectedBindingRevision: 1,
+      selection: BUILTIN_CHAT_POLICY_BINDING,
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.policy.rebind",
+      commandId: CommandId.make("policy-delegated-parent:rebind-again"),
+      threadId: parent.threadId,
+      expectedBindingRevision: 2,
+      selection,
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("policy-delegated-parent:message"),
+      threadId: parent.threadId,
+      createdBy: "user",
+      creationSource: "web",
+      messageId: MessageId.make("policy-delegated-parent:message"),
+      text: "Review the change with a helper",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    });
+    const parentRun = (yield* orchestrator.getThreadProjection(parent.threadId)).runs.at(-1)!;
+    yield* orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("policy-delegated-parent:delegate"),
+      parentThreadId: parent.threadId,
+      parentRunId: parentRun.id,
+      parentNodeId: parentRun.rootNodeId!,
+      task: "Review the helper change",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const childThreadId = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!
+      .childThreadId!;
+    assert.deepEqual((yield* orchestrator.getThreadPolicy({ threadId: parent.threadId })).binding, {
+      ...selection,
+      revision: 3,
+    });
+    assert.deepEqual((yield* orchestrator.getThreadPolicy({ threadId: childThreadId })).binding, {
+      ...selection,
+      revision: 1,
+    });
+    yield* Scope.close(scope, Exit.void);
+  }).pipe(Effect.provide(layerRuntime("thread-policy-delegated")), Effect.scoped),
+);
+const liveTurnAdapter = (
+  events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>,
+  cwd: string,
+  steers: MessageId[],
+  interrupts: ProviderTurnId[],
+) => {
+  const driver = ProviderDriverKind.make("codex");
+  return {
+    instanceId: providerInstanceId,
+    driver,
+    getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
+    planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
+    openSession: (input) =>
+      Effect.map(DateTime.now, (now) => ({
+        instanceId: providerInstanceId,
+        driver,
+        providerSessionId: input.providerSessionId,
+        providerSession: {
+          id: input.providerSessionId,
+          driver,
+          providerInstanceId,
+          status: "ready",
+          cwd,
+          model: modelSelection.model,
+          capabilities: CodexProviderCapabilitiesV2,
+          createdAt: now,
+          updatedAt: now,
+          lastError: null,
+        },
+        events: Stream.fromQueue(events),
+        ensureThread: ({ threadId }) =>
+          Effect.succeed({
+            id: ProviderThreadId.make(`provider-thread:${threadId}`),
+            driver,
+            providerInstanceId,
+            providerSessionId: input.providerSessionId,
+            appThreadId: threadId,
+            ownerNodeId: null,
+            nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
+            nativeConversationHeadRef: null,
+            status: "idle",
+            firstRunOrdinal: null,
+            lastRunOrdinal: null,
+            handoffIds: [],
+            forkedFrom: null,
+            createdAt: now,
+            updatedAt: now,
+          }),
+        resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
+        startTurn: (turn) =>
+          Effect.gen(function* () {
+            const now = yield* DateTime.now;
+            yield* Queue.offer(events, {
+              type: "provider_turn.updated",
+              driver,
+              providerTurn: {
+                id: ProviderTurnId.make(`provider-turn:${turn.attemptId}`),
+                providerThreadId: turn.providerThread.id,
+                nodeId: turn.rootNodeId,
+                runAttemptId: turn.attemptId,
+                nativeTurnRef: { driver, nativeId: `native:${turn.attemptId}`, strength: "strong" },
+                ordinal: turn.providerTurnOrdinal,
+                status: "running",
+                startedAt: now,
+                completedAt: null,
+              },
+            });
+          }),
+        steerTurn: ({ message }) => Effect.sync(() => void steers.push(message.messageId)),
+        interruptTurn: ({ providerTurnId }) =>
+          Effect.sync(() => void interrupts.push(providerTurnId)),
+        respondToRuntimeRequest: () => Effect.die("unused"),
+        readThreadSnapshot: () => Effect.die("unused"),
+        rollbackThread: () => Effect.die("unused"),
+        forkThread: () => Effect.die("unused"),
+      })),
+  } satisfies ProviderAdapter.ProviderAdapterV2["Service"];
+};
+
+it.effect("Stop interrupts a live turn behind a steer its policy refused", () =>
+  Effect.gen(function* () {
+    const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
+    const cwd = yield* checkpointWorkspace("thread-policy-steer-stop");
+    const steers: MessageId[] = [];
+    const interrupts: ProviderTurnId[] = [];
+    const layerRuntime = ProviderReplayHarness.layerWithRegistry(
+      { name: "thread-policy-steer-stop" },
+      ProviderAdapterRegistry.layerSingle(liveTurnAdapter(events, cwd, steers, interrupts)),
+      { runEffectWorker: false },
+    ).pipe(Layer.provideMerge(ThreadPolicyRegistry.layer));
+    return yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const scope = yield* activate();
+      const threadId = create("policy-steer-stop", selection).threadId;
+      yield* orchestrator.dispatch(create("policy-steer-stop", selection));
+      yield* orchestrator.dispatch({
+        type: "message.dispatch",
+        commandId: CommandId.make("policy-steer-stop:first"),
+        threadId,
+        createdBy: "user",
+        creationSource: "web",
+        messageId: MessageId.make("policy-steer-stop:first"),
+        text: "Start the first turn",
+        attachments: [],
+        dispatchMode: { type: "start_immediately" },
+      });
+      yield* worker.drain();
+      yield* orchestrator.streamStoredEvents.pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.threadId === threadId &&
+            event.type === "provider-turn.updated" &&
+            event.payload.status === "running",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+      );
+      const running = yield* orchestrator.getThreadProjection(threadId);
+      const liveRun = Option.getOrThrow(
+        Option.fromUndefinedOr(running.runs.find((run) => run.status === "running")),
+      );
+      const turn = Option.getOrThrow(
+        Option.fromUndefinedOr(running.providerTurns.find((turn) => turn.status === "running")),
+      );
+
+      const steer = (id: string) =>
+        orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make(id),
+          threadId,
+          createdBy: "user",
+          creationSource: "web",
+          messageId: MessageId.make(id),
+          text: "Steer the running turn",
+          attachments: [],
+          dispatchMode: { type: "steer_active", targetRunId: liveRun.id },
+        });
+      yield* steer("policy-steer-stop:accepted");
+      yield* worker.drain();
+      assert.deepEqual(steers, [MessageId.make("policy-steer-stop:accepted")]);
+
+      yield* steer("policy-steer-stop:refused");
+      yield* Scope.close(scope, Exit.void);
+      yield* worker.drain();
+      assert.deepEqual(steers, [MessageId.make("policy-steer-stop:accepted")]);
+      assert.deepEqual(interrupts, []);
+
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("policy-steer-stop:stop"),
+        threadId,
+      });
+      const drained = yield* Effect.forkChild(worker.drain());
+      yield* TestClock.adjust("2 seconds");
+      yield* Fiber.join(drained);
+      assert.deepEqual(interrupts, [turn.id]);
+      const stopped = yield* orchestrator.getThreadProjection(threadId);
+      assert.strictEqual(stopped.runs.find((run) => run.id === liveRun.id)?.status, "interrupted");
+      yield* register(declaration);
+      yield* TestClock.adjust("30 seconds");
+      yield* worker.drain();
+      assert.deepEqual(steers, [MessageId.make("policy-steer-stop:accepted")]);
+    }).pipe(Effect.provide(layerRuntime));
+  }),
+);
+
 it.effect(
   "Stop interrupts a live turn behind a policy-blocked steer and replay preserves later work",
   () =>

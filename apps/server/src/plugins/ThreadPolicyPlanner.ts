@@ -11,7 +11,10 @@ import {
   type ThreadPolicyRunWork,
 } from "@t3tools/contracts";
 import type { FeatureHostIntent } from "@t3tools/plugin-api/feature-domain";
-import type { FeatureThreadRelatedWorkSnapshot } from "@t3tools/plugin-api/feature-thread-policy";
+import {
+  FEATURE_THREAD_RELATED_WORK_LIMIT,
+  type FeatureThreadRelatedWorkSnapshot,
+} from "@t3tools/plugin-api/feature-thread-policy";
 
 import { stableId } from "./DomainPlanner.ts";
 
@@ -100,6 +103,33 @@ function workOwner(
     bindingRevision: binding.revision,
     key,
   };
+}
+
+/**
+ * The snapshot entries a plan's control intents point at. A proposal stays valid while unrelated
+ * children settle; only a targeted child whose captured state changed makes it stale.
+ */
+export function referencedRelatedWork(
+  intents: ReadonlyArray<FeatureHostIntent>,
+  relatedWork: FeatureThreadRelatedWorkSnapshot | undefined,
+): FeatureThreadRelatedWorkSnapshot {
+  if (relatedWork === undefined) return [];
+  return intents.flatMap((intent) => {
+    if (
+      intent.type !== "related-work.enqueue" &&
+      intent.type !== "related-work.cancel" &&
+      intent.type !== "related-work.interrupt"
+    )
+      return [];
+    const { target } = intent;
+    return relatedWork.filter(
+      (work) =>
+        work.target.parentRunId === target.parentRunId &&
+        work.target.taskId === target.taskId &&
+        work.target.childThreadId === target.childThreadId &&
+        work.target.key === target.key,
+    );
+  });
 }
 
 export function prepareRelatedWorkOperations(input: {
@@ -213,6 +243,8 @@ export function prepareRelatedWork(input: {
   readonly parentRunId: RunId;
   readonly supportsInitialRelatedWork: boolean;
   readonly intents: ReadonlyArray<FeatureHostIntent>;
+  /** Open owned subagents the parent already holds, counted the way the snapshot reads them. */
+  readonly ownedWorkCount: number;
   readonly subagents: ReadonlyArray<
     Pick<OrchestrationV2Subagent, "threadId" | "runId" | "origin" | "policyOwnership">
   >;
@@ -263,5 +295,9 @@ export function prepareRelatedWork(input: {
       ),
     });
   }
+  // The next parent send builds its snapshot from at most FEATURE_THREAD_RELATED_WORK_LIMIT owned
+  // targets; admitting more would make every later send fail before the plugin runs.
+  if (input.ownedWorkCount + prepared.length > FEATURE_THREAD_RELATED_WORK_LIMIT)
+    throw new Error("A policy plan would open more owned work than the snapshot can hold.");
   return prepared;
 }

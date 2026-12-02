@@ -219,6 +219,9 @@ overrides:
   # zod 3 has a high advisory (GHSA-mrhx-c7xc-m3w5) fixed only in 4.6.6. @vercel/config only
   # builds a z.object of z.string().regex() and calls parse, which zod 4 keeps unchanged.
   "@vercel/config>zod": 4.6.7
+  # @rsbuild/core's tilde range drifts to a release whose @rspack/binding-wasm32-wasi pins
+  # @emnapi/core 2.0.0-beta.4, outside @napi-rs/wasm-runtime@1.2.7's peer range.
+  "@rspack/core": 2.3.4
 
 packageExtensions:
   "@clerk/expo@*":

@@ -2,6 +2,7 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   BUILTIN_CHAT_POLICY_BINDING,
   CommandId,
+  EnvironmentId,
   EventId,
   type ThreadPullRequestLink,
   type OrchestrationV2DomainEvent,
@@ -621,6 +622,85 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
       } else {
         expect(next).toBe(projection);
       }
+    });
+  });
+
+  describe("partial timeline", () => {
+    it("keeps a retained pending policy notice and lands its later decision below the watermark", () => {
+      const approval = {
+        id: "review-approval:retained",
+        scope: {
+          environmentId: EnvironmentId.make("environment"),
+          projectId: ProjectId.make("project"),
+          threadId,
+        },
+        sourceCommandId: CommandId.make("review-command"),
+        binding: BUILTIN_CHAT_POLICY_BINDING,
+        digest: "review-digest",
+        summary: "Run the proposed review.",
+        requestedAt: "2026-06-20T00:00:00.000Z",
+        expiresAt: "2026-06-21T00:00:00.000Z",
+        status: "pending",
+      } as const;
+      const noticeBase = {
+        id: TurnItemId.make("notice:retained"),
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 10,
+        status: "completed" as const,
+        title: "Approval requested",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        message: approval.summary,
+        level: "info" as const,
+      };
+      const pendingNotice: OrchestrationV2TurnItem = {
+        ...noticeBase,
+        type: "system_notice",
+        policyApproval: approval,
+      };
+      const laterReply = commandItem("item-later", "later", 5_000_002);
+      const row = (item: OrchestrationV2TurnItem, position: number) => ({
+        position,
+        visibility: "local" as const,
+        sourceThreadId: threadId,
+        sourceItemId: item.id,
+        item,
+      });
+      // The snapshot retained the notice below the window start; the watermark sits above it.
+      const snapshot: OrchestrationV2ThreadProjection = {
+        ...emptyProjection,
+        turnItems: [pendingNotice, laterReply],
+        visibleTurnItems: [row(pendingNotice, 0), row(laterReply, 1)],
+      };
+      const decided: OrchestrationV2TurnItem = {
+        ...noticeBase,
+        type: "system_notice",
+        policyApproval: { ...approval, status: "approved" },
+      };
+      const next = applyOrchestrationV2ProjectionEvent(
+        snapshot,
+        {
+          id: "event-notice-decided",
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: decided,
+        } as OrchestrationV2DomainEvent,
+        { partialTimeline: true, latestLocalTurnOrdinal: 5_000_002 },
+      );
+
+      expect(next?.visibleTurnItems.map((row) => row.sourceItemId)).toEqual([
+        pendingNotice.id,
+        laterReply.id,
+      ]);
+      expect(next?.visibleTurnItems[0]?.item).toBe(decided);
     });
   });
 
