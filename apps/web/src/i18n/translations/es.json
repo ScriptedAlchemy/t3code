@@ -13253,5 +13253,11 @@
   "9c3cadd160139f46": "The provider was not saved. Check the settings and try again.",
   "a4a2e0534e01bf2c": "This secret provider is unavailable. The saved reference is retained.",
   "e001044a680a0f91": "Add an available secret provider, then pick it as the source of a provider variable.",
-  "5afab7c9258a168d": "{label} is unavailable. Saved configuration and references are retained."
+  "5afab7c9258a168d": "{label} is unavailable. Saved configuration and references are retained.",
+  "5cd5fa10c3d3d8a0": "La acción del navegador falló",
+  "7ca37528d3a0f9e3": "Otro espectador está controlando esta página",
+  "606a8bd515f26288": "No tienes permiso para controlar esta vista previa",
+  "c5efc735d7b2cb13": "No se puede abrir esa dirección",
+  "9a314783c8663efd": "Esta vista previa cambió. Inténtalo de nuevo",
+  "e6fc03b77af2e41f": "Acción del navegador no disponible"
 }

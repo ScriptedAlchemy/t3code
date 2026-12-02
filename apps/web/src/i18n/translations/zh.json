@@ -13273,5 +13273,11 @@
   "9c3cadd160139f46": "The provider was not saved. Check the settings and try again.",
   "a4a2e0534e01bf2c": "This secret provider is unavailable. The saved reference is retained.",
   "e001044a680a0f91": "Add an available secret provider, then pick it as the source of a provider variable.",
-  "5afab7c9258a168d": "{label} is unavailable. Saved configuration and references are retained."
+  "5afab7c9258a168d": "{label} is unavailable. Saved configuration and references are retained.",
+  "5cd5fa10c3d3d8a0": "浏览器操作失败",
+  "7ca37528d3a0f9e3": "另一位查看者正在控制此页面",
+  "606a8bd515f26288": "你没有控制此预览的权限",
+  "c5efc735d7b2cb13": "无法打开该地址",
+  "9a314783c8663efd": "此预览已更改。请重试",
+  "e6fc03b77af2e41f": "浏览器操作不可用"
 }
