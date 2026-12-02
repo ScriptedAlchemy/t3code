@@ -3,6 +3,7 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EventId,
+  MessageId,
   type NodeId,
   ProviderDriverKind,
   ProviderTurnId,
@@ -27,6 +28,7 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as DomainStore from "../plugins/DomainStore.ts";
@@ -1289,6 +1291,284 @@ it.effect(
         Effect.provide(
           layerRuntime("child-work-interrupt-continuation", undefined, provider.layer),
         ),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("refuses a plan that would open more owned children than the snapshot can hold", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+    let creates = 0;
+    const createMany = (input: FeatureThreadRoutingInput): ReturnType<typeof route> => ({
+      type: "augment",
+      plan: plan(
+        decodeState(input.snapshot.state).count + 1,
+        Array.from({ length: creates }, (_, index) => ({
+          type: "related-work.create" as const,
+          key: `review-${index}`,
+          task: "Review the change",
+        })),
+      ),
+    });
+    yield* activate(createMany);
+    yield* createProject();
+
+    creates = 32;
+    const crowded = create("child-work-crowded");
+    const refusal = yield* orchestrator.dispatch(crowded).pipe(Effect.flip);
+    assert.strictEqual(refusal._tag, "ThreadPolicyRefusal");
+    if (refusal._tag === "ThreadPolicyRefusal")
+      assert.strictEqual(refusal.reason, "invalid-decision");
+    assert.isTrue(Option.isNone(yield* receipts.getByCommandId(crowded.commandId)));
+    const missing = yield* orchestrator.getThreadProjection(crowded.threadId).pipe(Effect.flip);
+    assert.strictEqual(missing._tag, "OrchestratorProjectionError");
+
+    creates = 31;
+    const full = create("child-work-full");
+    yield* orchestrator.dispatch(full);
+    const parent = yield* orchestrator.getThreadProjection(full.threadId);
+    assert.strictEqual(parent.subagents.length, 31);
+    creates = 0;
+    const followUp = send(full.threadId, "child-work-full:follow", "Keep reviewing");
+    yield* orchestrator.dispatch(followUp);
+    assert.strictEqual(
+      (yield* orchestrator.getThreadProjection(full.threadId)).subagents.length,
+      31,
+    );
+  }).pipe(Effect.provide(layerRuntime("child-work-crowded")), Effect.scoped),
+);
+
+it.effect(
+  "a new request can interrupt an attempt whose earlier exact interrupt failed permanently",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* makeControlledProvider(providerInstanceId, { failExactFor: 5 });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const active = yield* seedActivePolicyExecution("child-work-interrupt-exhausted", provider);
+        const first = send(active.parentId, "child-work:interrupt-exhausted", "interrupt");
+        yield* orchestrator.dispatch(first);
+        const exactEffects = (commandId: CommandId) =>
+          outbox
+            .listByCommandId(commandId)
+            .pipe(
+              Effect.map((effects) =>
+                effects.filter((effect) => effect.request.type === "provider-turn.interrupt-exact"),
+              ),
+            );
+        for (let attempt = 1; attempt <= 5; attempt++) {
+          yield* worker.drain();
+          yield* TestClock.adjust("1 minutes");
+        }
+        const exhausted = yield* exactEffects(first.commandId);
+        assert.lengthOf(exhausted, 1);
+        assert.strictEqual(exhausted[0]?.status, "failed");
+        assert.strictEqual((yield* Ref.get(provider.exactCalls)).length, 5);
+        const stillRunning = yield* orchestrator.getThreadProjection(active.childId);
+        assert.strictEqual(
+          stillRunning.runs.find((run) => run.id === active.run.id)?.status,
+          "running",
+        );
+
+        const second = send(active.parentId, "child-work:interrupt-exhausted-again", "interrupt");
+        yield* orchestrator.dispatch(second);
+        const fresh = yield* exactEffects(second.commandId);
+        assert.lengthOf(fresh, 1);
+        assert.strictEqual(fresh[0]?.status, "pending");
+        const afterSequence = yield* sink.latestSequence({ threadId: active.childId });
+        yield* worker.drain();
+        yield* awaitRunStatus(active.childId, active.run.id, "interrupted", afterSequence);
+        assert.strictEqual((yield* Ref.get(provider.exactCalls)).length, 6);
+        const after = yield* orchestrator.getThreadProjection(active.childId);
+        assert.strictEqual(
+          after.attempts.find((attempt) => attempt.id === active.attempt.id)?.status,
+          "interrupted",
+        );
+        assert.lengthOf(
+          after.turnItems.filter(
+            (item) => item.type === "system_notice" && item.policyInterrupt !== undefined,
+          ),
+          2,
+        );
+      }).pipe(
+        Effect.provide(layerRuntime("child-work-interrupt-exhausted", undefined, provider.layer)),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "keeps the key of a released initial execution reserved when its message predates the key fix",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* makeSteerableProvider();
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sql = yield* SqlClient.SqlClient;
+        const active = yield* seedActivePolicyExecution(
+          "child-work-legacy-initial",
+          provider,
+          undefined,
+          "initial",
+        );
+        // A run created before the key fix derived its message from the creating command, not the key.
+        const legacyMessageId = MessageId.make(
+          `message:delegated-task:${active.run.policyWork?.commandId}`,
+        );
+        yield* sql`UPDATE orchestration_v2_projection_messages SET message_id = ${legacyMessageId}
+        WHERE message_id = ${active.run.userMessageId}`;
+        yield* sql`UPDATE orchestration_v2_projection_runs
+        SET payload_json = json_set(payload_json, '$.userMessageId', ${legacyMessageId})
+        WHERE run_id = ${active.run.id}`;
+        yield* orchestrator.dispatch(
+          steer(active.childId, "child-work:legacy-steer", "Keep going", active.run.id),
+        );
+        yield* worker.drain();
+        const steered = yield* orchestrator.getThreadProjection(active.childId);
+        assert.strictEqual(
+          steered.runs.find((run) => run.id === active.run.id)?.policyWork,
+          undefined,
+        );
+
+        const collision = send(active.parentId, "child-work:legacy-collision", "enqueue-initial");
+        const result = yield* orchestrator.dispatch(collision).pipe(Effect.result);
+        assert.isTrue(
+          Result.isFailure(result),
+          "The policy reused the key reserved for a legacy initial execution.",
+        );
+        if (Result.isFailure(result)) {
+          assert.strictEqual(result.failure._tag, "ThreadPolicyRefusal");
+          if (result.failure._tag === "ThreadPolicyRefusal")
+            assert.strictEqual(result.failure.reason, "invalid-decision");
+        }
+      }).pipe(Effect.provide(layerRuntime("child-work-legacy-initial", undefined, provider.layer)));
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect("shows the plugin only the owned executions it can still control", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const seen: Array<Array<{ readonly key: string; readonly status: string }>> = [];
+    let round = 0;
+    yield* activate((input) => {
+      seen.push(
+        (input.relatedWork ?? []).flatMap((work) =>
+          work.executions.map((execution) => ({
+            key: execution.key,
+            status: execution.status,
+          })),
+        ),
+      );
+      const work = input.relatedWork?.find((entry) => entry.target.key === "review");
+      if (input.command.text === "create") {
+        return {
+          type: "augment",
+          plan: plan(1, [
+            { type: "related-work.create", key: "review", task: "Review the change" },
+          ]),
+        };
+      }
+      if (input.command.text.startsWith("enqueue-") && work !== undefined) {
+        return {
+          type: "augment",
+          plan: plan(decodeState(input.snapshot.state).count + 1, [
+            {
+              type: "related-work.enqueue",
+              target: work.target,
+              key: `follow-up-${round++}`,
+              text: "Review the follow-up",
+            },
+          ]),
+        };
+      }
+      return { type: "augment", plan: plan(decodeState(input.snapshot.state).count + 1, []) };
+    });
+    yield* createProject();
+    const created = create("child-work-settled");
+    yield* orchestrator.dispatch(created);
+    const parentId = created.threadId;
+    const childId = (yield* orchestrator.getThreadProjection(parentId)).subagents[0]!
+      .childThreadId!;
+    for (let index = 0; index < 3; index++) {
+      yield* orchestrator.dispatch(
+        send(parentId, `child-work:settled-enqueue-${index}`, `enqueue-${index}`),
+      );
+      const child = yield* orchestrator.getThreadProjection(childId);
+      const queued = child.runs.find((run) => run.policyWork?.key === `follow-up-${index}`)!;
+      yield* orchestrator.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make(`child-work:settled-cancel-${index}`),
+        threadId: childId,
+        runId: queued.id,
+      });
+    }
+    const child = yield* orchestrator.getThreadProjection(childId);
+    assert.strictEqual(child.runs.filter((run) => run.status === "cancelled").length, 3);
+    seen.length = 0;
+    yield* orchestrator.dispatch(send(parentId, "child-work:settled-final", "anything-else"));
+    const visible = seen.at(-1) ?? [];
+    assert.deepEqual(
+      visible.filter((execution) => execution.status === "cancelled"),
+      [],
+      "Settled executions the plugin cannot control were sent to the plugin.",
+    );
+  }).pipe(Effect.provide(layerRuntime("child-work-settled")), Effect.scoped),
+);
+
+it.effect(
+  "a user restart with new input releases the initial execution but keeps its key reserved",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* makeControlledProvider(providerInstanceId);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const active = yield* seedActivePolicyExecution(
+          "child-work-initial-restarted",
+          provider,
+          undefined,
+          "initial",
+        );
+        const before = yield* orchestrator.getThreadProjection(active.childId);
+        const beforeRun = before.runs.find((run) => run.id === active.run.id);
+        assert.strictEqual(beforeRun?.policyWork?.key, "initial");
+        assert.strictEqual(beforeRun?.policyWork?.origin, "create");
+        yield* orchestrator.dispatch({
+          ...send(active.childId, "child-work:initial-restart", "Start over with this input"),
+          dispatchMode: { type: "restart_active", targetRunId: active.run.id },
+        });
+        yield* worker.drain();
+        const restarted = yield* orchestrator.getThreadProjection(active.childId);
+        const restartedRun = restarted.runs.find((run) => run.id === active.run.id);
+        assert.notStrictEqual(restartedRun?.activeAttemptId, active.attempt.id);
+        assert.strictEqual(restartedRun?.policyWork, undefined);
+        assert.strictEqual(
+          restarted.messages.find((message) => message.id === beforeRun?.userMessageId)?.text,
+          before.messages.find((message) => message.id === beforeRun?.userMessageId)?.text,
+        );
+
+        const collision = send(
+          active.parentId,
+          "child-work:restarted-collision",
+          "enqueue-initial",
+        );
+        const result = yield* orchestrator.dispatch(collision).pipe(Effect.result);
+        assert.isTrue(
+          Result.isFailure(result),
+          "The policy reused the key reserved for the restarted initial execution.",
+        );
+        if (Result.isFailure(result)) {
+          assert.strictEqual(result.failure._tag, "ThreadPolicyRefusal");
+          if (result.failure._tag === "ThreadPolicyRefusal")
+            assert.strictEqual(result.failure.reason, "invalid-decision");
+        }
+        assert.deepEqual(yield* orchestrator.getThreadProjection(active.childId), restarted);
+      }).pipe(
+        Effect.provide(layerRuntime("child-work-initial-restarted", undefined, provider.layer)),
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

@@ -7,6 +7,8 @@ import {
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import { ProviderDriverCatalog } from "./provider/ProviderDriverCatalog.ts";
 import { loadProviderPlugins } from "./plugins/providerPlugins.ts";
+import { reserveProviderOwnership } from "./plugins/providerOwnership.ts";
+import { restoreProviderSecretFields } from "./settingsSecrets.ts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
@@ -1960,6 +1962,64 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           Effect.provideService(ProviderDriverCatalog, catalog),
         );
       }),
+  );
+
+  it.effect(
+    "keeps a contributed driver's secret fields classified after a cold start without its artifact",
+    () => {
+      const config = ServerConfig.layerTest(process.cwd(), {
+        prefix: "t3code-cold-start-secrets-test-",
+      });
+      return Effect.gen(function* () {
+        const { driverKind, selection, remote } = contributedProviderFixture("contributedProvider");
+        // A previous run loaded the plugin and recorded what it owns, and which of its config
+        // fields are secrets, in the ledger.
+        const previous = yield* loadProviderPlugins(selection, () => Promise.resolve(remote));
+        yield* reserveProviderOwnership(selection, previous.owners);
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const ledger = yield* fs.readFileString(`${stateDir}/provider-plugin-owners.json`);
+        assert.deepInclude(JSON.parse(ledger), {
+          pluginId: "example/contributed",
+          localId: "contributedProvider",
+          driverKind,
+          secretFields: ["apiKey"],
+        });
+
+        // This run starts with the artifact unavailable; only the ledger survives. The catalog
+        // layer restores the ledger's classification before any settings are read or written.
+        const owners = yield* reserveProviderOwnership(selection);
+        restoreProviderSecretFields(owners);
+        const catalog = yield* loadProviderPlugins(selection, () =>
+          Promise.reject(new Error("artifact unavailable")),
+        );
+        assert.isFalse(catalog.providerPlugins[0]?.available);
+
+        yield* Effect.gen(function* () {
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+          const { settingsPath } = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const instance = ProviderInstanceId.make("cold-start");
+          const saved = yield* service.updateSettings({
+            providerInstances: {
+              [instance]: { driver: driverKind, config: { apiKey: "cold-start-key" } },
+            },
+          });
+          assert.propertyVal(saved.providerInstances[instance]?.config, "apiKey", "cold-start-key");
+          const stored = yield* fs.readFileString(settingsPath);
+          assert.notInclude(stored, "cold-start-key");
+          const client = ServerSettingsModule.redactServerSettingsForClient(saved, {
+            secretReferences: true,
+          });
+          assert.deepInclude(client.providerInstances[instance]?.config, {
+            apiKey: SECRET_REDACTED,
+          });
+        }).pipe(
+          Effect.provide(layerServerSettingsWithSecrets()),
+          Effect.provideService(ProviderDriverCatalog, catalog),
+        );
+      }).pipe(Effect.provide(config));
+    },
   );
 
   it.effect(
@@ -4298,8 +4358,13 @@ it.effect("publishes edits made before the restored settings watch is registered
       );
       yield* TestClock.adjust("1 second");
 
-      const published = yield* changes.pipe(Stream.runHead);
-      assert.equal(Option.getOrThrow(published).responseStreamingMode, "paragraph");
+      // Switching to the replaced directory revalidates once before the edit lands; the edit is
+      // what must be published, so wait for that value rather than the first change.
+      const published = yield* changes.pipe(
+        Stream.filter((settings) => settings.responseStreamingMode === "paragraph"),
+        Stream.runHead,
+      );
+      assert.isTrue(Option.isSome(published));
     }).pipe(Effect.provide(settingsLayer));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

@@ -13265,5 +13265,12 @@
   "e337774c658f30b0": "No se puede mostrar la vista previa",
   "e60b3936c5e2190b": "Vista previa no disponible",
   "ed1bff963af166ae": "Observación actual",
-  "ed539c309e15c5fb": "Vista previa desconectada"
+  "ed539c309e15c5fb": "Vista previa desconectada",
+  "7ad7abdc1372a10e": "Chat integrado",
+  "73a19bc973ca1953": "Predeterminado de la distribución",
+  "b713182cc941adbc": "Predeterminado de la distribución (no declarado por este servidor)",
+  "1b60aa553743c7ac": "Tipo de hilo predeterminado",
+  "4a4e76a251690f78": "El tipo de hilo de agente con el que empiezan los nuevos hilos de este proyecto.",
+  "5b7d40adc2756651": "El tipo de hilo de agente con el que empiezan los nuevos hilos. Los proyectos pueden omitirlo.",
+  "51465af892534408": "Restablecer el tipo de hilo predeterminado"
 }

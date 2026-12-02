@@ -13270,5 +13270,12 @@
   "e337774c658f30b0": "Não foi possível exibir a prévia",
   "e60b3936c5e2190b": "Prévia indisponível",
   "ed1bff963af166ae": "Observação atual",
-  "ed539c309e15c5fb": "Prévia desconectada"
+  "ed539c309e15c5fb": "Prévia desconectada",
+  "7ad7abdc1372a10e": "Chat integrado",
+  "73a19bc973ca1953": "Padrão da distribuição",
+  "b713182cc941adbc": "Padrão da distribuição (não declarado por este servidor)",
+  "1b60aa553743c7ac": "Tipo de thread padrão",
+  "4a4e76a251690f78": "O tipo de thread de agente com o qual novas threads neste projeto começam.",
+  "5b7d40adc2756651": "O tipo de thread de agente com o qual novas threads começam. Os projetos podem substituí-lo.",
+  "51465af892534408": "Redefinir tipo de thread padrão"
 }

@@ -13270,5 +13270,12 @@
   "e337774c658f30b0": "Vorschau kann nicht angezeigt werden",
   "e60b3936c5e2190b": "Vorschau nicht verfügbar",
   "ed1bff963af166ae": "Aktuelle Aufnahme",
-  "ed539c309e15c5fb": "Verbindung zur Vorschau unterbrochen"
+  "ed539c309e15c5fb": "Verbindung zur Vorschau unterbrochen",
+  "7ad7abdc1372a10e": "Integrierter Chat",
+  "73a19bc973ca1953": "Standard der Distribution",
+  "b713182cc941adbc": "Standard der Distribution (von diesem Server nicht deklariert)",
+  "1b60aa553743c7ac": "Standard-Thread-Typ",
+  "4a4e76a251690f78": "Die Art von Agent-Thread, mit der neue Threads in diesem Projekt starten.",
+  "5b7d40adc2756651": "Die Art von Agent-Thread, mit der neue Threads starten. Projekte können sie überschreiben.",
+  "51465af892534408": "Standard-Thread-Typ zurücksetzen"
 }

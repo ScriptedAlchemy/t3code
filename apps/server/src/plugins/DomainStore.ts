@@ -1,4 +1,5 @@
 import {
+  PLUGIN_SUBSCRIPTION_MAX_BYTES,
   PLUGIN_SUBSCRIPTION_MAX_EVENTS,
   PluginOperationJson,
   PluginOperationScope,
@@ -369,24 +370,49 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
             `;
             if (anchors.length === 0) return { ...base, resync: "expired" as const };
           }
-          const rows = yield* sql<{ cursor: number; observation_json: string }>`
-            SELECT cursor, observation_json FROM plugin_domain_events
-            WHERE plugin_id = ${identity.pluginId} AND domain_id = ${identity.domainId}
-              AND thread_id = ${identity.scope.threadId} AND cursor > ${after.position}
-            ORDER BY cursor LIMIT ${PLUGIN_SUBSCRIPTION_MAX_EVENTS + 1}
+          // Bound the replay by bytes inside SQLite so an oversized catch-up never leaves the
+          // database only to be refused; one row past either bound marks the overflow.
+          const rows = yield* sql<{
+            cursor: number;
+            observation_json: string | null;
+            overflow: number;
+          }>`
+            WITH replay AS (
+              SELECT cursor, observation_json,
+                SUM(length(CAST(observation_json AS BLOB))) OVER (ORDER BY cursor) AS bytes
+              FROM plugin_domain_events
+              WHERE plugin_id = ${identity.pluginId} AND domain_id = ${identity.domainId}
+                AND thread_id = ${identity.scope.threadId} AND cursor > ${after.position}
+              ORDER BY cursor LIMIT ${PLUGIN_SUBSCRIPTION_MAX_EVENTS + 1}
+            )
+            SELECT cursor,
+              CASE WHEN bytes <= ${PLUGIN_SUBSCRIPTION_MAX_BYTES} THEN observation_json END AS observation_json,
+              bytes > ${PLUGIN_SUBSCRIPTION_MAX_BYTES} AS overflow
+            FROM replay WHERE bytes <= ${PLUGIN_SUBSCRIPTION_MAX_BYTES} OR cursor = (
+              SELECT MIN(cursor) FROM replay WHERE bytes > ${PLUGIN_SUBSCRIPTION_MAX_BYTES}
+            )
           `;
-          if (rows.length > PLUGIN_SUBSCRIPTION_MAX_EVENTS)
+          if (
+            rows.some((row) => row.overflow === 1) ||
+            rows.length > PLUGIN_SUBSCRIPTION_MAX_EVENTS
+          )
             return { ...base, resync: "overflow" as const };
-          const events = yield* Effect.forEach(rows, (row) =>
-            decodeObservation(row.observation_json).pipe(
-              Effect.flatMap((event) =>
-                sameScope(event.scope, identity.scope)
-                  ? Effect.succeed({ ...event, cursor: row.cursor })
-                  : Effect.fail(
-                      new DomainError({ operation: "read-feed", reason: "invalid-scope" }),
-                    ),
-              ),
+          const events = yield* Effect.forEach(
+            rows.flatMap((row) =>
+              row.observation_json === null
+                ? []
+                : [{ cursor: row.cursor, observation_json: row.observation_json }],
             ),
+            (row) =>
+              decodeObservation(row.observation_json).pipe(
+                Effect.flatMap((event) =>
+                  sameScope(event.scope, identity.scope)
+                    ? Effect.succeed({ ...event, cursor: row.cursor })
+                    : Effect.fail(
+                        new DomainError({ operation: "read-feed", reason: "invalid-scope" }),
+                      ),
+                ),
+              ),
           );
           return { ...base, events };
         },

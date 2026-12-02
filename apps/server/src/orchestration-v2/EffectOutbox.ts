@@ -719,6 +719,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               : sql`effect_type IN ${sql.in(input.effectTypes)}
                   AND ${input.preservePolicyAdmission ? sql`(${policyAdmissionState(true)}) IS NULL` : sql`1 = 1`}`;
           const now = DateTime.formatIso(yield* DateTime.now);
+          const deferredOnly = "deferredOnly" in input && input.deferredOnly === true;
           const rows = yield* sql<{ readonly effect_id: string }>`
             UPDATE orchestration_v2_effect_outbox
             SET
@@ -729,7 +730,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               last_error = ${input.reason}
             WHERE thread_id = ${input.threadId}
               AND ${
-                "deferredOnly" in input && input.deferredOnly
+                deferredOnly
                   ? sql`status = 'pending' AND available_at > ${now}`
                   : sql`status IN ('pending', 'running')`
               }

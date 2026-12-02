@@ -13278,5 +13278,12 @@
   "e337774c658f30b0": "Unable to display preview",
   "e60b3936c5e2190b": "Preview unavailable",
   "ed1bff963af166ae": "Current observation",
-  "ed539c309e15c5fb": "Preview disconnected"
+  "ed539c309e15c5fb": "Preview disconnected",
+  "7ad7abdc1372a10e": "Built-in chat",
+  "73a19bc973ca1953": "Distribution default",
+  "b713182cc941adbc": "Distribution default (not declared by this server)",
+  "1b60aa553743c7ac": "Default thread type",
+  "4a4e76a251690f78": "The kind of agent thread new threads in this project start as.",
+  "5b7d40adc2756651": "The kind of agent thread new threads start as. Projects can override it.",
+  "51465af892534408": "Reset default thread type to default"
 }

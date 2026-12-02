@@ -13277,5 +13277,12 @@
   "e337774c658f30b0": "Det gick inte att visa förhandsvisningen",
   "e60b3936c5e2190b": "Förhandsvisningen är inte tillgänglig",
   "ed1bff963af166ae": "Aktuell bild",
-  "ed539c309e15c5fb": "Förhandsvisningen frånkopplad"
+  "ed539c309e15c5fb": "Förhandsvisningen frånkopplad",
+  "7ad7abdc1372a10e": "Inbyggd chatt",
+  "73a19bc973ca1953": "Distributionens standard",
+  "b713182cc941adbc": "Distributionens standard (inte deklarerad av den här servern)",
+  "1b60aa553743c7ac": "Standardtrådtyp",
+  "4a4e76a251690f78": "Den typ av agenttråd som nya trådar i det här projektet startar som.",
+  "5b7d40adc2756651": "Den typ av agenttråd som nya trådar startar som. Projekt kan åsidosätta den.",
+  "51465af892534408": "Återställ standardtrådtyp"
 }

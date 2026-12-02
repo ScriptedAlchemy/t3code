@@ -1946,6 +1946,9 @@ export const layerWsRpc = (
           ...(providerPlugins === undefined ? {} : { providerPlugins }),
           featurePlugins: featureRuntime.catalog,
           pluginPreviews: featurePreviews !== undefined,
+          ...(featureRuntime.distributionThreadPolicyDefault === undefined
+            ? {}
+            : { distributionThreadPolicyDefault: featureRuntime.distributionThreadPolicyDefault }),
           ...discovery,
           observability: {
             logsDirectoryPath: config.logsDir,

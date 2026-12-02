@@ -13278,5 +13278,12 @@
   "e337774c658f30b0": "Nie można wyświetlić podglądu",
   "e60b3936c5e2190b": "Podgląd niedostępny",
   "ed1bff963af166ae": "Bieżący obraz",
-  "ed539c309e15c5fb": "Podgląd rozłączony"
+  "ed539c309e15c5fb": "Podgląd rozłączony",
+  "7ad7abdc1372a10e": "Wbudowany czat",
+  "73a19bc973ca1953": "Domyślna dystrybucji",
+  "b713182cc941adbc": "Domyślna dystrybucji (nie zadeklarowana przez ten serwer)",
+  "1b60aa553743c7ac": "Domyślny typ wątku",
+  "4a4e76a251690f78": "Rodzaj wątku agenta, od którego zaczynają się nowe wątki w tym projekcie.",
+  "5b7d40adc2756651": "Rodzaj wątku agenta, od którego zaczynają się nowe wątki. Projekty mogą go zastąpić.",
+  "51465af892534408": "Zresetuj domyślny typ wątku"
 }

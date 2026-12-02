@@ -5880,5 +5880,9 @@
       },
       "t": "p"
     }
-  }
+  },
+  "7ad7abdc1372a10e": "Built-in chat",
+  "73a19bc973ca1953": "Distribution default",
+  "b713182cc941adbc": "Distribution default (not declared by this server)",
+  "1b60aa553743c7ac": "Default thread type"
 }

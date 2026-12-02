@@ -13270,5 +13270,12 @@
   "e337774c658f30b0": "Impossible d’afficher l’aperçu",
   "e60b3936c5e2190b": "Aperçu indisponible",
   "ed1bff963af166ae": "Observation actuelle",
-  "ed539c309e15c5fb": "Aperçu déconnecté"
+  "ed539c309e15c5fb": "Aperçu déconnecté",
+  "7ad7abdc1372a10e": "Chat intégré",
+  "73a19bc973ca1953": "Valeur par défaut de la distribution",
+  "b713182cc941adbc": "Valeur par défaut de la distribution (non déclarée par ce serveur)",
+  "1b60aa553743c7ac": "Type de fil par défaut",
+  "4a4e76a251690f78": "Le type de fil d'agent avec lequel les nouveaux fils de ce projet démarrent.",
+  "5b7d40adc2756651": "Le type de fil d'agent avec lequel les nouveaux fils démarrent. Les projets peuvent le remplacer.",
+  "51465af892534408": "Réinitialiser le type de fil par défaut"
 }
