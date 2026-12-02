@@ -409,7 +409,7 @@ patchedDependencies:
   '@ff-labs/fff-node@0.11.0': 93f62a76399b435a76588b2bef237db0a1e85880c1ac0d0759c416e9cc579252
   '@generaltranslation/format@0.1.9': 5712dc73770a30134376f9ef883e1a2e1814f007f95532725ba5ecc7b7812db3
   '@legendapp/list@3.9.0': c25646442029896901845e418ade4eaebb33cc101dc3bb4a38201f6923cf5e67
-  '@module-federation/metro@2.9.5': 79b8b45ef8d989f9443ef54098dce118c7bb30408b6aadee6acfa0f84a7600de
+  '@module-federation/metro@2.9.5': 57971f5f7b805978649ab4252b82d2c2714d0e8629144e497a23b526554f1dcc
   '@muse-code/sdk@1.4.6': 7b495b607fc5d76b444c7c4d58821e839726a30e6f3c53564f0d59f2d5b42101
   '@pierre/diffs@1.7.0-beta.4': 7edcdd484a99c7ec0b2667499c4cb21d113ec9bea1f8570c0b0a030d33bbf1cd
   '@react-native-menu/menu@2.0.0': 6872ba71b9847c5a0210b1b896923dadc3860faedfe28d9f062bcedfe786ef1d
@@ -870,7 +870,7 @@ importers:
         version: 4.1.6(patch_hash=f87ba071dd4f5cfa3b1ba14d5d59363e64372cd49af4d8282c322939e6bf3af2)(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.1)(@vitest/ui@5.1.1)(@volar/typescript@2.4.28(typescript@6.0.3))(bufferutil@4.1.0)(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(utf-8-validate@6.0.6)(yaml@2.9.0)
       '@module-federation/metro':
         specifier: 2.9.5
-        version: 2.9.5(patch_hash=79b8b45ef8d989f9443ef54098dce118c7bb30408b6aadee6acfa0f84a7600de)(@babel/types@7.29.8)(bufferutil@4.1.0)(metro-config@0.87.1(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(metro-file-map@0.87.1(supports-color@8.1.1))(metro-resolver@0.87.1)(metro-source-map@0.87.1(supports-color@8.1.1))(metro@0.87.1(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0)(typescript@6.0.3)(utf-8-validate@6.0.6)
+        version: 2.9.5(patch_hash=57971f5f7b805978649ab4252b82d2c2714d0e8629144e497a23b526554f1dcc)(@babel/types@7.29.8)(bufferutil@4.1.0)(metro-config@0.87.1(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(metro-file-map@0.87.1(supports-color@8.1.1))(metro-resolver@0.87.1)(metro-source-map@0.87.1(supports-color@8.1.1))(metro@0.87.1(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0)(typescript@6.0.3)(utf-8-validate@6.0.6)
       '@module-federation/runtime':
         specifier: 2.9.5
         version: 2.9.5
@@ -1946,7 +1946,7 @@ importers:
         version: 7.29.8
       '@module-federation/metro':
         specifier: 2.9.5
-        version: 2.9.5(patch_hash=79b8b45ef8d989f9443ef54098dce118c7bb30408b6aadee6acfa0f84a7600de)(@babel/types@7.29.8)(bufferutil@4.1.0)(metro-config@0.87.1(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(metro-file-map@0.87.1(supports-color@8.1.1))(metro-resolver@0.87.1)(metro-source-map@0.87.1(supports-color@8.1.1))(metro@0.87.1(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0)(typescript@6.0.3)(utf-8-validate@6.0.6)
+        version: 2.9.5(patch_hash=57971f5f7b805978649ab4252b82d2c2714d0e8629144e497a23b526554f1dcc)(@babel/types@7.29.8)(bufferutil@4.1.0)(metro-config@0.87.1(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(metro-file-map@0.87.1(supports-color@8.1.1))(metro-resolver@0.87.1)(metro-source-map@0.87.1(supports-color@8.1.1))(metro@0.87.1(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0)(typescript@6.0.3)(utf-8-validate@6.0.6)
       '@types/react':
         specifier: 'catalog:'
         version: 19.3.0
@@ -16822,7 +16822,7 @@ snapshots:
       - utf-8-validate
       - vue-tsc
 
-  '@module-federation/metro@2.9.5(patch_hash=79b8b45ef8d989f9443ef54098dce118c7bb30408b6aadee6acfa0f84a7600de)(@babel/types@7.29.8)(bufferutil@4.1.0)(metro-config@0.87.1(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(metro-file-map@0.87.1(supports-color@8.1.1))(metro-resolver@0.87.1)(metro-source-map@0.87.1(supports-color@8.1.1))(metro@0.87.1(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0)(typescript@6.0.3)(utf-8-validate@6.0.6)':
+  '@module-federation/metro@2.9.5(patch_hash=57971f5f7b805978649ab4252b82d2c2714d0e8629144e497a23b526554f1dcc)(@babel/types@7.29.8)(bufferutil@4.1.0)(metro-config@0.87.1(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(metro-file-map@0.87.1(supports-color@8.1.1))(metro-resolver@0.87.1)(metro-source-map@0.87.1(supports-color@8.1.1))(metro@0.87.1(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(react@19.3.0)(typescript@6.0.3)(utf-8-validate@6.0.6)':
     dependencies:
       '@babel/types': 7.29.8
       '@expo/metro-runtime': 5.0.5(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(bufferutil@4.1.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))(@types/react@19.3.0)(bufferutil@4.1.0)(react@19.3.0)(supports-color@8.1.1)(utf-8-validate@6.0.6))

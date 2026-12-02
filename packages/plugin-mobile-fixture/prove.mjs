@@ -48,6 +48,9 @@ const context = NodeVM.createContext({
   setTimeout,
   clearTimeout,
   Response,
+  __METRO_GLOBAL_PREFIX__: "t3NativeProofHost",
+  __DEV__: true,
+  __EARLY_SHARED__: ["host-share"],
 });
 const loaded = new Set();
 async function evaluateBundle(url) {
@@ -109,6 +112,17 @@ const result = await Effect.runPromise(
   Effect.scoped(Effect.flatMap(featureService.acquire, (invoke) => invoke("T3 Code"))),
 );
 NodeAssert.equal(result, "Hello, T3 Code!");
+NodeAssert.equal(
+  context.__METRO_GLOBAL_PREFIX__,
+  "t3NativeProofHost",
+  "remote changed the host prefix",
+);
+NodeAssert.equal(context.__DEV__, true, "remote changed the host dev flag");
+NodeAssert.deepEqual(
+  context.__EARLY_SHARED__,
+  ["host-share"],
+  "remote changed the host share list",
+);
 NodeAssert.deepEqual([...loaded].sort(), [
   "exposed/component.bundle",
   "exposed/service.bundle",

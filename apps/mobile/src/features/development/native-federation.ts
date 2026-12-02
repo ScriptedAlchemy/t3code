@@ -66,8 +66,7 @@ export async function loadNativeFederationFixture() {
     ) {
       return fallback(url);
     }
-    // Static remotes have no HMR endpoint. Evaluate them in this module's scope to keep
-    // the remote Metro prelude's variables separate from the host Metro prelude.
+    // Static remotes have no HMR endpoint. The remote serializer scopes its Metro prelude.
     const source = await (await fetchFixture(url)).text();
     // oxlint-disable-next-line no-eval -- The development fixture serves the Metro container as JS.
     eval(source);

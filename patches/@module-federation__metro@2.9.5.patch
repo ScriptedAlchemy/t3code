@@ -76,7 +76,7 @@ index 3f9ae46..b12a4f4 100644
          'bundle-mf-remote'
      ];
 diff --git a/dist/plugin/index.js b/dist/plugin/index.js
-index 8c21bc5..2c6bc69 100644
+index 8c21bc5..859fffe 100644
 --- a/dist/plugin/index.js
 +++ b/dist/plugin/index.js
 @@ -116,7 +116,7 @@ function augmentConfig(config, federationOptions, extraOptions) {
@@ -84,12 +84,12 @@ index 8c21bc5..2c6bc69 100644
          serializer: {
              ...config.serializer,
 -            customSerializer: (0, external_serializer_js_namespaceObject.getModuleFederationSerializer)(options, (0, external_helpers_js_namespaceObject.isUsingMFBundleCommand)(), manifestPath, manifestOptions),
-+            customSerializer: (0, external_serializer_js_namespaceObject.getModuleFederationSerializer)(options, (0, external_helpers_js_namespaceObject.isUsingMFBundleCommand)(), manifestPath, manifestOptions, isHost ? config.serializer.customSerializer : undefined),
++            customSerializer: (0, external_serializer_js_namespaceObject.getModuleFederationSerializer)(options, (0, external_helpers_js_namespaceObject.isUsingMFBundleCommand)(), manifestPath, manifestOptions, { hostSerializer: isHost ? config.serializer.customSerializer : undefined, isRemote }),
              getModulesRunBeforeMainModule: (entryFilePath)=>{
                  if (flags.unstable_patchInitializeCore) return config.serializer.getModulesRunBeforeMainModule(entryFilePath);
                  if (isRemote) return [];
 diff --git a/dist/plugin/index.mjs b/dist/plugin/index.mjs
-index 6354a13..89341ca 100644
+index 6354a13..3e43b1f 100644
 --- a/dist/plugin/index.mjs
 +++ b/dist/plugin/index.mjs
 @@ -75,7 +75,7 @@ function augmentConfig(config, federationOptions, extraOptions) {
@@ -97,7 +97,7 @@ index 6354a13..89341ca 100644
          serializer: {
              ...config.serializer,
 -            customSerializer: getModuleFederationSerializer(options, isUsingMFBundleCommand(), manifestPath, manifestOptions),
-+            customSerializer: getModuleFederationSerializer(options, isUsingMFBundleCommand(), manifestPath, manifestOptions, isHost ? config.serializer.customSerializer : undefined),
++            customSerializer: getModuleFederationSerializer(options, isUsingMFBundleCommand(), manifestPath, manifestOptions, { hostSerializer: isHost ? config.serializer.customSerializer : undefined, isRemote }),
              getModulesRunBeforeMainModule: (entryFilePath)=>{
                  if (flags.unstable_patchInitializeCore) return config.serializer.getModulesRunBeforeMainModule(entryFilePath);
                  if (isRemote) return [];
@@ -174,7 +174,7 @@ index 33691cf..5ff6448 100644
          return {
              id: sharedName,
 diff --git a/dist/plugin/serializer.js b/dist/plugin/serializer.js
-index 60a195e..fab8b46 100644
+index 60a195e..a4569a7 100644
 --- a/dist/plugin/serializer.js
 +++ b/dist/plugin/serializer.js
 @@ -45,7 +45,7 @@ const errors_js_namespaceObject = require("../utils/errors.js");
@@ -182,23 +182,26 @@ index 60a195e..fab8b46 100644
  const external_manifest_js_namespaceObject = require("./manifest.js");
  const metro_compat_js_namespaceObject = require("../utils/metro-compat.js");
 -function getModuleFederationSerializer(mfConfig, isUsingMFBundleCommand, manifestPath, manifestOptions) {
-+function getModuleFederationSerializer(mfConfig, isUsingMFBundleCommand, manifestPath, manifestOptions, hostSerializer) {
++function getModuleFederationSerializer(mfConfig, isUsingMFBundleCommand, manifestPath, manifestOptions, { hostSerializer, isRemote } = {}) {
      const bundleHashes = new Map();
      return async (entryPoint, preModules, graph, options)=>{
          const syncRemoteModules = collectSyncRemoteModules(graph, mfConfig.remotes);
-@@ -57,7 +57,10 @@ function getModuleFederationSerializer(mfConfig, isUsingMFBundleCommand, manifes
+@@ -57,7 +57,13 @@ function getModuleFederationSerializer(mfConfig, isUsingMFBundleCommand, manifes
                  getEarlyRemotes(syncRemoteModules),
                  ...preModules
              ];
 +            if (hostSerializer) return hostSerializer(entryPoint, finalPreModules, graph, options);
              code = getBundleCode(entryPoint, finalPreModules, graph, options);
++            // Hermes can evaluate a remote as a global script even from a strict eval call.
++            // Keep the remote's Metro prefix and other prelude variables local to its modules.
++            if (isRemote) code = `(function () {${code}\n}).call(globalThis);`;
 +        } else if (hostSerializer) {
 +            return hostSerializer(entryPoint, preModules, graph, options);
          } else if (isProjectSource(entryPoint, options.projectRoot)) {
              const bundlePath = getBundlePath(entryPoint, options.projectRoot, mfConfig.exposes, isUsingMFBundleCommand);
              const finalPreModules = [
 diff --git a/dist/plugin/serializer.mjs b/dist/plugin/serializer.mjs
-index 1ee2a66..0fda16d 100644
+index 1ee2a66..0f65b55 100644
 --- a/dist/plugin/serializer.mjs
 +++ b/dist/plugin/serializer.mjs
 @@ -4,7 +4,7 @@ import { ConfigError } from "../utils/errors.mjs";
@@ -206,16 +209,19 @@ index 1ee2a66..0fda16d 100644
  import { recordBundleHash, updateManifest } from "./manifest.mjs";
  import { CountingSet, baseJSBundle, bundleToString } from "../utils/metro-compat.mjs";
 -function getModuleFederationSerializer(mfConfig, isUsingMFBundleCommand, manifestPath, manifestOptions) {
-+function getModuleFederationSerializer(mfConfig, isUsingMFBundleCommand, manifestPath, manifestOptions, hostSerializer) {
++function getModuleFederationSerializer(mfConfig, isUsingMFBundleCommand, manifestPath, manifestOptions, { hostSerializer, isRemote } = {}) {
      const bundleHashes = new Map();
      return async (entryPoint, preModules, graph, options)=>{
          const syncRemoteModules = collectSyncRemoteModules(graph, mfConfig.remotes);
-@@ -16,7 +16,10 @@ function getModuleFederationSerializer(mfConfig, isUsingMFBundleCommand, manifes
+@@ -16,7 +16,13 @@ function getModuleFederationSerializer(mfConfig, isUsingMFBundleCommand, manifes
                  getEarlyRemotes(syncRemoteModules),
                  ...preModules
              ];
 +            if (hostSerializer) return hostSerializer(entryPoint, finalPreModules, graph, options);
              code = getBundleCode(entryPoint, finalPreModules, graph, options);
++            // Hermes can evaluate a remote as a global script even from a strict eval call.
++            // Keep the remote's Metro prefix and other prelude variables local to its modules.
++            if (isRemote) code = `(function () {${code}\n}).call(globalThis);`;
 +        } else if (hostSerializer) {
 +            return hostSerializer(entryPoint, preModules, graph, options);
          } else if (isProjectSource(entryPoint, options.projectRoot)) {
