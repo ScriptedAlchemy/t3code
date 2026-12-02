@@ -228,6 +228,8 @@ const withBroker = <A, E, R>(
       settings,
       catalogLayer,
       Layer.mock(SessionStore.SessionStore)({
+        cookieName: "t3-secret-test",
+        legacyCookieName: undefined,
         listActive: () =>
           Effect.sync(() =>
             state.activeSession
