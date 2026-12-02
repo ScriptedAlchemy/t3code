@@ -218,7 +218,7 @@
       "entry": ["src/server.ts!"],
       "ignoreIssues": { "src/server.ts": ["exports"] },
     },
-    "packages/secret-provider-lastpass": {
+    "packages/secret-provider-onepassword": {
       "includeEntryExports": true,
       "entry": ["src/server.ts!"],
       "ignoreIssues": { "src/server.ts": ["exports"] },
