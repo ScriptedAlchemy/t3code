@@ -13264,5 +13264,8 @@
   "606a8bd515f26288": "Você não tem permissão para controlar esta prévia",
   "c5efc735d7b2cb13": "Este endereço não pode ser aberto",
   "9a314783c8663efd": "Esta prévia mudou. Tente novamente",
-  "e6fc03b77af2e41f": "Ação do navegador indisponível"
+  "e6fc03b77af2e41f": "Ação do navegador indisponível",
+  "0af59245d6e0f846": "Usado pelo agente",
+  "113f54fd3c0b47a4": "Expirado. Peça novamente",
+  "7b979359239c231d": "Revogado. Peça novamente"
 }

@@ -13264,5 +13264,8 @@
   "606a8bd515f26288": "Vous n’avez pas l’autorisation de contrôler cet aperçu",
   "c5efc735d7b2cb13": "Cette adresse ne peut pas être ouverte",
   "9a314783c8663efd": "Cet aperçu a changé. Réessayez",
-  "e6fc03b77af2e41f": "Action du navigateur indisponible"
+  "e6fc03b77af2e41f": "Action du navigateur indisponible",
+  "0af59245d6e0f846": "Utilisé par l'agent",
+  "113f54fd3c0b47a4": "Expiré. Demandez-en un nouveau",
+  "7b979359239c231d": "Révoqué. Demandez-en un nouveau"
 }

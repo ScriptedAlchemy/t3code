@@ -13272,5 +13272,8 @@
   "606a8bd515f26288": "You don't have permission to control this preview",
   "c5efc735d7b2cb13": "That address can't be opened",
   "9a314783c8663efd": "This preview changed. Try again",
-  "e6fc03b77af2e41f": "Browser action unavailable"
+  "e6fc03b77af2e41f": "Browser action unavailable",
+  "0af59245d6e0f846": "Used by the agent",
+  "113f54fd3c0b47a4": "Expired. Ask again for a fresh one",
+  "7b979359239c231d": "Revoked. Ask again for a fresh one"
 }

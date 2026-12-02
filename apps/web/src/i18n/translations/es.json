@@ -13259,5 +13259,8 @@
   "606a8bd515f26288": "No tienes permiso para controlar esta vista previa",
   "c5efc735d7b2cb13": "No se puede abrir esa dirección",
   "9a314783c8663efd": "Esta vista previa cambió. Inténtalo de nuevo",
-  "e6fc03b77af2e41f": "Acción del navegador no disponible"
+  "e6fc03b77af2e41f": "Acción del navegador no disponible",
+  "0af59245d6e0f846": "Usado por el agente",
+  "113f54fd3c0b47a4": "Caducado. Vuelve a pedirlo",
+  "7b979359239c231d": "Revocado. Vuelve a pedirlo"
 }
