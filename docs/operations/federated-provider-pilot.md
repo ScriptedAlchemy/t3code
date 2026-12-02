@@ -59,7 +59,7 @@ There is no hot replacement. A new selection requires a server restart and a cor
 
 ## Automated verification
 
-[The workflow](../../.github/workflows/federated-provider-pilot.yml) runs on PRs targeting `original-base`, `codex/federated-provider-pilot`, and `codex/provider-contributions-release-selection`, including changes to the public API, fixture, registries, handshake, and packaged checks.
+[The workflow](../../.github/workflows/federated-provider-pilot.yml) runs on PRs targeting `original-base`, `codex/federated-provider-pilot`, `codex/provider-contributions-release-selection`, and `codex/federated-composer-ui`, including changes to the public API, fixture, registries, handshake, and packaged checks.
 
 The first job typechecks affected packages, builds and stages both producers, and runs focused compatibility, ownership, server registry, usage, client registry, and bootstrap tests. Its real Chromium checks load manifests, entries, and chunks through the normal browser loader. The fixture check proves the provider is absent before loading, registers its new ID, and gives the host a schema it can decode. The Grok check continues to cover replacing an existing contribution.
 
@@ -129,6 +129,45 @@ vp test run --config test/composer-ui.vite.config.ts
 
 The packaged Linux job additionally checks the real composer with `--composer-plugins` in its available-provider launch. Its evidence includes independently requested JS/CSS, the desktop CSP, button and keyboard rejection, and draft/attachment retention after a view failure. The browser check uses the normal loader and verifies that each artifact can use the host composer context and that corrected text dispatches once through the host send path.
 
+## Scoped feature queries
+
+The paired thread-context fixture adds a server operation and a composer action without claiming a provider ID. Build both target containers and stage the browser subtree:
+
+```sh
+vp run --filter @t3tools/plugin-thread-context build:federation
+node scripts/stage-feature-federation.ts
+```
+
+Keep its Node artifact server running in another terminal:
+
+```sh
+vp run --filter @t3tools/plugin-thread-context serve:federation
+```
+
+Then select the paired release before starting an isolated development server:
+
+```sh
+export T3CODE_FEATURE_PLUGINS="$(node scripts/feature-plugin-smoke-selection.ts)"
+vp run dev --home-dir /tmp/t3-feature-plugin-pilot
+```
+
+Use a fresh home directory, create a project and a persisted thread, then choose **Insert thread context** in its editable composer. The browser artifact calls the Node artifact through the existing authenticated connection. The server reads the canonical project and thread titles, and the action appends them to the draft. No provider credentials or model call are needed. This selection can run alongside the provider and UI selections above; feature contributions use the same composer registry.
+
+The operation requires `orchestration:read`. The environment is the authorization boundary; the host additionally rejects a different environment, a missing or deleted project/thread, and a thread that belongs to another project. Requests carry a release, operation version, and activation generation from that environment's handshake. An older host without this advertisement, a missing artifact, or a different release disables the action. A request interrupted by navigation, editing, disconnect, or cancellation cannot apply its result to a replacement draft or connection.
+
+For the unavailable case, point the selected Node entry at `http://127.0.0.1:3103/missing.json` and restart only the server. For an available but incompatible server, leave the browser selection on `thread-context-v1` and select Node release `thread-context-v2` with expose `./feature-v2`. Both target artifacts are trusted executable code. Start resources inside activation or invocation scopes so the host can finalize them on failure, deadline, or shutdown. Upgrades require restart.
+
+The focused Node proof co-loads the real provider and feature containers, checks actual shared Effect and service-tag identities, and verifies activation cleanup:
+
+```sh
+node apps/server/scripts/check-feature-federation.ts
+cd apps/web
+vp test run --config test/feature-ui.vite.config.ts test/feature-ui.browser.test.tsx
+vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.test.tsx
+```
+
+The packaged job adds `--feature-plugins` to the matching launch, `--feature-server-unavailable` to the missing-artifact launch, and `--feature-release-mismatch` to the mismatch launch. It verifies real browser chunks and the real authenticated server query in the matching case, and a disabled action with a retained draft in the other cases. Its evidence includes feature screenshots and operation/activation server spans alongside the existing provider and composer checks.
+
 ## Remaining limits
 
-These proofs cover Node, HTTP Chromium, and packaged Linux Electron. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The provider contribution supplies metadata and settings schemas; the UI fixtures prove a bounded composer footer and client draft hook. Full editor replacement, cross-runtime feature operations, durable work, and native UI composition remain separate increments. This pilot does not add plugin installation or updates, signatures, offline artifact management, code isolation, or a marketplace.
+These proofs cover Node, HTTP Chromium, and packaged Linux Electron. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The provider contribution supplies metadata and settings schemas; the UI fixtures prove a bounded composer footer and client draft hook; the paired feature proves scoped activation and a read-only unary query. Full editor replacement, persistent plugin state, mutations, streams, durable work, tool adapters, and native UI composition remain separate increments. This pilot does not add plugin installation or updates, signatures, offline artifact management, code isolation, or a marketplace.

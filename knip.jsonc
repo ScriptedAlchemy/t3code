@@ -111,6 +111,7 @@
         "test/fixtures/**/*.mjs",
         "test/federation.vite.config.ts",
         "test/composer-ui.vite.config.ts",
+        "test/feature-ui.vite.config.ts",
       ],
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still
@@ -177,6 +178,11 @@
       "includeEntryExports": true,
       "entry": ["src/client.tsx!"],
       "ignoreIssues": { "src/client.tsx": ["exports"] },
+    },
+    "packages/plugin-thread-context": {
+      "includeEntryExports": true,
+      "entry": ["src/{client,server,server-v2}.{ts,tsx}!"],
+      "ignoreIssues": { "src/{client,server,server-v2}.{ts,tsx}": ["exports"] },
     },
     "packages/plugin-draft-action": {
       "includeEntryExports": true,

@@ -1,3 +1,4 @@
+import { mergeProps } from "@base-ui/react/merge-props";
 import {
   ComposerExtensionSurface as PublicComposerExtensionSurface,
   createComposerController,
@@ -7,6 +8,8 @@ import {
 import { useLayoutEffect, useState, type ReactNode } from "react";
 
 import { getUiComposition } from "../../federation/uiComposition";
+import { HostFeatureClientProvider } from "../../federation/featureClient";
+import { useMediaQuery } from "../../hooks/useMediaQuery";
 import { useStableCallback } from "../../hooks/useStableCallback";
 import { ComposerControl } from "./ComposerControl";
 
@@ -26,6 +29,7 @@ export function useComposerExtensionSnapshot(input: Omit<ComposerSnapshot, "revi
   );
   if (
     snapshot.environmentId !== input.environmentId ||
+    snapshot.projectId !== input.projectId ||
     snapshot.threadId !== input.threadId ||
     snapshot.draftKey !== input.draftKey ||
     snapshot.text !== input.text ||
@@ -65,7 +69,20 @@ function createHostComposerController(
 }
 
 function ComposerExtensionActionButton(props: ComposerActionButtonProps) {
-  return <ComposerControl {...props} />;
+  const isMobileViewport = useMediaQuery("max-sm");
+  return (
+    <ComposerControl
+      {...mergeProps<"button">(
+        {
+          onPointerDown: (event) => {
+            // Disabling a pending action must not blur the editor and collapse its mobile footer.
+            if (isMobileViewport && !event.defaultPrevented) event.preventDefault();
+          },
+        },
+        props,
+      )}
+    />
+  );
 }
 
 function reportComposerExtensionError(error: unknown, contributionId: string) {
@@ -96,13 +113,23 @@ export function ComposerExtensionSurface({
   useLayoutEffect(() => owner.publish(snapshot), [owner, snapshot]);
 
   return (
-    <PublicComposerExtensionSurface
-      registry={getUiComposition()}
-      controller={owner.controller}
-      ActionButton={ComposerExtensionActionButton}
-      onError={reportComposerExtensionError}
+    <HostFeatureClientProvider
+      key={JSON.stringify([
+        snapshot.environmentId,
+        snapshot.projectId,
+        snapshot.threadId,
+        snapshot.draftKey,
+      ])}
+      snapshot={snapshot}
     >
-      {children}
-    </PublicComposerExtensionSurface>
+      <PublicComposerExtensionSurface
+        registry={getUiComposition()}
+        controller={owner.controller}
+        ActionButton={ComposerExtensionActionButton}
+        onError={reportComposerExtensionError}
+      >
+        {children}
+      </PublicComposerExtensionSurface>
+    </HostFeatureClientProvider>
   );
 }

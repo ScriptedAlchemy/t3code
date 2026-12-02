@@ -5,6 +5,7 @@ handleChunkLoadErrors();
 
 const providerPlugins = import.meta.env.VITE_T3CODE_PROVIDER_PLUGINS?.trim();
 const uiPlugins = import.meta.env.VITE_T3CODE_UI_PLUGINS?.trim();
+const featurePlugins = import.meta.env.VITE_T3CODE_FEATURE_PLUGINS?.trim();
 const providers = providerPlugins
   ? import("./federation/providerClients").then(({ initializeFederatedProviderClients }) =>
       initializeFederatedProviderClients(providerPlugins),
@@ -12,7 +13,10 @@ const providers = providerPlugins
   : Promise.resolve();
 
 const main = providers.then(async () => {
-  if (uiPlugins) {
+  if (featurePlugins) {
+    const { initializeFederatedFeaturePlugins } = await import("./federation/featurePlugins");
+    await initializeFederatedFeaturePlugins(uiPlugins, featurePlugins);
+  } else if (uiPlugins) {
     const { initializeFederatedUiPlugins } = await import("./federation/uiPlugins");
     await initializeFederatedUiPlugins(uiPlugins);
   }

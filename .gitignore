@@ -60,3 +60,5 @@ node_modules/
 /apps/web/public/federation/composer-layout/
 /apps/web/public/federation/draft-action/
 /apps/web/public/federation/.composer-stage-*/
+/apps/web/public/federation/thread-context/
+/apps/web/public/federation/.feature-stage-*/

@@ -18,6 +18,7 @@ import type {
 
 export interface ComposerSnapshot {
   readonly environmentId: string;
+  readonly projectId: string | null;
   readonly threadId: string | null;
   readonly draftKey: string;
   readonly revision: number;

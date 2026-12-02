@@ -5,5 +5,9 @@
     "types": ["node"],
     "lib": ["ESNext", "esnext.disposable"]
   },
-  "include": ["**/*.ts", "../packages/provider-fixture/scripts/artifacts.ts"]
+  "include": [
+    "**/*.ts",
+    "../packages/provider-fixture/scripts/artifacts.ts",
+    "../packages/plugin-thread-context/scripts/artifacts.ts"
+  ]
 }
