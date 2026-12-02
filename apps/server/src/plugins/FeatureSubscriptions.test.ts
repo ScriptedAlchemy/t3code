@@ -355,8 +355,8 @@ describe("FeatureSubscriptions", () => {
       let observationBytes = 0;
       const frames = yield* subscriptions
         .subscribe(input(checkpoint.cursor), definition, registration)
-        .pipe(Stream.runCollect)
         .pipe(
+          Stream.runCollect,
           Effect.provideService(Statement.CurrentTransformer, (statement) => {
             const [query] = statement.compile();
             if (!query.includes("FROM plugin_domain_events")) return Effect.succeed(statement);
