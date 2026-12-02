@@ -7,7 +7,10 @@ import {
 } from "@t3tools/plugin-api/secret-provider-release";
 import { secretProviderHostCompatibility } from "@t3tools/plugin-api/secret-provider-sharing";
 import type { ServerSecretProviderPlugin } from "@t3tools/plugin-api/secret-provider-server";
-import type { SecretProviderDriver } from "@t3tools/secret-provider-core/server/driver";
+import type {
+  SecretProviderDriver,
+  SecretProviderDriverServices,
+} from "@t3tools/secret-provider-core/server/driver";
 import { makeSecretProviderDefinitionRegistry } from "@t3tools/secret-provider-core/shared/definition";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -240,7 +243,9 @@ const make = Effect.fn("SecretProviderCatalog.make")(function* (
           ).pipe(
             // Vault diagnostics can contain credentials, including annotations on the caller's span.
             Effect.provideService(Logger.CurrentLoggers, new Set()),
-            Effect.updateContext(Context.omit(Tracer.ParentSpan)),
+            Effect.updateContext((context: Context.Context<SecretProviderDriverServices>) =>
+              Context.omit(Tracer.ParentSpan)(context),
+            ),
             Effect.withTracerEnabled(false),
             Effect.timeoutOption("45 seconds"),
             Effect.map((result) => {
