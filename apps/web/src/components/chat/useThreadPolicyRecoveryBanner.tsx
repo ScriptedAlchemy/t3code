@@ -25,11 +25,6 @@ interface ThreadPolicyRecoveryBannerInput {
   readonly canOperate: boolean;
 }
 
-/**
- * A thread whose selected policy cannot be resolved refuses every send until it is rebound.
- * The plugin that owns the policy may be disabled or fail to load, so the host offers the
- * one way out that always exists: return the thread to the built-in chat policy.
- */
 export function useThreadPolicyRecoveryBanner(
   input: ThreadPolicyRecoveryBannerInput,
 ): ComposerBannerStackItem | null {
@@ -52,10 +47,10 @@ export function useThreadPolicyRecoveryBanner(
   });
   const [busy, setBusy] = useState(false);
   const state = policyState === null ? null : AsyncResult.getOrElse(policyState, () => null);
-  const bindingRevision = state?.binding.revision ?? null;
+  const bindingRevision = pending?.expectedBindingRevision ?? state?.binding.revision;
   const unavailable = state !== null && !state.availability.available;
   const handleRecover = useStableCallback(async () => {
-    if (scoped === null || projectId === null || bindingRevision === null) return;
+    if (scoped === null || projectId === null || bindingRevision === undefined) return;
     setBusy(true);
     const result = await recover({
       environmentId: scoped.environmentId,
@@ -76,21 +71,27 @@ export function useThreadPolicyRecoveryBanner(
       );
     }
   });
-  if (!unavailable) return null;
+  if (!unavailable && pending === null) return null;
   return {
-    id: `thread-policy-unavailable:${environmentId ?? ""}:${threadId ?? ""}`,
-    variant: "warning",
+    id: `thread-policy-recovery:${environmentId ?? ""}:${threadId ?? ""}`,
+    variant: unavailable ? "warning" : "info",
     group: "attention",
     icon: <ShieldAlertIcon />,
-    title: gt("This thread's policy is unavailable", {
-      $context: "banner title; the thread's selected policy plugin cannot load",
-    }),
-    description: (
-      <T>
-        Messages can't be sent until this thread uses a policy that can load. Reset it to the
-        built-in chat policy to continue.
-      </T>
-    ),
+    title: unavailable
+      ? gt("This thread's policy is unavailable", {
+          $context: "banner title; the thread's selected policy plugin cannot load",
+        })
+      : gt("Policy reset awaiting confirmation"),
+    ...(unavailable
+      ? {
+          description: (
+            <T>
+              Messages can't be sent until this thread uses a policy that can load. Reset it to the
+              built-in chat policy to continue.
+            </T>
+          ),
+        }
+      : {}),
     actions: (
       <Button size="xs" variant="ghost" disabled={busy || !canOperate} onClick={handleRecover}>
         {pending === null

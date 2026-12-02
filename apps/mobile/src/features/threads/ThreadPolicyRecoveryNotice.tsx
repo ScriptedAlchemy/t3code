@@ -15,11 +15,6 @@ import { Button } from "../../components/ui/Button";
 import { threadEnvironment } from "../../state/threads";
 import { useAtomCommand } from "../../state/use-atom-command";
 
-/**
- * A thread whose selected policy cannot be resolved refuses every send until it is rebound.
- * The plugin that owns the policy may be disabled or fail to load, so the host offers the
- * one way out that always exists: return the thread to the built-in chat policy.
- */
 export function ThreadPolicyRecoveryNotice(props: {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId;
@@ -49,7 +44,9 @@ export function ThreadPolicyRecoveryNotice(props: {
     reportDefect: false,
   });
   const state = AsyncResult.getOrElse(policyState, () => null);
-  if (state === null || state.availability.available) return null;
+  const unavailable = state !== null && !state.availability.available;
+  const bindingRevision = pending?.expectedBindingRevision ?? state?.binding.revision;
+  if (bindingRevision === undefined || (!unavailable && pending === null)) return null;
   const reset = async () => {
     setBusy(true);
     setError(null);
@@ -57,7 +54,7 @@ export function ThreadPolicyRecoveryNotice(props: {
       environmentId: props.environmentId,
       projectId: props.projectId,
       threadId: props.threadId,
-      expectedBindingRevision: state.binding.revision,
+      expectedBindingRevision: bindingRevision,
     }).finally(() => setBusy(false));
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       setError(
@@ -69,10 +66,14 @@ export function ThreadPolicyRecoveryNotice(props: {
   return (
     <View className="gap-2 px-4 pb-3">
       <AppText textRole="footnote" className="text-foreground-muted">
-        <T>
-          This thread's policy is unavailable. Messages can't be sent until this thread uses a
-          policy that can load. Reset it to the built-in chat policy to continue.
-        </T>
+        {unavailable ? (
+          <T>
+            This thread's policy is unavailable. Messages can't be sent until this thread uses a
+            policy that can load. Reset it to the built-in chat policy to continue.
+          </T>
+        ) : (
+          gt("Policy reset awaiting confirmation")
+        )}
       </AppText>
       {error === null ? null : (
         <AppText textRole="footnote" className="text-danger">

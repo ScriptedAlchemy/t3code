@@ -244,38 +244,34 @@ const make = Effect.gen(function* () {
     SELECT stopped_run_ordinal FROM plugin_thread_policy_stop_fences
     WHERE thread_id = candidate.thread_id
   ), 0)`;
-  const sourceIsCurrent = sql`
+  const sourceRun = sql`
+    SELECT 1 FROM orchestration_v2_projection_threads AS thread
+    JOIN projection_projects AS project ON project.project_id = thread.project_id
+    JOIN orchestration_v2_projection_runs AS run
+      ON run.thread_id = thread.thread_id AND run.run_id = candidate.run_id
+    WHERE thread.thread_id = candidate.thread_id
+      AND thread.project_id = json_extract(candidate.payload_json, '$.scope.projectId')
+      AND json_extract(candidate.payload_json, '$.scope.environmentId') = ${environmentId}
+      AND thread.deleted_at IS NULL AND project.deleted_at IS NULL
+      AND COALESCE(json_extract(thread.payload_json, '$.lineage.relationshipToParent'), '') != 'subagent'
+      AND json_extract(thread.payload_json, '$.policyBinding.revision') = candidate.binding_revision
+      AND json_extract(thread.payload_json, '$.policyBinding.kind.pluginId') = json_extract(candidate.payload_json, '$.binding.kind.pluginId')
+      AND json_extract(thread.payload_json, '$.policyBinding.kind.localId') = json_extract(candidate.payload_json, '$.binding.kind.localId')
+      AND json_extract(thread.payload_json, '$.policyBinding.kind.contractVersion') = json_extract(candidate.payload_json, '$.binding.kind.contractVersion')
+      AND json_extract(thread.payload_json, '$.policyBinding.configVersion') = json_extract(candidate.payload_json, '$.binding.configVersion')
+      AND run.ordinal = candidate.run_ordinal
+      AND run.status = json_extract(candidate.payload_json, '$.observation.status')
+      AND json_extract(run.payload_json, '$.activeAttemptId') IS json_extract(candidate.payload_json, '$.observation.attemptId')
+      AND NOT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs AS newer
+        WHERE newer.thread_id = thread.thread_id AND newer.ordinal > run.ordinal
+      )
+  `;
+  const sourceIsCurrent = sql`${stopAllowed} AND EXISTS (${sourceRun})`;
+  const readiness = (now: string) => sql`
     ${stopAllowed}
     AND EXISTS (
-      SELECT 1 FROM orchestration_v2_projection_threads AS thread
-      JOIN projection_projects AS project ON project.project_id = thread.project_id
-      JOIN orchestration_v2_projection_runs AS run
-        ON run.thread_id = thread.thread_id AND run.run_id = candidate.run_id
-      WHERE thread.thread_id = candidate.thread_id
-        AND thread.project_id = json_extract(candidate.payload_json, '$.scope.projectId')
-        AND json_extract(candidate.payload_json, '$.scope.environmentId') = ${environmentId}
-        AND thread.deleted_at IS NULL AND project.deleted_at IS NULL
-        AND COALESCE(json_extract(thread.payload_json, '$.lineage.relationshipToParent'), '') != 'subagent'
-        AND json_extract(thread.payload_json, '$.policyBinding.revision') = candidate.binding_revision
-        AND json_extract(thread.payload_json, '$.policyBinding.kind.pluginId') = json_extract(candidate.payload_json, '$.binding.kind.pluginId')
-        AND json_extract(thread.payload_json, '$.policyBinding.kind.localId') = json_extract(candidate.payload_json, '$.binding.kind.localId')
-        AND json_extract(thread.payload_json, '$.policyBinding.kind.contractVersion') = json_extract(candidate.payload_json, '$.binding.kind.contractVersion')
-        AND json_extract(thread.payload_json, '$.policyBinding.configVersion') = json_extract(candidate.payload_json, '$.binding.configVersion')
-        AND run.ordinal = candidate.run_ordinal
-        AND run.status = json_extract(candidate.payload_json, '$.observation.status')
-        AND json_extract(run.payload_json, '$.activeAttemptId') IS json_extract(candidate.payload_json, '$.observation.attemptId')
-        AND NOT EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_runs AS newer
-          WHERE newer.thread_id = thread.thread_id AND newer.ordinal > run.ordinal
-        )
-    )
-  `;
-  const readiness = (now: string) => sql`
-    ${sourceIsCurrent}
-    AND EXISTS (
-      SELECT 1 FROM orchestration_v2_projection_threads AS thread
-      JOIN projection_projects AS project ON project.project_id = thread.project_id
-      WHERE thread.thread_id = candidate.thread_id
+      ${sourceRun}
         AND thread.archived_at IS NULL AND project.archived_at IS NULL
         AND COALESCE(json_extract(thread.payload_json, '$.settledOverride'), '') != 'settled'
         AND (json_extract(thread.payload_json, '$.snoozedUntil') IS NULL
