@@ -530,15 +530,17 @@ export const makeConformanceAdapter = (
           });
         yield* finish(active, "interrupted");
       }, useSession),
-      canInterruptTurnExact: (input) => useSession(Effect.sync(() => matchesExact(input))),
-      interruptTurnExact: Effect.fn("FixtureAdapter.interruptTurnExact")(function* (
-        input: ProviderAdapter.ProviderAdapterV2ExactInterruptInput,
-      ) {
-        if (!(yield* input.isCurrent) || !matchesExact(input) || active === undefined)
-          return "stale" as const;
-        yield* finish(active, "interrupted");
-        return "interrupted" as const;
-      }, useSession),
+      exactInterrupt: {
+        canInterrupt: (input) => useSession(Effect.sync(() => matchesExact(input))),
+        interrupt: Effect.fn("FixtureAdapter.interruptTurnExact")(function* (
+          input: ProviderAdapter.ProviderAdapterV2ExactInterruptInput,
+        ) {
+          if (!(yield* input.isCurrent) || !matchesExact(input) || active === undefined)
+            return "stale" as const;
+          yield* finish(active, "interrupted");
+          return "interrupted" as const;
+        }, useSession),
+      },
       readThreadSnapshot: Effect.fn("FixtureAdapter.readThreadSnapshot")(function* ({
         providerThread,
       }: ProviderAdapter.ProviderAdapterV2ReadThreadSnapshotInput) {

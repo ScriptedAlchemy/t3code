@@ -2703,7 +2703,7 @@ export const layerWithOptions = (
               ),
             ),
           );
-        const interruptTurnExact = runtime.interruptTurnExact;
+        const exactInterrupt = runtime.exactInterrupt;
         // A start, continuation or compaction keeps the session busy until its turn.terminal.
         const busyTurn = <E>(
           input: Pick<
@@ -2940,11 +2940,14 @@ export const layerWithOptions = (
               Effect.andThen(runtime.steerTurn(input).pipe(turnMetrics("steer"))),
             ),
           interruptTurn: (input) => interrupt("interrupt", input, runtime.interruptTurn(input)),
-          ...(interruptTurnExact === undefined
+          ...(exactInterrupt === undefined
             ? {}
             : {
-                interruptTurnExact: (input: ProviderAdapter.ProviderAdapterV2ExactInterruptInput) =>
-                  interrupt("interrupt-exact", input, interruptTurnExact.call(runtime, input)),
+                exactInterrupt: {
+                  canInterrupt: (input) => exactInterrupt.canInterrupt(input),
+                  interrupt: (input) =>
+                    interrupt("interrupt-exact", input, exactInterrupt.interrupt(input)),
+                },
               }),
           respondToRuntimeRequest: (input) =>
             observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
