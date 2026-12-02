@@ -4055,10 +4055,7 @@ describe("UsageService", () => {
         const unavailable = yield* UsageService.make.pipe(
           Effect.provideService(
             ProviderDriverCatalog.ProviderDriverCatalog,
-            ProviderDriverCatalog.replaceGrokDriver(
-              ProviderDriverCatalog.ProviderDriverCatalog.defaultValue(),
-              undefined,
-            ),
+            ProviderDriverCatalog.replaceGrokDriver(undefined),
           ),
         );
         const otherProviders = yield* unavailable.readSummary(WINDOW);
