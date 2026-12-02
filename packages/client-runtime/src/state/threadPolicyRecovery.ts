@@ -1,7 +1,7 @@
 import {
   BUILTIN_CHAT_POLICY_BINDING,
   CommandId,
-  ThreadPolicyRefusal,
+  ThreadPolicyOperationError,
   type ThreadPolicySelection,
   type EnvironmentId,
   type ThreadId,
@@ -33,11 +33,6 @@ export interface ThreadPolicyRecoveryInput {
   readonly expectedBindingRevision: number;
 }
 
-export type ThreadPolicyRecoveryOutcome =
-  | { readonly status: "committed"; readonly result: ThreadPolicyRebindResult }
-  /** The server never accepted the command, so nothing is pending and the user may retry. */
-  | { readonly status: "rejected"; readonly reason: string };
-
 const CHAT_SELECTION: ThreadPolicySelection = {
   kind: BUILTIN_CHAT_POLICY_BINDING.kind,
   configVersion: BUILTIN_CHAT_POLICY_BINDING.configVersion,
@@ -66,8 +61,7 @@ export function createThreadPolicyRecovery<R, E, SendError>(input: {
     registry: AtomRegistry.AtomRegistry,
     request: ThreadPolicyRebindRequest,
   ) => Effect.Effect<ThreadPolicyRebindResult, SendError>;
-  /** Runs after a committed rebind, so a cached policy read does not keep showing the old binding. */
-  readonly onCommitted?: (
+  readonly onSettled?: (
     registry: AtomRegistry.AtomRegistry,
     request: ThreadPolicyRebindRequest,
   ) => Effect.Effect<void>;
@@ -118,7 +112,7 @@ export function createThreadPolicyRecovery<R, E, SendError>(input: {
 
   const recover: AtomCommand<
     ThreadPolicyRecoveryInput,
-    ThreadPolicyRecoveryOutcome,
+    ThreadPolicyRebindResult,
     SendError | ThreadPolicyRecoveryStorageError | E
   > = {
     label: "environment-data:commands:thread:recover-policy",
@@ -142,17 +136,11 @@ export function createThreadPolicyRecovery<R, E, SendError>(input: {
         );
         const request = findPending(pending) ?? candidate;
         const sent = yield* Effect.exit(input.send(registry, request));
-        if (Exit.isSuccess(sent)) {
+        if (Exit.isSuccess(sent) || isDefiniteRebindFailure(sent.cause)) {
           yield* forget(registry, request.commandId);
-          if (input.onCommitted !== undefined) yield* input.onCommitted(registry, request);
-          return { status: "committed", result: sent.value } as const;
+          yield* input.onSettled?.(registry, request) ?? Effect.void;
         }
-        const refusal = policyRefusal(sent.cause);
-        if (refusal !== undefined) {
-          yield* forget(registry, request.commandId);
-          return { status: "rejected", reason: refusal } as const;
-        }
-        return yield* Effect.failCause(sent.cause);
+        return Exit.isSuccess(sent) ? sent.value : yield* Effect.failCause(sent.cause);
       },
       (effect, registry) => effect.pipe(provideAtomRuntime(registry, input.runtime)),
     ),
@@ -161,11 +149,9 @@ export function createThreadPolicyRecovery<R, E, SendError>(input: {
   return { pendingAtom, recover };
 }
 
-const isRefusal = Schema.is(ThreadPolicyRefusal);
-const policyRefusal = (cause: Cause.Cause<unknown>) =>
-  Option.getOrUndefined(
-    Cause.findErrorOption(cause).pipe(
-      Option.filter(isRefusal),
-      Option.map((error) => error.reason),
-    ),
+const isOperationError = Schema.is(ThreadPolicyOperationError);
+const isDefiniteRebindFailure = (cause: Cause.Cause<unknown>) =>
+  Option.exists(
+    Cause.findErrorOption(cause),
+    (error) => isOperationError(error) && error.code !== "unavailable" && error.code !== "internal",
   );
