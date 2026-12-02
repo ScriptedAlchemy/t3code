@@ -1,5 +1,6 @@
 import type { AnyProviderDriver } from "@t3tools/provider-core/server/driver";
 import type { GrokDriver } from "@t3tools/provider-grok/server";
+import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -101,8 +102,14 @@ const load = Effect.fn("ProviderDriverCatalog.load")(function* (
   yield* Effect.try({
     try: () => {
       const url = new URL(entry);
-      if (url.protocol !== "http:" && url.protocol !== "https:") {
-        throw new Error("The remote entry must be an HTTP or HTTPS URL.");
+      if (
+        url.protocol !== "https:" &&
+        !(url.protocol === "http:" && isLocalLoopbackHost(url.hostname))
+      ) {
+        throw new Error("The remote entry must be an HTTPS URL, or HTTP on loopback.");
+      }
+      if (url.username || url.password) {
+        throw new Error("The remote entry cannot contain credentials.");
       }
     },
     catch: (cause) => new FederatedProviderError({ stage: "configuration", cause }),

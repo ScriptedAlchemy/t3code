@@ -112,7 +112,12 @@ describe("ProviderDriverCatalog", () => {
     }).pipe(Effect.provide(layerFromRemote(entry, () => Promise.resolve(remote)))),
   );
 
-  it.effect("rejects an invalid entry before executing its loader", () => {
+  it.effect.each([
+    ["a file URL", "file:///unconfigured/provider.js"],
+    ["a public HTTP manifest", "http://plugins.example.test/grok/mf-manifest.json"],
+    ["a private-network HTTP manifest", "http://192.168.1.20:3111/grok/mf-manifest.json"],
+    ["a credentialed HTTPS manifest", "https://user:secret@plugins.example.test/mf-manifest.json"],
+  ])("rejects %s before executing its loader", ([, remoteEntry]) => {
     let loaded = false;
     return Effect.gen(function* () {
       const catalog = yield* ProviderDriverCatalog;
@@ -120,13 +125,37 @@ describe("ProviderDriverCatalog", () => {
       expectWithoutGrok(catalog);
     }).pipe(
       Effect.provide(
-        layerFromRemote("file:///unconfigured/provider.js", () => {
+        layerFromRemote(remoteEntry, () => {
           loaded = true;
           return Promise.resolve({ GrokDriver });
         }),
       ),
     );
   });
+
+  it.effect.each([
+    ["127.0.0.1", "http://127.0.0.1:3111/grok/mf-manifest.json"],
+    ["localhost", "http://localhost:3111/grok/mf-manifest.json"],
+    ["[::1]", "http://[::1]:3111/grok/mf-manifest.json"],
+  ])("loads a plain HTTP manifest from loopback at %s", ([, remoteEntry]) =>
+    Effect.gen(function* () {
+      const catalog = yield* ProviderDriverCatalog;
+      expect(
+        catalog.drivers.find((driver) => driver.driverKind === "grok")?.metadata.displayName,
+      ).toBe("Remote Grok");
+    }).pipe(
+      Effect.provide(
+        layerFromRemote(remoteEntry, () =>
+          Promise.resolve({
+            GrokDriver: {
+              ...GrokDriver,
+              metadata: { ...GrokDriver.metadata, displayName: "Remote Grok" },
+            },
+          }),
+        ),
+      ),
+    ),
+  );
 
   it.effect("finishes startup without Grok when its remote stalls", () =>
     Effect.gen(function* () {
