@@ -10,7 +10,7 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import {
-  FeatureDomainPlan,
+  type FeatureDomainPlan,
   FeatureTaskClaim,
   type FeatureDomainSnapshot,
   type FeatureDomainImplementation,
@@ -75,7 +75,11 @@ const fail = (operation: string, reason: DomainStore.DomainError["reason"], caus
   new DomainStore.DomainError({ operation, reason, ...(cause === undefined ? {} : { cause }) });
 const decodeRequest = Schema.decodeUnknownEffect(PluginCommandInput);
 const decodeClaim = Schema.decodeUnknownEffect(FeatureTaskClaim);
-const decodePlan = Schema.decodeEffect(FeatureDomainPlan);
+const readPlan = (input: unknown, operation: "plan" | "complete-task") =>
+  Result.try({
+    try: () => DomainPlanner.copyPlan(input),
+    catch: (cause) => fail(operation, "invalid-input", cause),
+  });
 const decodeJson = Schema.decodeUnknownEffect(PluginOperationJson);
 const isRequestId = Schema.is(PluginCommandInput.fields.requestId);
 const isCommandId = Schema.is(CommandId);
@@ -296,7 +300,7 @@ export const layer = Layer.effect(
                   });
                   if (!Result.isResult(decision))
                     throw new Error("A feature decision returned an invalid result.");
-                  return decision;
+                  return Result.map(decision, (plan) => readPlan(plan, "plan"));
                 },
                 catch: (cause) => fail("decide", "internal", cause),
               });
@@ -313,9 +317,7 @@ export const layer = Layer.effect(
                   pluginError,
                 });
               }
-              const plan = yield* decodePlan(decision.success).pipe(
-                Effect.mapError((cause) => fail("plan", "invalid-input", cause)),
-              );
+              const plan = yield* Effect.fromResult(decision.success);
               yield* codecs
                 .output(plan.result)
                 .pipe(Effect.mapError((cause) => fail("plan", "invalid-input", cause)));
@@ -407,10 +409,8 @@ export const layer = Layer.effect(
       const registration = registry.get(input.claim.pluginId, input.claim.domainId);
       if (registration === undefined || registration.generation !== input.claim.generation)
         return false;
+      const plan = yield* Effect.fromResult(readPlan(input.plan, "complete-task"));
       const thread = yield* validateScope(input.claim.scope);
-      const plan = yield* decodePlan(input.plan).pipe(
-        Effect.mapError((cause) => fail("complete-task", "invalid-input", cause)),
-      );
       const coreRevisions = yield* extendReadSet(input.claim.scope, input.coreRevisions, plan);
       const commandId = DomainPlanner.stableId("task-result", input.claim.taskId);
       const compiled = yield* compile({
