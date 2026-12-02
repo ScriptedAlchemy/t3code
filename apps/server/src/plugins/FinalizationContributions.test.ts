@@ -28,6 +28,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
@@ -686,4 +687,59 @@ it.effect(
         [[retained.id, release.releaseId]],
       );
     }).pipe(Effect.provide(testLayer())),
+);
+
+it.effect("finalizes a long run without loading every assistant message under the write lock", () =>
+  Effect.gen(function* () {
+    const contributions = yield* FinalizationContributions.FinalizationContributions;
+    const sink = yield* EventSink.EventSinkV2;
+    yield* seed;
+    yield* contributions.install(release, () => true);
+    const initial = run();
+    yield* sink.write({ events: [runEvent("started", initial, "run.created")] });
+    const messageCount = 400;
+    const filler = "x".repeat(4_096);
+    const history = Array.from({ length: messageCount }, (_, index) =>
+      answerEvent(`history-${index}`, initial.id, filler, index + 1),
+    );
+    const complete = { ...initial, status: "completed" as const, completedAt: now };
+    let turnItemPayloadBytes = 0;
+    let turnItemRows = 0;
+    yield* sink
+      .write({
+        events: [
+          ...history,
+          answerEvent("final-answer", initial.id, "Committed final evidence", messageCount + 1),
+          runEvent("completed", complete),
+        ],
+      })
+      .pipe(
+        Effect.provideService(Statement.CurrentTransformer, (statement) => {
+          const [query] = statement.compile();
+          if (!query.includes("FROM orchestration_v2_projection_turn_items")) {
+            return Effect.succeed(statement);
+          }
+          // The driver hands every decoded row batch to the statement's row transform.
+          const observed = statement as unknown as {
+            transformRows: ((rows: ReadonlyArray<object>) => ReadonlyArray<object>) | undefined;
+          };
+          const transformRows = observed.transformRows;
+          observed.transformRows = (rows) => {
+            for (const row of rows) {
+              const payload = (row as { readonly payload_json?: unknown }).payload_json;
+              if (typeof payload !== "string") continue;
+              turnItemRows += 1;
+              turnItemPayloadBytes += Buffer.byteLength(payload);
+            }
+            return transformRows === undefined ? rows : transformRows(rows);
+          };
+          return Effect.succeed(statement);
+        }),
+      );
+    const tasks = yield* pending;
+    assert.equal(tasks.length, 1);
+    assert.equal(tasks[0]?.payload.resultText, "Committed final evidence");
+    assert.equal(turnItemRows, 1);
+    assert.isBelow(turnItemPayloadBytes, filler.length);
+  }).pipe(Effect.provide(testLayer())),
 );
