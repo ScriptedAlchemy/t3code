@@ -210,7 +210,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const parentScope = yield* Effect.scope;
   const environmentId = yield* identity.getEnvironmentId;
   const activations = new Map<string, Activation>();
-  const catalog: ServerFeaturePlugin[] = [];
+  const catalog = new Map<string, ServerFeaturePlugin>();
   const tools: FeatureToolBinding[] = [];
   const providerIdentities = providerPlugins.map(({ pluginId, releaseId, hostApiVersion }) =>
     Object.freeze({ pluginId, releaseId, hostApiVersion }),
@@ -329,7 +329,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         required && (provider === undefined || !activations.has(provider.pluginId)),
     );
     if (!enabled || plan.unavailable !== undefined || missingRequired) {
-      catalog.push(Object.freeze({ ...advertised, available: false }));
+      catalog.set(release.pluginId, Object.freeze({ ...advertised, available: false }));
       if (enabled) {
         yield* Effect.logWarning("Feature dependency plan is unavailable", {
           pluginId: release.pluginId,
@@ -341,13 +341,14 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     const scope = yield* Scope.fork(activationScope, "sequential");
     let admitted = false;
     let live = true;
+    const isAdmitted = () => admitted && live && !closed;
     const activationClosed = yield* Deferred.make<void>();
     const serviceBindings = bindFeatureServices({
       pluginId: release.pluginId,
       environmentId,
       bindings: plan.services,
       activations,
-      isCurrent: () => ready && admitted && live && !closed,
+      isCurrent: () => ready && isAdmitted(),
     });
     yield* Scope.addFinalizer(
       scope,
@@ -390,7 +391,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         release.resources === undefined
           ? undefined
           : yield* domainServices!
-              .resources!.bind(release, () => ready && admitted && live && !closed)
+              .resources!.bind(release, () => ready && isAdmitted())
               .pipe(Effect.mapError((cause) => new FeatureActivationError({ cause })));
       if (closed) return yield* new FeatureActivationError({ cause: "Feature host closed." });
       const state =
@@ -459,7 +460,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             releaseId: release.releaseId,
             generation,
             implementation,
-            isCurrent: () => ready && admitted && live && !closed,
+            isCurrent: isAdmitted,
           })
           .pipe(Scope.provide(scope));
       }
@@ -472,10 +473,12 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
               generation,
               domain,
               ...(resources === undefined ? {} : { resources }),
-              isAdmitted: () => ready && admitted && !closed,
+              isAdmitted,
             })
             .pipe(Scope.provide(scope));
-          yield* domainServices.tasks.register(registration).pipe(Scope.provide(scope));
+          yield* domainServices.tasks
+            .register({ ...registration, isCurrent: () => ready && registration.isCurrent() })
+            .pipe(Scope.provide(scope));
         }
       }
       if (closed) return yield* new FeatureActivationError({ cause: "Feature host closed." });
@@ -492,7 +495,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             generation,
             declaration: implementation.declaration,
             implementation,
-            isCurrent: () => ready && admitted && live && !closed,
+            isCurrent: isAdmitted,
             invocation: (request) => ({
               scope: request.scope,
               readDeliveries: Effect.gen(function* () {
@@ -589,13 +592,14 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     const result = yield* Effect.exit(candidate);
     if (closed) {
       yield* Scope.close(scope, result);
-      catalog.push(Object.freeze({ ...advertised, available: false }));
+      catalog.set(release.pluginId, Object.freeze({ ...advertised, available: false }));
       continue;
     }
     if (Exit.isSuccess(result)) {
       admitted = true;
       activations.set(release.pluginId, result.value);
-      catalog.push(
+      catalog.set(
+        release.pluginId,
         Object.freeze({ ...advertised, available: true, generation: result.value.generation }),
       );
       for (const declaration of release.tools ?? []) {
@@ -622,7 +626,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         ),
       );
       if (Cause.hasInterrupts(result.cause)) return yield* Effect.failCause(result.cause);
-      catalog.push(Object.freeze({ ...advertised, available: false }));
+      catalog.set(release.pluginId, Object.freeze({ ...advertised, available: false }));
       yield* Effect.logWarning("Feature plugin is unavailable", { pluginId: release.pluginId });
     }
   }
@@ -881,11 +885,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     );
   });
   return FeatureRuntime.of({
-    catalog: Object.freeze(
-      selected.plugins.map(({ release }) =>
-        catalog.find((entry) => entry.pluginId === release.pluginId)!,
-      ),
-    ),
+    catalog: Object.freeze(selected.plugins.map(({ release }) => catalog.get(release.pluginId)!)),
     tools: Object.freeze(tools),
     subscribe,
     invoke,

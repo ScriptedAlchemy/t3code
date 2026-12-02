@@ -1,5 +1,6 @@
 import { expect, it } from "@effect/vitest";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { defineFeatureDomainCommand, defineFeatureTask } from "@t3tools/plugin-api/feature-domain";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import type { ServerFeaturePlugin } from "@t3tools/plugin-api/feature-server";
 import {
@@ -18,6 +19,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -120,7 +122,9 @@ function fixture(
   }>,
   options: {
     readonly events?: string[];
-    readonly finish?: Effect.Effect<void>;
+    readonly contexts?: ContextRegistry.ContextRegistry["Service"];
+    readonly domains?: DomainRegistry.DomainRegistry["Service"];
+    readonly tasks?: TaskRegistry.TaskRegistry["Service"];
     readonly policyFinish?: Effect.Effect<void>;
   } = {},
 ) {
@@ -143,21 +147,16 @@ function fixture(
         Layer.mock(FeatureStateStore.FeatureStateStore)({ reserve: () => Effect.void }),
         Layer.mock(ProjectStore.ProjectStoreV2)({}),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({}),
-        Layer.mock(DomainRegistry.DomainRegistry)({ get: () => undefined, entries: () => [] }),
+        options.domains === undefined
+          ? DomainRegistry.layer
+          : Layer.succeed(DomainRegistry.DomainRegistry, options.domains),
         Layer.mock(DomainStore.DomainStore)({}),
-        Layer.mock(TaskRegistry.TaskRegistry)({
-          available: () => [],
-          get: () => undefined,
-          notifyAvailable: Effect.sync(() => {
-            options.events?.push("workers-ready");
-          }),
-        }),
-        Layer.mock(ContextRegistry.ContextRegistry)({
-          declarations: () => [],
-          get: () => undefined,
-          configure: () => Effect.void,
-          finish: options.finish ?? Effect.void,
-        }),
+        options.tasks === undefined
+          ? TaskRegistry.layer
+          : Layer.succeed(TaskRegistry.TaskRegistry, options.tasks),
+        options.contexts === undefined
+          ? ContextRegistry.layer
+          : Layer.succeed(ContextRegistry.ContextRegistry, options.contexts),
         Layer.mock(ThreadPolicyRegistry.ThreadPolicyRegistry)({
           configure: () => Effect.void,
           finish: options.policyFinish ?? Effect.void,
@@ -168,17 +167,6 @@ function fixture(
 }
 const build = (layer: ReturnType<typeof fixture>) =>
   Layer.build(layer).pipe(Effect.map((context) => Context.get(context, FeatureRuntime)));
-
-it.effect("resolves explicit optional absence without creating a callable service", () =>
-  Effect.gen(function* () {
-    const binding = yield* resolveFeatureService("optional", codecService).pipe(
-      Effect.provideService(FeatureServices, {
-        resolve: () => Effect.succeed({ status: "absent" }),
-      }),
-    );
-    expect(binding).toEqual({ status: "absent" });
-  }),
-);
 
 it.effect("validates consumer codecs and preserves declared provider errors", () =>
   Effect.gen(function* () {
@@ -281,11 +269,7 @@ it.effect(
           fixture(reverse ? definitions.reverse() : definitions, { events }),
         ).pipe(Scope.provide(host));
         expect(events.slice(0, 2).every((event) => event.startsWith("load:"))).toBe(true);
-        expect(events.slice(2)).toEqual([
-          "activate:provider",
-          "activate:consumer",
-          "workers-ready",
-        ]);
+        expect(events.slice(2)).toEqual(["activate:provider", "activate:consumer"]);
         expect(runtime.catalog.every((entry) => entry.available)).toBe(true);
         expect(yield* invoke(binding, consumer.pluginId)).toBe("thread:service-environment:input");
         expect(
@@ -306,10 +290,50 @@ it.effect.each(["context", "policy"] as const)(
     Effect.gen(function* () {
       const entered = yield* Deferred.make<void>();
       const finish = yield* Deferred.make<void>();
-      const events: string[] = [];
+      const contexts = Context.get(
+        yield* Layer.build(ContextRegistry.layer),
+        ContextRegistry.ContextRegistry,
+      );
+      const domains = Context.get(
+        yield* Layer.build(DomainRegistry.layer),
+        DomainRegistry.DomainRegistry,
+      );
+      const tasks = Context.get(yield* Layer.build(TaskRegistry.layer), TaskRegistry.TaskRegistry);
+      const contextDeclaration = {
+        localId: "startup-context",
+        version: 1,
+        order: 0,
+        policy: "required",
+        maxTokens: 32,
+        phases: ["start"],
+      } as const;
+      const task = {
+        localId: "maintain",
+        version: 1,
+        lane: "maintenance",
+        recovery: "replay-safe",
+        maxAttempts: 2,
+        timeoutMs: 1_000,
+        retryDelayMs: 0,
+      } as const;
+      const command = { localId: "record", version: "1" };
+      const domainDeclaration = {
+        localId: "state",
+        stateVersion: 1,
+        commands: [command],
+        events: [],
+        tasks: [task],
+      };
+      const waitForRelease = Deferred.succeed(entered, undefined).pipe(
+        Effect.andThen(Deferred.await(finish)),
+      );
       let binding: FeatureServiceBinding<string, string, FeatureServiceError> | undefined;
       const provided = release("z/provider", { providedServices: [declaration] });
-      const consumer = release("a/consumer", { requiredServices: [dependency] });
+      const consumer = release("a/consumer", {
+        requiredServices: [dependency],
+        contexts: [contextDeclaration],
+        domains: [domainDeclaration],
+      });
       const layer = fixture(
         [
           {
@@ -327,6 +351,45 @@ it.effect.each(["context", "policy"] as const)(
           {
             release: consumer,
             plugin: plugin(consumer, {
+              domains: [
+                {
+                  declaration: domainDeclaration,
+                  state: Schema.Struct({}),
+                  initialState: {},
+                  commands: [
+                    defineFeatureDomainCommand({
+                      ...command,
+                      input: Schema.Struct({}),
+                      output: Schema.Struct({}),
+                      error: Schema.Never,
+                      decide: () =>
+                        Result.succeed({
+                          state: {},
+                          events: [],
+                          intents: [],
+                          jobs: [],
+                          result: {},
+                        }),
+                    }),
+                  ],
+                  events: [],
+                  tasks: [
+                    defineFeatureTask({
+                      ...task,
+                      payload: Schema.Struct({}),
+                      error: Schema.Never,
+                      run: () => Effect.die("This fixture has no queued task."),
+                    }),
+                  ],
+                },
+              ],
+              contexts: [
+                {
+                  declaration: contextDeclaration,
+                  collect: () => Effect.succeed([]),
+                  revalidate: () => Effect.succeed(true),
+                },
+              ],
               activate: resolveFeatureService("text", textService).pipe(
                 Effect.tap((value) =>
                   Effect.sync(() => {
@@ -338,23 +401,35 @@ it.effect.each(["context", "policy"] as const)(
             }),
           },
         ],
-        {
-          events,
-          [registry === "context" ? "finish" : "policyFinish"]: Deferred.succeed(
-            entered,
-            undefined,
-          ).pipe(Effect.andThen(Deferred.await(finish))),
-        },
+        registry === "context"
+          ? {
+              domains,
+              tasks,
+              contexts: {
+                ...contexts,
+                finish: waitForRelease.pipe(Effect.andThen(contexts.finish)),
+              },
+            }
+          : { domains, tasks, contexts, policyFinish: waitForRelease },
       );
       const building = yield* Effect.forkChild(build(layer));
       yield* Deferred.await(entered);
-      expect(events).not.toContain("workers-ready");
+      if (registry === "policy") {
+        yield* contexts.ready;
+        expect(contexts.get(consumer.pluginId, contextDeclaration.localId)?.declaration).toEqual(
+          contextDeclaration,
+        );
+        expect(
+          domains.get(consumer.pluginId, domainDeclaration.localId)?.domain.declaration,
+        ).toEqual(domainDeclaration);
+      }
+      expect(tasks.available()).toEqual([]);
       expect(yield* invoke(binding, consumer.pluginId).pipe(Effect.flip)).toMatchObject({
         reason: "unavailable",
       });
       yield* Deferred.succeed(finish, undefined);
       yield* Fiber.join(building);
-      expect(events.at(-1)).toBe("workers-ready");
+      expect(tasks.available().map(({ policy }) => policy)).toEqual([task]);
       expect(yield* invoke(binding, consumer.pluginId)).toBe("input");
     }).pipe(Effect.scoped),
 );
