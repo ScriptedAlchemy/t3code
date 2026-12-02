@@ -410,7 +410,11 @@ export const layer = Layer.effect(
       const plan = yield* Effect.fromResult(readPlan(input.plan, "complete-task"));
       const thread = yield* validateScope(input.claim.scope);
       const coreRevisions = yield* extendReadSet(input.claim.scope, input.coreRevisions, plan);
-      const commandId = DomainPlanner.stableId("task-result", input.claim.taskId);
+      const commandId = DomainPlanner.stableId(
+        "task-result",
+        input.claim.taskId,
+        input.claim.commandId,
+      );
       const compiled = yield* compile({
         registration,
         snapshot: input.snapshot,

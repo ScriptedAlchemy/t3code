@@ -35,6 +35,7 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -348,6 +349,7 @@ const claimTask = (workerId = "domain-worker") =>
     }
     const claim: FeatureTaskClaim = {
       taskId: task.id,
+      commandId: task.commandId,
       workerId,
       attempt: task.attemptCount,
       pluginId: task.request.pluginId,
@@ -1173,6 +1175,58 @@ describe("durable domain tasks", () => {
           }),
         ).toBe(false);
         expect(yield* readOutcome("running", "pending", "unrelated")).toEqual(stoppedOutcome);
+      }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
+
+  it.effect(
+    "commits the plan of a task whose key is reused after its previous run was pruned",
+    () =>
+      Effect.gen(function* () {
+        const commits = yield* DomainCommit.DomainCommit;
+        const registry = yield* TaskRegistry.TaskRegistry;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const sql = yield* SqlClient.SqlClient;
+        yield* registry.register(yield* register());
+        yield* seedThreads;
+        yield* commits.execute(command("first"), principal);
+        const firstClaim = yield* claimTask();
+        const firstPreparation = yield* commits.prepareTask(firstClaim);
+        expect(
+          yield* commits.completeTask({
+            ...firstPreparation,
+            claim: firstClaim,
+            plan: completionPlan(firstPreparation.snapshot, "First run"),
+          }),
+        ).toBe(true);
+        expect(Option.getOrThrow(yield* outbox.get(firstClaim.taskId)).status).toBe("succeeded");
+
+        // Settled effects are pruned once their retention elapses.
+        yield* sql`DELETE FROM orchestration_v2_effect_outbox WHERE effect_id = ${firstClaim.taskId}`;
+        expect(Option.isNone(yield* outbox.get(firstClaim.taskId))).toBe(true);
+
+        yield* commits.execute(command("second", { taskKey: "first" }), principal);
+        const secondClaim = yield* claimTask();
+        expect(secondClaim.taskId).toBe(firstClaim.taskId);
+        const secondPreparation = yield* commits.prepareTask(secondClaim);
+        expect(
+          yield* commits.completeTask({
+            ...secondPreparation,
+            claim: secondClaim,
+            plan: completionPlan(secondPreparation.snapshot, "Second run"),
+          }),
+        ).toBe(true);
+        const afterSecond = yield* readOutcome("first", "second");
+        const notices = afterSecond.events
+          .map(({ event }) => event)
+          .filter((event) => event.type === "turn-item.updated")
+          .map((event) => (event.payload as { message: string }).message);
+        expect({
+          revision: afterSecond.snapshot.revision,
+          notices,
+        }).toEqual({
+          revision: 4,
+          notices: ["Notice first", "First run", "Notice second", "Second run"],
+        });
       }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
 });
