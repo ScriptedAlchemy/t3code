@@ -23,6 +23,11 @@ export const ProviderOwnership = Schema.Struct({
   pluginId: PluginId,
   localId: LocalId,
   driverKind: ProviderDriverKind,
+  /**
+   * Config fields the driver's schema marks as secrets. Persisted with the owner so a secret saved
+   * while the plugin cannot load is still classified as one, never stored as plain text.
+   */
+  secretFields: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type ProviderOwnership = typeof ProviderOwnership.Type;
 
@@ -56,6 +61,42 @@ export const ProviderPluginSelection = Schema.Struct({
 export type ProviderPluginSelection = typeof ProviderPluginSelection.Type;
 
 export const decodeProviderPluginSelection = Schema.decodeUnknownSync(ProviderPluginSelection);
+
+/** Every driver kind the selection reserves, whether or not its artifact is enabled or available. */
+export function contributedDriverKinds(
+  selection: ProviderPluginSelection,
+): ReadonlyArray<ProviderDriverKind> {
+  return [
+    ...new Set(
+      selection.plugins.flatMap(({ release }) =>
+        release.providers.map(({ driverKind }) => driverKind),
+      ),
+    ),
+  ];
+}
+
+/**
+ * A manifest URL a host may load executable code from. Plain HTTP is allowed only on this
+ * machine's loopback interface; anywhere else, anyone on the network path could replace the code.
+ */
+export function validateManifestUrl(
+  entry: string,
+  options: { readonly allowOrigins?: ReadonlyArray<string> } = {},
+): void {
+  const url = new URL(entry);
+  const loopback =
+    url.hostname === "localhost" ||
+    url.hostname === "127.0.0.1" ||
+    url.hostname === "[::1]" ||
+    url.hostname === "::1";
+  const allowedOrigin = options.allowOrigins?.includes(url.origin) ?? false;
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback) && !allowedOrigin) {
+    throw new Error("Plugin manifests must use HTTPS, or HTTP on loopback.");
+  }
+  if (url.username || url.password) {
+    throw new Error("Plugin manifest URLs cannot contain credentials.");
+  }
+}
 
 export interface ProviderHostCompatibility {
   readonly hostApiVersion: string;
