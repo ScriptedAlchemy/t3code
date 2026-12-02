@@ -1844,3 +1844,52 @@ it.effect(
       );
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+it.effect(
+  "keeps the key of a released initial execution reserved when its message predates the key fix",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* makeControlledProvider({ steers: true });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sql = yield* SqlClient.SqlClient;
+        const active = yield* seedActivePolicyExecution(
+          "child-work-legacy-initial",
+          provider,
+          undefined,
+          "initial",
+        );
+        // A run created before the key fix derived its message from the creating command, not the key.
+        const legacyMessageId = MessageId.make(
+          `message:delegated-task:${active.run.policyWork?.commandId}`,
+        );
+        yield* sql`UPDATE orchestration_v2_projection_messages SET message_id = ${legacyMessageId}
+        WHERE message_id = ${active.run.userMessageId}`;
+        yield* sql`UPDATE orchestration_v2_projection_runs
+        SET payload_json = json_set(payload_json, '$.userMessageId', ${legacyMessageId})
+        WHERE run_id = ${active.run.id}`;
+        yield* orchestrator.dispatch(
+          steer(active.childId, "child-work:legacy-steer", "Keep going", active.run.id),
+        );
+        yield* worker.drain();
+        const steered = yield* orchestrator.getThreadProjection(active.childId);
+        assert.strictEqual(
+          steered.runs.find((run) => run.id === active.run.id)?.policyWork,
+          undefined,
+        );
+
+        const collision = send(active.parentId, "child-work:legacy-collision", "enqueue-initial");
+        const result = yield* orchestrator.dispatch(collision).pipe(Effect.result);
+        assert.isTrue(
+          Result.isFailure(result),
+          "The policy reused the key reserved for a legacy initial execution.",
+        );
+        if (Result.isFailure(result)) {
+          assert.strictEqual(result.failure._tag, "ThreadPolicyRefusal");
+          if (result.failure._tag === "ThreadPolicyRefusal")
+            assert.strictEqual(result.failure.reason, "invalid-decision");
+        }
+      }).pipe(Effect.provide(layerRuntime("child-work-legacy-initial", undefined, provider.layer)));
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);

@@ -16692,6 +16692,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             );
             if (existing.messages.length !== 0 || existing.runs.length !== 0)
               return yield* refuse("invalid-decision");
+            // The key stays reserved after the run that first held it releases its ownership.
+            if (
+              yield* projectionStore.hasThreadPolicyWorkKey({
+                parentThreadId: input.threadId,
+                taskId: target.taskId,
+                owner: operation.policyWork.owner,
+                key: operation.intent.key,
+              })
+            )
+              return yield* refuse("invalid-decision");
             const parent = yield* projectionStore.getThread(input.threadId);
             if (exceededDispatchModeLimit(parent, child.thread) !== undefined)
               return yield* refuse("invalid-decision");
