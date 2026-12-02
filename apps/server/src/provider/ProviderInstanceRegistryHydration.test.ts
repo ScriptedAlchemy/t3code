@@ -10,6 +10,7 @@ import {
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { grokPluginRelease } from "@t3tools/provider-grok/federation/release";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import { it as effectIt } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -21,6 +22,7 @@ import { describe, expect, it } from "vite-plus/test";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as ServerConfig from "../config.ts";
+import { loadProviderPlugins } from "../plugins/providerPlugins.ts";
 import * as PortScanner from "../preview/PortScanner.ts";
 import { ServerSettingsService } from "../serverSettings.ts";
 import {
@@ -32,7 +34,7 @@ import {
 } from "./ProviderInstanceRegistryHydration.ts";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
 import { ProviderInstanceRegistryMutator } from "./ProviderInstanceRegistryMutator.ts";
-import { ProviderDriverCatalog, replaceGrokDriver } from "./ProviderDriverCatalog.ts";
+import { ProviderDriverCatalog } from "./ProviderDriverCatalog.ts";
 
 const projectId = ProjectId.make("project-a");
 const instanceId = ProviderInstanceId.make("codex_work");
@@ -52,9 +54,11 @@ describe("deriveProviderInstanceConfigMap", () => {
       config: { binaryPath: "/custom/grok", retained: "future setting" },
     };
     const settings = settingsWith({ providerInstances: { [work]: custom } });
-    const catalog = replaceGrokDriver(undefined);
+    const drivers = ProviderDriverCatalog.defaultValue().drivers.filter(
+      (driver) => driver.driverKind !== "grok",
+    );
 
-    const merged = deriveProviderInstanceConfigMap(settings, catalog.drivers);
+    const merged = deriveProviderInstanceConfigMap(settings, drivers);
 
     expect(merged[grok]).toBeUndefined();
     expect(merged[ProviderInstanceId.make("codex")]).toEqual({ driver: "codex" });
@@ -66,9 +70,7 @@ describe("deriveProviderInstanceConfigMap", () => {
     });
     expect(deriveProviderInstanceConfigMap(settings)[grok]).toEqual({ driver: "grok" });
     const explicitDefault = settingsWith({ providerInstances: { [grok]: custom } });
-    expect(deriveProviderInstanceConfigMap(explicitDefault, catalog.drivers)[grok]).toEqual(
-      merged[work],
-    );
+    expect(deriveProviderInstanceConfigMap(explicitDefault, drivers)[grok]).toEqual(merged[work]);
   });
 
   it("turns a machine-disabled instance on when a project enables it", () => {
@@ -192,7 +194,14 @@ describe("layerSettingsWatcher", () => {
       const current = settingsWith({ providerInstances: {} });
       const changes = yield* Queue.unbounded<ServerSettings>();
       const reconciled = yield* Queue.unbounded<ProviderInstanceConfigMap>();
-      const catalog = replaceGrokDriver(undefined);
+      const release = grokPluginRelease(
+        "https://plugins.example.test/grok/mf-manifest.json",
+        "/federation/grok/mf-manifest.json",
+      );
+      const catalog = yield* loadProviderPlugins({
+        format: 1,
+        plugins: [{ enabled: false, release }],
+      });
       yield* Layer.build(
         layerSettingsWatcher(Stream.fromQueue(changes), current).pipe(
           Layer.provide(

@@ -32,7 +32,9 @@ export T3CODE_PROVIDER_PLUGINS="$(node scripts/provider-plugin-smoke-selection.t
 vp run dev --home-dir /tmp/t3-provider-plugin-pilot
 ```
 
-Use a new directory name if that home already contains data. The selection is read by the server at startup and captured by the Vite configuration at build or development-server startup. Do not also set the legacy `T3CODE_GROK_NODE_REMOTE` or `VITE_T3CODE_GROK_CLIENT_REMOTE` variables. The browser uses the derived `VITE_T3CODE_PROVIDER_PLUGINS` value; operators configure the common `T3CODE_PROVIDER_PLUGINS` input.
+Use a new directory name if that home already contains data. The selection is read by the server at startup and captured by the Vite configuration at build or development-server startup. The browser uses the derived `VITE_T3CODE_PROVIDER_PLUGINS` value; operators configure the common `T3CODE_PROVIDER_PLUGINS` input.
+
+To update an earlier Grok-only pilot checkout, rebuild and stage its Node and browser artifacts with the updated host, remove the previous Grok-specific environment settings, and keep just the `t3/builtin` entry in the selection. The provider instance ID and saved settings stay the same.
 
 The generated selection contains two entries:
 
@@ -76,7 +78,7 @@ vp run --filter t3 check:federation:grok \
   --entry http://127.0.0.1:3101/mf-manifest.json
 ```
 
-It independently verifies host module provisioning and service identity, the remote schema, and maintenance resolution through Node built-ins. Guards prevent CLI spawning and provider HTTP calls.
+It loads the selected release through the Node host and verifies host service identity, the remote schema, and maintenance resolution through Node built-ins. Guards prevent CLI spawning and provider HTTP calls.
 
 For the actual browser artifact checks, install Chromium once and run the explicit test configuration:
 
@@ -288,8 +290,6 @@ vp test run --config test/feature-ui.vite.config.ts test/feature-thread-policy.b
 
 The browser case loads the emitted remote in the actual host composer and uses controlled RPC responses to exercise missing-code reads, a lost committed reply, explicit recovery/retry, navigation and retained draft text. The separate emitted Node/SQLite and server tests establish persistence, authorization and transaction behavior. This does not claim a packaged policy interaction or an authenticated provider conversation. Configurable project defaults, custom policy decisions, related-work intents and approval proposals remain separate work; the small policy controls are a conformance fixture rather than a production workflow port.
 
-## Legacy Grok pilot and remaining limits
-
-With no generic selection, the original Grok-only variables still support the earlier experiment. With neither generic nor legacy selection, built-in behavior remains active. Legacy and generic selection cannot be combined in one host. The legacy bootstrap and artifact checks remain in CI, while packaged checks use coordinated generic releases.
+## Remaining limits
 
 The existing stack proofs cover Node, HTTP Chromium, and packaged Linux Electron; the context-specific fixture currently adds an emitted Node and SQLite proof. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The provider contribution supplies metadata and settings schemas; the UI fixtures prove a bounded composer footer and client draft hook; the paired features prove scoped activation, a read-only unary query, environment-owned state with migration and adoption, thread-scoped transactional commands with durable maintenance work, checkpoint-triggered HTTP generation, read-only MCP adapters, resumable committed domain feeds and declared Node helper resources. The context slice adds coordinated provider context preparation and delivery receipts. Persisted thread kinds add explicit selection, configuration, binding history and admission fences while delegating to the existing chat policies. Full editor replacement and draft codecs, broader streaming APIs, broader generation policies, mutating tool adapters, custom thread routing/continuation policies and native UI composition remain separate increments. This pilot does not add plugin installation or updates, signatures, offline artifact management, code isolation, or a marketplace.
