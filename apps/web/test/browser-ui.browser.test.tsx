@@ -14,6 +14,8 @@ import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { Button } from "~/components/ui/button";
 import { GTProvider } from "gt-react";
+
+import de from "../src/i18n/translations/de.json";
 import { useRef, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -41,6 +43,7 @@ const mocks = vi.hoisted(() => ({
   reload: vi.fn(async (_tabId: string) => {}),
   streamNavigate: vi.fn((_url: string) => true),
   streamReload: vi.fn(() => true),
+  streamTakeControl: vi.fn(() => true),
 }));
 
 vi.mock(import("~/state/session"), async (original) => {
@@ -154,6 +157,7 @@ function PreviewFixture(props: {
   const stream = useRef<ServerBrowserHandle | null>({
     navigate: mocks.streamNavigate,
     reload: mocks.streamReload,
+    takeControl: mocks.streamTakeControl,
     history: () => {},
     stopLoading: () => {},
     viewport: () => {},
@@ -202,7 +206,7 @@ function PreviewFixture(props: {
 
 function view(visible = true, streamControl: "human" | "other" = "human", locale = "en") {
   return (
-    <GTProvider locale={locale} translations={{}}>
+    <GTProvider locale={locale} translations={locale === "de" ? { de } : {}}>
       <AppAtomRegistryProvider>
         <PreviewFixture visible={visible} streamControl={streamControl} />
       </AppAtomRegistryProvider>
@@ -240,7 +244,10 @@ it("loads an independent browser action into the real preview chrome and revokes
   const open = screen.getByRole("button", { name: "Open test page", exact: true });
   await expect.element(open).toBeEnabled();
   await userEvent.click(open);
-  await expect.element(screen.getByRole("status")).toHaveTextContent("Browser action requested");
+  // The host owns a visible result for every toolbar action, translated by the app.
+  const hostStatus = screen.getByRole("status", { name: "" }).filter({ hasText: "Done" });
+  await expect.element(hostStatus).toBeVisible();
+  await expect.element(hostStatus).not.toHaveClass("sr-only");
   expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith(
     previewRuntimeTabId(threadRef, "epoch-a", initialSession.tabId),
     "https://example.com/federated-browser",
@@ -281,15 +288,22 @@ it("loads an independent browser action into the real preview chrome and revokes
   if (!streamed) throw new Error("expected the new stream controller");
   mocks.streamReload.mockReturnValue(false);
   expect(await streamed.actions.reload()).toEqual({ status: "refused", reason: "not-controlling" });
-  await screen.rerender(view(true, "other"));
-  await expect.element(screen.getByRole("button", { name: "Reload", exact: true })).toBeDisabled();
-  await page.screenshot({ path: "__screenshots__/browser-plugin-observer.png" });
+  // Another viewer holds control: the first click takes control and runs the action,
+  // so the button stays enabled instead of demanding a second click.
   mocks.streamReload.mockReturnValue(true);
+  mocks.streamTakeControl.mockClear();
+  await screen.rerender(view(true, "other"));
+  const reload = screen.getByRole("button", { name: "Reload", exact: true });
+  await expect.element(reload).toBeEnabled();
+  await userEvent.click(reload);
+  expect(mocks.streamTakeControl).toHaveBeenCalledTimes(1);
+  expect(mocks.streamReload).toHaveBeenCalledTimes(3);
+  await page.screenshot({ path: "__screenshots__/browser-plugin-observer.png" });
   await screen.rerender(view(true, "human", "de"));
   await expect.element(screen.getByRole("button", { name: "Testseite öffnen" })).toBeEnabled();
   await userEvent.click(screen.getByRole("button", { name: "Neu laden" }));
-  await expect.element(screen.getByRole("status")).toHaveTextContent("Browseraktion angefordert");
-  expect(mocks.streamReload).toHaveBeenCalledTimes(3);
+  await expect.element(screen.getByRole("status").filter({ hasText: "Fertig" })).toBeVisible();
+  expect(mocks.streamReload).toHaveBeenCalledTimes(4);
   await screen.rerender(view(false, "human"));
   expect(await streamed.actions.reload()).toEqual({ status: "refused", reason: "inactive" });
   await screen.unmount();

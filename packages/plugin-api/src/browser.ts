@@ -198,6 +198,33 @@ export function scopeBrowserController(
   });
 }
 
+/**
+ * Lets the host show the result of every toolbar action itself, so no plugin has to.
+ * The plugin still receives its exact result; a thrown action is reported as a failure
+ * and still rejects for the plugin.
+ */
+export function reportBrowserActions(
+  actions: BrowserActions,
+  onResult: (result: BrowserActionResult, contributionId: string) => void,
+  contributionId: string,
+): BrowserActions {
+  const report = async <A extends BrowserActionResult>(run: () => Promise<A>) => {
+    let result: A;
+    try {
+      result = await run();
+    } catch (error) {
+      onResult({ status: "failed" }, contributionId);
+      throw error;
+    }
+    onResult(result, contributionId);
+    return result;
+  };
+  return Object.freeze({
+    navigate: (url: string) => report(() => actions.navigate(url)),
+    reload: () => report(() => actions.reload()),
+  });
+}
+
 const BrowserControllerContext = createContext<BrowserController | null>(null);
 const BrowserButtonContext = createContext<ComponentType<BrowserActionButtonProps> | null>(null);
 
@@ -249,14 +276,25 @@ function BrowserContribution(props: {
   readonly entry: RegisteredBrowserComponent;
   readonly controller: BrowserController;
   readonly locale: string;
+  readonly onResult: ((result: BrowserActionResult, contributionId: string) => void) | undefined;
 }) {
   const controller = useMemo(
     () => scopeBrowserController(props.controller, props.registry, props.entry),
     [props.controller, props.registry, props.entry],
   );
+  const reported = useMemo(
+    () =>
+      props.onResult === undefined
+        ? controller
+        : Object.freeze({
+            ...controller,
+            actions: reportBrowserActions(controller.actions, props.onResult, props.entry.id),
+          }),
+    [controller, props.onResult, props.entry.id],
+  );
   return createElement(
     BrowserControllerContext,
-    { value: controller },
+    { value: reported },
     createElement(props.entry.Component, { parts: BrowserParts, locale: props.locale }),
   );
 }
@@ -267,6 +305,8 @@ export function BrowserExtensionSurface(props: {
   readonly ActionButton: ComponentType<BrowserActionButtonProps>;
   readonly locale?: string;
   readonly onError?: (error: unknown, contributionId: string) => void;
+  /** The host shows every action's result itself; plugins need not report one. */
+  readonly onResult?: (result: BrowserActionResult, contributionId: string) => void;
 }) {
   const snapshot = useSyncExternalStore(
     props.registry.subscribe,
@@ -293,6 +333,7 @@ export function BrowserExtensionSurface(props: {
             registry: props.registry,
             controller: props.controller,
             locale: props.locale ?? "en",
+            onResult: props.onResult,
           }),
         ),
       ),

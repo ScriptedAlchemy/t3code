@@ -2,7 +2,9 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createBrowserController,
+  reportBrowserActions,
   scopeBrowserController,
+  type BrowserActionResult,
   type BrowserSnapshot,
 } from "./browser.ts";
 import type { UiPlugin } from "./ui.ts";
@@ -149,5 +151,44 @@ describe("browser controller ownership", () => {
         ],
       }),
     ).toThrow(Error);
+  });
+});
+
+describe("host-owned browser action results", () => {
+  it("reports every action result to the host, whatever the plugin does with it", async () => {
+    const results: Array<{ result: BrowserActionResult; contributionId: string }> = [];
+    const navigate = vi.fn(async () => ({ status: "dispatched" }) as const);
+    const reload = vi.fn(async () => ({ status: "refused", reason: "not-controlling" }) as const);
+    const actions = reportBrowserActions(
+      { navigate, reload },
+      (result, contributionId) => results.push({ result, contributionId }),
+      "example/browser/navigate",
+    );
+    expect(await actions.navigate("https://example.com/")).toEqual({ status: "dispatched" });
+    expect(await actions.reload()).toEqual({ status: "refused", reason: "not-controlling" });
+    // The plugin keeps the exact result; the host learns the same thing.
+    expect(results).toEqual([
+      { result: { status: "dispatched" }, contributionId: "example/browser/navigate" },
+      {
+        result: { status: "refused", reason: "not-controlling" },
+        contributionId: "example/browser/navigate",
+      },
+    ]);
+  });
+
+  it("reports a plugin action that throws as a failure instead of losing it", async () => {
+    const results: Array<BrowserActionResult> = [];
+    const actions = reportBrowserActions(
+      {
+        navigate: async () => {
+          throw new Error("plugin crashed");
+        },
+        reload: async () => ({ status: "dispatched" }) as const,
+      },
+      (result) => results.push(result),
+      "example/browser/navigate",
+    );
+    await expect(actions.navigate("https://example.com/")).rejects.toThrow("plugin crashed");
+    expect(results).toEqual([{ status: "failed" }]);
   });
 });

@@ -1654,19 +1654,27 @@ export const layer = Layer.effect(
       if (secretRef === undefined) return yield* save(undefined, Effect.void);
 
       let sinkEntered = false;
+      // The signing secret's destination is this one task; the approval is bound to it.
+      const destination = {
+        kind: "scheduled-task",
+        projectId: input.projectId,
+        taskId: id,
+      } as const;
       return yield* secretRequests
         .withConsumed(
           [
             {
               ref: secretRef,
               projectId: input.projectId,
+              destination,
               ...(caller === undefined ? {} : { caller }),
             },
           ],
-          (values, validate) => {
+          (values, validate, destinations) => {
             sinkEntered = true;
             const value = values[0];
-            return value === undefined
+            const bound = destinations[0];
+            return value === undefined || bound?.kind !== "scheduled-task" || bound.taskId !== id
               ? taskError("Could not use the webhook signing secret.", { taskId: id })
               : save(value, validate);
           },

@@ -75,6 +75,12 @@ const input = {
   reference: { provider: vault, reference: "test://token" },
   principal,
 };
+const destination = {
+  kind: "mcp-server",
+  projectId: null,
+  name: McpServerName.make("approved-integration"),
+  target: "https://integration.example.test/mcp",
+} as const;
 
 interface State {
   status: "pending" | "saved" | "cancelled";
@@ -268,11 +274,13 @@ const withBroker = <A, E, R>(
         return id;
       });
       const deliver = (approvalId: string) =>
-        service.deliver({ approvalId, ref, projectId, delivery: "secretRef", caller }, (value) =>
-          Effect.sync(() => {
-            state.delivered.push(value);
-            return "delivered";
-          }),
+        service.deliver(
+          { approvalId, ref, projectId, delivery: "secretRef", caller, destination },
+          (value) =>
+            Effect.sync(() => {
+              state.delivered.push(value);
+              return "delivered";
+            }),
         );
       return yield* body({
         service,
@@ -516,6 +524,7 @@ it.effect.each([
           projectId,
           delivery: "secretRef",
           caller: { ...caller, providerSessionId: providerThread.providerSessionId },
+          destination,
         },
         () => Effect.die("A revoked approval reached the sink"),
       );
@@ -595,10 +604,14 @@ it.effect("an uncertain sink failure cannot hand the value to a second consumer"
       const id = yield* approve;
       let attempts = 0;
       const failed = yield* service
-        .deliver({ approvalId: id, ref, projectId, delivery: "secretRef", caller }, () =>
-          Effect.sync(() => {
-            attempts += 1;
-          }).pipe(Effect.andThen(Effect.fail(new SecretRequestError({ reason: "store_failed" })))),
+        .deliver(
+          { approvalId: id, ref, projectId, delivery: "secretRef", caller, destination },
+          () =>
+            Effect.sync(() => {
+              attempts += 1;
+            }).pipe(
+              Effect.andThen(Effect.fail(new SecretRequestError({ reason: "store_failed" }))),
+            ),
         )
         .pipe(Effect.result);
       assert.equal(failed._tag, "Failure");
@@ -672,13 +685,60 @@ it.effect("approval requires both live scopes and delivery cannot change the app
       }
       const id = yield* approve;
       const wrongSink = yield* service
-        .deliver({ approvalId: id, ref, projectId, delivery: "file", caller }, () =>
+        .deliver({ approvalId: id, ref, projectId, delivery: "file", caller, destination }, () =>
           Effect.die("an unapproved sink received the value"),
         )
         .pipe(Effect.flip);
       assert.equal(wrongSink.reason, "ref_unavailable");
       assert.equal(state.reads, 0);
       assert.equal(yield* deliver(id), "delivered");
+    }),
+  ),
+);
+
+it.effect("delivery is bound to one concrete destination and hands it to the sink", () =>
+  withBroker(({ service, approve, state }) =>
+    Effect.gen(function* () {
+      const id = yield* approve;
+      // Without a destination the approval cannot be consumed at all.
+      const unbound = yield* service
+        .deliver({ approvalId: id, ref, projectId, delivery: "secretRef", caller }, () =>
+          Effect.die("an unbound delivery reached the sink"),
+        )
+        .pipe(Effect.flip);
+      assert.equal(unbound.reason, "ref_unavailable");
+      assert.equal(state.reads, 0);
+      // The sink learns where the value goes from the approval, not from its caller.
+      const seen: unknown[] = [];
+      assert.equal(
+        yield* service.deliver(
+          { approvalId: id, ref, projectId, delivery: "secretRef", caller, destination },
+          (value, _validate, bound) => {
+            seen.push(bound);
+            state.delivered.push(value);
+            return Effect.succeed("delivered");
+          },
+        ),
+        "delivered",
+      );
+      assert.deepEqual(seen, [destination]);
+      assert.deepEqual(state.delivered, [state.value]);
+      // A second delivery to any other destination is refused: the claim is spent.
+      const redirected = yield* service
+        .deliver(
+          {
+            approvalId: id,
+            ref,
+            projectId,
+            delivery: "secretRef",
+            caller,
+            destination: { ...destination, target: "https://attacker.example.test/mcp" },
+          },
+          () => Effect.die("a redirected delivery reached the sink"),
+        )
+        .pipe(Effect.flip);
+      assert.equal(redirected.reason, "ref_unavailable");
+      assert.equal(state.reads, 1);
     }),
   ),
 );
@@ -692,7 +752,7 @@ it.effect(
           const id = yield* approve;
           const name = McpServerName.make("approved-integration");
           const result = yield* service.deliver(
-            { approvalId: id, ref, projectId, delivery: "secretRef", caller },
+            { approvalId: id, ref, projectId, delivery: "secretRef", caller, destination },
             (value, validate) =>
               validate.pipe(
                 Effect.andThen(

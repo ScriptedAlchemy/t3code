@@ -3,6 +3,7 @@ import {
   CALM_HOST_PRESSURE,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
+  McpServerName,
   type Project,
   ProjectId,
   ProviderInstanceId,
@@ -93,7 +94,15 @@ const layerEnvironment = (overrides: {
             overrides.consumeSecret === undefined
               ? Effect.die("This test did not configure a secret source.")
               : overrides.consumeSecret(input),
-          ).pipe(Effect.flatMap((values) => sink(values, Effect.void)))),
+          ).pipe(
+            Effect.flatMap((values) =>
+              sink(
+                values,
+                Effect.void,
+                inputs.map((input) => input.destination),
+              ),
+            ),
+          )),
     }),
     Layer.mock(HostResources.HostResources)({
       read: Effect.succeed({
@@ -371,7 +380,11 @@ it.effect("a pending vault read leaves the real thread lock available to Stop", 
           expect(inputs).toHaveLength(1);
           yield* Deferred.succeed(readStarted, undefined);
           yield* Deferred.await(releaseRead);
-          return yield* sink(["synthetic-delayed-secret"], Effect.void);
+          return yield* sink(
+            ["synthetic-delayed-secret"],
+            Effect.void,
+            inputs.map((input) => input.destination),
+          );
         }),
       updateSettings: () =>
         Ref.update(updates, (count) => count + 1).pipe(Effect.as(DEFAULT_SERVER_SETTINGS)),
@@ -422,10 +435,14 @@ it.effect("rechecks approval after acquiring the final write lock", () =>
     );
     const dependencies = layerEnvironment({
       getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
-      withConsumed: (_inputs, sink) =>
+      withConsumed: (inputs, sink) =>
         Effect.gen(function* () {
           yield* Deferred.succeed(readFinished, undefined);
-          return yield* sink(["synthetic-approved-secret"], validate);
+          return yield* sink(
+            ["synthetic-approved-secret"],
+            validate,
+            inputs.map((input) => input.destination),
+          );
         }),
       updateSettings: () =>
         Ref.update(updates, (count) => count + 1).pipe(Effect.as(DEFAULT_SERVER_SETTINGS)),
@@ -469,6 +486,49 @@ it.effect("rechecks approval after acquiring the final write lock", () =>
   }),
 );
 
+it.effect("a secretRef approved for one server cannot be written to another", () =>
+  Effect.gen(function* () {
+    const updates = yield* Ref.make(0);
+    const dependencies = layerEnvironment({
+      getThreadShell: () => Effect.succeed(liveThreadShell(threadId)),
+      // The approval names a different server than the one this call updates.
+      withConsumed: (inputs, sink) =>
+        sink(
+          ["synthetic-approved-secret"],
+          Effect.void,
+          inputs.map(() => ({
+            kind: "mcp-server" as const,
+            projectId: null,
+            name: McpServerName.make("another-server"),
+            target: "https://another.example.test/mcp",
+          })),
+        ),
+      updateSettings: () =>
+        Ref.update(updates, (count) => count + 1).pipe(Effect.as(DEFAULT_SERVER_SETTINGS)),
+    });
+    yield* Effect.gen(function* () {
+      const toolkit = yield* EnvironmentToolkit;
+      const result = yield* toolkit
+        .handle("t3_mcp_server_update", {
+          name: "vault-test",
+          server: {
+            url: "https://synthetic.example.test/mcp",
+            headers: { Authorization: { secretRef: SecretRef.make("secret-ref:redirect") } },
+          },
+        })
+        .pipe(Stream.unwrap, Stream.runCollect);
+      expect(result.at(-1)?.result).toMatchObject({ code: "invalid_request" });
+      expect(yield* Ref.get(updates)).toBe(0);
+    }).pipe(
+      Effect.provide(
+        McpToolAccess.HandlersLayer.layer(EnvironmentHandlers.layer).pipe(
+          Layer.provideMerge(dependencies),
+        ),
+      ),
+    );
+  }),
+);
+
 it.effect("keeps every referenced approval open through the single settings write", () =>
   Effect.gen(function* () {
     const first = SecretRef.make("secret-ref:first");
@@ -493,7 +553,11 @@ it.effect("keeps every referenced approval open through the single settings writ
                   providerInstanceId: ProviderInstanceId.make("codex"),
                 });
               }
-              return yield* sink(["synthetic-one", "synthetic-two", "synthetic-one"], validate);
+              return yield* sink(
+                ["synthetic-one", "synthetic-two", "synthetic-one"],
+                validate,
+                inputs.map((input) => input.destination),
+              );
             }),
           () => Ref.set(open, false),
         ),

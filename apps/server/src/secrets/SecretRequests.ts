@@ -4,12 +4,14 @@
 // A secret the user pasted in chat goes straight to such a file, with no card.
 import {
   CommandId,
+  SecretDestination,
   SecretRef,
   SecretRequestError,
   type OrchestrationV2TurnItem,
   type ProjectId,
   type SecretRequestAnswerInput,
-  type ThreadId,
+  ThreadId,
+  TurnItemId,
 } from "@t3tools/contracts";
 
 import * as Clock from "effect/Clock";
@@ -40,6 +42,11 @@ const SECRET_REF_TTL_MS = 24 * 60 * 60 * 1000;
 const STORE_NAME_PATTERN = /^(secret-request-[0-9a-f]{32})\.bin$/;
 const FILE_NAME_PATTERN = /^[0-9a-f]{32}(\.partial)?$/;
 
+const StoredCard = {
+  /** Absent on entries saved before the card was recorded; those cannot be closed. */
+  threadId: Schema.optionalKey(ThreadId),
+  turnItemId: Schema.optionalKey(TurnItemId),
+};
 const StoredSecret = Schema.fromJsonString(
   Schema.Union([
     Schema.Struct({
@@ -47,12 +54,14 @@ const StoredSecret = Schema.fromJsonString(
       value: Schema.String,
       savedAt: Schema.Number,
       approvalId: Schema.optionalKey(Schema.Never),
+      ...StoredCard,
     }),
     Schema.Struct({
       projectId: Schema.String,
       approvalId: Schema.String,
       savedAt: Schema.Number,
       value: Schema.optionalKey(Schema.Never),
+      ...StoredCard,
     }),
   ]),
 );
@@ -84,10 +93,12 @@ function answerValues(
   return entries;
 }
 
-interface ConsumptionInput {
+export interface ConsumptionInput {
   readonly ref: SecretRef;
   readonly projectId: ProjectId;
   readonly caller?: McpThreadCaller | undefined;
+  /** Where the value is written; the approval is bound to it and the sink is handed it. */
+  readonly destination: SecretDestination;
 }
 
 export class SecretRequests extends Context.Service<
@@ -103,11 +114,13 @@ export class SecretRequests extends Context.Service<
     }) => Effect.Effect<Option.Option<SecretRef>>;
     /** Legacy typed values only; external approvals must stay scoped through a privileged sink. */
     readonly consume: (input: ConsumptionInput) => Effect.Effect<string, SecretRequestError>;
+    /** `sink` receives, per input, the destination its approval is bound to. */
     readonly withConsumed: <A, E, R>(
       inputs: ReadonlyArray<ConsumptionInput>,
       sink: (
         values: ReadonlyArray<string>,
         validate: Effect.Effect<void, SecretRequestError>,
+        destinations: ReadonlyArray<SecretDestination>,
       ) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | SecretRequestError, R>;
     /** Moves a saved `file` request's values to owner-only files, one per field. */
@@ -115,6 +128,8 @@ export class SecretRequests extends Context.Service<
       readonly threadId: ThreadId;
       readonly turnItemId: string;
       readonly caller?: McpThreadCaller | undefined;
+      /** The command's own files; the approval is bound to this request's card. */
+      readonly destination: SecretDestination;
     }) => Effect.Effect<
       { readonly file: string } | { readonly files: { readonly [name: string]: string } },
       SecretRequestError
@@ -208,6 +223,8 @@ const make = Effect.gen(function* () {
             const encoded = yield* encodeStored({
               projectId: records.thread.projectId,
               savedAt,
+              threadId: input.threadId,
+              turnItemId: TurnItemId.make(item.id),
               ...(approvalId === undefined ? { value: value! } : { approvalId }),
             }).pipe(Effect.orDie);
             const create = store.create(
@@ -319,6 +336,48 @@ const make = Effect.gen(function* () {
       Effect.withSpan("SecretRequests.consume"),
     );
 
+  /**
+   * Closes a saved card with the reason its value can no longer be used, so every
+   * client shows when a fresh request is needed. Best effort: the consuming
+   * operation's own result stands whether or not the card updates.
+   */
+  const closeCard =
+    (card: { readonly threadId?: ThreadId; readonly turnItemId?: string }) =>
+    (end: "used" | "expired" | "revoked") =>
+      Effect.gen(function* () {
+        if (card.threadId === undefined || card.turnItemId === undefined) return;
+        const turnItemId = TurnItemId.make(card.turnItemId);
+        const records = yield* threadManagement
+          .getThreadRecords(card.threadId, ["turnItems"], {
+            turnItemTypes: ["secret_request"],
+            messageRoles: [],
+          })
+          .pipe(Effect.orElseSucceed(() => undefined));
+        const item = records?.turnItems.find((candidate) => candidate.id === turnItemId);
+        if (item?.type !== "secret_request" || item.runId === null || item.nodeId === null) return;
+        yield* threadManagement
+          .dispatch({
+            type: "secret_request.record",
+            commandId: CommandId.make(`secret-request:${turnItemId}:ended:${end}`),
+            threadId: card.threadId,
+            runId: item.runId,
+            nodeId: item.nodeId,
+            turnItemId,
+            label: item.label,
+            reason: item.reason,
+            ...(item.url === undefined ? {} : { url: item.url }),
+            ...(item.placeholder === undefined ? {} : { placeholder: item.placeholder }),
+            ...(item.delivery === undefined ? {} : { delivery: item.delivery }),
+            ...(item.fields === undefined ? {} : { fields: item.fields }),
+            secretStatus: "cancelled",
+            secretEnd: end,
+          })
+          .pipe(
+            Effect.asVoid,
+            Effect.catch(() => Effect.logWarning("Could not close a secret request card", { end })),
+          );
+      });
+
   /** Typed values or host-lifetime approval metadata, left in the store. */
   const readRef = Effect.fn("SecretRequests.readRef")(function* (input: {
     readonly ref: SecretRef;
@@ -340,6 +399,7 @@ const make = Effect.gen(function* () {
       (yield* Clock.currentTimeMillis) - decoded.value.savedAt > SECRET_REF_TTL_MS
     ) {
       yield* removeLogged(storeName(input.ref));
+      yield* closeCard(decoded.value)("expired");
       return yield* new SecretRequestError({ reason: "ref_expired" });
     }
     return decoded.value;
@@ -361,6 +421,7 @@ const make = Effect.gen(function* () {
     if (!(yield* removeLogged(storeName(input.ref)))) {
       return yield* new SecretRequestError({ reason: "consume_failed" });
     }
+    yield* closeCard(saved)("used");
     return value;
   });
 
@@ -374,6 +435,7 @@ const make = Effect.gen(function* () {
     ) => Effect.Effect<A, E, R>,
   ) {
     const unique = new Map<SecretRef, ConsumptionInput>();
+    const sameDestination = Schema.toEquivalence(SecretDestination);
     for (const input of inputs) {
       const previous = unique.get(input.ref);
       if (
@@ -382,7 +444,8 @@ const make = Effect.gen(function* () {
           previous.caller?.threadId !== input.caller?.threadId ||
           previous.caller?.providerSessionId !== input.caller?.providerSessionId ||
           previous.caller?.providerInstanceId !== input.caller?.providerInstanceId ||
-          previous.caller?.subagent !== input.caller?.subagent)
+          previous.caller?.subagent !== input.caller?.subagent ||
+          !sameDestination(previous.destination, input.destination))
       )
         return yield* new SecretRequestError({ reason: "ref_unavailable" });
       unique.set(input.ref, input);
@@ -400,6 +463,7 @@ const make = Effect.gen(function* () {
               sink(
                 inputs.map((input) => values.get(input.ref)!),
                 validate,
+                inputs.map((input) => input.destination),
               ),
             ),
           );
@@ -412,10 +476,13 @@ const make = Effect.gen(function* () {
               return approvals
                 .deliver(
                   {
-                    ...input,
                     approvalId: saved.approvalId,
+                    ref: input.ref,
+                    projectId: input.projectId,
                     delivery: "secretRef",
                     caller: input.caller,
+                    destination: input.destination,
+                    onEnd: closeCard(saved),
                   },
                   (value, validate) => {
                     values.set(input.ref, value);
@@ -472,11 +539,9 @@ const make = Effect.gen(function* () {
       .pipe(Effect.mapError((cause) => new SecretRequestError({ reason: "load_failed", cause })));
     const item = records.turnItems.find((candidate) => candidate.id === input.turnItemId);
     // Only a card that told the user the agent's commands can read the value may write it out.
-    if (
-      item?.type !== "secret_request" ||
-      item.secretStatus !== "saved" ||
-      item.delivery !== "file"
-    ) {
+    // A card closed after use still promised that, so a replay reaches the per-field refusal.
+    const answered = item.secretStatus === "saved" || item.secretEnd !== undefined;
+    if (item?.type !== "secret_request" || !answered || item.delivery !== "file") {
       return yield* new SecretRequestError({ reason: "not_a_file_request" });
     }
     if (filesDir === undefined) return yield* new SecretRequestError({ reason: "store_failed" });
@@ -507,6 +572,8 @@ const make = Effect.gen(function* () {
               projectId,
               delivery: "file",
               caller: input.caller,
+              destination: input.destination,
+              onEnd: closeCard(metadata.value),
             },
             (value, validate) =>
               executor.withLock(
@@ -552,6 +619,8 @@ const make = Effect.gen(function* () {
     });
     const { fields } = item;
     return yield* Effect.gen(function* () {
+      // The file stays readable for a retried request, so this card is not closed here;
+      // the sweep closes it as expired once the file is gone.
       if (fields === undefined) return { file: yield* deliver(undefined) };
       const files: Record<string, string> = {};
       for (const field of fields) files[field.name] = yield* deliver(field.name);
@@ -600,7 +669,10 @@ const make = Effect.gen(function* () {
         (yield* fileSystem.exists(path.join(filesDir, name.slice("secret-request-".length))))
       )
         continue;
-      if (yield* removeLogged(name)) removed += 1;
+      if (yield* removeLogged(name)) {
+        removed += 1;
+        if (Option.isSome(decoded)) yield* closeCard(decoded.value)("expired");
+      }
     }
     yield* Effect.annotateCurrentSpan({ "secret_request.expired_removed": removed });
   }).pipe(

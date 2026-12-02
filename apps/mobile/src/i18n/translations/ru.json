@@ -5919,5 +5919,8 @@
   "14d32d0496a2f21e": "This thread's policy is unavailable. Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
   "9cf2d437a1a5dbbd": "The policy change was refused.",
   "a64efb376227230b": "Сброс политики ожидает подтверждения",
-  "972be7e4b4a995a0": "Enter a valid secret reference."
+  "972be7e4b4a995a0": "Enter a valid secret reference.",
+  "0af59245d6e0f846": "Использовано агентом",
+  "113f54fd3c0b47a4": "Истекло. Запросите заново",
+  "7b979359239c231d": "Отозвано. Запросите заново"
 }
