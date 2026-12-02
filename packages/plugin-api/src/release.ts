@@ -57,6 +57,19 @@ export type ProviderPluginSelection = typeof ProviderPluginSelection.Type;
 
 export const decodeProviderPluginSelection = Schema.decodeUnknownSync(ProviderPluginSelection);
 
+/** Every driver kind the selection reserves, whether or not its artifact is enabled or available. */
+export function contributedDriverKinds(
+  selection: ProviderPluginSelection,
+): ReadonlyArray<ProviderDriverKind> {
+  return [
+    ...new Set(
+      selection.plugins.flatMap(({ release }) =>
+        release.providers.map(({ driverKind }) => driverKind),
+      ),
+    ),
+  ];
+}
+
 export interface ProviderHostCompatibility {
   readonly hostApiVersion: string;
   readonly effectVersion: string;
