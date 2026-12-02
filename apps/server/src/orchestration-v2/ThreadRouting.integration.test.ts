@@ -228,6 +228,85 @@ const identity = (threadId: ThreadId) => ({
   scope: { environmentId, projectId, threadId },
 });
 
+const routedPlan = (count: number): FeatureDomainPlan => ({
+  state: { count },
+  events: [{ localId: "routed", version: 1, payload: { count } }],
+  intents: [],
+  jobs: [],
+  result: null,
+});
+
+it.effect("refuses a queued edit its policy would have refused and keeps the queued text", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const store = yield* DomainStore.DomainStore;
+    const routedTexts: string[] = [];
+    yield* activate((input) => {
+      routedTexts.push(input.command.text);
+      return input.command.text.includes("forbidden")
+        ? { type: "refused", reason: "unsupported" }
+        : { type: "augment", plan: routedPlan(decodeState(input.snapshot.state).count + 1) };
+    });
+    yield* createProject;
+    const command = create("routing-queued-edit");
+    yield* orchestrator.dispatch(command);
+    const first = (yield* orchestrator.getThreadProjection(command.threadId)).runs[0]!;
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("routing-queued-edit:queue"),
+      threadId: command.threadId,
+      messageId: MessageId.make("routing-queued-edit:queued"),
+      text: "A harmless queued turn",
+      attachments: [],
+      createdBy: "user",
+      creationSource: "web",
+      dispatchMode: { type: "queue_after_active" },
+    });
+    const queued = (yield* orchestrator.getThreadProjection(command.threadId)).runs.find(
+      (run) => run.id !== first.id && run.status === "queued",
+    )!;
+    assert.isDefined(queued);
+    const refused = yield* orchestrator
+      .dispatch({
+        type: "queued-run.edit",
+        commandId: CommandId.make("routing-queued-edit:edit"),
+        threadId: command.threadId,
+        runId: queued.id,
+        text: "A forbidden replacement",
+      })
+      .pipe(Effect.flip);
+    assert.strictEqual(refused._tag, "ThreadPolicyRefusal");
+    if (refused._tag === "ThreadPolicyRefusal") assert.strictEqual(refused.reason, "refused");
+    assert.deepEqual(routedTexts, [
+      "Review the change",
+      "A harmless queued turn",
+      "A forbidden replacement",
+    ]);
+    const after = yield* orchestrator.getThreadProjection(command.threadId);
+    assert.strictEqual(
+      after.messages.find((message) => message.runId === queued.id)?.text,
+      "A harmless queued turn",
+    );
+    assert.strictEqual(after.runs.find((run) => run.id === queued.id)?.status, "queued");
+    assert.deepEqual((yield* store.inspect(identity(command.threadId)))?.state, { count: 2 });
+
+    // An edit the policy accepts commits together with its domain plan.
+    yield* orchestrator.dispatch({
+      type: "queued-run.edit",
+      commandId: CommandId.make("routing-queued-edit:accepted"),
+      threadId: command.threadId,
+      runId: queued.id,
+      text: "A better harmless turn",
+    });
+    const accepted = yield* orchestrator.getThreadProjection(command.threadId);
+    assert.strictEqual(
+      accepted.messages.find((message) => message.runId === queued.id)?.text,
+      "A better harmless turn",
+    );
+    assert.deepEqual((yield* store.inspect(identity(command.threadId)))?.state, { count: 3 });
+  }).pipe(Effect.provide(layerRuntime("thread-routing-queued-edit")), Effect.scoped),
+);
+
 it.effect("refuses owned work during preparation, then commits it with a ready parent", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
