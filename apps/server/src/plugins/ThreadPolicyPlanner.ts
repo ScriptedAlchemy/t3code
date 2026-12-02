@@ -36,6 +36,21 @@ export type PreparedRelatedWorkOperation =
       readonly messageId: MessageId;
     };
 
+function workOwner(
+  binding: ThreadPolicyBinding,
+  domainId: string,
+  key: string,
+): ThreadPolicyWorkOwner {
+  return {
+    pluginId: binding.kind.pluginId,
+    domainId,
+    kindLocalId: binding.kind.localId,
+    kindContractVersion: binding.kind.contractVersion,
+    bindingRevision: binding.revision,
+    key,
+  };
+}
+
 export function prepareRelatedWorkOperations(input: {
   readonly binding: ThreadPolicyBinding;
   readonly domainId: string;
@@ -66,14 +81,7 @@ export function prepareRelatedWorkOperations(input: {
       throw new ThreadPolicyRefusal({ threadId: input.threadId, reason: "invalid-decision" });
     if (!["idle", "pending", "running", "waiting"].includes(work.status))
       throw new ThreadPolicyRefusal({ threadId: input.threadId, reason: "busy" });
-    const owner: ThreadPolicyWorkOwner = {
-      pluginId: input.binding.kind.pluginId,
-      domainId: input.domainId,
-      kindLocalId: input.binding.kind.localId,
-      kindContractVersion: input.binding.kind.contractVersion,
-      bindingRevision: input.binding.revision,
-      key: target.key,
-    };
+    const owner = workOwner(input.binding, input.domainId, target.key);
     const commandId = CommandId.make(
       stableId(
         "thread-policy-work-operation",
@@ -143,14 +151,7 @@ export function prepareRelatedWork(input: {
     if (intent.type !== "related-work.create") continue;
     if (keys.has(intent.key)) throw new Error("A policy plan repeats a related-work key.");
     keys.add(intent.key);
-    const owner: ThreadPolicyWorkOwner = {
-      pluginId: input.binding.kind.pluginId,
-      domainId: input.domainId,
-      kindLocalId: input.binding.kind.localId,
-      kindContractVersion: input.binding.kind.contractVersion,
-      bindingRevision: input.binding.revision,
-      key: intent.key,
-    };
+    const owner = workOwner(input.binding, input.domainId, intent.key);
     if (
       input.subagents.some((task) => {
         const current = task.policyOwnership;
