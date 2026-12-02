@@ -294,7 +294,7 @@ export function PreviewChromeRow({
           </SharedTooltipTrigger>
         ) : null}
         {extensionActions ? (
-          <div className="flex min-w-0 max-w-48 items-center gap-1 overflow-x-auto">
+          <div className="flex min-w-0 max-w-48 items-center gap-1 overflow-x-auto empty:hidden">
             {extensionActions}
           </div>
         ) : null}

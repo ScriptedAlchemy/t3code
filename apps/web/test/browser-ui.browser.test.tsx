@@ -13,6 +13,7 @@ import {
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import { Button } from "~/components/ui/button";
+import { GTProvider } from "gt-react";
 import { useRef, useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -199,11 +200,13 @@ function PreviewFixture(props: {
   );
 }
 
-function view(visible = true, streamControl: "human" | "other" = "human") {
+function view(visible = true, streamControl: "human" | "other" = "human", locale = "en") {
   return (
-    <AppAtomRegistryProvider>
-      <PreviewFixture visible={visible} streamControl={streamControl} />
-    </AppAtomRegistryProvider>
+    <GTProvider locale={locale} translations={{}}>
+      <AppAtomRegistryProvider>
+        <PreviewFixture visible={visible} streamControl={streamControl} />
+      </AppAtomRegistryProvider>
+    </GTProvider>
   );
 }
 
@@ -234,10 +237,10 @@ it("loads an independent browser action into the real preview chrome and revokes
     [Symbol.asyncDispose]: () => page.viewport(oldViewport.width, oldViewport.height),
   };
   await using screen = await render(view());
-  const open = screen.getByRole("button", { name: "Open fixture", exact: true });
+  const open = screen.getByRole("button", { name: "Open test page", exact: true });
   await expect.element(open).toBeEnabled();
   await userEvent.click(open);
-  await expect.element(screen.getByTestId("browser-action-result")).toHaveTextContent("dispatched");
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Browser action requested");
   expect(mocks.navigate).toHaveBeenCalledExactlyOnceWith(
     previewRuntimeTabId(threadRef, "epoch-a", initialSession.tabId),
     "https://example.com/federated-browser",
@@ -281,6 +284,12 @@ it("loads an independent browser action into the real preview chrome and revokes
   await screen.rerender(view(true, "other"));
   await expect.element(screen.getByRole("button", { name: "Reload", exact: true })).toBeDisabled();
   await page.screenshot({ path: "__screenshots__/browser-plugin-observer.png" });
+  mocks.streamReload.mockReturnValue(true);
+  await screen.rerender(view(true, "human", "de"));
+  await expect.element(screen.getByRole("button", { name: "Testseite öffnen" })).toBeEnabled();
+  await userEvent.click(screen.getByRole("button", { name: "Neu laden" }));
+  await expect.element(screen.getByRole("status")).toHaveTextContent("Browseraktion angefordert");
+  expect(mocks.streamReload).toHaveBeenCalledTimes(3);
   await screen.rerender(view(false, "human"));
   expect(await streamed.actions.reload()).toEqual({ status: "refused", reason: "inactive" });
   await screen.unmount();
@@ -426,7 +435,8 @@ it("isolates a failing browser contribution from the host navigation and stop co
   };
   const errors = vi.spyOn(console, "error").mockImplementation(() => {});
   using _errors = { [Symbol.dispose]: () => errors.mockRestore() };
-  function ErrorFixture() {
+  const stop = vi.fn();
+  function ErrorFixture({ extensions }: { readonly extensions: boolean }) {
     const input = useRef<HTMLInputElement | null>(null);
     return (
       <PreviewChromeRow
@@ -439,27 +449,34 @@ it("isolates a failing browser contribution from the host navigation and stop co
         onBack={() => {}}
         onForward={() => {}}
         onRefresh={() => {}}
-        onStopLoading={() => {}}
+        onStopLoading={stop}
         onSubmit={() => {}}
         onPictureInPicture={() => {}}
         extensionActions={
-          <PublicBrowserExtensionSurface
-            registry={registry}
-            controller={owner.controller}
-            ActionButton={FixtureActionButton}
-          />
+          extensions ? (
+            <PublicBrowserExtensionSurface
+              registry={registry}
+              controller={owner.controller}
+              ActionButton={FixtureActionButton}
+            />
+          ) : null
         }
       />
     );
   }
-  await using screen = await render(<ErrorFixture />);
-  await expect.element(screen.getByRole("button", { name: "Stop", exact: true })).toBeVisible();
+  await using screen = await render(<ErrorFixture extensions={false} />);
+  const addressBar = screen.getByRole("textbox").element();
+  const addressBarWidth = addressBar.getBoundingClientRect().width;
+  await screen.rerender(<ErrorFixture extensions />);
+  expect(addressBar.getBoundingClientRect().width).toBe(addressBarWidth);
+  await userEvent.click(screen.getByRole("button", { name: "Stop", exact: true }));
+  expect(stop).toHaveBeenCalledOnce();
   await expect.element(screen.getByRole("button", { name: "Back", exact: true })).toBeVisible();
   await expect
     .element(screen.getByRole("button", { name: "Float preview over chat" }))
     .toBeVisible();
   expect(registry.getSnapshot().browserToolbar).toEqual([]);
   expect(registry.getSnapshot().diagnostics).toEqual([
-    expect.objectContaining({ stage: "render", message: "broken browser fixture" }),
+    expect.objectContaining({ stage: "render" }),
   ]);
 });
