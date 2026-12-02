@@ -25,7 +25,7 @@ export default defineConfig({
       {
         name: "t3_grok_node",
         filename: "remoteEntry.js",
-        exposes: { "./provider": "./src/server.ts", "./plugin": "./src/federation/server.ts" },
+        exposes: { "./plugin": "./src/federation/server.ts" },
         dts: false,
         shared: grokProducerShares(providerNodeShareKeys),
       },

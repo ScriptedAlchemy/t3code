@@ -22,7 +22,7 @@ export default defineConfig({
     pluginModuleFederation({
       name: "t3_grok_web",
       filename: "remoteEntry.js",
-      exposes: { "./provider": "./src/client.ts", "./plugin": "./src/federation/client.ts" },
+      exposes: { "./plugin": "./src/federation/client.ts" },
       dts: false,
       shared: grokProducerShares(providerClientShareKeys),
     }),
