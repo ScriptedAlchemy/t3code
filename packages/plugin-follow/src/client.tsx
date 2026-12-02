@@ -11,10 +11,10 @@ import { useState, useSyncExternalStore } from "react";
 import {
   captureFollowEntry,
   currentFollowEntry,
+  followActor,
   followedActor,
   initialFollowSelection,
-  resumeFollowing,
-  selectFollowActor,
+  type FollowSelection,
 } from "./follow.ts";
 import { followIdentity } from "./identity.ts";
 import styles from "./follow.module.css";
@@ -127,16 +127,19 @@ function FollowSession({ scope, activity, parts, actions, labels }: WorkspacePan
     activity.getSnapshot,
     activity.getSnapshot,
   );
-  const [selection, setSelection] = useState(initialFollowSelection);
+  const [selection, setSelection] = useState<FollowSelection>(initialFollowSelection);
   const actorId = followedActor(snapshot, selection);
   const entry = currentFollowEntry(snapshot, selection);
-  const resource = entry?.targets[selection.targetIndex] ?? entry?.targets[0] ?? null;
+  const targetIndex = selection.mode === "following" ? 0 : selection.targetIndex;
+  const resource = entry?.targets[targetIndex] ?? entry?.targets[0] ?? null;
   const available = snapshot.status !== "deleted";
   const actorEntries = snapshot.entries.filter((candidate) => candidate.actorId === actorId);
   const recent = actorEntries.slice(-visibleActivityLimit).toReversed();
   const latest = actorEntries.at(-1);
   const newActivity =
-    selection.mode !== "following" && latest !== undefined && latest.id !== entry?.id;
+    selection.mode !== "following" &&
+    latest !== undefined &&
+    latest.id !== selection.latestActivityId;
   const status = !available
     ? labels.unavailable
     : snapshot.status === "synchronizing"
@@ -148,9 +151,16 @@ function FollowSession({ scope, activity, parts, actions, labels }: WorkspacePan
           : selection.mode === "paused"
             ? labels.paused
             : labels.following;
+  const capture = (
+    entry: ActivityEntry | null,
+    mode: "paused" | "pinned",
+    targetIndex?: number,
+  ) => {
+    setSelection(captureFollowEntry(selection, entry, mode, latest?.id, targetIndex));
+  };
   const pauseForInteraction = () => {
     if (selection.mode === "following") {
-      setSelection(captureFollowEntry(selection, entry, "paused"));
+      capture(entry, "paused");
     }
   };
 
@@ -173,13 +183,10 @@ function FollowSession({ scope, activity, parts, actions, labels }: WorkspacePan
         <div className={styles.actions}>
           <parts.ActionButton
             disabled={!available || entry === null}
-            onClick={() =>
-              setSelection(
-                selection.mode === "following"
-                  ? captureFollowEntry(selection, entry, "paused")
-                  : resumeFollowing(selection),
-              )
-            }
+            onClick={() => {
+              if (selection.mode === "following") capture(entry, "paused");
+              else setSelection(followActor(selection.actorId));
+            }}
             data-testid="follow-toggle"
           >
             {selection.mode === "following" ? labels.pause : labels.resume}
@@ -187,15 +194,7 @@ function FollowSession({ scope, activity, parts, actions, labels }: WorkspacePan
           <parts.ActionButton
             disabled={!available || entry === null}
             aria-pressed={selection.mode === "pinned"}
-            onClick={() =>
-              setSelection(
-                captureFollowEntry(
-                  selection,
-                  entry,
-                  selection.mode === "pinned" ? "paused" : "pinned",
-                ),
-              )
-            }
+            onClick={() => capture(entry, selection.mode === "pinned" ? "paused" : "pinned")}
             data-testid="follow-pin"
           >
             {selection.mode === "pinned" ? labels.unpin : labels.pin}
@@ -210,7 +209,7 @@ function FollowSession({ scope, activity, parts, actions, labels }: WorkspacePan
               key={actor.id}
               aria-pressed={actorId === actor.id}
               title={actor.label}
-              onClick={() => setSelection(selectFollowActor(actor.id))}
+              onClick={() => setSelection(followActor(actor.id))}
             >
               {actor.label}
             </parts.ActionButton>
@@ -231,7 +230,7 @@ function FollowSession({ scope, activity, parts, actions, labels }: WorkspacePan
               key={workspaceResourceKey(target)}
               aria-pressed={target === resource}
               title={resourceLabel(target, entry)}
-              onClick={() => setSelection(captureFollowEntry(selection, entry, "paused", index))}
+              onClick={() => capture(entry, "paused", index)}
             >
               {resourceLabel(target, entry)}
             </parts.ActionButton>
@@ -277,9 +276,7 @@ function FollowSession({ scope, activity, parts, actions, labels }: WorkspacePan
                   type="button"
                   className={styles.activityRow}
                   aria-pressed={entry?.id === candidate.id}
-                  onClick={() =>
-                    setSelection(captureFollowEntry(selection, candidate, "paused", 0))
-                  }
+                  onClick={() => capture(candidate, "paused", 0)}
                 >
                   <span
                     className={styles.activityDot}

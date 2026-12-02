@@ -368,20 +368,20 @@ describe("workspace source capture", () => {
     state.fileContents = "const original = 1;\n";
     await getSyntaxHighlighterPromise("typescript");
     await using screen = await render(view(true));
-    const body = () =>
-      screen.container.querySelector("diffs-container")?.shadowRoot?.textContent ?? "";
-    await vi.waitFor(() => expect(body()).toContain("original"));
+    const originalCode = screen.getByText("const original = 1;", { exact: true });
+    const changedCode = screen.getByText("const changed = 2;", { exact: true });
+    await expect.element(originalCode).toBeVisible();
     const first = observations.mock.calls.at(-1)![0]!;
     expect(captures.resolve(first, current)).toMatchObject({ text: "const original = 1;\n" });
 
     state.fileContents = "const changed = 2;\n";
     await screen.rerender(view(false));
-    expect(body()).toContain("original");
-    expect(body()).not.toContain("changed");
+    await expect.element(originalCode).toBeVisible();
+    await expect.element(changedCode).not.toBeInTheDocument();
     expect(captures.resolve(first, current)).toMatchObject({ text: "const original = 1;\n" });
 
     await screen.rerender(view(true));
-    await vi.waitFor(() => expect(body()).toContain("changed"));
+    await expect.element(changedCode).toBeVisible();
     const latest = observations.mock.calls.at(-1)![0]!;
     expect(latest.id).not.toBe(first.id);
     expect(captures.resolve(first, current)).toEqual({

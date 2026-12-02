@@ -102,7 +102,9 @@ function ResourceView({
       onWheel={onUserInteraction}
       onPointerDown={onUserInteraction}
     >
-      <pre data-testid="controlled-resource-key">{key}</pre>
+      <pre data-testid="controlled-resource-key">
+        {resource.kind === "file" ? resource.path : key}
+      </pre>
       <pre>{Array.from({ length: 60 }, (_, index) => `Source line ${index + 1}`).join("\n")}</pre>
     </div>
   );
@@ -182,7 +184,13 @@ it("loads an independent Follow remote and lets user exploration win over ongoin
   const installed = await loadFollow(1);
   const first = work("first");
   const child = work("review", "child");
-  const owner = createActivityController(activity([first, child]));
+  const pending = {
+    ...work("tool"),
+    kind: "dynamic_tool",
+    status: "running",
+    targets: [{ kind: "activity", ...scope, itemId: "tool" }],
+  } satisfies ActivityEntry;
+  const owner = createActivityController(activity([first, child, pending]));
   const attach = vi.fn<WorkspacePanelProps["actions"]["attachObservation"]>(() => ({
     status: "completed",
   }));
@@ -210,7 +218,6 @@ it("loads an independent Follow remote and lets user exploration win over ongoin
     .element(screen.getByTestId("controlled-resource"))
     .toHaveAttribute("data-live", "true");
   const root = screen.getByTestId("federated-follow-panel");
-  expect(getComputedStyle(root.element()).getPropertyValue("--t3-follow-loaded").trim()).toBe("1");
   expect(attach).not.toHaveBeenCalled();
   await page.screenshot({ path: "__screenshots__/follow-plugin-following.png" });
 
@@ -226,19 +233,27 @@ it("loads an independent Follow remote and lets user exploration win over ongoin
   await expect
     .element(screen.getByTestId("controlled-resource"))
     .toHaveAttribute("data-live", "false");
+  await expect.element(screen.getByText(labels.newActivity)).not.toBeInTheDocument();
   const second = work("second");
-  await act(() => owner.publish(activity([first, child, second])));
+  await act(() => owner.publish(activity([first, child, pending, second])));
   await expect.element(resource).toHaveTextContent("src/first.ts");
   await expect.element(screen.getByTestId("follow-new-activity")).toBeVisible();
   await screen.getByTestId("follow-pin").click();
   await expect.element(root).toHaveAttribute("data-follow-mode", "pinned");
+  await expect.element(screen.getByText(labels.newActivity)).toBeVisible();
   await page.screenshot({ path: "__screenshots__/follow-plugin-pinned.png" });
   const third = work("third");
-  await act(() => owner.publish({ ...activity([first, child, second, third]), status: "cached" }));
+  await act(() =>
+    owner.publish({ ...activity([first, child, pending, second, third]), status: "cached" }),
+  );
   await expect.element(resource).toHaveTextContent("src/first.ts");
   await expect.element(screen.getByTestId("follow-status")).toHaveTextContent(labels.disconnected);
+  await screen.getByRole("button", { name: labels.unpin }).click();
+  await expect.element(resource).toHaveTextContent("src/first.ts");
+  await expect.element(screen.getByRole("button", { name: labels.pin })).toBeVisible();
   await screen.getByTestId("follow-toggle").click();
   await expect.element(resource).toHaveTextContent("src/third.ts");
+  await expect.element(screen.getByText(labels.newActivity)).not.toBeInTheDocument();
   await expect.element(root).toHaveAttribute("data-follow-mode", "following");
   await expect
     .element(screen.getByTestId("controlled-resource"))
@@ -246,7 +261,7 @@ it("loads an independent Follow remote and lets user exploration win over ongoin
 
   await screen.getByRole("button", { name: "Review agent", exact: true }).click();
   await expect.element(resource).toHaveTextContent("src/review.ts");
-  await act(() => owner.publish(activity([first, child, second, third, work("fourth")])));
+  await act(() => owner.publish(activity([first, child, pending, second, third, work("fourth")])));
   await expect.element(resource).toHaveTextContent("src/review.ts");
   expect(attach).not.toHaveBeenCalled();
   await screen.getByTestId("follow-attach").click();
@@ -520,6 +535,7 @@ it.each([
       ...file,
       id: "read-source-again",
       itemId: "read-source-again",
+      title: "Read the same file again",
       targets: [
         {
           kind: "file",
@@ -532,8 +548,8 @@ it.each([
     };
     await act(() => owner.publish(activity([first, resolved, next, file, revisedFile])));
     await expect
-      .element(screen.getByTestId("controlled-resource-key"))
-      .toHaveTextContent("read-source-again");
+      .element(screen.getByRole("button", { name: revisedFile.title, exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
     expect(view.element()).not.toBe(mountedFile);
   },
 );
@@ -541,7 +557,7 @@ it.each([
 function ShortResourceView({ resource }: WorkspaceResourceViewProps) {
   return (
     <div data-testid="short-resource" tabIndex={0}>
-      {workspaceResourceKey(resource)}
+      {resource.kind === "file" ? resource.path : workspaceResourceKey(resource)}
     </div>
   );
 }

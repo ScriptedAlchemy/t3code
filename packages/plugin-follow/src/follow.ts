@@ -1,18 +1,20 @@
 import type { ActivityEntry, ActivitySnapshot } from "@t3tools/plugin-api/ui";
 
-export interface FollowSelection {
-  readonly actorId: string | null;
-  readonly mode: "following" | "paused" | "pinned";
-  readonly captured: ActivityEntry | null;
-  readonly targetIndex: number;
+export type FollowSelection =
+  | { readonly mode: "following"; readonly actorId: string | null }
+  | {
+      readonly mode: "paused" | "pinned";
+      readonly actorId: string;
+      readonly captured: ActivityEntry;
+      readonly targetIndex: number;
+      readonly latestActivityId: string;
+    };
+
+export function followActor(actorId: string | null): FollowSelection {
+  return { mode: "following", actorId };
 }
 
-export const initialFollowSelection: FollowSelection = Object.freeze({
-  actorId: null,
-  mode: "following",
-  captured: null,
-  targetIndex: 0,
-});
+export const initialFollowSelection = Object.freeze(followActor(null));
 
 export function followedActor(snapshot: ActivitySnapshot, selection: FollowSelection) {
   return (
@@ -45,20 +47,20 @@ export function currentFollowEntry(snapshot: ActivitySnapshot, selection: Follow
   );
 }
 
-export function selectFollowActor(actorId: string): FollowSelection {
-  return { ...initialFollowSelection, actorId };
-}
-
 export function captureFollowEntry(
   selection: FollowSelection,
   entry: ActivityEntry | null,
   mode: "paused" | "pinned",
-  targetIndex = selection.targetIndex,
+  latestActivityId: string | undefined,
+  targetIndex = selection.mode === "following" ? 0 : selection.targetIndex,
 ): FollowSelection {
   if (entry === null) return selection;
-  return { ...selection, actorId: entry.actorId, mode, captured: entry, targetIndex };
-}
-
-export function resumeFollowing(selection: FollowSelection): FollowSelection {
-  return { ...initialFollowSelection, actorId: selection.actorId };
+  return {
+    actorId: entry.actorId,
+    mode,
+    captured: entry,
+    targetIndex,
+    latestActivityId:
+      selection.mode === "following" ? (latestActivityId ?? entry.id) : selection.latestActivityId,
+  };
 }

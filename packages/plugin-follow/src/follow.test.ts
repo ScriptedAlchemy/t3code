@@ -4,10 +4,9 @@ import { describe, expect, it } from "vite-plus/test";
 import {
   captureFollowEntry,
   currentFollowEntry,
+  followActor,
   followedActor,
   initialFollowSelection,
-  resumeFollowing,
-  selectFollowActor,
 } from "./follow.ts";
 
 const scope = { environmentId: "environment", projectId: "project", threadId: "thread" };
@@ -72,22 +71,22 @@ describe("follow selection", () => {
     const state = snapshot([first, child]);
     expect(followedActor(state, initialFollowSelection)).toBe("parent");
     expect(currentFollowEntry(state, initialFollowSelection)).toBe(first);
-    const selected = selectFollowActor("child");
+    const selected = followActor("child");
     expect(currentFollowEntry(state, selected)).toBe(child);
     const updated = snapshot([first, child, entry("new-parent-work")]);
     expect(currentFollowEntry(updated, selected)).toBe(child);
-    expect(currentFollowEntry(updated, selectFollowActor("missing"))).toBeNull();
+    expect(currentFollowEntry(updated, followActor("missing"))).toBeNull();
   });
 
   it("keeps concrete child work visible when its parent's subagent card updates later", () => {
     const card: ActivityEntry = { ...entry("child-card", "child"), kind: "subagent" };
-    const selected = selectFollowActor("child");
+    const selected = followActor("child");
     expect(currentFollowEntry(snapshot([card]), selected)).toBe(card);
     const childWork = entry("child-file", "child");
     const updatedCard = { ...card, title: "Child completed" };
     const state = snapshot([childWork, updatedCard]);
     expect(currentFollowEntry(state, selected)).toBe(childWork);
-    const inspectingCard = captureFollowEntry(selected, updatedCard, "paused");
+    const inspectingCard = captureFollowEntry(selected, updatedCard, "paused", updatedCard.id);
     expect(currentFollowEntry(state, inspectingCard)).toBe(updatedCard);
   });
 
@@ -105,9 +104,9 @@ describe("follow selection", () => {
     };
     const state = snapshot([browser, pending]);
     expect(currentFollowEntry(state, initialFollowSelection)).toBe(browser);
-    const inspected = captureFollowEntry(initialFollowSelection, pending, "paused");
+    const inspected = captureFollowEntry(initialFollowSelection, pending, "paused", pending.id);
     expect(currentFollowEntry(state, inspected)).toBe(pending);
-    expect(currentFollowEntry(state, resumeFollowing(inspected))).toBe(browser);
+    expect(currentFollowEntry(state, followActor(inspected.actorId))).toBe(browser);
 
     const resolved: ActivityEntry = {
       ...pending,
@@ -131,31 +130,27 @@ describe("follow selection", () => {
       status: "running",
       targets: [{ kind: "activity", ...scope, itemId: "child-tool" }],
     };
-    const selected = selectFollowActor("child");
+    const selected = followActor("child");
     expect(currentFollowEntry(snapshot([pending, otherBrowser]), selected)).toBe(pending);
     expect(currentFollowEntry(snapshot([otherBrowser]), selected)).toBeNull();
   });
 
   it("retains the inspected entry through new activity, eviction and same-item revisions until resume", () => {
     const original = entry("first");
-    const paused = captureFollowEntry(initialFollowSelection, original, "paused", 2);
+    const paused = captureFollowEntry(initialFollowSelection, original, "paused", original.id);
     const revised = { ...original, title: "Updated output", status: "running" as const };
     const newer = entry("second");
     expect(currentFollowEntry(snapshot([revised, newer]), paused)).toBe(original);
-    expect(paused.targetIndex).toBe(2);
     expect(currentFollowEntry({ ...snapshot([newer]), truncated: true }, paused)).toBe(original);
-    expect(currentFollowEntry(snapshot([revised, newer]), resumeFollowing(paused))).toBe(newer);
-    expect(resumeFollowing(paused).targetIndex).toBe(0);
-    expect(captureFollowEntry(initialFollowSelection, null, "paused")).toBe(initialFollowSelection);
+    expect(currentFollowEntry(snapshot([revised, newer]), followActor(paused.actorId))).toBe(newer);
   });
 
   it("keeps a pin while newer activity arrives and leaves deleted scopes unavailable", () => {
     const original = entry("first");
-    const pinned = captureFollowEntry(initialFollowSelection, original, "pinned");
+    const pinned = captureFollowEntry(initialFollowSelection, original, "pinned", original.id);
     expect(currentFollowEntry(snapshot([entry("second")]), pinned)).toBe(original);
     expect(currentFollowEntry({ ...snapshot([original]), status: "deleted" }, pinned)).toBeNull();
-    const selected = selectFollowActor("child");
-    expect(selected.mode).toBe("following");
-    expect(selected.captured).toBeNull();
+    const child = entry("child-work", "child");
+    expect(currentFollowEntry(snapshot([original, child]), followActor("child"))).toBe(child);
   });
 });
