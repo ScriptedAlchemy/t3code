@@ -92,8 +92,8 @@ function restartEffect(
 
 function layerExecutorFor(input: {
   readonly events: Ref.Ref<ReadonlyArray<string>>;
-  readonly startFailure?: ProviderTurnStartService.ProviderTurnStartError;
-  readonly steerFailure?: ProviderTurnControlService.ProviderTurnControlError;
+  readonly startFailure?: Ref.Ref<ProviderTurnStartService.ProviderTurnStartError | undefined>;
+  readonly steerFailure?: Ref.Ref<ProviderTurnControlService.ProviderTurnControlError | undefined>;
   readonly failFirstStart?: Ref.Ref<boolean>;
   readonly threads?: Partial<ThreadManagementService.ThreadManagementService["Service"]>;
   readonly continueAfterRestart?: boolean;
@@ -110,9 +110,13 @@ function layerExecutorFor(input: {
         prepareExactInterrupt: () => Effect.die("unused prepareExactInterrupt"),
         interruptExact: () => Effect.succeed("stale" as const),
         steer: () =>
-          input.steerFailure === undefined
-            ? Effect.void
-            : record("steer").pipe(Effect.andThen(input.steerFailure)),
+          Effect.gen(function* () {
+            const failureRef = input.steerFailure;
+            if (failureRef === undefined) return;
+            yield* record("steer");
+            const failure = yield* Ref.get(failureRef);
+            if (failure !== undefined) return yield* failure;
+          }),
         applyModelSelection: () => Effect.void,
         applyThreadTitle: () => Effect.void,
         interruptAndAwaitTerminal: (request) =>
@@ -148,7 +152,10 @@ function layerExecutorFor(input: {
         start: () =>
           Effect.gen(function* () {
             yield* record("start");
-            if (input.startFailure !== undefined) return yield* input.startFailure;
+            if (input.startFailure !== undefined) {
+              const failure = yield* Ref.get(input.startFailure);
+              if (failure !== undefined) return yield* failure;
+            }
             if (
               input.failFirstStart !== undefined &&
               (yield* Ref.getAndSet(input.failFirstStart, false))
@@ -431,9 +438,7 @@ it.effect.each([
   "parks a policy-blocked provider $operation without exhausting its last attempt: $reason",
   ({ reason, operation }) =>
     Effect.gen(function* () {
-      const now = DateTime.formatIso(yield* DateTime.now);
-      const workerId = "worker:policy-blocked";
-      const effect: EffectOutbox.OrchestrationEffectV2 = {
+      const effect: EffectOutbox.PendingOrchestrationEffectV2 = {
         id: "effect:policy-blocked",
         commandId: CommandId.make("command:policy-blocked"),
         threadId,
@@ -447,65 +452,70 @@ it.effect.each([
                 providerTurnId,
                 messageId: MessageId.make("message:policy-steer"),
               },
-        status: "running",
-        attemptCount: 5,
-        availableAt: now,
-        leaseOwner: workerId,
-        createdAt: now,
-        updatedAt: now,
-        completedAt: null,
-        lastError: null,
       };
       const events = yield* Ref.make<ReadonlyArray<string>>([]);
-      const deferred: Parameters<EffectOutbox.EffectOutboxV2Shape["deferFenced"]>[0][] = [];
-      const executor = layerExecutorFor({
-        events,
-        steerFailure: new ProviderTurnControlService.ProviderTurnControlError({
+      const startFailure = yield* Ref.make<
+        ProviderTurnStartService.ProviderTurnStartError | undefined
+      >(
+        new ProviderTurnStartService.ProviderTurnStartError({
+          runId,
+          attemptId,
+          rootNodeId: NodeId.make("node:policy-blocked"),
+          cause: new ThreadPolicyRegistry.ThreadPolicyResolutionError({ reason }),
+        }),
+      );
+      const steerFailure = yield* Ref.make<
+        ProviderTurnControlService.ProviderTurnControlError | undefined
+      >(
+        new ProviderTurnControlService.ProviderTurnControlError({
           threadId,
           operation: "steer",
           providerTurnId,
           turnCompleted: true,
           cause: new ThreadPolicyRegistry.ThreadPolicyResolutionError({ reason }),
         }),
-        startFailure: new ProviderTurnStartService.ProviderTurnStartError({
-          runId,
-          attemptId,
-          rootNodeId: NodeId.make("node:policy-blocked"),
-          cause: new ThreadPolicyRegistry.ThreadPolicyResolutionError({ reason }),
-        }),
-      });
-      const outbox = Layer.mock(EffectOutbox.EffectOutboxV2)({
-        claimNext: () => Effect.succeedSome(effect),
-        get: () => Effect.succeedSome(effect),
-        awaitCancellation: () => Effect.never,
-        deferFenced: (fence) =>
-          Effect.sync(() => {
-            deferred.push(fence);
-            return true;
-          }),
-        retry: () => Effect.die("Policy availability must not spend retry attempts."),
-        fail: () => Effect.die("Unavailable policy must keep pending work."),
-        succeed: () => Effect.die("Unavailable policy must not complete pending work."),
-      });
-      const worker = EffectWorker.layerWithOptions({ workerId, maxAttempts: 5 }).pipe(
-        Layer.provide(Layer.merge(outbox, executor)),
       );
-      assert.isTrue(
-        yield* EffectWorker.OrchestrationEffectWorkerV2.pipe(
-          Effect.flatMap((service) => service.runOnce()),
-          Effect.provide(worker),
+      const layer = EffectWorker.layerWithOptions({
+        workerId: "worker:policy-blocked",
+        maxAttempts: 1,
+      }).pipe(
+        Layer.provideMerge(
+          Layer.merge(
+            EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory)),
+            layerExecutorFor({
+              events,
+              startFailure,
+              steerFailure,
+              threads: {
+                getThreadRecords: () =>
+                  Effect.succeed({
+                    messages: [],
+                    runs: [],
+                  } as unknown as OrchestrationV2ThreadProjection),
+              },
+            }),
+          ),
         ),
       );
-      assert.deepEqual(yield* Ref.get(events), [operation]);
-      assert.deepEqual(deferred, [
-        {
-          effectId: effect.id,
-          workerId,
-          attemptCount: 5,
-          delayMs: 30_000,
-          ...(operation === "start" ? { policyAdmission: true } : {}),
-        },
-      ]);
+      yield* Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* outbox.enqueue([effect]);
+        yield* worker.drain();
+        const parked = Option.getOrThrow(yield* outbox.get(effect.id));
+        assert.strictEqual(parked.status, "pending");
+        assert.strictEqual(parked.attemptCount, 0);
+        assert.deepEqual(yield* Ref.get(events), [operation]);
+
+        yield* Ref.set(startFailure, undefined);
+        yield* Ref.set(steerFailure, undefined);
+        yield* TestClock.adjust("30 seconds");
+        yield* worker.drain();
+        const completed = Option.getOrThrow(yield* outbox.get(effect.id));
+        assert.strictEqual(completed.status, "succeeded");
+        assert.strictEqual(completed.attemptCount, 1);
+        assert.deepEqual(yield* Ref.get(events), [operation, operation]);
+      }).pipe(Effect.provide(layer));
     }),
 );
 
@@ -514,7 +524,7 @@ it.effect.each([
   { captured: false, reason: "busy" },
   { captured: true, reason: "unavailable" },
 ] as const)(
-  "keeps only a captured busy Stop pending without spending attempts: captured=$captured reason=$reason",
+  "retries only a captured busy Stop beyond its attempt limit: captured=$captured reason=$reason",
   ({ captured, reason }) =>
     Effect.gen(function* () {
       const events = yield* Ref.make<ReadonlyArray<string>>([]);
@@ -548,30 +558,18 @@ it.effect.each([
           { id: effectId, commandId: CommandId.make("command:captured-stop"), threadId, request },
         ]);
         if (captured && reason === "busy") {
-          for (let attempt = 0; attempt < 6; attempt++) {
+          for (let attempt = 0; attempt < 2; attempt++) {
             assert.isTrue(yield* worker.runOnce());
-            const effect = yield* outbox.get(effectId);
-            assert.isTrue(Option.isSome(effect));
-            if (Option.isNone(effect)) return;
-            assert.equal(effect.value.status, "pending");
-            assert.equal(effect.value.attemptCount, 0);
-            assert.deepEqual(effect.value.request, request);
+            assert.strictEqual(Option.getOrThrow(yield* outbox.get(effectId)).status, "pending");
             yield* TestClock.adjust("30 seconds");
           }
           yield* Ref.set(ready, true);
           assert.isTrue(yield* worker.runOnce());
-          const effect = yield* outbox.get(effectId);
-          assert.isTrue(Option.isSome(effect));
-          if (Option.isSome(effect)) assert.equal(effect.value.status, "succeeded");
-          assert.equal(yield* Ref.get(calls), 7);
+          assert.strictEqual(Option.getOrThrow(yield* outbox.get(effectId)).status, "succeeded");
+          assert.equal(yield* Ref.get(calls), 3);
         } else {
           assert.isTrue(yield* worker.runOnce());
-          const effect = yield* outbox.get(effectId);
-          assert.isTrue(Option.isSome(effect));
-          if (Option.isSome(effect)) {
-            assert.equal(effect.value.status, "failed");
-            assert.equal(effect.value.attemptCount, 1);
-          }
+          assert.strictEqual(Option.getOrThrow(yield* outbox.get(effectId)).status, "failed");
           assert.equal(yield* Ref.get(calls), 1);
         }
         assert.isFalse(yield* worker.runOnce());

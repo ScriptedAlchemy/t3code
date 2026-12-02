@@ -316,8 +316,16 @@ describe("durable feature state", () => {
         expect((yield* prepare).value).toEqual({ ...originalValue, future: "Atomic upgrade" });
         expect(upgradeRuns).toBe(2);
         const committed = yield* persistedRows;
-        expect(committed.migrations).toHaveLength(3);
-        expect(committed.adoptions).toHaveLength(mode === "adoption" ? 1 : 0);
+        expect(
+          committed.migrations.map(({ migration_id, to_version }) => [migration_id, to_version]),
+        ).toEqual([
+          ["initial", 1],
+          ["add-future-field", 2],
+          ["finish-upgrade", 3],
+        ]);
+        expect(
+          committed.adoptions.map(({ source_id, namespace }) => [source_id, namespace]),
+        ).toEqual(mode === "adoption" ? [["host.legacy-context", "example.context"]] : []);
         yield* prepare;
         expect(yield* persistedRows).toEqual(committed);
         expect(upgradeRuns).toBe(2);

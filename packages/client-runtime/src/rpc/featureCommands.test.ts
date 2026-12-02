@@ -148,23 +148,22 @@ describe("feature command client", () => {
         revision: 3,
         replayed: false,
       });
-      expect(requests).toEqual(
-        [
-          {
-            ...identity,
-            generation: "generation-a",
-            domainId: "counter",
-            commandName: "context",
-            commandVersion: "1",
-            requestId: "request-a",
-            commandId: "command-a",
-            scope,
-            input: { limit: "3" },
-            deadlineMs: 10_000,
-            expectedRevision: 2,
-          },
-        ].map(({ hostApiVersion: _version, ...request }) => request),
-      );
+      expect(requests).toEqual([
+        {
+          pluginId: "test/context",
+          releaseId: "v1",
+          generation: "generation-a",
+          domainId: "counter",
+          commandName: "context",
+          commandVersion: "1",
+          requestId: "request-a",
+          commandId: "command-a",
+          scope,
+          input: { limit: "3" },
+          deadlineMs: 10_000,
+          expectedRevision: 2,
+        },
+      ]);
     }),
   );
 
@@ -224,8 +223,10 @@ describe("feature command client", () => {
           revision: 1,
           replayed: true,
         });
-        expect(requests.map((request) => request.commandId)).toEqual(["command-a", "command-a"]);
-        expect(requests[1]?.generation).toBe("unavailable");
+        expect(requests).toMatchObject([
+          { requestId: "first", commandId: "command-a", input: { limit: "3" } },
+          { requestId: "retry", commandId: "command-a", input: { limit: "3" } },
+        ]);
       }),
   );
 
@@ -269,10 +270,25 @@ describe("feature command client", () => {
   it.effect("never replays automatically after a connection is replaced", () =>
     Effect.gen(function* () {
       const started = yield* Deferred.make<void>();
-      let calls = 0;
-      const current = session(() => {
-        calls++;
-        return Deferred.succeed(started, undefined).pipe(Effect.andThen(Effect.never));
+      const released = yield* Deferred.make<void>();
+      const requests: PluginCommandInput[] = [];
+      const replacementRequests: PluginCommandInput[] = [];
+      const current = session((input) => {
+        requests.push(input);
+        return Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Effect.never),
+          Effect.ensuring(Deferred.succeed(released, undefined)),
+        );
+      });
+      const replacement = session((input) => {
+        replacementRequests.push(input);
+        return Effect.succeed({
+          requestId: input.requestId,
+          commandId: input.commandId,
+          value: { total: "7" },
+          revision: 1,
+          replayed: false,
+        });
       });
       const { activeSession, supervisor } = yield* makeHarness(current);
       const request = yield* executeFeatureCommand(
@@ -287,7 +303,7 @@ describe("feature command client", () => {
         Effect.forkChild,
       );
       yield* Deferred.await(started);
-      yield* SubscriptionRef.set(activeSession, Option.some(session(() => Effect.never)));
+      yield* SubscriptionRef.set(activeSession, Option.some(replacement));
       expect(yield* Fiber.join(request)).toEqual({
         ok: false,
         commandId: "command-a",
@@ -295,7 +311,9 @@ describe("feature command client", () => {
         retryable: true,
         uncertain: true,
       });
-      expect(calls).toBe(1);
+      yield* Deferred.await(released);
+      expect(requests).toHaveLength(1);
+      expect(replacementRequests).toEqual([]);
     }),
   );
 

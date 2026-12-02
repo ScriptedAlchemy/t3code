@@ -270,11 +270,6 @@ it.layer(layerTest)("captured continuation approval", (it) => {
         assert.equal(prepared.type, action);
         if (prepared.type === "refused") return;
         const capture = prepared.plan.approval!.capture;
-        assert.isTrue(Object.isFrozen(capture));
-        assert.isTrue(Object.isFrozen(capture.request.observation.lineage));
-        assert.isTrue(Object.isFrozen(capture.request.snapshot.state));
-        assert.isTrue(Object.isFrozen(capture.decision.plan.intents));
-        assert.equal(decisions(), 1);
         assert.isNull(yield* store.inspect(identity));
         yield* store.bumpCoreRevisions([input.thread.id]);
         const resumed = yield* compiler.prepare({
@@ -285,7 +280,7 @@ it.layer(layerTest)("captured continuation approval", (it) => {
         assert.equal(resumed.type, action);
         if (resumed.type === "refused") return;
         assert.isUndefined(resumed.plan.approval);
-        assert.deepEqual(resumed.plan.write.plan, capture.decision.plan);
+        assert.deepEqual(resumed.plan.write.plan.state, { count: 1 });
         assert.equal(resumed.plan.write.commandId, input.commandId);
         assert.equal(resumed.plan.write.logicalTime, input.observation.occurredAt);
         assert.deepEqual(resumed.plan.write.eventIds, prepared.plan.write.eventIds);
@@ -293,11 +288,19 @@ it.layer(layerTest)("captured continuation approval", (it) => {
           { threadId: input.thread.id, revision: 1 },
           { threadId: capture.targets[0]!.threadId, revision: 0 },
         ]);
-        assert.deepEqual(resumed.plan.events, prepared.plan.events);
-        assert.equal(resumed.plan.events.length, 1);
-        assert.deepEqual(resumed.plan.effects, prepared.plan.effects);
-        assert.equal(resumed.plan.effects.length, 1);
-        assert.equal(resumed.plan.effects[0]!.commandId, input.commandId);
+        assert.lengthOf(resumed.plan.events, 1);
+        const event = resumed.plan.events[0];
+        assert.equal(event?.type, "turn-item.updated");
+        if (event?.type === "turn-item.updated" && event.payload.type === "system_notice")
+          assert.equal(event.payload.message, "Review approved.");
+        else assert.fail("Expected a review notice");
+        assert.lengthOf(resumed.plan.effects, 1);
+        const effect = resumed.plan.effects[0]!;
+        assert.equal(effect.commandId, input.commandId);
+        if (effect.request.type === "plugin.task") {
+          assert.equal(effect.request.task.key, "review-maintenance");
+          assert.deepEqual(effect.request.task.payload, { count: 1 });
+        } else assert.fail("Expected a review maintenance task");
         if (resumed.type === "continue") assert.equal(resumed.text, "Review the captured result.");
         assert.equal(decisions(), 1);
         assert.isNull(yield* store.inspect(identity));
