@@ -365,14 +365,32 @@ it.effect(
     }).pipe(Effect.provide(testLayer())),
 );
 
-it.effect("schedules both phases once when a completed run arrives with its checkpoint", () =>
+it.effect.each([
+  { order: "arrives with its checkpoint", checkpointFirst: false },
+  { order: "finishes after its checkpoint arrives", checkpointFirst: true },
+])("schedules both phases once when a run $order", ({ checkpointFirst }) =>
   Effect.gen(function* () {
     const contributions = yield* FinalizationContributions.FinalizationContributions;
     const sink = yield* EventSink.EventSinkV2;
     yield* seed;
     yield* contributions.install(release, () => true);
-    const complete = run("run:imported", "completed", CheckpointId.make("checkpoint:imported"));
-    yield* sink.write({ events: [runEvent("imported", complete, "run.created")] });
+    const checkpointId = CheckpointId.make("checkpoint:imported");
+    const complete = run("run:imported", "completed", checkpointId);
+    if (checkpointFirst) {
+      yield* sink.write({
+        events: [
+          runEvent(
+            "started-with-checkpoint",
+            run("run:imported", "running", checkpointId),
+            "run.created",
+          ),
+        ],
+      });
+      assert.deepEqual(yield* pending, []);
+    }
+    yield* sink.write({
+      events: [runEvent("imported", complete, checkpointFirst ? "run.updated" : "run.created")],
+    });
     assert.deepEqual(
       (yield* pending).map(({ payload }) => payload.phase),
       ["checkpoint-ready", "terminal"],

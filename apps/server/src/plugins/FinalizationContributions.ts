@@ -243,9 +243,10 @@ export const layer = Layer.effect(
               FROM orchestration_v2_projection_runs WHERE run_id = ${run.id} AND thread_id = ${threadId}
             `;
             const prior = previous[0];
+            const wasTerminal = prior !== undefined && isTerminal(prior.status);
             const phases: Array<typeof FeatureFinalizationDeclaration.Type.phase> = [];
-            if (prior === undefined || !isTerminal(prior.status)) phases.push("terminal");
-            if (run.checkpointId !== null && (prior === undefined || prior.checkpoint_id === null))
+            if (!wasTerminal) phases.push("terminal");
+            if (run.checkpointId !== null && (!wasTerminal || prior.checkpoint_id === null))
               phases.push("checkpoint-ready");
             for (const phase of phases) {
               const matching = bindings.filter(
