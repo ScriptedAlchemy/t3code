@@ -34,6 +34,7 @@ import type { Page } from "playwright-core";
 
 import { readFeatureCompositionSmokeEvidence } from "./featureCompositionSmokeEvidence.ts";
 import { readFeatureIndexSmokeEvidence } from "./featureIndexSmokeEvidence.ts";
+import { checkFeatureProviderDeliverySmoke } from "./featureProviderDeliverySmoke.ts";
 import { acquireFeatureSmokeClient } from "./featureSmokeClient.ts";
 
 class FeatureCompositionSmokeError extends Schema.TaggedError<FeatureCompositionSmokeError>()(
@@ -550,6 +551,14 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
         index,
       );
       await screenshot("composition-final.png");
+      options.onStep("retaining uncertainty after the provider consumes an unacknowledged input");
+      const uncertainDelivery = await run(
+        checkFeatureProviderDeliverySmoke({
+          t3Home: options.t3Home,
+          environmentId,
+          projectId,
+        }).pipe(Effect.provide(NodeServices.layer)),
+      );
       return {
         environmentId,
         projectId,
@@ -560,8 +569,9 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
         layout,
         draftRetainedAcrossRemount: true,
         mutationsUsedAuthenticatedRpc: true,
-        providerActionsUsedHostUi: true,
+        interactiveProviderActionsUsedHostUi: true,
         delegatedCompletionDidNotCreateAnotherChild: true,
+        uncertainDelivery,
         policyApprovalVisibility: {
           continuationStatuses: terminalApprovals.map(({ status }) => status),
           routingProposalId: routingApproval.id,

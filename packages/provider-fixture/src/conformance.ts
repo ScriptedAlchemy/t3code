@@ -21,6 +21,7 @@ import * as Schema from "effect/Schema";
 import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 
+import { LOST_START_ACK, type ConformanceDeliveryFault } from "./conformanceFaults.ts";
 import { fixtureDriverKind as driver } from "./identity.ts";
 
 const capabilities = {
@@ -144,6 +145,9 @@ interface ActiveTurn {
 
 export const makeConformanceAdapter = (
   instanceId: ProviderInstanceId,
+  recordDeliveryFault: (
+    value: ConformanceDeliveryFault,
+  ) => Effect.Effect<void, ProviderAdapter.ProviderAdapterProtocolError>,
 ): ProviderAdapter.ProviderAdapterV2["Service"] => ({
   instanceId,
   driver,
@@ -215,6 +219,7 @@ export const makeConformanceAdapter = (
       phase: typeof Evidence.Type.phase,
       message: ProviderAdapter.ProviderAdapterV2TurnMessage,
       appContext: ProviderAdapter.ProviderAdapterV2TurnInput["appContext"],
+      acknowledge = true,
     ) {
       const timestamp = yield* DateTime.now;
       const { input, turn } = execution;
@@ -276,6 +281,7 @@ export const makeConformanceAdapter = (
         updatedAt: timestamp,
       };
       messages.set(replyId, assistant);
+      if (!acknowledge) return;
       yield* emit({
         type: "node.updated",
         driver,
@@ -424,6 +430,19 @@ export const makeConformanceAdapter = (
       startTurn: Effect.fn("FixtureAdapter.startTurn")(function* (
         input: ProviderAdapter.ProviderAdapterV2TurnInput,
       ) {
+        const loseAcknowledgement = input.message.text.trimEnd().endsWith(LOST_START_ACK);
+        const delivery = {
+          instanceId,
+          sessionId: opened.providerSessionId,
+          threadId: input.threadId,
+          runId: input.runId,
+          attemptId: input.attemptId,
+          providerThreadId: input.providerThread.id,
+          messageId: input.message.messageId,
+          messageText: input.message.text,
+          appContext: input.appContext ?? [],
+        };
+        if (loseAcknowledgement) yield* recordDeliveryFault({ ...delivery, stage: "attempted" });
         if (
           active !== undefined ||
           !ownsThread(input.providerThread) ||
@@ -460,6 +479,21 @@ export const makeConformanceAdapter = (
           lastRunOrdinal: input.runOrdinal,
           updatedAt: startedAt,
         };
+        if (loseAcknowledgement) {
+          // Consume the native input before failing, without emitting any acceptance frame.
+          yield* reply(execution, "start", input.message, input.appContext, false);
+          yield* recordDeliveryFault({
+            ...delivery,
+            stage: "accepted",
+            providerTurnId: turn.id,
+          });
+          return yield* new ProviderAdapter.ProviderAdapterTurnStartError({
+            driver,
+            threadId: input.threadId,
+            providerThreadId: input.providerThread.id,
+            runId: input.runId,
+          });
+        }
         yield* emit({ type: "provider_thread.updated", driver, providerThread: thread });
         yield* emit({
           type: "provider_turn.updated",
