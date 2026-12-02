@@ -98,3 +98,83 @@ describe("feature UI startup", () => {
     },
   );
 });
+
+describe("feature composer replacement startup", () => {
+  const layout: FeaturePluginRelease = {
+    ...feature,
+    pluginId: "example/layout",
+    contributions: [
+      { localId: "compact", kind: "replacement", order: 0, slots: ["controls", "toolbar"] },
+    ],
+  };
+  const layoutModule = {
+    uiPlugin: {
+      pluginId: layout.pluginId,
+      releaseId: layout.releaseId,
+      hostApiVersion: layout.hostApiVersion,
+      target: "web",
+      contributions: [{ localId: "compact", kind: "replacement", Component: () => null }],
+    },
+  };
+
+  it("selects a replacement contributed by a feature plugin", async () => {
+    const loader = vi.fn(async () => layoutModule);
+    const loaded = await initializeFederatedFeaturePlugins(
+      { format: 1, plugins: [], selectedReplacement: "example/layout/compact" },
+      select(layout),
+      loader,
+    );
+    try {
+      expect(getUiComposition().getSnapshot().replacement?.id).toBe("example/layout/compact");
+      expect(getUiComposition().getSnapshot().diagnostics).toEqual([]);
+    } finally {
+      loaded.dispose();
+    }
+  });
+});
+
+describe("feature composer replacement startup", () => {
+  const layout: FeaturePluginRelease = {
+    ...feature,
+    pluginId: "example/layout",
+    contributions: [
+      { localId: "compact", kind: "replacement", order: 0, slots: ["controls", "toolbar"] },
+    ],
+  };
+  const layoutModule = {
+    uiPlugin: {
+      pluginId: layout.pluginId,
+      releaseId: layout.releaseId,
+      hostApiVersion: layout.hostApiVersion,
+      target: "web",
+      contributions: [{ localId: "compact", kind: "replacement", Component: () => null }],
+    },
+  };
+
+  it("selects a replacement contributed by a feature plugin", async () => {
+    const loader = vi.fn(async () => layoutModule);
+    const loaded = await initializeFederatedFeaturePlugins(
+      { format: 1, plugins: [], selectedReplacement: "example/layout/compact" },
+      select(layout),
+      loader,
+    );
+    try {
+      expect(getUiComposition().getSnapshot().replacement?.id).toBe("example/layout/compact");
+      expect(getUiComposition().getSnapshot().diagnostics).toEqual([]);
+    } finally {
+      loaded.dispose();
+    }
+  });
+
+  it("still rejects a replacement no enabled plugin declares", () => {
+    const loader = vi.fn(async () => layoutModule);
+    expect(() =>
+      initializeFederatedFeaturePlugins(
+        { format: 1, plugins: [], selectedReplacement: "example/layout/compact" },
+        { format: 1, plugins: [{ enabled: false, release: layout }] },
+        loader,
+      ),
+    ).toThrow(/not declared by an enabled UI plugin/);
+    expect(loader).not.toHaveBeenCalled();
+  });
+});
