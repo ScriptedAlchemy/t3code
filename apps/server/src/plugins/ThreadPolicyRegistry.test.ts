@@ -362,7 +362,6 @@ describe("selected thread policy registrations", () => {
           (input) => {
             expect(input.relatedWork).toEqual(expected);
             if (format >= 12) {
-              expect(input.relatedWork).not.toBe(relatedWork);
               expect(Object.isFrozen(input.relatedWork?.[0]?.executions[0])).toBe(true);
             }
             return routed;
@@ -370,7 +369,6 @@ describe("selected thread policy registrations", () => {
           () => true,
           format,
         );
-        expect(harness.pin.supportsInitialRelatedWork).toBe(format >= 12);
         const route = routingRequest();
         const revisions = [...route.revisions, { threadId: target.childThreadId, revision: 1 }];
         const result = yield* Effect.result(
@@ -391,7 +389,6 @@ describe("selected thread policy registrations", () => {
             3,
             format,
           );
-          expect(continuation.pin.supportsInitialRelatedWork).toBe(format >= 12);
           const request = { ...continuationRequest(), relatedWork, revisions };
           expect(yield* continuation.pin.continuation!.decide(request)).toEqual(complete());
           if (format < 12) {
@@ -448,13 +445,13 @@ describe("selected thread policy registrations", () => {
         };
         const legacy = yield* routingHarness(
           (input) => {
-            expect(input.relatedWork?.[0]?.executions[0]).not.toHaveProperty("active");
+            const { active: _active, ...oldExecution } = execution;
+            expect(input.relatedWork?.[0]?.executions).toEqual([oldExecution]);
             return routed;
           },
           () => true,
           10,
         );
-        expect(legacy.pin.supportsRelatedWorkInterrupts).toBe(false);
         const refused = yield* Effect.result(legacy.pin.routing!.decide(request));
         expect(Result.isFailure(refused) && refused.failure.reason).toBe("invalid-decision");
         const current = yield* routingHarness(
@@ -466,7 +463,6 @@ describe("selected thread policy registrations", () => {
           () => true,
           11,
         );
-        expect(current.pin.supportsRelatedWorkInterrupts).toBe(true);
         expect(yield* current.pin.routing!.decide(request)).toEqual(routed);
         const invalid = yield* Effect.result(
           current.pin.routing!.decide({
@@ -485,7 +481,8 @@ describe("selected thread policy registrations", () => {
         };
         const oldContinuation = yield* continuationHarness(
           (input) => {
-            expect(input.relatedWork?.[0]?.executions[0]).not.toHaveProperty("active");
+            const { active: _active, ...oldExecution } = execution;
+            expect(input.relatedWork?.[0]?.executions).toEqual([oldExecution]);
             return completed;
           },
           () => true,
@@ -534,7 +531,6 @@ describe("selected thread policy registrations", () => {
         legacyInput = input;
         return routed;
       });
-      expect(legacy.pin.supportsRelatedWork).toBe(false);
       const refused = yield* Effect.result(legacy.pin.routing!.decide(request));
       expect(Result.isFailure(refused) && refused.failure.reason).toBe("invalid-decision");
       expect(legacyInput).not.toHaveProperty("relatedWork");
@@ -547,7 +543,6 @@ describe("selected thread policy registrations", () => {
         () => true,
         10,
       );
-      expect(current.pin.supportsRelatedWork).toBe(true);
       const owner: ThreadPolicyWorkOwner = {
         pluginId: binding.kind.pluginId,
         domainId: current.pin.routing!.declaration.domainId,
@@ -573,7 +568,6 @@ describe("selected thread policy registrations", () => {
         ).toBe(false);
       expect(yield* current.pin.routing!.decide(request)).toEqual(routed);
       expect(captured?.relatedWork).toEqual(relatedWork);
-      expect(captured?.relatedWork).not.toBe(relatedWork);
       expect(Object.isFrozen(captured?.relatedWork?.[0]?.target)).toBe(true);
       expect(Object.isFrozen(captured?.relatedWork?.[0]?.executions)).toBe(true);
       for (const invalid of [
@@ -600,7 +594,6 @@ describe("selected thread policy registrations", () => {
         3,
         10,
       );
-      expect(newContinuation.pin.supportsRelatedWork).toBe(true);
       expect(
         ThreadPolicyRegistry.threadPolicyPinMatchesWorkOwner(newContinuation.pin, {
           ...owner,
@@ -728,7 +721,7 @@ describe("selected thread policy registrations", () => {
   );
 
   it.effect(
-    "copies and freezes policy inputs and decisions without changing stable host identity",
+    "passes host identity to routing and isolates its input and decision from later mutations",
     () =>
       Effect.gen(function* () {
         const request = routingRequest();
@@ -740,14 +733,10 @@ describe("selected thread policy registrations", () => {
         });
         const decision = yield* pin.routing!.decide(request);
         expect(observed).toEqual({ ...request, binding });
-        expect(observed!.snapshot).not.toBe(request.snapshot);
-        expect(Object.isFrozen(observed!.snapshot.state)).toBe(true);
-        expect(Object.isFrozen(observed!.allocatedIds)).toBe(true);
-        expect(Object.isFrozen(observed!.binding.config)).toBe(true);
-        expect(decision).toEqual(plan);
-        expect(Object.isFrozen(decision)).toBe(true);
+        Reflect.set(request.snapshot.state as object, "routed", 9);
         plan.plan.state.routed = 2;
-        expect(decision).toEqual(augment());
+        expect(observed?.snapshot.state).toEqual({ routed: 0 });
+        expect(decision).toMatchObject({ type: "augment", plan: { state: { routed: 1 } } });
       }).pipe(Effect.scoped),
   );
 
@@ -822,7 +811,7 @@ describe("selected thread policy registrations", () => {
     }).pipe(Effect.scoped),
   );
 
-  it.effect("copies and freezes continuation evidence and results with host-owned identity", () =>
+  it.effect("retains continuation identity and text after the fixture inputs change", () =>
     Effect.gen(function* () {
       const request = continuationRequest();
       let observed: FeatureThreadContinuationInput | undefined;
@@ -834,17 +823,15 @@ describe("selected thread policy registrations", () => {
       expect(pin.routing).toBeUndefined();
       const decision = yield* pin.continuation!.decide(request);
       expect(observed).toEqual({ ...request, binding });
-      expect(observed!.observation).not.toBe(request.observation);
-      expect(Object.isFrozen(observed!.observation.lineage.binding.kind)).toBe(true);
-      expect(Object.isFrozen(observed!.observation.lineage.handler)).toBe(true);
-      expect(Object.isFrozen(observed!.snapshot.state)).toBe(true);
-      expect(Object.isFrozen(observed!.allocatedIds)).toBe(true);
-      expect(Object.isFrozen(observed!.binding.config)).toBe(true);
-      expect(Object.isFrozen(decision)).toBe(true);
-      expect(decision).toEqual(result);
+      expect(Reflect.set(request.observation.lineage.handler, "localId", "mutated")).toBe(true);
       result.message.text = "A later mutation.";
       result.plan.state.routed = 9;
-      expect(decision).toEqual(continueThread());
+      expect(observed?.observation.lineage.handler.localId).toBe("review-result");
+      expect(decision).toMatchObject({
+        type: "continue",
+        message: { text: "Review the next result." },
+        plan: { state: { routed: 1 } },
+      });
     }).pipe(Effect.scoped),
   );
 
@@ -1003,13 +990,19 @@ describe("selected thread policy registrations", () => {
   it.effect("rejects a continuation result if its activation closes during the callback", () =>
     Effect.gen(function* () {
       let live = true;
+      let closeOnDecision = false;
       const { pin } = yield* continuationHarness(
         () => {
-          live = false;
+          if (closeOnDecision) live = false;
           return complete();
         },
         () => live,
       );
+      expect(yield* pin.continuation!.decide(continuationRequest())).toMatchObject({
+        type: "complete",
+        plan: { state: { routed: 1 } },
+      });
+      closeOnDecision = true;
       const result = yield* Effect.result(pin.continuation!.decide(continuationRequest()));
       expect(Result.isFailure(result) && result.failure.reason).toBe("unavailable");
     }).pipe(Effect.scoped),

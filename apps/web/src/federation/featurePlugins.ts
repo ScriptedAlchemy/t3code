@@ -9,7 +9,7 @@ import { decodeUiPluginSelection } from "@t3tools/plugin-api/ui-release";
 import { initializeFederatedUiPlugins } from "./uiPlugins";
 
 /** Feature releases contribute to the same registry and ordering as UI-only releases. */
-export function combineUiPluginSelections(uiInput: unknown, featureInput: unknown) {
+function combineUiPluginSelections(uiInput: unknown, featureInput: unknown) {
   const ui = decodeUiPluginSelection(
     uiInput === undefined || uiInput === ""
       ? { format: 1, plugins: [] }

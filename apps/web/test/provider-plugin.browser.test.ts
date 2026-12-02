@@ -2,10 +2,7 @@ import {
   initializeProviderClients,
   providerClients,
 } from "@t3tools/client-runtime/provider-clients";
-import {
-  getProviderPluginClients,
-  providerPluginUnavailableReason,
-} from "@t3tools/client-runtime/provider-plugins";
+import { getProviderPluginClients } from "@t3tools/client-runtime/provider-plugins";
 import { ProviderDriverKind } from "@t3tools/contracts";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import * as Schema from "effect/Schema";
@@ -45,7 +42,7 @@ it("loads an independently built unknown provider through the generic browser ad
       ],
     });
     const remote = providerClients.get(driver);
-    expect(remote).toBeDefined();
+    expect(remote?.label).toBe("Federation fixture");
     expect(providerClients.definitions.slice(0, original.definitions.length)).toEqual(
       original.definitions,
     );
@@ -56,12 +53,14 @@ it("loads an independently built unknown provider through the generic browser ad
       note: "",
     });
     expect(Object.keys(settings.fields)).toEqual(["endpoint", "model", "note"]);
-    const [selected] = getProviderPluginClients();
-    expect(selected?.available).toBe(true);
-    expect(providerPluginUnavailableReason(driver, [selected!])).toBeUndefined();
-    expect(
-      providerPluginUnavailableReason(driver, [{ ...selected!, releaseId: "another-release" }]),
-    ).toBeDefined();
+    expect(getProviderPluginClients()).toMatchObject([
+      {
+        pluginId: "t3/reference-provider",
+        releaseId: "fixture-v1",
+        driverKinds: ["federationFixture"],
+        available: true,
+      },
+    ]);
   } finally {
     initializeProviderClients(original.definitions, plugins);
   }

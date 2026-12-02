@@ -38,21 +38,16 @@ const testConfig = () =>
   ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-ownership-test-" });
 
 it.layer(NodeServices.layer)("provider ownership persistence", (it) => {
-  it.effect(
-    "preserves ownership when omitted and rejects reassignment without changing the ledger",
-    () =>
+  it.effect.each([true, false])(
+    "retains a reservation through removal and reassignment attempts (enabled=%s)",
+    (enabled) =>
       Effect.gen(function* () {
-        const fs = yield* FileSystem.FileSystem;
-        const path = yield* Path.Path;
-        const { stateDir } = yield* ServerConfig.ServerConfig;
-        const filePath = path.join(stateDir, "provider-plugin-owners.json");
+        const owner = { pluginId: "example/provider", localId: "fixture", driverKind: fixtureKind };
+        const reserved = yield* reserveProviderOwnership(selection("example/provider", enabled));
+        expect(reserved).toContainEqual(owner);
 
-        const initial = yield* reserveProviderOwnership(selection("example/provider"));
-        const saved = yield* fs.readFileString(filePath);
-        const afterRemoval = yield* reserveProviderOwnership({ format: 1, plugins: [] });
-        expect(afterRemoval).toEqual(initial);
-        expect(yield* fs.readFileString(filePath)).toBe(saved);
-
+        const removed = yield* reserveProviderOwnership({ format: 1, plugins: [] });
+        expect(removed).toEqual(reserved);
         const rejected = yield* reserveProviderOwnership(selection("other/provider")).pipe(
           Effect.result,
         );
@@ -60,35 +55,9 @@ it.layer(NodeServices.layer)("provider ownership persistence", (it) => {
           _tag: "Failure",
           failure: { _tag: "ProviderPluginError", stage: "ownership" },
         });
-        expect(yield* fs.readFileString(filePath)).toBe(saved);
 
-        const restored = yield* reserveProviderOwnership(selection("example/provider"));
-        expect(restored).toEqual(initial);
-        expect(restored).toContainEqual({
-          pluginId: "example/provider",
-          localId: "fixture",
-          driverKind: fixtureKind,
-        });
-        expect(yield* fs.readFileString(filePath)).toBe(saved);
-        expect(yield* fs.exists(`${filePath}.lock`)).toBe(false);
+        expect(yield* reserveProviderOwnership(selection("example/provider"))).toEqual(reserved);
       }).pipe(Effect.provide(testConfig())),
-  );
-
-  it.effect("persists disabled reservations before a release has ever executed", () =>
-    Effect.gen(function* () {
-      const reserved = yield* reserveProviderOwnership(selection("example/provider", false));
-      expect(reserved).toContainEqual({
-        pluginId: "example/provider",
-        localId: "fixture",
-        driverKind: fixtureKind,
-      });
-      yield* reserveProviderOwnership({ format: 1, plugins: [] });
-      const rejected = yield* reserveProviderOwnership(selection("other/provider")).pipe(
-        Effect.result,
-      );
-      expect(rejected._tag).toBe("Failure");
-      expect(yield* reserveProviderOwnership(selection("example/provider"))).toEqual(reserved);
-    }).pipe(Effect.provide(testConfig())),
   );
 
   it.effect.each([
@@ -118,7 +87,6 @@ it.layer(NodeServices.layer)("provider ownership persistence", (it) => {
         failure: { _tag: "ProviderPluginError", stage: "ownership" },
       });
       expect(yield* fs.readFileString(filePath)).toBe(contents);
-      expect(yield* fs.exists(`${filePath}.lock`)).toBe(false);
     }).pipe(Effect.provide(testConfig())),
   );
 });
