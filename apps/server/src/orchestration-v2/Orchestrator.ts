@@ -32,7 +32,7 @@ import {
   ThreadPolicyRefusal,
   threadPolicyBindingOf,
   type ThreadPolicyBinding,
-  type ThreadPolicyWorkOwner,
+  ThreadPolicyWorkOwner,
   type ThreadPolicyHistoryInput,
   type ThreadPolicyState,
   type ThreadPolicyScope,
@@ -200,7 +200,7 @@ import * as ThreadPolicyRouting from "../plugins/ThreadPolicyRouting.ts";
 import * as ThreadPolicyContinuation from "../plugins/ThreadPolicyContinuation.ts";
 import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
 import * as ThreadPolicyPlanner from "../plugins/ThreadPolicyPlanner.ts";
-import * as DomainPlanner from "../plugins/DomainPlanner.ts";
+import type * as DomainPlanner from "../plugins/DomainPlanner.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import {
@@ -740,6 +740,7 @@ function wakeWorkStartedAt(
 }
 
 const threadPullRequestLinksEqual = Schema.toEquivalence(Schema.NullOr(ThreadLinkedPullRequest));
+const sameThreadPolicyWorkOwner = Schema.toEquivalence(ThreadPolicyWorkOwner);
 
 /** Unfinished runs (including queued) or open requests block moving a thread to another project. */
 export function threadHasUnfinishedWork(records: {
@@ -16441,7 +16442,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const compilePolicyChildOperations = Effect.fn("Orchestrator.compilePolicyChildOperations")(
     function* (input: {
       readonly threadId: ThreadId;
-      readonly commandId: CommandId;
       readonly operations: ReadonlyArray<ThreadPolicyPlanner.PreparedRelatedWorkOperation>;
       readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
       readonly effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>;
@@ -16472,8 +16472,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 work.parentRunId !== target.parentRunId ||
                 work.taskId !== target.taskId ||
                 work.key !== operation.intent.key ||
-                DomainPlanner.canonicalJson(work.owner) !==
-                  DomainPlanner.canonicalJson(operation.owner)
+                !sameThreadPolicyWorkOwner(work.owner, operation.owner)
               )
                 return yield* refuse("invalid-decision");
               if (run.status !== "queued") return yield* refuse("busy");
@@ -16555,9 +16554,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
         );
       }
-      yield* Ref.update(input.effects, (pending) =>
-        pending.map((effect) => ({ ...effect, commandId: input.commandId })),
-      );
     },
     (effect, input) =>
       effect.pipe(
@@ -16696,7 +16692,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     yield* compilePolicyChildOperations({
       threadId: command.threadId,
-      commandId: command.commandId,
       operations: domainPlan.relatedWorkOperations,
       events,
       effects,
@@ -18518,7 +18513,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             if (plan !== undefined) {
               yield* compilePolicyChildOperations({
                 threadId,
-                commandId: claim.commandId,
                 operations: plan.relatedWorkOperations,
                 events,
                 effects,
@@ -18539,7 +18533,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               },
               threadPolicyPins: [{ threadId, pin }],
               events: [...(yield* Ref.get(events)), ...(plan?.events ?? [])],
-              effects: [...(yield* Ref.get(effects)), ...(plan?.effects ?? [])],
+              effects: [
+                ...(yield* Ref.get(effects)).map((effect) => ({
+                  ...effect,
+                  commandId: claim.commandId,
+                })),
+                ...(plan?.effects ?? []),
+              ],
             });
             if (
               !committed.committed ||
