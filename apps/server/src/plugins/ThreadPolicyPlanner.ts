@@ -48,6 +48,45 @@ export type PreparedRelatedWorkOperation =
       readonly origin?: "create";
     } & ThreadPolicyActiveExecution);
 
+type RelatedWorkOperationIntent = PreparedRelatedWorkOperation["intent"];
+type RelatedWorkInterruptIntent = Extract<
+  RelatedWorkOperationIntent,
+  { readonly type: "related-work.interrupt" }
+>;
+
+export function relatedWorkOperationCommandId(
+  parentThreadId: ThreadId,
+  owner: ThreadPolicyWorkOwner,
+  intent:
+    | Pick<
+        Exclude<RelatedWorkOperationIntent, RelatedWorkInterruptIntent>,
+        "type" | "target" | "key"
+      >
+    | RelatedWorkInterruptIntent,
+): CommandId {
+  const { target } = intent;
+  return CommandId.make(
+    stableId(
+      "thread-policy-work-operation",
+      intent.type,
+      parentThreadId,
+      target.parentRunId,
+      target.taskId,
+      target.childThreadId,
+      owner.pluginId,
+      owner.domainId,
+      owner.kindLocalId,
+      owner.kindContractVersion,
+      String(owner.bindingRevision),
+      owner.key,
+      intent.key,
+      ...(intent.type === "related-work.interrupt"
+        ? [intent.runId, intent.attemptId, intent.providerThreadId, intent.providerTurnId]
+        : []),
+    ),
+  );
+}
+
 function workOwner(
   binding: ThreadPolicyBinding,
   domainId: string,
@@ -105,26 +144,7 @@ export function prepareRelatedWorkOperations(input: {
     if (!["idle", "pending", "running", "waiting"].includes(work.status))
       throw new ThreadPolicyRefusal({ threadId: input.threadId, reason: "busy" });
     const owner = workOwner(input.binding, input.domainId, target.key);
-    const commandId = CommandId.make(
-      stableId(
-        "thread-policy-work-operation",
-        intent.type,
-        input.threadId,
-        target.parentRunId,
-        target.taskId,
-        target.childThreadId,
-        owner.pluginId,
-        owner.domainId,
-        owner.kindLocalId,
-        owner.kindContractVersion,
-        String(owner.bindingRevision),
-        owner.key,
-        intent.key,
-        ...(intent.type === "related-work.interrupt"
-          ? [intent.runId, intent.attemptId, intent.providerThreadId, intent.providerTurnId]
-          : []),
-      ),
-    );
+    const commandId = relatedWorkOperationCommandId(input.threadId, owner, intent);
     const executions = work.executions.filter((execution) => execution.key === intent.key);
     if (intent.type === "related-work.enqueue") {
       if (executions.length !== 0)
