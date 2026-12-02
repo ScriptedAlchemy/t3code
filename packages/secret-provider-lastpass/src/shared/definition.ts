@@ -37,6 +37,7 @@ export const definition = defineSecretProvider({
   label: lastPassDescriptor.label,
   configSchema: LastPassConfig,
   configFields: lastPassDescriptor.configFields,
+  capabilities: lastPassDescriptor.capabilities,
   isReference: (reference) => parseLastPassReference(reference) !== undefined,
   referencePlaceholder: lastPassDescriptor.referencePlaceholder,
   invalidReferenceMessage: lastPassDescriptor.invalidReferenceMessage,

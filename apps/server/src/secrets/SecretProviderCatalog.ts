@@ -1,4 +1,9 @@
-import { SecretProviderDescriptor, SecretProviderKind } from "@t3tools/contracts";
+import {
+  SecretProviderDescriptor,
+  SecretProviderKind,
+  SecretProviderStatus,
+  SecretProviderUnlockResult,
+} from "@t3tools/contracts";
 import {
   decodeSecretProviderPluginSelection,
   planSecretProviderOwnership,
@@ -7,7 +12,10 @@ import {
 } from "@t3tools/plugin-api/secret-provider-release";
 import { secretProviderHostCompatibility } from "@t3tools/plugin-api/secret-provider-sharing";
 import type { ServerSecretProviderPlugin } from "@t3tools/plugin-api/secret-provider-server";
-import type { SecretProviderDriver } from "@t3tools/secret-provider-core/server/driver";
+import type {
+  SecretProviderDriver,
+  SecretProviderDriverServices,
+} from "@t3tools/secret-provider-core/server/driver";
 import { makeSecretProviderDefinitionRegistry } from "@t3tools/secret-provider-core/shared/definition";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -41,6 +49,7 @@ const builtInDescriptors = BUILT_IN_SECRET_PROVIDER_DRIVER_LIST.map(({ definitio
   referencePlaceholder: definition.referencePlaceholder,
   invalidReferenceMessage: definition.invalidReferenceMessage,
   configFields: definition.configFields ?? [],
+  ...(definition.capabilities === undefined ? {} : { capabilities: definition.capabilities }),
   available: true,
 }));
 
@@ -83,11 +92,15 @@ const Driver = Schema.Struct({
     label: Schema.String,
     configSchema: Schema.declare<Schema.Top>(Schema.isSchema),
     configFields: Schema.optionalKey(SecretProviderDescriptor.fields.configFields),
+    capabilities: SecretProviderDescriptor.fields.capabilities,
     isReference: Schema.declare(Predicate.isFunction),
     referencePlaceholder: Schema.String,
     invalidReferenceMessage: Schema.String,
   }),
   read: Schema.declare(Predicate.isFunction),
+  status: Schema.optionalKey(Schema.declare(Predicate.isFunction)),
+  unlock: Schema.optionalKey(Schema.declare(Predicate.isFunction)),
+  readWithInteraction: Schema.optionalKey(Schema.declare(Predicate.isFunction)),
 });
 const decodeModule = Schema.decodeUnknownSync(Module);
 const decodeDriver = Schema.decodeUnknownSync(Driver);
@@ -95,6 +108,8 @@ const ReadResult = Schema.Array(
   Schema.Union([Schema.String.check(Schema.isMaxLength(1024 * 1024)), Schema.Undefined]),
 );
 const decodeReadResult = Schema.decodeUnknownOption(ReadResult);
+const decodeStatus = Schema.decodeUnknownOption(SecretProviderStatus);
+const decodeUnlockResult = Schema.decodeUnknownOption(SecretProviderUnlockResult);
 const OwnersJson = Schema.fromJsonString(Schema.Array(SecretProviderOwnership));
 const decodeOwners = Schema.decodeEffect(OwnersJson);
 const encodeOwners = Schema.encodeEffect(OwnersJson);
@@ -169,13 +184,20 @@ const loadRelease = Effect.fn("SecretProviderCatalog.loadRelease")(function* (
         seen.add(localId);
         const driver = decodeDriver(raw);
         const { definition } = driver;
+        const capabilities = declaration.capabilities ?? [];
+        const definedCapabilities = definition.capabilities ?? [];
         if (
           driver.kind !== kind ||
           definition.kind !== kind ||
           definition.label !== declaration.label ||
           definition.referencePlaceholder !== declaration.referencePlaceholder ||
           definition.invalidReferenceMessage !== declaration.invalidReferenceMessage ||
-          !sameConfigFields(definition.configFields ?? [], declaration.configFields)
+          !sameConfigFields(definition.configFields ?? [], declaration.configFields) ||
+          definedCapabilities.length !== capabilities.length ||
+          !definedCapabilities.every((capability) => capabilities.includes(capability)) ||
+          capabilities.includes("status") !== (driver.status !== undefined) ||
+          capabilities.includes("unlock") !== (driver.unlock !== undefined) ||
+          capabilities.includes("interactiveRead") !== (driver.readWithInteraction !== undefined)
         )
           throw new Error("The secret provider module exported different metadata.");
       }
@@ -229,31 +251,68 @@ const make = Effect.fn("SecretProviderCatalog.make")(function* (
       const implementation = plugin?.providers.find((provider) => provider.localId === localId);
       if (implementation === undefined) continue;
       const { driver } = implementation;
+      const bounded = <A>(
+        operation: () => Effect.Effect<A, never, SecretProviderDriverServices>,
+        decode: (value: unknown) => Option.Option<A>,
+        fallback: A,
+        timeout: "10 seconds" | "45 seconds" | "90 seconds",
+      ) =>
+        Effect.suspend(() => (open ? operation() : Effect.succeed(fallback))).pipe(
+          Effect.timeoutOption(timeout),
+          Effect.map((result) =>
+            open && Option.isSome(result)
+              ? Option.getOrElse(decode(result.value), () => fallback)
+              : fallback,
+          ),
+          Effect.raceFirst(Deferred.await(closed).pipe(Effect.as(fallback))),
+          Effect.catchCauseIf(
+            (cause) => !Cause.hasInterrupts(cause),
+            () =>
+              Effect.logWarning("Secret provider operation failed", {
+                pluginId: release.pluginId,
+              }).pipe(Effect.as(fallback)),
+          ),
+        );
+      const read = (
+        operation: SecretProviderDriver["read"],
+        config: unknown,
+        references: ReadonlyArray<string>,
+        timeout: "45 seconds" | "90 seconds",
+      ) =>
+        bounded(
+          () => operation(config, references),
+          (value) =>
+            decodeReadResult(value).pipe(
+              Option.filter((values) => values.length === references.length),
+            ),
+          references.map(() => undefined),
+          timeout,
+        );
+      const unavailable = { status: "unavailable", reason: "failed" } as const;
+      const status = driver.status;
+      const unlock = driver.unlock;
+      const readWithInteraction = driver.readWithInteraction;
       drivers.push({
         ...driver,
-        read: (config, references) => {
-          const missing = references.map(() => undefined);
-          return Effect.suspend(() =>
-            open ? driver.read(config, references) : Effect.succeed(missing),
-          ).pipe(
-            Effect.timeoutOption("45 seconds"),
-            Effect.map((result) => {
-              if (!open || Option.isNone(result)) return missing;
-              const decoded = decodeReadResult(result.value);
-              return Option.isSome(decoded) && decoded.value.length === references.length
-                ? decoded.value
-                : missing;
+        read: (config, references) => read(driver.read, config, references, "45 seconds"),
+        ...(status === undefined
+          ? {}
+          : {
+              status: (config: unknown) =>
+                bounded(() => status(config), decodeStatus, unavailable, "10 seconds"),
             }),
-            Effect.raceFirst(Deferred.await(closed).pipe(Effect.as(missing))),
-            Effect.catchCauseIf(
-              (cause) => !Cause.hasInterrupts(cause),
-              () =>
-                Effect.logWarning("Secret provider read failed", {
-                  pluginId: release.pluginId,
-                }).pipe(Effect.as(missing)),
-            ),
-          );
-        },
+        ...(unlock === undefined
+          ? {}
+          : {
+              unlock: (config: unknown) =>
+                bounded(() => unlock(config), decodeUnlockResult, unavailable, "90 seconds"),
+            }),
+        ...(readWithInteraction === undefined
+          ? {}
+          : {
+              readWithInteraction: (config: unknown, references: ReadonlyArray<string>) =>
+                read(readWithInteraction, config, references, "90 seconds"),
+            }),
       });
     }
   }

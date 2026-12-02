@@ -19,6 +19,34 @@ const CliVersion = Schema.String.check(
   }),
 );
 
+const NativePrompt = Schema.Struct({
+  pinentry: AbsolutePath,
+  environment: Schema.optionalKey(
+    Schema.Record(
+      Schema.String,
+      Schema.String.check(
+        Schema.isMaxLength(4096),
+        Schema.isPattern(/^[^\x00\r\n]*$(?![\s\S])/),
+      ),
+    ).check(
+      Schema.makeFilter((environment: Readonly<Record<string, string>>) =>
+        Object.keys(environment).every((name) =>
+          [
+            "DISPLAY",
+            "WAYLAND_DISPLAY",
+            "XAUTHORITY",
+            "XDG_RUNTIME_DIR",
+            "DBUS_SESSION_BUS_ADDRESS",
+          ].includes(name),
+        ),
+      ),
+    ),
+  ),
+  agentTimeoutSeconds: Schema.optionalKey(
+    Schema.Int.check(Schema.isGreaterThanOrEqualTo(30), Schema.isLessThanOrEqualTo(3600)),
+  ),
+});
+
 export const LastPassHostPolicy = Schema.Struct({
   binary: AbsolutePath,
   version: CliVersion,
@@ -28,6 +56,7 @@ export const LastPassHostPolicy = Schema.Struct({
       return names.length <= 64 && names.every(isProfile);
     }),
   ),
+  nativePrompt: Schema.optionalKey(NativePrompt),
 });
 export type LastPassHostPolicy = typeof LastPassHostPolicy.Type;
 
@@ -42,5 +71,13 @@ export function decodeLastPassHostPolicy(
   return Object.freeze({
     ...decoded.value,
     profiles: Object.freeze({ ...decoded.value.profiles }),
+    ...(decoded.value.nativePrompt === undefined
+      ? {}
+      : {
+          nativePrompt: Object.freeze({
+            ...decoded.value.nativePrompt,
+            environment: Object.freeze({ ...decoded.value.nativePrompt.environment }),
+          }),
+        }),
   });
 }

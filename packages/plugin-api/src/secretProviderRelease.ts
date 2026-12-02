@@ -49,6 +49,9 @@ export function decodeSecretProviderPluginSelection(input: unknown): SecretProvi
     if (plugins.has(release.pluginId)) throw new Error("A secret plugin is selected twice.");
     plugins.add(release.pluginId);
     for (const provider of release.providers) {
+      const capabilities = provider.capabilities ?? [];
+      if (new Set(capabilities).size !== capabilities.length)
+        throw new Error("A secret provider declares a capability twice.");
       const fields = new Set<string>();
       for (const { key } of provider.configFields) {
         if (fields.has(key) || key === "constructor" || key === "prototype")

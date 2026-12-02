@@ -12,6 +12,7 @@ export const lastPassDescriptor = {
   localId: "vault",
   kind: SecretProviderKind.make("lastpass"),
   label: "LastPass",
+  capabilities: ["status", "unlock", "interactiveRead"],
   referencePlaceholder: "lastpass://123456789/password",
   invalidReferenceMessage:
     "Use a numeric LastPass item ID followed by /password, /username, or /note.",

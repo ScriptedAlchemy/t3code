@@ -150,6 +150,18 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))(
             ...remote(),
             secretProviderPlugin: { ...remote().secretProviderPlugin, providers: [] },
           },
+          {
+            secretProviderPlugin: {
+              ...remote().secretProviderPlugin,
+              providers: [{
+                ...remote().secretProviderPlugin.providers[0]!,
+                driver: {
+                  ...remote().secretProviderPlugin.providers[0]!.driver,
+                  status: () => Effect.succeed({ status: "ready" }),
+                },
+              }],
+            },
+          },
         ]) {
           const catalog = yield* Catalog.SecretProviderCatalog.pipe(
             Effect.provide(Catalog.layerFromSelection(original, async () => mismatch)),
@@ -192,6 +204,91 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))(
             return resolver;
           }).pipe(Effect.provide(Catalog.layerFromSelection(selection(), async () => remote())));
           expect(yield* resolver.read([reference])).toEqual([undefined]);
+        }).pipe(Effect.provide(testConfig())),
+    );
+    it.effect(
+      "bounds declared native capabilities and closes them with the catalog without changing ordinary reads",
+      () =>
+        Effect.gen(function* () {
+          const capabilities = ["status", "unlock", "interactiveRead"] as const;
+          const original = selection();
+          const selected = {
+            ...original,
+            plugins: [{
+              ...original.plugins[0]!,
+              release: {
+                ...original.plugins[0]!.release,
+                providers: [{ localId: "vault", ...descriptor, capabilities }],
+              },
+            }],
+          };
+          const loaded = remote();
+          const provider = loaded.secretProviderPlugin.providers[0]!;
+          let interactions = 0;
+          let statusCalls = 0;
+          let unlockCalls = 0;
+          let malformed = false;
+          const interactive = {
+            secretProviderPlugin: {
+              ...loaded.secretProviderPlugin,
+              providers: [{
+                ...provider,
+                driver: {
+                  ...provider.driver,
+                  definition: { ...provider.driver.definition, capabilities },
+                  status: () => Effect.sync(() => {
+                    statusCalls++;
+                    return malformed
+                      ? { status: "unavailable", reason: "private-output" }
+                      : { status: "ready", privateOutput: "must-not-escape" };
+                  }),
+                  unlock: () => Effect.sync(() => {
+                    unlockCalls++;
+                    return { status: "cancelled" };
+                  }),
+                  readWithInteraction: () => Effect.sync(() => {
+                    interactions++;
+                    return ["native-value"];
+                  }),
+                },
+              }],
+            },
+          };
+          const driver = yield* Effect.gen(function* () {
+            const catalog = yield* Catalog.SecretProviderCatalog;
+            const driver = catalog.drivers.find((candidate) => candidate.kind === kind);
+            if (!driver?.status || !driver.unlock || !driver.readWithInteraction)
+              return yield* Effect.die("Expected declared native capabilities");
+            const resolver = yield* Resolver.make({
+              drivers: catalog.drivers,
+              isAvailable: catalog.isAvailable,
+              secretProviders: Effect.succeed(configured),
+            });
+            expect(yield* resolver.read([reference])).toEqual(["value"]);
+            expect(interactions).toBe(0);
+            expect(yield* driver.status({ account: "a" })).toEqual({ status: "ready" });
+            malformed = true;
+            expect(yield* driver.status({ account: "a" })).toEqual({
+              status: "unavailable", reason: "failed",
+            });
+            expect(yield* driver.unlock({ account: "a" })).toEqual({ status: "cancelled" });
+            expect(yield* driver.readWithInteraction({ account: "a" }, ["test://item"])).toEqual([
+              "native-value",
+            ]);
+            return driver;
+          }).pipe(Effect.provide(Catalog.layerFromSelection(selected, async () => interactive)));
+          expect(yield* driver.status!({ account: "a" })).toEqual({
+            status: "unavailable", reason: "failed",
+          });
+          expect(yield* driver.unlock!({ account: "a" })).toEqual({
+            status: "unavailable", reason: "failed",
+          });
+          expect(yield* driver.readWithInteraction!({ account: "a" }, ["test://item"])).toEqual([
+            undefined,
+          ]);
+          expect({ statusCalls, unlockCalls, interactions }).toEqual({
+            statusCalls: 2, unlockCalls: 1, interactions: 1,
+          });
         }).pipe(Effect.provide(testConfig())),
     );
   },

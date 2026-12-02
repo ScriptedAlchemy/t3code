@@ -27,7 +27,11 @@ export const SecretRequestAnswerInput = Schema.Struct({
     }),
     Schema.Struct({ type: Schema.Literal("decline") }),
     /** Approve one live use through a configured provider; the host reads at consumption. */
-    Schema.Struct({ type: Schema.Literal("reference"), reference: SecretReference }),
+    Schema.Struct({
+      type: Schema.Literal("reference"),
+      reference: SecretReference,
+      allowInteraction: Schema.optionalKey(Schema.Boolean),
+    }),
   ]),
 });
 export type SecretRequestAnswerInput = typeof SecretRequestAnswerInput.Type;

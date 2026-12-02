@@ -30,6 +30,7 @@ import {
   makeSyntheticLastPass,
   syntheticPassword,
   syntheticUnusedValue,
+  syntheticNativeAnswer,
 } from "../../../packages/secret-provider-lastpass/scripts/syntheticLpass.ts";
 import {
   lastPassDescriptor,
@@ -95,7 +96,7 @@ const settingsLayer = (baseDir: string, release: SecretProviderPluginRelease, en
 
 export const checkFederatedLastPass = Effect.gen(function* () {
   const fixture = yield* makeSyntheticLastPass();
-  const hostPolicyJson = yield* encodeHostPolicy(fixture.policy);
+  const hostPolicyJson = yield* encodeHostPolicy(fixture.interactivePolicy);
   yield* Effect.acquireRelease(
     Effect.sync(() => installSyntheticHostPolicy(hostPolicyJson)),
     (restore) => Effect.sync(restore),
@@ -204,6 +205,7 @@ export const checkFederatedLastPass = Effect.gen(function* () {
         syntheticUnusedValue,
         fixture.binary,
         fixture.profile,
+        fixture.pinentry,
       ]) {
         NodeAssert.equal(client.includes(value), false);
         NodeAssert.equal(onDisk.includes(value), false);
@@ -222,15 +224,31 @@ export const checkFederatedLastPass = Effect.gen(function* () {
     }
     const driver = catalog.drivers.find(({ kind }) => kind === lastPassDescriptor.kind);
     if (enabled && driver !== undefined) {
-      // Interactive reads bypass the Settings resolver cache and check the native profile anew.
+      // Direct reads check the native profile afresh, outside the Settings resolver cache.
       yield* fixture.writeScenario({ locked: true });
       const locked = yield* driver.read(fixture.config, [reference.reference]);
+      const lockedStatus = yield* driver.status!(fixture.config);
+      const unlockResult = yield* driver.unlock!(fixture.config);
+      const unlocked = yield* driver.read(fixture.config, [reference.reference]);
+      yield* fixture.writeScenario({ reprompt: true });
+      const noninteractive = yield* driver.read(fixture.config, [reference.reference]);
+      const interactive = yield* driver.readWithInteraction!(fixture.config, [reference.reference]);
       yield* fixture.writeScenario({ afterRead: { account: "changed@example.test" } });
       const changed = yield* driver.read(fixture.config, [reference.reference]);
       yield* fixture.writeScenario({});
       const restored = yield* driver.read(fixture.config, [reference.reference]);
       yield* check(() => {
+        NodeAssert.deepStrictEqual(driver.definition.capabilities, [
+          "status",
+          "unlock",
+          "interactiveRead",
+        ]);
         NodeAssert.deepStrictEqual(locked, [undefined]);
+        NodeAssert.deepStrictEqual(lockedStatus, { status: "locked" });
+        NodeAssert.deepStrictEqual(unlockResult, { status: "ready" });
+        NodeAssert.deepStrictEqual(unlocked, [syntheticPassword]);
+        NodeAssert.deepStrictEqual(noninteractive, [undefined]);
+        NodeAssert.deepStrictEqual(interactive, [syntheticPassword]);
         NodeAssert.deepStrictEqual(changed, [undefined]);
         NodeAssert.deepStrictEqual(restored, [syntheticPassword]);
       });
@@ -250,17 +268,33 @@ export const checkFederatedLastPass = Effect.gen(function* () {
     yield* Console.log(`LastPass emitted provider: ${name}; synthetic consumer boundary verified.`);
   }
   const calls = yield* fixture.invocations;
+  const prompts = yield* fixture.prompts;
   yield* check(() => {
+    NodeAssert.ok(prompts.length >= 4);
+    NodeAssert.equal(JSON.stringify(prompts).includes(syntheticNativeAnswer), false);
     NodeAssert.ok(calls.some((call) => call.args[0] === "show"));
     for (const call of calls) {
-      NodeAssert.ok(["--version", "status", "show"].includes(call.args[0] ?? ""));
+      NodeAssert.ok(["--version", "status", "show", "login"].includes(call.args[0] ?? ""));
       NodeAssert.equal(call.stdinBytes, 0);
-      NodeAssert.deepStrictEqual(call.env, {
-        LPASS_HOME: fixture.profile,
-        LPASS_DISABLE_PINENTRY: "1",
-        LANG: "C",
-        LC_ALL: "C",
-      });
+      if (Object.hasOwn(call.env, "LPASS_PINENTRY")) {
+        NodeAssert.ok(["show", "login"].includes(call.args[0] ?? ""));
+        NodeAssert.deepStrictEqual(call.env, {
+          LPASS_HOME: fixture.profile,
+          LANG: "C",
+          LC_ALL: "C",
+          DISPLAY: ":fixture",
+          LPASS_PINENTRY: fixture.pinentry,
+          LPASS_AGENT_TIMEOUT: "300",
+        });
+      } else {
+        NodeAssert.deepStrictEqual(call.env, {
+          LPASS_HOME: fixture.profile,
+          LPASS_DISABLE_PINENTRY: "1",
+          LANG: "C",
+          LC_ALL: "C",
+        });
+      }
+      NodeAssert.equal(JSON.stringify(call).includes(syntheticNativeAnswer), false);
     }
   });
 });

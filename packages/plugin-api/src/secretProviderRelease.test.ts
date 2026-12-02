@@ -117,6 +117,20 @@ describe("secret provider ownership", () => {
             enabled: true,
             release: {
               ...release,
+              providers: [{ ...provider, capabilities: ["unlock", "unlock"] }],
+            },
+          },
+        ],
+      }),
+    ).toThrow("capability twice");
+    expect(() =>
+      decodeSecretProviderPluginSelection({
+        ...selected,
+        plugins: [
+          {
+            enabled: true,
+            release: {
+              ...release,
               providers: [
                 { ...provider, configFields: [...provider.configFields, ...provider.configFields] },
               ],

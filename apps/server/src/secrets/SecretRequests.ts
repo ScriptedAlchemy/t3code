@@ -4,6 +4,7 @@
 // A secret the user pasted in chat goes straight to such a file, with no card.
 import {
   CommandId,
+  type BrowserCredentialBinding,
   SecretRef,
   SecretRequestError,
   type OrchestrationV2TurnItem,
@@ -88,6 +89,7 @@ interface ConsumptionInput {
   readonly ref: SecretRef;
   readonly projectId: ProjectId;
   readonly caller?: McpThreadCaller | undefined;
+  readonly browserUse?: BrowserCredentialBinding;
 }
 
 export class SecretRequests extends Context.Service<
@@ -241,6 +243,7 @@ const make = Effect.gen(function* () {
           ...(item.placeholder === undefined ? {} : { placeholder: item.placeholder }),
           ...(item.delivery === undefined ? {} : { delivery: item.delivery }),
           ...(item.fields === undefined ? {} : { fields: item.fields }),
+          ...(item.browserUse === undefined ? {} : { browserUse: item.browserUse }),
           secretStatus,
         })
         .pipe(
@@ -274,7 +277,24 @@ const make = Effect.gen(function* () {
             threadId: input.threadId,
             turnItemId: input.turnItemId,
             reference: input.answer.reference,
+            ...(input.answer.allowInteraction === true ? { allowInteraction: true } : {}),
             ref,
+            principal,
+          },
+          (approvalId) => complete(undefined, approvalId),
+        )
+        .pipe(Effect.onError(() => removeAnswered(input.threadId, item)));
+    }
+    if (item.browserUse !== undefined && input.answer.type === "save") {
+      if (principal === undefined || !("secret" in input.answer) || item.fields !== undefined)
+        return yield* new SecretRequestError({ reason: "fields_mismatch" });
+      return yield* approvals
+        .approve(
+          {
+            threadId: input.threadId,
+            turnItemId: input.turnItemId,
+            value: input.answer.secret,
+            ref: yield* refFor(input.threadId, item.id),
             principal,
           },
           (approvalId) => complete(undefined, approvalId),
@@ -382,7 +402,8 @@ const make = Effect.gen(function* () {
           previous.caller?.threadId !== input.caller?.threadId ||
           previous.caller?.providerSessionId !== input.caller?.providerSessionId ||
           previous.caller?.providerInstanceId !== input.caller?.providerInstanceId ||
-          previous.caller?.subagent !== input.caller?.subagent)
+          previous.caller?.subagent !== input.caller?.subagent ||
+          JSON.stringify(previous.browserUse ?? null) !== JSON.stringify(input.browserUse ?? null))
       )
         return yield* new SecretRequestError({ reason: "ref_unavailable" });
       unique.set(input.ref, input);

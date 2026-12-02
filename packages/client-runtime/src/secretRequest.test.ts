@@ -29,6 +29,9 @@ describe("secretRequestDisplay", () => {
     expect(secretRequestDisplay({ secretStatus: "saved" }, "inherited")).toMatchObject({
       outcome: "saved",
     });
+    expect(
+      secretRequestDisplay({ secretStatus: "saved", browserUse: {} as never }, "local"),
+    ).toMatchObject({ label: "Approved for one browser fill" });
   });
 });
 
@@ -76,6 +79,10 @@ describe("secretRequestPrivacyNote", () => {
   it("does not promise to hide a value that the agent's commands can read", () => {
     expect(secretRequestPrivacyNote({})).toBe("Stored securely, never shown to the agent");
     expect(secretRequestPrivacyNote({ delivery: "file" })).not.toContain("never shown");
+    const browser = secretRequestPrivacyNote({ browserUse: {} as never });
+    expect(browser).toContain("without submitting");
+    expect(browser).toContain("website receives");
+    expect(browser).not.toContain("Stored securely");
   });
 });
 
@@ -186,6 +193,15 @@ describe("secretRequestSources", () => {
     expect(
       secretRequestAnswerInput(item, { type: "reference", source, reference: "vault/item" }),
     ).toBeNull();
+    expect(source.interactiveRead).toBe(false);
+    expect(
+      secretRequestAnswerInput(item, {
+        type: "reference",
+        source,
+        reference: "op://vault/item/field",
+        allowInteraction: true,
+      }),
+    ).toBeNull();
     // A reference answers one value, never a card with fields.
     const fields = [{ name: "password", label: "Password" }];
     expect(
@@ -204,6 +220,7 @@ describe("secretRequestSources", () => {
       label: "Remote vault",
       available: true,
       configFields: [],
+      capabilities: ["interactiveRead"],
       referencePlaceholder: "vault://item",
       invalidReferenceMessage: "Choose an item.",
     };
@@ -217,6 +234,7 @@ describe("secretRequestSources", () => {
       id,
       kind,
       available: true,
+      interactiveRead: true,
       referencePlaceholder: "vault://item",
     });
     if (!source) throw new Error("expected the independent vault");
@@ -225,12 +243,31 @@ describe("secretRequestSources", () => {
       reference: "vault://item",
     });
     expect(secretRequestReference(source, "vault://item\nother")).toBeUndefined();
+    const item = {
+      id: TurnItemId.make("interactive-item"),
+      threadId: ThreadId.make("interactive-thread"),
+      label: "Password",
+    };
+    const reply = { type: "reference", source, reference: "vault://item" } as const;
+    expect(secretRequestAnswerInput(item, reply)?.answer).not.toHaveProperty("allowInteraction");
+    expect(
+      secretRequestAnswerInput(item, { ...reply, allowInteraction: true })?.answer,
+    ).toEqual({
+      type: "reference",
+      reference: { provider: id, reference: "vault://item" },
+      allowInteraction: true,
+    });
     expect(configuredSecretSources(configured, undefined, second)).toEqual([]);
     const [unavailable] = secretRequestSources(
       { ...second, secretRequestReferences: true },
       configured,
     );
-    expect(unavailable).toMatchObject({ id, label: "Work", available: false });
+    expect(unavailable).toMatchObject({
+      id,
+      label: "Work",
+      available: false,
+      interactiveRead: false,
+    });
     if (!unavailable) throw new Error("expected the saved unavailable source");
     expect(secretRequestReference(unavailable, "vault://item")).toBeUndefined();
     expect(configuredSecretSources(providers, undefined, { secretProviderCatalog: [] })).toEqual(

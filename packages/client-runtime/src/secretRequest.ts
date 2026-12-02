@@ -24,12 +24,16 @@ export type SecretRequestItem = Extract<
 
 /** A `file` request lets the agent's commands read the value, so its card must not promise more. */
 export const secretRequestPrivacyNote = (
-  item: Pick<SecretRequestItem, "delivery" | "fields">,
+  item: Pick<SecretRequestItem, "delivery" | "fields" | "browserUse">,
   resolve: MFunctionType = mFallback,
 ) =>
-  item.delivery !== "file"
-    ? resolve(msg("Stored securely, never shown to the agent"))
-    : item.fields === undefined
+  item.browserUse !== undefined
+    ? resolve(
+        msg("Approves one fill into the selected field without submitting. The website receives the value."),
+      )
+    : item.delivery !== "file"
+      ? resolve(msg("Stored securely, never shown to the agent"))
+      : item.fields === undefined
       ? resolve(
           msg("Kept out of chat, in a private file this agent's commands can read for 24 hours"),
         )
@@ -138,7 +142,7 @@ const PENDING_DISPLAY: SecretRequestDisplay = { kind: "pending" };
  * thread (a fork) can only be answered where it was asked.
  */
 export function secretRequestDisplay(
-  item: Pick<SecretRequestItem, "secretStatus">,
+  item: Pick<SecretRequestItem, "secretStatus" | "browserUse">,
   visibility: "local" | "inherited" | "synthetic",
   resolve: MFunctionType = mFallback,
 ): SecretRequestDisplay {
@@ -154,7 +158,10 @@ export function secretRequestDisplay(
       return {
         kind: "answered",
         outcome: "saved",
-        label: resolve(msg("Saved securely and kept private")),
+        label:
+          item.browserUse === undefined
+            ? resolve(msg("Saved securely and kept private"))
+            : resolve(msg("Approved for one browser fill")),
       };
     case "declined":
       return { kind: "answered", outcome: "declined", label: resolve(msg("Declined")) };
@@ -169,6 +176,7 @@ export interface SecretRequestSource {
   readonly kind: SecretProviderKind;
   readonly label: string;
   readonly available: boolean;
+  readonly interactiveRead: boolean;
   readonly isReference: (reference: string) => boolean;
   readonly referencePlaceholder: string;
   readonly invalidReferenceMessage: string;
@@ -261,6 +269,8 @@ export function configuredSecretSources(
         kind: provider.kind,
         label: provider.label,
         available,
+        interactiveRead:
+          available && definition?.capabilities?.includes("interactiveRead") === true,
         isReference: (reference: string) =>
           secretProviderReferenceIsValid(provider.kind, reference),
         referencePlaceholder: definition?.referencePlaceholder ?? "",
@@ -294,7 +304,12 @@ export type SecretRequestReply =
   /** Keyed by `SecretRequestInput.key`. */
   | { readonly type: "save"; readonly values: Readonly<Record<string, string>> }
   /** Single-value cards only: the server reads it through `source`. */
-  | { readonly type: "reference"; readonly source: SecretRequestSource; readonly reference: string }
+  | {
+      readonly type: "reference";
+      readonly source: SecretRequestSource;
+      readonly reference: string;
+      readonly allowInteraction?: boolean;
+    }
   | { readonly type: "decline" };
 
 /** Null until every input has a value, or while a reference is not `source`'s syntax. */
@@ -309,7 +324,19 @@ export function secretRequestAnswerInput(
       item.fields === undefined
         ? secretRequestReference(answer.source, answer.reference)
         : undefined;
-    return reference === undefined ? null : { ...base, answer: { type: "reference", reference } };
+    if (
+      reference === undefined ||
+      (answer.allowInteraction === true && !answer.source.interactiveRead)
+    )
+      return null;
+    return {
+      ...base,
+      answer: {
+        type: "reference",
+        reference,
+        ...(answer.allowInteraction === true ? { allowInteraction: true } : {}),
+      },
+    };
   }
   const entries = secretRequestInputs(item).map(
     (input) => [input.key, secretRequestValue(answer.values, input.key).trim()] as const,

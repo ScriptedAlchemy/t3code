@@ -68,4 +68,31 @@ describe("LastPass configuration boundaries", () => {
     assert.isUndefined(decodeLastPassHostPolicy(undefined));
     assert.isUndefined(decodeLastPassHostPolicy("invalid json"));
   });
+
+  it("accepts only explicit native helper paths, bounded agent lifetimes and GUI session variables", () => {
+    const nativePrompt = {
+      pinentry: "/opt/lastpass/pinentry",
+      environment: { DISPLAY: ":0", XDG_RUNTIME_DIR: "/run/user/1000" },
+      agentTimeoutSeconds: 300,
+    };
+    assert.deepStrictEqual(
+      decodeLastPassHostPolicy(JSON.stringify({ ...hostPolicy, nativePrompt })),
+      { ...hostPolicy, nativePrompt },
+    );
+    for (const invalid of [
+      { ...nativePrompt, pinentry: "pinentry" },
+      { ...nativePrompt, agentTimeoutSeconds: 0 },
+      { ...nativePrompt, agentTimeoutSeconds: 3601 },
+      { ...nativePrompt, agentTimeoutSeconds: 30.5 },
+      { ...nativePrompt, environment: { LPASS_ASKPASS: "/tmp/helper" } },
+      { ...nativePrompt, environment: { LPASS_DISABLE_PINENTRY: "1" } },
+      { ...nativePrompt, environment: { PATH: "/tmp" } },
+      { ...nativePrompt, environment: { DISPLAY: ":0\n" } },
+      { ...nativePrompt, environment: { DBUS_SESSION_BUS_ADDRESS: "x".repeat(4097) } },
+    ]) {
+      assert.isUndefined(
+        decodeLastPassHostPolicy(JSON.stringify({ ...hostPolicy, nativePrompt: invalid })),
+      );
+    }
+  });
 });
