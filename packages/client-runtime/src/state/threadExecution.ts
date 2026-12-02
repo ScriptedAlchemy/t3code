@@ -494,6 +494,16 @@ export function canResumeThread(
   return !projection.runtimeRequests.some((request) => request.status === "pending");
 }
 
+/** Work the host's Stop cancels while this thread has no run of its own to interrupt. */
+function hasStoppableHeldWork(projection: Pick<ThreadStructure, "runs" | "turnItems">): boolean {
+  return (
+    projection.runs.some((run) => run.status === "queued" && run.queueHeld === true) ||
+    projection.turnItems.some(
+      (item) => item.type === "system_notice" && item.policyApproval?.status === "pending",
+    )
+  );
+}
+
 export function deriveThreadRuntime(
   projection: ThreadStructure & Pick<OrchestrationV2ThreadProjection, "updatedAt">,
 ): ThreadRuntimeSummary | null {
@@ -540,6 +550,9 @@ export function deriveThreadStructureRuntime(
         ? "idle"
         : (activityRun?.status ?? "idle"),
     activeRunId,
+    ...(activeRunId === null && hasStoppableHeldWork(projection)
+      ? { stoppableHeldWork: true }
+      : {}),
     activityStartedAt:
       liveActivityRun === null
         ? null
@@ -683,6 +696,7 @@ export function limitRecoveryOwnsSnooze(input: {
 export function threadRuntimeHasInterruptibleRun(
   runtime: ThreadStructureRuntime | null | undefined,
 ): boolean {
+  if (runtime?.stoppableHeldWork === true) return true;
   return (
     threadRuntimeIsActive(runtime) &&
     runtime?.activeRunId !== null &&
