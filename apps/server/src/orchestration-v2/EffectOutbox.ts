@@ -42,6 +42,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { forkParked } from "../serverActivation.ts";
 import { DelegatedStopScope } from "./PolicyWorkStop.ts";
+import { isBeforeProviderStart } from "./ProviderStartEvidence.ts";
 
 export const PluginTaskRequest = Schema.Struct({
   type: Schema.Literal("plugin.task"),
@@ -473,22 +474,9 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
       WHERE orchestration_v2_effect_outbox.effect_type = 'provider-turn.start'
         AND run.thread_id = orchestration_v2_effect_outbox.thread_id
         AND run.run_id = json_extract(${effectPayload}, '$.runId')
-        AND run.status = 'starting' AND json_extract(run.payload_json, '$.startedAt') IS NULL
+        AND run.status = 'starting'
         AND json_type(run.payload_json, '$.policyWork') = 'object'
-        AND attempt.status = 'pending' AND attempt.provider_turn_id IS NULL
-        AND json_extract(attempt.payload_json, '$.startedAt') IS NULL
-        AND NOT EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_run_attempts AS previous
-          WHERE previous.thread_id = run.thread_id AND previous.run_id = run.run_id
-            AND (previous.provider_turn_id IS NOT NULL
-              OR json_extract(previous.payload_json, '$.startedAt') IS NOT NULL)
-        )
-        AND NOT EXISTS (
-          SELECT 1 FROM orchestration_v2_projection_provider_turns AS turn
-          JOIN orchestration_v2_projection_run_attempts AS previous
-            ON previous.attempt_id = turn.run_attempt_id
-          WHERE previous.thread_id = run.thread_id AND previous.run_id = run.run_id
-        )
+        AND ${isBeforeProviderStart(sql, { runningAttemptsAreEvidence: false })}
         AND ${
           requireWait
             ? sql`json_extract(${effectPayload}, '$.admissionWait.reason') = 'thread-policy'

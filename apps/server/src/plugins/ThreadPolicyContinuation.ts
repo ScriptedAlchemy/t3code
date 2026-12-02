@@ -1,8 +1,6 @@
 import {
   CommandId,
-  IsoDateTime,
-  ProjectId,
-  ThreadId,
+  type ThreadId,
   ThreadKindIdentity,
   ThreadPolicyBinding,
   ThreadPolicyRefusal,
@@ -16,31 +14,18 @@ import {
   type FeatureThreadContinuationObservation,
 } from "@t3tools/plugin-api/feature-thread-policy";
 import * as Context from "effect/Context";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
-import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as DomainPlanner from "./DomainPlanner.ts";
-import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
+import * as ThreadPolicyPreparation from "./ThreadPolicyPreparation.ts";
 import {
   prepareRelatedWorkOperations,
   type PreparedRelatedWorkOperation,
 } from "./ThreadPolicyPlanner.ts";
-import { captureRelatedWork } from "./ThreadPolicyRelatedWork.ts";
 import type * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
-import { mapDomainReason, stateValidatorFor } from "./ThreadPolicyRouting.ts";
-
-const ApprovalTarget = Schema.Struct({
-  threadId: ThreadId,
-  projectId: ProjectId,
-  createdAt: IsoDateTime,
-  archivedAt: Schema.NullOr(IsoDateTime),
-});
 
 /** The original observation and decision survive the worker lease; approval remains host-owned. */
 export const CapturedContinuationApproval = Schema.Struct({
@@ -52,7 +37,7 @@ export const CapturedContinuationApproval = Schema.Struct({
   }),
   request: FeatureThreadContinuationRequest,
   decision: FeatureThreadContinuationReadyDecision,
-  targets: Schema.Array(ApprovalTarget).check(Schema.isMaxLength(31)),
+  targets: Schema.Array(ThreadPolicyPreparation.ApprovalTarget).check(Schema.isMaxLength(31)),
 }).check(
   Schema.makeFilter(
     (value) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= 2_097_152,
@@ -117,27 +102,25 @@ const sameJson = (left: unknown, right: unknown) =>
 export const layer = Layer.effect(
   ThreadPolicyContinuation,
   Effect.gen(function* () {
-    const registry = yield* DomainRegistry.DomainRegistry;
+    const prepareDomain = yield* ThreadPolicyPreparation.make;
     const store = yield* DomainStore.DomainStore;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
-    const environmentId = yield* environment.getEnvironmentId;
 
     return ThreadPolicyContinuation.of({
       readRevisions: Effect.fn("ThreadPolicyContinuation.readRevisions")((threadId) =>
-        store
-          .coreRevisions([threadId])
-          .pipe(
-            Effect.mapError(
-              (error) => new ThreadPolicyRefusal({ threadId, reason: mapDomainReason(error) }),
-            ),
+        store.coreRevisions([threadId]).pipe(
+          Effect.mapError(
+            (error) =>
+              new ThreadPolicyRefusal({
+                threadId,
+                reason: ThreadPolicyPreparation.mapDomainReason(error),
+              }),
           ),
+        ),
       ),
       prepare: Effect.fn("ThreadPolicyContinuation.prepare")(function* (input) {
         const { pin, thread, observation } = input;
         const refusal = (reason: ThreadPolicyRefusal["reason"]) =>
           new ThreadPolicyRefusal({ threadId: thread.id, reason });
-        const domainFailure = (error: DomainStore.DomainError) => refusal(mapDomainReason(error));
         const continuation = pin.continuation;
         if (continuation === undefined || !pin.isCurrent()) return yield* refusal("unavailable");
         const approved =
@@ -187,92 +170,27 @@ export const layer = Layer.effect(
         )
           return yield* refusal("stale-binding");
 
-        const registration = registry.get(
-          pin.binding.kind.pluginId,
-          continuation.declaration.domainId,
-        );
-        if (registration === undefined) return yield* refusal("unavailable");
-        if (registration.releaseId !== pin.releaseId || registration.generation !== pin.generation)
-          return yield* refusal("incompatible");
-        const isCurrent = () => pin.isCurrent() && registration.isCurrent();
-        const scope = { environmentId, projectId: thread.projectId, threadId: thread.id };
-        yield* store
-          .install(registration.pluginId, registration.domain.declaration)
-          .pipe(Effect.mapError(domainFailure));
-        const snapshot = yield* store
-          .snapshot(
-            { pluginId: registration.pluginId, domainId: continuation.declaration.domainId, scope },
-            registration.domain,
-          )
-          .pipe(Effect.mapError(domainFailure));
-        const state = yield* Effect.try({
-          try: () => stateValidatorFor(registration.domain)(snapshot.state),
-          catch: () => refusal("incompatible"),
+        const {
+          registration,
+          scope,
+          snapshot,
+          isCurrent,
+          getCoreRevisions,
+          getApprovalTargets,
+          includePlanTargets,
+          relatedWork,
+        } = yield* prepareDomain({
+          pin,
+          thread,
+          domainId: continuation.declaration.domainId,
+          coreRevisions: input.coreRevisions,
+          ...(approved === undefined ? {} : { approvedSnapshot: approved.request.snapshot }),
         });
-        if (Result.isFailure(state)) return yield* refusal("incompatible");
-        if (approved !== undefined) {
-          if (approved.request.snapshot.stateVersion !== snapshot.stateVersion)
-            return yield* refusal("incompatible");
-          if (!sameJson(approved.request.snapshot, snapshot))
-            return yield* refusal("stale-decision");
-        }
-
-        const revisions = new Map(input.coreRevisions.map((entry) => [entry.threadId, entry]));
-        const targetStates = new Map<ThreadId, typeof ApprovalTarget.Type>();
-        const includeTargets = Effect.fn("ThreadPolicyContinuation.includeTargets")(function* (
-          targets: ReadonlyArray<ThreadId>,
-        ) {
-          const ids = [...new Set(targets)];
-          if (new Set([...revisions.keys(), ...ids]).size > 32)
-            return yield* refusal("invalid-decision");
-          const additional = yield* store
-            .coreRevisions(ids.filter((id) => !revisions.has(id)))
-            .pipe(Effect.mapError(domainFailure));
-          for (const entry of additional) revisions.set(entry.threadId, entry);
-          for (const id of ids) {
-            if (id === thread.id) return yield* refusal("invalid-decision");
-            const target = yield* projections
-              .findThread(id)
-              .pipe(Effect.mapError(() => refusal("unavailable")));
-            if (
-              target === null ||
-              target.deletedAt !== null ||
-              target.projectId !== scope.projectId
-            )
-              return yield* refusal(approved === undefined ? "invalid-decision" : "stale-decision");
-            targetStates.set(id, {
-              threadId: id,
-              projectId: target.projectId,
-              createdAt: DateTime.formatIso(target.createdAt),
-              archivedAt: target.archivedAt === null ? null : DateTime.formatIso(target.archivedAt),
-            });
-          }
-        });
-        yield* includeTargets(snapshot.relations.map((relation) => relation.targetThreadId));
-        const captured = pin.supportsRelatedWork
-          ? yield* captureRelatedWork({
-              thread,
-              binding: pin.binding,
-              domainId: continuation.declaration.domainId,
-              coreRevisions: [...revisions.values()],
-              supportsRelatedWorkInterrupts: pin.supportsRelatedWorkInterrupts,
-              supportsInitialRelatedWork: pin.supportsInitialRelatedWork,
-            }).pipe(
-              Effect.mapError((error) =>
-                approved !== undefined && error.reason === "invalid-decision"
-                  ? refusal("stale-decision")
-                  : error,
-              ),
-              Effect.provideService(DomainStore.DomainStore, store),
-              Effect.provideService(ProjectionStore.ProjectionStoreV2, projections),
-            )
-          : undefined;
-        for (const entry of captured?.coreRevisions ?? []) revisions.set(entry.threadId, entry);
         if (!isCurrent()) return yield* refusal("unavailable");
         const allocatedIds = DomainPlanner.allocateIds(input.commandId);
         if (
           approved !== undefined &&
-          (!sameJson(approved.request.relatedWork, captured?.relatedWork) ||
+          (!sameJson(approved.request.relatedWork, relatedWork) ||
             !sameJson(approved.request.allocatedIds, allocatedIds))
         )
           return yield* refusal("stale-decision");
@@ -282,8 +200,8 @@ export const layer = Layer.effect(
           phase: "after-run-settled",
           observation,
           snapshot,
-          ...(captured === undefined ? {} : { relatedWork: captured.relatedWork }),
-          revisions: [...revisions.values()],
+          ...(relatedWork === undefined ? {} : { relatedWork }),
+          revisions: getCoreRevisions(),
           logicalTime: approved?.request.logicalTime ?? observation.occurredAt,
           allocatedIds: approved?.request.allocatedIds ?? allocatedIds,
         };
@@ -308,7 +226,7 @@ export const layer = Layer.effect(
               scope,
               stateVersion: registration.domain.declaration.stateVersion,
               expectedRevision: snapshot.revision,
-              coreRevisions: [...revisions.values()],
+              coreRevisions: getCoreRevisions(),
             },
           };
         if (decision.type === "needs-approval" && pin.supportsContinuationApprovals !== true)
@@ -320,14 +238,8 @@ export const layer = Layer.effect(
             Math.min(lineage.maxContinuations, continuation.declaration.maxContinuations)
         )
           return yield* refusal(approved === undefined ? "invalid-decision" : "stale-decision");
-        yield* includeTargets(
-          ready.plan.intents.flatMap((intent) =>
-            intent.type === "relation.put" ? [intent.targetThreadId] : [],
-          ),
-        );
-        const targetSnapshot = [...targetStates.values()].sort((left, right) =>
-          left.threadId < right.threadId ? -1 : left.threadId > right.threadId ? 1 : 0,
-        );
+        yield* includePlanTargets(ready.plan);
+        const targetSnapshot = getApprovalTargets();
         if (approved !== undefined && !sameJson(approved.targets, targetSnapshot))
           return yield* refusal("stale-decision");
         const approval =
@@ -356,7 +268,7 @@ export const layer = Layer.effect(
               registration,
               snapshot,
               thread,
-              coreRevisions: [...revisions.values()],
+              coreRevisions: getCoreRevisions(),
               commandId: input.commandId,
               commandName: `thread-continuation/${continuation.declaration.localId}`,
               commandVersion: continuation.declaration.contractVersion,
@@ -379,7 +291,7 @@ export const layer = Layer.effect(
               threadId: thread.id,
               commandId: CommandId.make(input.commandId),
               intents: plan.write.plan.intents,
-              relatedWork: captured?.relatedWork ?? [],
+              relatedWork: relatedWork ?? [],
               supportsRelatedWork: pin.supportsRelatedWork,
               supportsRelatedWorkInterrupts: pin.supportsRelatedWorkInterrupts,
               supportsInitialRelatedWork: pin.supportsInitialRelatedWork,
