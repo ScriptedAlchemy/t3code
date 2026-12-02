@@ -86,9 +86,10 @@ const providerLayer = ProviderAdapterRegistry.layerFromAdaptersEffect(
   ),
 );
 const layerRuntime = (name: string) =>
-  ProviderReplayHarness.layerWithRegistry({ name }, providerLayer, { runEffectWorker: false }).pipe(
-    Layer.provideMerge(ThreadPolicyRegistry.layer),
-  );
+  ProviderReplayHarness.layerWithRegistry({ name }, providerLayer, {
+    runEffectWorker: false,
+    exposeServerSettings: true,
+  }).pipe(Layer.provideMerge(ThreadPolicyRegistry.layer));
 
 const policyEnvironmentId = EnvironmentId.make("scoped-thread-policy-environment");
 const policyScopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
