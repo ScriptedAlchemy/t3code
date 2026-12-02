@@ -14527,13 +14527,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return;
   });
 
-  // A stopped turn can't take a steer, and a steer the policy refused stays pending with no
-  // limit. Cancelling it here lets Stop's interrupt be claimed instead of queueing behind it.
+  // A stopped turn can't take a steer, and a steer the policy refused is deferred with no
+  // attempt limit, which blocks Stop's interrupt behind it. Cancelling only the deferred ones
+  // frees the interrupt; a steer that is still claimable runs, sees the turn ended and requeues
+  // the user's message, and one a worker already holds records its accepted or declined outcome.
   const cancelPendingSteers = (runId: RunId) =>
     ({
       effectTypes: ["provider-turn.steer"],
+      deferredOnly: true,
       reason: `Run ${runId} was stopped.`,
     }) satisfies {
+      readonly deferredOnly?: true;
       readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
       readonly reason: string;
     };
@@ -16946,6 +16950,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly cancelUnsettledEffects?: {
         readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
         readonly reason: string;
+        readonly deferredOnly?: true;
       };
       readonly updateDelegatedCompletionOnlyRunId?: RunId;
     },
@@ -17593,6 +17598,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : undefined;
     const policyPins = new Map<ThreadId, ThreadPolicyRegistry.ThreadPolicyPin>();
     if (selectedPolicy !== undefined) policyPins.set(commandThreadId(command), selectedPolicy);
+    // An edit replaces the text a queued turn will send, so it meets the same routing as a new send.
+    const editedQueuedRun =
+      command.type === "queued-run.edit"
+        ? (yield* loadProjectionForCommand(command, ["runs"])).runs.find(
+            (run) => run.id === command.runId,
+          )
+        : undefined;
     const routingMessage =
       command.type === "message.dispatch"
         ? command
@@ -17600,7 +17612,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? threadCreateInitialMessage(command)
           : command.type === "thread.metadata.update"
             ? metadataUpdateContinuation(command)
-            : undefined;
+            : command.type === "queued-run.edit" && editedQueuedRun !== undefined
+              ? {
+                  type: "message.dispatch" as const,
+                  commandId: command.commandId,
+                  threadId: command.threadId,
+                  messageId: editedQueuedRun.userMessageId,
+                  text: command.text,
+                  attachments: command.attachments ?? [],
+                  dispatchMode: { type: "queue_after_active" as const },
+                  createdBy: "agent" as const,
+                  creationSource: "mcp" as const,
+                }
+              : undefined;
     // These commands can promote queued work before dispatchOnce runs.
     if (
       command.type === "message.dispatch" ||
