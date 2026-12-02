@@ -936,6 +936,7 @@ const layerPluginTaskExecution = Layer.effect(
           }
           const claim: FeatureTaskClaim = Object.freeze({
             taskId: effect.id,
+            commandId: effect.commandId,
             workerId,
             attempt: effect.attemptCount,
             pluginId: request.pluginId,

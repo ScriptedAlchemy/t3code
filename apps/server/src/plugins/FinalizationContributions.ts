@@ -268,19 +268,19 @@ export const layer = Layer.effect(
             if (thread === null || thread.deletedAt !== null) continue;
             if (Option.isNone(yield* projects.get(thread.projectId))) continue;
             const scope = { environmentId, projectId: thread.projectId, threadId: thread.id };
-            const { turnItems } = yield* projections.getThreadRecords(thread.id, ["turnItems"], {
-              turnItemRunIds: [trigger.run.id],
-              turnItemTypes: ["assistant_message"],
-            });
-            const messages = turnItems.filter(
-              (item) =>
-                item.type === "assistant_message" && !item.streaming && item.delivery !== "async",
-            );
-            const answer =
-              messages.findLast(
-                (item) => item.type === "assistant_message" && item.phase === "final_answer",
-              ) ?? messages.at(-1);
-            const text = answer?.type === "assistant_message" ? answer.text : "";
+            // Only the last committed answer is evidence. Seeking the run's tail on the
+            // (run_id, ordinal) index keeps a long run's transcript out of the write lock.
+            const answers = yield* sql<{ text: string }>`
+              SELECT json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_turn_items
+              WHERE run_id = ${trigger.run.id} AND thread_id = ${thread.id} AND type = 'assistant_message'
+                AND json_extract(payload_json, '$.streaming') = 0
+                AND json_extract(payload_json, '$.delivery') IS NOT 'async'
+              ORDER BY
+                json_extract(payload_json, '$.phase') = 'final_answer' DESC,
+                ordinal DESC
+              LIMIT 1
+            `;
+            const text = answers[0]?.text ?? "";
             const resultText = truncateResult(text, FEATURE_FINALIZATION_RESULT_MAX_LENGTH);
             const payload = boundPayload(
               decodePayload({
