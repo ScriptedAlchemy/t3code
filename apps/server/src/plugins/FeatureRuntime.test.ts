@@ -21,6 +21,12 @@ import {
   implementFeatureOperation,
   type FeatureOperationHandler,
 } from "@t3tools/plugin-api/feature-server";
+import {
+  FeatureState,
+  type FeatureStateDeclaration,
+  type FeatureStateImplementation,
+} from "@t3tools/plugin-api/feature-state";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
@@ -40,6 +46,8 @@ import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import migrateFeatureState from "../persistence/Migrations/121_FeaturePluginState.ts";
+import * as FeatureStateStore from "./FeatureStateStore.ts";
 import {
   FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
   FeatureRuntime,
@@ -141,9 +149,23 @@ const thread: OrchestrationV2AppThread = {
   lastVisitedAt: null,
 };
 
+const stateStorageLayer = () =>
+  FeatureStateStore.layer.pipe(
+    Layer.provideMerge(
+      Layer.effectDiscard(migrateFeatureState).pipe(
+        Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+      ),
+    ),
+  );
+
 function fixture(
   options: {
-    readonly activate?: Effect.Effect<ReadonlyArray<FeatureOperationHandler>, never, Scope.Scope>;
+    readonly activate?: Effect.Effect<
+      ReadonlyArray<FeatureOperationHandler>,
+      never,
+      Scope.Scope | FeatureState
+    >;
+    readonly stateStore?: FeatureStateStore.FeatureStateStore["Service"];
     readonly selected?: unknown;
     readonly load?: FeatureRemoteLoader;
     readonly thread?: OrchestrationV2AppThread | null;
@@ -167,6 +189,9 @@ function fixture(
   ).pipe(
     Layer.provide(
       Layer.mergeAll(
+        options.stateStore === undefined
+          ? stateStorageLayer()
+          : Layer.succeed(FeatureStateStore.FeatureStateStore, options.stateStore),
         SecureRandom.layerWebCrypto,
         Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
           getEnvironmentId: Effect.succeed(environmentId),
@@ -213,6 +238,225 @@ function request(
 }
 
 describe("feature activation and operations", () => {
+  it.effect.each([
+    ["none", 1],
+    ["migration", 1],
+    ["activation", 1],
+    ["activation", 2],
+  ] as const)(
+    "admits state before activation and retains committed data (failure: %s, reader floor: %s)",
+    ([failure, minimumReaderVersion]) =>
+      Effect.gen(function* () {
+        const stateStore = yield* FeatureStateStore.FeatureStateStore;
+        const migration = {
+          id: "initial",
+          checksum: "a".repeat(64),
+          fromVersion: 0,
+          toVersion: 1,
+        };
+        const previousState: FeatureStateDeclaration = {
+          scope: "environment",
+          namespace: "example.stateful-context",
+          schemaVersion: 1,
+          minimumReaderVersion: 1,
+          migrations: [migration],
+        };
+        const previousRelease: FeaturePluginRelease = {
+          ...release,
+          format: 2,
+          pluginId: "example/stateful",
+          releaseId: "stateful-v1",
+          state: previousState,
+        };
+        const previousImplementation: FeatureStateImplementation = {
+          declaration: previousState,
+          schema: Schema.Struct({ preference: Schema.String }),
+          migrations: [{ ...migration, migrate: () => Effect.succeed({ preference: "retained" }) }],
+        };
+        yield* stateStore.prepare(previousRelease, previousImplementation);
+        const upgrade = {
+          id: "upgrade",
+          checksum: "b".repeat(64),
+          fromVersion: 1,
+          toVersion: 2,
+        };
+        const state: FeatureStateDeclaration = {
+          ...previousState,
+          schemaVersion: 2,
+          minimumReaderVersion,
+          migrations: [migration, upgrade],
+        };
+        const statefulRelease: FeaturePluginRelease = {
+          ...previousRelease,
+          releaseId: "stateful-v2",
+          state,
+        };
+        const upgradedValue = { preference: "retained", future: "Written by version two" };
+        const activationSnapshots: unknown[] = [];
+        const implementation: FeatureStateImplementation = {
+          declaration: state,
+          schema: Schema.Struct({ preference: Schema.String, future: Schema.String }),
+          migrations: [
+            ...previousImplementation.migrations,
+            {
+              ...upgrade,
+              migrate: () =>
+                Effect.succeed(failure === "migration" ? { unexpected: "invalid" } : upgradedValue),
+            },
+          ],
+        };
+        const runtime = yield* build(
+          fixture({
+            stateStore,
+            selected: {
+              format: 1,
+              plugins: [
+                { enabled: true, release: statefulRelease },
+                { enabled: true, release },
+              ],
+            },
+            load: (selected) =>
+              Promise.resolve({
+                featurePlugin: {
+                  pluginId: selected.pluginId,
+                  releaseId: selected.releaseId,
+                  hostApiVersion: selected.hostApiVersion,
+                  target: "node",
+                  ...(selected.pluginId === statefulRelease.pluginId
+                    ? {
+                        state: implementation,
+                        activate: Effect.gen(function* () {
+                          const admitted = yield* FeatureState;
+                          activationSnapshots.push(admitted.snapshot);
+                          if (failure === "activation") {
+                            return yield* Effect.fail({
+                              _tag: "FixtureActivationFailure" as const,
+                            });
+                          }
+                          return [readContext];
+                        }),
+                      }
+                    : { activate: Effect.succeed([readContext]) }),
+                },
+              }),
+          }),
+        );
+        expect(activationSnapshots).toEqual(
+          failure === "migration"
+            ? []
+            : [
+                expect.objectContaining({
+                  pluginId: "example/stateful",
+                  namespace: "example.stateful-context",
+                  schemaVersion: 2,
+                  value: { preference: "retained", future: "Written by version two" },
+                }),
+              ],
+        );
+        expect(
+          runtime.catalog.find((entry) => entry.pluginId === statefulRelease.pluginId),
+        ).toMatchObject({
+          available: failure === "none",
+        });
+        const persisted = yield* stateStore.inspect(state.namespace);
+        expect(persisted).toMatchObject(
+          failure === "migration"
+            ? { schemaVersion: 1, value: { preference: "retained" } }
+            : { schemaVersion: 2, minimumReaderVersion, value: upgradedValue },
+        );
+        expect((yield* runtime.invoke(request(runtime), principal)).value).toMatchObject({
+          title: "Canonical thread",
+        });
+        if (failure === "activation") {
+          const previousSnapshots: unknown[] = [];
+          const previousRuntime = yield* build(
+            fixture({
+              stateStore,
+              selected: { format: 1, plugins: [{ enabled: true, release: previousRelease }] },
+              load: () =>
+                Promise.resolve({
+                  featurePlugin: {
+                    pluginId: previousRelease.pluginId,
+                    releaseId: previousRelease.releaseId,
+                    hostApiVersion: previousRelease.hostApiVersion,
+                    target: "node",
+                    state: previousImplementation,
+                    activate: Effect.gen(function* () {
+                      const admitted = yield* FeatureState;
+                      previousSnapshots.push(admitted.snapshot);
+                      return [readContext];
+                    }),
+                  },
+                }),
+            }),
+          );
+          expect(previousRuntime.catalog).toMatchObject([
+            { pluginId: previousRelease.pluginId, available: minimumReaderVersion === 1 },
+          ]);
+          expect(previousSnapshots).toEqual(minimumReaderVersion === 1 ? [persisted] : []);
+          expect(yield* stateStore.inspect(state.namespace)).toEqual(persisted);
+        }
+      }).pipe(Effect.scoped, Effect.provide(stateStorageLayer())),
+  );
+
+  it.effect("retains stored preferences when a feature is disabled, absent or cannot load", () =>
+    Effect.gen(function* () {
+      const stateStore = yield* FeatureStateStore.FeatureStateStore;
+      const migration = {
+        id: "initial",
+        checksum: "a".repeat(64),
+        fromVersion: 0,
+        toVersion: 1,
+      };
+      const state: FeatureStateDeclaration = {
+        scope: "environment",
+        namespace: "example.retained-context",
+        schemaVersion: 1,
+        minimumReaderVersion: 1,
+        migrations: [migration],
+      };
+      const selected: FeaturePluginRelease = { ...release, format: 2, state };
+      yield* stateStore.prepare(selected, {
+        declaration: state,
+        schema: Schema.Struct({ preference: Schema.String }),
+        migrations: [
+          {
+            ...migration,
+            migrate: () =>
+              Effect.succeed({ preference: "saved", future: { keys: ["preserved", 2] } }),
+          },
+        ],
+      });
+      for (const phase of ["disabled", "absent", "missing"] as const) {
+        let loads = 0;
+        const runtime = yield* build(
+          fixture({
+            stateStore,
+            selected: {
+              format: 1,
+              plugins:
+                phase === "absent" ? [] : [{ enabled: phase !== "disabled", release: selected }],
+            },
+            load: () => {
+              loads++;
+              return Promise.reject(new Error("Artifact no longer exists"));
+            },
+          }),
+        );
+        expect(loads).toBe(phase === "missing" ? 1 : 0);
+        expect(runtime.catalog).toEqual(
+          phase === "absent"
+            ? []
+            : [expect.objectContaining({ pluginId: "example/context", available: false })],
+        );
+        expect((yield* stateStore.inspect(state.namespace))?.value).toEqual({
+          preference: "saved",
+          future: { keys: ["preserved", 2] },
+        });
+      }
+    }).pipe(Effect.scoped, Effect.provide(stateStorageLayer())),
+  );
+
   it.effect("pins an admitted release and derives the actor and thread context on the host", () =>
     Effect.gen(function* () {
       const runtime = yield* build(fixture());
@@ -602,6 +846,75 @@ describe("feature activation and operations", () => {
       expect(finalized).toBe(1);
       expect(runtime.catalog[0]?.available).toBe(false);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect("does not activate after the host closes during a state migration", () =>
+    Effect.gen(function* () {
+      const stateStore = yield* FeatureStateStore.FeatureStateStore;
+      const entered = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const host = yield* Scope.make();
+      yield* Effect.addFinalizer(() => Scope.close(host, Exit.void));
+      const migration = {
+        id: "initial",
+        checksum: "a".repeat(64),
+        fromVersion: 0,
+        toVersion: 1,
+      };
+      const state: FeatureStateDeclaration = {
+        scope: "environment",
+        namespace: "example.pending-context",
+        schemaVersion: 1,
+        minimumReaderVersion: 1,
+        migrations: [migration],
+      };
+      const selected: FeaturePluginRelease = { ...release, format: 2, state };
+      let activated = 0;
+      const fiber = yield* Effect.forkChild(
+        build(
+          fixture({
+            stateStore,
+            selected: { format: 1, plugins: [{ enabled: true, release: selected }] },
+            load: () =>
+              Promise.resolve({
+                featurePlugin: {
+                  pluginId: selected.pluginId,
+                  releaseId: selected.releaseId,
+                  hostApiVersion: selected.hostApiVersion,
+                  target: "node",
+                  state: {
+                    declaration: state,
+                    schema: Schema.Struct({ preference: Schema.String }),
+                    migrations: [
+                      {
+                        ...migration,
+                        migrate: () =>
+                          Deferred.succeed(entered, undefined).pipe(
+                            Effect.andThen(Deferred.await(resume)),
+                            Effect.as({ preference: "saved before activation" }),
+                          ),
+                      },
+                    ],
+                  } satisfies FeatureStateImplementation,
+                  activate: Effect.sync(() => {
+                    activated++;
+                    return [readContext];
+                  }),
+                },
+              }),
+          }),
+        ).pipe(Scope.provide(host)),
+      );
+      yield* Deferred.await(entered);
+      yield* Scope.close(host, Exit.void);
+      yield* Deferred.succeed(resume, undefined);
+      const runtime = yield* Fiber.join(fiber);
+      expect((yield* stateStore.inspect(state.namespace))?.value).toEqual({
+        preference: "saved before activation",
+      });
+      expect(activated).toBe(0);
+      expect(runtime.catalog[0]?.available).toBe(false);
+    }).pipe(Effect.scoped, Effect.provide(stateStorageLayer())),
   );
 
   it.effect("bounds cleanup after a failed activation and still admits the next plugin", () =>
