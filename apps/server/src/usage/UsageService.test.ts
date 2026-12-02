@@ -51,6 +51,8 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as AntigravityUsage from "../provider/Drivers/AntigravityUsage.ts";
 import * as ProviderHostLive from "../provider/ProviderHostLive.ts";
+import { grokPluginRelease } from "@t3tools/provider-grok/federation/release";
+import { loadProviderPlugins } from "../plugins/providerPlugins.ts";
 import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
 import { totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
 import * as UsageService from "./UsageService.ts";
@@ -4052,11 +4054,16 @@ describe("UsageService", () => {
           await NodeFSP.rm(grokTranscript);
           await NodeFSP.appendFile(transcript, claudeLine(2, 7));
         });
+        const release = grokPluginRelease(
+          "https://plugins.example.test/grok/mf-manifest.json",
+          "/federation/grok/mf-manifest.json",
+        );
+        const catalog = yield* loadProviderPlugins(
+          { format: 1, plugins: [{ enabled: true, release }] },
+          () => Promise.reject(new Error("Remote unavailable")),
+        );
         const unavailable = yield* UsageService.make.pipe(
-          Effect.provideService(
-            ProviderDriverCatalog.ProviderDriverCatalog,
-            ProviderDriverCatalog.replaceGrokDriver(undefined),
-          ),
+          Effect.provideService(ProviderDriverCatalog.ProviderDriverCatalog, catalog),
         );
         const otherProviders = yield* unavailable.readSummary(WINDOW);
         assert.strictEqual(totalOutputTokens(otherProviders), 12);
