@@ -13258,5 +13258,12 @@
   "92333500ffb8c75a": "Die Erweiterung {plugin} ist nicht verfügbar, weil mehr als ein Plugin einen benötigten Dienst bereitstellt.",
   "7ff1515259a96497": "Die Erweiterung {plugin} ist nicht verfügbar, weil kein geladenes Plugin einen benötigten Dienst bereitstellt.",
   "dd6be2b8ab656d75": "Die Erweiterung {plugin} ist nicht verfügbar, weil ein Plugin, das einen benötigten Dienst bereitstellt, nicht verfügbar ist.",
-  "9fe4953381d9a3c6": "Die Erweiterung {plugin} ist nicht verfügbar, weil ein benötigter Dienst nicht gestartet werden konnte."
+  "9fe4953381d9a3c6": "Die Erweiterung {plugin} ist nicht verfügbar, weil ein benötigter Dienst nicht gestartet werden konnte.",
+  "7ad7abdc1372a10e": "Integrierter Chat",
+  "73a19bc973ca1953": "Standard der Distribution",
+  "b713182cc941adbc": "Standard der Distribution (von diesem Server nicht deklariert)",
+  "1b60aa553743c7ac": "Standard-Thread-Typ",
+  "4a4e76a251690f78": "Die Art von Agent-Thread, mit der neue Threads in diesem Projekt starten.",
+  "5b7d40adc2756651": "Die Art von Agent-Thread, mit der neue Threads starten. Projekte können sie überschreiben.",
+  "51465af892534408": "Standard-Thread-Typ zurücksetzen"
 }

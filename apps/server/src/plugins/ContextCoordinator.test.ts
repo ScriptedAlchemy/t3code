@@ -205,6 +205,82 @@ const classifyFailure = (error: ProviderFailure) =>
   error.kind === "refused" ? ("unsent" as const) : ("uncertain" as const);
 
 describe("coordinated plugin context", () => {
+  it.effect("accepts a long prompt on a server with no context contributors", () =>
+    Effect.gen(function* () {
+      const { coordinator, store } = yield* harness([]);
+      const longText = "x".repeat(256_001);
+      const turn = {
+        projectId: scope.projectId,
+        threadId: scope.threadId,
+        runId: RunId.make("run:long"),
+        attemptId: RunAttemptId.make("attempt:long"),
+        messageId: MessageId.make("message:long"),
+        providerThreadId: ProviderThreadId.make("provider-thread:context-coordinator"),
+        phase: "start" as const,
+        text: longText,
+      };
+      yield* coordinator.checkReplay(turn);
+      expect(yield* coordinator.hasContributors("start")).toBe(false);
+      const sent: string[] = [];
+      expect(
+        yield* coordinator.deliver(
+          { turn, budgetBytes: 65_536, isCurrent: Effect.succeed(true) },
+          (context) =>
+            Effect.sync(() => {
+              sent.push(context);
+            }),
+          classifyFailure,
+        ),
+      ).toBe(undefined);
+      expect(sent).toEqual([""]);
+      // No contributor ran, so nothing about the prompt needs journaling.
+      expect(yield* store.read(scope)).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps a long prompt out of the journal after its last contributor is disabled", () =>
+    Effect.gen(function* () {
+      const { coordinator, store, registry } = yield* harness([
+        source({ pluginId: "example/policy", items: [item("policy", "Policy.")] }),
+      ]);
+      const sent: string[] = [];
+      const send = (context: string) =>
+        Effect.sync(() => {
+          sent.push(context);
+        });
+      // The first attempt is refused before the provider, so the same turn may be retried.
+      yield* coordinator
+        .deliver(
+          input("retry"),
+          () => Effect.fail(new ProviderFailure({ kind: "refused" })),
+          classifyFailure,
+        )
+        .pipe(Effect.result);
+      expect((yield* store.read(scope)).map((receipt) => receipt.status)).toEqual(["unsent"]);
+      yield* registry.configure({ format: 1, plugins: [] });
+      const longText = "x".repeat(256_001);
+      const turn = {
+        projectId: scope.projectId,
+        threadId: scope.threadId,
+        runId: RunId.make("run:retry"),
+        attemptId: RunAttemptId.make("attempt:retry"),
+        messageId: MessageId.make("message:retry"),
+        providerThreadId: ProviderThreadId.make("provider-thread:context-coordinator"),
+        phase: "start" as const,
+        text: longText,
+      };
+      yield* coordinator.checkReplay(turn);
+      yield* coordinator.deliver(
+        { turn, budgetBytes: 65_536, isCurrent: Effect.succeed(true) },
+        send,
+        classifyFailure,
+      );
+      expect(sent).toEqual([""]);
+      const receipts = yield* store.read(scope);
+      expect(receipts.map((receipt) => receipt.status).sort()).toEqual(["accepted", "unsent"]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect.each([
     { policy: "required", when: "collect" },
     { policy: "optional", when: "collect" },
@@ -754,6 +830,107 @@ describe("coordinated plugin context", () => {
         classifyFailure,
       );
       expect(active).toBe(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("rejects context whose revalidation re-read a newer domain revision", () =>
+    Effect.gen(function* () {
+      const journaled = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const identity = { pluginId: "example/domain", domainId: "notes", scope };
+      const domain: FeatureDomainImplementation = {
+        declaration: {
+          localId: "notes",
+          stateVersion: 1,
+          commands: [{ localId: "set", version: "1" }],
+          events: [],
+          tasks: [],
+        },
+        state: Schema.Struct({ text: Schema.String }),
+        initialState: { text: "" },
+        commands: [],
+        events: [],
+        tasks: [],
+      };
+      let readDomain: FeatureContextInvocation["Service"]["readDomainSnapshot"] = () =>
+        Effect.die("Domain fixture has not been initialized.");
+      const { coordinator, store, domains, sql } = yield* harness(
+        [
+          source({
+            pluginId: identity.pluginId,
+            readDomainSnapshot: (domainId) => readDomain(domainId),
+            collect: () =>
+              Effect.gen(function* () {
+                const invocation = yield* FeatureContextInvocation;
+                const snapshot = yield* invocation.readDomainSnapshot(identity.domainId);
+                return [
+                  {
+                    ...item("derived", `Context derived from revision ${snapshot.revision}.`),
+                    sourceRevision: String(snapshot.revision),
+                  },
+                ];
+              }),
+            // A plugin that re-reads during revalidation must not launder the revision it collected.
+            revalidate: () =>
+              Effect.gen(function* () {
+                const invocation = yield* FeatureContextInvocation;
+                yield* invocation.readDomainSnapshot(identity.domainId);
+                return true;
+              }),
+          }),
+        ],
+        {
+          wrapStore: (store) => ({
+            ...store,
+            begin: (request, plan) =>
+              store.begin(request, plan).pipe(
+                Effect.tap(() => Deferred.succeed(journaled, undefined)),
+                Effect.tap(() => Deferred.await(resume)),
+              ),
+          }),
+        },
+      );
+      readDomain = () => domains.snapshot(identity, domain).pipe(Effect.orDie);
+      yield* domains.install(identity.pluginId, domain.declaration);
+      const persist = (revision: number, text: string) =>
+        sql.withTransaction(
+          domains.persist(
+            {
+              ...identity,
+              commandId: `set:${revision}`,
+              commandName: "set",
+              commandVersion: "1",
+              fingerprint: `set:${revision}`,
+              stateVersion: 1,
+              expectedRevision: revision - 1,
+              coreRevisions: [],
+              logicalTime: "2026-11-30T00:00:00.000Z",
+              eventIds: [],
+              plan: { state: { text }, events: [], intents: [], jobs: [], result: null },
+            },
+            0,
+          ),
+        );
+      yield* persist(1, "Original state.");
+      const sent: string[] = [];
+      const pending = yield* coordinator
+        .deliver(
+          input(),
+          (context) =>
+            Effect.sync(() => {
+              sent.push(context);
+            }),
+          classifyFailure,
+        )
+        .pipe(Effect.result, Effect.forkChild);
+      yield* Deferred.await(journaled);
+      yield* persist(2, "Changed state.");
+      yield* Deferred.succeed(resume, undefined);
+      const result = yield* Fiber.join(pending);
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) expect(result.failure).toMatchObject({ reason: "stale" });
+      expect(sent).toEqual([]);
+      expect((yield* store.read(scope)).every((receipt) => receipt.status === "unsent")).toBe(true);
     }).pipe(Effect.scoped),
   );
 

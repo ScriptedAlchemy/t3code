@@ -13253,5 +13253,12 @@
   "92333500ffb8c75a": "La extensión {plugin} no está disponible porque más de un plugin proporciona un servicio que necesita.",
   "7ff1515259a96497": "La extensión {plugin} no está disponible porque ningún plugin cargado proporciona un servicio que necesita.",
   "dd6be2b8ab656d75": "La extensión {plugin} no está disponible porque un plugin que proporciona un servicio que necesita no está disponible.",
-  "9fe4953381d9a3c6": "La extensión {plugin} no está disponible porque un servicio que necesita no pudo iniciarse."
+  "9fe4953381d9a3c6": "La extensión {plugin} no está disponible porque un servicio que necesita no pudo iniciarse.",
+  "7ad7abdc1372a10e": "Chat integrado",
+  "73a19bc973ca1953": "Predeterminado de la distribución",
+  "b713182cc941adbc": "Predeterminado de la distribución (no declarado por este servidor)",
+  "1b60aa553743c7ac": "Tipo de hilo predeterminado",
+  "4a4e76a251690f78": "El tipo de hilo de agente con el que empiezan los nuevos hilos de este proyecto.",
+  "5b7d40adc2756651": "El tipo de hilo de agente con el que empiezan los nuevos hilos. Los proyectos pueden omitirlo.",
+  "51465af892534408": "Restablecer el tipo de hilo predeterminado"
 }

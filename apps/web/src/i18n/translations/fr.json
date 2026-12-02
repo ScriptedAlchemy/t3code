@@ -13258,5 +13258,12 @@
   "92333500ffb8c75a": "L'extension {plugin} est indisponible car plusieurs plugins fournissent un service dont elle a besoin.",
   "7ff1515259a96497": "L'extension {plugin} est indisponible car aucun plugin chargé ne fournit un service dont elle a besoin.",
   "dd6be2b8ab656d75": "L'extension {plugin} est indisponible car un plugin fournissant un service dont elle a besoin est indisponible.",
-  "9fe4953381d9a3c6": "L'extension {plugin} est indisponible car un service dont elle a besoin n'a pas pu démarrer."
+  "9fe4953381d9a3c6": "L'extension {plugin} est indisponible car un service dont elle a besoin n'a pas pu démarrer.",
+  "7ad7abdc1372a10e": "Chat intégré",
+  "73a19bc973ca1953": "Valeur par défaut de la distribution",
+  "b713182cc941adbc": "Valeur par défaut de la distribution (non déclarée par ce serveur)",
+  "1b60aa553743c7ac": "Type de fil par défaut",
+  "4a4e76a251690f78": "Le type de fil d'agent avec lequel les nouveaux fils de ce projet démarrent.",
+  "5b7d40adc2756651": "Le type de fil d'agent avec lequel les nouveaux fils démarrent. Les projets peuvent le remplacer.",
+  "51465af892534408": "Réinitialiser le type de fil par défaut"
 }

@@ -115,6 +115,11 @@ export interface ThreadRunSummary {
 export interface ThreadRuntimeSummary {
   readonly status: OrchestrationV2RunStatus | "idle";
   readonly activeRunId: RunId | null;
+  /**
+   * Stop still has work to cancel: a held queue or a pending policy proposal, with no run of
+   * this thread to interrupt. `activeRunId` stays null so nothing reads it as a live run.
+   */
+  readonly stoppableHeldWork?: boolean;
   readonly activityStartedAt?: string | null | undefined;
   readonly providerInstanceId: ProviderInstanceId;
   readonly providerName: string | null;

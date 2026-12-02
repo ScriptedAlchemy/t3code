@@ -13,6 +13,7 @@ import {
   type PluginOperationResult,
   type ServerFeaturePlugin,
   type ThreadId,
+  type ThreadPolicySelection,
 } from "@t3tools/contracts";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import { planFeatureDependencies } from "@t3tools/plugin-api/feature-dependency-plan";
@@ -111,6 +112,8 @@ export class FeatureRuntime extends Context.Service<
   FeatureRuntime,
   {
     readonly catalog: ReadonlyArray<ServerFeaturePlugin>;
+    /** The thread policy a distribution's manifest declares for `"distribution"` defaults. */
+    readonly distributionThreadPolicyDefault: ThreadPolicySelection | undefined;
     readonly tools: ReadonlyArray<FeatureToolBinding>;
     readonly subscribe: (
       input: PluginSubscriptionInput,
@@ -210,7 +213,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const parentScope = yield* Effect.scope;
   const environmentId = yield* identity.getEnvironmentId;
   const activations = new Map<string, Activation>();
-  const catalog = new Map<string, ServerFeaturePlugin>();
+  const catalog: ServerFeaturePlugin[] = [];
   const tools: FeatureToolBinding[] = [];
   const providerIdentities = providerPlugins.map(({ pluginId, releaseId, hostApiVersion }) =>
     Object.freeze({ pluginId, releaseId, hostApiVersion }),
@@ -329,7 +332,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         required && (provider === undefined || !activations.has(provider.pluginId)),
     );
     if (!enabled || plan.unavailable !== undefined || missingRequired) {
-      catalog.set(release.pluginId, Object.freeze({ ...advertised, available: false }));
+      catalog.push(Object.freeze({ ...advertised, available: false }));
       if (enabled) {
         yield* Effect.logWarning("Feature dependency plan is unavailable", {
           pluginId: release.pluginId,
@@ -592,14 +595,13 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     const result = yield* Effect.exit(candidate);
     if (closed) {
       yield* Scope.close(scope, result);
-      catalog.set(release.pluginId, Object.freeze({ ...advertised, available: false }));
+      catalog.push(Object.freeze({ ...advertised, available: false }));
       continue;
     }
     if (Exit.isSuccess(result)) {
       admitted = true;
       activations.set(release.pluginId, result.value);
-      catalog.set(
-        release.pluginId,
+      catalog.push(
         Object.freeze({ ...advertised, available: true, generation: result.value.generation }),
       );
       for (const declaration of release.tools ?? []) {
@@ -620,13 +622,25 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         );
       }
     } else {
-      yield* Scope.close(scope, result).pipe(
-        Effect.catchCause(() =>
-          Effect.logWarning("Feature activation cleanup failed", { pluginId: release.pluginId }),
-        ),
+      // Finalizers run uninterruptibly, so a wedged plugin cleanup is detached rather than awaited.
+      const cleanup = yield* Scope.close(scope, result).pipe(
+        Effect.exit,
+        Effect.forkDetach({ startImmediately: true }),
       );
+      const cleanupExit = yield* Fiber.join(cleanup).pipe(
+        Effect.timeoutOption(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS),
+      );
+      if (Option.isNone(cleanupExit)) {
+        yield* Effect.logWarning("Feature activation cleanup timed out", {
+          pluginId: release.pluginId,
+        });
+      } else if (Exit.isFailure(cleanupExit.value)) {
+        yield* Effect.logWarning("Feature activation cleanup failed", {
+          pluginId: release.pluginId,
+        });
+      }
       if (Cause.hasInterrupts(result.cause)) return yield* Effect.failCause(result.cause);
-      catalog.set(release.pluginId, Object.freeze({ ...advertised, available: false }));
+      catalog.push(Object.freeze({ ...advertised, available: false }));
       yield* Effect.logWarning("Feature plugin is unavailable", { pluginId: release.pluginId });
     }
   }
@@ -885,7 +899,12 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     );
   });
   return FeatureRuntime.of({
-    catalog: Object.freeze(selected.plugins.map(({ release }) => catalog.get(release.pluginId)!)),
+    catalog: Object.freeze(
+      selected.plugins.map(({ release }) =>
+        catalog.find((entry) => entry.pluginId === release.pluginId)!,
+      ),
+    ),
+    distributionThreadPolicyDefault: selected.defaultThreadPolicySelection,
     tools: Object.freeze(tools),
     subscribe,
     invoke,
