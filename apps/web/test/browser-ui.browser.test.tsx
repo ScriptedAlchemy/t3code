@@ -206,7 +206,12 @@ function PreviewFixture(props: {
 
 function view(visible = true, streamControl: "human" | "other" = "human", locale = "en") {
   return (
-    <GTProvider locale={locale} translations={locale === "de" ? { de } : {}}>
+    <GTProvider
+      locale={locale}
+      translations={
+        locale === "de" ? ({ de } as unknown as Record<string, Record<string, never>>) : {}
+      }
+    >
       <AppAtomRegistryProvider>
         <PreviewFixture visible={visible} streamControl={streamControl} />
       </AppAtomRegistryProvider>
