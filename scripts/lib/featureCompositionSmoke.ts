@@ -28,6 +28,10 @@ import {
   threadRoutingDeclaration,
   threadRoutingIdentity,
 } from "@t3tools/plugin-thread-context/thread-routing-metadata";
+import {
+  FIXTURE_PROVIDER_EVIDENCE_PREFIX,
+  FixtureProviderEvidence,
+} from "@t3tools/provider-fixture/conformance-evidence";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -61,33 +65,15 @@ class FeatureCompositionSmokeError extends Schema.TaggedError<FeatureComposition
 
 const RuntimeState = Schema.fromJsonString(Schema.Struct({ origin: Schema.String }));
 const decodeRuntimeState = Schema.decodeUnknownEffect(RuntimeState);
-const FixtureEvidence = Schema.Struct({
-  phase: Schema.Literals(["start", "steer"]),
-  instanceId: Schema.String,
-  sessionId: Schema.String,
-  threadId: Schema.String,
-  runId: Schema.String,
-  providerTurnId: Schema.String,
-  messageId: Schema.String,
-  messageText: Schema.String,
-  appContext: Schema.Array(
-    Schema.Struct({
-      key: Schema.String,
-      text: Schema.String,
-      updatedAt: Schema.optionalKey(Schema.String),
-    }),
-  ),
-});
-const decodeFixtureEvidence = Schema.decodeUnknownSync(Schema.fromJsonString(FixtureEvidence));
+const decodeFixtureEvidence = Schema.decodeUnknownSync(FixtureProviderEvidence);
 const encodeEvidence = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
-const EVIDENCE_PREFIX = "T3_FIXTURE_EVIDENCE:";
 const POLICY_MARKER = "[Plugin context: t3/context-policy-fixture/policy/policy]";
 const NOTE_MARKER = "[Plugin context: t3/context-notes-fixture/notes/note]";
 
 const providerEvidence = (projection: OrchestrationV2ThreadProjection) =>
   projection.messages.flatMap((message) =>
-    message.role === "assistant" && message.text.startsWith(EVIDENCE_PREFIX)
-      ? [decodeFixtureEvidence(message.text.slice(EVIDENCE_PREFIX.length))]
+    message.role === "assistant" && message.text.startsWith(FIXTURE_PROVIDER_EVIDENCE_PREFIX)
+      ? [decodeFixtureEvidence(message.text.slice(FIXTURE_PROVIDER_EVIDENCE_PREFIX.length))]
       : [],
   );
 
