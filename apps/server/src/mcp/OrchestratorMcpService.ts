@@ -2845,7 +2845,12 @@ const make = Effect.gen(function* () {
       if (status !== "saved") return { status, note: SECRET_REQUEST_UNSAVED_NOTE[status] };
       if (delivery === "file") {
         const saved = yield* secretRequests
-          .saveToFile({ threadId, turnItemId, caller: threadScope.thread })
+          .saveToFile({
+            threadId,
+            turnItemId,
+            caller: threadScope.thread,
+            destination: { kind: "secret-file", threadId, turnItemId },
+          })
           .pipe(Effect.mapError((error) => failure("orchestration_error", error.message)));
         return { status, ...saved };
       }

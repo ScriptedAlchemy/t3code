@@ -278,7 +278,13 @@ const withService = <A, E>(
           options.withConsumed ??
           ((inputs, sink) =>
             Effect.forEach(inputs, consume).pipe(
-              Effect.flatMap((values) => sink(values, Effect.void)),
+              Effect.flatMap((values) =>
+                sink(
+                  values,
+                  Effect.void,
+                  inputs.map((input) => input.destination),
+                ),
+              ),
             )),
       }),
       Layer.succeed(
@@ -930,7 +936,7 @@ it.effect(
           assert.deepEqual(inputs[0]?.caller, webhookCaller);
           yield* Deferred.succeed(readStarted, undefined);
           yield* Deferred.await(readReleased);
-          return yield* sink(["github-secret"], validate);
+          return yield* sink(["github-secret"], validate, [inputs[0]!.destination]);
         });
       yield* withService(
         ({ service, sql, executor }) =>
@@ -1009,7 +1015,8 @@ it.effect(
           }),
         {
           executor: observedExecutor,
-          withConsumed: (_inputs, sink) => sink(["github-secret"], validate),
+          withConsumed: (inputs, sink) =>
+            sink(["github-secret"], validate, [inputs[0]!.destination]),
         },
       );
     }),
@@ -1030,7 +1037,9 @@ it.effect(
         sink,
       ) =>
         Effect.raceFirst(
-          sink(["github-secret"], Deferred.succeed(validated, undefined).pipe(Effect.asVoid)),
+          sink(["github-secret"], Deferred.succeed(validated, undefined).pipe(Effect.asVoid), [
+            _inputs[0]!.destination,
+          ]),
           Deferred.await(revoked).pipe(
             Effect.andThen(Effect.fail(new SecretRequestError({ reason: "reference_unreadable" }))),
           ),
@@ -1088,6 +1097,7 @@ it.effect("does not turn a final secret validation failure into a successful com
         attempt === 1
           ? Effect.void
           : Effect.fail(new SecretRequestError({ reason: "ref_unavailable" })),
+        [_inputs[0]!.destination],
       );
     };
     yield* withService(

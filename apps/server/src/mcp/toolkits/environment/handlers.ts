@@ -5,8 +5,9 @@ import {
   type McpServerVariable,
   OrchestratorMcpFailure,
   type ProjectId,
+  type SecretDestination,
   type SecretRef,
-  type SecretRequestError,
+  SecretRequestError,
   type ServerSettings,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
@@ -299,17 +300,43 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
           entries = yield* mcpServerEntries(server, existing, caller?.projectId);
         }
       }
+      // The credential's concrete destination: which server entry, and the URL or command
+      // that receives it. The approval is bound to this, so the sink writes nowhere else.
+      const destination = {
+        kind: "mcp-server",
+        projectId: projectId ?? null,
+        name,
+        target:
+          server === null
+            ? ""
+            : server.url !== undefined
+              ? server.url
+              : [server.command ?? "", ...(server.args ?? [])].join(" "),
+      } as const;
       const inputs = entries.flatMap(([, value]) =>
         typeof value === "string" || !("secretRef" in value)
           ? []
-          : [{ ref: value.secretRef, projectId: caller!.projectId, caller: scope.thread }],
+          : [
+              {
+                ref: value.secretRef,
+                projectId: caller!.projectId,
+                caller: scope.thread,
+                destination,
+              },
+            ],
       );
       // Vault work must not hold the lock Stop needs. Every approval stays monitored
       // through this callback, including while the final write waits for the lock.
       const save = (
         values: ReadonlyArray<string>,
         validate: Effect.Effect<void, SecretRequestError>,
+        destinations: ReadonlyArray<SecretDestination>,
       ) => {
+        // Every ref in one call names the same server; a mixed call is refused above.
+        // With no ref there is no value to redirect, so the write needs no binding.
+        const bound = destinations[0] ?? destination;
+        if (bound.kind !== "mcp-server" || bound.name !== name)
+          return Effect.fail(new SecretRequestError({ reason: "ref_unavailable" }));
         const resolved = new Map<SecretRef, string>(
           inputs.map((input, index) => [input.ref, values[index]!]),
         );
@@ -323,14 +350,14 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
                 ? null
                 : yield* projectServerEntry(
                     server,
-                    current.projectSettingsOverrides[projectId]?.mcpServers?.[name],
-                    current.mcpServers[name],
+                    current.projectSettingsOverrides[projectId]?.mcpServers?.[bound.name],
+                    current.mcpServers[bound.name],
                     currentCaller?.projectId,
                     resolved,
                   );
             yield* validate;
             const saved = yield* settings
-              .updateProjectMcpServer(projectId, name, entry)
+              .updateProjectMcpServer(projectId, bound.name, entry)
               .pipe(Effect.mapError(unavailable));
             return mcpServersView(saved.projectSettingsOverrides[projectId]?.mcpServers ?? {});
           }
@@ -339,12 +366,12 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
               ? null
               : yield* mcpServerConfig(
                   server,
-                  current.mcpServers[name],
+                  current.mcpServers[bound.name],
                   currentCaller?.projectId,
                   resolved,
                 );
           const patch: { readonly [key in McpServerName]: McpServerConfig | null } = {
-            [name]: config,
+            [bound.name]: config,
           };
           yield* validate;
           const saved = yield* settings
@@ -357,7 +384,13 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
           : executor.withLock(scope.thread.threadId, update);
       };
       return yield* (
-        inputs.length === 0 ? save([], Effect.void) : secretRequests.withConsumed(inputs, save)
+        inputs.length === 0
+          ? save(
+              [],
+              Effect.void,
+              inputs.map((input) => input.destination),
+            )
+          : secretRequests.withConsumed(inputs, save)
       ).pipe(
         Effect.mapError((error) =>
           error._tag === "SecretRequestError" ? invalid(error.message) : error,

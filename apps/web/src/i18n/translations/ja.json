@@ -13195,5 +13195,14 @@
   "9c3cadd160139f46": "The provider was not saved. Check the settings and try again.",
   "a4a2e0534e01bf2c": "This secret provider is unavailable. The saved reference is retained.",
   "e001044a680a0f91": "Add an available secret provider, then pick it as the source of a provider variable.",
-  "5afab7c9258a168d": "{label} is unavailable. Saved configuration and references are retained."
+  "5afab7c9258a168d": "{label} is unavailable. Saved configuration and references are retained.",
+  "5cd5fa10c3d3d8a0": "ブラウザー操作に失敗しました",
+  "7ca37528d3a0f9e3": "別の閲覧者がこのページを操作しています",
+  "606a8bd515f26288": "このプレビューを操作する権限がありません",
+  "c5efc735d7b2cb13": "このアドレスは開けません",
+  "9a314783c8663efd": "プレビューが変わりました。もう一度お試しください",
+  "e6fc03b77af2e41f": "ブラウザー操作を実行できません",
+  "0af59245d6e0f846": "エージェントが使用しました",
+  "113f54fd3c0b47a4": "期限切れです。もう一度リクエストしてください",
+  "7b979359239c231d": "取り消されました。もう一度リクエストしてください"
 }

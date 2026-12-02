@@ -64,6 +64,130 @@ const cardId = TurnItemId.make("turn-item:secret-request:secret-request-record")
 const staleCardId = TurnItemId.make("turn-item:secret-request:secret-request-record:stale");
 const now = DateTime.makeUnsafe("2026-11-11T20:00:00.000Z");
 
+/** A running thread whose first attempt reached the provider, so a card can be asked on it. */
+const withAskedThread = Effect.gen(function* () {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make("create-secret-request-record"),
+    threadId,
+    projectId,
+    title: "Secret request record",
+    modelSelection,
+    runtimeMode: "full-access",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    createdBy: "user",
+    creationSource: "web",
+  });
+  yield* projections.apply({
+    id: EventId.make("secret-request-record:session"),
+    type: "provider-session.attached",
+    threadId,
+    occurredAt: now,
+    payload: {
+      id: sessionId,
+      driver: adapter.driver,
+      providerInstanceId: instanceId,
+      status: "ready",
+      cwd: "/repo",
+      model: modelSelection.model,
+      capabilities: CodexProviderCapabilitiesV2,
+      createdAt: now,
+      updatedAt: now,
+      lastError: null,
+    },
+  });
+  yield* projections.apply({
+    id: EventId.make("secret-request-record:provider-thread"),
+    type: "provider-thread.updated",
+    threadId,
+    occurredAt: now,
+    payload: {
+      id: providerThreadId,
+      driver: adapter.driver,
+      providerInstanceId: instanceId,
+      providerSessionId: sessionId,
+      appThreadId: threadId,
+      ownerNodeId: null,
+      nativeThreadRef: { driver: adapter.driver, nativeId: "native-thread", strength: "strong" },
+      nativeConversationHeadRef: null,
+      status: "idle",
+      firstRunOrdinal: 1,
+      lastRunOrdinal: 1,
+      handoffIds: [],
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+    },
+  });
+  yield* projections.apply({
+    id: EventId.make("secret-request-record:run"),
+    type: "run.created",
+    threadId,
+    occurredAt: now,
+    payload: {
+      id: runId,
+      threadId,
+      ordinal: 1,
+      providerInstanceId: instanceId,
+      modelSelection,
+      providerThreadId,
+      userMessageId: messageId,
+      rootNodeId: originalRoot,
+      activeAttemptId: firstAttemptId,
+      status: "running",
+      requestedAt: now,
+      startedAt: now,
+      completedAt: null,
+      checkpointId: null,
+      contextHandoffId: null,
+    },
+  });
+  yield* projections.apply({
+    id: EventId.make("secret-request-record:attempt-1"),
+    type: "run-attempt.created",
+    threadId,
+    occurredAt: now,
+    payload: {
+      id: firstAttemptId,
+      runId,
+      attemptOrdinal: 1,
+      rootNodeId: originalRoot,
+      providerInstanceId: instanceId,
+      providerThreadId,
+      providerTurnId: null,
+      reason: "initial",
+      status: "running",
+      startedAt: now,
+      completedAt: null,
+    },
+  });
+
+  // The first attempt reached the provider; the card is asked on that turn.
+  yield* projections.apply({
+    id: EventId.make("secret-request-record:turn"),
+    type: "provider-turn.updated",
+    threadId,
+    occurredAt: now,
+    payload: {
+      id: originalTurnId,
+      providerThreadId,
+      nodeId: originalRoot,
+      runAttemptId: firstAttemptId,
+      nativeTurnRef: null,
+      ordinal: 1,
+      status: "running",
+      startedAt: now,
+      completedAt: null,
+    },
+  });
+
+  return { orchestrator, projections };
+});
+
 /**
  * A pending secret card must stay closable after a steering restart replaces the
  * run's root node: the call that opened it only ever carries the card's own node,
@@ -71,124 +195,7 @@ const now = DateTime.makeUnsafe("2026-11-11T20:00:00.000Z");
  */
 it.effect("closes a secret card recorded under an earlier root after a steering restart", () =>
   Effect.gen(function* () {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const projections = yield* ProjectionStore.ProjectionStoreV2;
-    yield* orchestrator.dispatch({
-      type: "thread.create",
-      commandId: CommandId.make("create-secret-request-record"),
-      threadId,
-      projectId,
-      title: "Secret request record",
-      modelSelection,
-      runtimeMode: "full-access",
-      interactionMode: "default",
-      branch: null,
-      worktreePath: null,
-      createdBy: "user",
-      creationSource: "web",
-    });
-    yield* projections.apply({
-      id: EventId.make("secret-request-record:session"),
-      type: "provider-session.attached",
-      threadId,
-      occurredAt: now,
-      payload: {
-        id: sessionId,
-        driver: adapter.driver,
-        providerInstanceId: instanceId,
-        status: "ready",
-        cwd: "/repo",
-        model: modelSelection.model,
-        capabilities: CodexProviderCapabilitiesV2,
-        createdAt: now,
-        updatedAt: now,
-        lastError: null,
-      },
-    });
-    yield* projections.apply({
-      id: EventId.make("secret-request-record:provider-thread"),
-      type: "provider-thread.updated",
-      threadId,
-      occurredAt: now,
-      payload: {
-        id: providerThreadId,
-        driver: adapter.driver,
-        providerInstanceId: instanceId,
-        providerSessionId: sessionId,
-        appThreadId: threadId,
-        ownerNodeId: null,
-        nativeThreadRef: { driver: adapter.driver, nativeId: "native-thread", strength: "strong" },
-        nativeConversationHeadRef: null,
-        status: "idle",
-        firstRunOrdinal: 1,
-        lastRunOrdinal: 1,
-        handoffIds: [],
-        forkedFrom: null,
-        createdAt: now,
-        updatedAt: now,
-      },
-    });
-    yield* projections.apply({
-      id: EventId.make("secret-request-record:run"),
-      type: "run.created",
-      threadId,
-      occurredAt: now,
-      payload: {
-        id: runId,
-        threadId,
-        ordinal: 1,
-        providerInstanceId: instanceId,
-        modelSelection,
-        providerThreadId,
-        userMessageId: messageId,
-        rootNodeId: originalRoot,
-        activeAttemptId: firstAttemptId,
-        status: "running",
-        requestedAt: now,
-        startedAt: now,
-        completedAt: null,
-        checkpointId: null,
-        contextHandoffId: null,
-      },
-    });
-    yield* projections.apply({
-      id: EventId.make("secret-request-record:attempt-1"),
-      type: "run-attempt.created",
-      threadId,
-      occurredAt: now,
-      payload: {
-        id: firstAttemptId,
-        runId,
-        attemptOrdinal: 1,
-        rootNodeId: originalRoot,
-        providerInstanceId: instanceId,
-        providerThreadId,
-        providerTurnId: null,
-        reason: "initial",
-        status: "running",
-        startedAt: now,
-        completedAt: null,
-      },
-    });
-
-    // The first attempt reached the provider; the card is asked on that turn.
-    yield* projections.apply({
-      id: EventId.make("secret-request-record:turn"),
-      type: "provider-turn.updated",
-      threadId,
-      occurredAt: now,
-      payload: {
-        id: originalTurnId,
-        providerThreadId,
-        nodeId: originalRoot,
-        runAttemptId: firstAttemptId,
-        nativeTurnRef: null,
-        ordinal: 1,
-        status: "running",
-        startedAt: now,
-        completedAt: null,
-      },
-    });
+    const { orchestrator, projections } = yield* withAskedThread;
 
     const record = (commandId: string, nodeId: NodeId, turnItemId: TurnItemId) =>
       orchestrator.dispatch({
@@ -289,5 +296,62 @@ it.effect("closes a secret card recorded under an earlier root after a steering 
       record("secret-request-record:stale-open", originalRoot, staleCardId),
     );
     assert.match(String((stale as { cause?: unknown }).cause ?? ""), /is not the root of run/);
+  }).pipe(Effect.provide(layerTest)),
+);
+
+/**
+ * A saved card closes exactly once, when the server records why its value can no
+ * longer be used. Nothing else may overwrite an answered card, and a second close
+ * cannot change the reason the user was first shown.
+ */
+it.effect("closes a saved card once with its reason and keeps that reason", () =>
+  Effect.gen(function* () {
+    const { orchestrator, projections } = yield* withAskedThread;
+    const record = (
+      commandId: string,
+      secretStatus: "saved" | "cancelled",
+      secretEnd?: "used" | "expired" | "revoked",
+    ) =>
+      orchestrator.dispatch({
+        type: "secret_request.record",
+        commandId: CommandId.make(commandId),
+        threadId,
+        runId,
+        nodeId: originalRoot,
+        turnItemId: cardId,
+        label: "Booking details",
+        reason: "To check the passenger in.",
+        secretStatus,
+        ...(secretEnd === undefined ? {} : { secretEnd }),
+      });
+    const readCard = () =>
+      projections
+        .getThreadRecords(threadId, ["turnItems"], {
+          turnItemTypes: ["secret_request"],
+          messageRoles: [],
+        })
+        .pipe(
+          Effect.map((records) => {
+            const item = records.turnItems.find((candidate) => candidate.id === cardId);
+            return item?.type === "secret_request" ? item : undefined;
+          }),
+        );
+
+    yield* record("secret-request-record:open-saved", "saved");
+    assert.equal((yield* readCard())?.secretStatus, "saved");
+
+    // A plain cancel has no reason, so it cannot overwrite the saved card.
+    yield* record("secret-request-record:plain-cancel", "cancelled");
+    assert.equal((yield* readCard())?.secretStatus, "saved");
+
+    // The server records why the value can no longer be used.
+    yield* record("secret-request-record:ended-used", "cancelled", "used");
+    const ended = yield* readCard();
+    assert.equal(ended?.secretStatus, "cancelled");
+    assert.equal(ended?.secretEnd, "used");
+
+    // A later close cannot change the reason the user was first shown.
+    yield* record("secret-request-record:ended-again", "cancelled", "revoked");
+    assert.equal((yield* readCard())?.secretEnd, "used");
   }).pipe(Effect.provide(layerTest)),
 );

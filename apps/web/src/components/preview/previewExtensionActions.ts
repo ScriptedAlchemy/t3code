@@ -25,6 +25,8 @@ interface PreviewExtensionRoutes {
   readonly streamed: () => {
     readonly navigate: (url: string) => boolean;
     readonly reload: () => boolean;
+    /** Claims the server's control lease; false when another viewer holds it. */
+    readonly takeControl: () => boolean;
   } | null;
   readonly onNavigate: (url: string) => void;
 }
@@ -32,17 +34,16 @@ interface PreviewExtensionRoutes {
 const dispatched = Object.freeze({ status: "dispatched" } as const);
 const failed = Object.freeze({ status: "failed" } as const);
 
+/**
+ * Why a toolbar action cannot run at all. Not being in control is not listed: the
+ * streamed route claims the lease on the first click, and the native bridge acts on
+ * the webContents directly, so the user never has to click twice.
+ */
 export function previewExtensionDisabledReason(state: PreviewExtensionState) {
   if (!state.visible) return "inactive" as const;
   if (!state.binding?.connection || !state.ready || state.renderer === "unavailable")
     return "unavailable" as const;
   if (!state.canOperate) return "permission-denied" as const;
-  if (
-    state.control === "agent" ||
-    state.control === "other" ||
-    (state.renderer === "streamed" && state.control !== "human")
-  )
-    return "not-controlling" as const;
   return null;
 }
 
@@ -93,6 +94,10 @@ export function createPreviewExtensionActions(
       if (state.renderer === "streamed") {
         const stream = routes.streamed();
         if (stream === null) return { status: "refused", reason: "unavailable" };
+        // The first click takes control and runs the action; a refused lease is the
+        // one case the action cannot run, and the plugin is told so.
+        if (state.control !== "human" && !stream.takeControl())
+          return { status: "refused", reason: "not-controlling" };
         const sent = input.type === "navigate" ? stream.navigate(url!) : stream.reload();
         if (!sent) return { status: "refused", reason: "not-controlling" };
       } else if (state.renderer === "native" && routes.native !== null) {

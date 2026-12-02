@@ -25,7 +25,11 @@ function fixture(renderer: PreviewExtensionState["renderer"] = "native") {
     navigate: vi.fn(async (_id: string, _url: string) => {}),
     reload: vi.fn(async (_id: string) => {}),
   };
-  const stream = { navigate: vi.fn((_url: string) => true), reload: vi.fn(() => true) };
+  const stream = {
+    navigate: vi.fn((_url: string) => true),
+    reload: vi.fn(() => true),
+    takeControl: vi.fn(() => true),
+  };
   const onNavigate = vi.fn();
   const actions = createPreviewExtensionActions(binding, () => state, {
     native,
@@ -112,7 +116,6 @@ describe("preview extension host actions", () => {
     for (const [patch, reason] of [
       [{ canOperate: false }, "permission-denied"],
       [{ visible: false }, "inactive"],
-      [{ control: "agent" }, "not-controlling"],
       [{ renderer: "unavailable" }, "unavailable"],
       [{ ready: false }, "unavailable"],
     ] as const) {
@@ -135,11 +138,51 @@ describe("preview extension host actions", () => {
     f.stream.navigate.mockReturnValue(true);
     expect(await f.actions.navigate("https://example.com/")).toEqual({ status: "dispatched" });
     expect(await f.actions.reload()).toEqual({ status: "dispatched" });
+    // Another viewer holds the lease and refuses to give it up.
     f.update({ control: "other" });
+    f.stream.takeControl.mockReturnValue(false);
     expect(await f.actions.reload()).toEqual({ status: "refused", reason: "not-controlling" });
     expect(f.stream.reload).toHaveBeenCalledTimes(1);
     expect(f.native.navigate).not.toHaveBeenCalled();
     expect(f.native.reload).not.toHaveBeenCalled();
+  });
+
+  it("runs a native toolbar action on the first click while the agent is driving", async () => {
+    // The desktop bridge acts on the webContents directly, so no control lease is needed.
+    const f = fixture("native");
+    f.update({ control: "agent" });
+    expect(await f.actions.navigate("https://example.com/")).toEqual({ status: "dispatched" });
+    expect(await f.actions.reload()).toEqual({ status: "dispatched" });
+    expect(f.native.navigate).toHaveBeenCalledExactlyOnceWith(
+      "scoped-tab-a",
+      "https://example.com/",
+    );
+    expect(f.stream.takeControl).not.toHaveBeenCalled();
+  });
+
+  it("takes control and runs the streamed action on the first click", async () => {
+    const f = fixture("streamed");
+    f.update({ control: "agent" });
+    // The server grants the lease to this viewer, as the real stream does.
+    f.stream.takeControl.mockImplementation(() => {
+      f.update({ control: "human" });
+      return true;
+    });
+    expect(await f.actions.navigate("https://example.com/")).toEqual({ status: "dispatched" });
+    expect(f.stream.takeControl).toHaveBeenCalledTimes(1);
+    expect(f.stream.navigate).toHaveBeenCalledExactlyOnceWith("https://example.com/");
+    expect(await f.actions.reload()).toEqual({ status: "dispatched" });
+    // Already in control: the second action does not claim it again.
+    expect(f.stream.takeControl).toHaveBeenCalledTimes(1);
+    expect(f.stream.reload).toHaveBeenCalledTimes(1);
+  });
+
+  it("explains that the streamed action cannot run when control is refused", async () => {
+    const f = fixture("streamed");
+    f.update({ control: "other" });
+    f.stream.takeControl.mockReturnValue(false);
+    expect(await f.actions.reload()).toEqual({ status: "refused", reason: "not-controlling" });
+    expect(f.stream.reload).not.toHaveBeenCalled();
   });
 
   it("distinguishes a failed bridge call from a dispatched action", async () => {

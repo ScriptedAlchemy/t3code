@@ -10,12 +10,13 @@ import {
   BrowserExtensionSurface as PublicBrowserExtensionSurface,
   createBrowserController,
   type BrowserActionButtonProps,
+  type BrowserActionResult,
   type BrowserActions,
   type BrowserSnapshot,
 } from "@t3tools/plugin-api/ui";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { useLocale } from "gt-react";
+import { T, useLocale } from "gt-react";
 import { useLayoutEffect, useState, type RefObject } from "react";
 
 import { rendersServerTabNatively } from "~/browser/previewRuntime";
@@ -66,12 +67,37 @@ function ExtensionActionButton(props: BrowserActionButtonProps) {
   return <Button type="button" variant="ghost" size="xs" {...props} />;
 }
 
+/** What the host tells the user about the last toolbar action, in plain words. */
+function browserResultMessage(result: BrowserActionResult) {
+  switch (result.status) {
+    case "dispatched":
+      return <T>Done</T>;
+    case "failed":
+      return <T>Browser action failed</T>;
+    case "refused":
+      switch (result.reason) {
+        case "not-controlling":
+          return <T>Another viewer is controlling this page</T>;
+        case "permission-denied":
+          return <T>You don't have permission to control this preview</T>;
+        case "invalid-url":
+          return <T>That address can't be opened</T>;
+        case "stale-target":
+          return <T>This preview changed. Try again</T>;
+        case "inactive":
+        case "unavailable":
+          return <T>Browser action unavailable</T>;
+      }
+  }
+}
+
 function ExtensionOwner(props: {
   readonly snapshot: BrowserSnapshot;
   readonly actions: BrowserActions;
 }) {
   const locale = useLocale() ?? DEFAULT_LOCALE;
   const [owner] = useState(() => createBrowserController(props.snapshot, props.actions));
+  const [result, setResult] = useState<BrowserActionResult | null>(null);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the external controller lifetime, including Strict Mode reconnects
   useLayoutEffect(() => {
     owner.resume();
@@ -80,15 +106,23 @@ function ExtensionOwner(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed preview observations to federated consumers
   useLayoutEffect(() => owner.publish(props.snapshot), [owner, props.snapshot]);
   return (
-    <PublicBrowserExtensionSurface
-      registry={getUiComposition()}
-      controller={owner.controller}
-      ActionButton={ExtensionActionButton}
-      locale={locale}
-      onError={(error, contributionId) => {
-        console.error("A browser extension failed to render.", { contributionId, error });
-      }}
-    />
+    <>
+      <PublicBrowserExtensionSurface
+        registry={getUiComposition()}
+        controller={owner.controller}
+        ActionButton={ExtensionActionButton}
+        locale={locale}
+        onError={(error, contributionId) => {
+          console.error("A browser extension failed to render.", { contributionId, error });
+        }}
+        onResult={(next) => setResult(next)}
+      />
+      {result !== null ? (
+        <span role="status" className="text-xs text-muted-foreground">
+          {browserResultMessage(result)}
+        </span>
+      ) : null}
+    </>
   );
 }
 
