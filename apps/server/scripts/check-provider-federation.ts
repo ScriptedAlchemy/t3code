@@ -430,11 +430,8 @@ const checkConformance = Effect.fn("checkProviderFederation.conformance")(functi
   );
 
   const nativeThreadId = separate.providerThread.nativeThreadRef?.nativeId;
-  if (
-    separate.session.interruptTurnExact === undefined ||
-    separate.session.canInterruptTurnExact === undefined ||
-    nativeThreadId == null
-  )
+  const exactInterrupt = separate.session.exactInterrupt;
+  if (exactInterrupt === undefined || nativeThreadId == null)
     return yield* new ProviderFederationCheckError({
       detail: "The fixture omitted precise interruption.",
     });
@@ -453,9 +450,9 @@ const checkConformance = Effect.fn("checkProviderFederation.conformance")(functi
     nativeTurnId,
     isCurrent: Effect.succeed(false),
   };
-  const canInterrupt = yield* separate.session.canInterruptTurnExact(exact);
-  const lostAuthority = yield* separate.session.interruptTurnExact(exact);
-  const precise = yield* separate.session.interruptTurnExact({
+  const canInterrupt = yield* exactInterrupt.canInterrupt(exact);
+  const lostAuthority = yield* exactInterrupt.interrupt(exact);
+  const precise = yield* exactInterrupt.interrupt({
     ...exact,
     isCurrent: Effect.succeed(true),
   });
