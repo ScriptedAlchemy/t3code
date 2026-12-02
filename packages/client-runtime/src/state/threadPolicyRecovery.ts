@@ -7,6 +7,7 @@ import {
   type ThreadId,
   type ThreadPolicyRebindRequest,
   type ThreadPolicyRebindResult,
+  type ThreadPolicyRecoveryResult,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -21,7 +22,12 @@ import {
   ThreadPolicyRecoveryStorageError,
   ThreadPolicyRecoveryStore,
 } from "../platform/threadPolicyRecoveryStore.ts";
-import { provideAtomRuntime, type AtomCommand } from "./runtime.ts";
+import {
+  environmentSessionGenerationAtom,
+  provideAtomRuntime,
+  type AtomCommand,
+} from "./runtime.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
 
 type PendingRebinds = ReadonlyArray<ThreadPolicyRebindRequest>;
 
@@ -55,12 +61,20 @@ const sameThread = (
  * the server replays its receipt instead of applying a second change.
  */
 export function createThreadPolicyRecovery<R, E, SendError>(input: {
-  readonly runtime: Atom.AtomRuntime<SecureRandom.SecureRandom | R, E>;
+  readonly runtime: Atom.AtomRuntime<
+    SecureRandom.SecureRandom | EnvironmentRegistry.EnvironmentRegistry | R,
+    E
+  >;
   /** Sends the rebind under its command id, which the server answers only once. */
   readonly send: (
     registry: AtomRegistry.AtomRegistry,
     request: ThreadPolicyRebindRequest,
   ) => Effect.Effect<ThreadPolicyRebindResult, SendError>;
+  /** Reads a pending request's receipt without resending it. */
+  readonly lookup?: (
+    registry: AtomRegistry.AtomRegistry,
+    request: ThreadPolicyRebindRequest,
+  ) => Effect.Effect<ThreadPolicyRecoveryResult, SendError>;
   readonly onSettled?: (
     registry: AtomRegistry.AtomRegistry,
     request: ThreadPolicyRebindRequest,
@@ -92,23 +106,6 @@ export function createThreadPolicyRecovery<R, E, SendError>(input: {
         ? stored.filter((entry) => entry.commandId !== commandId)
         : stored,
     ).pipe(provideAtomRuntime(registry, input.runtime), Effect.ignore);
-
-  const environmentEntriesAtom = Atom.family((environmentId: EnvironmentId) =>
-    Atom.make((get) => {
-      get.mount(input.runtime.atom(() => read(get.registry).pipe(Effect.asVoid)));
-      return get(entriesAtom).filter((entry) => entry.scope.environmentId === environmentId);
-    }),
-  );
-  /** The rebind a thread still owes a receipt for, or null. */
-  const pendingAtom = Atom.family(
-    (target: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId }) =>
-      Atom.make(
-        (get) =>
-          get(environmentEntriesAtom(target.environmentId)).find((entry) =>
-            sameThread(entry, target.environmentId, target.threadId),
-          ) ?? null,
-      ),
-  );
 
   const recover: AtomCommand<
     ThreadPolicyRecoveryInput,
@@ -146,7 +143,61 @@ export function createThreadPolicyRecovery<R, E, SendError>(input: {
     ),
   };
 
-  return { pendingAtom, recover };
+  /**
+   * A reconnect asks the server for each pending receipt without resending the change, so a
+   * reset that committed while the reply was lost clears its notice on its own.
+   */
+  const settleOnReconnect: AtomCommand<
+    { readonly environmentId: EnvironmentId },
+    void,
+    SendError | ThreadPolicyRecoveryStorageError | E
+  > = {
+    label: "environment-data:commands:thread:settle-policy-on-reconnect",
+    run: Effect.fn("ThreadPolicyRecovery.settleOnReconnect")(
+      function* (registry: AtomRegistry.AtomRegistry, target) {
+        if (input.lookup === undefined) return;
+        const stored = yield* update(registry, (entries) => entries);
+        for (const request of stored.filter(
+          (entry) => entry.scope.environmentId === target.environmentId,
+        )) {
+          const receipt = yield* Effect.exit(input.lookup(registry, request));
+          if (Exit.isSuccess(receipt) && receipt.value.status !== "missing") {
+            yield* forget(registry, request.commandId);
+            yield* input.onSettled?.(registry, request) ?? Effect.void;
+          }
+        }
+      },
+      (effect, registry) => effect.pipe(provideAtomRuntime(registry, input.runtime)),
+    ),
+  };
+
+  // Each established session is one reconnect. Reading a thread's pending state mounts this,
+  // so the notice clears itself when the lost reset had already committed.
+  const reconnectAtom = Atom.family((environmentId: EnvironmentId) =>
+    input.runtime.atom((get) => {
+      get(environmentSessionGenerationAtom(input.runtime, environmentId));
+      return settleOnReconnect.run(get.registry, { environmentId });
+    }),
+  );
+  const environmentEntriesAtom = Atom.family((environmentId: EnvironmentId) =>
+    Atom.make((get) => {
+      get.mount(input.runtime.atom(() => read(get.registry).pipe(Effect.asVoid)));
+      get.mount(reconnectAtom(environmentId));
+      return get(entriesAtom).filter((entry) => entry.scope.environmentId === environmentId);
+    }),
+  );
+  /** The rebind a thread still owes a receipt for, or null. */
+  const pendingAtom = Atom.family(
+    (target: { readonly environmentId: EnvironmentId; readonly threadId: ThreadId }) =>
+      Atom.make(
+        (get) =>
+          get(environmentEntriesAtom(target.environmentId)).find((entry) =>
+            sameThread(entry, target.environmentId, target.threadId),
+          ) ?? null,
+      ),
+  );
+
+  return { pendingAtom, recover, settleOnReconnect };
 }
 
 const isOperationError = Schema.is(ThreadPolicyOperationError);
