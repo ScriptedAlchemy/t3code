@@ -843,27 +843,29 @@ it.effect.each([
       respondToRuntimeRequest: () => Effect.die("unused"),
       readThreadSnapshot: () => Effect.die("unused"),
       rollbackThread: () => Effect.die("unused"),
-      canInterruptTurnExact: () => Effect.succeed(true),
-      interruptTurnExact: (input) =>
-        Effect.gen(function* () {
-          if (change === "changed-before-native") current = false;
-          if (!(yield* input.isCurrent)) return "stale" as const;
-          nativeCalls.push({
-            runId: input.runId,
-            attemptId: input.attemptId,
-            providerTurnId: input.providerTurnId,
-            nativeThreadId: input.nativeThreadId,
-            nativeTurnId: input.nativeTurnId,
-          });
-          if (change === "timeout")
-            return yield* new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
-              driver,
-              providerThreadId: target.providerThreadId,
-              providerTurnId: target.providerTurnId,
-              timeoutMs: 10,
+      exactInterrupt: {
+        canInterrupt: () => Effect.succeed(true),
+        interrupt: (input) =>
+          Effect.gen(function* () {
+            if (change === "changed-before-native") current = false;
+            if (!(yield* input.isCurrent)) return "stale" as const;
+            nativeCalls.push({
+              runId: input.runId,
+              attemptId: input.attemptId,
+              providerTurnId: input.providerTurnId,
+              nativeThreadId: input.nativeThreadId,
+              nativeTurnId: input.nativeTurnId,
             });
-          return "interrupted" as const;
-        }),
+            if (change === "timeout")
+              return yield* new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+                driver,
+                providerThreadId: target.providerThreadId,
+                providerTurnId: target.providerTurnId,
+                timeoutMs: 10,
+              });
+            return "interrupted" as const;
+          }),
+      },
     };
     const result = yield* Effect.gen(function* () {
       return yield* (yield* ProviderTurnControlService.ProviderTurnControlServiceV2).interruptExact(
