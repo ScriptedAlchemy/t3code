@@ -133,6 +133,7 @@ const assertProviderStart = (
   projection: OrchestrationV2ThreadProjection,
   run: OrchestrationV2Run,
   text: string,
+  scope: "thread" | "run" = "thread",
 ) => {
   assertUserMessage(projection, run, text);
   const starts = projection.messages
@@ -140,21 +141,31 @@ const assertProviderStart = (
       (message) =>
         message.role === "assistant" &&
         !message.streaming &&
-        message.text.startsWith(fixturePrefix),
+        message.text.startsWith(fixturePrefix) &&
+        (scope === "thread" || message.runId === run.id),
     )
     .map((message) => decodeFixtureInput(message.text.slice(fixturePrefix.length)))
     .filter((input) => input.phase === "start");
   const label = `Provider start for run ${run.id}`;
-  NodeAssert.equal(starts.length, 1, `${label} is the only start reported in the thread.`);
+  NodeAssert.equal(starts.length, 1, `${label} is the only start reported in the ${scope}.`);
   const input = starts[0]!;
   NodeAssert.equal(input.threadId, projection.thread.id, `${label} uses the expected thread.`);
   NodeAssert.equal(input.runId, run.id, `${label} uses the expected run.`);
   NodeAssert.equal(input.messageId, run.userMessageId, `${label} uses the original message ID.`);
   NodeAssert.ok(input.messageText.endsWith(text), `${label} delivers the original prompt.`);
+  const attempts = new Set(
+    projection.attempts.filter((attempt) => attempt.runId === run.id).map((attempt) => attempt.id),
+  );
+  const turns =
+    scope === "thread"
+      ? projection.providerTurns
+      : projection.providerTurns.filter(
+          (turn) => turn.runAttemptId !== null && attempts.has(turn.runAttemptId),
+        );
   NodeAssert.deepEqual(
-    projection.providerTurns.map((turn) => turn.id),
+    turns.map((turn) => turn.id),
     [input.providerTurnId],
-    `${label} accounts for the sole provider turn in the thread.`,
+    `${label} accounts for the sole provider turn in the ${scope}.`,
   );
 };
 
@@ -550,13 +561,20 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
             "The approved proposal has a child thread ID.",
           );
           restoredChild = await run(projection(state.restore.childThreadId));
-          NodeAssert.equal(restored.runs.length, 1, "Restored approval creates one source run.");
+          // The host can start a separate run to deliver the child's completion.
+          const userInputs = new Set(
+            restored.messages
+              .filter((message) => message.role === "user" && message.createdBy === "user")
+              .map((message) => message.id),
+          );
+          const sourceRuns = restored.runs.filter((item) => userInputs.has(item.userMessageId));
+          NodeAssert.equal(sourceRuns.length, 1, "Restored approval starts one user request.");
           NodeAssert.equal(
             restoredChild.runs.length,
             1,
             "Restored approval creates one child run.",
           );
-          const source = restored.runs[0]!;
+          const source = sourceRuns[0]!;
           const execution = restoredChild.runs[0]!;
           assertOwnedRuns(restored, restoredChild, source);
           NodeAssert.equal(
@@ -566,7 +584,7 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
           );
           NodeAssert.equal(source.status, "completed", "The approved source run completes.");
           NodeAssert.equal(execution.status, "completed", "The approved child run completes.");
-          assertProviderStart(restored, source, approvalInput);
+          assertProviderStart(restored, source, approvalInput, "run");
           assertProviderStart(restoredChild, execution, "Review the parent request: test-approval");
         } else {
           assertEmptySource(restored);
@@ -749,7 +767,10 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
             approvalInProjection(value, state.restore.proposal, "approved") &&
             value.subagents.length === 1 &&
             value.runs.some(
-              (item) => item.status === "completed" && hasFixtureReply(value, item.id),
+              (item) =>
+                item.id === value.subagents[0]?.runId &&
+                item.status === "completed" &&
+                hasFixtureReply(value, item.id),
             ),
         ),
       );
