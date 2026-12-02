@@ -14633,13 +14633,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return;
   });
 
-  // A stopped turn can't take a steer, and a steer the policy refused stays pending with no
-  // limit. Cancelling it here lets Stop's interrupt be claimed instead of queueing behind it.
+  // A stopped turn can't take a steer, and a steer the policy refused is deferred with no
+  // attempt limit, which blocks Stop's interrupt behind it. Cancelling only the deferred ones
+  // frees the interrupt; a steer that is still claimable runs, sees the turn ended and requeues
+  // the user's message, and one a worker already holds records its accepted or declined outcome.
   const cancelPendingSteers = (runId: RunId) =>
     ({
       effectTypes: ["provider-turn.steer"],
+      deferredOnly: true,
       reason: `Run ${runId} was stopped.`,
     }) satisfies {
+      readonly deferredOnly?: true;
       readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
       readonly reason: string;
     };
@@ -17047,6 +17051,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly cancelUnsettledEffects?: {
         readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
         readonly reason: string;
+        readonly deferredOnly?: true;
       };
       readonly updateDelegatedCompletionOnlyRunId?: RunId;
     },
