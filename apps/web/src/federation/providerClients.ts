@@ -8,7 +8,6 @@ import type { ClientProviderPlugin } from "@t3tools/plugin-api/client";
 import {
   decodeProviderPluginSelection,
   planProviderOwnership,
-  validateManifestUrl,
   validateProviderPluginIdentity,
   validateProviderReleaseCompatibility,
   type ProviderPluginRelease,
@@ -21,26 +20,14 @@ import { providerClientShares } from "./shares";
 
 type RemoteLoader = (release: ProviderPluginRelease, index: number) => Promise<unknown>;
 
-export function providerBrowserEntry(entry: string, pageHref: string): string {
-  const page = new URL(pageHref);
-  const remote = new URL(entry, page);
-  // Electron serves the app from its own privileged origin, which is as trusted as the bundle.
-  const desktopOrigin =
-    (page.protocol === "t3code:" || page.protocol === "t3code-dev:") &&
-    remote.protocol === page.protocol &&
-    remote.host === page.host;
-  validateManifestUrl(remote.href, {
-    allowOrigins: desktopOrigin ? [remote.origin] : [],
-  });
-  return remote.href;
-}
+import { pluginBrowserEntry } from "./browserEntry";
 
 const loadRemoteProvider: RemoteLoader = async (release, index) => {
   const name = `t3_provider_${index}`;
   const federation = createInstance({
     name: `t3_web_provider_host_${index}`,
     remotes: [
-      { name, entry: providerBrowserEntry(release.artifacts.web.entry, window.location.href) },
+      { name, entry: pluginBrowserEntry(release.artifacts.web.entry, window.location.href) },
     ],
     shared: providerClientShares,
     shareStrategy: "loaded-first",

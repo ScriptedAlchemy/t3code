@@ -10,7 +10,8 @@ import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { initializeFederatedProviderClients, providerBrowserEntry } from "./providerClients";
+import { pluginBrowserEntry } from "./browserEntry";
+import { initializeFederatedProviderClients } from "./providerClients";
 
 const fixtureDriver = ProviderDriverKind.make("independentFixture");
 const release: ProviderPluginRelease = {
@@ -222,7 +223,7 @@ it.each([
   ["http://localhost:3773/settings", "http://localhost:3773/plugins/mf-manifest.json"],
   ["http://127.0.0.1:3773/settings", "http://127.0.0.1:3773/plugins/mf-manifest.json"],
 ])("resolves relative provider artifacts from %s", (page, expected) => {
-  expect(providerBrowserEntry("/plugins/mf-manifest.json", page)).toBe(expected);
+  expect(pluginBrowserEntry("/plugins/mf-manifest.json", page)).toBe(expected);
 });
 
 it.each([
@@ -233,11 +234,11 @@ it.each([
   "http://plugins.example.test/mf-manifest.json",
   "http://192.168.1.20:3111/mf-manifest.json",
 ])("rejects unsupported or credentialed provider artifacts at %s", (entry) => {
-  expect(() => providerBrowserEntry(entry, "t3code://app/")).toThrow();
+  expect(() => pluginBrowserEntry(entry, "t3code://app/")).toThrow();
 });
 
 it("refuses a plain HTTP artifact resolved from a page served on a LAN address", () => {
   expect(() =>
-    providerBrowserEntry("/plugins/mf-manifest.json", "http://192.168.1.20:3773/settings"),
+    pluginBrowserEntry("/plugins/mf-manifest.json", "http://192.168.1.20:3773/settings"),
   ).toThrow();
 });

@@ -235,6 +235,12 @@ import {
 } from "./ComposerAttachmentStrip";
 import { CollapsedComposerStopAction, ComposerPrimaryActions } from "./ComposerPrimaryActions";
 import { ComposerFooterPrimaryActions } from "./ComposerFooterControls";
+import {
+  ComposerExtensionSurface,
+  useComposerExtensionSnapshot,
+  type ComposerExtensionOrigin,
+} from "./ComposerExtensionSurface";
+import { getUiComposition } from "../../federation/uiComposition";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
 import { buildPullRequestReferenceContext } from "../pullRequest/pullRequestDetail.logic";
@@ -1151,7 +1157,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const isMobileViewport = useMediaQuery("max-sm");
   const isSoftwareKeyboardOpen = useSoftwareKeyboardOpen();
   const [isComposerFocused, setIsComposerFocused] = useState(false);
-  const [composerSubmissionError, setComposerSubmissionError] = useState<string | null>(null);
+  const [composerSubmissionError, setComposerSubmissionError] = useState<{
+    readonly scopeKey: string;
+    readonly prompt: string;
+    readonly message: string;
+  } | null>(null);
   const [providerInputSubmissionError, setProviderInputSubmissionError] = useState<string | null>(
     null,
   );
@@ -1580,9 +1590,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   }
 
   if (composerSubmissionError !== null) {
-    const nextError = getComposerPromptLengthValidationMessage(prompt, m);
-    if (nextError !== composerSubmissionError) {
-      setComposerSubmissionError(nextError);
+    const scopeKey = `${environmentId}:${attachmentTargetKey}`;
+    const sameScope = composerSubmissionError.scopeKey === scopeKey;
+    const nextError = sameScope ? getComposerPromptLengthValidationMessage(prompt, m) : null;
+    if (
+      !sameScope ||
+      composerSubmissionError.prompt !== prompt ||
+      (nextError !== null && nextError !== composerSubmissionError.message)
+    ) {
+      setComposerSubmissionError(
+        nextError === null ? null : { scopeKey, prompt, message: nextError },
+      );
     }
   }
 
@@ -2096,6 +2114,31 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const primaryActionEnvironmentUnavailable =
     environmentUnavailable !== null ||
     (!activePendingProgress && (noProviderAvailable || projectSelectionRequired));
+  const canInsertComposerText =
+    !activePendingIsResponding &&
+    !isChoiceOnlyPendingQuestion &&
+    (pendingUserInputs.length === 0 || Boolean(activePendingProgress?.activeQuestion)) &&
+    !projectSelectionRequired &&
+    !speechInput.freezesEditor;
+  const extensionSnapshot = useComposerExtensionSnapshot({
+    environmentId,
+    threadId: activeThreadId,
+    draftKey: attachmentTargetKey,
+    text: activePendingProgress?.customAnswer ?? prompt,
+    attachmentCount:
+      composerImages.length + composerFiles.length + (activeEditingQueuedAttachments?.length ?? 0),
+    canEdit: canOperateThread && canInsertComposerText,
+    canSubmit:
+      canOperateThread &&
+      !isSendBusy &&
+      !activePendingIsResponding &&
+      !composerSendHeld &&
+      !submissionBlocked &&
+      !primaryActionEnvironmentUnavailable &&
+      (hasMessageToSend || voiceInputActive || Boolean(pendingPrimaryAction?.canAdvance)),
+    disabledReason: primaryActionSendDisabledReason,
+    isRunning: phase === "running" || phase === "connecting",
+  });
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
     speech: speechInput,
@@ -2380,6 +2423,11 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       const capturedSendContext =
         capturedDetachedSend !== null ? (composerRef.current?.getSendContext() ?? null) : null;
       const capturedSubmissionTarget = submissionTarget;
+      const capturedExtension = {
+        registry: getUiComposition(),
+        snapshot: extensionSnapshot,
+        dispatchMode: resolvedDispatchMode,
+      };
       submitAfterDictation((transcribedText) => {
         const stillLive =
           composerMountedRef.current && attachmentTargetKeyRef.current === queuedOwnerKey;
@@ -2400,10 +2448,19 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           liveTarget !== null
             ? useComposerDraftStore.getState().getComposerDraft(liveTarget)
             : null;
-        submitComposerDraft({
+        const submission = submitComposerDraft({
           prompt: transcribedText,
           submissionTarget: capturedSubmissionTarget,
           event: undefined,
+          extension: {
+            ...capturedExtension,
+            snapshot: latestDraft
+              ? {
+                  ...capturedExtension.snapshot,
+                  attachmentCount: latestDraft.images.length + latestDraft.files.length,
+                }
+              : capturedExtension.snapshot,
+          },
           onSend: (sendEvent) => {
             capturedDetachedSend(sendEvent, resolvedDispatchMode, submissionIntent, undefined, {
               prompt: transcribedText,
@@ -2426,6 +2483,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             return true;
           },
         });
+        if (submission.validationMessage) {
+          toastManager.add({ type: "error", title: submission.validationMessage });
+        }
       });
       return false;
     }
@@ -2479,6 +2539,24 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       prompt: promptRef.current,
       submissionTarget,
       event,
+      extension: {
+        registry: getUiComposition(),
+        snapshot: extensionSnapshot,
+        dispatchMode:
+          dispatchMode ??
+          resolveComposerDispatchMode({
+            running: phase === "running" || phase === "connecting",
+            alternateModifier: false,
+            activeTurnDefault: followUpBehavior,
+            canSteer,
+          }),
+      },
+      // The host dispatches from the draft store, which can gain an image that finished
+      // compressing after the render the snapshot came from.
+      readAttachmentCount: () => {
+        const draft = useComposerDraftStore.getState().getComposerDraft(attachmentDraftTarget);
+        return draft ? draft.images.length + draft.files.length : 0;
+      },
       onSend: (sendEvent) => {
         providerInputRejectedRef.current = false;
         onSend(
@@ -2495,7 +2573,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         return !providerInputRejectedRef.current;
       },
     });
-    setComposerSubmissionError(submission.validationMessage);
+    setComposerSubmissionError(
+      submission.validationMessage === null
+        ? null
+        : {
+            scopeKey: `${environmentId}:${attachmentTargetKey}`,
+            prompt: promptRef.current,
+            message: submission.validationMessage,
+          },
+    );
     if (!submission.didDispatch) return false;
     onTypingGuardSend();
     if (shouldBlurMobileComposerOnSubmit()) {
@@ -2916,13 +3002,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       )
     : bannerItems;
 
-  const canInsertComposerText =
-    !activePendingIsResponding &&
-    !isChoiceOnlyPendingQuestion &&
-    (pendingUserInputs.length === 0 || Boolean(activePendingProgress?.activeQuestion)) &&
-    !projectSelectionRequired &&
-    !speechInput.freezesEditor;
-
   const insertComposerText = (
     text: string,
     position: "cursor" | "end",
@@ -3038,6 +3117,41 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return inserted;
   };
   const insertComposerTextAtEndStable = useStableCallback(insertComposerTextAtEnd);
+
+  const editComposerExtensionDraft = (
+    origin: ComposerExtensionOrigin,
+    text: string,
+    mode: "append" | "replace",
+  ) => {
+    if (
+      origin.environmentId !== environmentId ||
+      origin.draftKey !== attachmentTargetKey ||
+      !canOperateThread ||
+      !canInsertComposerText ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+    ) {
+      return false;
+    }
+    return mode === "append"
+      ? insertComposerTextAtEnd(text, { ensureLeadingBoundary: true })
+      : applyPromptReplacement(0, promptRef.current.length, text, {
+          expectedText: promptRef.current,
+        });
+  };
+  const editComposerExtensionDraftStable = useStableCallback(editComposerExtensionDraft);
+  const submitComposerExtensionDraft = (origin: ComposerExtensionOrigin) => {
+    if (
+      origin.environmentId !== environmentId ||
+      origin.draftKey !== attachmentTargetKey ||
+      !canOperateThread ||
+      !extensionSnapshot.canSubmit ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+    ) {
+      return false;
+    }
+    return submitComposer() === true;
+  };
+  const submitComposerExtensionDraftStable = useStableCallback(submitComposerExtensionDraft);
 
   const insertComposerFolders = async (
     folders: readonly { readonly name: string; readonly path: string | null }[],
@@ -4189,7 +4303,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             </div>
 
             <ComposerPromptLengthValidation
-              message={providerInputSubmissionError ?? composerSubmissionError}
+              message={providerInputSubmissionError ?? composerSubmissionError?.message ?? null}
             />
 
             {speechInput.preview ? (
@@ -4283,44 +4397,51 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     keepFullHistory={props.keepFullHistory}
                     onToggleKeepFullHistory={props.onToggleKeepFullHistory}
                   >
-                    {speechInput.available ? (
-                      <>
-                        <ComposerSpeechRecordingPill
-                          state={speechInput.state}
-                          progress={null}
-                          finishShortcutLabel={dictationShortcutLabel}
-                          cancelShortcutLabel="Esc"
-                          level={speechInput.level}
-                          recordingStartedAt={speechInput.recordingStartedAt}
-                          disabled={dictationDisabled}
-                          onStart={() => void speechInput.start()}
-                          onStop={() => void speechInput.stop()}
-                          onCancel={() => speechInput.cancel()}
-                          onSkipPostProcessing={() => speechInput.skipPostProcessing()}
-                        />
-                        <ComposerSpeechButton
-                          state={speechInput.state}
-                          shortcutLabel={dictationShortcutLabel}
-                          disabled={dictationDisabled}
-                          onStart={() => void speechInput.start()}
-                        />
-                      </>
-                    ) : null}
-                    <VoiceInputSetup
-                      environmentId={speechInput.transcriptionEnvironmentId}
-                      open={speechInput.setup.open}
-                      step={speechInput.setup.step}
-                      status={speechInput.status}
-                      model={speechInput.setup.model}
-                      language={speechInput.setup.language}
-                      downloading={speechInput.setup.downloading}
-                      error={speechInput.setup.error}
-                      onOpenChange={speechInput.setup.setOpen}
-                      onRetryCatalog={speechInput.setup.retryCatalog}
-                      onDownload={() => void speechInput.setup.download()}
-                      onCancelDownload={() => void speechInput.setup.cancelDownload()}
-                      onStartRecording={() => void speechInput.setup.startRecording()}
-                    />
+                    <ComposerExtensionSurface
+                      key={`${environmentId}:${attachmentTargetKey}`}
+                      snapshot={extensionSnapshot}
+                      onEdit={editComposerExtensionDraftStable}
+                      onSubmit={submitComposerExtensionDraftStable}
+                    >
+                      {speechInput.available ? (
+                        <>
+                          <ComposerSpeechRecordingPill
+                            state={speechInput.state}
+                            progress={null}
+                            finishShortcutLabel={dictationShortcutLabel}
+                            cancelShortcutLabel="Esc"
+                            level={speechInput.level}
+                            recordingStartedAt={speechInput.recordingStartedAt}
+                            disabled={dictationDisabled}
+                            onStart={() => void speechInput.start()}
+                            onStop={() => void speechInput.stop()}
+                            onCancel={() => speechInput.cancel()}
+                            onSkipPostProcessing={() => speechInput.skipPostProcessing()}
+                          />
+                          <ComposerSpeechButton
+                            state={speechInput.state}
+                            shortcutLabel={dictationShortcutLabel}
+                            disabled={dictationDisabled}
+                            onStart={() => void speechInput.start()}
+                          />
+                        </>
+                      ) : null}
+                      <VoiceInputSetup
+                        environmentId={speechInput.transcriptionEnvironmentId}
+                        open={speechInput.setup.open}
+                        step={speechInput.setup.step}
+                        status={speechInput.status}
+                        model={speechInput.setup.model}
+                        language={speechInput.setup.language}
+                        downloading={speechInput.setup.downloading}
+                        error={speechInput.setup.error}
+                        onOpenChange={speechInput.setup.setOpen}
+                        onRetryCatalog={speechInput.setup.retryCatalog}
+                        onDownload={() => void speechInput.setup.download()}
+                        onCancelDownload={() => void speechInput.setup.cancelDownload()}
+                        onStartRecording={() => void speechInput.setup.startRecording()}
+                      />
+                    </ComposerExtensionSurface>
                   </ComposerFooterPrimaryActions>
                 </div>
               </div>

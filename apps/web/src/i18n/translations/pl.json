@@ -13242,5 +13242,6 @@
   "f8dbc1bf18416476": "{item} wrócił na swoje miejsce.",
   "c92ca6d427aa7a3f": "This provider's plugin is unavailable in this client.",
   "af3f8662f74980d2": "This provider's plugin is unavailable on this device.",
-  "77933cfe309bee66": "The client and device need the same provider plugin release."
+  "77933cfe309bee66": "The client and device need the same provider plugin release.",
+  "3f1d373792f58942": "A composer extension could not validate this message."
 }

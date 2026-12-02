@@ -110,6 +110,7 @@
         "scripts/warm-dep-cache.ts",
         "test/fixtures/**/*.mjs",
         "test/federation.vite.config.ts",
+        "test/composer-ui.vite.config.ts",
       ],
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still
@@ -171,6 +172,16 @@
       // Rslib's MF plugin loads exposes by path; Knip only discovers source.entry.
       "entry": ["src/federation/{client,server}.ts!"],
       "ignoreIssues": { "src/federation/{client,server}.ts": ["exports"] },
+    },
+    "packages/plugin-composer-layout": {
+      "includeEntryExports": true,
+      "entry": ["src/client.tsx!"],
+      "ignoreIssues": { "src/client.tsx": ["exports"] },
+    },
+    "packages/plugin-draft-action": {
+      "includeEntryExports": true,
+      "entry": ["src/client.tsx!"],
+      "ignoreIssues": { "src/client.tsx": ["exports"] },
     },
     "packages/provider-fixture": {
       "includeEntryExports": true,
