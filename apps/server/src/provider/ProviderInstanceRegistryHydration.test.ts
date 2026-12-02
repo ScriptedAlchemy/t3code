@@ -52,7 +52,7 @@ describe("deriveProviderInstanceConfigMap", () => {
       config: { binaryPath: "/custom/grok", retained: "future setting" },
     };
     const settings = settingsWith({ providerInstances: { [work]: custom } });
-    const catalog = replaceGrokDriver(ProviderDriverCatalog.defaultValue(), undefined);
+    const catalog = replaceGrokDriver(undefined);
 
     const merged = deriveProviderInstanceConfigMap(settings, catalog.drivers);
 
@@ -192,7 +192,7 @@ describe("layerSettingsWatcher", () => {
       const current = settingsWith({ providerInstances: {} });
       const changes = yield* Queue.unbounded<ServerSettings>();
       const reconciled = yield* Queue.unbounded<ProviderInstanceConfigMap>();
-      const catalog = replaceGrokDriver(ProviderDriverCatalog.defaultValue(), undefined);
+      const catalog = replaceGrokDriver(undefined);
       yield* Layer.build(
         layerSettingsWatcher(Stream.fromQueue(changes), current).pipe(
           Layer.provide(
