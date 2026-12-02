@@ -37,7 +37,7 @@ import {
   ThreadPolicyRefusal,
   threadPolicyBindingOf,
   type ThreadPolicyBinding,
-  type ThreadPolicyWorkOwner,
+  ThreadPolicyWorkOwner,
   type ThreadPolicyRunWork,
   type ThreadPolicyHistoryInput,
   type ThreadPolicyState,
@@ -814,6 +814,7 @@ function wakeWorkStartedAt(
 }
 
 const threadPullRequestLinksEqual = Schema.toEquivalence(Schema.NullOr(ThreadLinkedPullRequest));
+const sameThreadPolicyWorkOwner = Schema.toEquivalence(ThreadPolicyWorkOwner);
 
 /** Unfinished runs (including queued) or open requests block moving a thread to another project. */
 export function threadHasUnfinishedWork(records: {
@@ -10596,8 +10597,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const childThreadId = idAllocator.derive.delegatedTaskThread({
         commandId: command.commandId,
       });
+      // The enqueue planner uses this message identity to reserve the key after ownership is released.
       const childMessageId = idAllocator.derive.delegatedTaskMessage({
-        commandId: command.commandId,
+        commandId:
+          policyWork?.initialExecutionKey === undefined
+            ? command.commandId
+            : ThreadPolicyPlanner.relatedWorkOperationCommandId(
+                command.parentThreadId,
+                policyWork.ownership,
+                {
+                  type: "related-work.enqueue",
+                  target: {
+                    parentRunId: command.parentRunId,
+                    taskId: taskNodeId,
+                    childThreadId,
+                    key: policyWork.ownership.key,
+                  },
+                  key: policyWork.initialExecutionKey,
+                },
+              ),
       });
       const taskTurnItemId = idAllocator.derive.delegatedTaskTurnItem({
         commandId: command.commandId,
@@ -16640,7 +16658,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const compilePolicyChildOperations = Effect.fn("Orchestrator.compilePolicyChildOperations")(
     function* (input: {
       readonly threadId: ThreadId;
-      readonly commandId: CommandId;
       readonly operations: ReadonlyArray<ThreadPolicyPlanner.PreparedRelatedWorkOperation>;
       readonly supportsInitialRelatedWork: boolean;
       readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
@@ -16674,14 +16691,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 work.key !== operation.intent.key ||
                 work.origin !== operation.origin ||
                 (work.origin === "create" && !input.supportsInitialRelatedWork) ||
-                DomainPlanner.canonicalJson(work.owner) !==
-                  DomainPlanner.canonicalJson(operation.owner)
+                !sameThreadPolicyWorkOwner(work.owner, operation.owner)
               )
                 return yield* refuse("invalid-decision");
               if (operation.type === "cancel" && run.status !== "queued")
                 return yield* refuse("busy");
               yield* projectionStore.assertThreadPolicyWork(run, child.thread);
               if (operation.type === "interrupt") {
+                const { sourceCommandId } = operation;
                 if (
                   run.status !== "running" ||
                   run.activeAttemptId !== operation.attemptId ||
@@ -16718,7 +16735,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 const interrupt = yield* policyTurnControl.value.prepareExactInterrupt({
                   threadId: target.childThreadId,
                   requestId,
-                  sourceCommandId: input.commandId,
+                  sourceCommandId,
                   runId: run.id,
                   messageId: operation.messageId,
                   attemptId: operation.attemptId,
@@ -16824,9 +16841,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
         );
       }
-      yield* Ref.update(input.effects, (pending) =>
-        pending.map((effect) => ({ ...effect, commandId: input.commandId })),
-      );
     },
     (effect, input) =>
       effect.pipe(
@@ -16846,17 +16860,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
     approved?: ThreadPolicyRouting.CapturedRoutingApproval,
   ) {
-    if (threadRouting === undefined || pin.routing === undefined)
+    const { routing } = pin;
+    if (threadRouting === undefined || routing === undefined)
       return yield* new ThreadPolicyRefusal({ threadId: command.threadId, reason: "unavailable" });
-    const message = (yield* Ref.get(events))
-      .flatMap((event) =>
+    const messageEvent = (yield* Ref.get(events)).findLast(
+      (event) =>
         event.type === "message.updated" &&
         event.threadId === command.threadId &&
-        event.payload.id === command.messageId
-          ? [event.payload]
-          : [],
-      )
-      .at(-1);
+        event.payload.id === command.messageId,
+    );
+    const message = messageEvent?.type === "message.updated" ? messageEvent.payload : undefined;
     // Stale host notifications can produce metadata alone; they did not admit a message.
     if (message?.runId == null) return undefined;
     const projection = yield* getProjectionWithPendingEvents(command.threadId, events, {
@@ -16887,7 +16900,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       try: () =>
         ThreadPolicyPlanner.prepareRelatedWork({
           binding: pin.binding,
-          domainId: pin.routing!.declaration.domainId,
+          domainId: routing.declaration.domainId,
           threadId: command.threadId,
           parentRunId: parentRun.id,
           intents: domainPlan.write.plan.intents,
@@ -16975,7 +16988,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     yield* compilePolicyChildOperations({
       threadId: command.threadId,
-      commandId: command.commandId,
       operations: domainPlan.relatedWorkOperations,
       supportsInitialRelatedWork: pin.supportsInitialRelatedWork,
       events,
@@ -17948,7 +17960,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     for (const event of plan.events) {
-      if (event.type === "thread.created") {
+      if (event.type === "thread.created" && !policyPins.has(event.threadId)) {
         policyPins.set(
           event.threadId,
           yield* resolveThreadPolicy(event.threadId, threadPolicyBindingOf(event.payload)),
@@ -19255,7 +19267,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const plan = prepared.plan;
       yield* compilePolicyChildOperations({
         threadId,
-        commandId,
         operations: plan.relatedWorkOperations,
         supportsInitialRelatedWork: pin.supportsInitialRelatedWork,
         events,
@@ -19264,7 +19275,10 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       return {
         plan,
         events: [...(yield* Ref.get(events)), ...plan.events],
-        effects: [...(yield* Ref.get(effects)), ...plan.effects],
+        effects: [
+          ...(yield* Ref.get(effects)).map((effect) => ({ ...effect, commandId })),
+          ...plan.effects,
+        ],
         ...(followupRunId === undefined ? {} : { followupRunId }),
       };
     },

@@ -325,7 +325,7 @@ const readOutcome = Effect.fn("DomainCommitTest.readOutcome")(function* (...comm
   const outbox = yield* EffectOutbox.EffectOutboxV2;
   const projection = yield* ProjectionStore.ProjectionStoreV2;
   return {
-    snapshot: yield* commits.snapshot({ pluginId, domainId, scope }),
+    snapshot: yield* domainStore.inspect({ pluginId, domainId, scope }),
     observations: yield* commits.readCommitted({ pluginId, domainId, scope }),
     events: yield* eventStore.read().pipe(Stream.runCollect),
     timeline: yield* projection.getTimelinePage(threadId, { view: "activity", limit: 100 }),
@@ -357,6 +357,12 @@ const persistedRows = Effect.gen(function* () {
     positions:
       yield* sql`SELECT * FROM orchestration_v2_turn_item_positions ORDER BY thread_id, turn_item_id`,
   };
+});
+
+const readRoutingOutcome = Effect.fn("DomainCommitTest.readRoutingOutcome")(function* (
+  commandId: CommandId,
+) {
+  return { outcome: yield* readOutcome(commandId), rows: yield* persistedRows };
 });
 
 const claimTask = (workerId = "domain-worker") =>
@@ -487,10 +493,10 @@ describe("domain command transactions", () => {
             },
           }),
         ).toThrow();
-        const before = yield* persistedRows;
+        const before = yield* readRoutingOutcome(commandId);
         rejectEnqueue = true;
         expect(Exit.isFailure(yield* sink.commitCommand(input).pipe(Effect.exit))).toBe(true);
-        expect(yield* persistedRows).toEqual(before);
+        expect(yield* readRoutingOutcome(commandId)).toEqual(before);
         expect(Option.isNone(yield* receipts.getByCommandId(commandId))).toBe(true);
         rejectEnqueue = false;
         expect((yield* sink.commitCommand(input)).committed).toBe(true);
@@ -505,10 +511,10 @@ describe("domain command transactions", () => {
         expect(yield* outbox.listByCommandId(commandId)).toMatchObject([
           { status: "pending", request: { type: "plugin.task" } },
         ]);
-        const committed = yield* persistedRows;
+        const committed = yield* readRoutingOutcome(commandId);
         yield* Scope.close(pluginScope, Exit.void);
         expect((yield* sink.commitCommand(input)).committed).toBe(false);
-        expect(yield* persistedRows).toEqual(committed);
+        expect(yield* readRoutingOutcome(commandId)).toEqual(committed);
       }).pipe(
         Effect.provide(
           testLayer({
@@ -585,7 +591,7 @@ describe("domain command transactions", () => {
           } else {
             invalidate = Scope.close(pluginScope, Exit.void);
           }
-          const before = yield* persistedRows;
+          const before = yield* readRoutingOutcome(commandId);
           expect(
             Exit.isFailure(
               yield* sink
@@ -601,7 +607,7 @@ describe("domain command transactions", () => {
                 .pipe(Effect.exit),
             ),
           ).toBe(true);
-          expect(yield* persistedRows).toEqual(before);
+          expect(yield* readRoutingOutcome(commandId)).toEqual(before);
           expect(Option.isNone(yield* receipts.getByCommandId(commandId))).toBe(true);
         }).pipe(
           Effect.provide(
@@ -666,7 +672,7 @@ describe("domain command transactions", () => {
           occurredAt: now,
           payload: { ...thread(targetId), title: "Must not replace target" },
         };
-        const before = yield* persistedRows;
+        const before = yield* readRoutingOutcome(commandId);
         const targetBefore = yield* projections.findThread(targetId);
         expect(
           Exit.isFailure(
@@ -690,7 +696,7 @@ describe("domain command transactions", () => {
           ),
         ).toBe(true);
         expect(yield* projections.findThread(targetId)).toEqual(targetBefore);
-        expect(yield* persistedRows).toEqual(before);
+        expect(yield* readRoutingOutcome(commandId)).toEqual(before);
         expect(Option.isNone(yield* receipts.getByCommandId(commandId))).toBe(true);
       }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
