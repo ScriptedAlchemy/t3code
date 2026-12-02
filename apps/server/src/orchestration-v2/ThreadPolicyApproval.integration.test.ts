@@ -47,6 +47,11 @@ import * as Orchestrator from "./Orchestrator.ts";
 import * as PolicyApproval from "./PolicyApproval.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
+import {
+  buildBoundedThreadProjection,
+  THREAD_HISTORY_PAGE_POLICY,
+  THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+} from "./threadHistoryPaging.ts";
 import { makeControlledProvider } from "./testkit/ControlledProvider.ts";
 import {
   activate,
@@ -862,6 +867,70 @@ it.effect("approves a captured review delegation after an earlier review child s
       assert.lengthOf(parent.subagents, 2);
     }).pipe(Effect.provide(layerRuntime("approval-settled-sibling", undefined, provider.layer)));
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "keeps a pending policy approval reachable after later turns push it out of the window",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* activate(
+        (input) =>
+          input.command.text === "seed"
+            ? { type: "augment", plan: plan(decodeState(input.snapshot.state).count + 1, []) }
+            : {
+                type: "needs-approval",
+                summary: "Review the captured request.",
+                plan: plan(decodeState(input.snapshot.state).count + 1, []),
+              },
+        undefined,
+        13,
+      );
+      yield* createProject();
+      const { initialMessage: _initialMessage, ...thread } = create("approval-window");
+      yield* orchestrator.dispatch(thread);
+      yield* orchestrator.dispatch(send(thread.threadId, "approval-window:seed", "seed"));
+      const initial = yield* orchestrator.getThreadProjection(thread.threadId);
+      yield* settleRun(thread.threadId, initial.runs[0]!.id);
+      yield* orchestrator.dispatch(send(thread.threadId, "approval-window:proposal", "review"));
+      const scope = identity(thread.threadId).scope;
+      const [approval] = yield* orchestrator.listThreadPolicyApprovals({ scope }, scopes);
+      assert.isDefined(approval);
+      const pending = yield* orchestrator.getThreadProjection(thread.threadId);
+      const notice = pending.visibleTurnItems.at(-1)?.item;
+      assert(notice?.type === "system_notice");
+      assert.isDefined(notice.policyApproval);
+      const proposalRunId = pending.runs.at(-1)!.id;
+      const proposalTurn = pending.visibleTurnItems.filter(
+        (row) => row.item.runId === proposalRunId,
+      );
+      assert.isNotEmpty(proposalTurn);
+
+      // Later turns push the notice past the newest-turns window.
+      for (let turn = 1; turn <= THREAD_HISTORY_PAGE_POLICY.maxUserTurns + 2; turn += 1) {
+        yield* orchestrator.dispatch(
+          send(thread.threadId, `approval-window:later-${turn}`, "seed"),
+        );
+        const current = yield* orchestrator.getThreadProjection(thread.threadId);
+        yield* settleRun(thread.threadId, current.runs.at(-1)!.id);
+      }
+      const snapshot = yield* orchestrator.getThreadSnapshotWindow(thread.threadId, {
+        rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+      });
+      const bounded = buildBoundedThreadProjection({
+        projection: snapshot.projection,
+        snapshotSequence: snapshot.snapshotSequence,
+      });
+      assert.isTrue(bounded.hasMoreHistory);
+      // The proposal's own turn has scrolled away; only its pending card stays reachable.
+      const boundedIds = bounded.projection.visibleTurnItems.map((row) => String(row.sourceItemId));
+      for (const row of proposalTurn) assert.notInclude(boundedIds, String(row.sourceItemId));
+      const retained = bounded.projection.visibleTurnItems.find(
+        (row) => row.sourceItemId === notice.id,
+      )?.item;
+      assert(retained?.type === "system_notice");
+      assert.deepInclude(retained.policyApproval, { id: approval!.id, status: "pending" });
+    }).pipe(Effect.provide(layerRuntime("approval-window")), Effect.scoped),
 );
 
 it.effect("allows a presentation-only title change before recompiling the captured plan", () =>

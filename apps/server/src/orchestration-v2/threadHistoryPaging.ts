@@ -658,6 +658,32 @@ export function boundedTimelineEncodedBytes(input: {
   return total;
 }
 
+function isPendingPolicyNotice(item: OrchestrationV2TurnItem) {
+  return item.type === "system_notice" && item.policyApproval?.status === "pending";
+}
+
+// A person must still be able to answer a proposal after later turns scroll it out of the window.
+function retainPendingPolicyNotices(
+  projection: OrchestrationV2ThreadProjection,
+  visible: ReadonlyArray<OrchestrationV2ProjectedTurnItem>,
+): OrchestrationV2ProjectedTurnItem[] {
+  const retained = new Set(visible.map((row) => String(row.sourceItemId)));
+  const missing = projection.visibleTurnItems.filter(
+    (row) =>
+      isLocalProjectedRow(projection, row) &&
+      isPendingPolicyNotice(row.item) &&
+      !retained.has(String(row.sourceItemId)),
+  );
+  if (missing.length === 0) return [...visible];
+  return renumberPositions(
+    [...visible, ...missing].toSorted(
+      (left, right) =>
+        left.item.ordinal - right.item.ordinal ||
+        String(left.sourceItemId).localeCompare(String(right.sourceItemId)),
+    ),
+  );
+}
+
 export function buildBoundedThreadProjection(input: {
   readonly projection: OrchestrationV2ThreadProjection;
   readonly snapshotSequence: number;
@@ -720,7 +746,10 @@ export function buildBoundedThreadProjection(input: {
     policy: windowPolicy,
     rowEncodedBytes: (row) => projectedRowBoundedSnapshotEncodedBytes(row, threadId),
   });
-  const visibleTurnItems = renumberPositions(window.items);
+  const visibleTurnItems = retainPendingPolicyNotices(
+    controlProjection,
+    renumberPositions(window.items),
+  );
   const windowTurnItems = localTurnItemsForVisibleWindow(controlProjection, visibleTurnItems);
   const dependencyTurnItems = retainedInterruptRequestTurnItems(
     controlProjection,
