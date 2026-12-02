@@ -21,6 +21,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -60,6 +61,8 @@ interface DeliveryInput {
   readonly delivery: "secretRef" | "file";
   readonly caller: McpThreadCaller | undefined;
   readonly destination: SecretDestination;
+  /** Told how the delivery ended, so the card can say when a fresh request is needed. */
+  readonly onEnd?: ((end: "used" | "expired" | "revoked") => Effect.Effect<void>) | undefined;
 }
 
 export class ApprovedSecretUse extends Context.Service<
@@ -548,6 +551,18 @@ const make = Effect.gen(function* () {
           return result;
         }),
       ).pipe(
+        Effect.onExit((exit) => {
+          if (input.onEnd === undefined) return Effect.void;
+          const failure = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : Option.none();
+          const end = Exit.isSuccess(exit)
+            ? "used"
+            : Option.isSome(failure) &&
+                failure.value._tag === "SecretRequestError" &&
+                failure.value.reason === "ref_expired"
+              ? "expired"
+              : "revoked";
+          return input.onEnd(end);
+        }),
         Effect.ensuring(
           Effect.sync(() => {
             grant.invalid = true;

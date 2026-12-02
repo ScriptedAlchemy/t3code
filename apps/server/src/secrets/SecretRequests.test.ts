@@ -117,6 +117,7 @@ const withService = <A, E>(
     const stored = options.stored ?? new Map<string, Uint8Array>();
     const dispatched: Array<OrchestrationV2ServerCommand> = [];
     let secretStatus: string = options.initialStatus ?? "pending";
+    let secretEnd: "used" | "expired" | "revoked" | undefined;
     let failedRecords = options.failedRecords ?? 0;
     const requestThreadId = options.threadId ?? threadId;
     const vaultProvider = options.vault ?? fakeVault();
@@ -227,6 +228,7 @@ const withService = <A, E>(
                   ...(options.delivery === undefined ? {} : { delivery: options.delivery }),
                   ...(options.fields === undefined ? {} : { fields: options.fields }),
                   secretStatus,
+                  ...(secretEnd === undefined ? {} : { secretEnd }),
                 },
               ],
             } as never),
@@ -240,8 +242,16 @@ const withService = <A, E>(
             dispatched.push(command);
             if (options.closedFirst && command.type === "secret_request.record") {
               secretStatus = "cancelled";
-            } else if (command.type === "secret_request.record" && secretStatus === "pending") {
+            } else if (
+              command.type === "secret_request.record" &&
+              // Mirrors the orchestrator: a saved card closes once, with its reason.
+              (secretStatus === "pending" ||
+                (secretStatus === "saved" &&
+                  command.secretStatus === "cancelled" &&
+                  command.secretEnd !== undefined))
+            ) {
               secretStatus = command.secretStatus;
+              secretEnd = command.secretEnd;
             }
             return {} as never;
           });
@@ -346,6 +356,48 @@ it.effect("a reference approval stores metadata and reads once at its live consu
     { vault: provider },
   );
 });
+
+it.effect(
+  "using a saved secret closes its card with the reason, so the user knows it is spent",
+  () =>
+    withService(({ service, dispatched }) =>
+      Effect.gen(function* () {
+        yield* service.answer(
+          { threadId, turnItemId, answer: { type: "save", secret: "ghp_secret" } },
+          principal,
+        );
+        const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
+        assert.equal(yield* service.consume({ ref, projectId }), "ghp_secret");
+        const closed = dispatched.filter(
+          (command) => command.type === "secret_request.record" && command.secretEnd !== undefined,
+        );
+        assert.lengthOf(closed, 1);
+        assert.include(closed[0] as object, { secretStatus: "cancelled", secretEnd: "used" });
+        // The card's own fields survive, so the row keeps its label.
+        assert.include(closed[0] as object, { label: "GitHub token", turnItemId });
+      }),
+    ),
+);
+
+it.effect("an expired saved secret closes its card as expired", () =>
+  withService(({ service, dispatched }) =>
+    Effect.gen(function* () {
+      yield* service.answer(
+        { threadId, turnItemId, answer: { type: "save", secret: "ghp_secret" } },
+        principal,
+      );
+      const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
+      yield* TestClock.adjust("25 hours");
+      const expired = yield* service.consume({ ref, projectId }).pipe(Effect.flip);
+      assert.equal(expired.reason, "ref_expired");
+      const closed = dispatched.filter(
+        (command) => command.type === "secret_request.record" && command.secretEnd !== undefined,
+      );
+      assert.lengthOf(closed, 1);
+      assert.include(closed[0] as object, { secretStatus: "cancelled", secretEnd: "expired" });
+    }),
+  ),
+);
 
 it.effect("a lock after approval fails at consumption and unlocking cannot replay that use", () => {
   const provider = fakeVault();
