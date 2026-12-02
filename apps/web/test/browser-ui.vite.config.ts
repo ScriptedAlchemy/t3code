@@ -17,6 +17,14 @@ export default defineConfig(async (environment) => {
         ...(host.optimizeDeps?.include ?? []),
         "vite-plus/test/browser",
         "@module-federation/runtime",
+        // Discovered after the first import otherwise; the mid-run reload breaks the suite import.
+        "@base-ui/react/collapsible",
+        "@pierre/diffs/utils/getFiletypeFromFileName",
+        "@pierre/diffs/utils/parsePatchFiles",
+        "@pierre/trees",
+        "effect/Hash",
+        "effect/RcMap",
+        "get-east-asian-width",
       ],
     },
     test: {
