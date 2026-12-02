@@ -81,21 +81,22 @@ export function decodeUiPluginSelection(input: unknown): UiPluginSelection {
       }
     }
   }
-  if (
-    selection.selectedReplacement !== undefined &&
-    !selection.plugins.some(
-      ({ enabled, release }) =>
-        enabled &&
-        release.contributions.some(
-          (entry) =>
-            entry.kind === "replacement" &&
-            uiContributionId(release.pluginId, entry.localId) === selection.selectedReplacement,
-        ),
-    )
-  ) {
-    throw new Error("The selected composer replacement is not declared by an enabled UI plugin.");
-  }
-  return selection;
+  // A replacement whose plugin is disabled, or that no release declares, must not stop the app
+  // from booting: the composer falls back to its built-in layout.
+  const selectedReplacement = selection.plugins.some(
+    ({ enabled, release }) =>
+      enabled &&
+      release.contributions.some(
+        (entry) =>
+          entry.kind === "replacement" &&
+          uiContributionId(release.pluginId, entry.localId) === selection.selectedReplacement,
+      ),
+  )
+    ? selection.selectedReplacement
+    : undefined;
+  if (selectedReplacement === selection.selectedReplacement) return selection;
+  const { selectedReplacement: _dropped, ...rest } = selection;
+  return selectedReplacement === undefined ? rest : { ...rest, selectedReplacement };
 }
 
 export interface UiHostCompatibility {

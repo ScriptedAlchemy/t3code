@@ -55,6 +55,43 @@ const intent: ComposerIntent = {
 };
 
 describe("UI release startup", () => {
+  it("boots with the built-in layout when the selected replacement plugin is disabled", async () => {
+    const layout: UiPluginRelease = {
+      format: 1,
+      pluginId: "example/layout",
+      releaseId: "v1",
+      ...uiHostCompatibility,
+      contributions: [
+        { localId: "compact", kind: "replacement", order: 0, slots: ["controls", "toolbar"] },
+      ],
+      artifacts: { web: { entry: "/federation/layout/mf-manifest.json", expose: "./ui" } },
+    };
+    const loader = vi.fn(async () => ({
+      uiPlugin: {
+        pluginId: layout.pluginId,
+        releaseId: layout.releaseId,
+        hostApiVersion: layout.hostApiVersion,
+        target: "web",
+        contributions: [{ localId: "compact", kind: "replacement", Component: () => null }],
+      },
+    }));
+    const loaded = await initializeFederatedUiPlugins(
+      {
+        format: 1,
+        plugins: [{ enabled: false, release: layout }],
+        selectedReplacement: "example/layout/compact",
+      },
+      loader,
+    );
+    try {
+      expect(loader).not.toHaveBeenCalled();
+      expect(loaded.registry.getSnapshot().replacement).toBeNull();
+      expect(loaded.registry.getSnapshot().diagnostics).toEqual([]);
+    } finally {
+      loaded.dispose();
+    }
+  });
+
   it.each([
     {
       name: "unreachable",
