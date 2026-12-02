@@ -2551,6 +2551,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             canSteer,
           }),
       },
+      // The host dispatches from the draft store, which can gain an image that finished
+      // compressing after the render the snapshot came from.
+      readAttachmentCount: () => {
+        const draft = useComposerDraftStore.getState().getComposerDraft(attachmentDraftTarget);
+        return draft ? draft.images.length + draft.files.length : 0;
+      },
       onSend: (sendEvent) => {
         providerInputRejectedRef.current = false;
         onSend(
