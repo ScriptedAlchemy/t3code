@@ -1412,6 +1412,45 @@ it.effect("a user steer into a policy attempt makes a later exact interrupt refu
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect("a user steer releases the initial execution but keeps its key reserved", () =>
+  Effect.gen(function* () {
+    const provider = yield* makeControlledProvider({ steers: true });
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const active = yield* seedActivePolicyExecution(
+        "child-work-initial-steered",
+        provider,
+        undefined,
+        "initial",
+      );
+      yield* orchestrator.dispatch(
+        steer(
+          active.childId,
+          "child-work:initial-steer",
+          "Keep going and add tests",
+          active.run.id,
+        ),
+      );
+      yield* worker.drain();
+      const steered = yield* orchestrator.getThreadProjection(active.childId);
+      const steeredRun = steered.runs.find((run) => run.id === active.run.id);
+      assert.strictEqual(steeredRun?.status, "running");
+      assert.strictEqual(steeredRun?.policyWork, undefined);
+
+      const collision = send(active.parentId, "child-work:steered-collision", "enqueue-initial");
+      const result = yield* orchestrator.dispatch(collision).pipe(Effect.result);
+      assert.isTrue(Result.isFailure(result), "The policy reused the released initial key.");
+      if (Result.isFailure(result)) {
+        assert.strictEqual(result.failure._tag, "ThreadPolicyRefusal");
+        if (result.failure._tag === "ThreadPolicyRefusal")
+          assert.strictEqual(result.failure.reason, "invalid-decision");
+      }
+      assert.deepEqual(yield* orchestrator.getThreadProjection(active.childId), steered);
+    }).pipe(Effect.provide(layerRuntime("child-work-initial-steered", undefined, provider.layer)));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("a user steer after an exact interrupt is queued leaves the turn running", () =>
   Effect.gen(function* () {
     const provider = yield* makeControlledProvider({ steers: true });

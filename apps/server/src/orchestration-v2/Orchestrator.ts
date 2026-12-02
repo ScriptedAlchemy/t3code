@@ -10522,8 +10522,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const childThreadId = idAllocator.derive.delegatedTaskThread({
         commandId: command.commandId,
       });
+      // The enqueue planner uses this message identity to reserve the key after ownership is released.
       const childMessageId = idAllocator.derive.delegatedTaskMessage({
-        commandId: command.commandId,
+        commandId:
+          policyWork?.initialExecutionKey === undefined
+            ? command.commandId
+            : ThreadPolicyPlanner.relatedWorkOperationCommandId(
+                command.parentThreadId,
+                policyWork.ownership,
+                {
+                  type: "related-work.enqueue",
+                  target: {
+                    parentRunId: command.parentRunId,
+                    taskId: taskNodeId,
+                    childThreadId,
+                    key: policyWork.ownership.key,
+                  },
+                  key: policyWork.initialExecutionKey,
+                },
+              ),
       });
       const taskTurnItemId = idAllocator.derive.delegatedTaskTurnItem({
         commandId: command.commandId,
