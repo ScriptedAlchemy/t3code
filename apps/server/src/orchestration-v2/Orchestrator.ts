@@ -32,7 +32,7 @@ import {
   ThreadPolicyRefusal,
   threadPolicyBindingOf,
   type ThreadPolicyBinding,
-  type ThreadPolicyWorkOwner,
+  ThreadPolicyWorkOwner,
   type ThreadPolicyRunWork,
   type ThreadPolicyHistoryInput,
   type ThreadPolicyState,
@@ -201,7 +201,7 @@ import * as ThreadPolicyRouting from "../plugins/ThreadPolicyRouting.ts";
 import * as ThreadPolicyContinuation from "../plugins/ThreadPolicyContinuation.ts";
 import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
 import * as ThreadPolicyPlanner from "../plugins/ThreadPolicyPlanner.ts";
-import * as DomainPlanner from "../plugins/DomainPlanner.ts";
+import type * as DomainPlanner from "../plugins/DomainPlanner.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import {
@@ -742,6 +742,7 @@ function wakeWorkStartedAt(
 }
 
 const threadPullRequestLinksEqual = Schema.toEquivalence(Schema.NullOr(ThreadLinkedPullRequest));
+const sameThreadPolicyWorkOwner = Schema.toEquivalence(ThreadPolicyWorkOwner);
 
 /** Unfinished runs (including queued) or open requests block moving a thread to another project. */
 export function threadHasUnfinishedWork(records: {
@@ -16496,7 +16497,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const compilePolicyChildOperations = Effect.fn("Orchestrator.compilePolicyChildOperations")(
     function* (input: {
       readonly threadId: ThreadId;
-      readonly commandId: CommandId;
       readonly operations: ReadonlyArray<ThreadPolicyPlanner.PreparedRelatedWorkOperation>;
       readonly supportsInitialRelatedWork: boolean;
       readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
@@ -16530,14 +16530,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 work.key !== operation.intent.key ||
                 work.origin !== operation.origin ||
                 (work.origin === "create" && !input.supportsInitialRelatedWork) ||
-                DomainPlanner.canonicalJson(work.owner) !==
-                  DomainPlanner.canonicalJson(operation.owner)
+                !sameThreadPolicyWorkOwner(work.owner, operation.owner)
               )
                 return yield* refuse("invalid-decision");
               if (operation.type === "cancel" && run.status !== "queued")
                 return yield* refuse("busy");
               yield* projectionStore.assertThreadPolicyWork(run, child.thread);
               if (operation.type === "interrupt") {
+                const { sourceCommandId } = operation;
                 if (
                   run.status !== "running" ||
                   run.activeAttemptId !== operation.attemptId ||
@@ -16574,7 +16574,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 const interrupt = yield* policyTurnControl.value.prepareExactInterrupt({
                   threadId: target.childThreadId,
                   requestId,
-                  sourceCommandId: input.commandId,
+                  sourceCommandId,
                   runId: run.id,
                   messageId: operation.messageId,
                   attemptId: operation.attemptId,
@@ -16589,7 +16589,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 });
                 const eventId = yield* idAllocator.allocate.event({
                   threadId: target.childThreadId,
-                  commandId: input.commandId,
+                  commandId: sourceCommandId,
                 });
                 yield* Ref.update(input.events, (events) => [
                   ...events,
@@ -16619,7 +16619,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       type: "system_notice",
                       message: "An interrupt was requested for this execution.",
                       policyInterrupt: {
-                        sourceCommandId: input.commandId,
+                        sourceCommandId,
                         runId: run.id,
                         attemptId: operation.attemptId,
                         providerThreadId: operation.providerThreadId,
@@ -16632,7 +16632,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   ...effects,
                   {
                     id: `effect:${operation.commandId}:provider-turn.interrupt-exact`,
-                    commandId: input.commandId,
+                    commandId: sourceCommandId,
                     threadId: target.childThreadId,
                     request: { type: "provider-turn.interrupt-exact", target: interrupt },
                   } satisfies PendingOrchestrationEffectV2,
@@ -16728,9 +16728,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           }),
         );
       }
-      yield* Ref.update(input.effects, (pending) =>
-        pending.map((effect) => ({ ...effect, commandId: input.commandId })),
-      );
     },
     (effect, input) =>
       effect.pipe(
@@ -16877,7 +16874,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     yield* compilePolicyChildOperations({
       threadId: command.threadId,
-      commandId: command.commandId,
       operations: domainPlan.relatedWorkOperations,
       supportsInitialRelatedWork: pin.supportsInitialRelatedWork,
       events,
@@ -18700,7 +18696,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             if (plan !== undefined) {
               yield* compilePolicyChildOperations({
                 threadId,
-                commandId: claim.commandId,
                 operations: plan.relatedWorkOperations,
                 supportsInitialRelatedWork: pin.supportsInitialRelatedWork,
                 events,
@@ -18722,7 +18717,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               },
               threadPolicyPins: [{ threadId, pin }],
               events: [...(yield* Ref.get(events)), ...(plan?.events ?? [])],
-              effects: [...(yield* Ref.get(effects)), ...(plan?.effects ?? [])],
+              effects: [
+                ...(yield* Ref.get(effects)).map((effect) => ({
+                  ...effect,
+                  commandId: claim.commandId,
+                })),
+                ...(plan?.effects ?? []),
+              ],
             });
             if (
               !committed.committed ||
