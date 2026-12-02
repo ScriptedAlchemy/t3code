@@ -7,7 +7,8 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
-import { loadProviderPlugins, ProviderPluginError } from "../plugins/providerPlugins.ts";
+import { loadProviderPlugins } from "../plugins/providerPlugins.ts";
+import { ProviderPluginError } from "../plugins/ProviderPluginError.ts";
 import { reserveProviderOwnership } from "../plugins/providerOwnership.ts";
 import { restoreProviderSecretFields } from "../settingsSecrets.ts";
 
