@@ -211,7 +211,7 @@ const settleRun = Effect.fn("ThreadContinuationProof.settleRun")(function* (
   yield* worker.drain();
 });
 
-export const checkThreadContinuationRuntime = Effect.gen(function* () {
+const checkThreadContinuationRuntime = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-thread-continuation-proof-" });
