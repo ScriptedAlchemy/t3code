@@ -350,7 +350,7 @@ export function layerWithRegistry<Error>(
   scenario: ReplayScenario,
   registryLayer: ReplayRegistryLayer<Error>,
   options: ReplayRuntimeOptions = {},
-) {
+): Layer.Layer<ReplayServices, Error | ReplayError> {
   const layerServerConfig = Layer.effect(
     ServerConfig.ServerConfig,
     makeReplayServerConfig(scenario.name).pipe(Effect.orDie),
