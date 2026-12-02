@@ -453,6 +453,9 @@ const make = Effect.gen(function* () {
                   ),
                 );
             }
+            // Browser destinations require an explicit approval bound to that exact field.
+            if (input.browserUse !== undefined)
+              return Effect.fail(new SecretRequestError({ reason: "ref_unavailable" }));
             return consume(input).pipe(
               Effect.flatMap((value) => {
                 values.set(input.ref, value);

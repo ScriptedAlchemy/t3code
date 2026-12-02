@@ -26,6 +26,7 @@ const settle = (work: Promise<unknown>) =>
 export class SessionControl {
   readonly agentId: string | null;
   private readonly onGenerationChange: () => void;
+  private readonly generationListeners = new Set<() => void>();
   private tail: Promise<unknown> = Promise.resolve();
   private latestHuman: {
     entry: { viewerId: string; key: string; input: unknown; run: (input: never) => Promise<void> };
@@ -48,6 +49,16 @@ export class SessionControl {
 
   get generation() {
     return this.epoch;
+  }
+
+  /** Lifetimes tied to control must end immediately, before queued work drains. */
+  subscribeGeneration(listener: () => void): () => void {
+    if (this.closed) {
+      listener();
+      return () => {};
+    }
+    this.generationListeners.add(listener);
+    return () => { this.generationListeners.delete(listener); };
   }
 
   private enqueue<A>(run: () => Promise<A>): Promise<A> {
@@ -86,6 +97,7 @@ export class SessionControl {
     this.owner = owner;
     this.epoch++;
     this.onGenerationChange();
+    for (const listener of this.generationListeners) listener();
   }
 
   private async action<A>(allowed: () => boolean, run: () => Promise<A>, deadlineMs?: number) {
@@ -208,6 +220,7 @@ export class SessionControl {
     if (!this.closed) {
       this.closed = true;
       this.changeOwner(null);
+      this.generationListeners.clear();
     }
     await this.tail;
   }
