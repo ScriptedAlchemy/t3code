@@ -30,7 +30,7 @@ import { telemetryChannel } from "../config.ts";
 import * as ManagedLimits from "./managedLimits.ts";
 import * as ManagedProviders from "./managedProviders.ts";
 import * as ManagedSettings from "./managedSettings.ts";
-import { ProviderPluginError } from "../plugins/providerPlugins.ts";
+import { ProviderPluginError } from "../plugins/ProviderPluginError.ts";
 
 export class ManagedPolicy extends Context.Service<
   ManagedPolicy,
