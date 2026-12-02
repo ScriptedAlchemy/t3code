@@ -445,8 +445,8 @@ This is a controlled-provider proof in packaged Linux Electron. It does not clai
 ## Browser and secret provider extension boundary
 
 The pilot's `web` artifacts contribute to T3's React interface. The embedded browser and the
-statically registered 1Password driver use separate host APIs. A federated vault, including
-LastPass, and browser action slots require the proposed host capabilities. See the
+statically registered 1Password driver use separate host APIs. Loading that 1Password driver as a
+federated vault, and browser action slots, require the proposed host capabilities. See the
 [architecture](../internals/01_architecture.md#browser-and-secret-provider-extension-boundary).
 
 Prove browser fill with an independently built vault artifact and the actual desktop and server
