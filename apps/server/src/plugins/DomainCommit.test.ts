@@ -371,6 +371,81 @@ function completionPlan(snapshot: FeatureDomainSnapshot, text: string): FeatureD
 }
 
 describe("domain command transactions", () => {
+  it.effect(
+    "rejects malformed plans and commits the submitted plan despite later plugin mutation",
+    () =>
+      Effect.gen(function* () {
+        const readingRelatedThread = yield* Deferred.make<void>();
+        const resumeRead = yield* Deferred.make<void>();
+        const payload = { count: 1 };
+        yield* Effect.gen(function* () {
+          const commits = yield* DomainCommit.DomainCommit;
+          yield* register({
+            ...domain(),
+            commands: [
+              defineFeatureDomainCommand({
+                localId: "record",
+                version: "1",
+                input: CommandInput,
+                output: Counter,
+                error: Schema.Never,
+                decide: ({ command }) =>
+                  Result.succeed({
+                    state: payload,
+                    events: [{ localId: "recorded", version: 1, payload }],
+                    intents: [
+                      { type: "relation.put", localId: "related", targetThreadId: relatedThreadId },
+                    ],
+                    jobs: [],
+                    result: command.taskKey === "malformed-plan" ? { count: Number.NaN } : payload,
+                  }),
+              }),
+            ],
+          });
+          yield* seedThreads;
+          const before = yield* readOutcome("malformed-plan");
+          const error = yield* commits
+            .execute(command("malformed-plan"), principal)
+            .pipe(Effect.flip);
+          expect(error.code).toBe("invalid-input");
+          expect(yield* readOutcome("malformed-plan")).toEqual(before);
+
+          const writer = yield* commits
+            .execute(command("submitted-plan"), principal)
+            .pipe(Effect.forkScoped);
+          yield* Deferred.await(readingRelatedThread);
+          payload.count = 99;
+          yield* Deferred.succeed(resumeRead, undefined);
+
+          expect(yield* Fiber.join(writer)).toMatchObject({ revision: 1, value: { count: 1 } });
+          const outcome = yield* readOutcome("submitted-plan");
+          expect(outcome.snapshot).toMatchObject({ revision: 1, state: { count: 1 } });
+          expect(outcome.observations).toMatchObject([{ event: { payload: { count: 1 } } }]);
+          expect(outcome.commands).toMatchObject([{ receipt: { value: { count: 1 } } }]);
+        }).pipe(
+          Effect.provide(
+            testLayer({
+              wrapStore: (delegate) => ({
+                ...delegate,
+                coreRevisions: (threadIds) =>
+                  delegate
+                    .coreRevisions(threadIds)
+                    .pipe(
+                      Effect.tap(() =>
+                        threadIds.includes(relatedThreadId)
+                          ? Deferred.succeed(readingRelatedThread, undefined).pipe(
+                              Effect.andThen(Deferred.await(resumeRead)),
+                            )
+                          : Effect.void,
+                      ),
+                    ),
+              }),
+            }),
+          ),
+        );
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("commits a routing domain with its core command and replays after unload", () =>
     Effect.gen(function* () {
       let rejectEnqueue = false;

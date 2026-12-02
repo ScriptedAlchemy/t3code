@@ -52,10 +52,7 @@ function freezeValue(value: unknown, seen = new WeakSet<object>()): void {
 const snapshotCodec = Schema.fromJsonString(FeatureDomainSnapshot);
 const encodeSnapshot = Schema.encodeSync(snapshotCodec);
 const decodeSnapshot = Schema.decodeSync(snapshotCodec);
-const planCodec = Schema.fromJsonString(FeatureDomainPlan);
 const decodeUnknownPlan = Schema.decodeUnknownSync(FeatureDomainPlan);
-const encodePlan = Schema.encodeSync(planCodec);
-const decodePlan = Schema.decodeSync(planCodec);
 const inputCodec = Schema.fromJsonString(PluginOperationJson);
 const encodeInput = Schema.encodeSync(inputCodec);
 const decodeInput = Schema.decodeSync(inputCodec);
@@ -87,6 +84,12 @@ export function freezeSnapshot(snapshot: FeatureDomainSnapshot): FeatureDomainSn
   const copy = decodeSnapshot(encodeSnapshot(snapshot));
   freezeValue(copy);
   return copy;
+}
+
+export function copyPlan(input: unknown): FeatureDomainPlan {
+  const plan = structuredClone(decodeUnknownPlan(input));
+  freezeValue(plan);
+  return plan;
 }
 
 export function copyCommandInput(
@@ -121,21 +124,19 @@ export interface DomainPlanInput {
   readonly commandVersion: string;
   readonly fingerprint: string;
   readonly logicalTime: string;
-  readonly plan: unknown;
+  readonly plan: FeatureDomainPlan;
   readonly taskClaim?: FeatureTaskClaim;
   readonly allowRelatedWork?: boolean;
 }
 
 export function compile(input: DomainPlanInput): CompiledDomainPlan {
-  const plan = decodePlan(encodePlan(decodeUnknownPlan(input.plan)));
-  freezeValue(plan);
+  const { plan, registration, snapshot } = input;
   if (
     input.allowRelatedWork !== true &&
     plan.intents.some((intent) => intent.type.startsWith("related-work."))
   ) {
     throw new Error("Related work requires a host thread-policy planner.");
   }
-  const { registration, snapshot } = input;
   const implementation = registration.domain;
   const validate = validatorsFor(implementation);
   validate.state(plan.state);
