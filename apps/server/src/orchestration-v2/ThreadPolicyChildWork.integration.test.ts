@@ -1893,3 +1893,73 @@ it.effect(
       }).pipe(Effect.provide(layerRuntime("child-work-legacy-initial", undefined, provider.layer)));
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
+
+it.effect("shows the plugin only the owned executions it can still control", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const seen: Array<Array<{ readonly key: string; readonly status: string }>> = [];
+    let round = 0;
+    yield* activate((input) => {
+      seen.push(
+        (input.relatedWork ?? []).flatMap((work) =>
+          work.executions.map((execution) => ({
+            key: execution.key,
+            status: execution.status,
+          })),
+        ),
+      );
+      const work = input.relatedWork?.find((entry) => entry.target.key === "review");
+      if (input.command.text === "create") {
+        return {
+          type: "augment",
+          plan: plan(1, [
+            { type: "related-work.create", key: "review", task: "Review the change" },
+          ]),
+        };
+      }
+      if (input.command.text.startsWith("enqueue-") && work !== undefined) {
+        return {
+          type: "augment",
+          plan: plan(decodeState(input.snapshot.state).count + 1, [
+            {
+              type: "related-work.enqueue",
+              target: work.target,
+              key: `follow-up-${round++}`,
+              text: "Review the follow-up",
+            },
+          ]),
+        };
+      }
+      return { type: "augment", plan: plan(decodeState(input.snapshot.state).count + 1, []) };
+    });
+    yield* createProject();
+    const created = create("child-work-settled");
+    yield* orchestrator.dispatch(created);
+    const parentId = created.threadId;
+    const childId = (yield* orchestrator.getThreadProjection(parentId)).subagents[0]!
+      .childThreadId!;
+    for (let index = 0; index < 3; index++) {
+      yield* orchestrator.dispatch(
+        send(parentId, `child-work:settled-enqueue-${index}`, `enqueue-${index}`),
+      );
+      const child = yield* orchestrator.getThreadProjection(childId);
+      const queued = child.runs.find((run) => run.policyWork?.key === `follow-up-${index}`)!;
+      yield* orchestrator.dispatch({
+        type: "queued-run.cancel",
+        commandId: CommandId.make(`child-work:settled-cancel-${index}`),
+        threadId: childId,
+        runId: queued.id,
+      });
+    }
+    const child = yield* orchestrator.getThreadProjection(childId);
+    assert.strictEqual(child.runs.filter((run) => run.status === "cancelled").length, 3);
+    seen.length = 0;
+    yield* orchestrator.dispatch(send(parentId, "child-work:settled-final", "anything-else"));
+    const visible = seen.at(-1) ?? [];
+    assert.deepEqual(
+      visible.filter((execution) => execution.status === "cancelled"),
+      [],
+      "Settled executions the plugin cannot control were sent to the plugin.",
+    );
+  }).pipe(Effect.provide(layerRuntime("child-work-settled")), Effect.scoped),
+);
