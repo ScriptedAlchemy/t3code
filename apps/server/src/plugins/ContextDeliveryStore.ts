@@ -76,7 +76,13 @@ export class ContextDeliveryStore extends Context.Service<
   }
 >()("t3/plugins/ContextDeliveryStore") {}
 
-const decodeRequest = Schema.decodeUnknownSync(Schema.fromJsonString(FeatureContextRequest));
+// The journal is host storage: it must read back any prompt the host admitted, so the
+// plugin-facing length cap on `text` does not apply here. Nothing reads the text back but tests.
+const JournalRequest = Schema.Struct({
+  ...FeatureContextRequest.fields,
+  text: Schema.String,
+});
+const decodeRequest = Schema.decodeUnknownSync(Schema.fromJsonString(JournalRequest));
 const decodePlan = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Array(ContextPlanEntry)));
 const isDeliveryError = Schema.is(ContextDeliveryError);
 const storageError = (cause: unknown) =>

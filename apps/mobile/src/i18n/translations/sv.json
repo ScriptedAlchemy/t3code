@@ -5844,5 +5844,9 @@
   "eb6a2c177ac3f61e": "Retry policy reset",
   "14d32d0496a2f21e": "This thread's policy is unavailable. Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
   "9cf2d437a1a5dbbd": "The policy change was refused.",
-  "a64efb376227230b": "Återställningen av policyn väntar på bekräftelse"
+  "a64efb376227230b": "Återställningen av policyn väntar på bekräftelse",
+  "7ad7abdc1372a10e": "Inbyggd chatt",
+  "73a19bc973ca1953": "Distributionens standard",
+  "b713182cc941adbc": "Distributionens standard (inte deklarerad av den här servern)",
+  "1b60aa553743c7ac": "Standardtrådtyp"
 }

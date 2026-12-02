@@ -2,6 +2,12 @@ import { msg, T, useGT, useMessages, Var } from "gt-react-native";
 import { useNavigation } from "@react-navigation/native";
 import { SettingsRow } from "./components/SettingsRow";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
+import {
+  matchingThreadPolicyDefaultChoice,
+  threadPolicyDefaultChoices,
+  threadPolicyDefaultLabel,
+  unmatchedThreadPolicyDefaultLabel,
+} from "@t3tools/client-runtime/thread-policy-default";
 import { readEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
 import { AppText as Text } from "../../components/ui/AppText";
@@ -59,6 +65,7 @@ const PAGE_PROJECT_KEYS: Record<SettingsPage, readonly ProjectScopedServerSettin
   threads: [
     "defaultThreadEnvMode",
     "defaultRuntimeMode",
+    "defaultThreadPolicySelection",
     "responseStreamingMode",
     "enableAgentBrowserAccess",
     "sidebarAutoSettleOnMerge",
@@ -285,6 +292,16 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
     targets.map((target) => target.environment.serverConfig.managedPolicy),
     m,
   );
+  const threadTypeChoices = threadPolicyDefaultChoices(reference?.environment.serverConfig);
+  const threadTypeSelection = reference?.settings.defaultThreadPolicySelection ?? null;
+  const threadTypeMatch =
+    reference === null || isMixed("defaultThreadPolicySelection")
+      ? undefined
+      : matchingThreadPolicyDefaultChoice(threadTypeChoices, threadTypeSelection);
+  const threadTypeUnmatched =
+    reference === null || isMixed("defaultThreadPolicySelection")
+      ? null
+      : unmatchedThreadPolicyDefaultLabel(threadTypeSelection, threadTypeChoices, m);
   const disabledFor = (key: string) =>
     disabled ||
     managed(key) !== undefined ||
@@ -370,6 +387,31 @@ function ServerSettingsDetail(props: { readonly page: SettingsPage }) {
                         disabledFor("defaultRuntimeMode") || choice.disabledReason !== undefined
                       }
                       onPress={() => write({ defaultRuntimeMode: choice.mode })}
+                    />
+                  ))}
+                </SettingsSection>
+                <SettingsSection
+                  title={gt("Default thread type")}
+                  footer={managed("defaultThreadPolicySelection")}
+                  trailing={
+                    pendingWrites === 0 && isMixed("defaultThreadPolicySelection") ? (
+                      <MixedValuesLabel projectSelected={projectSelected} />
+                    ) : null
+                  }
+                >
+                  {threadTypeUnmatched !== null ? (
+                    <Text className="px-2 text-sm text-foreground-muted android:px-4">
+                      {threadTypeUnmatched}
+                    </Text>
+                  ) : null}
+                  {threadTypeChoices.map((choice, index) => (
+                    <SettingsChoiceRow
+                      key={choice.id}
+                      label={threadPolicyDefaultLabel(choice, m)}
+                      selected={threadTypeMatch?.id === choice.id}
+                      separated={index > 0}
+                      disabled={disabledFor("defaultThreadPolicySelection")}
+                      onPress={() => write({ defaultThreadPolicySelection: choice.value })}
                     />
                   ))}
                 </SettingsSection>

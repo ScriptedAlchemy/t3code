@@ -9,6 +9,7 @@ import * as Schema from "effect/Schema";
 
 import { loadProviderPlugins, ProviderPluginError } from "../plugins/providerPlugins.ts";
 import { reserveProviderOwnership } from "../plugins/providerOwnership.ts";
+import { restoreProviderSecretFields } from "../settingsSecrets.ts";
 
 import {
   BUILT_IN_DRIVERS,
@@ -38,7 +39,14 @@ export const layer = Layer.unwrap(
         Effect.mapError((cause) => new ProviderPluginError({ stage: "selection", cause })),
       );
       const owners = yield* reserveProviderOwnership(selection);
-      return Layer.effect(ProviderDriverCatalog, loadProviderPlugins(selection, undefined, owners));
+      restoreProviderSecretFields(owners);
+      return Layer.effect(
+        ProviderDriverCatalog,
+        loadProviderPlugins(selection, undefined, owners).pipe(
+          // What a loaded artifact declared about its secrets must survive a later cold start.
+          Effect.tap((catalog) => reserveProviderOwnership(selection, catalog.owners)),
+        ),
+      );
     }
     // A newer host must not adopt an account ID reserved by an absent plugin.
     yield* reserveProviderOwnership({ format: 1, plugins: [] });
