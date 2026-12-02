@@ -72,26 +72,19 @@ export class ProviderDriverCatalog extends Context.Reference<{
 }) {}
 
 export function replaceGrokDriver(
-  catalog: typeof ProviderDriverCatalog.Service,
   replacement: typeof GrokDriver | undefined,
 ): typeof ProviderDriverCatalog.Service {
   const replace = <Driver extends { readonly driverKind: string }>(
     drivers: ReadonlyArray<Driver>,
     selected: Driver | undefined,
-  ): ReadonlyArray<Driver> => {
-    const seen = new Set<string>();
-    const next: Array<Driver> = [];
-    for (const driver of drivers) {
-      if (seen.has(driver.driverKind)) throw new Error("Duplicate provider driver identifier.");
-      seen.add(driver.driverKind);
-      if (driver.driverKind !== "grok") next.push(driver);
-      else if (selected !== undefined) next.push(selected);
-    }
-    return next;
-  };
+  ): ReadonlyArray<Driver> =>
+    drivers.flatMap((driver) => {
+      const resolved = driver.driverKind === "grok" ? selected : driver;
+      return resolved ? [resolved] : [];
+    });
   return {
-    drivers: replace(catalog.drivers, replacement),
-    usageDrivers: replace(catalog.usageDrivers, replacement),
+    drivers: replace(BUILT_IN_DRIVERS, replacement),
+    usageDrivers: replace(BUILT_IN_USAGE_DRIVERS, replacement),
   };
 }
 
@@ -127,7 +120,7 @@ const load = Effect.fn("ProviderDriverCatalog.load")(function* (
       // oxlint-disable-next-line t3code/no-inline-schema-compile -- This schema arrives from the remote and is compiled once during startup validation.
       return Schema.decodeEffect(driver.configSchema)(driver.defaultConfig()).pipe(
         Effect.mapError((cause) => new FederatedProviderError({ stage: "exports", cause })),
-        Effect.as(replaceGrokDriver(ProviderDriverCatalog.defaultValue(), driver)),
+        Effect.as(replaceGrokDriver(driver)),
       );
     },
     catch: (cause) => new FederatedProviderError({ stage: "exports", cause }),
@@ -145,7 +138,7 @@ export const layerFromRemote = (
       Effect.catch((error) =>
         Effect.logWarning("Configured Grok remote is unavailable; bundled Grok will not be used", {
           stage: error._tag === "FederatedProviderError" ? error.stage : "timeout",
-        }).pipe(Effect.as(replaceGrokDriver(ProviderDriverCatalog.defaultValue(), undefined))),
+        }).pipe(Effect.as(replaceGrokDriver(undefined))),
       ),
     ),
   );
