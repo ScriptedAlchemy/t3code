@@ -122,7 +122,7 @@ const assertUserMessage = (
   text: string,
 ) => {
   const message = projection.messages.find((item) => item.id === run.userMessageId);
-  NodeAssert.ok(message);
+  NodeAssert.ok(message, `The input for ${run.id} must be present in the projection.`);
   NodeAssert.equal(message.runId, run.id);
   NodeAssert.equal(message.role, "user");
   NodeAssert.equal(message.text, text);
@@ -417,11 +417,28 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
         NodeAssert.ok(queued);
         NodeAssert.equal(initial.status, acceptedStatus);
         assertProviderStart(child, initial, "Review the parent request: [fixture:hold]");
-        NodeAssert.equal(queued.userMessageId, state.stop.queuedMessageId);
-        NodeAssert.equal(queued.status, stopped ? "cancelled" : "queued");
-        NodeAssert.equal(queued.startedAt, null);
+        NodeAssert.equal(
+          queued.userMessageId,
+          state.stop.queuedMessageId,
+          "The owned follow-up must retain its original input identity.",
+        );
+        NodeAssert.equal(
+          queued.status,
+          stopped ? "cancelled" : "queued",
+          "Stop must cancel the exact queued follow-up.",
+        );
+        NodeAssert.equal(queued.startedAt, null, "The queued follow-up must never start.");
         if (phase === "missing-before-stop") NodeAssert.equal(queued.queueHeld, true);
-        assertUserMessage(child, queued, "Review the follow-up through the same owned child.");
+        if (stopped) {
+          NodeAssert.ok(
+            child.visibleTurnItems.every(
+              ({ item }) => item.type !== "user_message" || item.messageId !== queued.userMessageId,
+            ),
+            "The cancelled unsent follow-up must stay out of the conversation.",
+          );
+        } else {
+          assertUserMessage(child, queued, "Review the follow-up through the same owned child.");
+        }
 
         const proposals = {
           stop: await assertApproval(
