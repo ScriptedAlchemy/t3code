@@ -757,6 +757,107 @@ describe("coordinated plugin context", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("rejects context whose revalidation re-read a newer domain revision", () =>
+    Effect.gen(function* () {
+      const journaled = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const identity = { pluginId: "example/domain", domainId: "notes", scope };
+      const domain: FeatureDomainImplementation = {
+        declaration: {
+          localId: "notes",
+          stateVersion: 1,
+          commands: [{ localId: "set", version: "1" }],
+          events: [],
+          tasks: [],
+        },
+        state: Schema.Struct({ text: Schema.String }),
+        initialState: { text: "" },
+        commands: [],
+        events: [],
+        tasks: [],
+      };
+      let readDomain: FeatureContextInvocation["Service"]["readDomainSnapshot"] = () =>
+        Effect.die("Domain fixture has not been initialized.");
+      const { coordinator, store, domains, sql } = yield* harness(
+        [
+          source({
+            pluginId: identity.pluginId,
+            readDomainSnapshot: (domainId) => readDomain(domainId),
+            collect: () =>
+              Effect.gen(function* () {
+                const invocation = yield* FeatureContextInvocation;
+                const snapshot = yield* invocation.readDomainSnapshot(identity.domainId);
+                return [
+                  {
+                    ...item("derived", `Context derived from revision ${snapshot.revision}.`),
+                    sourceRevision: String(snapshot.revision),
+                  },
+                ];
+              }),
+            // A plugin that re-reads during revalidation must not launder the revision it collected.
+            revalidate: () =>
+              Effect.gen(function* () {
+                const invocation = yield* FeatureContextInvocation;
+                yield* invocation.readDomainSnapshot(identity.domainId);
+                return true;
+              }),
+          }),
+        ],
+        {
+          wrapStore: (store) => ({
+            ...store,
+            begin: (request, plan) =>
+              store.begin(request, plan).pipe(
+                Effect.tap(() => Deferred.succeed(journaled, undefined)),
+                Effect.tap(() => Deferred.await(resume)),
+              ),
+          }),
+        },
+      );
+      readDomain = () => domains.snapshot(identity, domain).pipe(Effect.orDie);
+      yield* domains.install(identity.pluginId, domain.declaration);
+      const persist = (revision: number, text: string) =>
+        sql.withTransaction(
+          domains.persist(
+            {
+              ...identity,
+              commandId: `set:${revision}`,
+              commandName: "set",
+              commandVersion: "1",
+              fingerprint: `set:${revision}`,
+              stateVersion: 1,
+              expectedRevision: revision - 1,
+              coreRevisions: [],
+              logicalTime: "2026-11-30T00:00:00.000Z",
+              eventIds: [],
+              plan: { state: { text }, events: [], intents: [], jobs: [], result: null },
+            },
+            0,
+          ),
+        );
+      yield* persist(1, "Original state.");
+      const sent: string[] = [];
+      const pending = yield* coordinator
+        .deliver(
+          input(),
+          (context) =>
+            Effect.sync(() => {
+              sent.push(context);
+            }),
+          classifyFailure,
+        )
+        .pipe(Effect.result, Effect.forkChild);
+      yield* Deferred.await(journaled);
+      yield* persist(2, "Changed state.");
+      yield* Deferred.succeed(resume, undefined);
+      const result = yield* Fiber.join(pending);
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) expect(result.failure).toMatchObject({ reason: "stale" });
+      expect(sent).toEqual([]);
+      expect((yield* store.read(scope)).every((receipt) => receipt.status === "unsent")).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect.each(["required", "optional"] as const)(
     "fences a changed domain relation after %s context was collected",
     (policy) =>
