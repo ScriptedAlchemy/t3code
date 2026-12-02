@@ -1,6 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   BUILTIN_CHAT_POLICY_BINDING,
+  CommandId,
   ORCHESTRATION_V2_WS_METHODS,
   type ThreadPolicyRebindRequest,
   type ThreadPolicyRebindResult,
@@ -20,6 +21,7 @@ import { getRouter } from "~/router";
 import {
   answerRpc,
   ENVIRONMENT_ID,
+  PROJECT_ID,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
@@ -51,66 +53,95 @@ const unavailablePolicy: ThreadPolicyState = {
   history: { entries: [], nextBeforeRevision: null },
 };
 
-it("keeps the reset disabled while the host rebinds an unavailable policy and clears it on success", async () => {
-  const thread = threadWithHistory("policy-recovery", 1);
-  using _environment = installFakeEnvironment([thread]);
-  __setClientSettingsForTests({
-    ...DEFAULT_CLIENT_SETTINGS,
-    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
-  });
-  const rebinds: ThreadPolicyRebindRequest[] = [];
-  const reply = Promise.withResolvers<void>();
-  let policy: ThreadPolicyState = unavailablePolicy;
-  using _policy = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadPolicy, () =>
-    Effect.succeed(policy),
-  );
-  using _rebind = answerRpc(
-    ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy,
-    (request: ThreadPolicyRebindRequest) =>
-      Effect.gen(function* () {
-        rebinds.push(request);
-        yield* Effect.promise(() => reply.promise);
-        policy = {
-          ...unavailablePolicy,
-          binding: { ...BUILTIN_CHAT_POLICY_BINDING, revision: 2 },
-          availability: { available: true },
-        };
-        const result: ThreadPolicyRebindResult = {
-          status: "committed",
-          commandId: request.commandId,
-          binding: { ...BUILTIN_CHAT_POLICY_BINDING, revision: 2 },
-          sequence: 1,
-          replayed: false,
-        };
-        return result;
-      }),
-  );
-  const router = getRouter(
-    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
-  );
-  await router.load();
-  await using _app = await render(<AppRoot router={router} />, {
-    // AppRoot owns the real router.
-    router: false,
-  });
+it.each([false, true])(
+  "clears the reset notice after confirmation (replayed: %s)",
+  async (replayed) => {
+    const thread = threadWithHistory(`policy-recovery-${replayed}`, 1);
+    using _environment = installFakeEnvironment([thread]);
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const rebinds: ThreadPolicyRebindRequest[] = [];
+    const reply = Promise.withResolvers<void>();
+    const binding = { ...BUILTIN_CHAT_POLICY_BINDING, revision: 2 };
+    const availablePolicy: ThreadPolicyState = {
+      ...unavailablePolicy,
+      binding,
+      availability: { available: true },
+    };
+    const savedRequest: ThreadPolicyRebindRequest = {
+      scope: { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID, threadId: thread.id },
+      commandId: CommandId.make("command:policy-reset-before-reload"),
+      expectedBindingRevision: 1,
+      selection: {
+        kind: BUILTIN_CHAT_POLICY_BINDING.kind,
+        configVersion: BUILTIN_CHAT_POLICY_BINDING.configVersion,
+        config: BUILTIN_CHAT_POLICY_BINDING.config,
+      },
+    };
+    const storageKey = "t3code:thread-policy-recovery";
+    using _storage = {
+      [Symbol.dispose]: () => localStorage.removeItem(storageKey),
+    };
+    if (replayed) {
+      localStorage.setItem(storageKey, JSON.stringify({ entries: [savedRequest] }));
+    }
+    let policy = replayed ? availablePolicy : unavailablePolicy;
+    using _policy = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadPolicy, () =>
+      Effect.succeed(policy),
+    );
+    using _rebind = answerRpc(
+      ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy,
+      (request: ThreadPolicyRebindRequest) =>
+        Effect.gen(function* () {
+          rebinds.push(request);
+          yield* Effect.promise(() => reply.promise);
+          policy = availablePolicy;
+          const result: ThreadPolicyRebindResult = {
+            status: "committed",
+            commandId: request.commandId,
+            binding,
+            sequence: 1,
+            replayed,
+          };
+          return result;
+        }),
+    );
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, {
+      // AppRoot owns the real router.
+      router: false,
+    });
 
-  const reset = page.getByRole("button", { name: "Reset to chat policy" });
-  await expect.element(page.getByText("This thread's policy is unavailable")).toBeVisible();
-  await reset.click();
-  await expect.element(page.getByRole("button", { name: "Retry policy reset" })).toBeDisabled();
+    const retry = page.getByRole("button", { name: "Retry policy reset" });
+    if (replayed) {
+      await expect.element(retry).toBeVisible();
+      await retry.click();
+    } else {
+      await expect.element(page.getByText("This thread's policy is unavailable")).toBeVisible();
+      await page.getByRole("button", { name: "Reset to chat policy" }).click();
+    }
+    await expect.element(retry).toBeDisabled();
 
-  reply.resolve();
-  await expect
-    .element(page.getByText("This thread's policy is unavailable"))
-    .not.toBeInTheDocument();
-  expect(rebinds).toHaveLength(1);
-  expect(rebinds[0]).toMatchObject({
-    scope: { environmentId: ENVIRONMENT_ID, threadId: thread.id },
-    expectedBindingRevision: 1,
-    selection: {
-      kind: { pluginId: "t3.chat", localId: "chat", contractVersion: "1" },
-      configVersion: 1,
-      config: {},
-    },
-  });
-});
+    reply.resolve();
+    await expect
+      .element(page.getByText("This thread's policy is unavailable"))
+      .not.toBeInTheDocument();
+    await expect.element(retry).not.toBeInTheDocument();
+    expect(rebinds).toHaveLength(1);
+    if (replayed) expect(rebinds).toEqual([savedRequest]);
+    expect(rebinds[0]).toMatchObject({
+      scope: { environmentId: ENVIRONMENT_ID, threadId: thread.id },
+      expectedBindingRevision: 1,
+      selection: {
+        kind: { pluginId: "t3.chat", localId: "chat", contractVersion: "1" },
+        configVersion: 1,
+        config: {},
+      },
+    });
+  },
+);

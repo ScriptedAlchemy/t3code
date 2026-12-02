@@ -43,6 +43,7 @@ import { featureNodeShares } from "../src/plugins/featureShares.ts";
 import { loadNodePluginArtifact } from "../src/plugins/nodeArtifact.ts";
 import {
   PluginPolicyProofError,
+  approvalScopes,
   assert,
   environmentId,
   projectId,
@@ -87,7 +88,6 @@ const decodeState = Schema.decodeUnknownEffect(ThreadContinuationState);
 const checkpointPrefix = "T3_PLUGIN_RECOVERY_CHECKPOINT ";
 const ordinaryThreadId = ThreadId.make("plugin-process-recovery:ordinary");
 const approvalThreadId = ThreadId.make("plugin-process-recovery:approval");
-const scopes = ["orchestration:read", "orchestration:operate"];
 const principal = "plugin-process-recovery-user";
 const scope = { environmentId, projectId, threadId: approvalThreadId };
 
@@ -129,7 +129,7 @@ const readWork = Effect.fn("PluginProcessRecovery.readWork")(function* (threadId
 
 const findProposal = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
-  const proposals = yield* orchestrator.listThreadPolicyApprovals({ scope }, scopes);
+  const proposals = yield* orchestrator.listThreadPolicyApprovals({ scope }, approvalScopes);
   yield* assert("at-most-one-captured-decision", () => NodeAssert.ok(proposals.length <= 1));
   return proposals[0] ?? null;
 });
@@ -217,7 +217,7 @@ const runChild = Effect.fn("PluginProcessRecovery.runChild")(function* (input: {
         );
         const accepted = yield* orchestrator.respondThreadPolicyApproval(
           request,
-          scopes,
+          approvalScopes,
           principal,
         );
         yield* assert("approval-commits-the-original-captured-decision", () =>
@@ -226,12 +226,12 @@ const runChild = Effect.fn("PluginProcessRecovery.runChild")(function* (input: {
       } else {
         const recovered = yield* orchestrator.recoverThreadPolicyApproval(
           request,
-          scopes,
+          approvalScopes,
           principal,
         );
         const replayed = yield* orchestrator.respondThreadPolicyApproval(
           request,
-          scopes,
+          approvalScopes,
           principal,
         );
         yield* assert("lost-approval-response-recovers-and-replays-its-exact-receipt", () => {
@@ -345,11 +345,14 @@ export const checkPluginProcessRecovery = Effect.gen(function* () {
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-plugin-process-recovery-" });
   const filename = path.join(directory, "state.sqlite");
   const artifact = yield* acquireThreadContinuationArtifacts(0);
+  const [observationPhase, proposalPhase, approvalPhase, recoveryPhase] = Phase.literals;
   const input = { directory, filename, artifactEntry: artifact.entry };
-  const captured = yield* runPhase({ ...input, phase: "observations-committed" });
-  const proposed = yield* runPhase({ ...input, phase: "proposal-committed" });
-  const approved = yield* runPhase({ ...input, phase: "approval-committed" });
-  const recovered = yield* runPhase({ ...input, phase: "recovered" });
+  const [captured, proposed, approved, recovered] = yield* Effect.all([
+    runPhase({ ...input, phase: observationPhase }),
+    runPhase({ ...input, phase: proposalPhase }),
+    runPhase({ ...input, phase: approvalPhase }),
+    runPhase({ ...input, phase: recoveryPhase }),
+  ]);
   yield* assert("fresh-processes-preserve-observations-plans-and-exact-followup-identities", () => {
     const checkpoints = [captured, proposed, approved, recovered];
     NodeAssert.equal(new Set(checkpoints.map((entry) => entry.pid)).size, checkpoints.length);
