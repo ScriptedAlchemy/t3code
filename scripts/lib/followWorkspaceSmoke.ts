@@ -23,7 +23,12 @@ import { acquireSmokeClient } from "./packagedSmokeClient.ts";
 class FollowWorkspaceSmokeError extends Schema.TaggedError<FollowWorkspaceSmokeError>()(
   "FollowWorkspaceSmokeError",
   { stage: Schema.String, cause: Schema.Defect() },
-) {}
+) {
+  override get message() {
+    const detail = this.cause instanceof Error ? this.cause.message : String(this.cause);
+    return `${this.stage}: ${detail}`;
+  }
+}
 
 const encodeEvidence = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -77,25 +82,33 @@ const checkFollowWorkspace = Effect.fn("FollowWorkspaceSmoke.check")(function* (
     policySelection: BUILTIN_CHAT_POLICY_BINDING,
   });
   const projection = () => client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({ threadId });
-  const waitProjection = (accepts: (value: OrchestrationV2ThreadProjection) => boolean) =>
-    client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({ threadId }).pipe(
+  type ProviderWorkType = OrchestrationV2ThreadProjection["turnItems"][number]["type"];
+  const waitForProviderWork = (itemType: ProviderWorkType) => {
+    const missingWork = (cause: string) =>
+      new FollowWorkspaceSmokeError({
+        stage: `await committed ${itemType} with all provider runs completed`,
+        cause,
+      });
+    return client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({ threadId }).pipe(
       Stream.mapEffect((event) =>
         event.kind === "snapshot" ? Effect.succeed(event.projection) : projection(),
       ),
-      Stream.filter(accepts),
+      Stream.filter(
+        (value) =>
+          value.turnItems.some((item) => item.type === itemType) &&
+          value.runs.length > 0 &&
+          value.runs.every((item) => item.status === "completed"),
+      ),
       Stream.runHead,
       Effect.flatMap((result) =>
-        Effect.fromOption(
-          result,
-          () =>
-            new FollowWorkspaceSmokeError({
-              stage: "await committed provider work",
-              cause: threadId,
-            }),
-        ),
+        Effect.fromOption(result, () => missingWork("The thread subscription ended.")),
       ),
-      Effect.timeout("60 seconds"),
+      Effect.timeoutOrElse({
+        duration: "60 seconds",
+        orElse: () => Effect.fail(missingWork("The thread projection timed out.")),
+      }),
     );
+  };
   const run = Effect.runPromiseWith(yield* Effect.context<never>());
   const evidence = yield* Effect.tryPromise({
     try: async () => {
@@ -103,107 +116,175 @@ const checkFollowWorkspace = Effect.fn("FollowWorkspaceSmoke.check")(function* (
       const editor = page.getByTestId("composer-editor");
       const panel = page.getByTestId("federated-follow-panel");
       const resource = panel.getByTestId("follow-resource");
+      const rightPanelToggle = page.getByRole("button", {
+        name: "Toggle right panel",
+        exact: true,
+      });
+      const commandAttachment = editor.getByRole("button", {
+        name: /^File attachment, command-Context\.txt,/,
+      });
       const screenshot = (name: string) =>
         page.screenshot({ path: path.join(options.artifactsDir, name) });
       const openFollow = async () => {
-        const add = page.getByRole("button", { name: "Add panel surface", exact: true });
-        if (await add.isVisible()) {
-          await add.click();
-          await page.getByRole("menuitem", { name: "Follow", exact: true }).click();
-        } else {
-          await page
-            .getByLabel("Open a surface", { exact: true })
-            .getByRole("button", { name: "Follow", exact: true })
-            .click();
+        if ((await rightPanelToggle.getAttribute("aria-pressed")) !== "true") {
+          await rightPanelToggle.click();
         }
-        await panel.waitFor({ state: "visible" });
+        await page.getByRole("button", { name: "Add panel surface", exact: true }).click();
+        await page.getByRole("menuitem", { name: "Follow", exact: true }).click();
+        await panel.describe("Follow pane after selecting Follow from the add menu").waitFor();
       };
-      const send = async (stage: "file" | "diff" | "command", type: string) => {
+      const send = async (stage: "file" | "diff" | "command", type: ProviderWorkType) => {
         await editor.fill(`[fixture:follow:${stage}]`);
         await page.getByRole("button", { name: "Submit message", exact: true }).click();
-        return run(
-          waitProjection(
-            (value) =>
-              value.turnItems.some((item) => item.type === type) &&
-              value.runs.length > 0 &&
-              value.runs.every((item) => item.status === "completed"),
-          ),
-        );
+        return run(waitForProviderWork(type));
       };
 
       options.onStep("opening the emitted Follow pane in the packaged client");
       await page.goto(`t3code://app/#/${environmentId}/${threadId}`);
-      await editor.waitFor({ state: "visible" });
-      const toggle = page.getByRole("button", { name: "Toggle right panel", exact: true });
-      if ((await toggle.getAttribute("aria-pressed")) !== "true") await toggle.click();
+      await editor.describe("composer for the seeded Follow thread").waitFor();
       await openFollow();
-      await panel.getByTestId("follow-empty").waitFor({ state: "visible" });
+      await panel
+        .getByTestId("follow-empty")
+        .describe("Follow waiting for agent activity")
+        .waitFor();
       await screenshot("follow-before.png");
 
       options.onStep("following a real provider file event and pausing on inspection");
       await send("file", "file_search");
-      await resource.getByText("FOLLOW_FILE_BEFORE", { exact: false }).first().waitFor();
+      await resource
+        .getByText("FOLLOW_FILE_BEFORE", { exact: false })
+        .first()
+        .describe("file contents from the provider's file search")
+        .waitFor();
       await screenshot("follow-file.png");
       await resource.hover();
       await page.mouse.wheel(0, 240);
       await page
         .locator('[data-testid="federated-follow-panel"][data-follow-mode="paused"]')
+        .describe("Follow paused after scrolling the file preview")
         .waitFor();
 
       options.onStep("keeping inspected content while the provider records a new diff");
       await send("diff", "file_change");
-      await panel.getByTestId("follow-new-activity").waitFor();
-      await resource.getByText("FOLLOW_FILE_BEFORE", { exact: false }).first().waitFor();
-      NodeAssert.equal(await resource.getByText("FOLLOW_DIFF_AFTER", { exact: false }).count(), 0);
+      await panel
+        .getByTestId("follow-new-activity")
+        .describe("new activity indicator after a diff arrives while paused")
+        .waitFor();
+      await resource
+        .getByText("FOLLOW_FILE_BEFORE", { exact: false })
+        .first()
+        .describe("original file contents retained while Follow is paused")
+        .waitFor();
+      NodeAssert.equal(
+        await resource.getByText("FOLLOW_DIFF_AFTER", { exact: false }).count(),
+        0,
+        "The new diff must stay out of the paused file preview.",
+      );
       await screenshot("follow-paused.png");
       await panel.getByTestId("follow-toggle").click();
-      await resource.getByText("FOLLOW_DIFF_AFTER", { exact: false }).first().waitFor();
+      await resource
+        .getByText("FOLLOW_DIFF_AFTER", { exact: false })
+        .first()
+        .describe("hydrated diff contents after resuming Follow")
+        .waitFor();
       await screenshot("follow-diff.png");
 
       options.onStep("pinning a hydrated diff while the next provider command completes");
       await panel.getByTestId("follow-pin").click();
       await page
         .locator('[data-testid="federated-follow-panel"][data-follow-mode="pinned"]')
+        .describe("Follow in pinned mode after pinning the diff")
         .waitFor();
       const completed = await send("command", "command_execution");
-      await panel.getByTestId("follow-new-activity").waitFor();
-      await resource.getByText("FOLLOW_DIFF_AFTER", { exact: false }).first().waitFor();
+      await panel
+        .getByTestId("follow-new-activity")
+        .describe("new activity indicator after a command finishes while pinned")
+        .waitFor();
+      await resource
+        .getByText("FOLLOW_DIFF_AFTER", { exact: false })
+        .first()
+        .describe("diff contents retained while the completed command is available")
+        .waitFor();
       await screenshot("follow-pinned.png");
       await panel.getByTestId("follow-toggle").click();
-      await resource.getByText("FOLLOW_COMMAND_OUTPUT", { exact: false }).first().waitFor();
+      await resource
+        .getByText("FOLLOW_COMMAND_OUTPUT", { exact: false })
+        .first()
+        .describe("latest command output after resuming from the pinned diff")
+        .waitFor();
       await panel.getByTestId("follow-pin").click();
 
       options.onStep("attaching the inspected command to an existing draft without sending");
       const draft = "Explain the command result before changing anything.";
       await editor.fill(draft);
       await panel.getByTestId("follow-attach").click();
-      await panel.getByTestId("follow-attachment-status").getByText("Attached to draft").waitFor();
-      await editor
-        .getByRole("button", { name: /^File attachment, command-Context\.txt,/ })
+      await panel
+        .getByTestId("follow-attachment-status")
+        .getByText("Attached to draft")
+        .describe("confirmation that Follow attached the command context to the draft")
         .waitFor();
-      NodeAssert.ok((await editor.innerText()).includes(draft));
+      await commandAttachment.describe("command context attachment in the composer").waitFor();
+      NodeAssert.ok(
+        (await editor.innerText()).includes(draft),
+        "Attaching the command context must preserve the typed draft.",
+      );
       const attached = await run(projection());
-      NodeAssert.equal(attached.messages.filter((item) => item.role === "user").length, 3);
-      NodeAssert.equal(attached.runs.length, completed.runs.length);
+      NodeAssert.equal(
+        attached.messages.filter((item) => item.role === "user").length,
+        3,
+        "Attaching the command context must not commit another user message.",
+      );
+      NodeAssert.equal(
+        attached.runs.length,
+        completed.runs.length,
+        "Attaching the command context must not start another provider run.",
+      );
       await screenshot("follow-attached.png");
-      await editor.getByRole("button", { name: /^File attachment, command-Context\.txt,/ }).click();
-      const preview = page.getByRole("dialog", { name: "command-Context.txt", exact: true });
+      await commandAttachment.click();
+      const preview = page
+        .getByRole("dialog", { name: "command-Context.txt", exact: true })
+        .describe("preview dialog for the command context attachment");
       await preview.waitFor();
-      await preview.getByText("FOLLOW_COMMAND_OUTPUT", { exact: true }).first().waitFor();
-      await preview.getByText(`${environmentId} / ${threadId}`, { exact: true }).first().waitFor();
+      await preview
+        .getByText("FOLLOW_COMMAND_OUTPUT", { exact: true })
+        .first()
+        .describe("recorded command output written into the attachment")
+        .waitFor();
+      await preview
+        .getByText(`${environmentId} / ${threadId}`, { exact: true })
+        .first()
+        .describe("source environment and thread written into the attachment")
+        .waitFor();
       await screenshot("follow-attachment-content.png");
       await preview.getByRole("button", { name: "Close", exact: true }).click();
-      await preview.waitFor({ state: "hidden" });
+      await preview.describe("command context preview after dismissing it").waitFor({
+        state: "hidden",
+      });
 
       options.onStep("closing and reopening Follow while retaining the composer draft");
       await page.getByRole("button", { name: "Close Follow", exact: true }).click();
-      await panel.waitFor({ state: "detached" });
+      await panel.describe("Follow pane after closing its tab").waitFor({ state: "detached" });
+      await page
+        .getByRole("button", { name: "Toggle right panel", exact: true, pressed: false })
+        .describe("collapsed right panel after closing its last tab")
+        .waitFor();
       await openFollow();
-      await resource.getByText("FOLLOW_COMMAND_OUTPUT", { exact: false }).first().waitFor();
-      NodeAssert.equal(await panel.getAttribute("data-follow-mode"), "following");
-      NodeAssert.ok((await editor.innerText()).includes(draft));
-      await editor
-        .getByRole("button", { name: /^File attachment, command-Context\.txt,/ })
+      await resource
+        .getByText("FOLLOW_COMMAND_OUTPUT", { exact: false })
+        .first()
+        .describe("latest recorded command output after reopening Follow")
+        .waitFor();
+      NodeAssert.equal(
+        await panel.getAttribute("data-follow-mode"),
+        "following",
+        "Reopening Follow must resume following.",
+      );
+      NodeAssert.ok(
+        (await editor.innerText()).includes(draft),
+        "Closing and reopening Follow must preserve the typed draft.",
+      );
+      await commandAttachment
+        .describe("draft attachment retained after reopening Follow")
         .waitFor();
       await screenshot("follow-reopened.png");
       return {

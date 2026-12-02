@@ -525,6 +525,7 @@ try {
             step = current;
           },
         });
+        step = "verifying the packaged Follow UI artifacts and CSS";
         const followManifestUrl = "t3code://app/federation/follow/mf-manifest.json";
         const followManifest = (await (await requireResponse(followManifestUrl)).json()) as {
           metaData: { remoteEntry: { path: string; name: string } };
@@ -542,7 +543,10 @@ try {
           ...followUi.assets.css.sync,
         ]) {
           const url = new URL(asset, followManifestUrl).href;
-          NodeAssert.ok(url.startsWith("t3code://app/federation/follow/"));
+          NodeAssert.ok(
+            url.startsWith("t3code://app/federation/follow/"),
+            `The Follow artifact must stay under the packaged Follow base: ${url}`,
+          );
           await requireResponse(url);
         }
         console.log(
