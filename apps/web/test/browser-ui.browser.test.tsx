@@ -41,6 +41,7 @@ const mocks = vi.hoisted(() => ({
   reload: vi.fn(async (_tabId: string) => {}),
   streamNavigate: vi.fn((_url: string) => true),
   streamReload: vi.fn(() => true),
+  streamTakeControl: vi.fn(() => true),
 }));
 
 vi.mock(import("~/state/session"), async (original) => {
@@ -154,6 +155,7 @@ function PreviewFixture(props: {
   const stream = useRef<ServerBrowserHandle | null>({
     navigate: mocks.streamNavigate,
     reload: mocks.streamReload,
+    takeControl: mocks.streamTakeControl,
     history: () => {},
     stopLoading: () => {},
     viewport: () => {},
@@ -281,15 +283,22 @@ it("loads an independent browser action into the real preview chrome and revokes
   if (!streamed) throw new Error("expected the new stream controller");
   mocks.streamReload.mockReturnValue(false);
   expect(await streamed.actions.reload()).toEqual({ status: "refused", reason: "not-controlling" });
-  await screen.rerender(view(true, "other"));
-  await expect.element(screen.getByRole("button", { name: "Reload", exact: true })).toBeDisabled();
-  await page.screenshot({ path: "__screenshots__/browser-plugin-observer.png" });
+  // Another viewer holds control: the first click takes control and runs the action,
+  // so the button stays enabled instead of demanding a second click.
   mocks.streamReload.mockReturnValue(true);
+  mocks.streamTakeControl.mockClear();
+  await screen.rerender(view(true, "other"));
+  const reload = screen.getByRole("button", { name: "Reload", exact: true });
+  await expect.element(reload).toBeEnabled();
+  await userEvent.click(reload);
+  expect(mocks.streamTakeControl).toHaveBeenCalledTimes(1);
+  expect(mocks.streamReload).toHaveBeenCalledTimes(3);
+  await page.screenshot({ path: "__screenshots__/browser-plugin-observer.png" });
   await screen.rerender(view(true, "human", "de"));
   await expect.element(screen.getByRole("button", { name: "Testseite öffnen" })).toBeEnabled();
   await userEvent.click(screen.getByRole("button", { name: "Neu laden" }));
   await expect.element(screen.getByRole("status")).toHaveTextContent("Browseraktion angefordert");
-  expect(mocks.streamReload).toHaveBeenCalledTimes(3);
+  expect(mocks.streamReload).toHaveBeenCalledTimes(4);
   await screen.rerender(view(false, "human"));
   expect(await streamed.actions.reload()).toEqual({ status: "refused", reason: "inactive" });
   await screen.unmount();
