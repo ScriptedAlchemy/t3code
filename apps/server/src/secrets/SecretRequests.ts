@@ -113,7 +113,12 @@ export class SecretRequests extends Context.Service<
       readonly turnItemId: string;
     }) => Effect.Effect<Option.Option<SecretRef>>;
     /** Legacy typed values only; external approvals must stay scoped through a privileged sink. */
-    readonly consume: (input: ConsumptionInput) => Effect.Effect<string, SecretRequestError>;
+    /** The legacy typed path reads and deletes in one step, so it binds no destination. */
+    readonly consume: (input: {
+      readonly ref: SecretRef;
+      readonly projectId: ProjectId;
+      readonly caller?: McpThreadCaller | undefined;
+    }) => Effect.Effect<string, SecretRequestError>;
     /** `sink` receives, per input, the destination its approval is bound to. */
     readonly withConsumed: <A, E, R>(
       inputs: ReadonlyArray<ConsumptionInput>,
