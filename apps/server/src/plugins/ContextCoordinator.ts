@@ -18,6 +18,7 @@ import type * as Scope from "effect/Scope";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ContextRegistry from "./ContextRegistry.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
+import { canonicalJson } from "./DomainPlanner.ts";
 
 export class ContextPreparationError extends Schema.TaggedError<
   ContextPreparationError,
@@ -81,6 +82,7 @@ interface Collected {
   readonly registration: ContextRegistry.ContextRegistration;
   readonly items: ReadonlyArray<FeatureContextItem>;
   readonly reads: Map<string, ContextDeliveryStore.ContextSourceRevision>;
+  readonly inconsistent: { value: boolean };
 }
 
 const decodeItems = Schema.decodeEffect(FeatureContextItems);
@@ -113,12 +115,17 @@ export const layer = Layer.effect(
 
     const makeRequest = Effect.fn("ContextCoordinator.makeRequest")(function* (input: ContextTurn) {
       const { threadId, projectId, ...turn } = input;
+      // The prompt's size only matters to a plugin that will receive it. Without a contributor for
+      // this phase nothing reads the text, and the replay key does not include it, so the host's
+      // own input limit governs and the plugin-facing cap must not reject the turn.
+      const shown = hasContributorsFor(input.phase);
       const request = yield* decodeRequest({
         ...turn,
+        text: shown ? input.text : "",
         scope: { environmentId, projectId, threadId },
       }).pipe(Effect.mapError(() => new ContextPreparationError({ reason: "invalid-input" })));
       Object.freeze(request.scope);
-      return Object.freeze(request);
+      return Object.freeze(shown ? request : { ...request, text: input.text });
     });
 
     const call = <A>(
@@ -126,23 +133,34 @@ export const layer = Layer.effect(
       request: FeatureContextRequest,
       effect: Effect.Effect<A, ContextCallbackError, FeatureContextInvocation | Scope.Scope>,
       reads: Map<string, ContextDeliveryStore.ContextSourceRevision>,
+      inconsistent: { value: boolean },
     ) => {
       const invocation = registration.invocation(request);
       // A contributor cannot hide changes to host-owned snapshots behind another slow contributor.
+      // The first read of a domain is the revision its items were built from; a later read that
+      // disagrees means the contributor saw two states, so the entry is stale rather than re-fenced.
       const bound = {
         ...invocation,
         readDomainSnapshot: (domainId: string) =>
           invocation.readDomainSnapshot(domainId).pipe(
             Effect.tap((snapshot) =>
               Effect.sync(() => {
-                reads.set(domainId, {
+                const source: ContextDeliveryStore.ContextSourceRevision = {
                   pluginId: registration.pluginId,
                   domainId,
                   threadId: request.scope.threadId,
                   revision: snapshot.revision,
                   stateVersion: snapshot.stateVersion,
                   relations: snapshot.relations,
-                });
+                };
+                const recorded = reads.get(domainId);
+                if (recorded === undefined) reads.set(domainId, source);
+                else if (
+                  recorded.revision !== source.revision ||
+                  recorded.stateVersion !== source.stateVersion ||
+                  canonicalJson(recorded.relations) !== canonicalJson(source.relations)
+                )
+                  inconsistent.value = true;
               }),
             ),
           ),
@@ -205,6 +223,7 @@ export const layer = Layer.effect(
         if (!entry.declaration.phases.includes(request.phase)) continue;
         const registration = registry.get(entry.pluginId, entry.declaration.localId);
         const reads = new Map<string, ContextDeliveryStore.ContextSourceRevision>();
+        const inconsistent = { value: false };
         const contribution =
           registration === undefined || registration.releaseId !== entry.releaseId
             ? Effect.fail(
@@ -218,6 +237,7 @@ export const layer = Layer.effect(
                   request,
                 ),
                 reads,
+                inconsistent,
               ).pipe(
                 Effect.flatMap(decodeItems),
                 Effect.flatMap((items) =>
@@ -241,7 +261,7 @@ export const layer = Layer.effect(
                       }),
                   }),
                 ),
-                Effect.map((items) => ({ registration, items, reads })),
+                Effect.map((items) => ({ registration, items, reads, inconsistent })),
               );
         const result = yield* Effect.result(contribution);
         if (result._tag === "Failure") {
@@ -305,8 +325,14 @@ export const layer = Layer.effect(
             items,
           ),
           entry.reads,
+          entry.inconsistent,
         ).pipe(Effect.result);
-        if (result._tag === "Failure" || result.success !== true || !registration.isCurrent()) {
+        if (
+          result._tag === "Failure" ||
+          result.success !== true ||
+          entry.inconsistent.value ||
+          !registration.isCurrent()
+        ) {
           if (registration.declaration.policy === "required")
             return yield* new ContextPreparationError({
               reason: "stale",
@@ -314,7 +340,7 @@ export const layer = Layer.effect(
             });
           continue;
         }
-        valid.push({ registration, items, reads: entry.reads });
+        valid.push({ ...entry, items });
       }
       if (!(yield* input.isCurrent)) return yield* new ContextPreparationError({ reason: "stale" });
       return { request, valid };
@@ -374,7 +400,7 @@ export const layer = Layer.effect(
                       input.onPrepared?.(deliveryId);
                       const admitted: Collected[] = [];
                       for (const entry of valid) {
-                        const { registration, items, reads } = entry;
+                        const { registration, items, reads, inconsistent } = entry;
                         const result = yield* call(
                           registration,
                           prepared.request,
@@ -386,10 +412,12 @@ export const layer = Layer.effect(
                             items,
                           ),
                           reads,
+                          inconsistent,
                         ).pipe(Effect.result);
                         if (
                           result._tag === "Failure" ||
                           result.success !== true ||
+                          inconsistent.value ||
                           !registration.isCurrent()
                         ) {
                           if (registration.declaration.policy === "required")
