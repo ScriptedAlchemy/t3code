@@ -92,12 +92,16 @@ const taskDeclaration = {
 
 function domain(
   onDecision: (input: FeatureDomainDecisionInput<typeof CommandInput.Type>) => void = () => {},
+  extraCommands: Record<string, () => Result.Result<FeatureDomainPlan, never>> = {},
 ): FeatureDomainImplementation {
   return {
     declaration: {
       localId: domainId,
       stateVersion: 1,
-      commands: [{ localId: "record", version: "1" }],
+      commands: [
+        { localId: "record", version: "1" },
+        ...Object.keys(extraCommands).map((localId) => ({ localId, version: "1" })),
+      ],
       events: [{ localId: "recorded", version: 1 }],
       tasks: [taskDeclaration],
     },
@@ -140,6 +144,16 @@ function domain(
           } satisfies FeatureDomainPlan);
         },
       }),
+      ...Object.entries(extraCommands).map(([localId, decide]) =>
+        defineFeatureDomainCommand({
+          localId,
+          version: "1",
+          input: Schema.Struct({}),
+          output: Counter,
+          error: Schema.Never,
+          decide,
+        }),
+      ),
     ],
     events: [{ localId: "recorded", version: 1, payload: Counter }],
     tasks: [
@@ -752,6 +766,56 @@ describe("domain command transactions", () => {
           .pipe(Effect.flip)).code,
       ).toBe("invalid-scope");
       expect(yield* readOutcome("cross-project", "wrong-environment")).toEqual(before);
+    }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
+
+  it.effect("lets a thread drop its relation to a deleted thread", () =>
+    Effect.gen(function* () {
+      const commits = yield* DomainCommit.DomainCommit;
+      const sink = yield* EventSink.EventSinkV2;
+      const related = thread(relatedThreadId);
+      yield* register(
+        domain(() => {}, {
+          remove: () =>
+            Result.succeed({
+              state: { count: 0 },
+              events: [],
+              intents: [{ type: "relation.remove", localId: "related" }],
+              jobs: [],
+              result: { count: 0 },
+            } satisfies FeatureDomainPlan),
+        }),
+      );
+      yield* seedThreads;
+      yield* commits.execute(command("relate"), principal);
+      expect(yield* commits.snapshot({ pluginId, domainId, scope })).toMatchObject({
+        relations: [{ localId: "related", targetThreadId: relatedThreadId }],
+      });
+      yield* sink.commitCommand({
+        commandId: CommandId.make("delete-related"),
+        threadId: relatedThreadId,
+        commandType: "thread.delete",
+        acceptedAt: now,
+        events: [
+          {
+            id: EventId.make("deleted:related"),
+            type: "thread.deleted",
+            threadId: relatedThreadId,
+            providerInstanceId: related.providerInstanceId,
+            occurredAt: now,
+            payload: { ...related, deletedAt: now, updatedAt: now },
+          },
+        ],
+        effects: [],
+      });
+      const reply = yield* commits.execute(
+        command("drop-relation", {}, { commandName: "remove", commandVersion: "1" }),
+        principal,
+      );
+      expect(reply.replayed).toBe(false);
+      expect(yield* commits.snapshot({ pluginId, domainId, scope })).toMatchObject({
+        relations: [],
+      });
     }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
 });

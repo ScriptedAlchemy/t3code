@@ -867,7 +867,9 @@ const layerBase: Layer.Layer<
           const featureCancelled =
             featureDomains !== undefined &&
             (input.commandType === "thread.stop" || input.commandType === "thread.delete")
-              ? yield* featureDomains.cancelThreadWork(input.threadId)
+              ? yield* featureDomains.cancelThreadWork(input.threadId, {
+                  deleted: input.commandType === "thread.delete",
+                })
               : [];
           // A Stop that changes nothing can still queue the stop of its delegated tasks.
           const sequence =
