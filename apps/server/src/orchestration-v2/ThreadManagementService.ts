@@ -42,6 +42,7 @@ import {
   RunId,
   type ScheduledTaskId,
   ThreadId,
+  ThreadPolicyRefusal,
   type TurnItemId,
 } from "@t3tools/contracts";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
@@ -648,6 +649,7 @@ const SETTLE_AFTER_RUN_WAIT_MS = 24 * 60 * 60 * 1_000;
 const FORCE_STOP_REASON = "Force stopped by user";
 const FORCE_STOP_RELEASE_WAIT = "10 seconds";
 const isForceStopThreadError = Schema.is(OrchestrationV2ForceStopThreadError);
+const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
 
 const make = Effect.gen(function* () {
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
@@ -1843,6 +1845,12 @@ const make = Effect.gen(function* () {
           stopThreadId: input.threadId,
           threadId: captured.threadId,
         }).pipe(Effect.catch((error) => Effect.sync(() => failures.push(error))));
+      // A busy target must still be retried even when another target failed for a
+      // different reason; the worker only defers a Stop that reports busy.
+      const busy = failures.find(
+        (error) => isThreadPolicyRefusal(error) && error.reason === "busy",
+      );
+      if (busy !== undefined) return yield* busy;
       if (failures[0] !== undefined) return yield* failures[0];
       return;
     }
