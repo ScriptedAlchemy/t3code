@@ -1,6 +1,8 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   CheckpointId,
   CommandId,
   EnvironmentId,
@@ -59,6 +61,7 @@ export const assert = (stage: string, check: () => void) =>
 
 export const environmentId = EnvironmentId.make("thread-continuation-proof-environment");
 export const projectId = ProjectId.make("thread-continuation-proof-project");
+export const approvalScopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope] as const;
 const providerInstanceId = ProviderInstanceId.make("thread-continuation-proof-provider");
 export const modelSelection = { instanceId: providerInstanceId, model: "fixture" };
 const binding: ThreadPolicyBinding = {

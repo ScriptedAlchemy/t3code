@@ -65,7 +65,7 @@ const isProviderTurnControlError = Schema.is(ProviderTurnControlError);
 const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
 const sameThreadPolicyBinding = Schema.toEquivalence(ThreadPolicyBinding);
 
-export type PrepareExactInterruptInput = Pick<
+type PrepareExactInterruptInput = Pick<
   PolicyOwnedInterruptTarget,
   | "requestId"
   | "sourceCommandId"
@@ -80,71 +80,69 @@ export type PrepareExactInterruptInput = Pick<
   readonly stoppedWork?: PolicyWorkStopTarget;
 };
 
-export interface ProviderTurnControlServiceV2Shape {
-  readonly prepareExactInterrupt: (
-    input: PrepareExactInterruptInput,
-  ) => Effect.Effect<PolicyOwnedInterruptTarget, ThreadPolicyRefusal>;
-  readonly interruptExact: (input: {
-    readonly threadId: ThreadId;
-    readonly target: PolicyOwnedInterruptTarget;
-  }) => Effect.Effect<"interrupted" | "stale", ProviderTurnControlError>;
-  readonly interrupt: (input: {
-    readonly subagent?: {
-      readonly id: NodeId;
-      readonly nativeTaskId: string;
-      readonly requestedAt?: DateTime.Utc;
-    };
-    readonly threadId: ThreadId;
-    readonly providerSessionId: ProviderSessionId;
-    readonly providerThreadId: ProviderThreadId;
-    readonly providerTurnId: ProviderTurnId;
-  }) => Effect.Effect<
-    void | ProviderAdapter.ProviderAdapterV2SubagentOutcome,
-    ProviderTurnControlError
-  >;
-  readonly steer: (input: {
-    readonly threadId: ThreadId;
-    readonly providerSessionId: ProviderSessionId;
-    readonly providerThreadId: ProviderThreadId;
-    readonly providerTurnId: ProviderTurnId;
-    readonly messageId: MessageId;
-    readonly modelSelection?: ModelSelection;
-  }) => Effect.Effect<void, ProviderTurnControlError>;
-  /** Best effort: a turn that ended or moved sessions picks the selection up when it next starts. */
-  readonly applyModelSelection: (input: {
-    readonly threadId: ThreadId;
-    readonly providerSessionId: ProviderSessionId;
-    readonly providerThreadId: ProviderThreadId;
-    readonly modelSelection: ModelSelection;
-  }) => Effect.Effect<
-    void,
-    | ProjectionStore.ProjectionStoreV2Error
-    | ProviderSessionManager.ProviderSessionManagerV2Error
-    | ProviderAdapter.ProviderAdapterV2Error
-  >;
-  /** Best effort: a provider thread that is no longer live picks the title up when its next turn starts. */
-  readonly applyThreadTitle: (input: {
-    readonly threadId: ThreadId;
-    readonly title: string;
-  }) => Effect.Effect<
-    void,
-    | ProjectionStore.ProjectionStoreV2Error
-    | ProviderSessionManager.ProviderSessionManagerV2Error
-    | ProviderAdapter.ProviderAdapterV2Error
-  >;
-  readonly interruptAndAwaitTerminal: (input: {
-    readonly threadId: ThreadId;
-    readonly providerSessionId: ProviderSessionId;
-    readonly replacementProviderSessionId?: ProviderSessionId;
-    readonly providerThreadId: ProviderThreadId;
-    readonly providerTurnId: ProviderTurnId;
-    readonly interruptedAttemptId: RunAttemptId;
-  }) => Effect.Effect<void, ProviderTurnControlError>;
-}
-
 export class ProviderTurnControlServiceV2 extends Context.Service<
   ProviderTurnControlServiceV2,
-  ProviderTurnControlServiceV2Shape
+  {
+    readonly prepareExactInterrupt: (
+      input: PrepareExactInterruptInput,
+    ) => Effect.Effect<PolicyOwnedInterruptTarget, ThreadPolicyRefusal>;
+    readonly interruptExact: (input: {
+      readonly threadId: ThreadId;
+      readonly target: PolicyOwnedInterruptTarget;
+    }) => Effect.Effect<"interrupted" | "stale", ProviderTurnControlError>;
+    readonly interrupt: (input: {
+      readonly subagent?: {
+        readonly id: NodeId;
+        readonly nativeTaskId: string;
+        readonly requestedAt?: DateTime.Utc;
+      };
+      readonly threadId: ThreadId;
+      readonly providerSessionId: ProviderSessionId;
+      readonly providerThreadId: ProviderThreadId;
+      readonly providerTurnId: ProviderTurnId;
+    }) => Effect.Effect<
+      void | ProviderAdapter.ProviderAdapterV2SubagentOutcome,
+      ProviderTurnControlError
+    >;
+    readonly steer: (input: {
+      readonly threadId: ThreadId;
+      readonly providerSessionId: ProviderSessionId;
+      readonly providerThreadId: ProviderThreadId;
+      readonly providerTurnId: ProviderTurnId;
+      readonly messageId: MessageId;
+      readonly modelSelection?: ModelSelection;
+    }) => Effect.Effect<void, ProviderTurnControlError>;
+    /** Best effort: a turn that ended or moved sessions picks the selection up when it next starts. */
+    readonly applyModelSelection: (input: {
+      readonly threadId: ThreadId;
+      readonly providerSessionId: ProviderSessionId;
+      readonly providerThreadId: ProviderThreadId;
+      readonly modelSelection: ModelSelection;
+    }) => Effect.Effect<
+      void,
+      | ProjectionStore.ProjectionStoreV2Error
+      | ProviderSessionManager.ProviderSessionManagerV2Error
+      | ProviderAdapter.ProviderAdapterV2Error
+    >;
+    /** Best effort: a provider thread that is no longer live picks the title up when its next turn starts. */
+    readonly applyThreadTitle: (input: {
+      readonly threadId: ThreadId;
+      readonly title: string;
+    }) => Effect.Effect<
+      void,
+      | ProjectionStore.ProjectionStoreV2Error
+      | ProviderSessionManager.ProviderSessionManagerV2Error
+      | ProviderAdapter.ProviderAdapterV2Error
+    >;
+    readonly interruptAndAwaitTerminal: (input: {
+      readonly threadId: ThreadId;
+      readonly providerSessionId: ProviderSessionId;
+      readonly replacementProviderSessionId?: ProviderSessionId;
+      readonly providerThreadId: ProviderThreadId;
+      readonly providerTurnId: ProviderTurnId;
+      readonly interruptedAttemptId: RunAttemptId;
+    }) => Effect.Effect<void, ProviderTurnControlError>;
+  }
 >()("t3/orchestration-v2/ProviderTurnControlService/ProviderTurnControlServiceV2") {}
 
 export const layer: Layer.Layer<
@@ -405,12 +403,13 @@ export const layer: Layer.Layer<
           if (
             Option.isNone(live) ||
             live.value.generation !== target.runtimeGeneration ||
-            live.value.runtime.instanceId !== current.run.providerInstanceId ||
-            live.value.runtime.canInterruptTurnExact === undefined ||
-            live.value.runtime.interruptTurnExact === undefined
+            live.value.runtime.instanceId !== current.run.providerInstanceId
           )
             return "stale" as const;
-          const runtime = live.value.runtime;
+          const { runtime } = live.value;
+          const { canInterruptTurnExact, interruptTurnExact } = runtime;
+          if (canInterruptTurnExact === undefined || interruptTurnExact === undefined)
+            return "stale" as const;
           const isCurrent = Effect.gen(function* () {
             const context = yield* projections.getPolicyOwnedInterruptContext(threadId, target);
             const latest = yield* sessions.getExactInterruptRuntime(target.providerSessionId);
@@ -431,9 +430,9 @@ export const layer: Layer.Layer<
             nativeTurnId: target.nativeTurnId,
             isCurrent,
           };
-          if (!(yield* runtime.canInterruptTurnExact!(input)) || !(yield* isCurrent))
+          if (!(yield* canInterruptTurnExact.call(runtime, input)) || !(yield* isCurrent))
             return "stale" as const;
-          const outcome = yield* runtime.interruptTurnExact!(input);
+          const outcome = yield* interruptTurnExact.call(runtime, input);
           if (outcome === "interrupted")
             yield* awaitSettled(threadId, {
               providerThreadId: target.providerThreadId,

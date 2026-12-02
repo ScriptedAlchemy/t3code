@@ -50,7 +50,7 @@ describe("host approval presentation", () => {
     expect(display.canRetry).toBe(true);
     const ambiguous = threadPolicyApprovalDisplay({
       approval,
-      state: { phase: "uncertain", request, code: "unavailable" },
+      state: { phase: "uncertain", request },
       local: true,
       permitted: true,
     });

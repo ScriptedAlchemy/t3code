@@ -50,6 +50,7 @@ describe("declared feature services", () => {
     const decode = (value: unknown) =>
       decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release: value }] });
     expect(decode(release).plugins[0]?.release.providedServices).toEqual([provided]);
+    expect(() => decode({ ...release, format: 18 })).toThrow(Schema.SchemaError);
     for (const invalid of [
       { ...release, format: 16 },
       { ...release, providedServices: [provided, { ...provided, localId: "duplicate" }] },
@@ -63,7 +64,7 @@ describe("declared feature services", () => {
         requiredServices: [{ ...required, providers: ["example/provider", "example/provider"] }],
       },
     ])
-      expect(() => decode(invalid)).toThrow();
+      expect(() => decode(invalid)).toThrow(Error);
   });
   it("rejects undeclared implementation nodes and mismatched service contracts before activation", () => {
     const implementation = implementFeatureService({

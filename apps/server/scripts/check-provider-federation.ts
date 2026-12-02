@@ -25,6 +25,10 @@ import {
 import type { ProviderOwnership, ProviderPluginRelease } from "@t3tools/plugin-api/release";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import {
+  FIXTURE_PROVIDER_EVIDENCE_PREFIX,
+  FixtureProviderEvidence,
+} from "@t3tools/provider-fixture/conformance-evidence";
 import { fixtureRelease } from "@t3tools/provider-fixture/release";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
@@ -85,30 +89,9 @@ const settingsLayer = (baseDir: string) =>
     Layer.provideMerge(Layer.fresh(ServerConfig.layerTest(process.cwd(), baseDir))),
   );
 
-const evidencePrefix = "T3_FIXTURE_EVIDENCE:";
 const isOpenSessionError = Schema.is(ProviderAdapter.ProviderAdapterOpenSessionError);
 const isCapabilitiesError = Schema.is(ProviderAdapter.ProviderAdapterCapabilitiesError);
-const decodeEvidence = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(
-    Schema.Struct({
-      phase: Schema.Literals(["start", "steer"]),
-      instanceId: ProviderInstanceId,
-      sessionId: ProviderSessionId,
-      threadId: ThreadId,
-      runId: RunId,
-      providerTurnId: ProviderTurnId,
-      messageId: MessageId,
-      messageText: Schema.String,
-      appContext: Schema.Array(
-        Schema.Struct({
-          key: Schema.String,
-          text: Schema.String,
-          updatedAt: Schema.optionalKey(Schema.String),
-        }),
-      ),
-    }),
-  ),
-);
+const decodeEvidence = Schema.decodeUnknownEffect(FixtureProviderEvidence);
 const runtimePolicy = {
   runtimeMode: "approval-required",
   interactionMode: "default",
@@ -186,7 +169,7 @@ const evidenceFrom = Effect.fn("checkProviderFederation.evidence")(function* (
   events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
 ) {
   const message = events.find((event) => event.type === "message.updated")?.message;
-  if (message === undefined || !message.text.startsWith(evidencePrefix))
+  if (message === undefined || !message.text.startsWith(FIXTURE_PROVIDER_EVIDENCE_PREFIX))
     return yield* new ProviderFederationCheckError({
       detail: "The remote emitted no conformance evidence.",
     });
@@ -203,7 +186,7 @@ const evidenceFrom = Effect.fn("checkProviderFederation.evidence")(function* (
       message.nodeId,
     );
   }, "The remote did not emit matching assistant transcript records.");
-  return yield* decodeEvidence(message.text.slice(evidencePrefix.length)).pipe(
+  return yield* decodeEvidence(message.text.slice(FIXTURE_PROVIDER_EVIDENCE_PREFIX.length)).pipe(
     Effect.mapError(
       (cause) => new ProviderFederationCheckError({ detail: "Invalid remote evidence.", cause }),
     ),
