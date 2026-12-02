@@ -653,8 +653,7 @@ export function createThreadEnvironmentAtoms<R, E>(
         environmentId: request.scope.environmentId,
         input: request,
       }),
-    // The banner reads the cached policy state, so it must see the new binding at once.
-    onCommitted: (registry, request) =>
+    onSettled: (registry, request) =>
       Effect.sync(() =>
         registry.refresh(
           policyStateAtom({
