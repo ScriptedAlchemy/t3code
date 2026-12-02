@@ -411,11 +411,23 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       }
       if (domainServices !== undefined) yield* domainServices.tasks.notifyAvailable;
     } else {
-      yield* Scope.close(scope, result).pipe(
-        Effect.catchCause(() =>
-          Effect.logWarning("Feature activation cleanup failed", { pluginId: release.pluginId }),
-        ),
+      // Finalizers run uninterruptibly, so a wedged plugin cleanup is detached rather than awaited.
+      const cleanup = yield* Scope.close(scope, result).pipe(
+        Effect.exit,
+        Effect.forkDetach({ startImmediately: true }),
       );
+      const cleanupExit = yield* Fiber.join(cleanup).pipe(
+        Effect.timeoutOption(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS),
+      );
+      if (Option.isNone(cleanupExit)) {
+        yield* Effect.logWarning("Feature activation cleanup timed out", {
+          pluginId: release.pluginId,
+        });
+      } else if (Exit.isFailure(cleanupExit.value)) {
+        yield* Effect.logWarning("Feature activation cleanup failed", {
+          pluginId: release.pluginId,
+        });
+      }
       if (Cause.hasInterrupts(result.cause)) return yield* Effect.failCause(result.cause);
       catalog.push(Object.freeze({ ...advertised, available: false }));
       yield* Effect.logWarning("Feature plugin is unavailable", { pluginId: release.pluginId });

@@ -306,8 +306,8 @@ const make = Effect.gen(function* () {
         yield* sql.withTransaction(
           Effect.forEach(
             selection.plugins,
-            ({ release }) =>
-              release.state === undefined
+            ({ enabled, release }) =>
+              !enabled || release.state === undefined
                 ? Effect.void
                 : reserveOwner(release.pluginId, release.state.namespace, "reserve"),
             { discard: true },
