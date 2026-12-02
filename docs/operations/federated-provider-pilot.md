@@ -444,21 +444,16 @@ This is a controlled-provider proof in packaged Linux Electron. It does not clai
 
 ## Browser and secret provider extension boundary
 
-The pilot's `web` artifacts contribute to T3's interface. They do not extend an embedded browser
-session or register a vault driver. T3's existing external secret references and 1Password driver
-are statically registered; the current plugin API does not expose a federated secret catalog,
-browser action slots or an approved credential-fill operation. LastPass is not available through
-this pilot.
+The pilot's `web` artifacts contribute to T3's React interface. The embedded browser and the
+statically registered 1Password driver use separate host APIs. A federated vault, including
+LastPass, and browser action slots require the proposed host capabilities. See the
+[architecture](../internals/01_architecture.md#browser-and-secret-provider-extension-boundary).
 
-The [architecture](../internals/01_architecture.md#browser-and-secret-provider-extension-boundary)
-defines the host boundary, and the
-[extension design](https://chatgpt.com/space/page_924153ab19408191a044e9794562c481) records the
-implementation sequence and acceptance cases. Browser fill must be proven through an independently
-built provider artifact and the actual desktop/server browser paths, including target changes while
-approval is pending, one-use consumption, lost replies, reference preservation, redaction and the
-existing preview. Ordinary React federation or provider registration checks do not establish those
-capabilities. A read-only vault proof also does not establish replacement of writable application
-credential storage or support for a Chrome extension.
+Prove browser fill with an independently built vault artifact and the actual desktop and server
+browser paths. Cover preview behavior, target changes during approval, one-use consumption, lost
+replies, reference preservation and redaction. Prove write and refresh flows separately. Chrome
+extension compatibility requires a run with the exact packaged browser and extension. See the
+[extension design](https://chatgpt.com/space/page_924153ab19408191a044e9794562c481).
 
 ## Legacy Grok pilot and remaining limits
 
