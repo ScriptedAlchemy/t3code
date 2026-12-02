@@ -122,10 +122,11 @@ const assertUserMessage = (
   text: string,
 ) => {
   const message = projection.messages.find((item) => item.id === run.userMessageId);
-  NodeAssert.ok(message);
-  NodeAssert.equal(message.runId, run.id);
-  NodeAssert.equal(message.role, "user");
-  NodeAssert.equal(message.text, text);
+  const label = `Input ${run.userMessageId} for ${run.status} run ${run.id}`;
+  NodeAssert.ok(message, `${label} is present in the public projection.`);
+  NodeAssert.equal(message.runId, run.id, `${label} belongs to the expected run.`);
+  NodeAssert.equal(message.role, "user", `${label} has the user role.`);
+  NodeAssert.equal(message.text, text, `${label} matches the original prompt.`);
 };
 
 const assertProviderStart = (
@@ -143,15 +144,17 @@ const assertProviderStart = (
     )
     .map((message) => decodeFixtureInput(message.text.slice(fixturePrefix.length)))
     .filter((input) => input.phase === "start");
-  NodeAssert.equal(starts.length, 1, "The provider received one start for this thread.");
+  const label = `Provider start for run ${run.id}`;
+  NodeAssert.equal(starts.length, 1, `${label} is the only start reported in the thread.`);
   const input = starts[0]!;
-  NodeAssert.equal(input.threadId, projection.thread.id);
-  NodeAssert.equal(input.runId, run.id);
-  NodeAssert.equal(input.messageId, run.userMessageId);
-  NodeAssert.ok(input.messageText.endsWith(text));
+  NodeAssert.equal(input.threadId, projection.thread.id, `${label} uses the expected thread.`);
+  NodeAssert.equal(input.runId, run.id, `${label} uses the expected run.`);
+  NodeAssert.equal(input.messageId, run.userMessageId, `${label} uses the original message ID.`);
+  NodeAssert.ok(input.messageText.endsWith(text), `${label} delivers the original prompt.`);
   NodeAssert.deepEqual(
     projection.providerTurns.map((turn) => turn.id),
     [input.providerTurnId],
+    `${label} accounts for the sole provider turn in the thread.`,
   );
 };
 
@@ -160,17 +163,34 @@ const assertOwnedRuns = (
   child: OrchestrationV2ThreadProjection,
   parentRun: OrchestrationV2Run,
 ) => {
-  NodeAssert.equal(parent.subagents.length, 1);
+  NodeAssert.equal(parent.subagents.length, 1, `${parent.thread.id} has one delegated task.`);
   const task = parent.subagents[0]!;
-  NodeAssert.equal(task.runId, parentRun.id);
-  NodeAssert.equal(task.childThreadId, child.thread.id);
-  NodeAssert.deepEqual(task.policyOwnership, reviewOwner);
-  NodeAssert.deepEqual(child.thread.policyBinding, BUILTIN_CHAT_POLICY_BINDING);
-  NodeAssert.equal(child.thread.lineage.parentThreadId, parent.thread.id);
+  NodeAssert.equal(task.runId, parentRun.id, "The task belongs to the expected parent run.");
+  NodeAssert.equal(task.childThreadId, child.thread.id, "The task links to the expected child.");
+  NodeAssert.deepEqual(task.policyOwnership, reviewOwner, "The task retains its policy owner.");
+  NodeAssert.deepEqual(
+    child.thread.policyBinding,
+    BUILTIN_CHAT_POLICY_BINDING,
+    "The owned child uses the built-in chat policy.",
+  );
+  NodeAssert.equal(
+    child.thread.lineage.parentThreadId,
+    parent.thread.id,
+    "The child links back to the expected parent thread.",
+  );
   for (const run of child.runs) {
-    NodeAssert.equal(run.delegatedTaskId, task.id);
-    NodeAssert.equal(run.policyWork?.parentThreadId, parent.thread.id);
-    NodeAssert.equal(run.policyWork?.parentRunId, parentRun.id);
+    const label = `Child run ${run.id}`;
+    NodeAssert.equal(run.delegatedTaskId, task.id, `${label} retains its delegated task ID.`);
+    NodeAssert.equal(
+      run.policyWork?.parentThreadId,
+      parent.thread.id,
+      `${label} retains its parent thread ID.`,
+    );
+    NodeAssert.equal(
+      run.policyWork?.parentRunId,
+      parentRun.id,
+      `${label} retains its parent run ID.`,
+    );
   }
   return task;
 };
@@ -204,10 +224,11 @@ const approvalInProjection = (
       item.policyApproval.status === status,
   );
 const assertEmptySource = (projection: OrchestrationV2ThreadProjection) => {
-  NodeAssert.equal(projection.runs.length, 0);
-  NodeAssert.equal(projection.messages.length, 0);
-  NodeAssert.equal(projection.subagents.length, 0);
-  NodeAssert.equal(projection.providerTurns.length, 0);
+  const label = `Inert proposal in ${projection.thread.id}`;
+  NodeAssert.equal(projection.runs.length, 0, `${label} creates no run.`);
+  NodeAssert.equal(projection.messages.length, 0, `${label} creates no message.`);
+  NodeAssert.equal(projection.subagents.length, 0, `${label} creates no delegated task.`);
+  NodeAssert.equal(projection.providerTurns.length, 0, `${label} starts no provider turn.`);
 };
 
 const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* (
@@ -221,7 +242,11 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
   );
   const config = yield* client[WS_METHODS.serverGetConfig]({});
   const settings = yield* client[WS_METHODS.serverGetSettings]({});
-  NodeAssert.equal(settings.continueThreadsAfterServerUpdate, false);
+  NodeAssert.equal(
+    settings.continueThreadsAfterServerUpdate,
+    false,
+    "Automatic continuation stays disabled across lifecycle launches.",
+  );
   const environmentId = config.environment.environmentId;
   const projectId = ProjectId.make("packaged-policy-lifecycle-project");
   const stopId = ThreadId.make("packaged-policy-lifecycle-stop");
@@ -303,8 +328,16 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
       });
     }
   } else {
-    NodeAssert.equal(environmentId, options.state.environmentId);
-    NodeAssert.equal(projectId, options.state.projectId);
+    NodeAssert.equal(
+      environmentId,
+      options.state.environmentId,
+      "The launch reopens the same environment.",
+    );
+    NodeAssert.equal(
+      projectId,
+      options.state.projectId,
+      "The launch uses the same fixture project.",
+    );
   }
 
   const outcome = yield* Effect.tryPromise({
@@ -341,9 +374,9 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
       const pendingProposal = async (threadId: ThreadId) => {
         await card().waitFor({ state: "visible" });
         const saved = await run(approvals(threadId));
-        NodeAssert.equal(saved.length, 1);
+        NodeAssert.equal(saved.length, 1, `${threadId} saves one routing proposal.`);
         const proposal = saved[0]!;
-        NodeAssert.equal(proposal.status, "pending");
+        NodeAssert.equal(proposal.status, "pending", `Proposal ${proposal.id} awaits approval.`);
         return proposal;
       };
       const checkPolicy = async (
@@ -352,11 +385,20 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
         available: boolean,
       ) => {
         const current = await run(policy(threadId));
-        NodeAssert.deepEqual(current.binding, { ...routingSelection, revision: 2 });
-        NodeAssert.deepEqual(proposal.binding, current.binding);
+        NodeAssert.deepEqual(
+          current.binding,
+          { ...routingSelection, revision: 2 },
+          `${threadId} retains its selected policy binding.`,
+        );
+        NodeAssert.deepEqual(
+          proposal.binding,
+          current.binding,
+          `Proposal ${proposal.id} uses that same binding.`,
+        );
         NodeAssert.deepEqual(
           current.availability,
           available ? { available: true } : { available: false, reason: "unavailable" },
+          `${threadId} reports the expected policy code availability.`,
         );
       };
       const assertApproval = async (
@@ -366,23 +408,39 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
       ) => {
         const threadId = source.thread.id;
         const saved = await run(approvals(threadId));
-        NodeAssert.equal(saved.length, 1);
+        NodeAssert.equal(saved.length, 1, `${threadId} retains one stored approval.`);
         const record = saved[0]!;
-        NodeAssert.equal(record.status, expectedStatus);
+        const label = `Proposal ${original.id} in ${threadId}`;
+        NodeAssert.equal(record.status, expectedStatus, `${label} has the expected status.`);
         const { status, resolvedAt, resultSequence, ...identity } = record;
-        NodeAssert.deepEqual({ ...identity, status: "pending" }, original);
-        if (status === "pending") NodeAssert.deepEqual(record, original);
-        else NodeAssert.ok(resolvedAt, "A resolved proposal has a resolution time.");
+        NodeAssert.deepEqual(
+          { ...identity, status: "pending" },
+          original,
+          `${label} retains its original request.`,
+        );
+        if (status === "pending") {
+          NodeAssert.deepEqual(record, original, `${label} is unchanged while pending.`);
+        } else {
+          NodeAssert.ok(resolvedAt, `${label} records a resolution time.`);
+        }
         if (status === "approved" || status === "declined") {
-          NodeAssert.equal(typeof resultSequence, "number");
+          NodeAssert.equal(
+            typeof resultSequence,
+            "number",
+            `${label} records the response sequence.`,
+          );
         }
         const cards = source.turnItems.flatMap((item) =>
           item.type === "system_notice" && item.policyApproval ? [item.policyApproval] : [],
         );
-        NodeAssert.equal(cards.length, 1, "The transcript shows one approval card.");
+        NodeAssert.equal(cards.length, 1, `${threadId} shows one approval card in the transcript.`);
         const { resultSequence: _receiptSequence, ...card } = cards[0]!;
         const { resultSequence: _storedSequence, ...expectedCard } = record;
-        NodeAssert.deepEqual(card, expectedCard);
+        NodeAssert.deepEqual(
+          card,
+          expectedCard,
+          `The transcript card for ${label} matches its stored approval.`,
+        );
         return record;
       };
       const snapshot = async (
@@ -397,26 +455,75 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
         ]);
         const stopped = phase === "missing" || phase === "restored";
         const acceptedStatus = phase === "available" ? "running" : "cancelled";
-        NodeAssert.equal(parent.runs.length, 1);
+        NodeAssert.equal(parent.runs.length, 1, `${phase}: The stop thread has one run.`);
         const parentRun = parent.runs[0]!;
-        NodeAssert.equal(parentRun.id, state.stop.parentRunId);
-        NodeAssert.equal(parentRun.userMessageId, state.stop.parentMessageId);
-        NodeAssert.equal(parentRun.status, acceptedStatus);
+        NodeAssert.equal(
+          parentRun.id,
+          state.stop.parentRunId,
+          `${phase}: The original parent run is retained.`,
+        );
+        NodeAssert.equal(
+          parentRun.userMessageId,
+          state.stop.parentMessageId,
+          `${phase}: The parent run retains its prompt ID.`,
+        );
+        NodeAssert.equal(
+          parentRun.status,
+          acceptedStatus,
+          `${phase}: The parent run has the expected status.`,
+        );
         assertProviderStart(parent, parentRun, heldInput);
 
-        NodeAssert.equal(assertOwnedRuns(parent, child, parentRun).id, state.stop.taskId);
-        NodeAssert.equal(child.runs.length, 2);
+        NodeAssert.equal(
+          assertOwnedRuns(parent, child, parentRun).id,
+          state.stop.taskId,
+          `${phase}: The original delegated task is retained.`,
+        );
+        NodeAssert.equal(
+          child.runs.length,
+          2,
+          `${phase}: The owned child has only its two original runs.`,
+        );
         const initial = child.runs.find((item) => item.id === state.stop.initialRunId);
         const queued = child.runs.find((item) => item.id === state.stop.queuedRunId);
-        NodeAssert.ok(initial);
-        NodeAssert.ok(queued);
-        NodeAssert.equal(initial.status, acceptedStatus);
+        NodeAssert.ok(initial, `${phase}: The original started child run is retained.`);
+        NodeAssert.ok(queued, `${phase}: The original queued child run is retained.`);
+        NodeAssert.equal(
+          initial.status,
+          acceptedStatus,
+          `${phase}: The started child run has the expected status.`,
+        );
         assertProviderStart(child, initial, "Review the parent request: [fixture:hold]");
-        NodeAssert.equal(queued.userMessageId, state.stop.queuedMessageId);
-        NodeAssert.equal(queued.status, stopped ? "cancelled" : "queued");
-        NodeAssert.equal(queued.startedAt, null);
-        if (phase === "missing-before-stop") NodeAssert.equal(queued.queueHeld, true);
-        assertUserMessage(child, queued, "Review the follow-up through the same owned child.");
+        NodeAssert.equal(
+          queued.userMessageId,
+          state.stop.queuedMessageId,
+          `${phase}: The queued run retains its prompt ID.`,
+        );
+        NodeAssert.equal(
+          queued.status,
+          stopped ? "cancelled" : "queued",
+          `${phase}: The queued run has the expected status.`,
+        );
+        NodeAssert.equal(queued.startedAt, null, `${phase}: The queued run never started.`);
+        if (phase === "missing-before-stop") {
+          NodeAssert.equal(
+            queued.queueHeld,
+            true,
+            "Recovery holds the original queue entry for Stop.",
+          );
+        }
+        if (stopped) {
+          NodeAssert.ok(
+            !child.visibleTurnItems.some(
+              ({ item }) =>
+                item.type === "user_message" &&
+                (item.messageId === queued.userMessageId || item.runId === queued.id),
+            ),
+            `${phase}: The cancelled queued prompt is absent from the child transcript.`,
+          );
+        } else {
+          assertUserMessage(child, queued, "Review the follow-up through the same owned child.");
+        }
 
         const proposals = {
           stop: await assertApproval(
@@ -438,16 +545,27 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
         assertEmptySource(declined);
         let restoredChild;
         if (phase === "restored") {
-          NodeAssert.ok(state.restore.childThreadId);
+          NodeAssert.ok(
+            state.restore.childThreadId,
+            "The approved proposal has a child thread ID.",
+          );
           restoredChild = await run(projection(state.restore.childThreadId));
-          NodeAssert.equal(restored.runs.length, 1);
-          NodeAssert.equal(restoredChild.runs.length, 1);
+          NodeAssert.equal(restored.runs.length, 1, "Restored approval creates one source run.");
+          NodeAssert.equal(
+            restoredChild.runs.length,
+            1,
+            "Restored approval creates one child run.",
+          );
           const source = restored.runs[0]!;
           const execution = restoredChild.runs[0]!;
           assertOwnedRuns(restored, restoredChild, source);
-          NodeAssert.equal(execution.policyWork?.commandId, state.restore.proposal.sourceCommandId);
-          NodeAssert.equal(source.status, "completed");
-          NodeAssert.equal(execution.status, "completed");
+          NodeAssert.equal(
+            execution.policyWork?.commandId,
+            state.restore.proposal.sourceCommandId,
+            "Restored approval attributes the child run to the original command.",
+          );
+          NodeAssert.equal(source.status, "completed", "The approved source run completes.");
+          NodeAssert.equal(execution.status, "completed", "The approved child run completes.");
           assertProviderStart(restored, source, approvalInput);
           assertProviderStart(restoredChild, execution, "Review the parent request: test-approval");
         } else {
@@ -491,12 +609,12 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
           ),
         );
         const running = started.runs.find((item) => item.status === "running");
-        NodeAssert.ok(running);
+        NodeAssert.ok(running, "The initial send starts the parent run.");
         const task = started.subagents[0]!;
-        NodeAssert.ok(task.childThreadId);
+        NodeAssert.ok(task.childThreadId, "The initial send links the delegated child thread.");
         const child = await run(waitProjection(task.childThreadId, hasRunningFixtureTurn));
         const initial = child.runs.find((item) => item.status === "running");
-        NodeAssert.ok(initial);
+        NodeAssert.ok(initial, "The owned child starts its initial run.");
         await send("test-enqueue", "Steer message");
         const queued = await run(
           waitProjection(task.childThreadId, (value) =>
@@ -504,7 +622,7 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
           ),
         );
         const followup = queued.runs.find((item) => item.status === "queued");
-        NodeAssert.ok(followup);
+        NodeAssert.ok(followup, "Steering the parent queues a follow-up in the owned child.");
         // A routing proposal captures an ordinary send; active steering cannot await approval.
         await queue(approvalInput);
         const stopProposal = await pendingProposal(stopId);
@@ -606,6 +724,7 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
           })
           .waitFor({ state: "visible" });
         await captureCard("policy-lifecycle-missing-retained.png");
+        options.onStep("checking cancelled work and retained proposals after missing-code actions");
         await snapshot("missing", state);
         await run(
           fs.writeFileString(
@@ -635,7 +754,7 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
         ),
       );
       const restoredChildId = approved.subagents[0]!.childThreadId;
-      NodeAssert.ok(restoredChildId);
+      NodeAssert.ok(restoredChildId, "Approving after restoration links one owned child.");
       await run(
         waitProjection(
           restoredChildId,
@@ -667,13 +786,30 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
             );
             return {
               threadId,
-              runs: latest?.runs.map(({ id, status, activeAttemptId, queueHeld, policyWork }) => ({
-                id,
-                status,
-                activeAttemptId,
-                queueHeld,
-                policyWork,
-              })),
+              runs: latest?.runs.map(
+                ({
+                  id,
+                  status,
+                  startedAt,
+                  userMessageId,
+                  activeAttemptId,
+                  queueHeld,
+                  policyWork,
+                }) => ({
+                  id,
+                  status,
+                  startedAt,
+                  userMessageId,
+                  activeAttemptId,
+                  queueHeld,
+                  policyWork,
+                }),
+              ),
+              messageIds: latest?.messages.map(({ id }) => id),
+              transcriptUserMessageIds: latest?.visibleTurnItems.flatMap(({ item }) =>
+                item.type === "user_message" ? [item.messageId] : [],
+              ),
+              providerTurnIds: latest?.providerTurns.map(({ id }) => id),
               approvals: yield* approvals(threadId).pipe(
                 Effect.timeout("5 seconds"),
                 Effect.catchCause(() => Effect.succeed([])),

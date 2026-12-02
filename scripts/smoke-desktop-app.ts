@@ -1319,10 +1319,19 @@ try {
           : { pid: previousLaunch.serverPid, startedAt: previousLaunch.serverStartedAt },
       );
       const desktopPid = child?.pid;
-      NodeAssert.ok(desktopPid);
-      NodeAssert.ok(launches.every((launch) => launch.desktopPid !== desktopPid));
-      NodeAssert.ok(launches.every((launch) => launch.serverPid !== runtime.pid));
-      NodeAssert.ok(launches.every((launch) => launch.serverStartedAt !== runtime.startedAt));
+      NodeAssert.ok(desktopPid, `${phase}: The desktop launch has a process ID.`);
+      NodeAssert.ok(
+        launches.every((launch) => launch.desktopPid !== desktopPid),
+        `${phase}: The desktop process is fresh.`,
+      );
+      NodeAssert.ok(
+        launches.every((launch) => launch.serverPid !== runtime.pid),
+        `${phase}: The backend process is fresh.`,
+      );
+      NodeAssert.ok(
+        launches.every((launch) => launch.serverStartedAt !== runtime.startedAt),
+        `${phase}: The backend has a fresh startup time.`,
+      );
       launches.push({
         phase,
         desktopPid,
@@ -1347,7 +1356,7 @@ try {
         if (phase === "available") {
           lifecycleState = await runFeaturePolicyLifecycleSmoke({ ...phaseOptions, phase });
         } else {
-          NodeAssert.ok(lifecycleState);
+          NodeAssert.ok(lifecycleState, `${phase}: The earlier launch captured lifecycle state.`);
           lifecycleState = await runFeaturePolicyLifecycleSmoke({
             ...phaseOptions,
             phase,
