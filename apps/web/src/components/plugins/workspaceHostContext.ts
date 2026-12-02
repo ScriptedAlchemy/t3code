@@ -8,6 +8,7 @@ export interface WorkspaceHost {
   readonly connection: object | null;
   readonly canCapture: boolean;
   readonly canReadFiles: boolean;
+  readonly canReadScreens: boolean;
   readonly captures: ReturnType<typeof createWorkspaceObservationOwner>;
   readonly resourceAllowed: (resource: WorkspaceResource) => boolean;
 }

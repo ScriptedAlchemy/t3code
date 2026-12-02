@@ -3,6 +3,7 @@ import { scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
   ChatAttachmentId,
   type EnvironmentId,
@@ -93,6 +94,10 @@ function WorkspacePanelInstance(props: {
     AuthOrchestrationOperateScope,
   );
   const canReadFiles = useEnvironmentScope(props.threadRef.environmentId, AuthFilesystemReadScope);
+  const canReadScreens = useEnvironmentScope(
+    props.threadRef.environmentId,
+    AuthOrchestrationReadScope,
+  );
   const canControlPreview = useEnvironmentScope(
     props.threadRef.environmentId,
     AuthPreviewOperateScope,
@@ -141,11 +146,42 @@ function WorkspacePanelInstance(props: {
         connection: currentConnection,
         canAttach:
           readEnvironmentScope(props.threadRef.environmentId, AuthOrchestrationOperateScope) &&
+          (!(observation.resource.kind === "preview" || observation.resource.kind === "device") ||
+            readEnvironmentScope(props.threadRef.environmentId, AuthOrchestrationReadScope)) &&
           (observation.resource.kind !== "file" ||
             readEnvironmentScope(props.threadRef.environmentId, AuthFilesystemReadScope)),
         resourceAllowed,
       });
       if ("status" in capture) return capture;
+      if (capture.image) {
+        const id = ChatAttachmentId.make(randomUUID());
+        const name = `${observation.resource.kind}-${id}.png`;
+        const file = new File([capture.image.blob], name, { type: capture.image.blob.type });
+        const previewUrl = URL.createObjectURL(file);
+        const added = useComposerDraftStore.getState().addImages(props.composerDraftTarget, [
+          {
+            type: "image",
+            id,
+            name,
+            mimeType: file.type,
+            sizeBytes: file.size,
+            file,
+            previewUrl,
+            source: {
+              kind: "snap-shot",
+              capturedAt: capture.image.capturedAt,
+              appName: gt("Follow"),
+              windowTitle: capture.observation.label,
+              accessibleText: `${capture.observation.label}\n${observation.resource.environmentId} / ${observation.resource.threadId}`,
+            },
+          },
+        ]);
+        if (!added.includes(id)) {
+          URL.revokeObjectURL(previewUrl);
+          return { status: "failed" };
+        }
+        return { status: "completed" };
+      }
       const suffix = capture.truncated ? gt("Excerpt") : gt("Context");
       const name = `${observation.resource.kind}-${suffix}.txt`;
       const body = `${capture.observation.label}\n${capture.observation.resource.environmentId} / ${capture.observation.resource.threadId}\n\n${capture.text}`;
@@ -187,11 +223,34 @@ function WorkspacePanelInstance(props: {
           )
         );
       case "device":
-        return canControlPreview;
+        return (
+          canOperate &&
+          AsyncResult.getOrElse(
+            appAtomRegistry.get(
+              deviceEnvironment.state({ environmentId: props.threadRef.environmentId, input: {} }),
+            ),
+            () => null,
+          )?.sessions.some(
+            (session) =>
+              session.threadId === resource.threadId &&
+              session.hostId === resource.hostId &&
+              session.deviceId === resource.deviceId &&
+              session.platform === resource.platform,
+          ) === true
+        );
       case "url":
         return isWebUrl(resource.url);
       case "pull-request":
-        return resource.projectId === scope.projectId;
+        return (
+          appAtomRegistry.get(
+            environmentThreadDetails.quietThreadAtom(
+              scopeThreadRef(
+                resource.environmentId as EnvironmentId,
+                resource.threadId as ThreadId,
+              ),
+            ),
+          )?.projection.thread.projectId === resource.projectId
+        );
       case "thread":
         return (
           resource.targetThreadId !== scope.threadId &&
@@ -239,7 +298,7 @@ function WorkspacePanelInstance(props: {
         return { status: "completed" };
       }
       case "device": {
-        if (!readEnvironmentScope(sourceRef.environmentId, AuthPreviewOperateScope))
+        if (!readEnvironmentScope(sourceRef.environmentId, AuthOrchestrationOperateScope))
           return { status: "refused", reason: "permission-denied" };
         const state = AsyncResult.getOrElse(
           appAtomRegistry.get(
@@ -265,7 +324,10 @@ function WorkspacePanelInstance(props: {
         panels.openThread(props.threadRef, resource.targetThreadId as ThreadId);
         return { status: "completed" };
       case "pull-request":
-        if (resource.projectId !== scope.projectId)
+        if (
+          appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(sourceRef))?.projection
+            .thread.projectId !== resource.projectId
+        )
           return { status: "refused", reason: "scope-mismatch" };
         panels.openPullRequest(props.threadRef, resource);
         return { status: "completed" };
@@ -317,6 +379,7 @@ function WorkspacePanelInstance(props: {
         connection,
         canCapture: canOperate && connection !== null,
         canReadFiles,
+        canReadScreens,
         captures,
         resourceAllowed,
       }}

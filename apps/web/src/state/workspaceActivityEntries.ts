@@ -2,6 +2,36 @@ import type { ActivityActor, ActivityEntry } from "@t3tools/plugin-api/ui";
 
 const MAX_ENTRIES = 128;
 const RESERVED_PER_SOURCE = 8;
+const MAX_CHILD_STREAMS = 8;
+
+/** Traverse only canonical same-environment relations, with one shared budget for every depth. */
+export function visitWorkspaceActivityChildren(input: {
+  readonly environmentId: string;
+  readonly threadId: string;
+  readonly actors: Iterable<ActivityActor>;
+  readonly visit: (actor: ActivityActor) => Iterable<ActivityActor> | undefined;
+}) {
+  const seen = new Set([input.threadId]);
+  const children: ActivityActor[] = [];
+  let truncated = false;
+  const enqueue = (actors: Iterable<ActivityActor>) => {
+    for (const actor of actors) {
+      if (actor.environmentId !== input.environmentId || seen.has(actor.sourceThreadId)) continue;
+      seen.add(actor.sourceThreadId);
+      if (children.length === MAX_CHILD_STREAMS) {
+        truncated = true;
+        continue;
+      }
+      children.push(actor);
+    }
+  };
+  enqueue(input.actors);
+  for (let index = 0; index < children.length; index++) {
+    const descendants = input.visit(children[index]!);
+    if (descendants !== undefined) enqueue(descendants);
+  }
+  return { children, truncated };
+}
 
 /** Canonical relations authorize sources even when their activity rows leave the visible window. */
 export function workspaceActivitySourceThreadIds(

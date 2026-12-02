@@ -159,6 +159,8 @@ on:
       - apps/web/test/browser-ui*
       - apps/web/test/follow-ui*
       - apps/web/src/components/plugins/**
+      - apps/web/src/components/device/DeviceStreamView.tsx
+      - apps/web/src/components/device/deviceFrameLayout*
       - apps/web/src/state/workspaceActivity*
       - apps/web/src/components/ChatView.tsx
       - apps/web/src/components/RightPanelTabs.tsx
@@ -214,6 +216,7 @@ on:
       - packages/shared/src/nodeRuntime.ts
       - packages/shared/src/serverSettings*
       - packages/shared/src/projectSettings*
+      - packages/shared/src/toolOutput*
       - scripts/package.json
       - scripts/tsconfig.json
       - scripts/lib/**
@@ -366,9 +369,9 @@ jobs:
         working-directory: packages/secret-provider-core
         run: vp test run --config ../../vite.config.ts src/server/SecretResolver.test.ts --maxWorkers=1
 
-      - name: Test project settings inheritance and policy selection replacement
+      - name: Test project settings and compact tool destinations
         working-directory: packages/shared
-        run: vp test run --config ../../vite.config.ts src/serverSettings.test.ts src/projectSettings.test.ts --maxWorkers=2
+        run: vp test run --config ../../vite.config.ts src/serverSettings.test.ts src/projectSettings.test.ts src/toolOutput.test.ts --maxWorkers=2
 
       - name: Test server catalog, hydration, installation, and usage
         working-directory: apps/server
@@ -381,6 +384,11 @@ jobs:
           src/secrets/ApprovedSecretUse.test.ts
           src/secrets/SecretRequests.test.ts
           src/mcp/toolkits/environment/handlers.test.ts
+          src/mcp/toolkits/preview/handlers.test.ts
+          src/mcp/toolkits/device/handlers.test.ts
+          src/mcp/PreviewAutomationBroker.test.ts
+          src/mcp/McpHttpServer.test.ts
+          src/orchestration-v2/WireProjection.test.ts
           src/mcp/OrchestratorMcpToolkit.integration.test.ts
           src/scheduledTasks/ScheduledTaskService.test.ts
           src/scheduledTasks/ScheduledTaskService.webhook.test.ts
@@ -497,6 +505,7 @@ jobs:
           src/components/chat/composerSubmission.test.ts
           src/components/preview/previewExtensionActions.test.ts
           src/components/plugins/workspaceObservations.test.ts
+          src/components/plugins/workspaceMediaSources.test.ts
           src/state/workspaceActivityEntries.test.ts
           src/rightPanelStore.test.ts
           src/components/settings/providerStatus.test.ts
@@ -524,6 +533,7 @@ jobs:
           src/components/settings/ProviderSettingsPanel.environment.browser.test.tsx
           src/components/settings/SecretProviderDialog.browser.test.tsx
           src/components/plugins/WorkspaceResourceView.browser.test.tsx
+          src/components/plugins/WorkspaceMediaView.browser.test.tsx
 
       - name: Load the real browser artifact in Chromium
         working-directory: apps/web
@@ -718,7 +728,7 @@ jobs:
         shell: bash
         run: |
           provider_selection="$(node scripts/provider-plugin-smoke-selection.ts)"
-          ui_selection="$(node scripts/composer-plugin-smoke-selection.ts)"
+          ui_selection="$(node scripts/composer-plugin-smoke-selection.ts --follow)"
           feature_selection="$(node scripts/feature-plugin-smoke-selection.ts --transaction --scoring --index --composition)"
           printf 'T3CODE_FEATURE_PLUGINS=%s\n' "$feature_selection" >> "$GITHUB_ENV"
           printf 'T3CODE_PLUGIN_RESOURCE_ROOT=%s\n' "$PWD/packages/plugin-index-progress/dist/resources" >> "$GITHUB_ENV"
@@ -786,7 +796,7 @@ jobs:
               --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/unavailable"
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
-              --federated-provider-fixture \
+              --federated-provider-fixture --follow-plugin \
               --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/fixture-available"
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vite-plus/test";
 
 import {
   mergeWorkspaceActivityEntries,
+  visitWorkspaceActivityChildren,
   workspaceActivitySourceThreadIds,
 } from "./workspaceActivityEntries";
 
@@ -19,6 +20,56 @@ const entry = (id: string, actorId: string, updatedAt: string): ActivityEntry =>
 });
 
 describe("workspace activity merge", () => {
+  const actor = (threadId: string, environmentId = "local"): ActivityActor => ({
+    id: `actor:${environmentId}:${threadId}`,
+    sourceThreadId: threadId,
+    environmentId,
+    label: threadId,
+  });
+
+  it("recursively visits canonical local descendants once, ignoring native aliases, remote actors, and cycles", () => {
+    const visited: string[] = [];
+    const descendants: Record<string, ActivityActor[]> = {
+      child: [actor("grandchild"), actor("root")],
+      grandchild: [actor("great-grandchild"), actor("child"), actor("elsewhere", "remote")],
+      "great-grandchild": [actor("grandchild")],
+    };
+    const result = visitWorkspaceActivityChildren({
+      environmentId: "local",
+      threadId: "root",
+      actors: [
+        actor("root"),
+        actor("child"),
+        { ...actor("child"), id: "native-alias" },
+        actor("elsewhere", "remote"),
+      ],
+      visit: (child) => {
+        visited.push(child.sourceThreadId);
+        return descendants[child.sourceThreadId];
+      },
+    });
+    expect(visited).toEqual(["child", "grandchild", "great-grandchild"]);
+    expect(result.children.map((child) => child.sourceThreadId)).toEqual(visited);
+    expect(result.truncated).toBe(false);
+  });
+
+  it("shares one eight-stream budget across siblings and every descendant depth", () => {
+    const visited: string[] = [];
+    const result = visitWorkspaceActivityChildren({
+      environmentId: "local",
+      threadId: "root",
+      actors: [actor("child-a"), actor("child-b")],
+      visit: (child) => {
+        visited.push(child.sourceThreadId);
+        return [actor(`${child.sourceThreadId}-next`)];
+      },
+    });
+    expect(visited).toHaveLength(8);
+    expect(visited.slice(0, 4)).toEqual(["child-a", "child-b", "child-a-next", "child-b-next"]);
+    expect(result.children).toHaveLength(8);
+    expect(result.truncated).toBe(true);
+  });
+
   it("authorizes canonical grandchildren discovered in a child snapshot after their rows are evicted, but excludes remote actors", () => {
     const environmentId = "environment-a";
     const canonicalActors: ActivityActor[] = [

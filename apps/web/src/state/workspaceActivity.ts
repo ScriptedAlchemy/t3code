@@ -10,10 +10,9 @@ import { Atom } from "effect/reactivity";
 import { environmentThreadDetails } from "./threads";
 import {
   mergeWorkspaceActivityEntries,
+  visitWorkspaceActivityChildren,
   workspaceActivitySourceThreadIds,
 } from "./workspaceActivityEntries";
-
-const MAX_CHILDREN = 8;
 
 interface WorkspaceActivityState {
   readonly snapshot: ActivitySnapshot;
@@ -35,50 +34,58 @@ export const workspaceActivityAtom = Atom.family((scopeKey: string) => {
       sequence: get.once(environmentThreadDetails.sequenceAtom(ref)),
     });
     if (snapshot.actors.length === 0) return { snapshot, sourceThreadIds: [] };
-    const children = snapshot.actors.filter(
-      (child) => child.environmentId === ref.environmentId && child.sourceThreadId !== ref.threadId,
-    );
     const actors = new Map(snapshot.actors.map((actor) => [actor.id, actor]));
+    const ownedActors = new Set([snapshot.actors[0]!.id]);
     const streams: Array<ReadonlyArray<ActivityEntry>> = [snapshot.entries];
-    let truncated = snapshot.truncated || children.length > MAX_CHILDREN;
+    let truncated = snapshot.truncated;
     let synchronizing = status === "synchronizing";
-    for (const child of children.slice(0, MAX_CHILDREN)) {
-      const childRef = scopeThreadRef(
-        child.environmentId as EnvironmentId,
-        child.sourceThreadId as ThreadId,
-      );
-      const detail = get(environmentThreadDetails.quietThreadAtom(childRef));
-      const childStatus = get(environmentThreadDetails.statusAtom(childRef));
-      if (childStatus === "deleted") continue;
-      synchronizing ||= childStatus !== "live";
-      if (!detail) continue;
-      const childSnapshot = derivePluginActivity({
-        scope: {
-          ...scope,
-          threadId: child.sourceThreadId,
-          projectId: detail.projection.thread.projectId,
-        },
-        projection: detail.projection,
-        status: childStatus,
-        labels,
-        sequence: get.once(environmentThreadDetails.sequenceAtom(childRef)),
-      });
-      truncated ||= childSnapshot.truncated;
-      for (const actor of childSnapshot.actors) {
-        const existing = actors.get(actor.id);
-        actors.set(actor.id, {
-          ...actor,
-          ...(actor.parentId ? {} : { parentId: snapshot.actors[0]!.id }),
-          label: actor.label || existing?.label || "",
+    const visited = visitWorkspaceActivityChildren({
+      environmentId: scope.environmentId,
+      threadId: scope.threadId,
+      actors: snapshot.actors,
+      visit: (child) => {
+        const childRef = scopeThreadRef(
+          child.environmentId as EnvironmentId,
+          child.sourceThreadId as ThreadId,
+        );
+        const detail = get(environmentThreadDetails.quietThreadAtom(childRef));
+        const childStatus = get(environmentThreadDetails.statusAtom(childRef));
+        if (childStatus === "deleted") return;
+        synchronizing ||= childStatus !== "live";
+        if (!detail) return;
+        const childSnapshot = derivePluginActivity({
+          scope: {
+            ...scope,
+            threadId: child.sourceThreadId,
+            projectId: detail.projection.thread.projectId,
+          },
+          projection: detail.projection,
+          status: childStatus,
+          labels,
+          sequence: get.once(environmentThreadDetails.sequenceAtom(childRef)),
         });
-      }
-      streams.push(childSnapshot.entries);
-    }
+        truncated ||= childSnapshot.truncated;
+        for (const actor of childSnapshot.actors) {
+          // A cyclic link in a descendant cannot replace an ancestor's own canonical identity.
+          if (ownedActors.has(actor.id)) continue;
+          const existing = actors.get(actor.id);
+          actors.set(actor.id, {
+            ...actor,
+            parentId:
+              actor.parentId ?? existing?.parentId ?? child.parentId ?? snapshot.actors[0]!.id,
+            label: actor.label || existing?.label || "",
+          });
+        }
+        if (childSnapshot.actors[0]) ownedActors.add(childSnapshot.actors[0].id);
+        streams.push(childSnapshot.entries);
+        return childSnapshot.actors;
+      },
+    });
     const merged = mergeWorkspaceActivityEntries(streams);
     const retained = merged.entries;
     const retainedActors = new Set([
       snapshot.actors[0]!.id,
-      ...children.slice(0, MAX_CHILDREN).map((child) => child.id),
+      ...visited.children.map((child) => child.id),
       ...retained.map((entry) => entry.actorId),
     ]);
     const visibleActors = [...actors.values()].filter((actor) => retainedActors.has(actor.id));
@@ -89,7 +96,7 @@ export const workspaceActivityAtom = Atom.family((scopeKey: string) => {
         status: status === "live" && synchronizing ? "synchronizing" : status,
         actors: visibleActors,
         entries: retained,
-        truncated: truncated || merged.truncated,
+        truncated: truncated || visited.truncated || merged.truncated,
       },
     };
   }).pipe(Atom.setIdleTTL(0), Atom.withLabel(`workspace-activity:${scopeKey}`));

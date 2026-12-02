@@ -398,3 +398,142 @@ it("isolates two workspace contributions that share one remote component and reg
     .element(screen.getByTestId("controlled-resource-key"))
     .toHaveTextContent("src/second.ts");
 });
+
+it.each([
+  {
+    kind: "preview",
+    environmentId: scope.environmentId,
+    threadId: scope.threadId,
+    tabId: "observed-tab",
+  } satisfies WorkspaceResource,
+  {
+    kind: "device",
+    environmentId: scope.environmentId,
+    threadId: scope.threadId,
+    hostId: "device-host",
+    deviceId: "observed-device",
+    platform: "ios",
+    name: "Observed phone",
+  } satisfies WorkspaceResource,
+])(
+  "preserves the mounted $kind view across opaque tools and repeated resource activity",
+  async (target) => {
+    const installed = await loadFollow(target.kind === "preview" ? 4 : 5);
+    const first: ActivityEntry = {
+      ...work("open"),
+      kind: "dynamic_tool",
+      title: "Open observed surface",
+      targets: [target],
+    };
+    const pending: ActivityEntry = {
+      ...work("navigate"),
+      kind: "dynamic_tool",
+      title: "Navigate observed surface",
+      status: "running",
+      targets: [
+        {
+          kind: "activity",
+          environmentId: scope.environmentId,
+          threadId: scope.threadId,
+          itemId: "navigate",
+        },
+      ],
+    };
+    const resolved: ActivityEntry = {
+      ...pending,
+      status: "completed",
+      targets: [{ ...target }],
+    };
+    const owner = createActivityController(activity([first]));
+    const attach = vi.fn<WorkspacePanelProps["actions"]["attachObservation"]>(() => ({
+      status: "completed",
+    }));
+    using _resources = {
+      [Symbol.dispose]: () => {
+        owner.dispose();
+        installed.registry.dispose();
+      },
+    };
+    const props: WorkspacePanelProps = {
+      scope,
+      activity: owner.controller,
+      parts: { ResourceView, ActionButton },
+      actions: { attachObservation: attach, openResource: () => ({ status: "completed" }) },
+      labels,
+    };
+    await using screen = await render(panel(props, installed.registry), { router: false });
+    const view = screen.getByTestId("controlled-resource");
+    const mountedView = view.element();
+    await expect.element(view).toHaveAttribute("data-live", "true");
+    await act(() => owner.publish(activity([first, pending])));
+    await expect
+      .element(screen.getByRole("button", { name: pending.title, exact: true }))
+      .toHaveAttribute("aria-pressed", "false");
+    expect(view.element()).toBe(mountedView);
+    await expect
+      .element(screen.getByTestId("controlled-resource-key"))
+      .toHaveTextContent(workspaceResourceKey(target));
+
+    await act(() => owner.publish(activity([first, resolved])));
+    await expect
+      .element(screen.getByRole("button", { name: resolved.title, exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+    expect(view.element()).toBe(mountedView);
+    await screen.getByTestId("follow-pin").click();
+    await expect.element(view).toHaveAttribute("data-live", "false");
+    const next: ActivityEntry = {
+      ...resolved,
+      id: "inspect",
+      itemId: "inspect",
+      title: "Inspect observed surface",
+      targets: [{ ...target }],
+    };
+    await act(() => owner.publish(activity([first, resolved, next])));
+    await expect.element(screen.getByTestId("follow-new-activity")).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: resolved.title, exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+    expect(view.element()).toBe(mountedView);
+    await screen.getByTestId("follow-toggle").click();
+    await expect.element(view).toHaveAttribute("data-live", "true");
+    await expect
+      .element(screen.getByRole("button", { name: next.title, exact: true }))
+      .toHaveAttribute("aria-pressed", "true");
+    expect(view.element()).toBe(mountedView);
+    expect(attach).not.toHaveBeenCalled();
+    await screen.getByTestId("follow-attach").click();
+    expect(attach).toHaveBeenCalledExactlyOnceWith({
+      id: workspaceResourceKey(target),
+      label: workspaceResourceKey(target),
+      resource: next.targets[0],
+    });
+
+    // Recorded source resources still have distinct source-item identities.
+    const file = work("source-after-observing");
+    await act(() => owner.publish(activity([first, resolved, next, file])));
+    await expect
+      .element(screen.getByTestId("controlled-resource-key"))
+      .toHaveTextContent("src/source-after-observing.ts");
+    const mountedFile = view.element();
+    expect(mountedFile).not.toBe(mountedView);
+    const revisedFile: ActivityEntry = {
+      ...file,
+      id: "read-source-again",
+      itemId: "read-source-again",
+      targets: [
+        {
+          kind: "file",
+          environmentId: scope.environmentId,
+          threadId: scope.threadId,
+          path: "src/source-after-observing.ts",
+          sourceItemId: "read-source-again",
+        },
+      ],
+    };
+    await act(() => owner.publish(activity([first, resolved, next, file, revisedFile])));
+    await expect
+      .element(screen.getByTestId("controlled-resource-key"))
+      .toHaveTextContent("read-source-again");
+    expect(view.element()).not.toBe(mountedFile);
+  },
+);

@@ -78,6 +78,7 @@ import {
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadTitleRegeneration from "./ThreadTitleRegenerationService.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
@@ -171,12 +172,17 @@ interface HarnessOptions {
 function makeHarness(options: HarnessOptions = {}) {
   const layerDatabase = SqlitePersistence.layerMemory;
   const layerRegistry = ProviderAdapterRegistry.layerFromAdapters(options.adapters ?? [adapter]);
-  const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
-    { name: "thread-launch" },
-    layerRegistry,
-    { databaseLayer: layerDatabase, runEffectWorker: false },
-  );
   const layerServerSettings = ServerSettings.layerTest(options.serverSettings);
+  const layerOrchestrator = Layer.unwrap(
+    Effect.gen(function* () {
+      const serverSettings = yield* ServerSettings.ServerSettingsService;
+      return ProviderReplayHarness.layerWithRegistry({ name: "thread-launch" }, layerRegistry, {
+        databaseLayer: layerDatabase,
+        runEffectWorker: false,
+        serverSettings,
+      });
+    }),
+  ).pipe(Layer.provide(layerServerSettings));
   const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase));
   const layerThreadManagement = ThreadManagement.layer.pipe(
     Layer.provide(layerOrchestrator),
@@ -293,10 +299,10 @@ function makeHarness(options: HarnessOptions = {}) {
   const layerLaunch = ThreadLaunch.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        layerOrchestrator,
         layerExternalServices,
         layerLaunchThreads,
         layerReceipts,
-        layerOrchestrator,
         ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),
         NodeServices.layer,
         IdAllocator.layer,
@@ -348,6 +354,7 @@ function makeHarness(options: HarnessOptions = {}) {
       layerLaunch,
       layerRegistry,
       layerThreadManagement,
+      ThreadCommandExecutor.layer,
       layerTitleRegeneration,
       layerOutbox,
       layerDatabase,

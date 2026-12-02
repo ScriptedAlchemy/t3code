@@ -133,6 +133,8 @@ const withService = <A, E>(
         isAvailable: (kind) => kind === FAKE_KIND,
       }),
       Layer.mock(SessionStore.SessionStore)({
+        cookieName: "t3-session",
+        legacyCookieName: undefined,
         listActive: () =>
           Effect.succeed([
             {

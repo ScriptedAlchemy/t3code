@@ -138,7 +138,9 @@ vp run dev --home-dir /tmp/t3-follow-plugin-pilot --no-seed
 
 Open a thread and choose **Follow** from the side pane's add menu. The pane follows the selected agent's observed work. Interacting with the displayed resource pauses following; **Resume** moves to that agent's current activity. **Pin** keeps a resource selected while other work continues. **Attach context** adds a bounded capture to the current draft and leaves submission to the user.
 
-This viewer consumes the existing client projection through the shared UI module. It does not require a Node artifact, new RPC operation, polling loop, or separate activity journal. Files show the working copy read by the viewer; recorded tool output and diffs retain their source item. A paused viewer retains its displayed content. Opaque tool calls remain activity records rather than guessed file locations. Observed web links open explicitly. The host can resolve typed browser or device references through existing control surfaces, but Follow does not infer agent activity from ordinary session changes or provide a live screen mirror in this slice.
+This viewer consumes the existing client projection through the shared UI module. It does not require a Node artifact, new RPC operation, or separate activity journal. Files show the working copy read by the viewer; recorded tool output and diffs retain their source item and use the existing lazy detail queries. Canonical child-thread relationships supply the agent list, including nested work within a bounded set of subscriptions. Opaque tool calls remain activity records rather than guessed file locations. Observed web links and pull requests open explicitly.
+
+Browser and device destinations come from resolved tool results retained by the existing output compaction path. Ordinary session changes do not imply agent activity. For server browsers, including headed desktop tabs, and devices, the host uses its existing authenticated video transport in passive mode. Pausing stops that observer and holds the displayed frame; **Attach context** then adds that immutable frame as an image in the draft. Resume revokes the old capture. Legacy desktop-only browser sessions and PDF previews keep an explicit **Open** handoff. A paused viewer retains its displayed content; closing it never closes the underlying browser or device session. Existing transport permissions still apply; this viewer does not give a read-only session access to legacy Android transport that requires operation permission.
 
 The release uses the same trusted-code and exact React sharing rules as the other UI contributions. Closing the pane or losing its artifact does not cancel agent work. Captures are scoped to the active environment, thread, draft, and contribution lifetime; switching away cannot attach an old capture to a replacement draft. Mobile does not render web UI contributions.
 
@@ -148,6 +150,8 @@ After staging, verify the independently emitted remote:
 cd apps/web
 vp test run --config test/follow-ui.vite.config.ts
 ```
+
+The packaged Linux workflow selects Follow alongside the composer fixtures with `composer-plugin-smoke-selection.ts --follow` and runs `smoke-desktop-app.ts --federated-provider-fixture --follow-plugin`. Its isolated conformance provider emits real file, diff, and command events into orchestration. The packaged client must load Follow's emitted JavaScript and CSS, retain inspected content while newer work arrives, hydrate an omitted diff, resume to the latest command, and attach context without sending or replacing the draft. Screenshots and `follow-workspace.json` are retained in the packaged federation artifact. This proof uses synthetic workspace data and no model account.
 
 ## Scoped feature queries
 

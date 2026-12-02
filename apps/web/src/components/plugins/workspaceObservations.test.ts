@@ -109,4 +109,51 @@ describe("workspace observations", () => {
       reason: "stale-observation",
     });
   });
+
+  it("keeps immutable bounded image bytes private and invalidates a resumed frame before effects run", async () => {
+    const { owner, current } = fixture();
+    const bytes = new Uint8Array([1, 2, 3]);
+    const blob = new Blob([bytes], { type: "image/png" });
+    let frozen = true;
+    const input = {
+      id: "frame",
+      label: "Paused browser frame",
+      resource: {
+        kind: "preview",
+        environmentId: scope.environmentId,
+        threadId: scope.threadId,
+        tabId: "browser-a",
+      } as const,
+      text: "",
+      connection: current.connection,
+      image: { blob, capturedAt: "2026-11-01T00:00:00.000Z" },
+      isCurrent: () => frozen,
+    };
+    const capture = owner.capture(input)!;
+    bytes.fill(9);
+    expect([...new Uint8Array(await capture.image!.blob.arrayBuffer())]).toEqual([1, 2, 3]);
+    expect(capture.observation).not.toHaveProperty("image");
+    expect(owner.resolve(capture.observation, current)).toBe(capture);
+    expect(owner.resolve(capture.observation, { ...current, canAttach: false })).toEqual({
+      status: "refused",
+      reason: "permission-denied",
+    });
+    expect(owner.resolve(capture.observation, { ...current, connection: {} })).toEqual({
+      status: "refused",
+      reason: "stale-observation",
+    });
+    frozen = false;
+    expect(owner.resolve(capture.observation, current)).toEqual({
+      status: "refused",
+      reason: "stale-observation",
+    });
+    for (const rejected of [
+      new Blob([], { type: "image/png" }),
+      new Blob(["<svg/>"], { type: "image/svg+xml" }),
+      new Blob([new Uint8Array(PROVIDER_SEND_TURN_MAX_IMAGE_BYTES + 1)], { type: "image/png" }),
+    ]) {
+      expect(owner.capture({ ...input, image: { ...input.image, blob: rejected } })).toBeNull();
+    }
+  });
 });
+import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts";

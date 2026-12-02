@@ -1,6 +1,7 @@
 import {
   EnvironmentId,
   NodeId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
@@ -250,6 +251,86 @@ describe("plugin activity projection", () => {
       url: "https://observed.example/review",
     });
     expect(JSON.stringify(snapshot)).not.toContain("service.example");
+  });
+
+  it("uses resolved compact destinations in the canonical source scope, including child projects", () => {
+    const childScope = { ...scope, threadId: "child-thread", projectId: "child-project" };
+    const targets = [
+      { kind: "preview", tabId: "resolved-tab" },
+      { kind: "device", hostId: "host", deviceId: "device", platform: "ios", name: "Phone" },
+      {
+        kind: "pull-request",
+        host: "github.com",
+        repository: "acme/app",
+        number: 42,
+        url: "https://github.com/acme/app/pull/42",
+      },
+    ];
+    const tools = ["preview_act", "device_open", "pull_request_read"];
+    const snapshot = derivePluginActivity({
+      scope: childScope,
+      status: "live",
+      sequence: 3,
+      projection: {
+        ...v2Projection,
+        thread: {
+          ...v2Projection.thread,
+          id: ThreadId.make(childScope.threadId),
+          projectId: ProjectId.make(childScope.projectId),
+        },
+        visibleTurnItems: targets.map((target, index) =>
+          row({
+            ...command(index),
+            type: "dynamic_tool",
+            threadId: ThreadId.make(childScope.threadId),
+            toolName: tools[index]!,
+            input: {},
+            output: {
+              activityTargets: [{ ...target, threadId: "spoofed", projectId: "spoofed" }],
+              body: "private-tool-body",
+            },
+          }),
+        ),
+      },
+    });
+    expect(snapshot.entries.map((entry) => entry.targets[0])).toEqual(
+      targets.map((target) => ({
+        ...target,
+        environmentId: childScope.environmentId,
+        threadId: childScope.threadId,
+        ...(target.kind === "pull-request" ? { projectId: childScope.projectId } : {}),
+      })),
+    );
+    expect(JSON.stringify(snapshot)).not.toContain("private-");
+    expect(JSON.stringify(snapshot)).not.toContain("spoofed");
+  });
+
+  it("never binds a forwarded or unknown PR destination to the source project's native panel", () => {
+    const url = "https://github.com/acme/app/pull/42";
+    const inputs = [{ environmentId: "remote" }, { threadId: "other-project-thread" }, undefined];
+    const snapshot = derivePluginActivity({
+      scope,
+      status: "live",
+      sequence: 3,
+      projection: {
+        ...v2Projection,
+        visibleTurnItems: inputs.map((input, index) =>
+          row({
+            ...command(index),
+            type: "dynamic_tool",
+            toolName: "pull_request_read",
+            input,
+            output: { host: "github.com", repository: "acme/app", number: 42, url },
+          }),
+        ),
+      },
+    });
+    for (const entry of snapshot.entries) {
+      expect(entry.targets).toEqual([
+        { kind: "url", url, environmentId: scope.environmentId, threadId: scope.threadId },
+      ]);
+      expect(entry.targets[0]).not.toHaveProperty("projectId");
+    }
   });
 
   it("includes only real workflow child threads and accepts localized fallback labels", () => {

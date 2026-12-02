@@ -234,7 +234,7 @@ function FollowSession({ scope, activity, parts, actions, labels }: WorkspacePan
 
       {entry !== null && resource !== null ? (
         <ObservedResource
-          key={JSON.stringify([entry.id, workspaceResourceKey(resource)])}
+          key={workspaceResourceKey(resource)}
           resource={resource}
           entry={entry}
           parts={parts}

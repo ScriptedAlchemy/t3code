@@ -12,6 +12,7 @@ import {
   type OrchestrationV2ProviderCapabilities,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2ProviderTurn,
+  type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
@@ -61,10 +62,10 @@ const capabilities = {
     emitsMessageCompleted: true,
   },
   tools: {
-    exposesToolItemIds: false,
+    exposesToolItemIds: true,
     emitsToolStarted: false,
-    emitsToolCompleted: false,
-    emitsToolOutput: false,
+    emitsToolCompleted: true,
+    emitsToolOutput: true,
     supportsMcpTools: false,
     supportsDynamicToolCallbacks: false,
   },
@@ -323,6 +324,82 @@ export const makeConformanceAdapter = (
       });
       yield* emit({ type: "message.updated", driver, message: assistant });
     });
+    const followWork = Effect.fn("FixtureAdapter.followWork")(function* (
+      execution: ActiveTurn,
+      message: ProviderAdapter.ProviderAdapterV2TurnMessage,
+    ) {
+      const stage = /\[fixture:follow:(file|diff|command)\]$/.exec(message.text.trimEnd())?.[1];
+      if (stage === undefined) return;
+      const timestamp = yield* DateTime.now;
+      const { input, turn } = execution;
+      const nativeId = `${turn.id}:follow:${message.messageId}`;
+      const nodeId = NodeId.make(`node:${nativeId}`);
+      const nativeItemRef = { driver, nativeId, strength: "strong" as const };
+      const base = {
+        id: TurnItemId.make(`item:${nativeId}`),
+        threadId: input.threadId,
+        runId: input.runId,
+        nodeId,
+        providerThreadId: turn.providerThreadId,
+        providerTurnId: turn.id,
+        nativeItemRef,
+        parentItemId: null,
+        ordinal: ++execution.itemOrdinal,
+        status: "completed" as const,
+        title: null,
+        startedAt: timestamp,
+        completedAt: timestamp,
+        updatedAt: timestamp,
+      };
+      const turnItem: OrchestrationV2TurnItem =
+        stage === "file"
+          ? {
+              ...base,
+              type: "file_search",
+              pattern: "FOLLOW_FILE_BEFORE",
+              results: [{ fileName: "src/follow.ts", line: 2, preview: "FOLLOW_FILE_BEFORE" }],
+            }
+          : stage === "diff"
+            ? {
+                ...base,
+                type: "file_change",
+                fileName: "src/follow.ts",
+                additions: 1,
+                deletions: 1,
+                diffStr:
+                  "diff --git a/src/follow.ts b/src/follow.ts\n--- a/src/follow.ts\n+++ b/src/follow.ts\n@@ -1,2 +1,2 @@\n // Packaged Follow fixture\n-export const value = 'FOLLOW_FILE_BEFORE';\n+export const value = 'FOLLOW_DIFF_AFTER';\n",
+                changes: [{ operation: "modify", path: "src/follow.ts" }],
+              }
+            : {
+                ...base,
+                type: "command_execution",
+                input: "printf '%s%s\\n' FOLLOW_COMMAND_ OUTPUT",
+                output: "FOLLOW_COMMAND_OUTPUT\n",
+                exitCode: 0,
+              };
+      yield* emit({
+        type: "node.updated",
+        driver,
+        node: {
+          id: nodeId,
+          threadId: input.threadId,
+          runId: input.runId,
+          parentNodeId: input.rootNodeId,
+          rootNodeId: input.rootNodeId,
+          kind: "tool_call",
+          status: "completed",
+          countsForRun: false,
+          providerThreadId: turn.providerThreadId,
+          providerTurnId: turn.id,
+          nativeItemRef,
+          runtimeRequestId: null,
+          checkpointScopeId: null,
+          startedAt: timestamp,
+          completedAt: timestamp,
+        },
+      });
+      yield* emit({ type: "turn_item.updated", driver, turnItem });
+    });
     const finish = Effect.fn("FixtureAdapter.finish")(function* (
       execution: ActiveTurn,
       status: "completed" | "interrupted",
@@ -468,6 +545,7 @@ export const makeConformanceAdapter = (
           providerTurn: turn,
         });
         yield* reply(execution, "start", input.message, input.appContext);
+        yield* followWork(execution, input.message);
         // Earlier context can quote these controls; only the latest message's tail controls a turn.
         if (!input.message.text.trimEnd().endsWith("[fixture:hold]"))
           yield* finish(execution, "completed");
@@ -490,6 +568,7 @@ export const makeConformanceAdapter = (
           });
         const execution = active;
         yield* reply(execution, "steer", input.message, input.appContext);
+        yield* followWork(execution, input.message);
         yield* emit({
           type: "steer.updated",
           driver,

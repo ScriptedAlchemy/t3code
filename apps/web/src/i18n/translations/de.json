@@ -13281,7 +13281,6 @@
   "2683e735f6023dcd": "Command output unavailable",
   "de0de6f19c278cf6": "Open this browser to view or control its existing session.",
   "e8af243a3cf92b4c": "This browser session is no longer available.",
-  "cfe93eb1323549e1": "Open this device to view or control its existing session.",
   "9f07377621e032c4": "This device session is no longer available.",
   "6e978f9ce3bc7ce7": "Loading activity…",
   "673cff6d6cc41353": "The source workspace is unavailable.",
@@ -13290,5 +13289,15 @@
   "6ae44402e4baaf4d": "Open this pull request to explore its review.",
   "e05c2070dbb054c2": "Open the agent's conversation to explore its work.",
   "484db23ee133ff4e": "This activity has no supported resource view.",
-  "5f872cd2e1cd61fa": "This resource is outside the active workspace."
+  "5f872cd2e1cd61fa": "This resource is outside the active workspace.",
+  "d50310eae1dc4a65": "Es ist noch kein Bild verfügbar. Setze die Anzeige fort, um diesen Bildschirm zu sehen.",
+  "2e3c9167b881e784": "Dieses Bild kann angezeigt, aber nicht angehängt werden.",
+  "ae917dcfc0bd36bc": "Angehaltenes Bild",
+  "49d508257c0aabfb": "Bild wird vorbereitet…",
+  "0a0ea1d3191dfff2": "Dieser Bildschirm ist nicht verfügbar. Öffne die bestehende Sitzung, um fortzufahren.",
+  "9f7625e9ffb2bd4a": "Die Bildschirmverbindung wurde getrennt. Das letzte verfügbare Bild wird angezeigt.",
+  "4a9c03505a26418b": "Pausiere, um dieses Bild anzuhängen",
+  "9fd4fd359f0447a4": "Bildschirm wird geladen…",
+  "6d86e44151dae251": "Browserbild: {url}",
+  "0200bd3b69b7f1bd": "Gerätebild: {name}"
 }

@@ -1,3 +1,4 @@
+import { PROVIDER_SEND_TURN_MAX_IMAGE_BYTES } from "@t3tools/contracts";
 import {
   workspaceResourceKey,
   type ActivityScope,
@@ -9,16 +10,25 @@ import {
 export const WORKSPACE_CAPTURE_LIMIT = 32_768;
 const MAX_MOUNTED_CAPTURES = 8;
 
+export interface WorkspaceImageCapture {
+  readonly blob: Blob;
+  readonly capturedAt: string;
+}
+
 export interface WorkspaceCapture {
   readonly observation: WorkspaceObservation;
   readonly text: string;
   readonly truncated: boolean;
   readonly connection: object;
+  readonly image?: WorkspaceImageCapture;
 }
 
 /** Content stays in this mounted host owner; plugins receive only a revocable reference. */
 export function createWorkspaceObservationOwner(scope: ActivityScope) {
-  const captures = new Map<string, WorkspaceCapture>();
+  const captures = new Map<
+    string,
+    { readonly capture: WorkspaceCapture; readonly isCurrent?: () => boolean }
+  >();
   let active = true;
   return {
     isActive: () => active,
@@ -30,8 +40,17 @@ export function createWorkspaceObservationOwner(scope: ActivityScope) {
       readonly selectionText?: string;
       readonly truncated?: boolean;
       readonly connection: object;
+      readonly image?: WorkspaceImageCapture;
+      readonly isCurrent?: () => boolean;
     }): WorkspaceCapture | null {
       if (!active || input.resource.environmentId !== scope.environmentId) return null;
+      if (
+        input.image &&
+        (input.image.blob.size === 0 ||
+          input.image.blob.size > PROVIDER_SEND_TURN_MAX_IMAGE_BYTES ||
+          !["image/png", "image/jpeg"].includes(input.image.blob.type))
+      )
+        return null;
       const observation: WorkspaceObservation = Object.freeze({
         id: input.id,
         label: input.label.slice(0, 512),
@@ -45,12 +64,16 @@ export function createWorkspaceObservationOwner(scope: ActivityScope) {
         text: input.text.slice(0, WORKSPACE_CAPTURE_LIMIT),
         truncated: input.truncated === true || input.text.length > WORKSPACE_CAPTURE_LIMIT,
         connection: input.connection,
+        ...(input.image === undefined ? {} : { image: input.image }),
       };
       if (captures.size >= MAX_MOUNTED_CAPTURES) {
         const oldest = captures.keys().next().value;
         if (oldest !== undefined) captures.delete(oldest);
       }
-      captures.set(input.id, capture);
+      captures.set(input.id, {
+        capture,
+        ...(input.isCurrent === undefined ? {} : { isCurrent: input.isCurrent }),
+      });
       return capture;
     },
     revoke(id: string) {
@@ -74,9 +97,11 @@ export function createWorkspaceObservationOwner(scope: ActivityScope) {
       )
         return { status: "refused", reason: "scope-mismatch" };
       if (!current.canAttach) return { status: "refused", reason: "permission-denied" };
-      const capture = captures.get(observation.id);
+      const record = captures.get(observation.id);
+      const capture = record?.capture;
       if (
         capture === undefined ||
+        record?.isCurrent?.() === false ||
         capture.connection !== current.connection ||
         capture.observation.label !== observation.label ||
         capture.observation.selectionText !== observation.selectionText ||

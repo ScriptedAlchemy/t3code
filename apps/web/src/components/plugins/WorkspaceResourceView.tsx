@@ -2,24 +2,30 @@ import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environ
 import type { ThreadStructureTurnItem } from "@t3tools/client-runtime/state/shell";
 import { turnItemDetailRevision } from "@t3tools/client-runtime/work-log/item-detail";
 import type { EnvironmentId, ProjectId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import { previewPdfAssetUrl } from "@t3tools/shared/preview";
 import {
   workspaceResourceKey,
   type WorkspaceResource,
   type WorkspaceResourceViewProps,
 } from "@t3tools/plugin-api/ui";
-import { T, useGT } from "gt-react";
+import { T, useGT, useMessages } from "gt-react";
 import { useEffect, useState, type ReactNode } from "react";
 
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { toolCallDiff } from "~/lib/toolCallDiff";
 import { randomUUID } from "~/lib/utils";
 import { useThreadPreviewState } from "~/previewStateStore";
-import { useDeviceState } from "~/state/device";
+import { refreshDeviceHubAccess, useDeviceHubAccess, useDeviceState } from "~/state/device";
 import { useProject, useQuietThreadProjection, useThreadStatus } from "~/state/entities";
+import { useEnvironmentHttpBaseUrl } from "~/state/environments";
+import { refreshPreviewStreamAccess, usePreviewStreamAccess } from "~/state/previewStream";
 import { useTurnItemDetail } from "~/state/queries";
 import { CommandOutputPanel, useCommandOutputStreaming } from "../chat/CommandOutputPanel";
 import ReadOnlySourcePreview from "../files/ReadOnlySourcePreview";
 import { useProjectFileQuery } from "../files/projectFilesQueryState";
+import { usePreviewSession } from "../preview/usePreviewSession";
+import { WorkspaceMediaView } from "./WorkspaceMediaView";
+import { browserWorkspaceMediaSource, deviceWorkspaceMediaSource } from "./workspaceMediaSources";
 import { useWorkspaceHost } from "./workspaceHostContext";
 
 interface TextSnapshot {
@@ -175,6 +181,57 @@ function CommandResource(
   return <StreamingCommandResource {...props} label={label} />;
 }
 
+function DiffResource(
+  props: WorkspaceResourceViewProps & {
+    readonly resource: Extract<WorkspaceResource, { kind: "diff" }>;
+    readonly item: Extract<ThreadStructureTurnItem, { type: "file_change" }>;
+    readonly cwd: string | undefined;
+  },
+) {
+  const gt = useGT();
+  const messages = useMessages();
+  const detail = useTurnItemDetail({
+    environmentId: props.resource.environmentId as EnvironmentId,
+    threadId: props.resource.threadId as ThreadId,
+    itemId: props.resource.itemId as TurnItemId,
+    revision: turnItemDetailRevision(props.item),
+  });
+  const item = detail.data?.item;
+  const diff = item?.type === "file_change" ? toolCallDiff(item, props.cwd, messages) : null;
+  const available =
+    diff && item?.type === "file_change"
+      ? {
+          name: item.fileName,
+          text:
+            diff.patch ?? diff.content.map((part) => `${part.label}\n${part.text}`).join("\n\n"),
+          truncated: diff.truncated,
+        }
+      : null;
+  const [held, setHeld] = useState(available);
+  if (
+    available &&
+    (props.live === true || held === null) &&
+    (held?.name !== available.name ||
+      held.text !== available.text ||
+      held.truncated !== available.truncated)
+  )
+    setHeld(available);
+  if (held === null)
+    return (
+      <ResourceNotice>
+        {detail.isPending ? <T>Loading activity…</T> : <T>This recorded change is unavailable.</T>}
+      </ResourceNotice>
+    );
+  return (
+    <WorkspaceSourceSnapshot
+      {...props}
+      name={`${held.name}.diff`}
+      label={gt("Recorded change: {path}", { path: held.name })}
+      snapshot={held}
+    />
+  );
+}
+
 function LegacyCommandResource(
   props: WorkspaceResourceViewProps & {
     readonly resource: Extract<WorkspaceResource, { kind: "command" }>;
@@ -248,49 +305,140 @@ function StreamingCommandResource(
   );
 }
 
-function BrowserResource(props: {
-  readonly resource: Extract<WorkspaceResource, { kind: "preview" }>;
-}) {
+function BrowserResource(
+  props: WorkspaceResourceViewProps & {
+    readonly resource: Extract<WorkspaceResource, { kind: "preview" }>;
+  },
+) {
+  const gt = useGT();
   const ref = scopeThreadRef(
     props.resource.environmentId as EnvironmentId,
     props.resource.threadId as ThreadId,
   );
+  usePreviewSession(ref);
   const state = useThreadPreviewState(ref);
   const session = state.sessions[props.resource.tabId];
+  const [last, setLast] = useState({ epoch: state.serverEpoch, session });
+  if (
+    last.epoch !== state.serverEpoch ||
+    (session && (props.live === true || !last.session) && session !== last.session)
+  )
+    setLast({ epoch: state.serverEpoch, session });
+  const known = last.epoch === state.serverEpoch ? last.session : session;
+  const httpBaseUrl = useEnvironmentHttpBaseUrl(ref.environmentId);
+  const url = known && known.navStatus._tag !== "Idle" ? known.navStatus.url : props.resource.tabId;
+  const pdf = known?.navStatus._tag === "Success" && previewPdfAssetUrl(url, httpBaseUrl) !== null;
+  if (known?.runtime === "server" && !pdf)
+    return (
+      <BrowserStreamResource
+        {...props}
+        label={gt("Browser frame: {url}", { url })}
+        serverEpoch={state.serverEpoch}
+        available={session !== undefined}
+      />
+    );
   return (
     <ResourceNotice>
       {session ? (
         <>
-          <p className="break-all">
-            {session.navStatus._tag === "Idle" ? props.resource.tabId : session.navStatus.url}
-          </p>
+          <p className="break-all">{url}</p>
           <p>
             <T>Open this browser to view or control its existing session.</T>
           </p>
         </>
       ) : (
-        <T>This browser session is no longer available.</T>
+        <>
+          {state.listLoaded ? (
+            <T>This browser session is no longer available.</T>
+          ) : (
+            <T>Loading screen…</T>
+          )}
+        </>
       )}
     </ResourceNotice>
   );
 }
 
-function DeviceResource(props: {
-  readonly resource: Extract<WorkspaceResource, { kind: "device" }>;
-}) {
-  const { state } = useDeviceState(props.resource.environmentId as EnvironmentId);
+function BrowserStreamResource(
+  props: WorkspaceResourceViewProps & {
+    readonly resource: Extract<WorkspaceResource, { kind: "preview" }>;
+    readonly label: string;
+    readonly serverEpoch: string | null;
+    readonly available: boolean;
+  },
+) {
+  const environmentId = props.resource.environmentId as EnvironmentId;
+  const access = usePreviewStreamAccess(environmentId, { retry: props.live === true });
+  return (
+    <WorkspaceMediaView
+      key={props.serverEpoch}
+      {...props}
+      sourceKey={JSON.stringify([props.available, access])}
+      source={
+        access && props.available
+          ? browserWorkspaceMediaSource({
+              access,
+              threadId: props.resource.threadId,
+              tabId: props.resource.tabId,
+              onUnauthorized: () => refreshPreviewStreamAccess(environmentId),
+            })
+          : (_canvas, events) => {
+              events.onStatus(props.available ? "connecting" : "unavailable");
+              return () => undefined;
+            }
+      }
+    />
+  );
+}
+
+function DeviceResource(
+  props: WorkspaceResourceViewProps & {
+    readonly resource: Extract<WorkspaceResource, { kind: "device" }>;
+  },
+) {
+  const gt = useGT();
+  const environmentId = props.resource.environmentId as EnvironmentId;
+  const { state, loaded } = useDeviceState(environmentId);
   const session = state.sessions.find(
     (candidate) =>
       candidate.threadId === props.resource.threadId &&
       candidate.hostId === props.resource.hostId &&
-      candidate.deviceId === props.resource.deviceId,
+      candidate.deviceId === props.resource.deviceId &&
+      candidate.platform === props.resource.platform,
   );
+  const access = useDeviceHubAccess(session ? environmentId : null, props.resource.hostId);
+  const host = state.hosts.find((candidate) => candidate.id === props.resource.hostId);
+  const [known, setKnown] = useState(session);
+  if (session && (props.live === true || !known) && session !== known) setKnown(session);
+  if (known)
+    return (
+      <WorkspaceMediaView
+        key={known.openedAt}
+        {...props}
+        label={gt("Device frame: {name}", { name: props.resource.name })}
+        sourceKey={JSON.stringify([session !== undefined, access, host?.kind])}
+        source={
+          session && access
+            ? deviceWorkspaceMediaSource({
+                access,
+                platform: session.platform,
+                deviceId: session.deviceId,
+                serveSimOnly: host?.kind === "simlock",
+                onUnauthorized: () => refreshDeviceHubAccess(environmentId),
+              })
+            : (_canvas, events) => {
+                events.onStatus(session ? "connecting" : "unavailable");
+                return () => undefined;
+              }
+        }
+      />
+    );
   return (
     <ResourceNotice>
       <p>{props.resource.name}</p>
       <p>
-        {session ? (
-          <T>Open this device to view or control its existing session.</T>
+        {session || !loaded ? (
+          <T>Loading screen…</T>
         ) : (
           <T>This device session is no longer available.</T>
         )}
@@ -307,6 +455,36 @@ function ResourceNotice(props: { readonly children: ReactNode }) {
   );
 }
 
+function ReferenceResource(
+  props: WorkspaceResourceViewProps & {
+    readonly resource: Extract<WorkspaceResource, { kind: "url" | "pull-request" }>;
+  },
+) {
+  const gt = useGT();
+  const resource = props.resource;
+  const reference =
+    resource.kind === "pull-request" ? `${resource.repository} #${resource.number}` : null;
+  useObservation(
+    props,
+    resource.kind === "pull-request" ? gt("Pull request") : gt("URL"),
+    { text: reference ? `${reference}\n${resource.url}` : resource.url, truncated: false },
+    null,
+  );
+  return (
+    <ResourceNotice>
+      {reference ? <p>{reference}</p> : null}
+      <p className="break-all">{resource.url}</p>
+      <p>
+        {resource.kind === "pull-request" ? (
+          <T>Open this pull request to explore its review.</T>
+        ) : (
+          <T>Open this link to explore the page.</T>
+        )}
+      </p>
+    </ResourceNotice>
+  );
+}
+
 function ScopedResource(props: WorkspaceResourceViewProps) {
   const resource = props.resource;
   const ref = scopeThreadRef(
@@ -320,7 +498,6 @@ function ScopedResource(props: WorkspaceResourceViewProps) {
       ? scopeProjectRef(ref.environmentId, detail.projection.thread.projectId as ProjectId)
       : null,
   );
-  const gt = useGT();
   if (status === "deleted")
     return (
       <ResourceNotice>
@@ -346,25 +523,14 @@ function ScopedResource(props: WorkspaceResourceViewProps) {
           <T>The source workspace is unavailable.</T>
         </ResourceNotice>
       );
-    case "diff": {
-      if (item?.type !== "file_change")
-        return (
-          <ResourceNotice>
-            <T>This recorded change is unavailable.</T>
-          </ResourceNotice>
-        );
-      const diff = toolCallDiff(item, cwd);
-      const text =
-        diff.patch ?? diff.content.map((part) => `${part.label}\n${part.text}`).join("\n\n");
-      return (
-        <WorkspaceSourceSnapshot
-          {...props}
-          name={`${item.fileName}.diff`}
-          label={gt("Recorded change: {path}", { path: item.fileName })}
-          snapshot={{ text, truncated: diff.truncated }}
-        />
+    case "diff":
+      return item?.type === "file_change" ? (
+        <DiffResource {...props} resource={resource} item={item} cwd={cwd} />
+      ) : (
+        <ResourceNotice>
+          <T>This recorded change is unavailable.</T>
+        </ResourceNotice>
       );
-    }
     case "command":
       return item?.type === "command_execution" ? (
         <CommandResource {...props} resource={resource} item={item} />
@@ -374,30 +540,12 @@ function ScopedResource(props: WorkspaceResourceViewProps) {
         </ResourceNotice>
       );
     case "preview":
-      return <BrowserResource resource={resource} />;
+      return <BrowserResource {...props} resource={resource} />;
     case "device":
-      return <DeviceResource resource={resource} />;
+      return <DeviceResource {...props} resource={resource} />;
     case "url":
-      return (
-        <ResourceNotice>
-          <p className="break-all">{resource.url}</p>
-          <p>
-            <T>Open this link to explore the page.</T>
-          </p>
-        </ResourceNotice>
-      );
     case "pull-request":
-      return (
-        <ResourceNotice>
-          <p>
-            {resource.repository} #{resource.number}
-          </p>
-          <p className="break-all">{resource.url}</p>
-          <p>
-            <T>Open this pull request to explore its review.</T>
-          </p>
-        </ResourceNotice>
-      );
+      return <ReferenceResource {...props} resource={resource} />;
     case "thread":
       return (
         <ResourceNotice>
@@ -419,6 +567,15 @@ export function WorkspaceResourceView(props: WorkspaceResourceViewProps) {
     return (
       <ResourceNotice>
         <T>This resource is outside the active workspace.</T>
+      </ResourceNotice>
+    );
+  if (
+    (props.resource.kind === "preview" || props.resource.kind === "device") &&
+    !host.canReadScreens
+  )
+    return (
+      <ResourceNotice>
+        <T>This screen is unavailable. Open its existing session to continue.</T>
       </ResourceNotice>
     );
   return (

@@ -91,6 +91,51 @@ describe("follow selection", () => {
     expect(currentFollowEntry(state, inspectingCard)).toBe(updatedCard);
   });
 
+  it("keeps the latest concrete view while a newer tool has only opaque in-flight activity", () => {
+    const browser: ActivityEntry = {
+      ...entry("open-browser"),
+      kind: "dynamic_tool",
+      targets: [{ kind: "preview", ...scope, tabId: "tab" }],
+    };
+    const pending: ActivityEntry = {
+      ...entry("navigate-browser"),
+      kind: "dynamic_tool",
+      status: "running",
+      targets: [{ kind: "activity", ...scope, itemId: "navigate-browser" }],
+    };
+    const state = snapshot([browser, pending]);
+    expect(currentFollowEntry(state, initialFollowSelection)).toBe(browser);
+    const inspected = captureFollowEntry(initialFollowSelection, pending, "paused");
+    expect(currentFollowEntry(state, inspected)).toBe(pending);
+    expect(currentFollowEntry(state, resumeFollowing(inspected))).toBe(browser);
+
+    const resolved: ActivityEntry = {
+      ...pending,
+      status: "completed",
+      targets: [{ ...browser.targets[0]! }],
+    };
+    expect(currentFollowEntry(snapshot([browser, resolved]), initialFollowSelection)).toBe(
+      resolved,
+    );
+  });
+
+  it("falls back to the selected actor's opaque work without borrowing another actor's resource", () => {
+    const otherBrowser: ActivityEntry = {
+      ...entry("parent-browser"),
+      kind: "dynamic_tool",
+      targets: [{ kind: "preview", ...scope, tabId: "parent-tab" }],
+    };
+    const pending: ActivityEntry = {
+      ...entry("child-tool", "child"),
+      kind: "dynamic_tool",
+      status: "running",
+      targets: [{ kind: "activity", ...scope, itemId: "child-tool" }],
+    };
+    const selected = selectFollowActor("child");
+    expect(currentFollowEntry(snapshot([pending, otherBrowser]), selected)).toBe(pending);
+    expect(currentFollowEntry(snapshot([otherBrowser]), selected)).toBeNull();
+  });
+
   it("retains the inspected entry through new activity, eviction and same-item revisions until resume", () => {
     const original = entry("first");
     const paused = captureFollowEntry(initialFollowSelection, original, "paused", 2);

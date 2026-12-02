@@ -33,6 +33,12 @@ export function currentFollowEntry(snapshot: ActivitySnapshot, selection: Follow
   if (selection.mode !== "following") return selection.captured;
   const actorId = followedActor(snapshot, selection);
   return (
+    snapshot.entries.findLast(
+      (entry) =>
+        entry.actorId === actorId &&
+        entry.kind !== "subagent" &&
+        entry.targets.some((target) => target.kind !== "activity"),
+    ) ??
     snapshot.entries.findLast((entry) => entry.actorId === actorId && entry.kind !== "subagent") ??
     snapshot.entries.findLast((entry) => entry.actorId === actorId) ??
     null
