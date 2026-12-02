@@ -13,7 +13,6 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
-  type OrchestrationV2AppThread,
   type PluginOperationInput,
 } from "@t3tools/contracts";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
@@ -39,15 +38,19 @@ import * as Scope from "effect/Scope";
 import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 import * as SecureRandom from "effect/crypto/SecureRandom";
-import * as SqlClient from "effect/sql/SqlClient";
 
 import {
   acquireServiceConsumerArtifacts,
   acquireServiceProviderArtifacts,
 } from "../../../packages/plugin-thread-context/scripts/artifacts.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
+import * as EventSink from "../src/orchestration-v2/EventSink.ts";
+import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
+import { planProjectCommand } from "../src/orchestration-v2/ProjectCommands.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
+import { makeControlledProvider } from "../src/orchestration-v2/testkit/ControlledProvider.ts";
+import { layerWithRegistry } from "../src/orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as DomainRegistry from "../src/plugins/DomainRegistry.ts";
 import * as DomainStore from "../src/plugins/DomainStore.ts";
@@ -69,70 +72,50 @@ const assert = (stage: string, check: () => void) =>
 const environmentId = EnvironmentId.make("service-proof-environment");
 const projectId = ProjectId.make("service-proof-project");
 const threadId = ThreadId.make("service-proof-thread");
+const providerInstanceId = ProviderInstanceId.make("service-proof-provider");
 const scope = { environmentId, projectId, threadId };
 const principal = { sessionId: "service-proof-reader", scopes: [AuthOrchestrationReadScope] };
-const now = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
 
-const seed = Effect.gen(function* () {
-  const projects = yield* ProjectStore.ProjectStoreV2;
-  const threads = yield* ProjectionStore.ProjectionStoreV2;
-  const sql = yield* SqlClient.SqlClient;
-  const thread: OrchestrationV2AppThread = {
-    id: threadId,
+const seed = Effect.fn("ServiceProof.seed")(function* (workspaceRoot: string) {
+  const sink = yield* EventSink.EventSinkV2;
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const now = yield* DateTime.now;
+  const commandId = CommandId.make("service-proof-project-create");
+  const event = yield* Effect.fromResult(
+    planProjectCommand({
+      command: {
+        type: "project.create",
+        commandId,
+        projectId,
+        title: "Canonical service project",
+        workspaceRoot,
+      },
+      state: { project: undefined, workspaceOwner: undefined },
+      eventId: EventId.make("service-proof-project-created"),
+      now,
+    }),
+  );
+  yield* sink.commitProjectCommand({
+    commandId,
+    projectId,
+    commandType: "project.create",
+    acceptedAt: now,
+    event,
+  });
+  yield* orchestrator.dispatch({
+    type: "thread.create",
+    commandId: CommandId.make("service-proof-thread-create"),
+    threadId,
     projectId,
     title: "Canonical service thread",
     createdBy: "user",
     creationSource: "web",
-    providerInstanceId: ProviderInstanceId.make("codex"),
-    modelSelection: { instanceId: ProviderInstanceId.make("codex"), model: "default" },
+    modelSelection: { instanceId: providerInstanceId, model: "default" },
     runtimeMode: "approval-required",
     interactionMode: "default",
     branch: null,
     worktreePath: null,
-    activeProviderThreadId: null,
-    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
-    forkedFrom: null,
-    createdAt: now,
-    updatedAt: now,
-    archivedAt: null,
-    deletedAt: null,
-    settledOverride: null,
-    settledAt: null,
-    lastVisitedAt: null,
-  };
-  // Only this checker's temporary SQLite database is seeded, using real projection codecs.
-  yield* sql.withTransaction(
-    Effect.gen(function* () {
-      yield* projects.apply({
-        sequence: 0,
-        eventId: EventId.make("service-proof-project-created"),
-        aggregateKind: "project",
-        aggregateId: projectId,
-        commandId: CommandId.make("service-proof-project-create"),
-        causationEventId: null,
-        correlationId: null,
-        metadata: {},
-        occurredAt: DateTime.formatIso(now),
-        type: "project.created",
-        payload: {
-          projectId,
-          title: "Canonical service project",
-          workspaceRoot: "/service-proof",
-          defaultModelSelection: null,
-          scripts: [],
-          createdAt: DateTime.formatIso(now),
-          updatedAt: DateTime.formatIso(now),
-        },
-      });
-      yield* threads.apply({
-        id: EventId.make("service-proof-thread-created"),
-        type: "thread.created",
-        threadId,
-        occurredAt: now,
-        payload: thread,
-      });
-    }),
-  );
+  });
 });
 
 const request = (generation: string): PluginOperationInput => ({
@@ -155,7 +138,10 @@ const checkServices = Effect.fn("ServiceProof.check")(function* (order: "forward
   const consumerArtifact = yield* acquireServiceConsumerArtifacts(0);
   const provider = serviceProviderRelease(providerArtifact.entry);
   const consumer = serviceConsumerRelease(consumerArtifact.entry);
-  const database = SqlitePersistence.layerFromPath(path.join(directory, "statev2.sqlite"));
+  const database = SqlitePersistence.layerFromPath(path.join(directory, "statev2.sqlite")).pipe(
+    Layer.provide(NodeServices.layer),
+  );
+  const fixture = yield* makeControlledProvider(providerInstanceId);
   const stores = Layer.mergeAll(
     ProjectStore.layer,
     ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
@@ -168,12 +154,16 @@ const checkServices = Effect.fn("ServiceProof.check")(function* (order: "forward
       DomainRegistry.layer,
       TaskRegistry.layer,
       SecureRandom.layerWebCrypto,
+      layerWithRegistry({ name: "feature-service-proof" }, fixture.layer, {
+        databaseLayer: database,
+        runEffectWorker: false,
+      }),
       Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
         getEnvironmentId: Effect.succeed(environmentId),
       }),
     ),
   );
-  yield* seed.pipe(Effect.provide(infrastructure));
+  yield* seed(directory).pipe(Effect.provide(infrastructure));
   const projects = Context.get(infrastructure, ProjectStore.ProjectStoreV2);
   const threads = Context.get(infrastructure, ProjectionStore.ProjectionStoreV2);
   let providerRemote: ProviderRemote | undefined;

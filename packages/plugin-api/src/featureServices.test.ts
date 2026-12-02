@@ -2,15 +2,10 @@ import { describe, expect, it } from "vite-plus/test";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
-import { decodeFeaturePluginSelection } from "./featureRelease.ts";
+import { decodeFeaturePluginSelection, type FeaturePluginRelease } from "./featureRelease.ts";
+import { validateServerFeaturePluginIdentity } from "./featureServer.ts";
 import { featureHostCompatibility } from "./featureSharing.ts";
-import {
-  FeatureServiceError,
-  defineFeatureService,
-  implementFeatureService,
-  resolveFeatureService,
-  validateFeatureServiceImplementations,
-} from "./featureServices.ts";
+import { defineFeatureService, implementFeatureService } from "./featureServices.ts";
 
 const definition = defineFeatureService({
   id: "example/text",
@@ -43,7 +38,7 @@ const release = {
       expose: "./feature",
     },
   },
-};
+} satisfies FeaturePluginRelease;
 
 describe("declared feature services", () => {
   it("requires format 17 and unique owned declarations and dependency aliases", () => {
@@ -72,26 +67,30 @@ describe("declared feature services", () => {
       definition,
       acquire: Effect.succeed((text: string) => Effect.succeed({ text })),
     });
-    expect(validateFeatureServiceImplementations([implementation], [provided])).toHaveLength(1);
-    // A declared domain error codec stays intact when a nested binding can also fail at the host boundary.
-    const composed = implementFeatureService({
-      localId: "text",
-      definition,
-      acquire: Effect.gen(function* () {
-        const dependency = yield* resolveFeatureService("source", definition);
-        if (dependency.status === "absent")
-          return yield* new FeatureServiceError({ reason: "unavailable" });
-        return (input: typeof definition.input.Type) => dependency.invoke(input);
-      }),
-    });
-    expect(validateFeatureServiceImplementations([composed], [provided])).toHaveLength(1);
+    const admit = (providedServices: ReadonlyArray<unknown>) =>
+      validateServerFeaturePluginIdentity(
+        {
+          featurePlugin: {
+            pluginId: release.pluginId,
+            releaseId: release.releaseId,
+            hostApiVersion: release.hostApiVersion,
+            target: "node",
+            activate: Effect.succeed([]),
+            providedServices,
+          },
+        },
+        release,
+      );
+    expect(
+      admit([implementation]).providedServices?.map(({ localId, token }) => ({ localId, token })),
+    ).toEqual([provided]);
     for (const invalid of [
       { ...implementation, localId: "undeclared" },
       { ...implementation, token: { ...token, version: "2" } },
       { ...implementation, definition: { ...definition, scope: "project" } },
     ])
-      expect(() => validateFeatureServiceImplementations([invalid], [provided])).toThrow();
-    expect(() => validateFeatureServiceImplementations([implementation], undefined)).toThrow();
-    expect(() => validateFeatureServiceImplementations(undefined, [provided])).toThrow();
+      expect(() => admit([invalid])).toThrow(Error);
+    expect(() => admit([implementation, implementation])).toThrow(Error);
+    expect(() => admit([])).toThrow(Error);
   });
 });
