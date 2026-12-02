@@ -50,9 +50,9 @@ function fixture(
               options.invalidated ? Effect.promise(() => options.invalidated!) : Effect.never,
           }),
           Layer.mock(FeaturePreviews.FeaturePreviews)({
-            bind: () => {
-              throw new Error("HTTP viewers cannot bind a plugin preview capability.");
-            },
+            bind: () =>
+              Effect.die("HTTP viewers cannot bind a plugin preview capability.") as never,
+            boundThreadCount: () => 0,
             frame:
               options.frame ??
               (() =>

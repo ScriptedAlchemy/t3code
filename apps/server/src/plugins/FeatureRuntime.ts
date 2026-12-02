@@ -669,12 +669,14 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         Effect.mapError((cause) => new FeatureHandlerError({ cause })),
         Effect.provideService(
           PublicFeaturePreviews,
-          previews?.bind({
-            pluginId: request.pluginId,
-            generation: activation.generation,
-            scope,
-            operationId: request.requestId,
-          }) ??
+          (yield* previews === undefined
+            ? Effect.succeed(null)
+            : previews.bind({
+                pluginId: request.pluginId,
+                generation: activation.generation,
+                scope,
+                operationId: request.requestId,
+              })) ??
             PublicFeaturePreviews.of({
               open: Effect.fn("PublicFeaturePreviews.open")(() =>
                 Effect.fail(new PluginPreviewError({ code: "unavailable" })),

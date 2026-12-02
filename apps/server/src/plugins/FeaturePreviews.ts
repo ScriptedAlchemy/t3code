@@ -71,7 +71,7 @@ export class FeaturePreviews extends Context.Service<
       readonly generation: string;
       readonly scope: PluginOperationScope;
       readonly operationId: string;
-    }) => PublicFeaturePreviews["Service"];
+    }) => Effect.Effect<PublicFeaturePreviews["Service"], never, Scope.Scope>;
     readonly watch: (
       environmentId: EnvironmentId,
       principal: Principal,
@@ -85,6 +85,8 @@ export class FeaturePreviews extends Context.Service<
       principal: Principal,
     ) => Effect.Effect<void, PluginPreviewError>;
     readonly stopThread: (threadId: ThreadId, deleted?: boolean) => Effect.Effect<void>;
+    /** Threads with a live bound invocation; bounded by in-flight operations, never by threads stopped. */
+    readonly boundThreadCount: () => number;
   }
 >()("t3/plugins/FeaturePreviews") {}
 
@@ -109,7 +111,16 @@ const make = Effect.gen(function* () {
   const snapshots = yield* SubscriptionRef.make<PluginPreviewSnapshot>({ sessions: [] });
   const registrations = new Map<string, Registration>();
   const sessions = new Map<string, Session>();
-  const epochs = new Map<ThreadId, number>();
+  // One record per thread with a live bound invocation. Stop bumps `epoch` so an invocation bound
+  // before it can no longer open a preview; the record leaves when the last such invocation ends,
+  // so a thread that never bound one, or has none left, holds no cancellation state.
+  const epochs = new Map<ThreadId, { epoch: number; binds: number }>();
+  const epochOf = (threadId: ThreadId) => epochs.get(threadId)?.epoch ?? 0;
+  const bumpEpoch = (threadId: ThreadId) => {
+    const record = epochs.get(threadId);
+    if (record === undefined) return;
+    record.epoch++;
+  };
   let mediaBytes = 0;
   let activeCaptures = 0;
 
@@ -317,122 +328,137 @@ const make = Effect.gen(function* () {
     );
   });
 
-  const bind: FeaturePreviews["Service"]["bind"] = (input) => {
-    const epoch = epochs.get(input.scope.threadId) ?? 0;
-    const owned = Effect.fn("FeaturePreviews.owned")(function* (inputHandle: PluginPreviewHandle) {
-      const handle = yield* decodeHandle(inputHandle).pipe(
-        Effect.mapError(() => new PluginPreviewError({ code: "invalid-input" })),
+  const bind: FeaturePreviews["Service"]["bind"] = Effect.fn("FeaturePreviews.bind")(
+    function* (input) {
+      const threadId = input.scope.threadId;
+      // Registered before the invocation can open anything, so a Stop between now and then bumps it.
+      const record = epochs.get(threadId);
+      const epoch = record?.epoch ?? 0;
+      if (record === undefined) epochs.set(threadId, { epoch, binds: 1 });
+      else record.binds++;
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          const current = epochs.get(threadId);
+          if (current === undefined || --current.binds > 0) return;
+          epochs.delete(threadId);
+        }),
       );
-      const session = sessions.get(handle.sessionId);
-      if (
-        session === undefined ||
-        session.snapshot.incarnation !== handle.incarnation ||
-        session.snapshot.pluginId !== input.pluginId ||
-        session.snapshot.generation !== input.generation ||
-        session.snapshot.scope.environmentId !== input.scope.environmentId ||
-        session.snapshot.scope.projectId !== input.scope.projectId ||
-        session.snapshot.scope.threadId !== input.scope.threadId
-      )
-        return yield* new PluginPreviewError({ code: "invalid-scope" });
-      yield* validateScope(session.snapshot.scope);
-      return session;
-    });
-    return PublicFeaturePreviews.of({
-      open: Effect.fn("FeaturePreviews.open")(function* (previewId, target) {
-        const registration = registrations.get(keyOf(input.pluginId, previewId));
-        if (!registration?.isCurrent() || registration.generation !== input.generation)
-          return yield* new PluginPreviewError({ code: "unavailable" });
-        if (epoch !== (epochs.get(input.scope.threadId) ?? 0))
-          return yield* new PluginPreviewError({ code: "ended" });
-        const admitted = () =>
-          registration.isCurrent() &&
-          registrations.get(keyOf(input.pluginId, previewId)) === registration &&
-          epoch === (epochs.get(input.scope.threadId) ?? 0);
-        yield* validateScope(input.scope);
-        const resolved = yield* decodeTarget(target).pipe(
+      const owned = Effect.fn("FeaturePreviews.owned")(function* (
+        inputHandle: PluginPreviewHandle,
+      ) {
+        const handle = yield* decodeHandle(inputHandle).pipe(
           Effect.mapError(() => new PluginPreviewError({ code: "invalid-input" })),
         );
-        if (!admitted()) return yield* new PluginPreviewError({ code: "ended" });
-        const handle = { sessionId: yield* random.uuidV4(), incarnation: yield* random.uuidV4() };
-        if (!admitted()) return yield* new PluginPreviewError({ code: "ended" });
-        for (const existing of sessions.values()) {
-          if (
-            existing.registration === registration &&
-            existing.snapshot.scope.projectId === input.scope.projectId &&
-            existing.snapshot.scope.threadId === input.scope.threadId &&
-            existing.snapshot.target.sourceSessionId === resolved.sourceSessionId &&
-            existing.snapshot.target.executionHostId === resolved.executionHostId &&
-            existing.snapshot.target.targetId === resolved.targetId
-          ) {
-            if (!current(existing)) continue;
-            if (existing.snapshot.target.title !== resolved.title) {
-              existing.snapshot = Object.freeze({
-                ...existing.snapshot,
-                target: Object.freeze(resolved),
-              });
-              yield* publish();
-            }
-            if (!current(existing) || !admitted())
-              return yield* new PluginPreviewError({ code: "ended" });
-            return {
-              sessionId: existing.snapshot.sessionId,
-              incarnation: existing.snapshot.incarnation,
-            };
-          }
-        }
-        // Retain ended metadata for reconnect, bounded independently of image storage.
-        if (sessions.size >= MAX_SESSIONS) {
-          const old = [...sessions.values()].find(
-            (session) => session.snapshot.status !== "active",
+        const session = sessions.get(handle.sessionId);
+        if (
+          session === undefined ||
+          session.snapshot.incarnation !== handle.incarnation ||
+          session.snapshot.pluginId !== input.pluginId ||
+          session.snapshot.generation !== input.generation ||
+          session.snapshot.scope.environmentId !== input.scope.environmentId ||
+          session.snapshot.scope.projectId !== input.scope.projectId ||
+          session.snapshot.scope.threadId !== input.scope.threadId
+        )
+          return yield* new PluginPreviewError({ code: "invalid-scope" });
+        yield* validateScope(session.snapshot.scope);
+        return session;
+      });
+      return PublicFeaturePreviews.of({
+        open: Effect.fn("FeaturePreviews.open")(function* (previewId, target) {
+          const registration = registrations.get(keyOf(input.pluginId, previewId));
+          if (!registration?.isCurrent() || registration.generation !== input.generation)
+            return yield* new PluginPreviewError({ code: "unavailable" });
+          if (epoch !== epochOf(threadId)) return yield* new PluginPreviewError({ code: "ended" });
+          const admitted = () =>
+            registration.isCurrent() &&
+            registrations.get(keyOf(input.pluginId, previewId)) === registration &&
+            epoch === epochOf(threadId);
+          yield* validateScope(input.scope);
+          const resolved = yield* decodeTarget(target).pipe(
+            Effect.mapError(() => new PluginPreviewError({ code: "invalid-input" })),
           );
-          if (old === undefined) return yield* new PluginPreviewError({ code: "limit" });
-          clearFrame(old);
-          sessions.delete(old.snapshot.sessionId);
-        }
-        const snapshot: PluginPreviewSession = Object.freeze({
-          ...handle,
-          scope: Object.freeze({ ...input.scope }),
-          pluginId: input.pluginId,
-          releaseId: registration.releaseId,
-          generation: input.generation,
-          previewId,
-          previewTitle: registration.implementation.declaration.title,
-          target: Object.freeze(resolved),
-          status: "active",
-          observation: null,
-        });
-        sessions.set(handle.sessionId, {
-          snapshot,
-          registration,
-          cancelled: Deferred.makeUnsafe<void>(),
-          frame: undefined,
-          capturedAt: 0,
-          pending: undefined,
-        });
-        yield* publish();
-        if (!admitted()) return yield* new PluginPreviewError({ code: "ended" });
-        return handle;
-      }),
-      end: Effect.fn("FeaturePreviews.end")(function* (handle) {
-        const session = yield* owned(handle);
-        yield* endSession(session, "ended");
-        yield* publish();
-      }),
-      observe: Effect.fn("FeaturePreviews.observe")(function* (handle) {
-        const session = yield* owned(handle);
-        const frame = yield* capture(session, "agent", input.operationId);
-        return {
-          observation: frame.observation,
-          image: { ...frame.image, bytes: frame.bytes.slice() },
-        };
-      }),
-    });
-  };
+          if (!admitted()) return yield* new PluginPreviewError({ code: "ended" });
+          const handle = { sessionId: yield* random.uuidV4(), incarnation: yield* random.uuidV4() };
+          if (!admitted()) return yield* new PluginPreviewError({ code: "ended" });
+          for (const existing of sessions.values()) {
+            if (
+              existing.registration === registration &&
+              existing.snapshot.scope.projectId === input.scope.projectId &&
+              existing.snapshot.scope.threadId === input.scope.threadId &&
+              existing.snapshot.target.sourceSessionId === resolved.sourceSessionId &&
+              existing.snapshot.target.executionHostId === resolved.executionHostId &&
+              existing.snapshot.target.targetId === resolved.targetId
+            ) {
+              if (!current(existing)) continue;
+              if (existing.snapshot.target.title !== resolved.title) {
+                existing.snapshot = Object.freeze({
+                  ...existing.snapshot,
+                  target: Object.freeze(resolved),
+                });
+                yield* publish();
+              }
+              if (!current(existing) || !admitted())
+                return yield* new PluginPreviewError({ code: "ended" });
+              return {
+                sessionId: existing.snapshot.sessionId,
+                incarnation: existing.snapshot.incarnation,
+              };
+            }
+          }
+          // Retain ended metadata for reconnect, bounded independently of image storage.
+          if (sessions.size >= MAX_SESSIONS) {
+            const old = [...sessions.values()].find(
+              (session) => session.snapshot.status !== "active",
+            );
+            if (old === undefined) return yield* new PluginPreviewError({ code: "limit" });
+            clearFrame(old);
+            sessions.delete(old.snapshot.sessionId);
+          }
+          const snapshot: PluginPreviewSession = Object.freeze({
+            ...handle,
+            scope: Object.freeze({ ...input.scope }),
+            pluginId: input.pluginId,
+            releaseId: registration.releaseId,
+            generation: input.generation,
+            previewId,
+            previewTitle: registration.implementation.declaration.title,
+            target: Object.freeze(resolved),
+            status: "active",
+            observation: null,
+          });
+          sessions.set(handle.sessionId, {
+            snapshot,
+            registration,
+            cancelled: Deferred.makeUnsafe<void>(),
+            frame: undefined,
+            capturedAt: 0,
+            pending: undefined,
+          });
+          yield* publish();
+          if (!admitted()) return yield* new PluginPreviewError({ code: "ended" });
+          return handle;
+        }),
+        end: Effect.fn("FeaturePreviews.end")(function* (handle) {
+          const session = yield* owned(handle);
+          yield* endSession(session, "ended");
+          yield* publish();
+        }),
+        observe: Effect.fn("FeaturePreviews.observe")(function* (handle) {
+          const session = yield* owned(handle);
+          const frame = yield* capture(session, "agent", input.operationId);
+          return {
+            observation: frame.observation,
+            image: { ...frame.image, bytes: frame.bytes.slice() },
+          };
+        }),
+      });
+    },
+  );
   const stopThread = Effect.fn("FeaturePreviews.stopThread")(function* (
     threadId: ThreadId,
     deleted = false,
   ) {
-    epochs.set(threadId, (epochs.get(threadId) ?? 0) + 1);
+    bumpEpoch(threadId);
     const affected = [...sessions.values()].filter(
       (session) => session.snapshot.scope.threadId === threadId,
     );
@@ -451,6 +477,7 @@ const make = Effect.gen(function* () {
     register,
     bind,
     stopThread,
+    boundThreadCount: () => epochs.size,
     watch: (requestedEnvironment, principal) => {
       if (!principal.scopes.includes(AuthOrchestrationReadScope))
         return Stream.fail(new PluginPreviewError({ code: "forbidden" }));
@@ -482,10 +509,7 @@ const make = Effect.gen(function* () {
     }),
     stop: Effect.fn("FeaturePreviews.stop")(function* (input, principal) {
       const session = yield* lookup(input, principal, AuthPreviewOperateScope);
-      epochs.set(
-        session.snapshot.scope.threadId,
-        (epochs.get(session.snapshot.scope.threadId) ?? 0) + 1,
-      );
+      bumpEpoch(session.snapshot.scope.threadId);
       yield* endSession(session, "ended");
       yield* publish();
     }),

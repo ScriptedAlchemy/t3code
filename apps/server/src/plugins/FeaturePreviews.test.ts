@@ -154,7 +154,7 @@ const start = (
         },
       })
       .pipe(Scope.provide(activation));
-    const bound = registry.bind({
+    const bound = yield* registry.bind({
       pluginId: "fixture",
       generation: "generation",
       scope: selectedScope,
@@ -177,6 +177,56 @@ const snapshot = (registry: FeaturePreviews.FeaturePreviews["Service"]) =>
   registry.watch(environmentId, reader).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
 
 describe("shared feature preview sessions", () => {
+  it.effect("holds cancellation state only while an invocation is bound", () =>
+    Effect.gen(function* () {
+      const registry = yield* FeaturePreviews.FeaturePreviews;
+      const activation = yield* Scope.make();
+      yield* Effect.addFinalizer(() => Scope.close(activation, Exit.void));
+      yield* registry
+        .register({
+          pluginId: "fixture",
+          releaseId: "v1",
+          generation: "generation",
+          isCurrent: () => true,
+          implementation: {
+            declaration: { localId: "screen", title: "Screen", version: "1" },
+            capture: () => Effect.succeed(captured),
+          },
+        })
+        .pipe(Scope.provide(activation));
+      // A thread that never bound an invocation keeps no state, however often it is stopped.
+      for (let i = 0; i < 3; i++) yield* registry.stopThread(threadId);
+      expect(registry.boundThreadCount()).toBe(0);
+      // A bound invocation holds one entry for its thread, and releases it when its scope closes.
+      yield* Effect.scoped(
+        Effect.gen(function* () {
+          const bound = yield* registry.bind({
+            pluginId: "fixture",
+            generation: "generation",
+            scope,
+            operationId: "bounded",
+          });
+          expect(registry.boundThreadCount()).toBe(1);
+          yield* registry.stopThread(threadId);
+          expect(registry.boundThreadCount()).toBe(1);
+          // Stop after binding fences the invocation that was bound before it.
+          expect((yield* Effect.flip(bound.open("screen", target))).code).toBe("ended");
+        }),
+      );
+      expect(registry.boundThreadCount()).toBe(0);
+      // A fresh invocation after the old one closed is admitted again.
+      const fresh = yield* registry.bind({
+        pluginId: "fixture",
+        generation: "generation",
+        scope,
+        operationId: "fresh",
+      });
+      expect(yield* fresh.open("screen", target)).toMatchObject({
+        incarnation: expect.any(String),
+      });
+    }).pipe(Effect.provide(layer()), Effect.scoped),
+  );
+
   it.effect("thread Stop ends the preview while replay leaves a new preview active", () =>
     Effect.gen(function* () {
       const f = yield* start();
@@ -203,7 +253,7 @@ describe("shared feature preview sessions", () => {
       } as const;
       yield* orchestrator.dispatch(stop);
       expect((yield* Effect.flip(f.registry.frame(f.input, reader))).code).toBe("ended");
-      const newInvocation = f.registry.bind({
+      const newInvocation = yield* f.registry.bind({
         pluginId: "fixture",
         generation: "generation",
         scope,
@@ -284,7 +334,7 @@ describe("shared feature preview sessions", () => {
         "forbidden",
       );
       expect((yield* Effect.flip(f.registry.stop(f.input, reader))).code).toBe("forbidden");
-      const foreign = f.registry.bind({
+      const foreign = yield* f.registry.bind({
         pluginId: "fixture",
         generation: "stale",
         scope,
@@ -303,7 +353,7 @@ describe("shared feature preview sessions", () => {
       expect(new Set([f.handle.sessionId, otherHost.sessionId, otherTarget.sessionId]).size).toBe(
         3,
       );
-      const reordered = f.registry.bind({
+      const reordered = yield* f.registry.bind({
         pluginId: "fixture",
         generation: "generation",
         scope: { threadId, projectId, environmentId },
@@ -332,7 +382,7 @@ describe("shared feature preview sessions", () => {
         );
         const secondContext = yield* Layer.build(layer(undefined, otherEnvironment));
         const first = yield* start().pipe(Effect.provide(firstContext));
-        const otherBound = first.registry.bind({
+        const otherBound = yield* first.registry.bind({
           pluginId: "fixture",
           generation: "generation",
           scope: { ...scope, threadId: otherThreadId },
@@ -419,7 +469,7 @@ describe("shared feature preview sessions", () => {
       expect(
         yield* Effect.flip(f.bound.open("screen", { ...target, sourceSessionId: "late" })),
       ).toMatchObject({ code: "ended" });
-      const next = f.registry.bind({
+      const next = yield* f.registry.bind({
         pluginId: "fixture",
         generation: "generation",
         scope,
@@ -518,7 +568,7 @@ describe("shared feature preview sessions", () => {
       }
       yield* Deferred.await(entered);
       yield* f.registry.stopThread(threadId, true);
-      const next = f.registry.bind({
+      const next = yield* f.registry.bind({
         pluginId: "fixture",
         generation: "generation",
         scope,
