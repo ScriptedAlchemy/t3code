@@ -13266,5 +13266,11 @@
   "22681fd6734f5c9c": "Reset to chat policy",
   "ddfee7c89431c5fb": "Retry policy reset",
   "746f7a1706f8c734": "Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
-  "a64efb376227230b": "策略重置等待确认"
+  "a64efb376227230b": "策略重置等待确认",
+  "52fc5b1ab9f6292e": "{plugin} 扩展不可用，因为无法加载其插件版本。",
+  "16a0afcf0b6f6dc8": "{plugin} 扩展不可用，因为其服务彼此循环依赖。",
+  "92333500ffb8c75a": "{plugin} 扩展不可用，因为多个插件提供了它所需的服务。",
+  "7ff1515259a96497": "{plugin} 扩展不可用，因为没有已加载的插件提供它所需的服务。",
+  "dd6be2b8ab656d75": "{plugin} 扩展不可用，因为提供其所需服务的插件不可用。",
+  "9fe4953381d9a3c6": "{plugin} 扩展不可用，因为它所需的服务无法启动。"
 }

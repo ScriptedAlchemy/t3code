@@ -12,6 +12,7 @@ import { createContext, createElement, useContext, type ReactNode } from "react"
 
 import type { FeatureOperation, FeaturePluginIdentity } from "./feature.ts";
 import type { FeatureDomainCommandDefinition } from "./featureDomain.ts";
+import type { FeatureServiceDefinition } from "./featureServices.ts";
 import type { FeatureSubscription, FeatureSubscriptionOptions } from "./featureSubscription.ts";
 
 export interface FeatureScope {
@@ -114,6 +115,15 @@ export type FeatureCommandResult<Output, Error> =
 
 export interface FeatureClient {
   readonly threadPolicy: FeatureThreadPolicyClient;
+  /**
+   * Calls a web service the named plugin declared for the mounted scope. A web dependency is
+   * satisfied only by a web provider; a service that needs server data calls the authorized operation RPC.
+   */
+  readonly service: <Input, Output, Error>(
+    pluginId: string,
+    definition: FeatureServiceDefinition<Input, Output, Error>,
+    input: Input,
+  ) => Promise<FeatureResult<Output, Error>>;
   readonly subscriptionAvailability: (
     identity: FeaturePluginIdentity,
     subscription: Pick<FeatureSubscription<unknown>, "localId" | "version" | "domainId">,

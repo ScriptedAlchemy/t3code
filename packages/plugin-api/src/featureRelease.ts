@@ -108,9 +108,25 @@ export type FeaturePluginSelection = typeof FeaturePluginSelection.Type;
 const decodeSelection = Schema.decodeUnknownSync(FeaturePluginSelection);
 const equivalentThreadPolicySelection = Schema.toEquivalence(ThreadPolicySelection);
 
+const webServices = <T extends { readonly token: { readonly target: string } }>(
+  services: ReadonlyArray<T> | undefined,
+): readonly [T, ...T[]] | undefined => {
+  const web = services?.filter(({ token }) => token.target === "web");
+  return web === undefined || web.length === 0 ? undefined : [web[0]!, ...web.slice(1)];
+};
+
 export function toFeatureUiRelease(release: FeaturePluginRelease): UiPluginRelease {
-  if (release.artifacts.web === undefined || release.contributions.length === 0)
-    throw new Error("This feature release has no browser contributions.");
+  const providedServices = webServices(release.providedServices);
+  const requiredServices = webServices(release.requiredServices);
+  const optionalServices = webServices(release.optionalServices);
+  if (
+    release.artifacts.web === undefined ||
+    (release.contributions.length === 0 &&
+      providedServices === undefined &&
+      requiredServices === undefined &&
+      optionalServices === undefined)
+  )
+    throw new Error("This feature release has no browser contributions or services.");
   return {
     format: 1,
     pluginId: release.pluginId,
@@ -119,6 +135,9 @@ export function toFeatureUiRelease(release: FeaturePluginRelease): UiPluginRelea
     reactVersion: release.reactVersion,
     contributions: release.contributions as UiPluginRelease["contributions"],
     artifacts: { web: release.artifacts.web },
+    ...(providedServices === undefined ? {} : { providedServices }),
+    ...(requiredServices === undefined ? {} : { requiredServices }),
+    ...(optionalServices === undefined ? {} : { optionalServices }),
   };
 }
 

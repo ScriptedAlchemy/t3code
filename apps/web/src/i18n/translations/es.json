@@ -13247,5 +13247,11 @@
   "22681fd6734f5c9c": "Reset to chat policy",
   "ddfee7c89431c5fb": "Retry policy reset",
   "746f7a1706f8c734": "Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
-  "a64efb376227230b": "Restablecimiento de la política pendiente de confirmación"
+  "a64efb376227230b": "Restablecimiento de la política pendiente de confirmación",
+  "52fc5b1ab9f6292e": "La extensión {plugin} no está disponible porque no se pudo cargar su versión del plugin.",
+  "16a0afcf0b6f6dc8": "La extensión {plugin} no está disponible porque sus servicios dependen unos de otros en un ciclo.",
+  "92333500ffb8c75a": "La extensión {plugin} no está disponible porque más de un plugin proporciona un servicio que necesita.",
+  "7ff1515259a96497": "La extensión {plugin} no está disponible porque ningún plugin cargado proporciona un servicio que necesita.",
+  "dd6be2b8ab656d75": "La extensión {plugin} no está disponible porque un plugin que proporciona un servicio que necesita no está disponible.",
+  "9fe4953381d9a3c6": "La extensión {plugin} no está disponible porque un servicio que necesita no pudo iniciarse."
 }

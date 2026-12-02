@@ -13260,5 +13260,11 @@
   "22681fd6734f5c9c": "Reset to chat policy",
   "ddfee7c89431c5fb": "Retry policy reset",
   "746f7a1706f8c734": "Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
-  "a64efb376227230b": "Policy reset awaiting confirmation"
+  "a64efb376227230b": "Policy reset awaiting confirmation",
+  "52fc5b1ab9f6292e": "The {plugin} extension is unavailable because its plugin release could not be loaded.",
+  "16a0afcf0b6f6dc8": "The {plugin} extension is unavailable because its services depend on each other in a cycle.",
+  "92333500ffb8c75a": "The {plugin} extension is unavailable because more than one plugin provides a service it needs.",
+  "7ff1515259a96497": "The {plugin} extension is unavailable because no loaded plugin provides a service it needs.",
+  "dd6be2b8ab656d75": "The {plugin} extension is unavailable because a plugin providing a service it needs is unavailable.",
+  "9fe4953381d9a3c6": "The {plugin} extension is unavailable because a service it needs failed to start."
 }

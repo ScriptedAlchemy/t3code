@@ -13252,5 +13252,11 @@
   "22681fd6734f5c9c": "Reset to chat policy",
   "ddfee7c89431c5fb": "Retry policy reset",
   "746f7a1706f8c734": "Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
-  "a64efb376227230b": "Bestätigung für das Zurücksetzen der Richtlinie steht aus"
+  "a64efb376227230b": "Bestätigung für das Zurücksetzen der Richtlinie steht aus",
+  "52fc5b1ab9f6292e": "Die Erweiterung {plugin} ist nicht verfügbar, weil ihr Plugin-Release nicht geladen werden konnte.",
+  "16a0afcf0b6f6dc8": "Die Erweiterung {plugin} ist nicht verfügbar, weil ihre Dienste voneinander im Kreis abhängen.",
+  "92333500ffb8c75a": "Die Erweiterung {plugin} ist nicht verfügbar, weil mehr als ein Plugin einen benötigten Dienst bereitstellt.",
+  "7ff1515259a96497": "Die Erweiterung {plugin} ist nicht verfügbar, weil kein geladenes Plugin einen benötigten Dienst bereitstellt.",
+  "dd6be2b8ab656d75": "Die Erweiterung {plugin} ist nicht verfügbar, weil ein Plugin, das einen benötigten Dienst bereitstellt, nicht verfügbar ist.",
+  "9fe4953381d9a3c6": "Die Erweiterung {plugin} ist nicht verfügbar, weil ein benötigter Dienst nicht gestartet werden konnte."
 }

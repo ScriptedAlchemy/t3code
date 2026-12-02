@@ -13185,5 +13185,11 @@
   "22681fd6734f5c9c": "Reset to chat policy",
   "ddfee7c89431c5fb": "Retry policy reset",
   "746f7a1706f8c734": "Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
-  "a64efb376227230b": "정책 초기화 확인 대기 중"
+  "a64efb376227230b": "정책 초기화 확인 대기 중",
+  "52fc5b1ab9f6292e": "{plugin} 확장 기능은 플러그인 릴리스를 불러올 수 없어 사용할 수 없습니다.",
+  "16a0afcf0b6f6dc8": "{plugin} 확장 기능은 서비스가 서로 순환 의존하므로 사용할 수 없습니다.",
+  "92333500ffb8c75a": "{plugin} 확장 기능은 필요한 서비스를 둘 이상의 플러그인이 제공하므로 사용할 수 없습니다.",
+  "7ff1515259a96497": "{plugin} 확장 기능은 불러온 플러그인 중 필요한 서비스를 제공하는 것이 없어 사용할 수 없습니다.",
+  "dd6be2b8ab656d75": "{plugin} 확장 기능은 필요한 서비스를 제공하는 플러그인을 사용할 수 없어 사용할 수 없습니다.",
+  "9fe4953381d9a3c6": "{plugin} 확장 기능은 필요한 서비스를 시작하지 못해 사용할 수 없습니다."
 }

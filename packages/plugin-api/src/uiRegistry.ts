@@ -15,11 +15,21 @@ import {
   type UiPluginSelection,
 } from "./uiRelease.ts";
 
+/** Why a plugin's contribution is unavailable, in terms a host can translate without parsing messages. */
+export type UiUnavailableReason =
+  | "definition-unavailable"
+  | "dependency-cycle"
+  | "ambiguous-service"
+  | "missing-service"
+  | "unavailable-provider"
+  | "acquisition-failed";
+
 export interface UiDiagnostic {
   readonly pluginId: string;
   readonly contributionId?: string;
   readonly stage: "load" | "activation" | "render" | "validation" | "cleanup";
   readonly message: string;
+  readonly unavailable?: UiUnavailableReason;
 }
 
 export interface RegisteredUiComponent {
@@ -40,7 +50,11 @@ export interface ComposerUiRegistrySnapshot {
 
 export interface ComposerUiRegistry {
   readonly register: (release: UiPluginRelease, module: unknown) => () => void;
-  readonly markUnavailable: (pluginId: string, error: unknown) => void;
+  readonly markUnavailable: (
+    pluginId: string,
+    error: unknown,
+    reason?: UiUnavailableReason,
+  ) => void;
   readonly reportRenderFailure: (contributionId: string, error: unknown) => void;
   readonly getSnapshot: () => ComposerUiRegistrySnapshot;
   readonly subscribe: (listener: () => void) => () => void;
@@ -262,12 +276,17 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
         throw error;
       }
     },
-    markUnavailable: (pluginId: string, error: unknown) => {
+    markUnavailable: (pluginId: string, error: unknown, reason?: UiUnavailableReason) => {
       if (!selected.has(pluginId)) throw new Error(`UI plugin '${pluginId}' is not selected.`);
       const registration = registrations.get(pluginId);
       registrations.delete(pluginId);
       registration?.cleanup();
-      record({ pluginId, stage: "load", message: errorMessage(error) });
+      record({
+        pluginId,
+        stage: "load",
+        message: errorMessage(error),
+        ...(reason === undefined ? {} : { unavailable: reason }),
+      });
       publish();
     },
     reportRenderFailure: (contributionId: string, error: unknown) => {
