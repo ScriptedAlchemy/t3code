@@ -32,7 +32,9 @@ export T3CODE_PROVIDER_PLUGINS="$(node scripts/provider-plugin-smoke-selection.t
 vp run dev --home-dir /tmp/t3-provider-plugin-pilot
 ```
 
-Use a new directory name if that home already contains data. The selection is read by the server at startup and captured by the Vite configuration at build or development-server startup. Do not also set the legacy `T3CODE_GROK_NODE_REMOTE` or `VITE_T3CODE_GROK_CLIENT_REMOTE` variables. The browser uses the derived `VITE_T3CODE_PROVIDER_PLUGINS` value; operators configure the common `T3CODE_PROVIDER_PLUGINS` input.
+Use a new directory name if that home already contains data. The selection is read by the server at startup and captured by the Vite configuration at build or development-server startup. The browser uses the derived `VITE_T3CODE_PROVIDER_PLUGINS` value; operators configure the common `T3CODE_PROVIDER_PLUGINS` input.
+
+To update an earlier Grok-only pilot checkout, rebuild and stage its Node and browser artifacts with the updated host, remove the previous Grok-specific environment settings, and keep just the `t3/builtin` entry in the selection. The provider instance ID and saved settings stay the same.
 
 The generated selection contains two entries:
 
@@ -76,7 +78,7 @@ vp run --filter t3 check:federation:grok \
   --entry http://127.0.0.1:3101/mf-manifest.json
 ```
 
-It independently verifies host module provisioning and service identity, the remote schema, and maintenance resolution through Node built-ins. Guards prevent CLI spawning and provider HTTP calls.
+It loads the selected release through the Node host and verifies host service identity, the remote schema, and maintenance resolution through Node built-ins. Guards prevent CLI spawning and provider HTTP calls.
 
 For the actual browser artifact checks, install Chromium once and run the explicit test configuration:
 
@@ -368,8 +370,6 @@ The proof loads the actual emitted remote with shared SDK/Effect identities, wri
 
 These callbacks run in the trusted Node process. Synchronous APIs, frozen JSON and bounded plans constrain the protocol; they do not isolate plugin code or interrupt a callback that blocks JavaScript. Use the existing domain jobs for supported I/O. Custom Module Federation runtime plugins remain a separate loading/runtime mechanism and are not needed to implement this T3 policy hook.
 
-## Legacy Grok pilot and remaining limits
-
-With no generic selection, the original Grok-only variables still support the earlier experiment. With neither generic nor legacy selection, built-in behavior remains active. Legacy and generic selection cannot be combined in one host. The legacy bootstrap and artifact checks remain in CI, while packaged checks use coordinated generic releases.
+## Remaining limits
 
 The existing stack proofs cover Node, HTTP Chromium, and packaged Linux Electron; the context, routing and continuation fixtures add emitted Node and SQLite proofs. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The provider contribution supplies metadata and settings schemas; the UI fixtures prove a bounded composer footer and client draft hook; the paired features prove scoped activation, a read-only unary query, environment-owned state with migration and adoption, thread-scoped transactional commands with durable maintenance work, checkpoint-triggered HTTP generation, read-only MCP adapters, resumable committed domain feeds and declared Node helper resources. The context slice adds coordinated provider context preparation and delivery receipts. Persisted thread kinds add explicit selection, configuration, binding history and admission fences. Format-8 routing augments the host message plan and can create owned delegated work; format-9 continuation durably decides one same-thread follow-up or completion; format 10 enqueues and exactly cancels policy-owned queued child executions; format 11 requests interruption of one captured active execution on a precise adapter. Full editor replacement and draft codecs, broader streaming APIs, broader generation policies, mutating tool adapters, replacement routing, policy-owned restart and original-child-run control, child-source continuation and native UI composition remain separate increments. This pilot does not add plugin installation or updates, signatures, offline artifact management, code isolation, or a marketplace.
