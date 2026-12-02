@@ -1,0 +1,1102 @@
+import { describe, expect, it } from "@effect/vitest";
+import {
+  EnvironmentId,
+  MessageId,
+  ProjectId,
+  ProviderThreadId,
+  RunAttemptId,
+  RunId,
+  ThreadId,
+} from "@t3tools/contracts";
+import {
+  FeatureContextInvocation,
+  type FeatureContextDeclaration,
+  type FeatureContextImplementation,
+  type FeatureContextItem,
+} from "@t3tools/plugin-api/feature-context";
+import type { FeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
+import type { FeatureDomainImplementation } from "@t3tools/plugin-api/feature-domain";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import migrateContextDeliveries from "../persistence/Migrations/124_FeatureContextDeliveries.ts";
+import migrateDomain from "../persistence/Migrations/122_FeatureDomainTransactions.ts";
+import * as ContextCoordinator from "./ContextCoordinator.ts";
+import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
+import * as ContextRegistry from "./ContextRegistry.ts";
+import * as DomainStore from "./DomainStore.ts";
+
+const scope = {
+  environmentId: EnvironmentId.make("environment:context-coordinator"),
+  projectId: ProjectId.make("project:context-coordinator"),
+  threadId: ThreadId.make("thread:context-coordinator"),
+};
+
+const input = (
+  key = "first",
+  overrides: Partial<ContextCoordinator.ContextDeliveryInput> = {},
+): ContextCoordinator.ContextDeliveryInput => ({
+  turn: {
+    projectId: scope.projectId,
+    threadId: scope.threadId,
+    runId: RunId.make(`run:${key}`),
+    attemptId: RunAttemptId.make(`attempt:${key}`),
+    messageId: MessageId.make(`message:${key}`),
+    providerThreadId: ProviderThreadId.make("provider-thread:context-coordinator"),
+    phase: "start",
+    text: "Continue with the approved context.",
+  },
+  budgetBytes: 65_536,
+  isCurrent: Effect.succeed(true),
+  ...overrides,
+});
+
+const item = (localId: string, text: string): FeatureContextItem => ({
+  localId,
+  sourceId: `source:${localId}`,
+  sourceRevision: "revision:1",
+  text,
+});
+
+type Source = Omit<ContextRegistry.ContextRegistration, "closed">;
+function source(options: {
+  readonly pluginId: string;
+  readonly localId?: string;
+  readonly policy?: FeatureContextDeclaration["policy"];
+  readonly order?: number;
+  readonly maxTokens?: number;
+  readonly items?: ReadonlyArray<FeatureContextItem>;
+  readonly collect?: FeatureContextImplementation["collect"];
+  readonly revalidate?: FeatureContextImplementation["revalidate"];
+  readonly readDomainSnapshot?: FeatureContextInvocation["Service"]["readDomainSnapshot"];
+}): Source {
+  const declaration: FeatureContextDeclaration = {
+    localId: options.localId ?? "context",
+    version: 1,
+    order: options.order ?? 0,
+    policy: options.policy ?? "required",
+    maxTokens: options.maxTokens ?? 4_096,
+    phases: ["start", "steer"],
+  };
+  return {
+    pluginId: options.pluginId,
+    releaseId: "context-v1",
+    generation: `activation:${options.pluginId}`,
+    declaration,
+    implementation: {
+      declaration,
+      collect:
+        options.collect ??
+        (() => Effect.succeed(options.items ?? [item("policy", "Use approved policy.")])),
+      revalidate: options.revalidate ?? (() => Effect.succeed(true)),
+    },
+    invocation: (request) => ({
+      scope: request.scope,
+      readDomainSnapshot:
+        options.readDomainSnapshot ?? (() => Effect.die("This fixture has no domain reads.")),
+      readDeliveries: Effect.succeed([]),
+    }),
+    isCurrent: () => true,
+  };
+}
+
+const harness = Effect.fn("ContextCoordinator.test.harness")(function* (
+  sources: ReadonlyArray<Source>,
+  options: {
+    readonly wrapStore?:
+      | ((
+          store: ContextDeliveryStore.ContextDeliveryStore["Service"],
+        ) => ContextDeliveryStore.ContextDeliveryStore["Service"])
+      | undefined;
+    readonly environmentId?: EnvironmentId;
+  } = {},
+) {
+  const database = NodeSqliteClient.layer({ filename: ":memory:" });
+  const storeLayer = Layer.mergeAll(ContextDeliveryStore.layer, DomainStore.layer).pipe(
+    Layer.provideMerge(
+      Layer.effectDiscard(migrateDomain.pipe(Effect.andThen(migrateContextDeliveries))).pipe(
+        Layer.provideMerge(database),
+      ),
+    ),
+    Layer.provide(SecureRandom.layerWebCrypto),
+  );
+  const infrastructure = yield* Layer.build(
+    Layer.mergeAll(ContextRegistry.layer, storeLayer).pipe(Layer.fresh),
+  );
+  const registry = Context.get(infrastructure, ContextRegistry.ContextRegistry);
+  const store = Context.get(infrastructure, ContextDeliveryStore.ContextDeliveryStore);
+  const selection: FeaturePluginSelection = {
+    format: 1,
+    plugins: sources.map((entry) => ({
+      enabled: true,
+      release: {
+        format: 6,
+        pluginId: entry.pluginId,
+        releaseId: entry.releaseId,
+        hostApiVersion: "1",
+        effectVersion: "4.1.6",
+        reactVersion: "19.2.4",
+        contexts: [entry.declaration],
+        operations: [],
+        contributions: [],
+        artifacts: {
+          node: {
+            entry: "https://plugins.example.test/context/mf-manifest.json",
+            expose: "./context",
+          },
+        },
+      },
+    })),
+  };
+  yield* registry.configure(selection);
+  const lifetime = yield* Effect.scope;
+  const activations = new Map<string, Scope.Closeable>();
+  for (const entry of sources) {
+    const activation = yield* Scope.fork(lifetime);
+    activations.set(entry.pluginId, activation);
+    yield* registry.register(entry).pipe(Scope.provide(activation));
+  }
+  yield* registry.finish;
+  const coordinatorContext = yield* Layer.build(
+    ContextCoordinator.layer.pipe(
+      Layer.provide(Layer.succeed(ContextRegistry.ContextRegistry, registry)),
+      Layer.provide(
+        Layer.succeed(
+          ContextDeliveryStore.ContextDeliveryStore,
+          options.wrapStore?.(store) ?? store,
+        ),
+      ),
+      Layer.provide(
+        Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+          getEnvironmentId: Effect.succeed(options.environmentId ?? scope.environmentId),
+        }),
+      ),
+    ),
+  );
+  return {
+    coordinator: Context.get(coordinatorContext, ContextCoordinator.ContextCoordinator),
+    store,
+    registry,
+    domains: Context.get(infrastructure, DomainStore.DomainStore),
+    sql: Context.get(infrastructure, SqlClient.SqlClient),
+    close: (pluginId: string) => Scope.close(activations.get(pluginId)!, Exit.void),
+  };
+});
+
+class ProviderFailure extends Schema.TaggedError<
+  ProviderFailure,
+  { readonly brand: unique symbol }
+>()("ContextTestProviderFailure", {
+  kind: Schema.Literals(["refused", "unknown"]),
+}) {}
+const classifyFailure = (error: ProviderFailure) =>
+  error.kind === "refused" ? ("unsent" as const) : ("uncertain" as const);
+
+describe("coordinated plugin context", () => {
+  it.effect("accepts a long prompt on a server with no context contributors", () =>
+    Effect.gen(function* () {
+      const { coordinator, store } = yield* harness([]);
+      const longText = "x".repeat(256_001);
+      const turn = {
+        projectId: scope.projectId,
+        threadId: scope.threadId,
+        runId: RunId.make("run:long"),
+        attemptId: RunAttemptId.make("attempt:long"),
+        messageId: MessageId.make("message:long"),
+        providerThreadId: ProviderThreadId.make("provider-thread:context-coordinator"),
+        phase: "start" as const,
+        text: longText,
+      };
+      yield* coordinator.checkReplay(turn);
+      expect(yield* coordinator.hasContributors("start")).toBe(false);
+      const sent: string[] = [];
+      expect(
+        yield* coordinator.deliver(
+          { turn, budgetBytes: 65_536, isCurrent: Effect.succeed(true) },
+          (context) =>
+            Effect.sync(() => {
+              sent.push(context);
+            }),
+          classifyFailure,
+        ),
+      ).toBe(undefined);
+      expect(sent).toEqual([""]);
+      // No contributor ran, so nothing about the prompt needs journaling.
+      expect(yield* store.read(scope)).toEqual([]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("keeps a long prompt out of the journal after its last contributor is disabled", () =>
+    Effect.gen(function* () {
+      const { coordinator, store, registry } = yield* harness([
+        source({ pluginId: "example/policy", items: [item("policy", "Policy.")] }),
+      ]);
+      const sent: string[] = [];
+      const send = (context: string) =>
+        Effect.sync(() => {
+          sent.push(context);
+        });
+      // The first attempt is refused before the provider, so the same turn may be retried.
+      yield* coordinator
+        .deliver(
+          input("retry"),
+          () => Effect.fail(new ProviderFailure({ kind: "refused" })),
+          classifyFailure,
+        )
+        .pipe(Effect.result);
+      expect((yield* store.read(scope)).map((receipt) => receipt.status)).toEqual(["unsent"]);
+      yield* registry.configure({ format: 1, plugins: [] });
+      const longText = "x".repeat(256_001);
+      const turn = {
+        projectId: scope.projectId,
+        threadId: scope.threadId,
+        runId: RunId.make("run:retry"),
+        attemptId: RunAttemptId.make("attempt:retry"),
+        messageId: MessageId.make("message:retry"),
+        providerThreadId: ProviderThreadId.make("provider-thread:context-coordinator"),
+        phase: "start" as const,
+        text: longText,
+      };
+      yield* coordinator.checkReplay(turn);
+      yield* coordinator.deliver(
+        { turn, budgetBytes: 65_536, isCurrent: Effect.succeed(true) },
+        send,
+        classifyFailure,
+      );
+      expect(sent).toEqual([""]);
+      const receipts = yield* store.read(scope);
+      expect(receipts.map((receipt) => receipt.status).sort()).toEqual(["accepted", "unsent"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { policy: "required", when: "collect" },
+    { policy: "optional", when: "collect" },
+    { policy: "required", when: "journal" },
+    { policy: "optional", when: "journal" },
+    { policy: "required", when: "onPrepared" },
+    { policy: "optional", when: "onPrepared" },
+  ] as const)(
+    "handles $policy source deletion during $when before contacting the provider",
+    ({ policy, when }) =>
+      Effect.gen(function* () {
+        const reached = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        const barrier = Deferred.succeed(reached, undefined).pipe(
+          Effect.andThen(Deferred.await(resume)),
+        );
+        let exists = true;
+        const deleted = source({
+          pluginId: "example/deleted",
+          policy,
+          collect: () =>
+            Effect.gen(function* () {
+              const snapshot = [item("deleted", "Deleted source must never reach the provider.")];
+              if (when === "collect") yield* barrier;
+              return snapshot;
+            }),
+          revalidate: () => Effect.sync(() => exists),
+        });
+        const healthy = source({
+          pluginId: "example/healthy",
+          order: 1,
+          items: [item("healthy", "Current required context.")],
+        });
+        const { coordinator, store } = yield* harness([deleted, healthy], {
+          wrapStore:
+            when === "journal"
+              ? (store) => ({
+                  ...store,
+                  begin: (request, plan) =>
+                    store.begin(request, plan).pipe(Effect.tap(() => barrier)),
+                })
+              : undefined,
+        });
+        const sent: string[] = [];
+        const delivery = yield* coordinator
+          .deliver(
+            input(
+              "deleted",
+              when === "onPrepared"
+                ? {
+                    onPrepared: () => {
+                      exists = false;
+                    },
+                  }
+                : {},
+            ),
+            (context) =>
+              Effect.sync(() => {
+                sent.push(context);
+                return "sent";
+              }),
+            classifyFailure,
+          )
+          .pipe(Effect.result, Effect.forkChild);
+        if (when !== "onPrepared") {
+          yield* Deferred.await(reached);
+          exists = false;
+          yield* Deferred.succeed(resume, undefined);
+        }
+        const outcome = yield* Fiber.join(delivery);
+        const receipts = yield* store.read(scope);
+        if (policy === "required") {
+          expect(Result.isFailure(outcome)).toBe(true);
+          if (Result.isFailure(outcome)) expect(outcome.failure).toMatchObject({ reason: "stale" });
+          expect(sent).toEqual([]);
+          if (when === "collect") expect(receipts).toEqual([]);
+          else expect(receipts.length).toBeGreaterThan(0);
+          expect(receipts.every((receipt) => receipt.status === "unsent")).toBe(true);
+        } else {
+          expect(outcome).toMatchObject({ _tag: "Success", success: "sent" });
+          expect(sent).toHaveLength(1);
+          expect(sent[0]).toContain("Current required context.");
+          expect(sent[0]).not.toContain("Deleted source");
+          const accepted = receipts.filter((receipt) => receipt.status === "accepted");
+          expect(accepted).toHaveLength(1);
+          expect(accepted[0]?.plan.map((entry) => entry.pluginId)).toEqual(["example/healthy"]);
+          expect(
+            receipts
+              .filter((receipt) => receipt.status !== "accepted")
+              .every((receipt) => receipt.status === "unsent"),
+          ).toBe(true);
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "orders contributors and items independently of release selection and registration order",
+    () =>
+      Effect.gen(function* () {
+        const sources = [
+          source({ pluginId: "example/b", order: 0, items: [item("b", "B policy.")] }),
+          source({ pluginId: "example/z", order: -1, items: [item("z", "First policy.")] }),
+          source({
+            pluginId: "example/a",
+            order: 0,
+            items: [item("z", "A last."), item("a", "A first.")],
+          }),
+        ];
+        const outputs: string[] = [];
+        for (const selected of [sources, [...sources].reverse()]) {
+          const { coordinator } = yield* harness(selected);
+          outputs.push(yield* coordinator.deliver(input(), Effect.succeed, classifyFailure));
+        }
+        expect(outputs[0]).toBe(outputs[1]);
+        expect(outputs[0]?.match(/\[Plugin context: ([^\]]+)\]/g)).toEqual([
+          "[Plugin context: example/z/context/z]",
+          "[Plugin context: example/a/context/a]",
+          "[Plugin context: example/a/context/z]",
+          "[Plugin context: example/b/context/b]",
+        ]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "reserves the global byte budget for all required sources before earlier optional context",
+    () =>
+      Effect.gen(function* () {
+        const { coordinator, store } = yield* harness([
+          source({
+            pluginId: "example/optional",
+            policy: "optional",
+            order: -10,
+            items: [item("extra", "é".repeat(40))],
+          }),
+          source({ pluginId: "example/alpha", items: [item("policy", "Mandatory alpha.")] }),
+          source({ pluginId: "example/beta", items: [item("policy", "Mandatory beta.")] }),
+        ]);
+        const context = yield* coordinator.deliver(
+          input("budget", { budgetBytes: 200 }),
+          Effect.succeed,
+          classifyFailure,
+        );
+        expect(context).toContain("Mandatory alpha.");
+        expect(context).toContain("Mandatory beta.");
+        expect(context).not.toContain("example/optional");
+        expect(new TextEncoder().encode(context).byteLength).toBeLessThanOrEqual(200);
+        expect(
+          (yield* store.read(scope))[0]?.plan
+            .filter((entry) => entry.items.length > 0)
+            .map((entry) => entry.pluginId),
+        ).toEqual(["example/alpha", "example/beta"]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "refuses a required contribution that cannot fit instead of sending a partial policy",
+    () =>
+      Effect.gen(function* () {
+        const { coordinator, store } = yield* harness([
+          source({
+            pluginId: "example/policy",
+            items: [item("policy", "Required policy ".repeat(32))],
+          }),
+        ]);
+        let sends = 0;
+        const failure = yield* coordinator
+          .deliver(
+            input("budget", { budgetBytes: 100 }),
+            () =>
+              Effect.sync(() => {
+                sends++;
+              }),
+            classifyFailure,
+          )
+          .pipe(Effect.flip);
+        expect(failure).toMatchObject({ reason: "budget" });
+        expect(sends).toBe(0);
+        expect(yield* store.read(scope)).toEqual([]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("permits a refused send to retry but suppresses duplicates after acceptance", () =>
+    Effect.gen(function* () {
+      const { coordinator, store } = yield* harness([source({ pluginId: "example/policy" })]);
+      let sends = 0;
+      const refused = yield* coordinator
+        .deliver(
+          input(),
+          () =>
+            Effect.sync(() => {
+              sends++;
+            }).pipe(Effect.andThen(Effect.fail(new ProviderFailure({ kind: "refused" })))),
+          classifyFailure,
+        )
+        .pipe(Effect.flip);
+      expect(refused).toMatchObject({ kind: "refused" });
+      expect((yield* store.read(scope))[0]?.status).toBe("unsent");
+      const send = () =>
+        Effect.sync(() => {
+          sends++;
+          return "accepted";
+        });
+      expect(yield* coordinator.deliver(input(), send, classifyFailure)).toBe("accepted");
+      expect(
+        yield* coordinator.deliver(input(), send, classifyFailure).pipe(Effect.flip),
+      ).toMatchObject({ reason: "already-delivered" });
+      expect(sends).toBe(2);
+      expect((yield* store.read(scope)).map((receipt) => receipt.status).sort()).toEqual([
+        "accepted",
+        "unsent",
+      ]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("retains uncertainty and suppresses replay when provider acceptance is unknown", () =>
+    Effect.gen(function* () {
+      const { coordinator, store } = yield* harness([source({ pluginId: "example/policy" })]);
+      let sends = 0;
+      const send = () =>
+        Effect.sync(() => {
+          sends++;
+        }).pipe(Effect.andThen(Effect.fail(new ProviderFailure({ kind: "unknown" }))));
+      expect(
+        yield* coordinator.deliver(input(), send, classifyFailure).pipe(Effect.flip),
+      ).toMatchObject({ kind: "unknown" });
+      expect((yield* store.read(scope))[0]?.status).toBe("uncertain");
+      expect(
+        yield* coordinator.deliver(input(), send, classifyFailure).pipe(Effect.flip),
+      ).toMatchObject({ reason: "uncertain" });
+      expect(sends).toBe(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "records an interrupted provider call as uncertain before allowing another caller",
+    () =>
+      Effect.gen(function* () {
+        const { coordinator, store } = yield* harness([source({ pluginId: "example/policy" })]);
+        const entered = yield* Deferred.make<void>();
+        const pending = yield* coordinator
+          .deliver(
+            input(),
+            () => Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never)),
+            classifyFailure,
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(entered);
+        yield* Fiber.interrupt(pending);
+        expect((yield* store.read(scope))[0]?.status).toBe("uncertain");
+        let sends = 0;
+        expect(
+          yield* coordinator
+            .deliver(
+              input(),
+              () =>
+                Effect.sync(() => {
+                  sends++;
+                }),
+              classifyFailure,
+            )
+            .pipe(Effect.flip),
+        ).toMatchObject({ reason: "uncertain" });
+        expect(sends).toBe(0);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "retains a dropped provider turn when the pending send subsequently reports acceptance",
+    () =>
+      Effect.gen(function* () {
+        const { coordinator, store } = yield* harness([source({ pluginId: "example/policy" })]);
+        const entered = yield* Deferred.make<void>();
+        const complete = yield* Deferred.make<void>();
+        let deliveryId = "";
+        const pending = yield* coordinator
+          .deliver(
+            input("drop", {
+              onPrepared: (id) => {
+                deliveryId = id;
+              },
+            }),
+            () =>
+              Deferred.succeed(entered, undefined).pipe(
+                Effect.andThen(Deferred.await(complete)),
+                Effect.as("accepted"),
+              ),
+            classifyFailure,
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(entered);
+        expect(deliveryId).not.toBe("");
+        yield* coordinator.dropped(deliveryId);
+        yield* Deferred.succeed(complete, undefined);
+        expect(yield* Fiber.join(pending)).toBe("accepted");
+        expect((yield* store.read(scope))[0]).toMatchObject({ deliveryId, status: "dropped" });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["required", "optional"] as const)(
+    "closes an in-flight %s source with its activation",
+    (policy) =>
+      Effect.gen(function* () {
+        const entered = yield* Deferred.make<void>();
+        const released = yield* Deferred.make<void>();
+        const { coordinator, store, close } = yield* harness([
+          source({
+            pluginId: "example/closing",
+            policy,
+            collect: () =>
+              Effect.acquireUseRelease(
+                Deferred.succeed(entered, undefined),
+                () => Effect.never,
+                () => Deferred.succeed(released, undefined),
+              ),
+          }),
+        ]);
+        const sent: string[] = [];
+        const delivery = yield* coordinator
+          .deliver(
+            input(),
+            (context) =>
+              Effect.sync(() => {
+                sent.push(context);
+              }),
+            classifyFailure,
+          )
+          .pipe(Effect.result, Effect.forkChild);
+        yield* Deferred.await(entered);
+        yield* close("example/closing");
+        const outcome = yield* Fiber.join(delivery);
+        yield* Deferred.await(released);
+        if (policy === "required") {
+          expect(Result.isFailure(outcome)).toBe(true);
+          if (Result.isFailure(outcome))
+            expect(outcome.failure).toMatchObject({ reason: "unavailable" });
+          expect(sent).toEqual([]);
+          expect(yield* store.read(scope)).toEqual([]);
+        } else {
+          expect(Result.isSuccess(outcome)).toBe(true);
+          expect(sent).toEqual([""]);
+          expect(yield* store.read(scope)).toMatchObject([{ status: "accepted", plan: [] }]);
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("fences a host turn invalidated while its delivery receipt is being committed", () =>
+    Effect.gen(function* () {
+      const prepared = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const { coordinator, store } = yield* harness([source({ pluginId: "example/policy" })], {
+        wrapStore: (store) => ({
+          ...store,
+          begin: (request, plan) =>
+            store.begin(request, plan).pipe(
+              Effect.tap(() => Deferred.succeed(prepared, undefined)),
+              Effect.tap(() => Deferred.await(resume)),
+            ),
+        }),
+      });
+      let current = true;
+      let sends = 0;
+      const delivery = yield* coordinator
+        .deliver(
+          input("closed-turn", { isCurrent: Effect.sync(() => current) }),
+          () =>
+            Effect.sync(() => {
+              sends++;
+            }),
+          classifyFailure,
+        )
+        .pipe(Effect.result, Effect.forkChild);
+      yield* Deferred.await(prepared);
+      current = false;
+      yield* Deferred.succeed(resume, undefined);
+      const result = yield* Fiber.join(delivery);
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) expect(result.failure).toMatchObject({ reason: "stale" });
+      expect(sends).toBe(0);
+      expect((yield* store.read(scope)).map((receipt) => receipt.status)).toEqual(["unsent"]);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { outcome: "accepted", next: "disabled" },
+    { outcome: "accepted", next: "empty" },
+    { outcome: "uncertain", next: "disabled" },
+    { outcome: "uncertain", next: "empty" },
+  ] as const)(
+    "keeps $outcome receipts authoritative after contributors become $next",
+    ({ outcome, next }) =>
+      Effect.gen(function* () {
+        let items: ReadonlyArray<FeatureContextItem> = [item("policy", "Original policy.")];
+        const { coordinator, registry, store } = yield* harness([
+          source({
+            pluginId: "example/policy",
+            collect: () => Effect.sync(() => items),
+          }),
+        ]);
+        let sends = 0;
+        yield* coordinator
+          .deliver(
+            input(),
+            () =>
+              Effect.sync(() => {
+                sends++;
+              }).pipe(
+                Effect.andThen(
+                  outcome === "accepted"
+                    ? Effect.void
+                    : Effect.fail(new ProviderFailure({ kind: "unknown" })),
+                ),
+              ),
+            classifyFailure,
+          )
+          .pipe(Effect.result);
+        if (next === "disabled") yield* registry.configure({ format: 1, plugins: [] });
+        else items = [];
+        expect(
+          yield* coordinator
+            .deliver(
+              input(),
+              () =>
+                Effect.sync(() => {
+                  sends++;
+                }),
+              classifyFailure,
+            )
+            .pipe(Effect.flip),
+        ).toMatchObject({ reason: outcome === "accepted" ? "already-delivered" : "uncertain" });
+        expect(sends).toBe(1);
+        expect(yield* store.read(scope)).toMatchObject([{ status: outcome }]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "marks a reservation unsent when cancelled before the provider call and permits a retry",
+    () =>
+      Effect.gen(function* () {
+        const reserved = yield* Deferred.make<void>();
+        let hasReservation = false;
+        const { coordinator, store } = yield* harness([
+          source({
+            pluginId: "example/policy",
+            revalidate: () =>
+              Effect.gen(function* () {
+                if (hasReservation) {
+                  yield* Deferred.succeed(reserved, undefined);
+                  return yield* Effect.never;
+                }
+                return true;
+              }),
+          }),
+        ]);
+        let sends = 0;
+        const send = () =>
+          Effect.sync(() => {
+            sends++;
+            return "accepted";
+          });
+        const pending = yield* coordinator
+          .deliver(
+            input("first", {
+              onPrepared: () => {
+                hasReservation = true;
+              },
+            }),
+            send,
+            classifyFailure,
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(reserved);
+        yield* Fiber.interrupt(pending);
+        expect(sends).toBe(0);
+        expect(yield* store.read(scope)).toMatchObject([{ status: "unsent" }]);
+        hasReservation = false;
+        expect(yield* coordinator.deliver(input(), send, classifyFailure)).toBe("accepted");
+        expect(sends).toBe(1);
+        expect((yield* store.read(scope)).map((receipt) => receipt.status).sort()).toEqual([
+          "accepted",
+          "unsent",
+        ]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["collect", "revalidate"] as const)(
+    "times out optional %s work without aborting the turn",
+    (phase) =>
+      Effect.gen(function* () {
+        const entered = yield* Deferred.make<void>();
+        const slow = Deferred.succeed(entered, undefined).pipe(Effect.andThen(Effect.never));
+        const { coordinator, store } = yield* harness([
+          source({
+            pluginId: "example/slow",
+            policy: "optional",
+            order: -1,
+            collect: () =>
+              phase === "collect" ? slow : Effect.succeed([item("slow", "Slow optional context.")]),
+            revalidate: () => (phase === "revalidate" ? slow : Effect.succeed(true)),
+          }),
+          source({
+            pluginId: "example/required",
+            items: [item("policy", "Required context remains available.")],
+          }),
+        ]);
+        const pending = yield* coordinator
+          .deliver(input(), Effect.succeed, classifyFailure)
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(entered);
+        yield* TestClock.adjust("5 seconds");
+        const context = yield* Fiber.join(pending);
+        expect(context).toContain("Required context remains available.");
+        expect(context).not.toContain("Slow optional context.");
+        expect((yield* store.read(scope))[0]).toMatchObject({ status: "accepted" });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("releases every plugin callback scope before entering provider I/O", () =>
+    Effect.gen(function* () {
+      let active = 0;
+      const released: string[] = [];
+      const resource = (phase: string) =>
+        Effect.acquireRelease(
+          Effect.sync(() => {
+            active++;
+          }),
+          () =>
+            Effect.sync(() => {
+              active--;
+              released.push(phase);
+            }),
+        );
+      const { coordinator } = yield* harness([
+        source({
+          pluginId: "example/scoped",
+          collect: () => resource("collect").pipe(Effect.as([item("policy", "Scoped policy.")])),
+          revalidate: () => resource("revalidate").pipe(Effect.as(true)),
+        }),
+      ]);
+      yield* coordinator.deliver(
+        input(),
+        () =>
+          Effect.sync(() => {
+            expect(active).toBe(0);
+            expect(released).toContain("collect");
+            expect(released).toContain("revalidate");
+          }),
+        classifyFailure,
+      );
+      expect(active).toBe(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("rejects context whose revalidation re-read a newer domain revision", () =>
+    Effect.gen(function* () {
+      const journaled = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const identity = { pluginId: "example/domain", domainId: "notes", scope };
+      const domain: FeatureDomainImplementation = {
+        declaration: {
+          localId: "notes",
+          stateVersion: 1,
+          commands: [{ localId: "set", version: "1" }],
+          events: [],
+          tasks: [],
+        },
+        state: Schema.Struct({ text: Schema.String }),
+        initialState: { text: "" },
+        commands: [],
+        events: [],
+        tasks: [],
+      };
+      let readDomain: FeatureContextInvocation["Service"]["readDomainSnapshot"] = () =>
+        Effect.die("Domain fixture has not been initialized.");
+      const { coordinator, store, domains, sql } = yield* harness(
+        [
+          source({
+            pluginId: identity.pluginId,
+            readDomainSnapshot: (domainId) => readDomain(domainId),
+            collect: () =>
+              Effect.gen(function* () {
+                const invocation = yield* FeatureContextInvocation;
+                const snapshot = yield* invocation.readDomainSnapshot(identity.domainId);
+                return [
+                  {
+                    ...item("derived", `Context derived from revision ${snapshot.revision}.`),
+                    sourceRevision: String(snapshot.revision),
+                  },
+                ];
+              }),
+            // A plugin that re-reads during revalidation must not launder the revision it collected.
+            revalidate: () =>
+              Effect.gen(function* () {
+                const invocation = yield* FeatureContextInvocation;
+                yield* invocation.readDomainSnapshot(identity.domainId);
+                return true;
+              }),
+          }),
+        ],
+        {
+          wrapStore: (store) => ({
+            ...store,
+            begin: (request, plan) =>
+              store.begin(request, plan).pipe(
+                Effect.tap(() => Deferred.succeed(journaled, undefined)),
+                Effect.tap(() => Deferred.await(resume)),
+              ),
+          }),
+        },
+      );
+      readDomain = () => domains.snapshot(identity, domain).pipe(Effect.orDie);
+      yield* domains.install(identity.pluginId, domain.declaration);
+      const persist = (revision: number, text: string) =>
+        sql.withTransaction(
+          domains.persist(
+            {
+              ...identity,
+              commandId: `set:${revision}`,
+              commandName: "set",
+              commandVersion: "1",
+              fingerprint: `set:${revision}`,
+              stateVersion: 1,
+              expectedRevision: revision - 1,
+              coreRevisions: [],
+              logicalTime: "2026-11-30T00:00:00.000Z",
+              eventIds: [],
+              plan: { state: { text }, events: [], intents: [], jobs: [], result: null },
+            },
+            0,
+          ),
+        );
+      yield* persist(1, "Original state.");
+      const sent: string[] = [];
+      const pending = yield* coordinator
+        .deliver(
+          input(),
+          (context) =>
+            Effect.sync(() => {
+              sent.push(context);
+            }),
+          classifyFailure,
+        )
+        .pipe(Effect.result, Effect.forkChild);
+      yield* Deferred.await(journaled);
+      yield* persist(2, "Changed state.");
+      yield* Deferred.succeed(resume, undefined);
+      const result = yield* Fiber.join(pending);
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) expect(result.failure).toMatchObject({ reason: "stale" });
+      expect(sent).toEqual([]);
+      expect((yield* store.read(scope)).every((receipt) => receipt.status === "unsent")).toBe(true);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["required", "optional"] as const)(
+    "fences a changed domain relation after %s context was collected",
+    (policy) =>
+      Effect.gen(function* () {
+        const journaled = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        const identity = { pluginId: "example/domain", domainId: "notes", scope };
+        const domain: FeatureDomainImplementation = {
+          declaration: {
+            localId: "notes",
+            stateVersion: 1,
+            commands: [{ localId: "set", version: "1" }],
+            events: [],
+            tasks: [],
+          },
+          state: Schema.Struct({ text: Schema.String }),
+          initialState: { text: "" },
+          commands: [],
+          events: [],
+          tasks: [],
+        };
+        let readDomain: FeatureContextInvocation["Service"]["readDomainSnapshot"] = () =>
+          Effect.die("Domain fixture has not been initialized.");
+        const { coordinator, store, domains, sql } = yield* harness(
+          [
+            source({
+              pluginId: identity.pluginId,
+              policy,
+              readDomainSnapshot: (domainId) => readDomain(domainId),
+              collect: () =>
+                Effect.gen(function* () {
+                  const invocation = yield* FeatureContextInvocation;
+                  const snapshot = yield* invocation.readDomainSnapshot(identity.domainId);
+                  return [
+                    {
+                      ...item("related", "Context derived from the original relation."),
+                      sourceRevision: String(snapshot.revision),
+                    },
+                  ];
+                }),
+              // The host must catch relation-only changes even if the plugin's check is insufficient.
+              revalidate: () => Effect.succeed(true),
+            }),
+            source({
+              pluginId: "example/healthy",
+              items: [item("healthy", "Independent current context.")],
+            }),
+          ],
+          {
+            wrapStore: (store) => ({
+              ...store,
+              begin: (request, plan) =>
+                store.begin(request, plan).pipe(
+                  Effect.tap(() => Deferred.succeed(journaled, undefined)),
+                  Effect.tap(() => Deferred.await(resume)),
+                ),
+            }),
+          },
+        );
+        readDomain = () => domains.snapshot(identity, domain).pipe(Effect.orDie);
+        yield* domains.install(identity.pluginId, domain.declaration);
+        yield* sql.withTransaction(
+          domains.persist(
+            {
+              ...identity,
+              commandId: "set:1",
+              commandName: "set",
+              commandVersion: "1",
+              fingerprint: "set:1",
+              stateVersion: 1,
+              expectedRevision: 0,
+              coreRevisions: [],
+              logicalTime: "2026-11-30T00:00:00.000Z",
+              eventIds: [],
+              plan: {
+                state: { text: "Original relation." },
+                events: [],
+                intents: [
+                  {
+                    type: "relation.put",
+                    localId: "related",
+                    targetThreadId: ThreadId.make("thread:related"),
+                  },
+                ],
+                jobs: [],
+                result: null,
+              },
+            },
+            0,
+          ),
+        );
+        const sent: string[] = [];
+        const pending = yield* coordinator
+          .deliver(
+            input(),
+            (context) =>
+              Effect.sync(() => {
+                sent.push(context);
+              }),
+            classifyFailure,
+          )
+          .pipe(Effect.result, Effect.forkChild);
+        yield* Deferred.await(journaled);
+        yield* sql`UPDATE plugin_domain_relations SET status = 'cancelled' WHERE plugin_id = ${identity.pluginId} AND domain_id = ${identity.domainId} AND thread_id = ${scope.threadId}`;
+        yield* Deferred.succeed(resume, undefined);
+        const result = yield* Fiber.join(pending);
+        if (policy === "required") {
+          expect(Result.isFailure(result)).toBe(true);
+          if (Result.isFailure(result)) expect(result.failure).toMatchObject({ reason: "stale" });
+          expect(sent).toEqual([]);
+          expect((yield* store.read(scope)).every((receipt) => receipt.status === "unsent")).toBe(
+            true,
+          );
+        } else {
+          expect(Result.isSuccess(result)).toBe(true);
+          expect(sent).toHaveLength(1);
+          expect(sent[0]).not.toContain("original relation");
+          expect(sent[0]).toContain("Independent current context.");
+          expect(
+            (yield* store.read(scope))
+              .find((receipt) => receipt.status === "accepted")
+              ?.plan.map((entry) => entry.pluginId),
+          ).toEqual(["example/healthy"]);
+        }
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "binds contributor reads and journal ownership to the host environment and persisted turn",
+    () =>
+      Effect.gen(function* () {
+        const environmentId = EnvironmentId.make("environment:actual-host");
+        const projectId = ProjectId.make("project:actual-turn");
+        const threadId = ThreadId.make("thread:actual-turn");
+        const expectedScope = { environmentId, projectId, threadId };
+        const { coordinator, store } = yield* harness(
+          [
+            source({
+              pluginId: "example/scoped",
+              collect: (request) =>
+                Effect.gen(function* () {
+                  const invocation = yield* FeatureContextInvocation;
+                  expect(request.scope).toEqual(expectedScope);
+                  const { environmentId, projectId, threadId } = invocation.scope;
+                  return [item("policy", `Policy for ${environmentId}/${projectId}/${threadId}.`)];
+                }),
+            }),
+          ],
+          { environmentId },
+        );
+        const owned = input();
+        const sent = yield* coordinator.deliver(
+          { ...owned, turn: { ...owned.turn, projectId, threadId } },
+          Effect.succeed,
+          classifyFailure,
+        );
+        expect(sent).toContain(
+          "Policy for environment:actual-host/project:actual-turn/thread:actual-turn.",
+        );
+        expect((yield* store.read(expectedScope))[0]).toMatchObject({
+          request: { scope: expectedScope },
+          status: "accepted",
+        });
+      }).pipe(Effect.scoped),
+  );
+});

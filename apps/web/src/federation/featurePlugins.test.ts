@@ -18,6 +18,25 @@ const feature: FeaturePluginRelease = {
     web: { entry: "/federation/feature/mf-manifest.json", expose: "./ui" },
   },
 };
+const contextFeature: FeaturePluginRelease = {
+  ...feature,
+  format: 6,
+  pluginId: "example/context",
+  releaseId: "context-v1",
+  operations: [],
+  contributions: [],
+  contexts: [
+    {
+      localId: "policy",
+      version: 1,
+      order: 10,
+      policy: "required",
+      maxTokens: 256,
+      phases: ["start", "steer"],
+    },
+  ],
+  artifacts: { node: feature.artifacts.node },
+};
 const ui: UiPluginRelease = {
   format: 1,
   pluginId: "example/ui",
@@ -68,6 +87,59 @@ describe("feature UI startup", () => {
       ),
     ).toThrow();
     expect(loader).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [true, true],
+    [true, false],
+    [false, true],
+    [false, false],
+  ])(
+    "rejects Node-only ownership overlap before loading: feature=%s UI=%s",
+    (featureEnabled, uiEnabled) => {
+      const loader = vi.fn(async (release: UiPluginRelease) => moduleFor(release));
+      expect(() =>
+        initializeFederatedFeaturePlugins(
+          {
+            format: 1,
+            plugins: [
+              { enabled: uiEnabled, release: { ...ui, pluginId: contextFeature.pluginId } },
+            ],
+          },
+          { format: 1, plugins: [{ enabled: featureEnabled, release: contextFeature }] },
+          loader,
+        ),
+      ).toThrow();
+      expect(loader).not.toHaveBeenCalled();
+    },
+  );
+
+  it("loads browser contributions in a mixed catalog without loading the Node-only remote", async () => {
+    const loader = vi.fn(async (release: UiPluginRelease) => moduleFor(release));
+    const loaded = await initializeFederatedFeaturePlugins(
+      select(ui),
+      {
+        format: 1,
+        plugins: [
+          { enabled: true, release: contextFeature },
+          { enabled: true, release: feature },
+        ],
+      },
+      loader,
+    );
+    try {
+      expect(loaded.registry.getSnapshot().toolbar.map((entry) => entry.id)).toEqual([
+        "example/ui/action",
+        "example/feature/action",
+      ]);
+      expect(loaded.registry.getSnapshot().diagnostics).toEqual([]);
+      expect(loader.mock.calls.map(([release]) => release.pluginId).sort()).toEqual([
+        "example/feature",
+        "example/ui",
+      ]);
+    } finally {
+      loaded.dispose();
+    }
   });
 
   it.each(["effectVersion", "reactVersion", "hostApiVersion"] as const)(

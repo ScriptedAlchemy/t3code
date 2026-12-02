@@ -57,7 +57,10 @@ import * as FinalizationContributions from "./FinalizationContributions.ts";
 import * as TaskRegistry from "./TaskRegistry.ts";
 import * as FeatureSubscriptions from "./FeatureSubscriptions.ts";
 import * as FeatureResources from "./FeatureResources.ts";
-import { freezeSnapshot, stableId } from "./DomainPlanner.ts";
+import * as ContextRegistry from "./ContextRegistry.ts";
+import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
+import { toolName } from "./featureToolNames.ts";
+import { freezeSnapshot } from "./DomainPlanner.ts";
 
 export const FEATURE_PLUGIN_STARTUP_TIMEOUT_MS = 10_000;
 
@@ -137,11 +140,6 @@ const isFeatureDomainReadError = Schema.is(FeatureDomainReadError);
 const decodeSubscription = Schema.decodeUnknownEffect(PluginSubscriptionInput);
 const isSubscriptionError = Schema.is(PluginSubscriptionError);
 
-const toolName = (pluginId: string, localId: string) => {
-  const key = stableId(pluginId, localId).slice("feature-".length, "feature-".length + 16);
-  return `t3_plugin_${key}_${localId}`;
-};
-
 function compileOperation(handler: FeatureOperationHandler) {
   return {
     version: handler.definition.version,
@@ -170,6 +168,8 @@ interface DomainServices {
   readonly finalizations?: FinalizationContributions.FinalizationContributions["Service"];
   readonly subscriptions?: FeatureSubscriptions.FeatureSubscriptions["Service"];
   readonly resources?: FeatureResources.FeatureResources["Service"];
+  readonly contexts?: ContextRegistry.ContextRegistry["Service"];
+  readonly contextDeliveries?: ContextDeliveryStore.ContextDeliveryStore["Service"];
 }
 
 const make = Effect.fn("FeatureRuntime.make")(function* (
@@ -182,6 +182,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     try: () => decodeFeaturePluginSelection(input),
     catch: (cause) => new FeaturePluginSelectionError({ cause }),
   });
+  if (domainServices?.contexts !== undefined) yield* domainServices.contexts.configure(selected);
   if (domainServices?.finalizations !== undefined) {
     yield* domainServices.finalizations
       .reconcile(selected)
@@ -300,6 +301,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       if (release.resources !== undefined && domainServices?.resources === undefined) {
         return yield* new FeatureActivationError({ cause: "Feature resources are unavailable." });
       }
+      if (release.contexts !== undefined && domainServices?.contexts === undefined)
+        return yield* new FeatureActivationError({ cause: "Feature context is unavailable." });
       const resources =
         release.resources === undefined
           ? undefined
@@ -368,6 +371,90 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           .install(release, () => !closed)
           .pipe(Effect.mapError((cause) => new FeatureActivationError({ cause })));
       }
+      for (const implementation of plugin.contexts ?? []) {
+        yield* domainServices!
+          .contexts!.register({
+            pluginId: release.pluginId,
+            releaseId: release.releaseId,
+            generation,
+            declaration: implementation.declaration,
+            implementation,
+            isCurrent: () => admitted && live && !closed,
+            invocation: (request) => ({
+              scope: request.scope,
+              readDeliveries: Effect.gen(function* () {
+                if (!admitted || !live || closed || domainServices?.contextDeliveries === undefined)
+                  return yield* new FeatureDomainReadError({ reason: "unavailable" });
+                const rows = yield* domainServices.contextDeliveries
+                  .read(request.scope)
+                  .pipe(Effect.mapError(() => new FeatureDomainReadError({ reason: "internal" })));
+                if (!admitted || !live || closed)
+                  return yield* new FeatureDomainReadError({ reason: "unavailable" });
+                return Object.freeze(
+                  rows.flatMap((row) =>
+                    row.plan
+                      .filter((entry) => entry.pluginId === release.pluginId)
+                      .map((entry) =>
+                        Object.freeze({
+                          deliveryId: row.deliveryId,
+                          planDigest: row.planDigest,
+                          phase: row.request.phase,
+                          runId: row.request.runId,
+                          attemptId: row.request.attemptId,
+                          messageId: row.request.messageId,
+                          providerThreadId: row.request.providerThreadId,
+                          ...(row.request.nativeThreadId === undefined
+                            ? {}
+                            : { nativeThreadId: row.request.nativeThreadId }),
+                          status: row.status === "pending" ? ("uncertain" as const) : row.status,
+                          releaseId: entry.releaseId,
+                          contributorId: entry.contributorId,
+                          contributorVersion: entry.contributorVersion,
+                          sources: Object.freeze(
+                            entry.items.map(({ text: _text, ...source }) => Object.freeze(source)),
+                          ),
+                        }),
+                      ),
+                  ),
+                );
+              }),
+              readDomainSnapshot: Effect.fn("FeatureContextInvocation.readDomainSnapshot")(
+                function* (domainId) {
+                  const registration = domainServices!.registry.get(release.pluginId, domainId);
+                  if (
+                    registration === undefined ||
+                    registration.generation !== generation ||
+                    !admitted ||
+                    !live ||
+                    closed
+                  )
+                    return yield* new FeatureDomainReadError({ reason: "unavailable" });
+                  const snapshot = yield* domainServices!.store
+                    .snapshot(
+                      {
+                        pluginId: release.pluginId,
+                        domainId,
+                        scope: request.scope,
+                      },
+                      registration.domain,
+                    )
+                    .pipe(
+                      Effect.mapError(
+                        (error) =>
+                          new FeatureDomainReadError({
+                            reason: error.reason === "incompatible" ? "incompatible" : "internal",
+                          }),
+                      ),
+                    );
+                  if (!registration.isCurrent() || !live || closed)
+                    return yield* new FeatureDomainReadError({ reason: "unavailable" });
+                  return freezeSnapshot(snapshot);
+                },
+              ),
+            }),
+          })
+          .pipe(Scope.provide(scope));
+      }
       if (closed) return yield* new FeatureActivationError({ cause: "Feature host closed." });
       return {
         releaseId: release.releaseId,
@@ -433,6 +520,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       yield* Effect.logWarning("Feature plugin is unavailable", { pluginId: release.pluginId });
     }
   }
+
+  if (domainServices?.contexts !== undefined) yield* domainServices.contexts.finish;
 
   const invoke = Effect.fn("FeatureRuntime.invoke")(function* (
     input: PluginOperationInput,
@@ -698,6 +787,10 @@ export const layerFromSelectionWithDomains = (
       );
       const subscriptions = yield* Effect.serviceOption(FeatureSubscriptions.FeatureSubscriptions);
       const resources = yield* Effect.serviceOption(FeatureResources.FeatureResources);
+      const contexts = yield* Effect.serviceOption(ContextRegistry.ContextRegistry);
+      const contextDeliveries = yield* Effect.serviceOption(
+        ContextDeliveryStore.ContextDeliveryStore,
+      );
       return yield* make(selection, remoteLoader, providerPlugins, {
         registry,
         tasks,
@@ -705,6 +798,8 @@ export const layerFromSelectionWithDomains = (
         ...(Option.isSome(finalizations) ? { finalizations: finalizations.value } : {}),
         ...(Option.isSome(subscriptions) ? { subscriptions: subscriptions.value } : {}),
         ...(Option.isSome(resources) ? { resources: resources.value } : {}),
+        ...(Option.isSome(contexts) ? { contexts: contexts.value } : {}),
+        ...(Option.isSome(contextDeliveries) ? { contextDeliveries: contextDeliveries.value } : {}),
       });
     }),
   );

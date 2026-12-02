@@ -28,15 +28,23 @@ export function initializeFederatedFeaturePlugins(
         )
       : uiInputValue,
   );
+  const uiPluginIds = new Set(ui.plugins.map(({ release }) => release.pluginId));
+  for (const { release } of features.plugins) {
+    if (uiPluginIds.has(release.pluginId)) {
+      throw new Error(`Plugin '${release.pluginId}' is selected as both a UI and feature release.`);
+    }
+  }
   const selection = decodeUiPluginSelection({
     ...ui,
     ...(selectedReplacement === undefined ? {} : { selectedReplacement }),
     plugins: [
       ...ui.plugins,
-      ...features.plugins.map(({ enabled, release }) => ({
-        enabled,
-        release: toFeatureUiRelease(release),
-      })),
+      ...features.plugins
+        .filter(({ release }) => release.contributions.length > 0)
+        .map(({ enabled, release }) => ({
+          enabled,
+          release: toFeatureUiRelease(release),
+        })),
     ],
   });
   return initializeFederatedUiPlugins(selection, loadRemote, (release) => {

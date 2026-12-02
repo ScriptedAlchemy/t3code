@@ -26,6 +26,7 @@ import * as Stream from "effect/Stream";
 
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import type * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -128,6 +129,8 @@ function makeProjection(input: {
 
 function layerProjectionStore(
   getProviderControlContext: ProjectionStore.ProjectionStoreV2["Service"]["getProviderControlContext"],
+  getThread: ProjectionStore.ProjectionStoreV2["Service"]["getThread"] = () =>
+    Effect.die("unused getThread"),
 ) {
   return Layer.succeed(
     ProjectionStore.ProjectionStoreV2,
@@ -150,7 +153,7 @@ function layerProjectionStore(
       getThreadTitles: () => Effect.die("unused getThreadTitles"),
       getThreadLinkMetadata: () => Effect.die("unused getThreadLinkMetadata"),
       findGuestShareThreadId: () => Effect.die("unused findGuestShareThreadId"),
-      getThread: () => Effect.die("unused getThread"),
+      getThread,
       findThread: () => Effect.die("unused findThread"),
       getSettlementCandidates: () => Effect.die("unused getSettlementCandidates"),
       getThreadsWithPullRequests: () => Effect.die("unused getThreadsWithPullRequests"),
@@ -470,5 +473,163 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
         updatedAt: "2026-11-23T14:02:17.000Z",
       },
     ]);
+  }),
+);
+
+it.effect.each([
+  "ready",
+  "required-source",
+  "project-moved",
+  "thread-deleted",
+  "message-edited",
+  "sender-replaced",
+  "attempt-replaced",
+  "provider-rebound",
+  "scope-read-failed",
+] as const)("checks federated context at the real steering boundary: %s", (change) =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:federated-steer");
+    const sessionId = ProviderSessionId.make("provider-session:federated-steer");
+    const providerTurnId = ProviderTurnId.make("provider-turn:federated-steer");
+    const attemptId = RunAttemptId.make("run-attempt:federated-steer");
+    const messageId = MessageId.make("message:federated-steer");
+    const providerThread = {
+      id: ProviderThreadId.make("provider-thread:federated-steer"),
+      driver,
+      providerInstanceId,
+      providerSessionId: sessionId,
+      nativeThreadRef: { driver, nativeId: "native-thread:federated-steer", strength: "strong" },
+    } as OrchestrationV2ProviderThread;
+    const projection = makeProjection({ now, threadId, providerThread, providerTurnId, attemptId });
+    let thread = projection.thread;
+    let current: ProjectionStore.ProjectionProviderControlContext = {
+      providerThread,
+      providerTurn: projection.providerTurns[0],
+      attempt: projection.attempts[0],
+      message: {
+        id: messageId,
+        threadId,
+        runId: RunId.make("run:federated-steer"),
+        nodeId: null,
+        role: "user",
+        text: "Apply the new constraint.",
+        attachments: [],
+        streaming: false,
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: ThreadId.make("thread:steering-sender"),
+        createdAt: now,
+        updatedAt: now,
+      },
+      run: {
+        id: RunId.make("run:federated-steer"),
+        status: "running",
+        activeAttemptId: attemptId,
+      } as OrchestrationV2Run,
+    };
+    let failScopeRead = false;
+    const steered: ProviderAdapter.ProviderAdapterV2SteerInput[] = [];
+    const runtime = {
+      instanceId: providerInstanceId,
+      driver,
+      providerSessionId: sessionId,
+      steerTurn: (input: ProviderAdapter.ProviderAdapterV2SteerInput) =>
+        Effect.sync(() => void steered.push(input)),
+    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    const coordinator = ContextCoordinator.ContextCoordinator.of({
+      hasContributors: () => Effect.succeed(true),
+      checkReplay: () => Effect.void,
+      deliver: (input, send) =>
+        Effect.gen(function* () {
+          switch (change) {
+            case "project-moved":
+              thread = { ...thread, projectId: ProjectId.make("project:other") };
+              break;
+            case "thread-deleted":
+              thread = { ...thread, deletedAt: now };
+              break;
+            case "message-edited":
+              current = { ...current, message: { ...current.message!, text: "Newer message." } };
+              break;
+            case "sender-replaced":
+              current = {
+                ...current,
+                message: {
+                  ...current.message!,
+                  senderThreadId: ThreadId.make("thread:replacement-sender"),
+                },
+              };
+              break;
+            case "attempt-replaced":
+              current = {
+                ...current,
+                run: { ...current.run!, activeAttemptId: RunAttemptId.make("attempt:replacement") },
+              };
+              break;
+            case "provider-rebound":
+              current = {
+                ...current,
+                providerThread: {
+                  ...providerThread,
+                  providerSessionId: ProviderSessionId.make("session:replacement"),
+                },
+              };
+              break;
+            case "scope-read-failed":
+              failScopeRead = true;
+              break;
+          }
+          if (!(yield* input.isCurrent))
+            return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
+          if (change === "required-source")
+            return yield* new ContextCoordinator.ContextPreparationError({
+              reason: "unavailable",
+              pluginId: "example/required-policy",
+            });
+          return yield* send(`Policy for ${input.turn.phase} in ${input.turn.threadId}`);
+        }),
+      dropped: () => Effect.void,
+    });
+    const layerControl = ProviderTurnControlService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerProjectionStore(
+            () => Effect.succeed(current),
+            () => (failScopeRead ? Effect.die("Scope read failed.") : Effect.succeed(thread)),
+          ),
+          layerSessions(sessionId, runtime),
+          Layer.mock(EventSink.EventSinkV2)({}),
+          Layer.mock(McpAppModelContext.McpAppModelContext)({
+            forThread: () => Effect.succeed([]),
+          }),
+          Layer.succeed(ContextCoordinator.ContextCoordinator, coordinator),
+        ),
+      ),
+    );
+    const result = yield* Effect.gen(function* () {
+      return yield* (yield* ProviderTurnControlService.ProviderTurnControlServiceV2).steer({
+        threadId,
+        providerSessionId: sessionId,
+        providerThreadId: providerThread.id,
+        providerTurnId,
+        messageId,
+      });
+    }).pipe(Effect.provide(layerControl), Effect.result);
+    if (change === "ready") {
+      assert.equal(result._tag, "Success");
+      assert.equal(steered.length, 1);
+      assert.equal(steered[0]!.message.messageId, messageId);
+      assert.include(steered[0]!.message.text, "Policy for steer in thread:federated-steer");
+      assert.include(steered[0]!.message.text, "Apply the new constraint.");
+      assert.include(steered[0]!.message.text, "thread:steering-sender");
+    } else {
+      assert.equal(result._tag, "Failure");
+      if (result._tag === "Failure") {
+        assert.equal(result.failure._tag, "ProviderTurnControlError");
+        assert.equal(result.failure.operation, "steer");
+      }
+      assert.deepEqual(steered, []);
+    }
   }),
 );

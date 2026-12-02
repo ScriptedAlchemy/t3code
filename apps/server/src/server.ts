@@ -752,6 +752,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
         ProjectionStoreV2.layer,
         RuntimeLayer.layerFeatureDomainRegistries,
         RuntimeLayer.layerFeatureFinalizations,
+        RuntimeLayer.layerFeatureContextRegistry,
+        RuntimeLayer.layerFeatureContextDeliveries,
         DomainStore.layer,
         FeatureSubscriptions.layer.pipe(Layer.provide(DomainStore.layer)),
         FeatureResources.layer,
