@@ -1,5 +1,6 @@
 import type { ServerSettings, ServerSettingsPatch } from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import type { SecretProviderCatalog } from "./SecretProviderCatalog.ts";
@@ -72,9 +73,11 @@ export function prepareSecretProviderPatch(
           )
         : {};
       const config = { ...retained, ...entry.config };
-      // oxlint-disable-next-line t3code/no-inline-schema-compile -- The loaded provider owns its configuration codec; validation stays at the settings write boundary.
-      if (!Schema.is(definition.configSchema)(config))
-        throw new Error("Invalid secret provider configuration.");
+      const valid = Result.try(
+        // oxlint-disable-next-line t3code/no-inline-schema-compile -- Each loaded provider owns its configuration codec.
+        () => Schema.is(definition.configSchema)(config),
+      ).pipe(Result.getOrElse(() => false));
+      if (!valid) throw new Error("Invalid secret provider configuration.");
       return [id, { ...entry, config }];
     }),
   );

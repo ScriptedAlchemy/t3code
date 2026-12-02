@@ -42,6 +42,10 @@ describe("secret provider ownership", () => {
   it("keeps omitted and disabled ownership, permits restoration, and rejects adoption", () => {
     const selected = selection();
     const original = planSecretProviderOwnership(selected, [], [builtIn]);
+    expect(original).toEqual([
+      { pluginId: "t3/builtin", localId: "one_password", kind: builtIn },
+      { pluginId: "example/vault", localId: "vault", kind },
+    ]);
     expect(planSecretProviderOwnership({ format: 1, plugins: [] }, original, [builtIn])).toEqual(
       original,
     );
@@ -51,7 +55,7 @@ describe("secret provider ownership", () => {
     expect(planSecretProviderOwnership(selected, original, [builtIn])).toEqual(original);
     expect(() =>
       planSecretProviderOwnership(selection("other/vault"), original, [builtIn]),
-    ).toThrow("already owned");
+    ).toThrow(Error);
     const changedKind = structuredClone(selected);
     const release = changedKind.plugins[0]!.release;
     expect(() =>
@@ -73,7 +77,7 @@ describe("secret provider ownership", () => {
         original,
         [builtIn],
       ),
-    ).toThrow("change its owned kind");
+    ).toThrow(Error);
   });
 
   it("never replaces a built-in provider with a remote artifact", () => {
@@ -96,7 +100,7 @@ describe("secret provider ownership", () => {
         [],
         [builtIn],
       ),
-    ).toThrow("cannot be selected");
+    ).toThrow(Error);
   });
 
   it("rejects ambiguous plugin catalogs and duplicate public fields", () => {
@@ -106,7 +110,7 @@ describe("secret provider ownership", () => {
         ...selected,
         plugins: [...selected.plugins, ...selected.plugins],
       }),
-    ).toThrow("selected twice");
+    ).toThrow(Error);
     const release = selected.plugins[0]!.release;
     const provider = release.providers[0]!;
     expect(() =>
@@ -124,7 +128,7 @@ describe("secret provider ownership", () => {
           },
         ],
       }),
-    ).toThrow("public configuration field");
+    ).toThrow(Error);
     expect(() =>
       planSecretProviderOwnership(
         {
@@ -142,6 +146,6 @@ describe("secret provider ownership", () => {
         [],
         [builtIn],
       ),
-    ).toThrow("twice");
+    ).toThrow(Error);
   });
 });

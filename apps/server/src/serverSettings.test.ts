@@ -22,6 +22,7 @@ import {
   resolveProviderInstanceEnabled,
   SecretProviderId,
   SecretProviderKind,
+  ServerSettingsError,
   ServerSettings,
   ServerSettingsPatch,
   UsageLimitSourceConfig,
@@ -51,6 +52,7 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import { sourceControlHostSecretName } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as ServerConfig from "./config.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
+import * as SecretProviderCatalog from "./secrets/SecretProviderCatalog.ts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as ServerSettingsModule from "./serverSettings.ts";
 import { SECRET_REDACTED } from "./settingsSecrets.ts";
@@ -69,6 +71,7 @@ const decodePreHttpUsageLimitSources = Schema.decodeUnknownSync(
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 const decodeServerSettingsJson = Schema.decodeUnknownEffect(Schema.fromJsonString(ServerSettings));
 const decodeServerSettingsPatch = Schema.decodeUnknownEffect(ServerSettingsPatch);
+const encodeServerSettingsError = Schema.encodeSync(ServerSettingsError);
 
 const layerServerSettings = (policy?: ManagedPolicyDocument) =>
   ServerSettingsModule.layer.pipe(
@@ -419,6 +422,58 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.deepStrictEqual((yield* service.getSettings).secretProviders, {});
     }).pipe(Effect.provide(layerServerSettings())),
   );
+
+  it.effect("withholds private configuration when a vault validator fails", () => {
+    const privateToken = "synthetic-private-vault-token";
+    const kind = SecretProviderKind.make("one_password");
+    const catalog = SecretProviderCatalog.SecretProviderCatalog.defaultValue();
+    const [definition] = catalog.definitions.definitions;
+    const faultyDefinition = {
+      ...definition!,
+      configSchema: Schema.Struct({ account: Schema.String, privateToken: Schema.String }).check(
+        Schema.makeFilter((config) => {
+          throw new Error(config.privateToken);
+        }),
+      ),
+    };
+    return Effect.gen(function* () {
+      const { settingsPath } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const initial = {
+        kind,
+        label: "Personal",
+        config: { account: "my", privateToken },
+      };
+      const id = SecretProviderId.make("personal");
+      yield* fs.writeFileString(
+        settingsPath,
+        JSON.stringify({ secretProviders: { [id]: initial } }),
+      );
+      const error = yield* service
+        .updateSettings({
+          secretProviders: { [id]: { ...initial, config: { account: "work" } } },
+        })
+        .pipe(Effect.flip);
+      assert.deepInclude(error, {
+        _tag: "ServerSettingsError",
+        operation: "write-secret-provider",
+      });
+      assert.notInclude(JSON.stringify(encodeServerSettingsError(error)), privateToken);
+      assert.deepStrictEqual((yield* service.getSettings).secretProviders[id], initial);
+    }).pipe(
+      Effect.provide(
+        layerServerSettings().pipe(
+          Layer.provide(
+            Layer.succeed(SecretProviderCatalog.SecretProviderCatalog, {
+              ...catalog,
+              definitions: { definitions: [faultyDefinition], find: () => faultyDefinition },
+            }),
+          ),
+        ),
+      ),
+    );
+  });
 
   it.effect(
     "edits public vault configuration without losing hidden fields or unavailable provider envelopes",

@@ -51,7 +51,7 @@ export function decodeSecretProviderPluginSelection(input: unknown): SecretProvi
     for (const provider of release.providers) {
       const fields = new Set<string>();
       for (const { key } of provider.configFields) {
-        if (fields.has(key) || key === "constructor" || key === "prototype")
+        if (fields.has(key))
           throw new Error("A secret provider has an invalid public configuration field.");
         fields.add(key);
       }
