@@ -465,9 +465,10 @@ credentials and 1Password configuration; and refusal to reuse a closed catalog's
 The fixture has no private host imports. The generic Settings browser test configures the fixture,
 retains a failed save, selects its reference and preserves that reference across unavailability.
 
-The pilot's `web` artifacts contribute to T3's React interface. Browser action slots, approved credential
-filling and LastPass are still separate capabilities. This read-only catalog does not replace
-writable credential stores or automatically migrate existing credentials.
+The pilot's `web` artifacts contribute to T3's React interface. The embedded browser and the
+statically registered 1Password driver use separate host APIs. Loading 1Password as a federated
+vault, browser action slots and approved browser credential filling remain separate capabilities.
+This read-only catalog leaves writable credential stores and existing credentials in place.
 
 Prove browser fill with an independently built vault artifact and the actual desktop and server
 browser paths. Cover preview behavior, target changes during approval, one-use consumption, lost
