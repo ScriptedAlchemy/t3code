@@ -152,6 +152,26 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
 
   const projection = (threadId: ThreadId) =>
     client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({ threadId });
+  // A settled wake is rendered as a notification, so bounded history can omit its input message.
+  const readRoutingProjection = Effect.fn("FeatureCompositionSmoke.readRoutingProjection")(() =>
+    client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({
+      threadId: routingId,
+      acceptBoundedSnapshot: false,
+    }).pipe(
+      Stream.take(1),
+      Stream.runCollect,
+      Effect.flatMap(([snapshot]) =>
+        snapshot?.kind === "snapshot"
+          ? Effect.succeed(snapshot.projection)
+          : Effect.fail(
+              new FeatureCompositionSmokeError({
+                stage: "read routing snapshot",
+                cause: routingId,
+              }),
+            ),
+      ),
+    ),
+  );
   const observedProjections = new Map<ThreadId, OrchestrationV2ThreadProjection>();
   const waitProjection = (
     threadId: ThreadId,
@@ -411,7 +431,8 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
 
       options.onStep("approving routed child work through the host card");
       await open(routingId);
-      await send("test-approval");
+      const routingRequestText = "test-approval";
+      await send(routingRequestText);
       await pendingApproval()
         .filter({ hasText: "Create a review child for this request." })
         .waitFor();
@@ -441,14 +462,10 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
       await screenshot("composition-routing-zen-pending.png");
       await pendingApproval().getByRole("button", { name: "Approve", exact: true }).click();
       const routed = await run(
-        waitProjection(
-          routingId,
-          (value) =>
-            value.subagents.some((item) => item.childThreadId !== null) &&
-            providerEvidence(value).length > 0,
+        waitProjection(routingId, (value) =>
+          value.subagents.some((item) => item.childThreadId !== null),
         ),
       );
-      const routedStart = providerEvidence(routed)[0]!;
       const owned = routed.subagents.filter((item) => item.childThreadId !== null);
       NodeAssert.equal(owned.length, 1);
       const childThreadId = owned[0]!.childThreadId!;
@@ -462,7 +479,7 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
       NodeAssert.ok(providerEvidence(child).length > 0);
       options.onStep("verifying automatic delivery of the delegated result");
       const ownedTaskId = owned[0]!.id;
-      const completedRouting = await run(
+      await run(
         waitProjection(routingId, (value) =>
           value.subagents.some(
             (task) => task.id === ownedTaskId && task.completionDelivery?.state === "delivered",
@@ -474,14 +491,41 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
           ),
         ),
       );
+      const completedRouting = await run(
+        readRoutingProjection().pipe(Effect.timeout("60 seconds")),
+      );
       NodeAssert.deepEqual(
         completedRouting.subagents.map(({ id }) => id),
         [ownedTaskId],
         "Receiving an automatic delegated result must leave exactly the original child.",
       );
       NodeAssert.equal(completedRouting.runs.length, 2);
+      const routingRequest = completedRouting.messages.find(
+        (item) =>
+          item.role === "user" && item.createdBy === "user" && item.text === routingRequestText,
+      );
+      NodeAssert.ok(routingRequest, "The approved routing request must be in the conversation.");
+      const approvedRun = completedRouting.runs.find(
+        (item) => item.userMessageId === routingRequest.id,
+      );
+      NodeAssert.ok(
+        approvedRun,
+        "Approving the routing request must start a run for that message.",
+      );
+      NodeAssert.equal(
+        owned[0]!.runId,
+        approvedRun.id,
+        "The approved run must own the child task.",
+      );
+      const routedStart = providerEvidence(completedRouting).find(
+        (item) =>
+          item.phase === "start" &&
+          item.runId === approvedRun.id &&
+          item.messageId === routingRequest.id,
+      );
+      NodeAssert.ok(routedStart, "The provider must receive the approved routing request.");
       const completionMessages = completedRouting.messages.filter(
-        (item) => item.delegatedCompletion?.parentRunId === routedStart.runId,
+        (item) => item.delegatedCompletion !== undefined,
       );
       NodeAssert.equal(
         completionMessages.length,
@@ -489,12 +533,17 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
         "The child result must produce one wake message.",
       );
       const completionMessage = completionMessages[0]!;
+      NodeAssert.equal(
+        completionMessage.delegatedCompletion?.parentRunId,
+        approvedRun.id,
+        "The wake message must be attributed to the run created by the routing approval.",
+      );
       NodeAssert.deepEqual(completionMessage.delegatedCompletion?.taskIds, [ownedTaskId]);
       NodeAssert.equal(completionMessage.role, "user");
       NodeAssert.equal(completionMessage.createdBy, "agent");
       NodeAssert.equal(completionMessage.creationSource, "server");
       const completionRunId = completionMessage.runId;
-      NodeAssert.ok(completionRunId && completionRunId !== routedStart.runId);
+      NodeAssert.ok(completionRunId && completionRunId !== approvedRun.id);
       const completionRun = completedRouting.runs.find((item) => item.id === completionRunId);
       NodeAssert.equal(completionRun?.userMessageId, completionMessage.id);
       NodeAssert.equal(
@@ -532,8 +581,8 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
           },
           routing: {
             threadId: routingId,
-            runId: routedStart.runId,
-            messageId: routedStart.messageId,
+            runId: approvedRun.id,
+            messageId: routingRequest.id,
             childThreadId,
             completionRunId,
             completionMessageId: completionMessage.id,
@@ -584,7 +633,9 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
       Effect.gen(function* () {
         const threads = yield* Effect.forEach([ordinaryId, continuationId, routingId], (threadId) =>
           Effect.gen(function* () {
-            const latest = yield* projection(threadId).pipe(
+            const latest = yield* (
+              threadId === routingId ? readRoutingProjection() : projection(threadId)
+            ).pipe(
               Effect.timeout("5 seconds"),
               Effect.catchCause(() => Effect.succeed(observedProjections.get(threadId))),
             );
@@ -594,10 +645,17 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
             );
             return {
               threadId,
-              runs: latest?.runs.map(({ id, status, activeAttemptId }) => ({
+              runs: latest?.runs.map(({ id, status, activeAttemptId, userMessageId }) => ({
                 id,
                 status,
                 activeAttemptId,
+                userMessageId,
+              })),
+              messages: latest?.messages.map(({ id, role, runId, delegatedCompletion }) => ({
+                id,
+                role,
+                runId,
+                delegatedCompletion,
               })),
               subagents: latest?.subagents.map(({ id, status, completionDelivery }) => ({
                 id,
