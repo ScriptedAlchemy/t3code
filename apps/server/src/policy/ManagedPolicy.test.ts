@@ -480,10 +480,12 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
         organization: "Example Corp",
         limits: {
           maxRuntimeMode: "approval-required",
-          providers: { allowedDrivers: ["codex", "fixtureProvider"] },
+          providers: {
+            allowedDrivers: [ProviderDriverKind.make("codex"), contributed],
+          },
         },
       }).pipe(Effect.provideService(ContributedDrivers, [contributed]));
-      assert.deepEqual(policy.summary?.limits?.providers?.allowedDrivers, [
+      assert.deepEqual<unknown>(policy.summary?.limits?.providers?.allowedDrivers, [
         "codex",
         "fixtureProvider",
       ]);
@@ -567,7 +569,7 @@ it.layer(NodeServices.layer)("ManagedPolicy.load", (it) => {
           ConfigProvider.fromEnv({ env: { T3CODE_DEV_MANAGED_POLICY_PATH: file } }),
         ),
       );
-      assert.deepEqual(policy.summary?.limits?.providers?.allowedDrivers, [
+      assert.deepEqual<unknown>(policy.summary?.limits?.providers?.allowedDrivers, [
         "codex",
         "fixtureProvider",
       ]);

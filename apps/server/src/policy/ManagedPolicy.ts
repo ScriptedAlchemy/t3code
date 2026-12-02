@@ -7,7 +7,7 @@
 import * as NodeModule from "node:module";
 
 import { ManagedPolicyDocument, type ManagedPolicySummary } from "@t3tools/contracts";
-import { contributedDriverKinds, decodeProviderPluginSelection } from "@t3tools/plugin-api/release";
+import { contributedDriverKinds, ProviderPluginSelection } from "@t3tools/plugin-api/release";
 import * as Config from "effect/Config";
 import * as Context from "effect/Context";
 import * as Digest from "effect/crypto/Digest";
@@ -193,11 +193,14 @@ const make = Effect.gen(function* () {
   // the selection alone. A selection the catalog will refuse is refused here too, with its error.
   const environment = yield* HostProcess.Environment;
   const configured = environment.T3CODE_PROVIDER_PLUGINS?.trim();
+  const decodeSelection = Schema.decodeUnknownEffect(
+    Schema.fromJsonString(ProviderPluginSelection),
+  );
   const contributed = configured
-    ? Effect.try({
-        try: () => contributedDriverKinds(decodeProviderPluginSelection(JSON.parse(configured))),
-        catch: (cause) => new ProviderPluginError({ stage: "selection", cause }),
-      })
+    ? decodeSelection(configured).pipe(
+        Effect.map(contributedDriverKinds),
+        Effect.mapError((cause) => new ProviderPluginError({ stage: "selection", cause })),
+      )
     : Effect.succeed([]);
   const policy = yield* contributed.pipe(
     Effect.flatMap((kinds) =>
