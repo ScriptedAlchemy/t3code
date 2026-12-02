@@ -166,15 +166,19 @@ describe("feature composer replacement startup", () => {
     }
   });
 
-  it("still rejects a replacement no enabled plugin declares", () => {
+  it("boots with the built-in layout when no enabled plugin declares the replacement", async () => {
     const loader = vi.fn(async () => layoutModule);
-    expect(() =>
-      initializeFederatedFeaturePlugins(
-        { format: 1, plugins: [], selectedReplacement: "example/layout/compact" },
-        { format: 1, plugins: [{ enabled: false, release: layout }] },
-        loader,
-      ),
-    ).toThrow(/not declared by an enabled UI plugin/);
+    const loaded = await initializeFederatedFeaturePlugins(
+      { format: 1, plugins: [], selectedReplacement: "example/layout/compact" },
+      { format: 1, plugins: [{ enabled: false, release: layout }] },
+      loader,
+    );
+    try {
+      expect(getUiComposition().getSnapshot().replacement).toBeNull();
+      expect(getUiComposition().getSnapshot().diagnostics).toEqual([]);
+    } finally {
+      loaded.dispose();
+    }
     expect(loader).not.toHaveBeenCalled();
   });
 });

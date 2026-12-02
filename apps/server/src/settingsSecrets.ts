@@ -54,20 +54,39 @@ const providerSecretFields = new Map([
 ]);
 /**
  * Secret fields of drivers a provider plugin contributes. The catalog registers them once its
- * artifact loads, and they stay known after the artifact becomes unavailable, so a stored secret
- * is never handed back as plain text while the plugin cannot be loaded.
+ * artifact loads, and the ownership ledger restores them on a later start, so a stored secret is
+ * never handed back as plain text while the plugin cannot be loaded.
  */
 const rememberedProviderSecretFields = new Map<string, ReadonlyArray<string>>();
 
-export function rememberProviderSecretFields(driverKind: string, configSchema: Schema.Top): void {
+/** The config fields a driver's schema marks as secrets. */
+export function providerSecretFieldsOf(configSchema: Schema.Top): ReadonlyArray<string> {
   const ast = configSchema.ast;
-  const fields = SchemaAST.isObjects(ast)
+  return SchemaAST.isObjects(ast)
     ? ast.propertySignatures.flatMap((property) =>
         typeof property.name === "string" && isSecretSetting(Schema.make(property.type))
           ? [property.name]
           : [],
       )
     : [];
+}
+
+/** Owners a previous start recorded; their secret fields apply before any artifact loads. */
+export function restoreProviderSecretFields(
+  owners: ReadonlyArray<{
+    readonly driverKind: string;
+    readonly secretFields?: ReadonlyArray<string>;
+  }>,
+): void {
+  for (const { driverKind, secretFields } of owners) {
+    if (secretFields !== undefined) rememberProviderSecretFields(driverKind, secretFields);
+  }
+}
+
+export function rememberProviderSecretFields(
+  driverKind: string,
+  fields: ReadonlyArray<string>,
+): void {
   const known = providerSecretFieldsFor(driverKind);
   if (fields.some((field) => !known.includes(field))) {
     rememberedProviderSecretFields.set(driverKind, [...new Set([...known, ...fields])]);
