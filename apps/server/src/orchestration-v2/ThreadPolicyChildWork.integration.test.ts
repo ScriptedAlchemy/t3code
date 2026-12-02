@@ -573,28 +573,31 @@ const makeControlledProvider = Effect.fn("ThreadPolicyChildWork.integration.make
             ...(options.supportsExact === false
               ? {}
               : {
-                  canInterruptTurnExact: (
-                    input: Omit<ProviderAdapter.ProviderAdapterV2ExactInterruptInput, "isCurrent">,
-                  ) => Effect.sync(() => matchesExecution(input)),
-                  interruptTurnExact: (
-                    input: ProviderAdapter.ProviderAdapterV2ExactInterruptInput,
-                  ) =>
-                    Effect.gen(function* () {
-                      yield* options.beforeExact ?? Effect.void;
-                      if (!(yield* input.isCurrent)) return "stale" as const;
-                      if (!matchesExecution(input)) return "stale" as const;
-                      yield* Ref.update(exactCalls, (calls) => [...calls, input]);
-                      if (options.failExact === true) {
-                        return yield* new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
-                          driver,
-                          providerThreadId: input.providerThread.id,
-                          providerTurnId: input.providerTurnId,
-                          timeoutMs: 1,
-                        });
-                      }
-                      yield* finish(input.runId, "interrupted");
-                      return "interrupted" as const;
-                    }),
+                  exactInterrupt: {
+                    canInterrupt: (
+                      input: Omit<
+                        ProviderAdapter.ProviderAdapterV2ExactInterruptInput,
+                        "isCurrent"
+                      >,
+                    ) => Effect.sync(() => matchesExecution(input)),
+                    interrupt: (input: ProviderAdapter.ProviderAdapterV2ExactInterruptInput) =>
+                      Effect.gen(function* () {
+                        yield* options.beforeExact ?? Effect.void;
+                        if (!(yield* input.isCurrent)) return "stale" as const;
+                        if (!matchesExecution(input)) return "stale" as const;
+                        yield* Ref.update(exactCalls, (calls) => [...calls, input]);
+                        if (options.failExact === true) {
+                          return yield* new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+                            driver,
+                            providerThreadId: input.providerThread.id,
+                            providerTurnId: input.providerTurnId,
+                            timeoutMs: 1,
+                          });
+                        }
+                        yield* finish(input.runId, "interrupted");
+                        return "interrupted" as const;
+                      }),
+                  },
                 }),
             unloadThread: () => Effect.void,
             respondToRuntimeRequest: () => Effect.die("No approval is pending in this fixture."),

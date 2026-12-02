@@ -8662,97 +8662,100 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           normalizeThreadLoadModelSelection: normalizeCodexThreadLoadModelSelection,
           // Exec sessions, background terminals and subagents all live in the app-server process.
           backgroundTasksEndWithProcess: true,
-          canInterruptTurnExact: (target) =>
-            exactInterruptContext(target).pipe(
-              Effect.map((context) => context !== undefined),
-              turnTerminalizationPermit.withPermits(1),
-            ),
-          interruptTurnExact: Effect.fn("CodexAdapterV2.interruptTurnExact")(
-            function* (target) {
-              const eligible = yield* turnTerminalizationPermit.withPermits(1)(
-                Effect.gen(function* () {
-                  if (!(yield* target.isCurrent)) return false;
-                  return (yield* exactInterruptContext(target)) !== undefined;
-                }),
-              );
-              if (!eligible) return "stale" as const;
-              const unsent = Effect.fn("CodexAdapterV2.clearUnsentExactInterrupt")(function* (
-                completion: Deferred.Deferred<"interrupted" | "stale">,
-              ) {
-                if (exactInterrupts.get(target.nativeTurnId) === completion)
-                  exactInterrupts.delete(target.nativeTurnId);
-                yield* Deferred.succeed(completion, "stale");
-              });
-              return yield* Effect.acquireUseRelease(
-                Effect.sync(() => {
-                  const existing = exactInterrupts.get(target.nativeTurnId);
-                  const completion = existing ?? Deferred.makeUnsafe<"interrupted" | "stale">();
-                  if (existing === undefined) exactInterrupts.set(target.nativeTurnId, completion);
-                  return { completion, send: existing === undefined, requestStarted: false };
-                }),
-                (accepted) =>
-                  Effect.gen(function* () {
-                    if (accepted.send) {
-                      if (
-                        !(yield* target.isCurrent) ||
-                        (yield* exactInterruptContext(target)) === undefined
-                      )
-                        return "stale" as const;
-                      accepted.requestStarted = true;
-                      // A timeout is ambiguous; retries join this exact request until native terminal confirmation.
-                      yield* client
-                        .request("turn/interrupt", {
-                          threadId: target.nativeThreadId,
-                          turnId: target.nativeTurnId,
-                        })
-                        .pipe(
-                          Effect.catchTags({
-                            CodexAppServerRequestError: Effect.fn(
-                              "CodexAdapterV2.onExactInterruptRequestError",
-                            )(function* (cause: CodexErrors.CodexAppServerRequestError) {
-                              if (
-                                cause.operation === "encode-payload" ||
-                                (cause.operation === "receive-response" &&
-                                  [-32600, -32601, -32602].includes(cause.code))
-                              )
-                                yield* unsent(accepted.completion);
-                              return yield* cause;
-                            }),
-                          }),
-                        );
-                    }
-                    const settled = yield* Deferred.await(accepted.completion).pipe(
-                      Effect.timeoutOption(CODEX_STOP_CONFIRM_TIMEOUT_MS),
-                    );
-                    if (Option.isNone(settled))
-                      return yield* new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
-                        driver: CODEX_PROVIDER,
-                        providerThreadId: target.providerThread.id,
-                        providerTurnId: target.providerTurnId,
-                        timeoutMs: CODEX_STOP_CONFIRM_TIMEOUT_MS,
-                      });
-                    return settled.value;
-                  }),
-                (accepted) =>
-                  accepted.send && !accepted.requestStarted
-                    ? unsent(accepted.completion)
-                    : Effect.void,
-              );
-            },
-            (effect, target) =>
-              effect.pipe(
-                Effect.mapError((cause) =>
-                  cause._tag === "ProviderAdapterInterruptTimeoutError"
-                    ? cause
-                    : new ProviderAdapter.ProviderAdapterInterruptError({
-                        driver: CODEX_PROVIDER,
-                        providerThreadId: target.providerThread.id,
-                        providerTurnId: target.providerTurnId,
-                        cause,
-                      }),
-                ),
+          exactInterrupt: {
+            canInterrupt: (target) =>
+              exactInterruptContext(target).pipe(
+                Effect.map((context) => context !== undefined),
+                turnTerminalizationPermit.withPermits(1),
               ),
-          ),
+            interrupt: Effect.fn("CodexAdapterV2.interruptTurnExact")(
+              function* (target) {
+                const eligible = yield* turnTerminalizationPermit.withPermits(1)(
+                  Effect.gen(function* () {
+                    if (!(yield* target.isCurrent)) return false;
+                    return (yield* exactInterruptContext(target)) !== undefined;
+                  }),
+                );
+                if (!eligible) return "stale" as const;
+                const unsent = Effect.fn("CodexAdapterV2.clearUnsentExactInterrupt")(function* (
+                  completion: Deferred.Deferred<"interrupted" | "stale">,
+                ) {
+                  if (exactInterrupts.get(target.nativeTurnId) === completion)
+                    exactInterrupts.delete(target.nativeTurnId);
+                  yield* Deferred.succeed(completion, "stale");
+                });
+                return yield* Effect.acquireUseRelease(
+                  Effect.sync(() => {
+                    const existing = exactInterrupts.get(target.nativeTurnId);
+                    const completion = existing ?? Deferred.makeUnsafe<"interrupted" | "stale">();
+                    if (existing === undefined)
+                      exactInterrupts.set(target.nativeTurnId, completion);
+                    return { completion, send: existing === undefined, requestStarted: false };
+                  }),
+                  (accepted) =>
+                    Effect.gen(function* () {
+                      if (accepted.send) {
+                        if (
+                          !(yield* target.isCurrent) ||
+                          (yield* exactInterruptContext(target)) === undefined
+                        )
+                          return "stale" as const;
+                        accepted.requestStarted = true;
+                        // A timeout is ambiguous; retries join this exact request until native terminal confirmation.
+                        yield* client
+                          .request("turn/interrupt", {
+                            threadId: target.nativeThreadId,
+                            turnId: target.nativeTurnId,
+                          })
+                          .pipe(
+                            Effect.catchTags({
+                              CodexAppServerRequestError: Effect.fn(
+                                "CodexAdapterV2.onExactInterruptRequestError",
+                              )(function* (cause: CodexErrors.CodexAppServerRequestError) {
+                                if (
+                                  cause.operation === "encode-payload" ||
+                                  (cause.operation === "receive-response" &&
+                                    [-32600, -32601, -32602].includes(cause.code))
+                                )
+                                  yield* unsent(accepted.completion);
+                                return yield* cause;
+                              }),
+                            }),
+                          );
+                      }
+                      const settled = yield* Deferred.await(accepted.completion).pipe(
+                        Effect.timeoutOption(CODEX_STOP_CONFIRM_TIMEOUT_MS),
+                      );
+                      if (Option.isNone(settled))
+                        return yield* new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+                          driver: CODEX_PROVIDER,
+                          providerThreadId: target.providerThread.id,
+                          providerTurnId: target.providerTurnId,
+                          timeoutMs: CODEX_STOP_CONFIRM_TIMEOUT_MS,
+                        });
+                      return settled.value;
+                    }),
+                  (accepted) =>
+                    accepted.send && !accepted.requestStarted
+                      ? unsent(accepted.completion)
+                      : Effect.void,
+                );
+              },
+              (effect, target) =>
+                effect.pipe(
+                  Effect.mapError((cause) =>
+                    cause._tag === "ProviderAdapterInterruptTimeoutError"
+                      ? cause
+                      : new ProviderAdapter.ProviderAdapterInterruptError({
+                          driver: CODEX_PROVIDER,
+                          providerThreadId: target.providerThread.id,
+                          providerTurnId: target.providerTurnId,
+                          cause,
+                        }),
+                  ),
+                ),
+            ),
+          },
           // Idle release can beat delayed subagent resumes: Codex reports them completed between turns with no resume-expected signal.
           hasPendingBackgroundWork: Effect.gen(function* () {
             for (const items of (yield* Ref.get(runningCommandItemsByTurn)).values()) {
