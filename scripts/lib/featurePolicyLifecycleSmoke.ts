@@ -687,21 +687,10 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
         await captureCard("policy-lifecycle-missing-before-stop.png");
         options.onStep("using host Stop to cancel the exact queued owned run without its plugin");
         await editor.fill("");
+        // Held policy work has no live run, so Stop must still be offered for it.
         const stopButton = page.getByRole("button", { name: "Stop generation", exact: true });
-        let stopControl: "composer" | "authenticated-rpc";
-        if (await stopButton.isVisible()) {
-          stopControl = "composer";
-          await stopButton.click();
-        } else {
-          stopControl = "authenticated-rpc";
-          await run(
-            client[ORCHESTRATION_V2_WS_METHODS.dispatchCommand]({
-              type: "thread.stop",
-              commandId: CommandId.make("packaged-policy-lifecycle:stop-missing"),
-              threadId: stopId,
-            }),
-          );
-        }
+        await stopButton.waitFor({ state: "visible", timeout: 15_000 });
+        await stopButton.click();
         await run(
           waitProjection(state.stop.childThreadId, (value) =>
             value.runs.some(
@@ -744,12 +733,6 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
         await captureCard("policy-lifecycle-missing-retained.png");
         options.onStep("checking cancelled work and retained proposals after missing-code actions");
         await snapshot("missing", state);
-        await run(
-          fs.writeFileString(
-            path.join(options.artifactsDir, "stop-control.json"),
-            await run(encodeEvidence({ stopControl })),
-          ),
-        );
         return state;
       }
 
