@@ -112,31 +112,51 @@ describe("provider client releases", () => {
     },
   );
 
-  it.each(["release", "target", "driver", "settings"] as const)(
-    "keeps an invalid %s from entering the catalog",
-    async (failure) => {
-      using harness = setup();
-      const loaded = moduleFor(release);
-      const remote = {
-        providerPlugin: {
-          ...loaded.providerPlugin,
-          ...(failure === "release" ? { releaseId: "wrong" } : {}),
-          ...(failure === "target" ? { target: "node" } : {}),
-          providers: loaded.providerPlugin.providers.map((provider) => ({
-            ...provider,
-            client: {
-              ...provider.client,
-              ...(failure === "driver" ? { driverKind: "codex" } : {}),
-              ...(failure === "settings" ? { settingsSchema: { fields: {} } } : {}),
-            },
-          })),
-        },
-      };
-      await initializeFederatedProviderClients(selectionFor(), async () => remote);
-      expect(providerClients.definitions).toEqual(harness.original.definitions);
-      expect(getProviderPluginClients()[0]!.available).toBe(false);
-    },
-  );
+  it.each([
+    "release",
+    "target",
+    "driver",
+    "settings",
+    "model families",
+    "icon",
+    "environment fields",
+    "flags",
+  ] as const)("keeps an invalid %s from entering the catalog", async (failure) => {
+    using harness = setup();
+    const loaded = moduleFor(release);
+    const remote = {
+      providerPlugin: {
+        ...loaded.providerPlugin,
+        ...(failure === "release" ? { releaseId: "wrong" } : {}),
+        ...(failure === "target" ? { target: "node" } : {}),
+        providers: loaded.providerPlugin.providers.map((provider) => ({
+          ...provider,
+          client: {
+            ...provider.client,
+            ...(failure === "driver" ? { driverKind: "codex" } : {}),
+            ...(failure === "settings" ? { settingsSchema: { fields: {} } } : {}),
+            ...(failure === "model families" ? { modelFamilies: 42 } : {}),
+            ...(failure === "icon"
+              ? {
+                  icon: {
+                    viewBox: "0 0 24 24",
+                    fill: { light: "#000", dark: "#fff" },
+                    paths: "invalid",
+                  },
+                }
+              : {}),
+            ...(failure === "environment fields"
+              ? { environmentFields: [{ name: "GROK_HOME" }] }
+              : {}),
+            ...(failure === "flags" ? { featured: "false" } : {}),
+          },
+        })),
+      },
+    };
+    await initializeFederatedProviderClients(selectionFor(), async () => remote);
+    expect(providerClients.definitions).toEqual(harness.original.definitions);
+    expect(getProviderPluginClients()[0]!.available).toBe(false);
+  });
 
   it("omits a failed selected built-in without reverting to bundled code", async () => {
     using harness = setup();
@@ -196,17 +216,19 @@ describe("provider client releases", () => {
   });
 });
 
-it("resolves installed browser artifacts without allowing a different desktop origin", () => {
-  expect(pluginBrowserEntry("/plugins/mf-manifest.json", "t3code://app/settings")).toBe(
-    "t3code://app/plugins/mf-manifest.json",
-  );
-  expect(() =>
-    pluginBrowserEntry("t3code://elsewhere/mf-manifest.json", "t3code://app/"),
-  ).toThrow();
-  expect(() =>
-    pluginBrowserEntry(
-      "https://user:password@example.test/manifest.json",
-      "https://app.example.test/",
-    ),
-  ).toThrow();
+it.each([
+  ["https://app.example.test/settings", "https://app.example.test/plugins/mf-manifest.json"],
+  ["t3code://app/settings", "t3code://app/plugins/mf-manifest.json"],
+  ["t3code-dev://app/settings", "t3code-dev://app/plugins/mf-manifest.json"],
+])("resolves relative provider artifacts from %s", (page, expected) => {
+  expect(pluginBrowserEntry("/plugins/mf-manifest.json", page)).toBe(expected);
+});
+
+it.each([
+  "file:///plugins/mf-manifest.json",
+  "javascript:void(0)",
+  "https://user:password@example.test/mf-manifest.json",
+  "t3code://elsewhere/mf-manifest.json",
+])("rejects unsupported or credentialed provider artifacts at %s", (entry) => {
+  expect(() => pluginBrowserEntry(entry, "t3code://app/")).toThrow();
 });

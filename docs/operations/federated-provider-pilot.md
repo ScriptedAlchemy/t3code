@@ -32,7 +32,9 @@ export T3CODE_PROVIDER_PLUGINS="$(node scripts/provider-plugin-smoke-selection.t
 vp run dev --home-dir /tmp/t3-provider-plugin-pilot
 ```
 
-Use a new directory name if that home already contains data. The selection is read by the server at startup and captured by the Vite configuration at build or development-server startup. Do not also set the legacy `T3CODE_GROK_NODE_REMOTE` or `VITE_T3CODE_GROK_CLIENT_REMOTE` variables. The browser uses the derived `VITE_T3CODE_PROVIDER_PLUGINS` value; operators configure the common `T3CODE_PROVIDER_PLUGINS` input.
+Use a new directory name if that home already contains data. The selection is read by the server at startup and captured by the Vite configuration at build or development-server startup. The browser uses the derived `VITE_T3CODE_PROVIDER_PLUGINS` value; operators configure the common `T3CODE_PROVIDER_PLUGINS` input.
+
+To update an earlier Grok-only pilot checkout, rebuild and stage its Node and browser artifacts with the updated host, remove the previous Grok-specific environment settings, and keep just the `t3/builtin` entry in the selection. The provider instance ID and saved settings stay the same.
 
 The generated selection contains two entries:
 
@@ -76,7 +78,7 @@ vp run --filter t3 check:federation:grok \
   --entry http://127.0.0.1:3101/mf-manifest.json
 ```
 
-It independently verifies host module provisioning and service identity, the remote schema, and maintenance resolution through Node built-ins. Guards prevent CLI spawning and provider HTTP calls.
+It loads the selected release through the Node host and verifies host service identity, the remote schema, and maintenance resolution through Node built-ins. Guards prevent CLI spawning and provider HTTP calls.
 
 For the actual browser artifact checks, install Chromium once and run the explicit test configuration:
 
@@ -214,8 +216,6 @@ The emitted Node proof uses real checkpoint capture, SQLite, task execution and 
 
 For the packaged proof, build with `node scripts/feature-plugin-smoke-selection.ts --transaction --scoring` and add `--feature-scoring-smoke` to the matching desktop launch. The smoke runner prepares one pending checkpoint task through the real event sink in its isolated historical database copy before launching the app. The production worker calls the local model on port `3106`, and the emitted toolbar reads the persisted score without changing the draft or attachment. The runner owns the scoring Node artifact server on `3105`; its screenshots, request evidence, durable records and production spans join the uploaded desktop artifact. Deterministic tool execution checks do not measure whether a real model chooses the tool appropriately. The existing MCP eval loads only built-in tools; it must first support an admitted feature catalog before a paid model-choice evaluation can validate this path.
 
-## Legacy Grok pilot and remaining limits
-
-With no generic selection, the original Grok-only variables still support the earlier experiment. With neither generic nor legacy selection, built-in behavior remains active. Legacy and generic selection cannot be combined in one host. The legacy bootstrap and artifact checks remain in CI, while packaged checks use coordinated generic releases.
+## Remaining limits
 
 These proofs cover Node, HTTP Chromium, and packaged Linux Electron. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The provider contribution supplies metadata and settings schemas; the UI fixtures prove a bounded composer footer and client draft hook; the paired features prove scoped activation, a read-only unary query, environment-owned state with migration and adoption, thread-scoped transactional commands with durable maintenance work, checkpoint-triggered HTTP generation, and read-only MCP adapters. Full editor replacement, streams, broader generation policies, mutating tool adapters, thread-kind policies and native UI composition remain separate increments. This pilot does not add plugin installation or updates, signatures, offline artifact management, code isolation, or a marketplace.
