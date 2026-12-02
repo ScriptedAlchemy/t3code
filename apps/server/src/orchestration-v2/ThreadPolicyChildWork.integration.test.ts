@@ -1963,3 +1963,57 @@ it.effect("shows the plugin only the owned executions it can still control", () 
     );
   }).pipe(Effect.provide(layerRuntime("child-work-settled")), Effect.scoped),
 );
+
+it.effect(
+  "a user restart with new input releases the initial execution but keeps its key reserved",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* makeControlledProvider();
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const active = yield* seedActivePolicyExecution(
+          "child-work-initial-restarted",
+          provider,
+          undefined,
+          "initial",
+        );
+        const before = yield* orchestrator.getThreadProjection(active.childId);
+        const beforeRun = before.runs.find((run) => run.id === active.run.id);
+        assert.strictEqual(beforeRun?.policyWork?.key, "initial");
+        assert.strictEqual(beforeRun?.policyWork?.origin, "create");
+        yield* orchestrator.dispatch({
+          ...send(active.childId, "child-work:initial-restart", "Start over with this input"),
+          dispatchMode: { type: "restart_active", targetRunId: active.run.id },
+        });
+        yield* worker.drain();
+        const restarted = yield* orchestrator.getThreadProjection(active.childId);
+        const restartedRun = restarted.runs.find((run) => run.id === active.run.id);
+        assert.notStrictEqual(restartedRun?.activeAttemptId, active.attempt.id);
+        assert.strictEqual(restartedRun?.policyWork, undefined);
+        assert.strictEqual(
+          restarted.messages.find((message) => message.id === beforeRun?.userMessageId)?.text,
+          before.messages.find((message) => message.id === beforeRun?.userMessageId)?.text,
+        );
+
+        const collision = send(
+          active.parentId,
+          "child-work:restarted-collision",
+          "enqueue-initial",
+        );
+        const result = yield* orchestrator.dispatch(collision).pipe(Effect.result);
+        assert.isTrue(
+          Result.isFailure(result),
+          "The policy reused the key reserved for the restarted initial execution.",
+        );
+        if (Result.isFailure(result)) {
+          assert.strictEqual(result.failure._tag, "ThreadPolicyRefusal");
+          if (result.failure._tag === "ThreadPolicyRefusal")
+            assert.strictEqual(result.failure.reason, "invalid-decision");
+        }
+        assert.deepEqual(yield* orchestrator.getThreadProjection(active.childId), restarted);
+      }).pipe(
+        Effect.provide(layerRuntime("child-work-initial-restarted", undefined, provider.layer)),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
