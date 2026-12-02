@@ -112,7 +112,7 @@ describe("ProviderDriverCatalog", () => {
     }).pipe(Effect.provide(layerFromRemote(entry, () => Promise.resolve(remote)))),
   );
 
-  it.effect.each([
+  it.effect.each<[string, string]>([
     ["a file URL", "file:///unconfigured/provider.js"],
     ["a public HTTP manifest", "http://plugins.example.test/grok/mf-manifest.json"],
     ["a private-network HTTP manifest", "http://192.168.1.20:3111/grok/mf-manifest.json"],
@@ -133,7 +133,7 @@ describe("ProviderDriverCatalog", () => {
     );
   });
 
-  it.effect.each([
+  it.effect.each<[string, string]>([
     ["127.0.0.1", "http://127.0.0.1:3111/grok/mf-manifest.json"],
     ["localhost", "http://localhost:3111/grok/mf-manifest.json"],
     ["[::1]", "http://[::1]:3111/grok/mf-manifest.json"],
