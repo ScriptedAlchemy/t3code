@@ -89,6 +89,7 @@ describe("provider plugin loading", () => {
           pluginId: selected.pluginId,
           localId: "fixture",
           driverKind: fixtureKind,
+          secretFields: [],
         });
       }),
   );

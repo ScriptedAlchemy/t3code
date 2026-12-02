@@ -23,6 +23,11 @@ export const ProviderOwnership = Schema.Struct({
   pluginId: PluginId,
   localId: LocalId,
   driverKind: ProviderDriverKind,
+  /**
+   * Config fields the driver's schema marks as secrets. Persisted with the owner so a secret saved
+   * while the plugin cannot load is still classified as one, never stored as plain text.
+   */
+  secretFields: Schema.optionalKey(Schema.Array(Schema.String)),
 });
 export type ProviderOwnership = typeof ProviderOwnership.Type;
 
