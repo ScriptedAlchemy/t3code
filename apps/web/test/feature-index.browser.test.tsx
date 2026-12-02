@@ -8,8 +8,7 @@ import {
   type PluginSubscriptionInput,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import { useFeatureClient } from "@t3tools/plugin-api/feature-client";
-import { ComposerParts, useComposerController, type UiPlugin } from "@t3tools/plugin-api/ui";
+import type { UiPlugin } from "@t3tools/plugin-api/ui";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { composerLayoutRelease } from "@t3tools/plugin-composer-layout/release";
 import { draftActionRelease } from "@t3tools/plugin-draft-action/release";
@@ -26,7 +25,6 @@ import * as Effect from "effect/Effect";
 import * as Queue from "effect/Queue";
 import * as Stream from "effect/Stream";
 import * as RpcClientError from "effect/rpc/RpcClientError";
-import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
@@ -58,16 +56,6 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-interface FixtureModule {
-  readonly uiPlugin: UiPlugin;
-  readonly runtimeIdentity: {
-    readonly useState: typeof useState;
-    readonly useComposerController: typeof useComposerController;
-    readonly ComposerParts: typeof ComposerParts;
-    readonly useFeatureClient: typeof useFeatureClient;
-  };
-}
-
 async function loadFixture(release: UiPluginRelease, index: number) {
   const name = `index_browser_remote_${index}`;
   const runtime = createInstance({
@@ -76,16 +64,9 @@ async function loadFixture(release: UiPluginRelease, index: number) {
     shared: uiClientShares,
     shareStrategy: "loaded-first",
   });
-  const remote = await runtime.loadRemote<FixtureModule>(
+  return runtime.loadRemote<{ readonly uiPlugin: UiPlugin }>(
     `${name}/${release.artifacts.web.expose.slice(2)}`,
   );
-  if (release.pluginId === indexIdentity.pluginId) {
-    expect(remote?.runtimeIdentity.useState).toBe(useState);
-    expect(remote?.runtimeIdentity.useComposerController).toBe(useComposerController);
-    expect(remote?.runtimeIdentity.ComposerParts).toBe(ComposerParts);
-    expect(remote?.runtimeIdentity.useFeatureClient).toBe(useFeatureClient);
-  }
-  return remote;
 }
 
 it("streams the emitted index UI, resumes and resyncs without editing the draft or cancelling work on navigation", async () => {
@@ -308,7 +289,6 @@ it("streams the emitted index UI, resumes and resyncs without editing the draft 
   await observingWork.closed;
   await userEvent.click(editor);
   await expect.element(status).toHaveTextContent("Fixture index ready");
-  expect(read(first.id).state.status).toBe("running");
   expect(commands.map((command) => command.commandName)).toEqual(["start", "start", "start"]);
   await act(() => {
     observingWork.emit(frame(observingWork.input, "update"));

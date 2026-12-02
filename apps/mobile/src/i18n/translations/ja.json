@@ -5810,5 +5810,9 @@
   "f8d74a70cac08a67": "回答が保存されている可能性があります。再度回答する前に状態を確認してください。",
   "b150f9aae62b969a": "回答を保存中…",
   "064d81c444b9172c": "この接続では、このリクエストを承認または拒否できません。",
-  "88f2a0b2c7aee463": "回答は受け付けられませんでした。リクエストが変更された可能性があります。"
+  "88f2a0b2c7aee463": "回答は受け付けられませんでした。リクエストが変更された可能性があります。",
+  "f56e62a97cf69e15": "Reset to chat policy",
+  "eb6a2c177ac3f61e": "Retry policy reset",
+  "14d32d0496a2f21e": "This thread's policy is unavailable. Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
+  "9cf2d437a1a5dbbd": "The policy change was refused."
 }

@@ -9,6 +9,7 @@ import {
   type RunId,
   type ThreadPolicyApprovalRespondRequest,
 } from "@t3tools/contracts";
+import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import { FeatureDomainPlan } from "@t3tools/plugin-api/feature-domain";
 import { FeatureThreadContinuationInput } from "@t3tools/plugin-api/feature-thread-policy";
 import {
@@ -25,8 +26,10 @@ import * as Path from "effect/Path";
 import * as Command from "effect/cli/Command";
 
 import { acquireThreadContinuationArtifacts } from "../../../packages/plugin-thread-context/scripts/artifacts.ts";
+import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import * as ThreadPolicyContinuationWorker from "../src/orchestration-v2/ThreadPolicyContinuationWorker.ts";
+import * as PolicyProviderFixture from "../src/orchestration-v2/testkit/PolicyProviderFixture.ts";
 import * as DomainStore from "../src/plugins/DomainStore.ts";
 import * as FeatureRuntime from "../src/plugins/FeatureRuntime.ts";
 import * as ThreadPolicyContinuationStore from "../src/plugins/ThreadPolicyContinuationStore.ts";
@@ -37,10 +40,10 @@ import {
   assert,
   environmentId,
   projectId,
-  runtimeLayer,
+  modelSelection,
+  runtimeLayer as policyRuntimeLayer,
   seedProject,
   seedThread,
-  settleRun,
 } from "./plugin-policy-proof.ts";
 
 const threadId = ThreadId.make("thread-continuation-proof-thread");
@@ -52,6 +55,32 @@ const domainIdentity = {
   domainId: threadContinuationDomain.localId,
   scope: { environmentId, projectId, threadId },
 };
+
+function runtimeLayer(
+  filename: string,
+  releases: ReadonlyArray<FeaturePluginRelease>,
+  loader: FeatureRuntime.FeatureRemoteLoader,
+) {
+  return policyRuntimeLayer(
+    filename,
+    releases,
+    loader,
+    PolicyProviderFixture.layerProvider(modelSelection.instanceId),
+  ).pipe(Layer.provideMerge(PolicyProviderFixture.startedTurnsLayer));
+}
+
+const settleRun = Effect.fn("ThreadContinuationProof.settleRun")(function* (
+  id: ThreadId,
+  runId: RunId,
+) {
+  const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+  const settledRunId = yield* PolicyProviderFixture.finishTurn(
+    id,
+    "The controlled fixture step is complete.",
+  );
+  yield* assert("provider-finished-the-expected-run", () => NodeAssert.equal(settledRunId, runId));
+  yield* worker.drain();
+});
 
 type PolicyInvocations = () => { readonly routing: number; readonly continuation: number };
 
@@ -215,8 +244,9 @@ export const checkThreadContinuationRuntime = Effect.gen(function* () {
     });
     yield* seedProject;
     const runId = yield* seedThread(threadId);
-    const stoppedRunId = yield* seedThread(stoppedThreadId);
     yield* settleRun(threadId, runId);
+    const stoppedRunId = yield* seedThread(stoppedThreadId);
+    yield* settleRun(stoppedThreadId, stoppedRunId);
     const record = yield* ledger.findByRun(threadId, runId);
     yield* assert("source-observation-is-durable-before-worker", () => {
       NodeAssert.equal(record?.status, "pending");
@@ -237,7 +267,6 @@ export const checkThreadContinuationRuntime = Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const ledger = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
     yield* ThreadPolicyContinuationWorker.processOnce("emitted-continuation-missing-code");
-    yield* settleRun(stoppedThreadId, source.stoppedRunId);
     const policy = yield* orchestrator.getThreadPolicy({ threadId });
     const parked = yield* ledger.get(source.observationId);
     const stoppedSource = yield* ledger.findByRun(stoppedThreadId, source.stoppedRunId);
@@ -476,7 +505,7 @@ export const checkThreadContinuationRuntime = Effect.gen(function* () {
   }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, [release], loader))), Effect.scoped);
 
   yield* Console.log(
-    "Emitted format 14 continuation artifact: actual SDK/Effect identity; unchanged ordinary continuation; inert captured complete/continue approval with released worker leases; approval, replay and receipt recovery without continuation or inbound-routing callbacks; unchanged chain lineage and original command identity; unrelated title changes; pending approval, decline and Stop with missing code; compatible restoration; and no duplicate work after SQLite reopen passed. Provider workers were disabled and terminal observations were controlled fixture events; no provider or model call was made.",
+    "Emitted format 14 continuation artifact passed ordinary continuation, approval capture and recovery, missing-code decline and Stop, restored lineage, and SQLite reopen checks. A fixture provider drove terminal events through orchestration without network or model calls.",
   );
 });
 

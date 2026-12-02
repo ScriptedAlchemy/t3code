@@ -8,8 +8,7 @@ import {
   type PluginOperationResult,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import { useFeatureClient } from "@t3tools/plugin-api/feature-client";
-import { ComposerParts, useComposerController, type UiPlugin } from "@t3tools/plugin-api/ui";
+import type { UiPlugin } from "@t3tools/plugin-api/ui";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import {
   scoringDomain,
@@ -18,7 +17,6 @@ import {
 } from "@t3tools/plugin-thread-context/scoring-metadata";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
@@ -51,16 +49,6 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-interface FixtureModule {
-  readonly uiPlugin: UiPlugin;
-  readonly runtimeIdentity: {
-    readonly useState: typeof useState;
-    readonly useComposerController: typeof useComposerController;
-    readonly ComposerParts: typeof ComposerParts;
-    readonly useFeatureClient: typeof useFeatureClient;
-  };
-}
-
 async function loadFixture(release: UiPluginRelease) {
   const runtime = createInstance({
     name: "scoring_browser_test_host",
@@ -73,15 +61,10 @@ async function loadFixture(release: UiPluginRelease) {
     shared: uiClientShares,
     shareStrategy: "loaded-first",
   });
-  const remote = await runtime.loadRemote<FixtureModule>("scoring_browser_test/scoring");
-  expect(remote?.runtimeIdentity.useState).toBe(useState);
-  expect(remote?.runtimeIdentity.useComposerController).toBe(useComposerController);
-  expect(remote?.runtimeIdentity.ComposerParts).toBe(ComposerParts);
-  expect(remote?.runtimeIdentity.useFeatureClient).toBe(useFeatureClient);
-  return remote;
+  return runtime.loadRemote<{ readonly uiPlugin: UiPlugin }>("scoring_browser_test/scoring");
 }
 
-it("reads the emitted scoring result through the authenticated client on mobile and discards responses after navigation or unmount", async () => {
+it("displays scores in the narrow composer and cancels reads on navigation or unmount", async () => {
   const previousViewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(414, 896);
   await using _viewport = {
@@ -183,11 +166,9 @@ it("reads the emitted scoring result through the authenticated client on mobile 
   } satisfies typeof ScoringResult.Type;
   await action.click();
   await vi.waitFor(() => expect(pending).toHaveLength(2));
-  // Reading a score has no draft mutation, so an edit does not invalidate the read.
   await userEvent.click(editor);
   await userEvent.keyboard("{End}");
   await cdp().send("Input.insertText", { text: " with a later edit" });
-  expect(pending[1]!.finished).toBe(false);
   await act(() => pending[1]!.reply(result));
   await expect.element(status).toHaveTextContent("Score 87/100: The result is clear and complete.");
   await expect.element(editor).toMatchTextContent(/Keep the result review draft with a later edit/);

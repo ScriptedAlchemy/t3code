@@ -195,53 +195,67 @@ describe("RPC authorization scopes", () => {
       }).pipe(Effect.scoped),
   );
 
-  it.effect(
-    "rejects feature commands for read-only sessions before any receipt or handler runs",
-    () =>
-      Effect.gen(function* () {
-        let invoked = false;
-        const group = WsRpcGroup.omit(
-          ...[...WsRpcGroup.requests.keys()].filter(
-            (
-              tag,
-            ): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof WS_METHODS.pluginsCommand> =>
-              tag !== WS_METHODS.pluginsCommand,
+  it.effect("rejects feature commands for read-only sessions before dispatching them", () =>
+    Effect.gen(function* () {
+      const dispatched: string[] = [];
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (
+            tag,
+          ): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof WS_METHODS.pluginsCommand> =>
+            tag !== WS_METHODS.pluginsCommand,
+        ),
+      );
+      const handlers = group.toLayer({
+        [WS_METHODS.pluginsCommand]: ({ requestId, commandId }) =>
+          Effect.sync(() => {
+            dispatched.push(commandId);
+            return { requestId, commandId, value: { count: 1 }, revision: 1, replayed: false };
+          }),
+      });
+      const input = {
+        pluginId: "example/context",
+        releaseId: "v1",
+        generation: "generation",
+        domainId: "counter",
+        commandName: "record",
+        commandVersion: "1",
+        commandId: CommandId.make("command:scope"),
+        requestId: "request:scope",
+        scope: {
+          environmentId: EnvironmentId.make("environment:scope"),
+          projectId: ProjectId.make("project:scope"),
+          threadId: ThreadId.make("thread:scope"),
+        },
+        input: {},
+      };
+      const reader = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope]))),
+      );
+      const error = yield* reader[WS_METHODS.pluginsCommand](input).pipe(Effect.flip);
+      expect(error).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthOrchestrationOperateScope,
+      });
+      expect(dispatched).toEqual([]);
+
+      const operator = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(
+          Layer.merge(
+            handlers,
+            RpcAuthorization.layer([AuthOrchestrationReadScope, AuthOrchestrationOperateScope]),
           ),
-        );
-        const handlers = group.toLayer({
-          [WS_METHODS.pluginsCommand]: ({ requestId, commandId }) =>
-            Effect.sync(() => {
-              invoked = true;
-              return { requestId, commandId, value: null, revision: 1, replayed: false };
-            }),
-        });
-        const client = yield* RpcTest.makeClient(group).pipe(
-          Effect.provide(
-            Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope])),
-          ),
-        );
-        const error = yield* client[WS_METHODS.pluginsCommand]({
-          pluginId: "example/context",
-          releaseId: "v1",
-          generation: "generation",
-          domainId: "counter",
-          commandName: "record",
-          commandVersion: "1",
-          commandId: CommandId.make("command:scope"),
-          requestId: "request:scope",
-          scope: {
-            environmentId: EnvironmentId.make("environment:scope"),
-            projectId: ProjectId.make("project:scope"),
-            threadId: ThreadId.make("thread:scope"),
-          },
-          input: {},
-        }).pipe(Effect.flip);
-        expect(error).toMatchObject({
-          _tag: "EnvironmentAuthorizationError",
-          requiredPermission: AuthOrchestrationOperateScope,
-        });
-        expect(invoked).toBe(false);
-      }).pipe(Effect.scoped),
+        ),
+      );
+      expect(yield* operator[WS_METHODS.pluginsCommand](input)).toEqual({
+        requestId: "request:scope",
+        commandId: "command:scope",
+        value: { count: 1 },
+        revision: 1,
+        replayed: false,
+      });
+      expect(dispatched).toEqual(["command:scope"]);
+    }).pipe(Effect.scoped),
   );
 
   it("declares exactly one scope for every RPC in the server group", () => {
@@ -250,7 +264,7 @@ describe("RPC authorization scopes", () => {
 
   it.effect("requires read permission before dispatching a plugin operation", () =>
     Effect.gen(function* () {
-      let invoked = false;
+      const dispatched: string[] = [];
       const group = WsRpcGroup.omit(
         ...[...WsRpcGroup.requests.keys()].filter(
           (
@@ -262,14 +276,11 @@ describe("RPC authorization scopes", () => {
       const handlers = group.toLayer({
         [WS_METHODS.pluginsInvoke]: ({ requestId }) =>
           Effect.sync(() => {
-            invoked = true;
-            return { requestId, value: null };
+            dispatched.push(requestId);
+            return { requestId, value: "Thread context" };
           }),
       });
-      const client = yield* RpcTest.makeClient(group).pipe(
-        Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthSettingsWriteScope]))),
-      );
-      const error = yield* client[WS_METHODS.pluginsInvoke]({
+      const input = {
         pluginId: "example/context",
         releaseId: "v1",
         generation: "generation",
@@ -282,12 +293,25 @@ describe("RPC authorization scopes", () => {
           threadId: ThreadId.make("thread:scope"),
         },
         input: {},
-      }).pipe(Effect.flip);
+      };
+      const denied = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthSettingsWriteScope]))),
+      );
+      const error = yield* denied[WS_METHODS.pluginsInvoke](input).pipe(Effect.flip);
       expect(error).toMatchObject({
         _tag: "EnvironmentAuthorizationError",
         requiredPermission: AuthOrchestrationReadScope,
       });
-      expect(invoked).toBe(false);
+      expect(dispatched).toEqual([]);
+
+      const allowed = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope]))),
+      );
+      expect(yield* allowed[WS_METHODS.pluginsInvoke](input)).toEqual({
+        requestId: "request:scope",
+        value: "Thread context",
+      });
+      expect(dispatched).toEqual(["request:scope"]);
     }).pipe(Effect.scoped),
   );
 
