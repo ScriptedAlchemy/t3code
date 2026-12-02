@@ -51,6 +51,7 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 import type { DelegatedStopScope, PolicyWorkStopTarget } from "./PolicyWorkStop.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import * as FeaturePreviews from "../plugins/FeaturePreviews.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 import * as DomainPlanner from "../plugins/DomainPlanner.ts";
 import * as FinalizationContributions from "../plugins/FinalizationContributions.ts";
@@ -371,6 +372,9 @@ const layerBase: Layer.Layer<
     );
     const approvals = Option.getOrUndefined(
       yield* Effect.serviceOption(ThreadPolicyApprovalStore.ThreadPolicyApprovalStore),
+    );
+    const previews = Option.getOrUndefined(
+      yield* Effect.serviceOption(FeaturePreviews.FeaturePreviews),
     );
     const threadViewers = yield* ThreadViewers.ThreadViewers;
     const commandReceipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
@@ -2138,6 +2142,19 @@ const layerBase: Layer.Layer<
         }),
         (result) =>
           Effect.gen(function* () {
+            if (
+              result.committed &&
+              previews !== undefined &&
+              (input.commandType === "thread.stop" ||
+                input.commandType === "run.interrupt" ||
+                input.commandType === "thread.delete")
+            ) {
+              yield* previews.stopThread(input.threadId, input.commandType === "thread.delete");
+              for (const { event } of result.storedEvents) {
+                if (event.type === "thread.deleted" && event.threadId !== input.threadId)
+                  yield* previews.stopThread(event.threadId, true);
+              }
+            }
             yield* effectOutbox.signalCancellations(result.cancelledEffectIds);
             if (result.committed && input.effects.length > 0) {
               yield* effectOutbox.notifyAvailable(input.effects.length);

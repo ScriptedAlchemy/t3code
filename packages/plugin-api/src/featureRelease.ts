@@ -2,6 +2,7 @@ import {
   BUILTIN_CHAT_POLICY_BINDING,
   PluginOperationDeclaration,
   PluginSubscriptionDeclaration,
+  PluginPreviewDeclaration,
   ThreadPolicySelection,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
@@ -35,7 +36,7 @@ export const FeatureToolDeclaration = Schema.Struct({
 export type FeatureToolDeclaration = typeof FeatureToolDeclaration.Type;
 
 export const FeaturePluginRelease = Schema.Struct({
-  format: Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15]),
+  format: Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16]),
   pluginId: ProviderPluginRelease.fields.pluginId,
   releaseId: ProviderPluginRelease.fields.releaseId,
   hostApiVersion: ProviderPluginRelease.fields.hostApiVersion,
@@ -47,6 +48,9 @@ export const FeaturePluginRelease = Schema.Struct({
     node: ProviderPluginRelease.fields.artifacts.fields.node,
     web: Schema.optionalKey(ProviderPluginRelease.fields.artifacts.fields.web),
   }),
+  previews: Schema.optionalKey(
+    Schema.NonEmptyArray(PluginPreviewDeclaration).check(Schema.isMaxLength(16)),
+  ),
   contexts: Schema.optionalKey(
     Schema.NonEmptyArray(FeatureContextDeclaration).check(Schema.isMaxLength(32)),
   ),
@@ -180,9 +184,18 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     release.contributions.length === 0 &&
     release.domains === undefined &&
     release.contexts === undefined &&
-    release.threadKinds === undefined
+    release.threadKinds === undefined &&
+    release.previews === undefined
   )
     throw new Error("A feature must declare an executable capability.");
+  if (release.previews !== undefined) {
+    if (release.format < 16)
+      throw new Error("Feature previews require manifest format 16 or later.");
+    if (
+      new Set(release.previews.map((preview) => preview.localId)).size !== release.previews.length
+    )
+      throw new Error("A feature declares a preview more than once.");
+  }
   if (release.threadKinds !== undefined) {
     if (release.format < 7)
       throw new Error("Feature thread kinds require manifest format 7 or later.");

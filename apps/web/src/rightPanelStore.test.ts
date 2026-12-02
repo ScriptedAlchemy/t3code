@@ -1,6 +1,6 @@
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { EnvironmentId, RunId, ThreadId } from "@t3tools/contracts";
-import { beforeEach, describe, expect, it } from "vite-plus/test";
+import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 import { useClosedViewStore } from "./closedViewStore";
 import { linkedThreadTitle } from "./linkedThreadSurface";
@@ -41,6 +41,62 @@ async function reloadRightPanelStore() {
 }
 
 describe("rightPanelStore", () => {
+  it("preserves a child preview's owner when its view is hosted and reopened in the parent", async () => {
+    const unhost = hostRightPanel(refB, refA);
+    const handle = { sessionId: "child-session", incarnation: "child-incarnation" };
+    useRightPanelStore.getState().openPluginPreview(refB, handle, "Child screen");
+    const surface = selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)!;
+    expect(surface).toMatchObject({
+      kind: "plugin-preview",
+      ownerThreadId: refB.threadId,
+      target: handle,
+    });
+    useRightPanelStore.getState().closeSurface(refA, surface.id);
+    const closed = useClosedViewStore.getState().entries[0]!;
+    unhost();
+    const openPreview = vi.fn();
+    expect(await reopenClosedView(closed, { openPreview, workspaceAvailable: false })).toBe(true);
+    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)).toEqual(
+      surface,
+    );
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refB),
+    ).toBeNull();
+    expect(openPreview).not.toHaveBeenCalled();
+  });
+
+  it("persists only plugin preview handles and reopens the same scoped view without replay", async () => {
+    const store = useRightPanelStore.getState();
+    const target = {
+      sessionId: "same-session",
+      incarnation: "first",
+      receipt: "private",
+      bytes: [1, 2],
+    };
+    const otherEnvironment = scopeThreadRef(EnvironmentId.make("env-2"), refA.threadId);
+    store.openPluginPreview(refA, target, "First screen");
+    store.openPluginPreview(otherEnvironment, target, "Second environment");
+    const first = selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)!;
+    expect(first).toMatchObject({
+      kind: "plugin-preview",
+      target: { sessionId: target.sessionId, incarnation: target.incarnation },
+    });
+    expect(JSON.stringify(first)).not.toContain("receipt");
+    expect(JSON.stringify(first)).not.toContain("bytes");
+    await reloadRightPanelStore();
+    useRightPanelStore.getState().closeSurface(refA, first.id);
+    const entry = useClosedViewStore.getState().entries[0]!;
+    const openPreview = vi.fn();
+    expect(await reopenClosedView(entry, { openPreview, workspaceAvailable: false })).toBe(true);
+    expect(openPreview).not.toHaveBeenCalled();
+    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)).toEqual(
+      first,
+    );
+    expect(
+      selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, otherEnvironment),
+    ).toMatchObject({ title: "Second environment" });
+  });
+
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
     const store = useRightPanelStore.getState();
     const unhost = hostRightPanel(refB, refA);

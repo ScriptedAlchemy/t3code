@@ -762,6 +762,7 @@ export const ServerConfig = Schema.Struct({
   providers: ServerProviders,
   providerPlugins: Schema.optionalKey(Schema.Array(ServerProviderPlugin)),
   featurePlugins: Schema.optionalKey(Schema.Array(ServerFeaturePlugin)),
+  pluginPreviews: Schema.optionalKey(Schema.Boolean),
   availableEditors: ForwardCompatibleArray(EditorId),
   remoteOpenTargets: Schema.optionalKey(ForwardCompatibleArray(RemoteOpenTarget)),
   /** Hints only; verify each address answers as this environment. */

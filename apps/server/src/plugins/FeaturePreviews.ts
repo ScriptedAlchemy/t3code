@@ -1,0 +1,496 @@
+import {
+  AuthOrchestrationReadScope,
+  AuthPreviewOperateScope,
+  PluginPreviewError,
+  PluginPreviewHandle,
+  PluginPreviewSessionInput,
+  PluginPreviewTarget,
+  type AuthEnvironmentScope,
+  type EnvironmentId,
+  type PluginOperationScope,
+  type PluginPreviewObservation,
+  type PluginPreviewSession,
+  type PluginPreviewSnapshot,
+  type ThreadId,
+} from "@t3tools/contracts";
+import {
+  FeaturePreviewCapture,
+  FeaturePreviews as PublicFeaturePreviews,
+  type FeaturePreviewImplementation,
+} from "@t3tools/plugin-api/feature-preview";
+import * as Clock from "effect/Clock";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { validPreviewImage } from "./previewImage.ts";
+
+interface Principal {
+  readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+}
+interface Registration {
+  readonly pluginId: string;
+  readonly releaseId: string;
+  readonly generation: string;
+  readonly implementation: FeaturePreviewImplementation;
+  readonly isCurrent: () => boolean;
+}
+interface Frame {
+  readonly bytes: Uint8Array;
+  readonly contentType: "image/png" | "image/jpeg";
+  readonly observation: PluginPreviewObservation;
+  readonly image: FeaturePreviewCapture;
+}
+interface Session {
+  snapshot: PluginPreviewSession;
+  readonly registration: Registration;
+  readonly cancelled: Deferred.Deferred<void>;
+  frame: Frame | undefined;
+  capturedAt: number;
+  pending: Deferred.Deferred<Frame, PluginPreviewError> | undefined;
+}
+
+export class FeaturePreviews extends Context.Service<
+  FeaturePreviews,
+  {
+    readonly register: (
+      registration: Registration,
+    ) => Effect.Effect<void, PluginPreviewError, Scope.Scope>;
+    readonly bind: (input: {
+      readonly pluginId: string;
+      readonly generation: string;
+      readonly scope: PluginOperationScope;
+      readonly operationId: string;
+    }) => PublicFeaturePreviews["Service"];
+    readonly watch: (
+      environmentId: EnvironmentId,
+      principal: Principal,
+    ) => Stream.Stream<PluginPreviewSnapshot, PluginPreviewError>;
+    readonly frame: (
+      input: PluginPreviewSessionInput,
+      principal: Principal,
+    ) => Effect.Effect<Frame, PluginPreviewError>;
+    readonly stop: (
+      input: PluginPreviewSessionInput,
+      principal: Principal,
+    ) => Effect.Effect<void, PluginPreviewError>;
+    readonly stopThread: (threadId: ThreadId, deleted?: boolean) => Effect.Effect<void>;
+  }
+>()("t3/plugins/FeaturePreviews") {}
+
+const decodeCapture = Schema.decodeUnknownEffect(FeaturePreviewCapture);
+const decodeTarget = Schema.decodeUnknownEffect(PluginPreviewTarget);
+const decodeHandle = Schema.decodeUnknownEffect(PluginPreviewHandle);
+const decodeSessionInput = Schema.decodeUnknownEffect(PluginPreviewSessionInput);
+const keyOf = (pluginId: string, previewId: string) => pluginId + "\0" + previewId;
+const MAX_SESSIONS = 128;
+const MAX_CAPTURES = 16;
+const MAX_MEDIA_BYTES = 67_108_864;
+const CAPTURE_INTERVAL_MS = 1000;
+
+const make = Effect.gen(function* () {
+  const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
+  const environmentId = yield* identity.getEnvironmentId;
+  const projects = yield* ProjectStore.ProjectStoreV2;
+  const threads = yield* ProjectionStore.ProjectionStoreV2;
+  const random = yield* SecureRandom.SecureRandom;
+  const clock = yield* Clock.Clock;
+  const ownerScope = yield* Scope.Scope;
+  const snapshots = yield* SubscriptionRef.make<PluginPreviewSnapshot>({ sessions: [] });
+  const registrations = new Map<string, Registration>();
+  const sessions = new Map<string, Session>();
+  const epochs = new Map<ThreadId, number>();
+  let mediaBytes = 0;
+  let activeCaptures = 0;
+
+  const publish = () =>
+    SubscriptionRef.set(snapshots, {
+      sessions: [...sessions.values()].map((session) => session.snapshot),
+    });
+  const clearFrame = (session: Session) => {
+    mediaBytes -= session.frame?.bytes.byteLength ?? 0;
+    session.frame = undefined;
+  };
+  const current = (session: Session) =>
+    session.snapshot.status === "active" &&
+    session.registration.isCurrent() &&
+    registrations.get(keyOf(session.snapshot.pluginId, session.snapshot.previewId)) ===
+      session.registration;
+
+  const validateScope = Effect.fn("FeaturePreviews.validateScope")(function* (
+    scope: PluginOperationScope,
+  ) {
+    if (scope.environmentId !== environmentId)
+      return yield* new PluginPreviewError({ code: "invalid-scope" });
+    const thread = yield* threads
+      .findThread(scope.threadId)
+      .pipe(Effect.mapError(() => new PluginPreviewError({ code: "internal" })));
+    const project = yield* projects
+      .get(scope.projectId)
+      .pipe(Effect.mapError(() => new PluginPreviewError({ code: "internal" })));
+    if (
+      thread === null ||
+      thread.deletedAt !== null ||
+      thread.projectId !== scope.projectId ||
+      Option.isNone(project)
+    )
+      return yield* new PluginPreviewError({ code: "invalid-scope" });
+  });
+  const lookup = Effect.fn("FeaturePreviews.lookup")(function* (
+    input: PluginPreviewSessionInput,
+    principal: Principal,
+    permission: AuthEnvironmentScope,
+  ) {
+    if (!principal.scopes.includes(permission))
+      return yield* new PluginPreviewError({ code: "forbidden" });
+    const request = yield* decodeSessionInput(input).pipe(
+      Effect.mapError(() => new PluginPreviewError({ code: "invalid-input" })),
+    );
+    const session = sessions.get(request.sessionId);
+    if (
+      request.environmentId !== environmentId ||
+      session === undefined ||
+      session.snapshot.incarnation !== request.incarnation ||
+      session.snapshot.scope.threadId !== request.threadId
+    )
+      return yield* new PluginPreviewError({ code: "invalid-scope" });
+    yield* validateScope(session.snapshot.scope);
+    return session;
+  });
+  const endSession = Effect.fn("FeaturePreviews.endSession")(function* (
+    session: Session,
+    status: "ended" | "unavailable",
+    drain = true,
+  ) {
+    clearFrame(session);
+    session.snapshot = Object.freeze({ ...session.snapshot, status, observation: null });
+    const pending = session.pending;
+    yield* Deferred.succeed(session.cancelled, undefined);
+    if (drain && pending !== undefined) yield* Deferred.await(pending).pipe(Effect.ignoreCause);
+  });
+
+  const capture = Effect.fn("FeaturePreviews.capture")(function* (
+    session: Session,
+    purpose: "agent" | "viewer",
+    operationId?: string,
+  ): Effect.fn.Return<Frame, PluginPreviewError> {
+    if (!current(session))
+      return yield* new PluginPreviewError({
+        code: session.snapshot.status === "ended" ? "ended" : "unavailable",
+      });
+    yield* validateScope(session.snapshot.scope);
+    return yield* Effect.uninterruptibleMask((restore) =>
+      Effect.gen(function* () {
+        if (!current(session)) return yield* new PluginPreviewError({ code: "ended" });
+        if (
+          purpose === "viewer" &&
+          session.frame !== undefined &&
+          clock.currentTimeMillisUnsafe() - session.capturedAt < CAPTURE_INTERVAL_MS
+        )
+          return session.frame;
+        if (session.pending !== undefined) {
+          const frame = yield* restore(Deferred.await(session.pending));
+          return purpose === "viewer"
+            ? frame
+            : yield* restore(capture(session, purpose, operationId));
+        }
+        if (activeCaptures >= MAX_CAPTURES) return yield* new PluginPreviewError({ code: "limit" });
+        const pending = Deferred.makeUnsafe<Frame, PluginPreviewError>();
+        session.pending = pending;
+        activeCaptures++;
+        const work = Effect.raceFirst(
+          Effect.gen(function* () {
+            const captured = yield* Effect.suspend(() =>
+              // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The external adapter's errors are normalized before admitting a frame.
+              session.registration.implementation.capture({
+                scope: session.snapshot.scope,
+                target: session.snapshot.target,
+                purpose,
+              }),
+            ).pipe(
+              Effect.scoped,
+              Effect.timeoutOrElse({
+                duration: 10_000,
+                orElse: () => Effect.fail(new PluginPreviewError({ code: "capture" })),
+              }),
+              Effect.catchCause(() => Effect.fail(new PluginPreviewError({ code: "capture" }))),
+              Effect.flatMap((value) =>
+                decodeCapture(value).pipe(
+                  Effect.mapError(() => new PluginPreviewError({ code: "capture" })),
+                ),
+              ),
+            );
+            if (!validPreviewImage(captured))
+              return yield* new PluginPreviewError({ code: "capture" });
+            const mediaId = yield* random.uuidV4();
+            yield* validateScope(session.snapshot.scope);
+            if (!current(session)) return yield* new PluginPreviewError({ code: "ended" });
+            const observation: PluginPreviewObservation = Object.freeze({
+              mediaId,
+              sequence: (session.snapshot.observation?.sequence ?? 0) + 1,
+              capturedAt: captured.capturedAt,
+              width: captured.width,
+              height: captured.height,
+              purpose,
+              ...(operationId === undefined ? {} : { operationId }),
+            });
+            if (
+              mediaBytes - (session.frame?.bytes.byteLength ?? 0) + captured.bytes.byteLength >
+              MAX_MEDIA_BYTES
+            )
+              return yield* new PluginPreviewError({ code: "limit" });
+            clearFrame(session);
+            const image = Object.freeze({
+              ...captured,
+              bytes: new Uint8Array(captured.bytes),
+              ...(captured.geometry === undefined
+                ? {}
+                : {
+                    geometry: Object.freeze({
+                      ...captured.geometry,
+                      origin: Object.freeze({ ...captured.geometry.origin }),
+                      logicalSize: Object.freeze({ ...captured.geometry.logicalSize }),
+                    }),
+                  }),
+            });
+            const frame: Frame = {
+              bytes: image.bytes,
+              contentType: image.contentType,
+              observation,
+              image,
+            };
+            session.frame = frame;
+            mediaBytes += frame.bytes.byteLength;
+            session.capturedAt = clock.currentTimeMillisUnsafe();
+            session.snapshot = Object.freeze({ ...session.snapshot, observation });
+            yield* publish();
+            if (!current(session)) return yield* new PluginPreviewError({ code: "ended" });
+            return frame;
+          }),
+          Deferred.await(session.cancelled).pipe(
+            Effect.andThen(Effect.fail(new PluginPreviewError({ code: "ended" }))),
+          ),
+        );
+        // Capture belongs to the session: closing one viewer cannot cancel an agent or another viewer.
+        yield* Effect.forkIn(
+          Effect.interruptible(work).pipe(
+            Effect.exit,
+            Effect.flatMap((exit) =>
+              Effect.sync(() => {
+                // Scoped adapter finalizers have finished before the slot can be reused.
+                activeCaptures--;
+                if (session.pending === pending) session.pending = undefined;
+              }).pipe(Effect.andThen(Deferred.done(pending, exit))),
+            ),
+            Effect.uninterruptible,
+          ),
+          ownerScope,
+        );
+        return yield* restore(Deferred.await(pending));
+      }),
+    );
+  });
+
+  const register = Effect.fn("FeaturePreviews.register")(function* (input: Registration) {
+    const key = keyOf(input.pluginId, input.implementation.declaration.localId);
+    if (registrations.has(key)) return yield* new PluginPreviewError({ code: "invalid-input" });
+    const registration = Object.freeze(input);
+    registrations.set(key, registration);
+    yield* Effect.addFinalizer(() =>
+      Effect.gen(function* () {
+        if (registrations.get(key) === registration) registrations.delete(key);
+        for (const session of sessions.values()) {
+          if (session.registration !== registration) continue;
+          yield* endSession(session, session.snapshot.status === "ended" ? "ended" : "unavailable");
+        }
+        yield* publish();
+      }),
+    );
+  });
+
+  const bind: FeaturePreviews["Service"]["bind"] = (input) => {
+    const epoch = epochs.get(input.scope.threadId) ?? 0;
+    const owned = Effect.fn("FeaturePreviews.owned")(function* (inputHandle: PluginPreviewHandle) {
+      const handle = yield* decodeHandle(inputHandle).pipe(
+        Effect.mapError(() => new PluginPreviewError({ code: "invalid-input" })),
+      );
+      const session = sessions.get(handle.sessionId);
+      if (
+        session === undefined ||
+        session.snapshot.incarnation !== handle.incarnation ||
+        session.snapshot.pluginId !== input.pluginId ||
+        session.snapshot.generation !== input.generation ||
+        session.snapshot.scope.environmentId !== input.scope.environmentId ||
+        session.snapshot.scope.projectId !== input.scope.projectId ||
+        session.snapshot.scope.threadId !== input.scope.threadId
+      )
+        return yield* new PluginPreviewError({ code: "invalid-scope" });
+      yield* validateScope(session.snapshot.scope);
+      return session;
+    });
+    return PublicFeaturePreviews.of({
+      open: Effect.fn("FeaturePreviews.open")(function* (previewId, target) {
+        const registration = registrations.get(keyOf(input.pluginId, previewId));
+        if (!registration?.isCurrent() || registration.generation !== input.generation)
+          return yield* new PluginPreviewError({ code: "unavailable" });
+        if (epoch !== (epochs.get(input.scope.threadId) ?? 0))
+          return yield* new PluginPreviewError({ code: "ended" });
+        const admitted = () =>
+          registration.isCurrent() &&
+          registrations.get(keyOf(input.pluginId, previewId)) === registration &&
+          epoch === (epochs.get(input.scope.threadId) ?? 0);
+        yield* validateScope(input.scope);
+        const resolved = yield* decodeTarget(target).pipe(
+          Effect.mapError(() => new PluginPreviewError({ code: "invalid-input" })),
+        );
+        if (!admitted()) return yield* new PluginPreviewError({ code: "ended" });
+        const handle = { sessionId: yield* random.uuidV4(), incarnation: yield* random.uuidV4() };
+        if (!admitted()) return yield* new PluginPreviewError({ code: "ended" });
+        for (const existing of sessions.values()) {
+          if (
+            existing.registration === registration &&
+            existing.snapshot.scope.projectId === input.scope.projectId &&
+            existing.snapshot.scope.threadId === input.scope.threadId &&
+            existing.snapshot.target.sourceSessionId === resolved.sourceSessionId &&
+            existing.snapshot.target.executionHostId === resolved.executionHostId &&
+            existing.snapshot.target.targetId === resolved.targetId
+          ) {
+            if (!current(existing)) continue;
+            if (existing.snapshot.target.title !== resolved.title) {
+              existing.snapshot = Object.freeze({
+                ...existing.snapshot,
+                target: Object.freeze(resolved),
+              });
+              yield* publish();
+            }
+            if (!current(existing) || !admitted())
+              return yield* new PluginPreviewError({ code: "ended" });
+            return {
+              sessionId: existing.snapshot.sessionId,
+              incarnation: existing.snapshot.incarnation,
+            };
+          }
+        }
+        // Retain ended metadata for reconnect, bounded independently of image storage.
+        if (sessions.size >= MAX_SESSIONS) {
+          const old = [...sessions.values()].find(
+            (session) => session.snapshot.status !== "active",
+          );
+          if (old === undefined) return yield* new PluginPreviewError({ code: "limit" });
+          clearFrame(old);
+          sessions.delete(old.snapshot.sessionId);
+        }
+        const snapshot: PluginPreviewSession = Object.freeze({
+          ...handle,
+          scope: Object.freeze({ ...input.scope }),
+          pluginId: input.pluginId,
+          releaseId: registration.releaseId,
+          generation: input.generation,
+          previewId,
+          previewTitle: registration.implementation.declaration.title,
+          target: Object.freeze(resolved),
+          status: "active",
+          observation: null,
+        });
+        sessions.set(handle.sessionId, {
+          snapshot,
+          registration,
+          cancelled: Deferred.makeUnsafe<void>(),
+          frame: undefined,
+          capturedAt: 0,
+          pending: undefined,
+        });
+        yield* publish();
+        if (!admitted()) return yield* new PluginPreviewError({ code: "ended" });
+        return handle;
+      }),
+      end: Effect.fn("FeaturePreviews.end")(function* (handle) {
+        const session = yield* owned(handle);
+        yield* endSession(session, "ended");
+        yield* publish();
+      }),
+      observe: Effect.fn("FeaturePreviews.observe")(function* (handle) {
+        const session = yield* owned(handle);
+        const frame = yield* capture(session, "agent", input.operationId);
+        return {
+          observation: frame.observation,
+          image: { ...frame.image, bytes: frame.bytes.slice() },
+        };
+      }),
+    });
+  };
+  const stopThread = Effect.fn("FeaturePreviews.stopThread")(function* (
+    threadId: ThreadId,
+    deleted = false,
+  ) {
+    epochs.set(threadId, (epochs.get(threadId) ?? 0) + 1);
+    const affected = [...sessions.values()].filter(
+      (session) => session.snapshot.scope.threadId === threadId,
+    );
+    for (const session of affected) {
+      clearFrame(session);
+      session.snapshot = Object.freeze({ ...session.snapshot, status: "ended", observation: null });
+      if (deleted) sessions.delete(session.snapshot.sessionId);
+    }
+    // Core Stop must reach provider cancellation even when adapter cleanup is slow.
+    yield* Effect.forEach(affected, (session) => endSession(session, "ended", false), {
+      discard: true,
+    });
+    yield* publish();
+  });
+  return FeaturePreviews.of({
+    register,
+    bind,
+    stopThread,
+    watch: (requestedEnvironment, principal) => {
+      if (!principal.scopes.includes(AuthOrchestrationReadScope))
+        return Stream.fail(new PluginPreviewError({ code: "forbidden" }));
+      if (requestedEnvironment !== environmentId)
+        return Stream.fail(new PluginPreviewError({ code: "invalid-scope" }));
+      return SubscriptionRef.changes(snapshots).pipe(
+        Stream.mapEffect((snapshot) =>
+          Effect.gen(function* () {
+            const valid = yield* Effect.filter(snapshot.sessions, (session) =>
+              validateScope(session.scope).pipe(
+                Effect.as(true),
+                Effect.catchIf(
+                  (error) => error.code === "invalid-scope",
+                  () => Effect.succeed(false),
+                ),
+              ),
+            );
+            return { sessions: valid };
+          }),
+        ),
+      );
+    },
+    frame: Effect.fn("FeaturePreviews.frame")(function* (input, principal) {
+      const session = yield* lookup(input, principal, AuthOrchestrationReadScope);
+      const result = yield* capture(session, "viewer");
+      yield* lookup(input, principal, AuthOrchestrationReadScope);
+      if (!current(session)) return yield* new PluginPreviewError({ code: "ended" });
+      return result;
+    }),
+    stop: Effect.fn("FeaturePreviews.stop")(function* (input, principal) {
+      const session = yield* lookup(input, principal, AuthPreviewOperateScope);
+      epochs.set(
+        session.snapshot.scope.threadId,
+        (epochs.get(session.snapshot.scope.threadId) ?? 0) + 1,
+      );
+      yield* endSession(session, "ended");
+      yield* publish();
+    }),
+  });
+});
+
+export const layer = Layer.effect(FeaturePreviews, make);

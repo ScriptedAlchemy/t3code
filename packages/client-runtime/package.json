@@ -706,6 +706,14 @@
     "./provider-plugins": {
       "types": "./src/providerPlugins.ts",
       "import": "./src/providerPlugins.ts"
+    },
+    "./state/pluginPreviews": {
+      "types": "./src/state/pluginPreviews.ts",
+      "default": "./src/state/pluginPreviews.ts"
+    },
+    "./preview/plugin-preview-image": {
+      "types": "./src/preview/pluginPreviewImage.ts",
+      "default": "./src/preview/pluginPreviewImage.ts"
     }
   },
   "scripts": {

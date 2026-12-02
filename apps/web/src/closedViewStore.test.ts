@@ -30,6 +30,23 @@ const snapshot: PreviewSessionSnapshot = {
 
 describe("closedViewStore", () => {
   it.each([
+    {
+      id: "bad",
+      kind: "panel-tab",
+      threadRef: refA,
+      surface: { kind: "plugin-preview", id: "plugin-preview:x", target: {} },
+    },
+    {
+      id: "bad",
+      kind: "panel-tab",
+      threadRef: refA,
+      surface: {
+        kind: "plugin-preview",
+        id: "plugin-preview:x",
+        target: { sessionId: "x", incarnation: "" },
+        title: "Screen",
+      },
+    },
     { id: "bad", kind: "browser", threadRef: refA, snapshot: {} },
     {
       id: "bad",

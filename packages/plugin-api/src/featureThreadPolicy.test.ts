@@ -43,12 +43,12 @@ const decodeContinuationDecision = Schema.decodeUnknownSync(FeatureThreadContinu
 });
 
 describe("feature thread kind admission", () => {
-  it("admits format 15 without changing older release declarations", () => {
-    for (const format of [7, 8, 9, 10, 11, 12, 13, 14, 15]) {
+  it("admits format 16 without changing older release declarations", () => {
+    for (const format of [7, 8, 9, 10, 11, 12, 13, 14, 15, 16]) {
       const entry = { ...release, format };
       expect(decodeFeaturePluginSelection(selection(entry)).plugins[0]?.release).toEqual(entry);
     }
-    expect(() => decodeFeaturePluginSelection(selection({ ...release, format: 16 }))).toThrow();
+    expect(() => decodeFeaturePluginSelection(selection({ ...release, format: 17 }))).toThrow();
   });
   it("admits a bounded routing proposal without plugin approval authority", () => {
     const decode = Schema.decodeUnknownSync(FeatureThreadRoutingDecision, {

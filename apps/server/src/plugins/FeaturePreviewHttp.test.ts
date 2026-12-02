@@ -1,0 +1,151 @@
+import { describe, expect, it } from "vite-plus/test";
+import {
+  AuthOrchestrationReadScope,
+  AuthSessionId,
+  PLUGIN_PREVIEW_OBSERVATION_HEADER,
+  PluginPreviewError,
+  type AuthEnvironmentScope,
+} from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
+import { HttpRouter } from "effect/http";
+import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
+import * as FeaturePreviews from "./FeaturePreviews.ts";
+import * as FeaturePreviewHttp from "./FeaturePreviewHttp.ts";
+
+const url =
+  "https://remote.example/api/plugin-preview/frame?environmentId=environment&threadId=thread&sessionId=session&incarnation=incarnation&wsTicket=private";
+function fixture(
+  options: {
+    scopes?: ReadonlyArray<AuthEnvironmentScope>;
+    missingCredential?: boolean;
+    frame?: FeaturePreviews.FeaturePreviews["Service"]["frame"];
+    invalidated?: Promise<void>;
+  } = {},
+) {
+  let captures = 0;
+  const audiences: unknown[] = [];
+  const app = HttpRouter.toWebHandler(
+    FeaturePreviewHttp.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          Layer.mock(EnvironmentAuth.EnvironmentAuth)({
+            authenticateWebSocketUpgrade: (_request, audience) => {
+              audiences.push(audience);
+              return options.missingCredential
+                ? Effect.fail(new EnvironmentAuth.ServerAuthMissingCredentialError({}))
+                : Effect.succeed({
+                    sessionId: AuthSessionId.make("session"),
+                    subject: "test",
+                    method: "bearer-access-token",
+                    scopes: options.scopes ?? [AuthOrchestrationReadScope],
+                  });
+            },
+          }),
+          Layer.mock(SessionStore.SessionStore)({
+            cookieName: "preview-test-session",
+            legacyCookieName: undefined,
+            awaitInvalidation: () =>
+              options.invalidated ? Effect.promise(() => options.invalidated!) : Effect.never,
+          }),
+          Layer.mock(FeaturePreviews.FeaturePreviews)({
+            bind: () => {
+              throw new Error("HTTP viewers cannot bind a plugin preview capability.");
+            },
+            frame:
+              options.frame ??
+              (() =>
+                Effect.sync(() => {
+                  captures++;
+                  return {
+                    bytes: new Uint8Array([137, 80, 78, 71]),
+                    contentType: "image/png" as const,
+                    observation: {
+                      mediaId: "frame",
+                      sequence: 1,
+                      capturedAt: "2026-12-01T00:00:00.000Z",
+                      width: 1,
+                      height: 1,
+                      purpose: "viewer" as const,
+                    },
+                    image: {
+                      bytes: new Uint8Array([137, 80, 78, 71]),
+                      contentType: "image/png" as const,
+                      width: 1,
+                      height: 1,
+                      capturedAt: "2026-12-01T00:00:00.000Z",
+                      receipt: "private-adapter-receipt",
+                    },
+                  };
+                })),
+          }),
+        ),
+      ),
+    ),
+    { disableLogger: true },
+  );
+  return { ...app, captures: () => captures, audiences, [Symbol.asyncDispose]: app.dispose };
+}
+describe("authenticated plugin preview image route", () => {
+  it("requires media credentials and read scope before capturing", async () => {
+    for (const options of [{ missingCredential: true }, { scopes: [] }]) {
+      await using app = fixture(options);
+      const response = await app.handler(new Request(url));
+      expect(response.status).toBe(options.missingCredential ? 401 : 403);
+      expect(app.captures()).toBe(0);
+      expect(app.audiences).toEqual(["media"]);
+    }
+  });
+  it("serves non-cacheable image bytes without adapter receipts", async () => {
+    await using app = fixture();
+    const response = await app.handler(new Request(url));
+    expect(response.status).toBe(200);
+    expect(response.headers.get("content-type")).toBe("image/png");
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("content-security-policy")).toContain("sandbox");
+    expect(
+      JSON.parse(decodeURIComponent(response.headers.get(PLUGIN_PREVIEW_OBSERVATION_HEADER)!)),
+    ).toEqual({
+      mediaId: "frame",
+      sequence: 1,
+      capturedAt: "2026-12-01T00:00:00.000Z",
+      width: 1,
+      height: 1,
+      purpose: "viewer",
+    });
+    expect(new Uint8Array(await response.arrayBuffer())).toEqual(new Uint8Array([137, 80, 78, 71]));
+    expect(JSON.stringify([...response.headers])).not.toContain("receipt");
+  });
+  it("terminates a pending media response when the authenticated session is revoked", async () => {
+    const entered = Promise.withResolvers<void>();
+    const invalidated = Promise.withResolvers<void>();
+    let finalized = false;
+    await using app = fixture({
+      invalidated: invalidated.promise,
+      frame: () =>
+        Effect.sync(entered.resolve).pipe(
+          Effect.andThen(Effect.never),
+          Effect.ensuring(
+            Effect.sync(() => {
+              finalized = true;
+            }),
+          ),
+        ),
+    });
+    const response = app.handler(new Request(url));
+    await entered.promise;
+    invalidated.resolve();
+    expect((await response).status).toBe(401);
+    expect(finalized).toBe(true);
+  });
+  it("fails closed when the plugin is absent or the scoped session has ended", async () => {
+    for (const code of ["unavailable", "ended", "invalid-scope"] as const) {
+      await using app = fixture({ frame: () => Effect.fail(new PluginPreviewError({ code })) });
+      expect((await app.handler(new Request(url))).status).toBe(
+        code === "invalid-scope" ? 404 : 410,
+      );
+    }
+  });
+});
