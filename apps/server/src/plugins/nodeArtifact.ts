@@ -2,6 +2,7 @@
 import * as NodeCrypto from "node:crypto";
 
 import type { createInstance } from "@module-federation/runtime";
+import { validateManifestUrl } from "@t3tools/plugin-api/release";
 
 interface NodePluginArtifact {
   readonly pluginId: string;
@@ -14,12 +15,9 @@ interface NodePluginArtifact {
 const nodeContainers = new Map<string, { readonly pluginId: string; readonly entry: string }>();
 
 export function validateNodePluginArtifact(artifact: NodePluginArtifact["artifact"]): void {
-  const url = new URL(artifact.entry);
-  if (url.protocol !== "http:" && url.protocol !== "https:") {
-    throw new Error("Node plugin artifacts require HTTP or HTTPS manifests.");
-  }
-  if (url.username || url.password || url.hash) {
-    throw new Error("Plugin manifest URLs cannot contain credentials or fragments.");
+  validateManifestUrl(artifact.entry);
+  if (new URL(artifact.entry).hash) {
+    throw new Error("Plugin manifest URLs cannot contain fragments.");
   }
 }
 

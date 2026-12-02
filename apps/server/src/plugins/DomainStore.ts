@@ -122,6 +122,7 @@ export class DomainStore extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<string>, DomainError>;
     readonly cancelThreadWork: (
       threadId: ThreadId,
+      options?: { readonly deleted?: boolean },
     ) => Effect.Effect<ReadonlyArray<string>, DomainError>;
   }
 >()("t3/plugins/DomainStore") {}
@@ -417,11 +418,20 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
         Effect.mapError(storageError("cancel-owned-work")),
       ),
       cancelThreadWork: Effect.fn("DomainStore.cancelThreadWork")(
-        function* (threadId) {
+        function* (threadId, options) {
           yield* service.bumpCoreRevisions([threadId]);
           yield* sql`
             UPDATE plugin_domain_relations SET status = 'cancelled' WHERE thread_id = ${threadId}
           `;
+          if (options?.deleted === true) {
+            // A deleted target would otherwise fail every later command on the thread that points at it.
+            const dangling = yield* sql<{ thread_id: string }>`
+              UPDATE plugin_domain_relations SET status = 'cancelled'
+              WHERE target_thread_id = ${threadId} AND status = 'active'
+              RETURNING thread_id
+            `;
+            yield* service.bumpCoreRevisions(dangling.map((row) => ThreadId.make(row.thread_id)));
+          }
           const rows = yield* sql<{ effect_id: string }>`
             UPDATE orchestration_v2_effect_outbox SET status = 'cancelled', lease_owner = NULL,
               completed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now'),

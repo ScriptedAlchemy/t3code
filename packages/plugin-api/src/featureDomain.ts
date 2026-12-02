@@ -121,6 +121,8 @@ export type FeatureDomainSnapshot = typeof FeatureDomainSnapshot.Type;
 
 export const FeatureTaskClaim = Schema.Struct({
   taskId: FeatureDomainIdentifier,
+  /** The command that enqueued this run. A task key may be reused after its outbox row is pruned. */
+  commandId: Schema.String.check(Schema.isNonEmpty()),
   workerId: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(256)),
   attempt: Version,
   pluginId: FeatureDomainIdentifier,

@@ -91,6 +91,7 @@ const claimTask = Effect.fn("GenerationPort.test.claimTask")(function* (taskId =
   if (Option.isNone(claimed)) return yield* Effect.die("Expected a real task claim.");
   return {
     taskId,
+    commandId: claimed.value.commandId,
     workerId,
     attempt: claimed.value.attemptCount,
     pluginId,
