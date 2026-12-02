@@ -262,26 +262,36 @@ if (checksFederation) {
 const waitForDevToolsEndpoint = (child: NodeChildProcess.ChildProcess) =>
   new Promise<string>((resolve, reject) => {
     let output = "";
+    const cleanup = () => {
+      clearTimeout(timer);
+      child.stderr?.off("data", onData);
+      child.off("exit", onExit);
+      child.off("error", onError);
+    };
     const onData = (chunk: Buffer) => {
-      process.stderr.write(chunk);
       output += chunk.toString();
       const match = /DevTools listening on (ws:\/\/\S+)/.exec(output);
       if (match?.[1]) {
-        clearTimeout(timer);
-        child.off("exit", onExit);
+        cleanup();
         resolve(match[1]);
       }
     };
     const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
-      clearTimeout(timer);
+      cleanup();
       reject(new Error(`The app exited (code ${code}, signal ${signal}) before DevTools opened.`));
     };
+    const onError = (cause: Error) => {
+      cleanup();
+      reject(cause);
+    };
     const timer = setTimeout(() => {
-      child.off("exit", onExit);
+      cleanup();
       reject(new Error(`DevTools did not open within ${STEP_TIMEOUT_MS}ms.`));
     }, STEP_TIMEOUT_MS);
+    child.stderr?.pipe(process.stderr, { end: false });
     child.stderr?.on("data", onData);
     child.once("exit", onExit);
+    child.once("error", onError);
   });
 
 let step = "launching the app";
@@ -398,7 +408,7 @@ async function closePackagedApp() {
   browser = undefined;
   const running = child;
   child = undefined;
-  if (running && running.exitCode === null && running.signalCode === null) {
+  if (running?.pid !== undefined && running.exitCode === null && running.signalCode === null) {
     const exited = new Promise<void>((resolve) => running.once("exit", () => resolve()));
     running.kill("SIGTERM");
     await Promise.race([exited, NodeTimersPromises.setTimeout(10_000, undefined, { ref: false })]);
