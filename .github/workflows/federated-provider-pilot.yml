@@ -14,6 +14,7 @@ on:
         codex/federated-feature-operations,
         codex/federated-feature-subscriptions,
         codex/federated-context-pipeline,
+        codex/federated-thread-policy-bindings,
       ]
     paths:
       - .github/workflows/federated-provider-pilot.yml
@@ -50,6 +51,10 @@ on:
       - apps/server/src/persistence/Migrations/123_FeatureFinalizationContributions.ts
       - apps/server/src/persistence/Migrations/124_FeatureContextDeliveries.ts
       - apps/server/src/persistence/Migrations/125_ThreadPolicyBindings*
+      - apps/server/src/persistence/Migrations/126_ThreadPolicyCommands*
+      - apps/server/src/persistence/OrchestrationCommandReceipts*
+      - apps/server/src/orchestration-v2/CommandReceiptStore*
+      - apps/server/src/orchestration-v2/ThreadPolicyCommand*
       - apps/server/src/orchestration-v2/ThreadPolicyProjection*
       - apps/server/src/orchestration-v2/ThreadPolicy.integration.test.ts
       - apps/server/src/orchestration-v2/ContextHandoffDelivery*
@@ -113,6 +118,7 @@ on:
       - packages/client-runtime/src/rpc/featureOperations*
       - packages/client-runtime/src/rpc/featureCommands*
       - packages/client-runtime/src/rpc/featureSubscriptions*
+      - packages/client-runtime/src/rpc/threadPolicies*
       - packages/client-runtime/src/rpc/client.ts
       - packages/provider-grok/**
       - packages/provider-fixture/**
@@ -198,7 +204,7 @@ jobs:
           fi
           printf 'Task detail command exit status: %s\n\n' "$details_status" >> "$diagnostic_log"
           compiler_status=0
-          for project in evals apps/server; do
+          for project in packages/client-runtime apps/web evals apps/server; do
             printf '\nSibling compiler project: %s\n' "$project" >> "$diagnostic_log"
             if node_modules/.bin/effect-tsgo tsc@7.1.0-beta --noEmit --pretty false -p "$project/tsconfig.json" >> "$diagnostic_log" 2>&1; then
               project_status=0
@@ -259,6 +265,7 @@ jobs:
           src/plugins/ThreadPolicyRegistry.test.ts
           src/orchestration-v2/ThreadPolicyProjection.test.ts
           src/orchestration-v2/ThreadPolicy.integration.test.ts
+          src/orchestration-v2/ThreadPolicyCommands.test.ts
           src/orchestration-v2/UserFacingErrors.test.ts
           src/mcp/threadAccess.test.ts
           src/relay/AgentAwarenessRelay.test.ts
@@ -298,6 +305,7 @@ jobs:
           src/rpc/featureOperations.test.ts
           src/rpc/featureCommands.test.ts
           src/rpc/featureSubscriptions.test.ts
+          src/rpc/threadPolicies.test.ts
           src/state/commandPermissions.test.ts
           src/state/orchestrationV2Projection.test.ts
 
@@ -307,7 +315,7 @@ jobs:
 
       - name: Retain the original command after uncertain recovery
         working-directory: packages/plugin-thread-context
-        run: vp test run --config ../../vite.config.ts src/commandRecovery.test.ts --maxWorkers=1
+        run: vp test run --config ../../vite.config.ts src/commandRecovery.test.ts src/threadPolicyRecovery.test.ts --maxWorkers=1
 
       - name: Resolve installed helper resources for the desktop backend
         working-directory: apps/desktop
@@ -322,6 +330,7 @@ jobs:
           src/federation/uiPlugins.test.ts
           src/federation/featurePlugins.test.ts
           src/federation/featureClientLifetime.test.ts
+          src/federation/hostThreadPolicyClient.test.ts
           src/components/chat/composerSubmission.test.ts
           src/components/settings/providerStatus.test.ts
           src/bootstrap.test.ts
@@ -332,7 +341,7 @@ jobs:
         run: >-
           vp test run --project unit --maxWorkers=1
           src/reactCompilerCoverage.test.ts
-          -t 'ChatComposer|ComposerExtensionSurface|federation/(ui|feature)'
+          -t 'ChatComposer|ComposerExtensionSurface|federation/(ui|feature|hostThreadPolicy)'
 
       - name: Install Chromium for the real browser artifact check
         run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
@@ -364,6 +373,7 @@ jobs:
           vp test run --config test/feature-ui.vite.config.ts test/feature-transaction.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-scoring.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-index.browser.test.tsx
+          vp test run --config test/feature-ui.vite.config.ts test/feature-thread-policy.browser.test.tsx
 
       - name: Upload federated browser evidence
         if: always()

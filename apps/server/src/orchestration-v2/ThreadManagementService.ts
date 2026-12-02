@@ -443,6 +443,9 @@ export interface ThreadManagementServiceShape {
   }) => Effect.Effect<OrchestrationV2GetTurnItemResult, Orchestrator.OrchestratorV2Error>;
   readonly getThreadRecords: Orchestrator.OrchestratorV2["Service"]["getThreadRecords"];
   readonly getThreadPolicy: Orchestrator.OrchestratorV2["Service"]["getThreadPolicy"];
+  readonly getScopedThreadPolicy: Orchestrator.OrchestratorV2["Service"]["getScopedThreadPolicy"];
+  readonly rebindThreadPolicy: Orchestrator.OrchestratorV2["Service"]["rebindThreadPolicy"];
+  readonly recoverThreadPolicy: Orchestrator.OrchestratorV2["Service"]["recoverThreadPolicy"];
   readonly getThreadProjection: (
     threadId: ThreadId,
   ) => Effect.Effect<OrchestrationV2ThreadProjection, Orchestrator.OrchestratorV2Error>;
@@ -1981,6 +1984,9 @@ const make = Effect.gen(function* () {
     ),
     getThreadProjection,
     getThreadPolicy: orchestrator.getThreadPolicy,
+    getScopedThreadPolicy: orchestrator.getScopedThreadPolicy,
+    rebindThreadPolicy: orchestrator.rebindThreadPolicy,
+    recoverThreadPolicy: orchestrator.recoverThreadPolicy,
     getCheckpointContext,
     getThreadSnapshot,
     getThreadTranscript,

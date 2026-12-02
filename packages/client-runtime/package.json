@@ -183,6 +183,10 @@
       "types": "./src/errors/index.ts",
       "default": "./src/errors/index.ts"
     },
+    "./rpc/thread-policies": {
+      "types": "./src/rpc/threadPolicies.ts",
+      "default": "./src/rpc/threadPolicies.ts"
+    },
     "./rpc/feature-commands": {
       "types": "./src/rpc/featureCommands.ts",
       "import": "./src/rpc/featureCommands.ts"

@@ -24,11 +24,19 @@ import {
 } from "../sourceControl/threadPullRequests.ts";
 import {
   BUILTIN_CHAT_POLICY_BINDING,
+  AuthOrchestrationReadScope,
+  AuthOrchestrationOperateScope,
+  ThreadPolicyOperationError,
+  ThreadPolicyReadInput,
+  ThreadPolicyRebindRequest,
   ThreadPolicyRefusal,
   threadPolicyBindingOf,
   type ThreadPolicyBinding,
   type ThreadPolicyHistoryInput,
   type ThreadPolicyState,
+  type ThreadPolicyScope,
+  type ThreadPolicyRebindResult,
+  type ThreadPolicyRecoveryResult,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type ChatAttachment,
   CommandId,
@@ -187,6 +195,11 @@ import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from 
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import {
+  ScopedThreadPolicyRequest,
+  matchesScopedThreadPolicyRequest,
+} from "./ThreadPolicyCommand.ts";
 import {
   DispatchModeLimit,
   exceededDispatchModeLimit,
@@ -200,6 +213,7 @@ import {
   emptyProjection,
   threadShellFromProjection,
   ProjectionStoreV2,
+  ProjectionStoreThreadNotFoundError,
   type ProjectionRecordField,
   type ProjectionTimelinePage,
   type ProjectionTimelinePageOptions,
@@ -349,17 +363,40 @@ export class OrchestratorProviderSelectionBusyError extends Schema.TaggedError<O
 
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
+const isThreadPolicyOperationError = Schema.is(ThreadPolicyOperationError);
+const isPolicyThreadNotFound = Schema.is(ProjectionStoreThreadNotFoundError);
 const hasErrorCause = Schema.is(Schema.Struct({ cause: Schema.Unknown }));
 
-function threadPolicyRefusalCause(error: unknown): ThreadPolicyRefusal | undefined {
+function wrappedCause<T>(error: unknown, isTarget: (value: unknown) => value is T): T | undefined {
   let current = error;
   for (let depth = 0; depth < 8; depth += 1) {
-    if (isThreadPolicyRefusal(current)) return current;
+    if (isTarget(current)) return current;
     if (!hasErrorCause(current)) return undefined;
     current = current.cause;
   }
   return undefined;
 }
+
+const threadPolicyRefusalCause = (error: unknown) => wrappedCause(error, isThreadPolicyRefusal);
+const threadPolicyOperationCause = (error: unknown) =>
+  wrappedCause(error, isThreadPolicyOperationError);
+
+const scopedPolicyRequestCodec = Schema.fromJsonString(ThreadPolicyRebindRequest);
+const encodeScopedPolicyRequest = Schema.encodeEffect(scopedPolicyRequestCodec);
+const decodeScopedPolicyRequest = Schema.decodeUnknownEffect(scopedPolicyRequestCodec);
+const decodePolicyRead = Schema.decodeUnknownEffect(ThreadPolicyReadInput);
+
+const authorizeThreadPolicy = Effect.fn("OrchestratorV2.authorizeThreadPolicy")(function* (
+  scope: ThreadPolicyScope,
+  scopes: ReadonlyArray<string>,
+  required: typeof AuthOrchestrationReadScope | typeof AuthOrchestrationOperateScope,
+) {
+  if (!scopes.includes(required))
+    return yield* new ThreadPolicyOperationError({ code: "forbidden" });
+  const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
+  if ((yield* environment.getEnvironmentId) !== scope.environmentId)
+    return yield* new ThreadPolicyOperationError({ code: "invalid-scope" });
+});
 
 /** The ceiling refusal under however many dispatch errors wrapped it on the way out. */
 function runtimePolicyCeilingCause(error: unknown) {
@@ -413,6 +450,7 @@ export class OrchestratorCommandIdConflictError extends Schema.TaggedError<Orche
 }
 
 export const OrchestratorV2Error = Schema.Union([
+  ThreadPolicyOperationError,
   ThreadPolicyRefusal,
   OrchestratorDispatchError,
   OrchestratorThreadAlreadyExistsError,
@@ -437,6 +475,30 @@ export interface OrchestratorV2DispatchResult {
 }
 
 export interface OrchestratorV2Shape {
+  readonly getScopedThreadPolicy: (
+    input: ThreadPolicyReadInput,
+    scopes: ReadonlyArray<string>,
+  ) => Effect.Effect<
+    ThreadPolicyState,
+    ThreadPolicyOperationError,
+    ServerEnvironment.ServerEnvironmentIdentity
+  >;
+  readonly rebindThreadPolicy: (
+    input: ThreadPolicyRebindRequest,
+    scopes: ReadonlyArray<string>,
+  ) => Effect.Effect<
+    ThreadPolicyRebindResult,
+    ThreadPolicyOperationError,
+    ServerEnvironment.ServerEnvironmentIdentity
+  >;
+  readonly recoverThreadPolicy: (
+    input: ThreadPolicyRebindRequest,
+    scopes: ReadonlyArray<string>,
+  ) => Effect.Effect<
+    ThreadPolicyRecoveryResult,
+    ThreadPolicyOperationError,
+    ServerEnvironment.ServerEnvironmentIdentity
+  >;
   readonly getThreadPolicy: (
     input: ThreadPolicyHistoryInput,
   ) => Effect.Effect<ThreadPolicyState, OrchestratorV2Error>;
@@ -16795,6 +16857,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     command: OrchestrationV2ServerCommand,
     receipt: CommandReceiptV2,
   ) {
+    if (receipt.commandType === "thread.policy.rebind" || command.type === "thread.policy.rebind") {
+      if (receipt.commandType !== command.type)
+        return yield* new ThreadPolicyOperationError({ code: "command-conflict" });
+      const policyRequest = yield* commandReceipts.getPolicyRequest(command.commandId);
+      if (Option.isSome(policyRequest)) {
+        if (!matchesScopedThreadPolicyRequest(policyRequest.value, command))
+          return yield* new ThreadPolicyOperationError({ code: "command-conflict" });
+        yield* commandReceipts.recoverPolicyCommand(policyRequest.value);
+      }
+    }
     if (receipt.status === "rejected") {
       return yield* new OrchestratorCommandPreviouslyRejectedError({
         commandId: command.commandId,
@@ -16850,6 +16922,20 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       "orchestration_v2.command_type": command.type,
       "orchestration_v2.thread_id": commandThreadId(command),
     });
+
+    const policyRequest = yield* ScopedThreadPolicyRequest;
+    if (policyRequest !== undefined) {
+      if (!matchesScopedThreadPolicyRequest(policyRequest, command))
+        return yield* new ThreadPolicyOperationError({ code: "command-conflict" });
+      const recovered = yield* commandReceipts.recoverPolicyCommand(policyRequest);
+      if (recovered.status === "committed")
+        return { sequence: recovered.sequence, storedEvents: [], replayed: true };
+      if (recovered.status === "rejected")
+        return yield* new ThreadPolicyOperationError({
+          code: "refused",
+          ...(recovered.refusal === undefined ? {} : { refusal: recovered.refusal }),
+        });
+    }
 
     const existingReceipt = yield* commandReceipts.getByCommandId(command.commandId).pipe(
       Effect.mapError(
@@ -16976,6 +17062,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           const rejectedAt = yield* DateTime.now;
           const receipt = yield* eventSink
             .commitRejectedCommand({
+              ...(policyRequest === undefined ? {} : { policyRequest }),
               commandId: command.commandId,
               threadId: commandThreadId(command),
               commandType: command.type,
@@ -17096,6 +17183,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const acceptedAt = plan.events.at(-1)?.occurredAt ?? (yield* DateTime.now);
     const committed = yield* eventSink
       .commitCommand({
+        ...(policyRequest === undefined ? {} : { policyRequest }),
         threadPolicyPins,
         commandId: command.commandId,
         threadId: commandThreadId(command),
@@ -17125,6 +17213,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .pipe(
         Effect.mapError(
           (cause) =>
+            threadPolicyOperationCause(cause) ??
             threadPolicyRefusalCause(cause) ??
             new OrchestratorDispatchError({
               commandId: command.commandId,
@@ -17808,31 +17897,128 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const shellProjectionError = (cause: unknown) =>
     new OrchestratorProjectionError({ threadId: ThreadId.make("thread:shell"), cause });
 
-  return OrchestratorV2.of({
-    getThreadPolicy: Effect.fn("OrchestratorV2.getThreadPolicy")(function* (input) {
-      const stored = yield* projectionStore
-        .getThreadPolicyHistory(input.threadId, input)
-        .pipe(
+  const getThreadPolicy = Effect.fn("OrchestratorV2.getThreadPolicy")(function* (
+    input: ThreadPolicyHistoryInput,
+    projectId?: ProjectId,
+  ) {
+    const stored = yield* projectionStore
+      .getThreadPolicyHistory(input.threadId, {
+        ...input,
+        ...(projectId === undefined ? {} : { projectId }),
+      })
+      .pipe(
+        Effect.mapError(
+          (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+        ),
+      );
+    const resolution = yield* ThreadPolicyRegistry.resolveThreadPolicy(
+      stored.binding,
+      threadPolicies,
+    ).pipe(Effect.result);
+    return {
+      ...stored,
+      availability: Result.isSuccess(resolution)
+        ? { available: true as const }
+        : {
+            available: false as const,
+            reason:
+              resolution.failure.reason === "stale"
+                ? ("unavailable" as const)
+                : resolution.failure.reason,
+          },
+    };
+  });
+
+  // Round-trip the typed JSON boundary once so mutable caller objects cannot change
+  // the identity being committed while policy validation yields.
+  const copyPolicyRequest = (input: ThreadPolicyRebindRequest) =>
+    encodeScopedPolicyRequest(input).pipe(
+      Effect.flatMap(decodeScopedPolicyRequest),
+      Effect.mapError(() => new ThreadPolicyOperationError({ code: "invalid-input" })),
+    );
+
+  const rebindThreadPolicy: OrchestratorV2Shape["rebindThreadPolicy"] = Effect.fn(
+    "OrchestratorV2.rebindThreadPolicy",
+  )(function* (input, scopes) {
+    const request = yield* copyPolicyRequest(input);
+    yield* authorizeThreadPolicy(request.scope, scopes, AuthOrchestrationOperateScope);
+    return yield* threadDispatch.withLock(
+      request.scope.threadId,
+      Effect.gen(function* () {
+        yield* commandReceipts.assertPolicyScope(request.scope);
+        const command: Extract<OrchestrationV2ServerCommand, { type: "thread.policy.rebind" }> = {
+          type: "thread.policy.rebind",
+          commandId: request.commandId,
+          threadId: request.scope.threadId,
+          selection: request.selection,
+          expectedBindingRevision: request.expectedBindingRevision,
+        };
+        const dispatched = yield* dispatchWithReceiptEffect(command).pipe(
+          Effect.provideService(ScopedThreadPolicyRequest, request),
+          Effect.catch((cause) =>
+            Effect.gen(function* () {
+              const refusal = threadPolicyRefusalCause(cause);
+              if (refusal === undefined) return yield* cause;
+              yield* eventSink.commitRejectedCommand({
+                commandId: request.commandId,
+                threadId: request.scope.threadId,
+                commandType: command.type,
+                rejectedAt: yield* DateTime.now,
+                error: refusal.message,
+                policyRequest: request,
+                policyRefusal: refusal,
+              });
+              // A commit whose response failed remains the authority. Never replace
+              // that success with a rejection recorded by this recovery path.
+              const recovered = yield* commandReceipts.recoverPolicyCommand(request);
+              if (recovered.status === "committed")
+                return { sequence: recovered.sequence, storedEvents: [], replayed: true as const };
+              return yield* new ThreadPolicyOperationError({ code: "refused", refusal });
+            }),
+          ),
           Effect.mapError(
-            (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+            (cause) =>
+              threadPolicyOperationCause(cause) ??
+              new ThreadPolicyOperationError({ code: "internal" }),
           ),
         );
-      const resolution = yield* ThreadPolicyRegistry.resolveThreadPolicy(
-        stored.binding,
-        threadPolicies,
-      ).pipe(Effect.result);
-      return {
-        ...stored,
-        availability: Result.isSuccess(resolution)
-          ? { available: true as const }
-          : {
-              available: false as const,
-              reason:
-                resolution.failure.reason === "stale"
-                  ? ("unavailable" as const)
-                  : resolution.failure.reason,
-            },
-      };
+        const recovered = yield* commandReceipts.recoverPolicyCommand(request);
+        if (recovered.status !== "committed")
+          return yield* new ThreadPolicyOperationError({ code: "internal" });
+        return { ...recovered, replayed: dispatched.replayed === true };
+      }),
+    );
+  });
+
+  return OrchestratorV2.of({
+    getThreadPolicy,
+    getScopedThreadPolicy: Effect.fn("OrchestratorV2.getScopedThreadPolicy")(
+      function* (input, scopes) {
+        const request = yield* decodePolicyRead(input).pipe(
+          Effect.mapError(() => new ThreadPolicyOperationError({ code: "invalid-input" })),
+        );
+        yield* authorizeThreadPolicy(request.scope, scopes, AuthOrchestrationReadScope);
+        yield* commandReceipts.assertPolicyScope(request.scope);
+        const state = yield* getThreadPolicy(
+          { threadId: request.scope.threadId, ...request },
+          request.scope.projectId,
+        ).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ThreadPolicyOperationError({
+                code: isPolicyThreadNotFound(cause.cause) ? "invalid-scope" : "internal",
+              }),
+          ),
+        );
+        yield* commandReceipts.assertPolicyScope(request.scope);
+        return state;
+      },
+    ),
+    rebindThreadPolicy,
+    recoverThreadPolicy: Effect.fn("OrchestratorV2.recoverThreadPolicy")(function* (input, scopes) {
+      const request = yield* copyPolicyRequest(input);
+      yield* authorizeThreadPolicy(request.scope, scopes, AuthOrchestrationOperateScope);
+      return yield* commandReceipts.recoverPolicyCommand(request);
     }),
     resumeQueuedRuns,
     recoverDelegatedTasks,

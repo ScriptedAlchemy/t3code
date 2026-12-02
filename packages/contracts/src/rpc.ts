@@ -1,3 +1,4 @@
+import { ThreadPolicyOperationError } from "./threadPolicy.ts";
 import {
   OrchestrationV2SearchThreadError,
   OrchestrationV2SearchThreadInput,
@@ -2265,6 +2266,31 @@ const WsOrchestrationV2GetThreadPolicyRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS
   error: Schema.Union([OrchestrationV2GetThreadProjectionError, EnvironmentAuthorizationError]),
 });
 
+const WsOrchestrationV2GetScopedThreadPolicyRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.getScopedThreadPolicy,
+  {
+    payload: OrchestrationV2RpcSchemas.getScopedThreadPolicy.input,
+    success: OrchestrationV2RpcSchemas.getScopedThreadPolicy.output,
+    error: Schema.Union([ThreadPolicyOperationError, EnvironmentAuthorizationError]),
+  },
+);
+const WsOrchestrationV2RebindThreadPolicyRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy,
+  {
+    payload: OrchestrationV2RpcSchemas.rebindThreadPolicy.input,
+    success: OrchestrationV2RpcSchemas.rebindThreadPolicy.output,
+    error: Schema.Union([ThreadPolicyOperationError, EnvironmentAuthorizationError]),
+  },
+);
+const WsOrchestrationV2RecoverThreadPolicyRpc = Rpc.make(
+  ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicy,
+  {
+    payload: OrchestrationV2RpcSchemas.recoverThreadPolicy.input,
+    success: OrchestrationV2RpcSchemas.recoverThreadPolicy.output,
+    error: Schema.Union([ThreadPolicyOperationError, EnvironmentAuthorizationError]),
+  },
+);
+
 const WsOrchestrationV2StopWorkflowRpc = Rpc.make(ORCHESTRATION_V2_WS_METHODS.stopWorkflow, {
   payload: OrchestrationV2RpcSchemas.stopWorkflow.input,
   success: OrchestrationV2RpcSchemas.stopWorkflow.output,
@@ -2807,6 +2833,9 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2GetOlderSettledThreadsRpc,
   WsOrchestrationV2GetThreadProjectionRpc,
   WsOrchestrationV2GetThreadPolicyRpc,
+  WsOrchestrationV2GetScopedThreadPolicyRpc,
+  WsOrchestrationV2RebindThreadPolicyRpc,
+  WsOrchestrationV2RecoverThreadPolicyRpc,
   WsOrchestrationV2LaunchThreadRpc,
   WsOrchestrationV2SubscribeShellRpc,
   WsOrchestrationV2SubscribeThreadRpc,

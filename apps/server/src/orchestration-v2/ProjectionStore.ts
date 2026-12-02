@@ -693,7 +693,9 @@ export interface ProjectionStoreV2Shape {
   ) => Effect.Effect<OrchestrationV2AppThread, ProjectionStoreV2Error>;
   readonly getThreadPolicyHistory: (
     threadId: ThreadId,
-    options?: Pick<ThreadPolicyHistoryInput, "beforeRevision" | "limit">,
+    options?: Pick<ThreadPolicyHistoryInput, "beforeRevision" | "limit"> & {
+      readonly projectId?: ProjectId;
+    },
   ) => Effect.Effect<
     {
       readonly binding: ThreadPolicyBinding;
@@ -6224,8 +6226,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     )(
       function* (threadId, options = {}) {
         const thread = yield* getThread(threadId);
-        if (thread.deletedAt !== null) {
+        if (
+          thread.deletedAt !== null ||
+          (options.projectId !== undefined && thread.projectId !== options.projectId)
+        ) {
           return yield* new ProjectionStoreThreadNotFoundError({ threadId });
+        }
+        if (options.projectId !== undefined) {
+          const project = yield* sql`
+            SELECT 1 FROM projection_projects WHERE project_id = ${options.projectId} AND deleted_at IS NULL
+          `;
+          if (project.length !== 1)
+            return yield* new ProjectionStoreThreadNotFoundError({ threadId });
         }
         const requestedLimit = options.limit ?? 50;
         const limit = Number.isSafeInteger(requestedLimit)
