@@ -1,6 +1,13 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
-import { CommandId, EventId, RunAttemptId, type OrchestrationV2Command } from "@t3tools/contracts";
+import {
+  CommandId,
+  EventId,
+  RunAttemptId,
+  type OrchestrationV2Command,
+  type ThreadId,
+} from "@t3tools/contracts";
+import type { FeatureThreadRoutingInput } from "@t3tools/plugin-api/feature-thread-policy";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -13,6 +20,7 @@ import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import * as Stream from "effect/Stream";
 
+import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
@@ -20,7 +28,11 @@ import { makeControlledProvider } from "./testkit/ControlledProvider.ts";
 import {
   activate,
   awaitRunStatus,
+  create,
+  createProject,
+  decodeState,
   layerRuntime,
+  plan,
   providerInstanceId,
   routeInitial,
   seed,
@@ -319,4 +331,117 @@ it.effect("Stop never retargets a replacement attempt after its scope was accept
       );
     }).pipe(Effect.provide(layerRuntime("policy-stop-replaced", undefined, provider.layer)));
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "Stop keeps retrying a busy owned child when an earlier target fails for another reason",
+  () =>
+    Effect.gen(function* () {
+      const heldChild = yield* Ref.make<ThreadId | null>(null);
+      const reached = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const provider = yield* makeControlledProvider(providerInstanceId, {
+        beforeStart: (input) =>
+          Effect.gen(function* () {
+            const held = yield* Ref.get(heldChild);
+            if (held !== input.threadId) return;
+            yield* Deferred.succeed(reached, undefined);
+            yield* Deferred.await(resume);
+          }),
+      });
+      const twoChildren = (input: FeatureThreadRoutingInput) => ({
+        type: "augment" as const,
+        plan: plan(decodeState(input.snapshot.state).count + 1, [
+          {
+            type: "related-work.create",
+            key: "review-a",
+            initialExecutionKey: "initial",
+            task: "Review the change",
+          },
+          {
+            type: "related-work.create",
+            key: "review-b",
+            initialExecutionKey: "initial",
+            task: "Review the change again",
+          },
+        ]),
+      });
+      let failingRunId: string | null = null;
+      const wrapEventSink = (sink: EventSink.EventSinkV2Shape): EventSink.EventSinkV2Shape => ({
+        ...sink,
+        writeIfRunCurrent: Effect.fn("PolicyWorkStop.test.failFirstTarget")(function* (
+          input: Parameters<EventSink.EventSinkV2Shape["writeIfRunCurrent"]>[0],
+        ) {
+          if (input.runId === failingRunId)
+            return yield* new EventSink.EventSinkWriteError({
+              eventCount: input.events.length,
+              ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
+            });
+          return yield* sink.writeIfRunCurrent(input);
+        }),
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        yield* activate(twoChildren, undefined, 12);
+        yield* createProject();
+        const created = create("policy-stop-mixed");
+        yield* orchestrator.dispatch(created);
+        const parent = yield* orchestrator.getThreadProjection(created.threadId);
+        assert.strictEqual(parent.subagents.length, 2);
+        const [first, second] = parent.subagents;
+        if (first?.childThreadId == null)
+          return yield* Effect.die("The first owned child is missing.");
+        if (second?.childThreadId == null)
+          return yield* Effect.die("The second owned child is missing.");
+        const firstRun = (yield* orchestrator.getThreadProjection(first.childThreadId)).runs[0]!;
+        const secondRun = (yield* orchestrator.getThreadProjection(second.childThreadId)).runs[0]!;
+        yield* Ref.set(heldChild, second.childThreadId);
+        const starting = yield* worker.drain().pipe(Effect.forkScoped);
+        yield* Deferred.await(reached);
+        const held = yield* orchestrator.getThreadProjection(second.childThreadId);
+        assert.strictEqual(held.runs.find((run) => run.id === secondRun.id)?.status, "running");
+        assert.isEmpty(held.providerTurns);
+
+        const command = {
+          type: "thread.stop",
+          commandId: CommandId.make("policy-stop:mixed"),
+          threadId: created.threadId,
+        } as const;
+        yield* orchestrator.dispatch(command);
+        failingRunId = firstRun.id;
+        const stopEffect = () =>
+          Effect.gen(function* () {
+            const effects = yield* outbox.listByCommandId(command.commandId);
+            return effects.find((effect) => effect.request.type === "delegated-tasks.stop");
+          });
+        // The first target keeps failing while the second stays busy. A Stop that
+        // reports only the first failure exhausts its attempts and abandons the second.
+        for (let attempt = 0; attempt < 6; attempt++) {
+          yield* worker.drain();
+          yield* TestClock.adjust("30 seconds");
+        }
+        const exhausted = yield* stopEffect();
+        assert.strictEqual(
+          exhausted?.status,
+          "pending",
+          "A busy owned child was hidden behind another target's failure.",
+        );
+
+        yield* Deferred.succeed(resume, undefined);
+        yield* Fiber.join(starting);
+        failingRunId = null;
+        yield* TestClock.adjust("30 seconds");
+        yield* worker.drain();
+        yield* awaitRunStatus(second.childThreadId, secondRun.id, "interrupted", 0);
+        assert.strictEqual(
+          (yield* Ref.get(provider.exactCalls)).filter((call) => call.runId === secondRun.id)
+            .length,
+          1,
+        );
+      }).pipe(
+        Effect.provide(layerRuntime("policy-stop-mixed", undefined, provider.layer, wrapEventSink)),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

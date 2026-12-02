@@ -91,16 +91,37 @@ export function isComposerSubmissionBlocked(input: {
     : input.noProviderAvailable || input.sendDisabledReason !== null;
 }
 
+function withFinalAttachmentCount(
+  extension: ComposerExtensionValidation,
+  attachmentCount: number,
+): ComposerExtensionValidation {
+  return extension.snapshot.attachmentCount === attachmentCount
+    ? extension
+    : Object.freeze({
+        ...extension,
+        snapshot: Object.freeze({ ...extension.snapshot, attachmentCount }),
+      });
+}
+
 export function submitComposerDraft(
   options: ComposerSubmissionInput & {
     event: ComposerSubmitEvent | undefined;
     onSend: (event?: ComposerSubmitEvent) => boolean | void;
     extension?: ComposerExtensionValidation;
+    /**
+     * How many attachments the host will dispatch. An image can finish compressing after the
+     * render the validator saw, so the final attachments are validated again before dispatch.
+     */
+    readAttachmentCount?: () => number;
   },
 ): { validationMessage: string | null; didDispatch: boolean } {
+  const extension =
+    options.extension && options.readAttachmentCount
+      ? withFinalAttachmentCount(options.extension, options.readAttachmentCount())
+      : options.extension;
   const validationMessage =
     getComposerSubmissionValidationMessage(options) ??
-    getComposerExtensionValidationMessage(options, options.extension);
+    getComposerExtensionValidationMessage(options, extension);
   if (validationMessage) {
     options.event?.preventDefault();
     return { validationMessage, didDispatch: false };

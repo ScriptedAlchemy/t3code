@@ -31,6 +31,7 @@ const input = {
   parentRunId: RunId.make("policy-parent-run"),
   supportsInitialRelatedWork: false,
   intents: [{ type: "related-work.create", key: "review", task: "Review this change." }] as const,
+  ownedWorkCount: 0,
   subagents: [],
 };
 
@@ -71,6 +72,20 @@ describe("thread policy related-work planning", () => {
       { ...input, threadId: ThreadId.make("other-parent") },
     ].map((variant) => prepareRelatedWork(variant)[0]!.commandId);
     expect(new Set([first.commandId, ...variants]).size).toBe(variants.length + 1);
+  });
+
+  it("refuses a plan that would open more owned work than the snapshot can hold", () => {
+    const many = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        type: "related-work.create" as const,
+        key: `review-${index}`,
+        task: "Review this change.",
+      }));
+    expect(prepareRelatedWork({ ...input, intents: many(31) })).toHaveLength(31);
+    expect(() => prepareRelatedWork({ ...input, intents: many(32) })).toThrow();
+    expect(prepareRelatedWork({ ...input, intents: many(1), ownedWorkCount: 30 })).toHaveLength(1);
+    expect(() => prepareRelatedWork({ ...input, intents: many(2), ownedWorkCount: 30 })).toThrow();
+    expect(prepareRelatedWork({ ...input, intents: [], ownedWorkCount: 31 })).toHaveLength(0);
   });
 
   it("rejects duplicate keys only for the exact owned parent episode", () => {

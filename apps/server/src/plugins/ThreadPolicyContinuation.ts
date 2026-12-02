@@ -169,7 +169,9 @@ export const layer = Layer.effect(
           lineage.handler.contractVersion !== continuation.declaration.contractVersion ||
           lineage.handler.domainId !== continuation.declaration.domainId
         )
-          return yield* refusal("stale-binding");
+          // The lineage is fixed at capture, so a mismatch never clears: this observation is
+          // undecidable by the current handler and must end rather than be parked forever.
+          return yield* refusal("invalid-decision");
 
         const {
           registration,
