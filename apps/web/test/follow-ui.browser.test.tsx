@@ -537,3 +537,78 @@ it.each([
     expect(view.element()).not.toBe(mountedFile);
   },
 );
+
+function ShortResourceView({ resource }: WorkspaceResourceViewProps) {
+  return (
+    <div data-testid="short-resource" tabIndex={0}>
+      {workspaceResourceKey(resource)}
+    </div>
+  );
+}
+
+it("pauses over blank resource space, keyboard inspection and explicit Open", async () => {
+  const installed = await loadFollow(6);
+  const first = work("short-file");
+  const second = work("later-file");
+  const third = work("last-file");
+  const owner = createActivityController(activity([first]));
+  const open = vi.fn<WorkspacePanelProps["actions"]["openResource"]>(() => ({
+    status: "completed",
+  }));
+  using _resources = {
+    [Symbol.dispose]: () => {
+      owner.dispose();
+      installed.registry.dispose();
+    },
+  };
+  const props: WorkspacePanelProps = {
+    scope,
+    activity: owner.controller,
+    parts: { ResourceView: ShortResourceView, ActionButton },
+    actions: { attachObservation: () => ({ status: "completed" }), openResource: open },
+    labels,
+  };
+  // The emitted contribution must own inspection even when a renderer has only a short body.
+  await using screen = await render(panel(props, installed.registry), { router: false });
+  const root = screen.getByTestId("federated-follow-panel");
+  const view = screen.getByTestId("short-resource");
+  await expect.element(view).toHaveTextContent("src/short-file.ts");
+  const bounds = screen.getByTestId("follow-resource").element().getBoundingClientRect();
+  const contentBounds = view.element().getBoundingClientRect();
+  expect(bounds.bottom).toBeGreaterThan(contentBounds.bottom + 20);
+  await cdp().send("Input.dispatchMouseEvent", {
+    type: "mouseWheel",
+    x: bounds.left + bounds.width / 2,
+    y: bounds.bottom - 10,
+    deltaX: 0,
+    deltaY: 80,
+  });
+  await expect.element(root).toHaveAttribute("data-follow-mode", "paused");
+  await act(() => owner.publish(activity([first, second])));
+  await expect.element(view).toHaveTextContent("src/short-file.ts");
+
+  await screen.getByTestId("follow-toggle").click();
+  await expect.element(view).toHaveTextContent("src/later-file.ts");
+  view.element().focus();
+  await cdp().send("Input.dispatchKeyEvent", {
+    type: "keyDown",
+    key: "PageDown",
+    code: "PageDown",
+    windowsVirtualKeyCode: 34,
+    nativeVirtualKeyCode: 34,
+  });
+  await cdp().send("Input.dispatchKeyEvent", {
+    type: "keyUp",
+    key: "PageDown",
+    code: "PageDown",
+    windowsVirtualKeyCode: 34,
+    nativeVirtualKeyCode: 34,
+  });
+  await expect.element(root).toHaveAttribute("data-follow-mode", "paused");
+  await screen.getByTestId("follow-toggle").click();
+  await screen.getByTestId("follow-open").click();
+  expect(open).toHaveBeenCalledExactlyOnceWith(second.targets[0]);
+  await expect.element(root).toHaveAttribute("data-follow-mode", "paused");
+  await act(() => owner.publish(activity([first, second, third])));
+  await expect.element(view).toHaveTextContent("src/later-file.ts");
+});

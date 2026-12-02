@@ -82,6 +82,7 @@ function ObservedResource({
           <parts.ActionButton
             disabled={actions.canOpenResource?.(resource) === false}
             onClick={() => {
+              onUserInteraction();
               const result = actions.openResource(resource);
               if (result.status !== "completed") {
                 setFeedback({ observationId: observation?.id ?? null, status: "open-unavailable" });
@@ -102,7 +103,13 @@ function ObservedResource({
               : labels.attachUnavailable}
         </span>
       )}
-      <div className={styles.resourceBody} data-testid="follow-resource">
+      <div
+        className={styles.resourceBody}
+        data-testid="follow-resource"
+        onWheelCapture={onUserInteraction}
+        onPointerDownCapture={onUserInteraction}
+        onKeyDownCapture={onUserInteraction}
+      >
         <parts.ResourceView
           resource={resource}
           live={live}

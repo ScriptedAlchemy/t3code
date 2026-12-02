@@ -57,6 +57,9 @@ describe("device tool helpers", () => {
         platform: device.platform,
         openedAt: "2026-10-23T00:00:00Z",
       };
+      const unusedReadinessOperation = Effect.die(
+        "device_open checks readiness and opens through DeviceService",
+      );
       const stale: DeviceServiceState = {
         hostStatus: "ready",
         hostStatuses: { local: { status: "ready" } },
@@ -108,7 +111,22 @@ describe("device tool helpers", () => {
             Layer.mock(DeviceService.DeviceService)({
               list: Effect.succeed(stale),
               state: Effect.succeed(stale),
-              agentReadinessIfSupported: () => Effect.succeed(true),
+              agentReadinessIfSupported: () =>
+                Effect.succeed({
+                  hostId: device.hostId,
+                  nodePath: process.execPath,
+                  hub: { origin: "http://127.0.0.1:1" },
+                  agentDevice: null,
+                  helpers: { serveSimAxSettings: null, serveSimCli: null },
+                  devices: {
+                    list: unusedReadinessOperation,
+                    boot: () => unusedReadinessOperation,
+                    attach: () => unusedReadinessOperation,
+                    shutdown: () => unusedReadinessOperation,
+                    screenshot: () => unusedReadinessOperation,
+                  },
+                  run: () => unusedReadinessOperation,
+                }),
               open: () => Effect.succeed(session),
               agentTarget: () =>
                 Effect.succeed({ agentDeviceId: null, session: "session", args: [] }),

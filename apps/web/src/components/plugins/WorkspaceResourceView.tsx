@@ -563,29 +563,36 @@ function ScopedResource(props: WorkspaceResourceViewProps) {
 
 export function WorkspaceResourceView(props: WorkspaceResourceViewProps) {
   const host = useWorkspaceHost();
-  if (!host.resourceAllowed(props.resource))
-    return (
+  const gt = useGT();
+  let content: ReactNode;
+  if (!host.resourceAllowed(props.resource)) {
+    content = (
       <ResourceNotice>
         <T>This resource is outside the active workspace.</T>
       </ResourceNotice>
     );
-  if (
+  } else if (props.resource.kind === "file" && !host.canReadFiles) {
+    content = <ResourceNotice>{gt("File unavailable")}</ResourceNotice>;
+  } else if (
     (props.resource.kind === "preview" || props.resource.kind === "device") &&
     !host.canReadScreens
-  )
-    return (
+  ) {
+    content = (
       <ResourceNotice>
         <T>This screen is unavailable. Open its existing session to continue.</T>
       </ResourceNotice>
     );
+  } else {
+    content = <ScopedResource key={workspaceResourceKey(props.resource)} {...props} />;
+  }
   return (
     <div
-      className="flex min-h-0 flex-1 flex-col"
+      className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden"
       onWheelCapture={props.onUserInteraction}
       onPointerDownCapture={props.onUserInteraction}
       onKeyDownCapture={props.onUserInteraction}
     >
-      <ScopedResource key={workspaceResourceKey(props.resource)} {...props} />
+      {content}
     </div>
   );
 }

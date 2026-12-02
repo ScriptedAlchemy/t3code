@@ -25,6 +25,7 @@ const state = vi.hoisted(() => ({
   detailQuery: vi.fn(),
   preview: null as PreviewSessionSnapshot | null,
   browserSource: vi.fn(),
+  fileContents: "",
 }));
 
 function setup() {
@@ -33,6 +34,7 @@ function setup() {
   state.detailPending = false;
   state.detailQuery.mockClear();
   state.preview = null;
+  state.fileContents = "";
   state.browserSource.mockReset().mockReturnValue(() => () => undefined);
 }
 
@@ -80,6 +82,15 @@ vi.mock("~/state/entities", () => ({
   }),
   useThreadStatus: () => "live",
   useProject: () => ({ workspaceRoot: "/workspace" }),
+}));
+
+vi.mock("~/components/files/projectFilesQueryState", () => ({
+  useProjectFileQuery: () => ({
+    data: { contents: state.fileContents, truncated: false },
+    isFile: true,
+    isPending: false,
+    error: null,
+  }),
 }));
 
 vi.mock("~/state/queries", () => ({
@@ -224,6 +235,51 @@ describe("workspace source capture", () => {
     },
   );
 
+  it("reports inspection in the empty lower part of a short file's resource area", async () => {
+    setup();
+    const scope = { environmentId: "environment-a", projectId: "project-a", threadId: "thread-a" };
+    const resource: WorkspaceResource = {
+      kind: "file",
+      environmentId: scope.environmentId,
+      threadId: scope.threadId,
+      path: "src/short.ts",
+    };
+    state.fileContents = "const short = 1;\n";
+    const interact = vi.fn();
+    await getSyntaxHighlighterPromise("typescript");
+    await using screen = await render(
+      <WorkspaceHostContext
+        value={{
+          scope,
+          captures: createWorkspaceObservationOwner(scope),
+          connection: {},
+          canCapture: true,
+          canReadFiles: true,
+          canReadScreens: true,
+          resourceAllowed: () => true,
+        }}
+      >
+        <div className="h-100 w-100" data-testid="resource-space">
+          <WorkspaceResourceView resource={resource} live onUserInteraction={interact} />
+        </div>
+      </WorkspaceHostContext>,
+    );
+    const body = () =>
+      screen.container.querySelector("diffs-container")?.shadowRoot?.textContent ?? "";
+    await vi.waitFor(() => expect(body()).toContain("short"));
+    const bounds = screen.container
+      .querySelector<HTMLElement>('[data-testid="resource-space"]')!
+      .getBoundingClientRect();
+    const target = document.elementFromPoint(bounds.left + bounds.width / 2, bounds.bottom - 24);
+    expect(target).not.toBeNull();
+    target!.dispatchEvent(new WheelEvent("wheel", { bubbles: true, composed: true, deltaY: 80 }));
+    await vi.waitFor(() => expect(interact).toHaveBeenCalledTimes(1));
+    target!.dispatchEvent(
+      new KeyboardEvent("keydown", { bubbles: true, composed: true, key: "PageDown" }),
+    );
+    await vi.waitFor(() => expect(interact).toHaveBeenCalledTimes(2));
+  });
+
   it("reveals a source line without reporting a user interaction", async () => {
     setup();
     const scope = { environmentId: "environment-a", projectId: "project-a", threadId: "thread-a" };
@@ -274,7 +330,7 @@ describe("workspace source capture", () => {
     expect(interact).not.toHaveBeenCalled();
   });
 
-  it("freezes displayed bytes while paused, then replaces the capture on resume and revokes it on unmount", async () => {
+  it("freezes file bytes while paused, replaces the capture on resume and revokes it on read access loss", async () => {
     setup();
     const scope = { environmentId: "environment-a", projectId: "project-a", threadId: "thread-a" };
     const resource: WorkspaceResource = {
@@ -287,44 +343,44 @@ describe("workspace source capture", () => {
     const connection = {};
     const resourceAllowed = () => true;
     const observations = vi.fn<(observation: WorkspaceObservation | null) => void>();
-    const host = {
-      scope,
-      captures,
-      connection,
-      resourceAllowed,
-      canCapture: true,
-      canReadFiles: true,
-      canReadScreens: true,
-    };
     const current = { scope, connection, resourceAllowed, canAttach: true };
-    const view = (text: string, live: boolean) => (
-      <WorkspaceHostContext value={host}>
+    const view = (live: boolean, canReadFiles = true) => (
+      <WorkspaceHostContext
+        value={{
+          scope,
+          captures,
+          connection,
+          resourceAllowed,
+          canCapture: true,
+          canReadFiles,
+          canReadScreens: true,
+        }}
+      >
         <div className="flex h-100 flex-col">
-          <WorkspaceSourceSnapshot
+          <WorkspaceResourceView
             resource={resource}
-            name="example.ts"
-            label="Current workspace file"
-            snapshot={{ text, truncated: false }}
             live={live}
             onObservationChange={observations}
           />
         </div>
       </WorkspaceHostContext>
     );
+    state.fileContents = "const original = 1;\n";
     await getSyntaxHighlighterPromise("typescript");
-    await using screen = await render(view("const original = 1;\n", true));
+    await using screen = await render(view(true));
     const body = () =>
       screen.container.querySelector("diffs-container")?.shadowRoot?.textContent ?? "";
     await vi.waitFor(() => expect(body()).toContain("original"));
     const first = observations.mock.calls.at(-1)![0]!;
     expect(captures.resolve(first, current)).toMatchObject({ text: "const original = 1;\n" });
 
-    await screen.rerender(view("const changed = 2;\n", false));
+    state.fileContents = "const changed = 2;\n";
+    await screen.rerender(view(false));
     expect(body()).toContain("original");
     expect(body()).not.toContain("changed");
     expect(captures.resolve(first, current)).toMatchObject({ text: "const original = 1;\n" });
 
-    await screen.rerender(view("const changed = 2;\n", true));
+    await screen.rerender(view(true));
     await vi.waitFor(() => expect(body()).toContain("changed"));
     const latest = observations.mock.calls.at(-1)![0]!;
     expect(latest.id).not.toBe(first.id);
@@ -333,7 +389,11 @@ describe("workspace source capture", () => {
       reason: "stale-observation",
     });
     expect(captures.resolve(latest, current)).toMatchObject({ text: "const changed = 2;\n" });
-    await screen.unmount();
+
+    await screen.rerender(view(false, false));
+    expect(screen.container.querySelector("diffs-container")).toBeNull();
+    await expect.element(screen.getByText("File unavailable", { exact: true })).toBeVisible();
+    expect(observations).toHaveBeenLastCalledWith(null);
     expect(captures.resolve(latest, current)).toEqual({
       status: "refused",
       reason: "stale-observation",
