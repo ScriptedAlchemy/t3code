@@ -870,13 +870,15 @@ export interface ProviderAdapterV2SessionRuntime {
   readonly interruptTurn: (
     input: ProviderAdapterV2InterruptInput,
   ) => Effect.Effect<void, ProviderAdapterV2Error>;
-  readonly canInterruptTurnExact?: (
-    input: Omit<ProviderAdapterV2ExactInterruptInput, "isCurrent">,
-  ) => Effect.Effect<boolean, ProviderAdapterV2Error>;
-  /** Never retargets a later turn, restarts the runtime, or stops another turn's background work. */
-  readonly interruptTurnExact?: (
-    input: ProviderAdapterV2ExactInterruptInput,
-  ) => Effect.Effect<"interrupted" | "stale", ProviderAdapterV2Error>;
+  readonly exactInterrupt?: {
+    readonly canInterrupt: (
+      input: Omit<ProviderAdapterV2ExactInterruptInput, "isCurrent">,
+    ) => Effect.Effect<boolean, ProviderAdapterV2Error>;
+    /** Never retargets a later turn, restarts the runtime, or stops another turn's background work. */
+    readonly interrupt: (
+      input: ProviderAdapterV2ExactInterruptInput,
+    ) => Effect.Effect<"interrupted" | "stale", ProviderAdapterV2Error>;
+  };
   readonly stopSubagent?: (input: {
     readonly providerThread: OrchestrationV2ProviderThread;
     readonly nativeTaskId: string;
