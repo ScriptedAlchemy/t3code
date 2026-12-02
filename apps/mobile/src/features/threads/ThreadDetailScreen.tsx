@@ -150,6 +150,7 @@ import {
 import { editPendingThreadMessage } from "../../state/edit-pending-thread-message";
 import { environmentCatalog } from "../../connection/catalog";
 import { useThreadDevicePreviewCount } from "../../state/device";
+import { usePluginPreviewSessionCount } from "../../state/pluginPreviews";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat";
 import { useThreadServerBrowserTabCount } from "../../state/preview";
 import type { QueuedThreadMessage } from "../../state/thread-outbox-model";
@@ -458,6 +459,28 @@ function ThreadDetailBody(
     )
       return;
     navigation.navigate("ThreadDevicePreview", {
+      environmentId: props.environmentId,
+      threadId: props.selectedThread.id,
+    });
+  };
+  const pluginPreviewCount = usePluginPreviewSessionCount(
+    props.environmentId,
+    props.selectedThread.id,
+  );
+  const openPluginPreview = () => {
+    Keyboard.dismiss();
+    if (
+      openInspector(
+        { environmentId: props.environmentId, threadId: props.selectedThread.id },
+        {
+          type: "pluginPreview",
+          environmentId: props.environmentId,
+          threadId: props.selectedThread.id,
+        },
+      )
+    )
+      return;
+    navigation.navigate("ThreadPluginPreview", {
       environmentId: props.environmentId,
       threadId: props.selectedThread.id,
     });
@@ -943,6 +966,7 @@ function ThreadDetailBody(
     queuedCount > 0 ||
     agentsSegment !== null ||
     devicePreviewCount > 0 ||
+    pluginPreviewCount > 0 ||
     browserTabCount > 0;
   const selectedThreadFeed = props.selectedThreadFeed;
   // A palette message result opens the thread at that message: earlier
@@ -1699,6 +1723,11 @@ function ThreadDetailBody(
                     devicePreview={
                       devicePreviewCount > 0
                         ? { count: devicePreviewCount, onPress: openDevicePreview }
+                        : null
+                    }
+                    pluginPreview={
+                      pluginPreviewCount > 0
+                        ? { count: pluginPreviewCount, onPress: openPluginPreview }
                         : null
                     }
                     browserPreview={

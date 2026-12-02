@@ -5846,5 +5846,39 @@
   "eb6a2c177ac3f61e": "Retry policy reset",
   "14d32d0496a2f21e": "This thread's policy is unavailable. Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
   "9cf2d437a1a5dbbd": "The policy change was refused.",
-  "a64efb376227230b": "Reset zasad oczekuje na potwierdzenie"
+  "a64efb376227230b": "Reset zasad oczekuje na potwierdzenie",
+  "4f0cff428969866c": "Zamknij sesje podglądu",
+  "ee5ed3d2eee30abd": "Sesje podglądu",
+  "648545bb8945b547": "Brak sesji podglądu w tym wątku.",
+  "52fc1d74dcbd290e": "Podgląd wtyczki pojawia się tutaj, gdy agent udostępnia go z tego wątku.",
+  "dff140d5cd34b810": "Sesja zakończona",
+  "ed539c309e15c5fb": "Podgląd rozłączony",
+  "e337774c658f30b0": "Nie można wyświetlić podglądu",
+  "ed1bff963af166ae": "Bieżący obraz",
+  "52bb01c48bbeb05c": "Zatrzymaj",
+  "f0c47536adb7c64e": "Dotknij obrazu, aby spróbować ponownie.",
+  "fc144158def7b108": "{count, plural, =1 {Pokaż podgląd} other {Pokaż podglądy ({count})}}",
+  "7e37e69272532994": "Obejrzyj podglądy udostępnione przez wtyczki z tego wątku",
+  "f8fd522d42aaf78e": {
+    "t": "Plural",
+    "i": 1,
+    "d": {
+      "b": {
+        "singular": "Udostępniono jeden podgląd",
+        "other": {
+          "t": "C2",
+          "i": 2,
+          "c": [
+            {
+              "i": 3,
+              "k": "_gt_value_3",
+              "v": "v"
+            },
+            " udostępnione podglądy"
+          ]
+        }
+      },
+      "t": "p"
+    }
+  }
 }

@@ -5844,5 +5844,39 @@
   "eb6a2c177ac3f61e": "Retry policy reset",
   "14d32d0496a2f21e": "This thread's policy is unavailable. Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
   "9cf2d437a1a5dbbd": "The policy change was refused.",
-  "a64efb376227230b": "Bestätigung für das Zurücksetzen der Richtlinie steht aus"
+  "a64efb376227230b": "Bestätigung für das Zurücksetzen der Richtlinie steht aus",
+  "4f0cff428969866c": "Vorschau-Sitzungen schließen",
+  "ee5ed3d2eee30abd": "Vorschau-Sitzungen",
+  "648545bb8945b547": "Keine Vorschau-Sitzungen in diesem Thread.",
+  "52fc1d74dcbd290e": "Eine Plugin-Vorschau erscheint hier, während ein Agent eine aus diesem Thread teilt.",
+  "dff140d5cd34b810": "Sitzung beendet",
+  "ed539c309e15c5fb": "Verbindung zur Vorschau unterbrochen",
+  "e337774c658f30b0": "Vorschau kann nicht angezeigt werden",
+  "ed1bff963af166ae": "Aktuelle Aufnahme",
+  "52bb01c48bbeb05c": "Stoppen",
+  "f0c47536adb7c64e": "Tippe auf das Bild, um es erneut zu versuchen.",
+  "fc144158def7b108": "{count, plural, =1 {Vorschau ansehen} other {{count} Vorschauen ansehen}}",
+  "7e37e69272532994": "Vorschauen ansehen, die Plugins aus diesem Thread geteilt haben",
+  "f8fd522d42aaf78e": {
+    "t": "Plural",
+    "i": 1,
+    "d": {
+      "b": {
+        "singular": "Eine Vorschau geteilt",
+        "other": {
+          "t": "C2",
+          "i": 2,
+          "c": [
+            {
+              "i": 3,
+              "k": "_gt_value_3",
+              "v": "v"
+            },
+            " Vorschauen geteilt"
+          ]
+        }
+      },
+      "t": "p"
+    }
+  }
 }

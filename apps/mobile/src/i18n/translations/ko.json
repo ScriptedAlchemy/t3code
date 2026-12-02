@@ -5822,5 +5822,39 @@
   "eb6a2c177ac3f61e": "Retry policy reset",
   "14d32d0496a2f21e": "This thread's policy is unavailable. Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
   "9cf2d437a1a5dbbd": "The policy change was refused.",
-  "a64efb376227230b": "정책 초기화 확인 대기 중"
+  "a64efb376227230b": "정책 초기화 확인 대기 중",
+  "4f0cff428969866c": "미리 보기 세션 닫기",
+  "ee5ed3d2eee30abd": "미리 보기 세션",
+  "648545bb8945b547": "이 스레드에 미리 보기 세션이 없습니다.",
+  "52fc1d74dcbd290e": "에이전트가 이 스레드에서 미리 보기를 공유하면 여기에 표시됩니다.",
+  "dff140d5cd34b810": "세션 종료됨",
+  "ed539c309e15c5fb": "미리 보기 연결 끊김",
+  "e337774c658f30b0": "미리 보기를 표시할 수 없음",
+  "ed1bff963af166ae": "현재 관측 이미지",
+  "52bb01c48bbeb05c": "중지",
+  "f0c47536adb7c64e": "이미지를 탭하여 다시 시도하세요.",
+  "fc144158def7b108": "{count, plural, other {미리 보기 {count}개 보기}}",
+  "7e37e69272532994": "이 스레드에서 플러그인이 공유한 미리 보기를 확인합니다",
+  "f8fd522d42aaf78e": {
+    "t": "Plural",
+    "i": 1,
+    "d": {
+      "b": {
+        "singular": "미리 보기 1개 공유됨",
+        "other": {
+          "t": "C2",
+          "i": 2,
+          "c": [
+            {
+              "i": 3,
+              "k": "_gt_value_3",
+              "v": "v"
+            },
+            "개의 미리 보기 공유됨"
+          ]
+        }
+      },
+      "t": "p"
+    }
+  }
 }
