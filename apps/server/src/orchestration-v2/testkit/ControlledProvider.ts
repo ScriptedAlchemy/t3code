@@ -25,10 +25,12 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
     readonly beforeExact?: Effect.Effect<void>;
     readonly beforeGeneric?: Effect.Effect<void>;
     readonly failExact?: boolean;
+    readonly failExactFor?: number;
     readonly supportsExact?: boolean;
   } = {},
 ) {
   const driver = ProviderDriverKind.make("codex");
+  const exactFailuresLeft = yield* Ref.make(options.failExactFor ?? 0);
   const exactCalls = yield* Ref.make<
     ReadonlyArray<ProviderAdapter.ProviderAdapterV2ExactInterruptInput>
   >([]);
@@ -193,7 +195,11 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
                       if (!(yield* input.isCurrent)) return "stale" as const;
                       if (!matchesExecution(input)) return "stale" as const;
                       yield* Ref.update(exactCalls, (calls) => [...calls, input]);
-                      if (options.failExact === true) {
+                      const exhaustible =
+                        (yield* Ref.getAndUpdate(exactFailuresLeft, (left) =>
+                          Math.max(0, left - 1),
+                        )) > 0;
+                      if (options.failExact === true || exhaustible) {
                         return yield* new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
                           driver,
                           providerThreadId: input.providerThread.id,
