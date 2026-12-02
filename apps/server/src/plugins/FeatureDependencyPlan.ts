@@ -16,10 +16,17 @@ export interface FeatureDependencyPlan {
   readonly order: ReadonlyArray<string>;
   readonly plugins: ReadonlyArray<{
     readonly pluginId: string;
-    readonly unavailable?: string;
+    readonly unavailable?: UnavailableReason;
     readonly services: ReadonlyArray<PlannedFeatureService>;
   }>;
 }
+
+type UnavailableReason =
+  | "definition-unavailable"
+  | "dependency-cycle"
+  | `ambiguous-service:${string}`
+  | `missing-service:${string}`
+  | `unavailable-provider:${string}`;
 
 type Definition = Pick<
   FeaturePluginRelease,
@@ -38,7 +45,7 @@ export function planFeatureDependencies(
     string,
     Array<{ readonly pluginId: string; readonly localId: string }>
   >();
-  const unavailable = new Map<string, string>();
+  const unavailable = new Map<string, UnavailableReason>();
   for (const definition of ordered) {
     if (!available.has(definition.pluginId)) {
       unavailable.set(definition.pluginId, "definition-unavailable");

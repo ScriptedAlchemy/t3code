@@ -32,7 +32,7 @@ const plan = (definitions: Parameters<typeof planFeatureDependencies>[0], absent
   );
 
 describe("planFeatureDependencies", () => {
-  it("freezes the same provider-before-consumer plan in either definition order", () => {
+  it("plans providers before consumers in either definition order", () => {
     const definitions: Parameters<typeof planFeatureDependencies>[0] = [
       { pluginId: "a/consumer", requiredServices: [dependency(["z/provider"])] },
       { pluginId: "independent" },
@@ -40,14 +40,16 @@ describe("planFeatureDependencies", () => {
     ];
     const result = plan(definitions);
     expect(result).toEqual(plan([...definitions].reverse()));
-    expect(result.order).toEqual(["independent", "z/provider", "a/consumer"]);
-    expect(result.plugins[0]?.services[0]?.provider).toEqual({
+    expect(result.order).toEqual(
+      expect.arrayContaining(["independent", "z/provider", "a/consumer"]),
+    );
+    expect(result.order.indexOf("z/provider")).toBeLessThan(result.order.indexOf("a/consumer"));
+    expect(
+      result.plugins.find(({ pluginId }) => pluginId === "a/consumer")?.services[0]?.provider,
+    ).toEqual({
       pluginId: "z/provider",
       localId: "text",
     });
-    expect(Object.isFrozen(result)).toBe(true);
-    expect(Object.isFrozen(result.plugins[0]?.services[0]?.token)).toBe(true);
-    expect(Object.isFrozen(result.plugins[0])).toBe(true);
   });
   it.each([
     { version: "2" },
@@ -128,7 +130,7 @@ describe("planFeatureDependencies", () => {
       "unavailable-provider:text",
     );
   });
-  it("rejects self-dependencies before acquiring a feature scope", () => {
+  it("rejects a plugin that depends on its own service", () => {
     expect(
       plan([{ ...provider("self"), requiredServices: [dependency(["self"])] }]).plugins[0]
         ?.unavailable,

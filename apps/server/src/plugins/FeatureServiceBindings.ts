@@ -4,6 +4,7 @@ import {
   FeatureServiceInvocation,
   featureServiceKey,
   type FeatureServiceImplementation,
+  type FeatureServiceScope,
   type FeatureServices,
 } from "@t3tools/plugin-api/feature-services";
 import * as Cause from "effect/Cause";
@@ -36,7 +37,6 @@ class ServiceHandlerError extends Schema.TaggedError<
 }) {}
 
 const isServiceError = Schema.is(FeatureServiceError);
-const scopeRank = { environment: 0, project: 1, thread: 2 } as const;
 
 function compileService(definition: ActivatedFeatureService["definition"]) {
   return {
@@ -78,23 +78,33 @@ export function bindFeatureServices(input: {
           // This check runs before requesting invocation context, including during activation.
           if (!isCurrent()) return yield* new FeatureServiceError({ reason: "unavailable" });
           const invocation = yield* FeatureServiceInvocation;
+          const callerScope = invocation.scope;
           if (
-            invocation.scope.environmentId !== input.environmentId ||
+            callerScope.environmentId !== input.environmentId ||
             invocation.pluginId !== input.pluginId
           )
             return yield* new FeatureServiceError({ reason: "unavailable" });
-          if (scopeRank[scopeType] > scopeRank[invocation.scope.type])
-            return yield* new FeatureServiceError({ reason: "incompatible" });
-          const scope = Object.freeze({
-            type: scopeType,
-            environmentId: input.environmentId,
-            ...(scopeType !== "environment" && "projectId" in invocation.scope
-              ? { projectId: invocation.scope.projectId }
-              : {}),
-            ...(scopeType === "thread" && "threadId" in invocation.scope
-              ? { threadId: invocation.scope.threadId }
-              : {}),
-          }) as FeatureServiceInvocation["Service"]["scope"];
+          const { environmentId } = callerScope;
+          let scope: FeatureServiceScope;
+          switch (scopeType) {
+            case "environment":
+              scope = { type: "environment", environmentId };
+              break;
+            case "project":
+              if (callerScope.type === "environment")
+                return yield* new FeatureServiceError({ reason: "incompatible" });
+              scope = { type: "project", environmentId, projectId: callerScope.projectId };
+              break;
+            case "thread":
+              if (callerScope.type !== "thread")
+                return yield* new FeatureServiceError({ reason: "incompatible" });
+              scope = {
+                type: "thread",
+                environmentId,
+                projectId: callerScope.projectId,
+                threadId: callerScope.threadId,
+              };
+          }
           const execute = Effect.gen(function* () {
             if (!isCurrent()) return yield* new FeatureServiceError({ reason: "unavailable" });
             const decoded = yield* codecs
@@ -105,7 +115,7 @@ export function bindFeatureServices(input: {
             const result = yield* Effect.suspend(() => service.handle(decoded)).pipe(
               Effect.mapError((cause) => new ServiceHandlerError({ cause })),
               Effect.provideService(FeatureServiceInvocation, {
-                scope,
+                scope: Object.freeze(scope),
                 principal: invocation.principal,
                 pluginId: identity.pluginId,
                 consumerPluginId: input.pluginId,
