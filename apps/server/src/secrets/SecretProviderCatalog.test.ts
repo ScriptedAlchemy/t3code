@@ -211,6 +211,54 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))(
     );
 
     it.effect(
+      "skips a vault whose configuration decoder fails and still reads the other accounts",
+      () =>
+        Effect.gen(function* () {
+          const broken = SecretProviderId.make("broken");
+          const enabled = remote().secretProviderPlugin;
+          const provider = enabled.providers[0]!;
+          const configSchema = Schema.Struct({
+            account: Schema.String.check(
+              Schema.makeFilter((account) => {
+                if (account === "broken") throw new Error("synthetic-vault-diagnostic");
+                return true;
+              }),
+            ),
+          });
+          const answers = yield* Effect.gen(function* () {
+            const catalog = yield* Catalog.SecretProviderCatalog;
+            const resolver = yield* Resolver.make({
+              drivers: catalog.drivers,
+              isAvailable: catalog.isAvailable,
+              secretProviders: Effect.succeed({
+                ...configured,
+                [broken]: { kind, label: "Broken", config: { account: "broken" } },
+              }),
+            });
+            return yield* resolver.read([{ ...reference, provider: broken }, reference]);
+          }).pipe(
+            Effect.provide(
+              Catalog.layerFromSelection(selection(), async () => ({
+                secretProviderPlugin: {
+                  ...enabled,
+                  providers: [
+                    {
+                      ...provider,
+                      driver: {
+                        ...provider.driver,
+                        definition: { ...provider.driver.definition, configSchema },
+                      },
+                    },
+                  ],
+                },
+              })),
+            ),
+          );
+          expect(answers).toEqual([undefined, "value"]);
+        }).pipe(Effect.provide(testConfig())),
+    );
+
+    it.effect(
       "fails malformed driver responses closed and never serves cached values after catalog scope closes",
       () =>
         Effect.gen(function* () {
