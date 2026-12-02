@@ -10,6 +10,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   AuthSessionId,
+  McpServerName,
   ProjectId,
   ProviderInstanceId,
   SecretProviderId,
@@ -239,7 +240,19 @@ const assertApprovalBinding = Effect.fn("OnePasswordProof.approval")(function* (
         status = "saved";
       }),
     );
-    const delivery = { approvalId, ref, projectId, delivery: "secretRef", caller } as const;
+    const delivery = {
+      approvalId,
+      ref,
+      projectId,
+      delivery: "secretRef",
+      caller,
+      destination: {
+        kind: "mcp-server",
+        projectId: null,
+        name: McpServerName.make("federated-onepassword-check"),
+        target: "https://onepassword.example.test/mcp",
+      },
+    } as const;
     const before = yield* calls;
     const refused = yield* broker
       .deliver(

@@ -1,6 +1,7 @@
 import type {
   PluginCommandError,
   PluginOperationError,
+  PluginSubscriptionError,
   ThreadPolicyOperationError,
   ThreadPolicyRebindResult,
   ThreadPolicyRecoveryResult,
@@ -21,6 +22,15 @@ export interface FeatureScope {
 }
 
 export type FeatureFailureCode = PluginOperationError["code"] | "cancelled";
+
+export type FeatureSubscriptionResult =
+  | { readonly ok: true; readonly value: void }
+  | {
+      readonly ok: false;
+      readonly code: FeatureFailureCode | PluginSubscriptionError["code"];
+      readonly retryable: boolean;
+      readonly pluginError?: Error;
+    };
 
 export type FeatureResult<Output, Error> =
   | { readonly ok: true; readonly value: Output }
@@ -123,7 +133,7 @@ export interface FeatureClient {
     identity: FeaturePluginIdentity,
     subscription: FeatureSubscription<State>,
     options: FeatureSubscriptionOptions<State>,
-  ) => Promise<FeatureResult<void, never>>;
+  ) => Promise<FeatureSubscriptionResult>;
   readonly commandAvailability: (
     identity: FeaturePluginIdentity,
     domainId: string,

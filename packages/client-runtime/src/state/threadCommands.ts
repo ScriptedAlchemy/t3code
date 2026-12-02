@@ -289,6 +289,10 @@ export function createThreadEnvironmentAtoms<R, E>(
       tag: ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy,
       label: "environment-data:commands:thread:recover-policy",
     }),
+    recoverPolicyReceipt: createEnvironmentRpcCommand(runtime, {
+      tag: ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicy,
+      label: "environment-data:commands:thread:recover-policy-receipt",
+    }),
     delete: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:delete",
       execute: deleteThread,
@@ -650,6 +654,11 @@ export function createThreadEnvironmentAtoms<R, E>(
     runtime,
     send: (registry, request) =>
       commands.recoverPolicy.run(registry, {
+        environmentId: request.scope.environmentId,
+        input: request,
+      }),
+    lookup: (registry, request) =>
+      commands.recoverPolicyReceipt.run(registry, {
         environmentId: request.scope.environmentId,
         input: request,
       }),

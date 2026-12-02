@@ -9,8 +9,8 @@ import {
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import type {
   FeatureAvailability,
-  FeatureResult,
   FeatureScope,
+  FeatureSubscriptionResult,
 } from "@t3tools/plugin-api/feature-client";
 import type {
   FeatureSubscription,
@@ -106,11 +106,7 @@ export const watchFeatureSubscription = Effect.fn("FeatureClient.watch")(functio
   identity: FeaturePluginIdentity,
   subscription: FeatureSubscription<State>,
   options: WatchOptions<State>,
-): Effect.fn.Return<
-  FeatureResult<void, never>,
-  never,
-  EnvironmentSupervisor.EnvironmentSupervisor
-> {
+): Effect.fn.Return<FeatureSubscriptionResult, never, EnvironmentSupervisor.EnvironmentSupervisor> {
   const failure = (code: FeatureSubscriptionFailure["code"], retryable = false) =>
     new FeatureSubscriptionFailure({ code, retryable });
   const execute = Effect.scoped(
