@@ -17017,7 +17017,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
     }
     for (const event of plan.events) {
-      if (event.type === "thread.created") {
+      if (event.type === "thread.created" && !policyPins.has(event.threadId)) {
         policyPins.set(
           event.threadId,
           yield* resolveThreadPolicy(event.threadId, threadPolicyBindingOf(event.payload)),
