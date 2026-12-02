@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  BUILTIN_CHAT_POLICY_BINDING,
+  EventId,
   type ThreadPullRequestLink,
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
@@ -107,6 +109,42 @@ const emptyProjection = {
 } as OrchestrationV2ThreadProjection;
 
 describe("applyOrchestrationV2ProjectionEvent", () => {
+  it("keeps a selected policy when later background events carry an old thread copy", () => {
+    const binding = {
+      kind: { pluginId: "example/review", localId: "review", contractVersion: "1" },
+      configVersion: 1,
+      config: { label: "Review" },
+      revision: 2,
+    };
+    const selected = applyOrchestrationV2ProjectionEvent(emptyProjection, {
+      id: EventId.make("policy-bound"),
+      type: "thread.policy-bound",
+      threadId,
+      occurredAt: now,
+      payload: { previousBinding: BUILTIN_CHAT_POLICY_BINDING, binding },
+    });
+    expect(selected?.thread.policyBinding).toEqual(binding);
+    for (const type of [
+      "thread.metadata-updated",
+      "thread.pull-request-synced",
+      "thread.visited",
+    ] as const) {
+      const next = applyOrchestrationV2ProjectionEvent(selected, {
+        id: EventId.make(`policy-stale-copy:${type}`),
+        type,
+        threadId,
+        occurredAt: now,
+        payload: {
+          ...emptyProjection.thread,
+          title: "New title",
+          policyBinding: BUILTIN_CHAT_POLICY_BINDING,
+        },
+      });
+      expect(next?.thread.policyBinding).toEqual(binding);
+      expect(next?.thread.title).toBe("New title");
+    }
+  });
+
   it("applies a compact PR sync without replacing other links or thread metadata", () => {
     const link = (number: number): ThreadPullRequestLink => ({
       host: "github.com",

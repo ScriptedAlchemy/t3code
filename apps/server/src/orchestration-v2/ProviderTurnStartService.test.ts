@@ -28,6 +28,7 @@ import {
   ProjectId,
   EnvironmentId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  type ThreadPolicyBinding,
   type OrchestrationV2Checkpoint,
   type OrchestrationV2ThreadProjection,
   type OrchestrationV2TurnItem,
@@ -78,6 +79,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
 import * as ContextDeliveryStore from "../plugins/ContextDeliveryStore.ts";
 import * as ContextRegistry from "../plugins/ContextRegistry.ts";
+import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
@@ -145,6 +147,7 @@ function startWithMissingWorktree(
       projectId: ProjectId.make("project_provider_turn_start_projection_failure"),
       branch: "feature/restore",
       worktreePath,
+      deletedAt: null,
       lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: threadId },
     },
     runs: [
@@ -320,7 +323,13 @@ it.each([
   { label: "a relative path", worktreePath: "project/feature-restore", recreated: false },
 ])("recreates a missing worktree only at the managed location: $label", async (input) => {
   const harness = startWithMissingWorktree(input.worktreePath, input.realPaths);
-  await harness.start;
+  const error = await harness.start;
+  let cause = error.cause;
+  while (ProviderTurnStart.isProviderTurnStartError(cause)) cause = cause.cause;
+  expect(cause).toMatchObject({
+    _tag: "ProjectionStoreReadError",
+    cause: "simulated inherited-background projection failure",
+  });
   expect(harness.createWorktree).toHaveBeenCalledTimes(input.recreated ? 1 : 0);
 });
 
@@ -484,6 +493,8 @@ it.each([
 function makeLocalCommandHarness(input: {
   readonly text: string;
   readonly featureContext?: ContextCoordinator.ContextCoordinator["Service"];
+  readonly policyBinding?: ThreadPolicyBinding;
+  readonly threadPolicies?: ThreadPolicyRegistry.ThreadPolicyRegistry["Service"];
   readonly manualContinuation?: boolean;
   readonly nativeResumeUnsupported?: boolean;
   readonly steeringRestart?: boolean;
@@ -608,6 +619,7 @@ function makeLocalCommandHarness(input: {
   };
   let projection: OrchestrationV2ThreadProjection = {
     thread: {
+      ...(input.policyBinding === undefined ? {} : { policyBinding: input.policyBinding }),
       id: threadId,
       activeProviderThreadId: providerThreadId,
       projectId: ProjectId.make("project-native-account-command"),
@@ -1377,6 +1389,9 @@ function makeLocalCommandHarness(input: {
   const layer = ProviderTurnStart.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
+        input.threadPolicies === undefined
+          ? Layer.empty
+          : Layer.succeed(ThreadPolicyRegistry.ThreadPolicyRegistry, input.threadPolicies),
         input.featureContext === undefined
           ? Layer.empty
           : Layer.succeed(ContextCoordinator.ContextCoordinator, input.featureContext),
@@ -1508,6 +1523,67 @@ function makeLocalCommandHarness(input: {
     }).pipe(Effect.provide(layer)),
   };
 }
+
+effectIt.effect.each(["ready", "missing-code", "unloaded", "rebound"] as const)(
+  "fences the selected thread policy at provider start: %s",
+  (change) =>
+    Effect.gen(function* () {
+      const binding: ThreadPolicyBinding = {
+        kind: { pluginId: "example/thread-kind", localId: "review", contractVersion: "1" },
+        configVersion: 1,
+        config: { label: "review" },
+        revision: 3,
+      };
+      let live = true;
+      let changeBinding = () => {};
+      const registry = ThreadPolicyRegistry.ThreadPolicyRegistry.of({
+        configure: () => Effect.void,
+        ready: Effect.void,
+        finish: Effect.void,
+        register: () => Effect.void,
+        resolve: (selected) =>
+          Effect.succeed({
+            binding: selected,
+            releaseId: "review-1",
+            generation: "review-generation-1",
+            isCurrent: () => live,
+          }),
+      });
+      const coordinator = ContextCoordinator.ContextCoordinator.of({
+        hasContributors: () => Effect.succeed(true),
+        checkReplay: () => Effect.void,
+        deliver: (_input, send) =>
+          Effect.gen(function* () {
+            if (change === "unloaded") live = false;
+            if (change === "rebound") changeBinding();
+            return yield* send("REVIEW_CONTEXT");
+          }),
+        dropped: () => Effect.void,
+      });
+      const harness = makeLocalCommandHarness({
+        text: "Review the source.",
+        sideChat: { contextRun: "current" },
+        policyBinding: binding,
+        ...(change === "missing-code" ? {} : { threadPolicies: registry }),
+        featureContext: coordinator,
+      });
+      changeBinding = () => {
+        const projection = harness.projection();
+        harness.setProjection({
+          ...projection,
+          thread: { ...projection.thread, policyBinding: { ...binding, revision: 4 } },
+        });
+      };
+      const result = yield* harness.start.pipe(Effect.result);
+      expect(harness.startTurn).toHaveBeenCalledTimes(change === "ready" ? 1 : 0);
+      if (change === "missing-code") {
+        expect(result._tag).toBe("Failure");
+        expect(harness.open).not.toHaveBeenCalled();
+        expect(harness.projection().runs.at(-1)?.status).toBe("starting");
+      }
+      expect(harness.projection().thread.policyBinding?.kind).toEqual(binding.kind);
+    }),
+);
 
 effectIt.effect("sends side-chat and scoped federated context with the user prompt", () =>
   Effect.gen(function* () {

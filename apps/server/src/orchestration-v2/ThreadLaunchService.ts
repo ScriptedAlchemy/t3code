@@ -66,6 +66,7 @@ import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import type * as Orchestrator from "./Orchestrator.ts";
+import type { ThreadPolicySelection } from "@t3tools/contracts";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { DispatchModeLimit } from "./DispatchModeLimit.ts";
@@ -103,6 +104,7 @@ export interface ThreadLaunchInitialMessage {
 }
 
 export interface ThreadLaunchInput {
+  readonly policySelection?: ThreadPolicySelection;
   readonly commandId: CommandId;
   readonly threadId?: ThreadId;
   readonly reuseExistingThread?: boolean;
@@ -1460,6 +1462,13 @@ const make = Effect.gen(function* () {
 
   const launch: ThreadLaunchService["Service"]["launch"] = Effect.fn("ThreadLaunchService.launch")(
     function* (request) {
+      if (request.reuseExistingThread === true && request.policySelection !== undefined) {
+        return yield* mapError(
+          request,
+          "update-thread",
+          request.threadId,
+        )("Change a thread policy with thread.policy.rebind before reusing the thread.");
+      }
       // Scratch has no Git repository. Normalize before folder allocation so
       // durable preparation and retries use the thread's own Scratch folder.
       const input: ThreadLaunchInput =
@@ -1583,6 +1592,9 @@ const make = Effect.gen(function* () {
               })
             : threads.dispatch({
                 type: "thread.create",
+                ...(input.policySelection === undefined
+                  ? {}
+                  : { policySelection: input.policySelection }),
                 commandId: input.commandId,
                 threadId: candidateThreadId,
                 projectId: input.projectId,

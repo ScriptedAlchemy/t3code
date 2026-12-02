@@ -300,6 +300,8 @@ export interface EffectOutboxV2Shape {
     readonly threadId: ThreadId;
     readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
     readonly reason: string;
+    /** Only effects a worker deferred (policy wait, backoff); a claimable one still records its outcome. */
+    readonly deferredOnly?: true;
   }) => Effect.Effect<ReadonlyArray<string>, EffectOutboxError>;
   readonly signalCancellations: (effectIds: ReadonlyArray<string>) => Effect.Effect<void>;
   readonly awaitCancellation: (effectId: string) => Effect.Effect<void>;
@@ -326,7 +328,9 @@ export interface EffectOutboxV2Shape {
   /** Persist settlement in the caller's transaction; notify only after its commit. */
   readonly succeedFenced: (fence: EffectClaimFence) => Effect.Effect<boolean, EffectOutboxError>;
   readonly notifySettled: (effectIds: ReadonlyArray<string>) => Effect.Effect<void>;
-  readonly deferFenced: (fence: EffectClaimFence) => Effect.Effect<boolean, EffectOutboxError>;
+  readonly deferFenced: (
+    fence: EffectClaimFence & { readonly delayMs?: number },
+  ) => Effect.Effect<boolean, EffectOutboxError>;
   readonly succeed: (input: {
     readonly effectId: string;
     readonly workerId: string;
@@ -636,7 +640,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
           ),
         ),
       cancelUnsettled: Effect.fn("EffectOutbox.cancelUnsettled")(
-        function* ({ threadId, effectTypes, reason }) {
+        function* ({ threadId, effectTypes, reason, deferredOnly }) {
           if (effectTypes.length === 0) return [];
           const now = DateTime.formatIso(yield* DateTime.now);
           const rows = yield* sql<{ readonly effect_id: string }>`
@@ -648,7 +652,11 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
               updated_at = ${now},
               last_error = ${reason}
             WHERE thread_id = ${threadId}
-              AND status IN ('pending', 'running')
+              AND ${
+                deferredOnly
+                  ? sql`status = 'pending' AND available_at > ${now}`
+                  : sql`status IN ('pending', 'running')`
+              }
               AND effect_type IN ${sql.in(effectTypes)}
             RETURNING effect_id
           `;
@@ -892,13 +900,20 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         if (effectIds.length > 0) yield* notifyAvailable(effectIds.length);
       }),
       deferFenced: Effect.fn("EffectOutbox.deferFenced")(
-        function* ({ effectId, workerId, attemptCount }) {
-          const now = DateTime.formatIso(yield* DateTime.now);
+        function* ({ effectId, workerId, attemptCount, delayMs = 0 }) {
+          const currentTime = yield* DateTime.now;
+          const now = DateTime.formatIso(currentTime);
+          const availableAt = DateTime.formatIso(
+            DateTime.add(currentTime, { milliseconds: Math.max(0, delayMs) }),
+          );
           const rows = yield* sql`
             UPDATE orchestration_v2_effect_outbox
             SET status = 'pending', lease_owner = NULL, attempt_count = attempt_count - 1,
-              updated_at = ${now}, last_error = NULL
-            WHERE effect_id = ${effectId} AND effect_type = 'plugin.task' AND status = 'running'
+              available_at = ${availableAt}, updated_at = ${now}, last_error = NULL
+            WHERE effect_id = ${effectId}
+              AND effect_type IN ('plugin.task', 'provider-turn.start', 'provider-turn.steer',
+                'provider-turn.restart', 'provider-session.detach', 'provider-runtime.continue')
+              AND status = 'running'
               AND lease_owner = ${workerId} AND attempt_count = ${attemptCount}
             RETURNING effect_id
           `;

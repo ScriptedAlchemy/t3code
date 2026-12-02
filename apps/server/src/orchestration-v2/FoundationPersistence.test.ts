@@ -2709,6 +2709,68 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
     }),
   );
 
+  it.effect(
+    "defers policy-blocked provider work without spending attempts and still permits Stop",
+    () =>
+      Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const id = "effect:foundation-policy-defer";
+        const threadId = ThreadId.make("thread:foundation-policy-defer");
+        const workerId = "worker:foundation-policy-defer";
+        yield* outbox.enqueue([
+          {
+            id,
+            commandId: CommandId.make("command:foundation-policy-defer"),
+            threadId,
+            request: {
+              type: "provider-turn.start",
+              runId: RunId.make("run:foundation-policy-defer"),
+            },
+          },
+        ]);
+        const claimed = yield* outbox.claimNext({ workerId });
+        assert.isTrue(Option.isSome(claimed));
+        if (Option.isNone(claimed)) return;
+        assert.equal(claimed.value.attemptCount, 1);
+        assert.isFalse(
+          yield* outbox.deferFenced({
+            effectId: id,
+            workerId: "other-worker",
+            attemptCount: 1,
+            delayMs: 30_000,
+          }),
+        );
+        assert.isTrue(
+          yield* outbox.deferFenced({ effectId: id, workerId, attemptCount: 1, delayMs: 30_000 }),
+        );
+        const pending = yield* outbox.get(id);
+        assert.isTrue(Option.isSome(pending));
+        if (Option.isNone(pending)) return;
+        assert.equal(pending.value.status, "pending");
+        assert.equal(pending.value.attemptCount, 0);
+        assert.isTrue(Option.isNone(yield* outbox.claimNext({ workerId })));
+        yield* TestClock.adjust("30 seconds");
+        const resumed = yield* outbox.claimNext({ workerId });
+        assert.isTrue(Option.isSome(resumed));
+        if (Option.isNone(resumed)) return;
+        assert.equal(resumed.value.attemptCount, 1);
+        assert.isTrue(
+          yield* outbox.deferFenced({ effectId: id, workerId, attemptCount: 1, delayMs: 30_000 }),
+        );
+        assert.deepEqual(
+          yield* outbox.cancelUnsettled({
+            threadId,
+            effectTypes: ["provider-turn.start"],
+            reason: "Thread stopped.",
+          }),
+          [id],
+        );
+        const stopped = yield* outbox.get(id);
+        assert.isTrue(Option.isSome(stopped));
+        if (Option.isSome(stopped)) assert.equal(stopped.value.status, "cancelled");
+      }),
+  );
+
   it.effect("allows only one worker to claim an available effect", () =>
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;

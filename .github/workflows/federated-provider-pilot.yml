@@ -13,6 +13,7 @@ on:
         codex/federated-domain-transactions,
         codex/federated-feature-operations,
         codex/federated-feature-subscriptions,
+        codex/federated-context-pipeline,
       ]
     paths:
       - .github/workflows/federated-provider-pilot.yml
@@ -36,6 +37,7 @@ on:
       - apps/server/scripts/check-feature-scoring-runtime.ts
       - apps/server/scripts/check-feature-index-runtime.ts
       - apps/server/scripts/check-feature-context-runtime.ts
+      - apps/server/scripts/check-thread-policy-runtime.ts
       - apps/server/scripts/seed-feature-scoring-smoke.ts
       - apps/server/src/mcp/**
       - apps/server/src/auth/RpcAuthorization*
@@ -47,6 +49,9 @@ on:
       - apps/server/src/persistence/Migrations/122_FeatureDomainTransactions.ts
       - apps/server/src/persistence/Migrations/123_FeatureFinalizationContributions.ts
       - apps/server/src/persistence/Migrations/124_FeatureContextDeliveries.ts
+      - apps/server/src/persistence/Migrations/125_ThreadPolicyBindings*
+      - apps/server/src/orchestration-v2/ThreadPolicyProjection*
+      - apps/server/src/orchestration-v2/ThreadPolicy.integration.test.ts
       - apps/server/src/orchestration-v2/ContextHandoffDelivery*
       - apps/server/src/orchestration-v2/ProviderTurnStartService*
       - apps/server/src/orchestration-v2/ProviderTurnControlService*
@@ -56,9 +61,16 @@ on:
       - apps/server/src/orchestration-v2/PluginTaskWorker*
       - apps/server/src/orchestration-v2/EventSink*
       - apps/server/src/orchestration-v2/Orchestrator*
+      - apps/server/src/orchestration-v2/ProjectionStore*
+      - apps/server/src/orchestration-v2/ThreadLaunch*
+      - apps/server/src/orchestration-v2/ThreadFork*
+      - apps/server/src/orchestration-v2/ThreadManagement*
+      - apps/server/src/orchestration-v2/ThreadMessageIntake*
+      - apps/server/src/orchestration-v2/UserFacingErrors*
       - apps/server/src/orchestration-v2/runtimeLayer.ts
       - apps/server/src/orchestration-v2/testkit/ProviderReplayHarness.ts
       - apps/server/src/provider/**
+      - apps/server/src/relay/AgentAwarenessRelay*
       - apps/server/src/usage/**
       - apps/server/src/server.ts
       - apps/server/src/ws.ts
@@ -92,6 +104,11 @@ on:
       - packages/client-runtime/src/providerPlugins*
       - packages/client-runtime/src/registry/**
       - packages/client-runtime/src/state/server.ts
+      - packages/client-runtime/src/operations/commands.ts
+      - packages/client-runtime/src/state/threadCommands.ts
+      - packages/client-runtime/src/state/runtime.ts
+      - packages/client-runtime/src/state/commandPermissions*
+      - packages/client-runtime/src/state/orchestrationV2Projection*
       - packages/client-runtime/src/rpc/session*
       - packages/client-runtime/src/rpc/featureOperations*
       - packages/client-runtime/src/rpc/featureCommands*
@@ -165,7 +182,45 @@ jobs:
           install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/evals...
 
       - name: Typecheck the affected packages
+        id: typecheck
         run: vp run --concurrency-limit 1 --filter t3 --filter @t3tools/web --filter @t3tools/desktop --filter @t3tools/client-runtime --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/plugin-api --filter @t3tools/scripts --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress --filter @t3tools/contracts --filter @t3tools/evals typecheck --pretty false
+
+      - name: Diagnose a failed typecheck with the pinned sibling compiler
+        if: failure() && steps.typecheck.outcome == 'failure'
+        timeout-minutes: 5
+        shell: bash
+        run: |
+          diagnostic_log="$RUNNER_TEMP/federated-plugin-typecheck.log"
+          if vp run --last-details > "$diagnostic_log" 2>&1; then
+            details_status=0
+          else
+            details_status=$?
+          fi
+          printf 'Task detail command exit status: %s\n\n' "$details_status" >> "$diagnostic_log"
+          compiler_status=0
+          for project in evals apps/server; do
+            printf '\nSibling compiler project: %s\n' "$project" >> "$diagnostic_log"
+            if node_modules/.bin/effect-tsgo tsc@7.1.0-beta --noEmit --pretty false -p "$project/tsconfig.json" >> "$diagnostic_log" 2>&1; then
+              project_status=0
+            else
+              project_status=$?
+              compiler_status=$project_status
+            fi
+            printf '\nSibling compiler exit status: %s\n' "$project_status" >> "$diagnostic_log"
+          done
+          cat "$diagnostic_log"
+          if [ "$compiler_status" -ne 0 ]; then
+            exit "$compiler_status"
+          fi
+          exit "$details_status"
+
+      - name: Upload failed typecheck diagnostics
+        if: failure() && steps.typecheck.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: federated-plugin-typecheck
+          path: ${{ runner.temp }}/federated-plugin-typecheck.log
+          if-no-files-found: error
 
       - name: Build the Node and browser remotes
         run: vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
@@ -182,6 +237,10 @@ jobs:
       - name: Test plugin release compatibility and ownership
         run: vp run --filter @t3tools/plugin-api test
 
+      - name: Test persisted thread policy wire contracts
+        working-directory: packages/contracts
+        run: vp test run --config ../../vite.config.ts src/threadPolicy.test.ts
+
       - name: Test server catalog, hydration, installation, and usage
         working-directory: apps/server
         run: >-
@@ -197,6 +256,13 @@ jobs:
           src/plugins/FeatureResources.test.ts
           src/plugins/ContextCoordinator.test.ts
           src/plugins/ContextDeliveryStore.test.ts
+          src/plugins/ThreadPolicyRegistry.test.ts
+          src/orchestration-v2/ThreadPolicyProjection.test.ts
+          src/orchestration-v2/ThreadPolicy.integration.test.ts
+          src/orchestration-v2/UserFacingErrors.test.ts
+          src/mcp/threadAccess.test.ts
+          src/relay/AgentAwarenessRelay.test.ts
+          src/persistence/Migrations/125_ThreadPolicyBindings.test.ts
           src/orchestration-v2/ProviderTurnStartService.test.ts
           src/orchestration-v2/ProviderTurnControlService.test.ts
           src/orchestration-v2/ContextHandoffDelivery.test.ts
@@ -232,6 +298,8 @@ jobs:
           src/rpc/featureOperations.test.ts
           src/rpc/featureCommands.test.ts
           src/rpc/featureSubscriptions.test.ts
+          src/state/commandPermissions.test.ts
+          src/state/orchestrationV2Projection.test.ts
 
       - name: Test workspace ownership and third-party notices
         working-directory: scripts
@@ -328,6 +396,10 @@ jobs:
       - name: Load independent context contributors and revalidate their scoped sources
         timeout-minutes: 3
         run: node apps/server/scripts/check-feature-context-runtime.ts
+
+      - name: Persist selected thread policies through unavailable and restored remote activations
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-thread-policy-runtime.ts
 
       - name: Load the selected Grok Node release and verify host service identity
         timeout-minutes: 3

@@ -23,6 +23,12 @@ import {
   legacyThreadPullRequestKey,
 } from "../sourceControl/threadPullRequests.ts";
 import {
+  BUILTIN_CHAT_POLICY_BINDING,
+  ThreadPolicyRefusal,
+  threadPolicyBindingOf,
+  type ThreadPolicyBinding,
+  type ThreadPolicyHistoryInput,
+  type ThreadPolicyState,
   ORCHESTRATION_V2_WORKSPACE_PREPARATION_FAILURE_CODE,
   type ChatAttachment,
   CommandId,
@@ -180,6 +186,7 @@ import { withCommandMetrics } from "../observability/Metrics.ts";
 import type { OrchestrationEffectRequestV2, PendingOrchestrationEffectV2 } from "./EffectOutbox.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
+import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import {
   DispatchModeLimit,
   exceededDispatchModeLimit,
@@ -341,6 +348,18 @@ export class OrchestratorProviderSelectionBusyError extends Schema.TaggedError<O
 }
 
 const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
+const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
+const hasErrorCause = Schema.is(Schema.Struct({ cause: Schema.Unknown }));
+
+function threadPolicyRefusalCause(error: unknown): ThreadPolicyRefusal | undefined {
+  let current = error;
+  for (let depth = 0; depth < 8; depth += 1) {
+    if (isThreadPolicyRefusal(current)) return current;
+    if (!hasErrorCause(current)) return undefined;
+    current = current.cause;
+  }
+  return undefined;
+}
 
 /** The ceiling refusal under however many dispatch errors wrapped it on the way out. */
 function runtimePolicyCeilingCause(error: unknown) {
@@ -394,6 +413,7 @@ export class OrchestratorCommandIdConflictError extends Schema.TaggedError<Orche
 }
 
 export const OrchestratorV2Error = Schema.Union([
+  ThreadPolicyRefusal,
   OrchestratorDispatchError,
   OrchestratorThreadAlreadyExistsError,
   OrchestratorCommandRejectedError,
@@ -417,6 +437,9 @@ export interface OrchestratorV2DispatchResult {
 }
 
 export interface OrchestratorV2Shape {
+  readonly getThreadPolicy: (
+    input: ThreadPolicyHistoryInput,
+  ) => Effect.Effect<ThreadPolicyState, OrchestratorV2Error>;
   readonly resumeQueuedRuns: Effect.Effect<number, OrchestratorV2Error>;
   readonly recoverDelegatedTasks: Effect.Effect<void>;
   readonly recoverDelegatedTask: (
@@ -649,6 +672,7 @@ export function threadHasUnfinishedWork(records: {
 
 function commandThreadId(command: OrchestrationV2ServerCommand): ThreadId {
   switch (command.type) {
+    case "thread.policy.rebind":
     case "thread.create":
     case "thread.archive":
     case "thread.unarchive":
@@ -1702,6 +1726,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const taskFolderStore = yield* TaskFolderStore.TaskFolderStore;
   const worktreeSetupTracker = yield* WorktreeSetupTracker.WorktreeSetupTracker;
   const projectionStore = yield* ProjectionStoreV2;
+  const threadPolicies = Option.getOrUndefined(
+    yield* Effect.serviceOption(ThreadPolicyRegistry.ThreadPolicyRegistry),
+  );
+  const resolveThreadPolicy = Effect.fn("Orchestrator.resolveThreadPolicy")(
+    (threadId: ThreadId, binding: ThreadPolicyBinding) =>
+      ThreadPolicyRegistry.resolveThreadPolicy(binding, threadPolicies).pipe(
+        Effect.mapError(
+          (cause) =>
+            new ThreadPolicyRefusal({
+              threadId,
+              reason: cause.reason === "stale" ? "unavailable" : cause.reason,
+            }),
+        ),
+      ),
+  );
   const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
   const nextTurnItemOrdinal = (
     projection: Pick<OrchestrationV2ThreadProjection, "thread"> &
@@ -2064,7 +2103,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     Effect.fnUntraced(function* (
       events: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">>,
       effects: ReadonlyArray<PendingOrchestrationEffectV2> = [],
-      options: { readonly updateDelegatedCompletionOnly?: boolean } = {},
+      options: {
+        readonly updateDelegatedCompletionOnly?: boolean;
+        readonly threadPolicyPins?: ReadonlyArray<{
+          readonly threadId: ThreadId;
+          readonly pin: ThreadPolicyRegistry.ThreadPolicyPin;
+        }>;
+      } = {},
     ) {
       const withIds = yield* Effect.forEach(events, (event) => makeSystemEvent(event));
       yield* eventSink.writeWithEffects({ events: withIds, effects, ...options });
@@ -2592,6 +2637,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ) {
         return;
       }
+
+      // An unavailable selected kind keeps queued work intact, including stale wakes.
+      // Stop and history never need the plugin to be loaded.
+      const policy = yield* resolveThreadPolicy(
+        threadId,
+        threadPolicyBindingOf(projection.thread),
+      ).pipe(Effect.result);
+      if (Result.isFailure(policy)) return;
 
       if (yield* cancelStaleQuestionWakes(projection)) {
         projection = yield* readCommandProjection(threadId);
@@ -3484,11 +3537,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             request: { type: "provider-turn.start", runId: queuedRun.id },
           },
         ],
+        { threadPolicyPins: [{ threadId, pin: policy.success }] },
       );
     },
     (effect, threadId, options?) =>
       effect.pipe(
-        Effect.catch((cause) => failQueuedRunStart(threadId, cause, options?.queuedRunId)),
+        Effect.catch((cause) =>
+          threadPolicyRefusalCause(cause) === undefined
+            ? failQueuedRunStart(threadId, cause, options?.queuedRunId)
+            : Effect.void,
+        ),
       ),
   );
 
@@ -4170,6 +4228,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchThreadCreate = Effect.fn("orchestrationV2.dispatch.threadCreate")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "thread.create" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
+    policyBinding: ThreadPolicyBinding,
   ) {
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
@@ -4190,6 +4249,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = yield* DateTime.now;
     const emitEvent = emit(events, command);
     const thread: OrchestrationV2AppThread = {
+      policyBinding,
       createdBy: command.createdBy,
       creationSource: command.creationSource,
       id: command.threadId,
@@ -14214,6 +14274,21 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return;
   });
 
+  // A stopped turn can't take a steer, and a steer the policy refused is deferred with no
+  // attempt limit, which blocks Stop's interrupt behind it. Cancelling only the deferred ones
+  // frees the interrupt; a steer that is still claimable runs, sees the turn ended and requeues
+  // the user's message, and one a worker already holds records its accepted or declined outcome.
+  const cancelPendingSteers = (runId: RunId) =>
+    ({
+      effectTypes: ["provider-turn.steer"],
+      deferredOnly: true,
+      reason: `Run ${runId} was stopped.`,
+    }) satisfies {
+      readonly deferredOnly?: true;
+      readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
+      readonly reason: string;
+    };
+
   const dispatchRunInterrupt = Effect.fn("Orchestrator.dispatchRunInterrupt")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "run.interrupt" }>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
@@ -14536,7 +14611,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       yield* stopRemainingWork();
       yield* Ref.update(effects, (existing) => [...existing, ...otherProviderInterrupts]);
       return {
-        effectTypes: ["provider-turn.start", "provider-turn.restart"],
+        effectTypes: ["provider-turn.start", "provider-turn.restart", "provider-turn.steer"],
         reason: `Run ${run.id} was interrupted before its provider turn started.`,
       } satisfies {
         readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
@@ -14585,7 +14660,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         now,
       });
       yield* Ref.update(effects, (existing) => [...existing, ...otherProviderInterrupts]);
-      return undefined;
+      return cancelPendingSteers(run.id);
     }
     if (providerThread.providerSessionId === null) {
       return yield* new OrchestratorDispatchError({
@@ -14629,7 +14704,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       } satisfies PendingOrchestrationEffectV2,
       ...otherProviderInterrupts,
     ]);
-    return undefined;
+    return cancelPendingSteers(run.id);
   });
 
   /** Writes a parent's app-owned task, and sets its node and turn items to the task's status. */
@@ -16191,6 +16266,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const dispatchOnce = Effect.fn("orchestrationV2.dispatch.once")(function* (
     command: OrchestrationV2ServerCommand,
     sideChatIds: ReadonlyArray<ThreadId>,
+    selectedPolicy?: ThreadPolicyRegistry.ThreadPolicyPin,
   ): Effect.fn.Return<
     {
       readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
@@ -16198,6 +16274,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly cancelUnsettledEffects?: {
         readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
         readonly reason: string;
+        readonly deferredOnly?: true;
       };
       readonly updateDelegatedCompletionOnlyRunId?: RunId;
     },
@@ -16220,7 +16297,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     let updateDelegatedCompletionOnlyRunId: RunId | undefined;
     switch (command.type) {
       case "thread.create": {
-        yield* dispatchThreadCreate(command, events);
+        if (selectedPolicy === undefined)
+          return yield* new ThreadPolicyRefusal({
+            threadId: command.threadId,
+            reason: "unavailable",
+          });
+        yield* dispatchThreadCreate(command, events, selectedPolicy.binding);
         const initialMessage = threadCreateInitialMessage(command);
         if (initialMessage !== undefined) {
           cancelUnsettledEffects = yield* dispatchMessage(
@@ -16229,6 +16311,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             effects,
           );
         }
+        break;
+      }
+      case "thread.policy.rebind": {
+        const previousBinding = yield* projectionStore
+          .assertThreadPolicyRebindAllowed(command.threadId, command.expectedBindingRevision)
+          .pipe(
+            Effect.mapError((cause) =>
+              cause._tag === "ThreadPolicyRefusal"
+                ? cause
+                : new OrchestratorProjectionError({ threadId: command.threadId, cause }),
+            ),
+          );
+        if (selectedPolicy === undefined)
+          return yield* new ThreadPolicyRefusal({
+            threadId: command.threadId,
+            reason: "unavailable",
+          });
+        yield* emit(
+          events,
+          command,
+        )({
+          type: "thread.policy-bound",
+          threadId: command.threadId,
+          occurredAt: yield* DateTime.now,
+          payload: { previousBinding, binding: selectedPolicy.binding },
+        });
         break;
       }
       case "thread.visit":
@@ -16769,6 +16877,36 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (shell !== null) yield* refuseAboveDispatchModeLimit(command, threadId, shell);
     }
 
+    // Selection is explicit and durable. A later plugin installation never changes it.
+    const selectedPolicy =
+      command.type === "thread.create"
+        ? yield* resolveThreadPolicy(command.threadId, {
+            ...(command.policySelection ?? BUILTIN_CHAT_POLICY_BINDING),
+            revision: 1,
+          })
+        : command.type === "thread.policy.rebind"
+          ? yield* resolveThreadPolicy(command.threadId, {
+              ...command.selection,
+              revision: command.expectedBindingRevision + 1,
+            })
+          : undefined;
+    const policyPins = new Map<ThreadId, ThreadPolicyRegistry.ThreadPolicyPin>();
+    if (selectedPolicy !== undefined) policyPins.set(commandThreadId(command), selectedPolicy);
+    // These commands can promote queued work before dispatchOnce runs.
+    if (
+      command.type === "message.dispatch" ||
+      command.type === "queue.resume" ||
+      command.type === "queued-run.start" ||
+      command.type === "prepared-run.release"
+    ) {
+      const thread = yield* findThread(command.threadId);
+      if (thread !== null)
+        policyPins.set(
+          command.threadId,
+          yield* resolveThreadPolicy(command.threadId, threadPolicyBindingOf(thread)),
+        );
+    }
+
     // The run-end release can lag behind a new send; start the queue first so the send waits behind it.
     // A restart continuation resumes the ended run, so it must not be overtaken by the queue.
     // A steer follow-up takes its place first and starts the queue after it commits. A send that
@@ -16788,7 +16926,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
     }
 
-    const plan = yield* dispatchOnce(command, sideChatIds).pipe(
+    const plan = yield* dispatchOnce(command, sideChatIds, selectedPolicy).pipe(
       Effect.tap((planned) => refuseAboveRuntimeModeCeiling(command, planned.events)),
       Effect.filterOrFail(
         (planned) =>
@@ -16817,7 +16955,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           // Refusals depend on modes the user can change; a recorded rejection would block the retry.
           if (
             cause._tag === "OrchestratorThreadAboveModeLimitError" ||
-            cause._tag === "OrchestratorRuntimeModeAboveCeilingError"
+            cause._tag === "OrchestratorRuntimeModeAboveCeilingError" ||
+            cause._tag === "ThreadPolicyRefusal"
           ) {
             return yield* cause;
           }
@@ -16868,6 +17007,42 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       ),
     );
+
+    // Inspect the plan too: forks, delegated work, approval continuations and future
+    // command forms must select their thread's policy before admitting provider work.
+    const policyThreadIds = new Set(threadsStartingWork(plan.events));
+    for (const effect of plan.effects) {
+      if (
+        effect.request.type === "provider-turn.start" ||
+        effect.request.type === "provider-turn.steer" ||
+        effect.request.type === "provider-turn.restart" ||
+        effect.request.type === "provider-runtime.continue"
+      ) {
+        policyThreadIds.add(effect.threadId);
+      }
+    }
+    for (const event of plan.events) {
+      if (event.type === "thread.created" && !policyPins.has(event.threadId)) {
+        policyPins.set(
+          event.threadId,
+          yield* resolveThreadPolicy(event.threadId, threadPolicyBindingOf(event.payload)),
+        );
+      }
+    }
+    for (const threadId of policyThreadIds) {
+      if (policyPins.has(threadId)) continue;
+      const thread = yield* findThread(threadId);
+      if (thread !== null)
+        policyPins.set(
+          threadId,
+          yield* resolveThreadPolicy(threadId, threadPolicyBindingOf(thread)),
+        );
+    }
+    const threadPolicyPins = [...policyPins].map(([threadId, pin]) => ({ threadId, pin }));
+    for (const { threadId, pin } of threadPolicyPins) {
+      if (!pin.isCurrent())
+        return yield* new ThreadPolicyRefusal({ threadId, reason: "unavailable" });
+    }
 
     if (
       plan.events.length === 0 &&
@@ -16921,6 +17096,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const acceptedAt = plan.events.at(-1)?.occurredAt ?? (yield* DateTime.now);
     const committed = yield* eventSink
       .commitCommand({
+        threadPolicyPins,
         commandId: command.commandId,
         threadId: commandThreadId(command),
         commandType: command.type,
@@ -16949,6 +17125,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       .pipe(
         Effect.mapError(
           (cause) =>
+            threadPolicyRefusalCause(cause) ??
             new OrchestratorDispatchError({
               commandId: command.commandId,
               commandType: command.type,
@@ -17632,6 +17809,31 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     new OrchestratorProjectionError({ threadId: ThreadId.make("thread:shell"), cause });
 
   return OrchestratorV2.of({
+    getThreadPolicy: Effect.fn("OrchestratorV2.getThreadPolicy")(function* (input) {
+      const stored = yield* projectionStore
+        .getThreadPolicyHistory(input.threadId, input)
+        .pipe(
+          Effect.mapError(
+            (cause) => new OrchestratorProjectionError({ threadId: input.threadId, cause }),
+          ),
+        );
+      const resolution = yield* ThreadPolicyRegistry.resolveThreadPolicy(
+        stored.binding,
+        threadPolicies,
+      ).pipe(Effect.result);
+      return {
+        ...stored,
+        availability: Result.isSuccess(resolution)
+          ? { available: true as const }
+          : {
+              available: false as const,
+              reason:
+                resolution.failure.reason === "stale"
+                  ? ("unavailable" as const)
+                  : resolution.failure.reason,
+            },
+      };
+    }),
     resumeQueuedRuns,
     recoverDelegatedTasks,
     recoverDelegatedTask,

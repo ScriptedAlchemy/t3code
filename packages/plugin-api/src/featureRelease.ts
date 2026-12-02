@@ -7,6 +7,7 @@ import { FeatureDomainDeclaration, validateFeatureDomainDeclaration } from "./fe
 import { FeatureFinalizationDeclaration } from "./featureFinalization.ts";
 import { FeatureResourceDeclaration, assertFeatureResourcePaths } from "./featureResources.ts";
 import { FeatureContextDeclaration } from "./featureContext.ts";
+import { FeatureThreadKindDeclaration } from "./featureThreadPolicy.ts";
 import {
   UiContributionDeclaration,
   decodeUiPluginSelection,
@@ -29,7 +30,7 @@ export const FeatureToolDeclaration = Schema.Struct({
 export type FeatureToolDeclaration = typeof FeatureToolDeclaration.Type;
 
 export const FeaturePluginRelease = Schema.Struct({
-  format: Schema.Literals([1, 2, 3, 4, 5, 6]),
+  format: Schema.Literals([1, 2, 3, 4, 5, 6, 7]),
   pluginId: ProviderPluginRelease.fields.pluginId,
   releaseId: ProviderPluginRelease.fields.releaseId,
   hostApiVersion: ProviderPluginRelease.fields.hostApiVersion,
@@ -43,6 +44,9 @@ export const FeaturePluginRelease = Schema.Struct({
   }),
   contexts: Schema.optionalKey(
     Schema.NonEmptyArray(FeatureContextDeclaration).check(Schema.isMaxLength(32)),
+  ),
+  threadKinds: Schema.optionalKey(
+    Schema.NonEmptyArray(FeatureThreadKindDeclaration).check(Schema.isMaxLength(32)),
   ),
   state: Schema.optionalKey(FeatureStateDeclaration),
   domains: Schema.optionalKey(
@@ -92,6 +96,13 @@ export function decodeFeaturePluginSelection(input: unknown): FeaturePluginSelec
     128
   )
     throw new Error("A feature selection exceeds the context contributor limit.");
+  if (
+    selection.plugins.reduce(
+      (count, { release }) => count + (release.threadKinds?.length ?? 0),
+      0,
+    ) > 128
+  )
+    throw new Error("A feature selection exceeds the thread kind limit.");
   const pluginIds = new Set<string>();
   for (const { release } of selection.plugins) {
     validateFeatureReleaseState(release);
@@ -135,9 +146,20 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     release.operations.length === 0 &&
     release.contributions.length === 0 &&
     release.domains === undefined &&
-    release.contexts === undefined
+    release.contexts === undefined &&
+    release.threadKinds === undefined
   )
     throw new Error("A feature must declare an executable capability.");
+  if (release.threadKinds !== undefined) {
+    if (release.format < 7)
+      throw new Error("Feature thread kinds require manifest format 7 or later.");
+    const ids = new Set<string>();
+    for (const kind of release.threadKinds) {
+      if (ids.has(kind.localId))
+        throw new Error("A feature declares a thread kind more than once.");
+      ids.add(kind.localId);
+    }
+  }
   if (release.contexts !== undefined) {
     if (release.format < 6) throw new Error("Feature context requires manifest format 6 or later.");
     const ids = new Set<string>();
