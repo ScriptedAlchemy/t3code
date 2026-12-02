@@ -16503,9 +16503,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   run.rootNodeId === null
                 )
                   return yield* refuse("busy");
-                const requestId = TurnItemId.make(
-                  `turn-item:policy-interrupt:${operation.commandId}`,
-                );
+                // Key the obligation on the requesting command, not only the attempt: a later
+                // request must be able to replace one whose effect failed permanently.
+                const requestId = TurnItemId.make(`turn-item:policy-interrupt:${sourceCommandId}`);
                 const persisted = yield* projectionStore.getTurnItem({
                   threadId: target.childThreadId,
                   itemId: requestId,
@@ -16589,7 +16589,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 yield* Ref.update(input.effects, (effects) => [
                   ...effects,
                   {
-                    id: `effect:${operation.commandId}:provider-turn.interrupt-exact`,
+                    id: `effect:${sourceCommandId}:provider-turn.interrupt-exact`,
                     commandId: sourceCommandId,
                     threadId: target.childThreadId,
                     request: { type: "provider-turn.interrupt-exact", target: interrupt },

@@ -44,6 +44,7 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -397,11 +398,13 @@ const makeControlledProvider = Effect.fn("ThreadPolicyChildWork.integration.make
     options: {
       readonly beforeExact?: Effect.Effect<void>;
       readonly failExact?: boolean;
+      readonly failExactFor?: number;
       readonly supportsExact?: boolean;
       readonly steers?: boolean;
     } = {},
   ) {
     const driver = ProviderDriverKind.make("codex");
+    const exactFailuresLeft = yield* Ref.make(options.failExactFor ?? 0);
     const exactCalls = yield* Ref.make<
       ReadonlyArray<ProviderAdapter.ProviderAdapterV2ExactInterruptInput>
     >([]);
@@ -564,7 +567,11 @@ const makeControlledProvider = Effect.fn("ThreadPolicyChildWork.integration.make
                         if (!(yield* input.isCurrent)) return "stale" as const;
                         if (!matchesExecution(input)) return "stale" as const;
                         yield* Ref.update(exactCalls, (calls) => [...calls, input]);
-                        if (options.failExact === true) {
+                        const failThis =
+                          options.failExact === true || (yield* Ref.get(exactFailuresLeft)) > 0;
+                        if (failThis)
+                          yield* Ref.update(exactFailuresLeft, (left) => Math.max(0, left - 1));
+                        if (failThis) {
                           return yield* new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
                             driver,
                             providerThreadId: input.providerThread.id,
@@ -1574,4 +1581,65 @@ it.effect("refuses a plan that would open more owned children than the snapshot 
       31,
     );
   }).pipe(Effect.provide(layerRuntime("child-work-crowded")), Effect.scoped),
+);
+
+it.effect(
+  "a new request can interrupt an attempt whose earlier exact interrupt failed permanently",
+  () =>
+    Effect.gen(function* () {
+      const provider = yield* makeControlledProvider({ failExactFor: 5 });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const active = yield* seedActivePolicyExecution("child-work-interrupt-exhausted", provider);
+        const first = send(active.parentId, "child-work:interrupt-exhausted", "interrupt");
+        yield* orchestrator.dispatch(first);
+        const exactEffects = (commandId: CommandId) =>
+          outbox
+            .listByCommandId(commandId)
+            .pipe(
+              Effect.map((effects) =>
+                effects.filter((effect) => effect.request.type === "provider-turn.interrupt-exact"),
+              ),
+            );
+        for (let attempt = 1; attempt <= 5; attempt++) {
+          yield* worker.drain();
+          yield* TestClock.adjust("1 minutes");
+        }
+        const exhausted = yield* exactEffects(first.commandId);
+        assert.lengthOf(exhausted, 1);
+        assert.strictEqual(exhausted[0]?.status, "failed");
+        assert.strictEqual((yield* Ref.get(provider.exactCalls)).length, 5);
+        const stillRunning = yield* orchestrator.getThreadProjection(active.childId);
+        assert.strictEqual(
+          stillRunning.runs.find((run) => run.id === active.run.id)?.status,
+          "running",
+        );
+
+        const second = send(active.parentId, "child-work:interrupt-exhausted-again", "interrupt");
+        yield* orchestrator.dispatch(second);
+        const fresh = yield* exactEffects(second.commandId);
+        assert.lengthOf(fresh, 1);
+        assert.strictEqual(fresh[0]?.status, "pending");
+        const afterSequence = yield* sink.latestSequence({ threadId: active.childId });
+        yield* worker.drain();
+        yield* awaitRunStatus(active.childId, active.run.id, "interrupted", afterSequence);
+        assert.strictEqual((yield* Ref.get(provider.exactCalls)).length, 6);
+        const after = yield* orchestrator.getThreadProjection(active.childId);
+        assert.strictEqual(
+          after.attempts.find((attempt) => attempt.id === active.attempt.id)?.status,
+          "interrupted",
+        );
+        assert.lengthOf(
+          after.turnItems.filter(
+            (item) => item.type === "system_notice" && item.policyInterrupt !== undefined,
+          ),
+          2,
+        );
+      }).pipe(
+        Effect.provide(layerRuntime("child-work-interrupt-exhausted", undefined, provider.layer)),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
