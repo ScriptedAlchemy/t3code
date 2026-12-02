@@ -12,22 +12,25 @@ export const stageFeatureFederation = Effect.fn("stageFeatureFederation")(functi
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* path.fromFileUrl(new URL("../", import.meta.url));
-  const source = path.join(root, "packages/plugin-thread-context/dist/federation/web");
-  yield* fs.stat(path.join(source, "mf-manifest.json"));
   const parent = path.join(root, "apps/web/public/federation");
   yield* fs.makeDirectory(parent, { recursive: true });
   const temporary = yield* fs.makeTempDirectoryScoped({
     directory: parent,
     prefix: ".feature-stage-",
   });
-  const staged = path.join(temporary, "thread-context");
-  yield* fs.copy(source, staged);
-  const destination = path.join(parent, "thread-context");
-  yield* fs.remove(destination, { recursive: true, force: true });
-  yield* fs.rename(staged, destination);
-  yield* Console.log(
-    "Staged the thread context feature artifact under the application's asset origin.",
-  );
+  for (const [artifact, name] of [
+    ["web", "thread-context"],
+    ["transaction-web", "transaction-fixture"],
+  ] as const) {
+    const source = path.join(root, "packages/plugin-thread-context/dist/federation", artifact);
+    yield* fs.stat(path.join(source, "mf-manifest.json"));
+    const staged = path.join(temporary, name);
+    yield* fs.copy(source, staged);
+    const destination = path.join(parent, name);
+    yield* fs.remove(destination, { recursive: true, force: true });
+    yield* fs.rename(staged, destination);
+  }
+  yield* Console.log("Staged the feature artifacts under the application's asset origin.");
 }, Effect.scoped);
 
 const command = Command.make("stage-feature-federation", {}, stageFeatureFederation).pipe(

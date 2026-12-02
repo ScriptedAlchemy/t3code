@@ -13,6 +13,11 @@ import {
 } from "@t3tools/contracts";
 import { defineFeatureOperation, type FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import {
+  defineFeatureDomainCommand,
+  defineFeatureTask,
+  type FeatureDomainImplementation,
+} from "@t3tools/plugin-api/feature-domain";
+import {
   FEATURE_PLUGIN_API_VERSION,
   type FeaturePluginRelease,
 } from "@t3tools/plugin-api/feature-release";
@@ -36,6 +41,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as RpcTest from "effect/rpc/RpcTest";
@@ -48,10 +54,12 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import migrateFeatureState from "../persistence/Migrations/121_FeaturePluginState.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
+import * as DomainRegistry from "./DomainRegistry.ts";
+import * as TaskRegistry from "./TaskRegistry.ts";
 import {
   FEATURE_PLUGIN_STARTUP_TIMEOUT_MS,
   FeatureRuntime,
-  layerFromSelection,
+  layerFromSelectionWithDomains,
   type FeatureRemoteLoader,
 } from "./FeatureRuntime.ts";
 
@@ -106,6 +114,49 @@ const release: FeaturePluginRelease = {
     web: { entry: "/federation/context/v1/web/mf-manifest.json", expose: "./feature" },
   },
 };
+
+function contributedDomain(localId: string): FeatureDomainImplementation {
+  const task = {
+    localId: "maintain",
+    version: 1,
+    lane: "maintenance",
+    recovery: "replay-safe",
+    maxAttempts: 2,
+    timeoutMs: 1_000,
+    retryDelayMs: 0,
+  } as const;
+  return {
+    declaration: {
+      localId,
+      stateVersion: 1,
+      commands: [{ localId: "record", version: "1" }],
+      events: [],
+      tasks: [task],
+    },
+    state: Schema.Struct({ count: Schema.Int }),
+    initialState: { count: 0 },
+    commands: [
+      defineFeatureDomainCommand({
+        localId: "record",
+        version: "1",
+        input: Schema.Struct({}),
+        output: Schema.Struct({}),
+        error: Schema.Never,
+        decide: () =>
+          Result.succeed({ state: { count: 0 }, events: [], intents: [], jobs: [], result: {} }),
+      }),
+    ],
+    events: [],
+    tasks: [
+      defineFeatureTask({
+        ...task,
+        payload: Schema.Struct({}),
+        error: Schema.Never,
+        run: () => Effect.die("Admission does not execute queued tasks"),
+      }),
+    ],
+  };
+}
 
 const project: ProjectStore.ProjectRow = {
   projectId,
@@ -166,6 +217,9 @@ function fixture(
       Scope.Scope | FeatureState
     >;
     readonly stateStore?: FeatureStateStore.FeatureStateStore["Service"];
+    readonly domainRegistry?: DomainRegistry.DomainRegistry["Service"];
+    readonly taskRegistry?: TaskRegistry.TaskRegistry["Service"];
+    readonly domains?: ReadonlyArray<FeatureDomainImplementation>;
     readonly selected?: unknown;
     readonly load?: FeatureRemoteLoader;
     readonly thread?: OrchestrationV2AppThread | null;
@@ -180,15 +234,22 @@ function fixture(
       hostApiVersion: release.hostApiVersion,
       target: "node",
       activate: options.activate ?? Effect.succeed([readContext]),
+      ...(options.domains === undefined ? {} : { domains: options.domains }),
     },
   };
-  return layerFromSelection(
+  return layerFromSelectionWithDomains(
     options.selected ?? { format: 1, plugins: [{ enabled: true, release }] },
     options.load ?? (() => Promise.resolve(module)),
     options.providerPlugins,
   ).pipe(
     Layer.provide(
       Layer.mergeAll(
+        options.domainRegistry === undefined
+          ? DomainRegistry.layer
+          : Layer.succeed(DomainRegistry.DomainRegistry, options.domainRegistry),
+        options.taskRegistry === undefined
+          ? TaskRegistry.layer
+          : Layer.succeed(TaskRegistry.TaskRegistry, options.taskRegistry),
         options.stateStore === undefined
           ? stateStorageLayer()
           : Layer.succeed(FeatureStateStore.FeatureStateStore, options.stateStore),
@@ -638,6 +699,122 @@ describe("feature activation and operations", () => {
       yield* Scope.close(host, Exit.void);
       expect(finalized).toBe(1);
     }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["success", "later-domain-failure", "host-close"] as const)(
+    "keeps domain and task admission atomic through %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const registry = yield* DomainRegistry.DomainRegistry;
+        const tasks = yield* TaskRegistry.TaskRegistry;
+        const domains = [contributedDomain("first"), contributedDomain("second")] as const;
+        const selected: FeaturePluginRelease = {
+          ...release,
+          format: 3,
+          domains: [domains[0].declaration, domains[1].declaration],
+        };
+        const entered = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        const host = yield* Scope.make();
+        yield* Effect.addFinalizer(() => Scope.close(host, Exit.void));
+        const captured: DomainRegistry.PinnedDomainRegistration[] = [];
+        const duringRegistration: Array<{ domains: number; tasks: number }> = [];
+        const taskRegistry = TaskRegistry.TaskRegistry.of({
+          ...tasks,
+          register: (registration) =>
+            Effect.gen(function* () {
+              yield* tasks.register(registration);
+              captured.push(registration);
+              duringRegistration.push({
+                domains: registry.entries().length,
+                tasks: tasks.available().length,
+              });
+              if (registration.domain.declaration.localId !== "second") return;
+              yield* Deferred.succeed(entered, undefined);
+              yield* Deferred.await(resume);
+              if (outcome === "later-domain-failure") {
+                return yield* new TaskRegistry.TaskRegistryError({ reason: "closed" });
+              }
+            }),
+        });
+        const fiber = yield* Effect.forkChild(
+          build(
+            fixture({
+              domains,
+              domainRegistry: registry,
+              taskRegistry,
+              selected: { format: 1, plugins: [{ enabled: true, release: selected }] },
+            }),
+          ).pipe(Scope.provide(host)),
+        );
+        yield* Deferred.await(entered);
+        expect(duringRegistration).toEqual([
+          { domains: 0, tasks: 0 },
+          { domains: 0, tasks: 0 },
+        ]);
+        expect(captured.map((registration) => registration.isCurrent())).toEqual([false, false]);
+        for (const domain of domains) {
+          expect(registry.get(release.pluginId, domain.declaration.localId)).toBeUndefined();
+        }
+        if (outcome === "host-close") yield* Scope.close(host, Exit.void);
+        yield* Deferred.succeed(resume, undefined);
+        const runtime = yield* Fiber.join(fiber);
+        expect(runtime.catalog).toMatchObject([{ available: outcome === "success" }]);
+        if (outcome === "success") {
+          expect(
+            registry
+              .entries()
+              .map(({ domain }) => domain.declaration.localId)
+              .sort(),
+          ).toEqual(["first", "second"]);
+          expect(
+            tasks
+              .available()
+              .map(({ domainId }) => domainId)
+              .sort(),
+          ).toEqual(["first", "second"]);
+          expect(captured.map((registration) => registration.isCurrent())).toEqual([true, true]);
+          expect((yield* runtime.invoke(request(runtime), principal)).value).toMatchObject({
+            title: "Canonical thread",
+          });
+        } else {
+          expect(runtime.catalog[0]?.generation).toBeUndefined();
+          expect(registry.entries()).toEqual([]);
+          expect(tasks.available()).toEqual([]);
+          expect(
+            yield* runtime.invoke(request(runtime), principal).pipe(Effect.flip),
+          ).toMatchObject({ code: "unavailable" });
+        }
+        yield* Scope.close(host, Exit.void);
+        expect(registry.entries()).toEqual([]);
+        expect(tasks.available()).toEqual([]);
+        expect(captured.map((registration) => registration.isCurrent())).toEqual([false, false]);
+        const recoveryScope = yield* Scope.fork(yield* Effect.scope, "sequential");
+        const recovered = yield* build(
+          fixture({
+            domains,
+            domainRegistry: registry,
+            taskRegistry: tasks,
+            selected: { format: 1, plugins: [{ enabled: true, release: selected }] },
+          }),
+        ).pipe(Scope.provide(recoveryScope));
+        expect(recovered.catalog).toMatchObject([{ available: true }]);
+        expect(
+          tasks
+            .available()
+            .map(({ domainId }) => domainId)
+            .sort(),
+        ).toEqual(["first", "second"]);
+        expect((yield* recovered.invoke(request(recovered), principal)).value).toMatchObject({
+          title: "Canonical thread",
+        });
+        yield* Scope.close(recoveryScope, Exit.void);
+        expect(registry.entries()).toEqual([]);
+        expect(tasks.available()).toEqual([]);
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(Layer.mergeAll(DomainRegistry.layer, TaskRegistry.layer)),
+      ),
   );
 
   it.effect("rejects duplicate ownership before any artifact is loaded", () =>

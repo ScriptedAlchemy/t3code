@@ -144,6 +144,7 @@ import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
+import * as DomainCommit from "./plugins/DomainCommit.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
@@ -889,6 +890,7 @@ it.effect("shell snapshots omit idle children and older settled threads only on 
 
 // Build the production RPC layer; unrelated capabilities fail if this test calls them.
 const layerUnusedConfigRpcServices = Layer.mergeAll(
+  Layer.mock(DomainCommit.DomainCommit)({}),
   Layer.mock(DocumentText.DocumentText)({}),
   Layer.succeed(FeatureRuntime.FeatureRuntime, {
     catalog: [],

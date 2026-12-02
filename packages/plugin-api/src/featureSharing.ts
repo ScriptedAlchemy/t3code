@@ -15,18 +15,22 @@ export const featureNodeShareKeys = [
   "@t3tools/plugin-api/feature",
   "@t3tools/plugin-api/feature-server",
   "@t3tools/plugin-api/feature-state",
+  "@t3tools/plugin-api/feature-domain",
   "effect/Context",
   "effect/Effect",
   "effect/Schema",
   "effect/Scope",
+  "effect/Result",
 ] as const;
 
 export const featureClientShareKeys = [
   "@t3tools/contracts",
   "@t3tools/plugin-api/feature",
   "@t3tools/plugin-api/feature-client",
+  "@t3tools/plugin-api/feature-domain",
   "@t3tools/plugin-api/ui",
   "effect/Schema",
+  "effect/crypto/SecureRandom",
   "react",
   "react/jsx-runtime",
   "react/jsx-dev-runtime",

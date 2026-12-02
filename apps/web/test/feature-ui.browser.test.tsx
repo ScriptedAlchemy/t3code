@@ -59,9 +59,19 @@ it("keeps a pending context read when only composer submission status changes", 
   });
   using _plugins = { [Symbol.dispose]: () => installed.dispose() };
   const response = Promise.withResolvers<unknown>();
+  const started = Promise.withResolvers<void>();
   const client: FeatureClient = {
+    commandAvailability: () => ({ available: false, code: "unavailable" }),
+    command: async (_identity, _domain, _command, _input, options) => ({
+      ok: false,
+      commandId: options.commandId,
+      code: "unavailable",
+      retryable: false,
+      uncertain: false,
+    }),
     availability: () => ({ available: true }),
     invoke: async (_identity, operation) => {
+      started.resolve();
       const decodeOutput = Schema.decodeUnknownSync(operation.output);
       return { ok: true, value: decodeOutput(await response.promise) };
     },
@@ -103,6 +113,7 @@ it("keeps a pending context read when only composer submission status changes", 
     { router: false },
   );
   await screen.getByTestId("federated-thread-context").click();
+  await started.promise;
   await act(() =>
     owner.publish({
       ...owner.controller.getSnapshot(),

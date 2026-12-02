@@ -14,12 +14,13 @@ import * as HttpServer from "effect/http/HttpServer";
 import * as HttpServerRequest from "effect/http/HttpServerRequest";
 import * as HttpServerResponse from "effect/http/HttpServerResponse";
 
-export const acquireThreadContextArtifacts = Effect.fn("ThreadContextArtifacts.acquire")(function* (
-  port = 3103,
+const acquireArtifacts = Effect.fn("ThreadContextArtifacts.acquire")(function* (
+  port: number,
+  relativeDirectory: string,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const directory = yield* path.fromFileUrl(new URL("../dist/federation/node", import.meta.url));
+  const directory = yield* path.fromFileUrl(new URL(relativeDirectory, import.meta.url));
   const root = yield* fs.realPath(directory);
   yield* fs.access(path.join(root, "mf-manifest.json"));
   const withinRoot = (file: string) => {
@@ -73,12 +74,34 @@ export const acquireThreadContextArtifacts = Effect.fn("ThreadContextArtifacts.a
   }).pipe(Effect.provide(context));
 });
 
+export const acquireThreadContextArtifacts = (port = 3103) =>
+  acquireArtifacts(port, "../dist/federation/node");
+
+export const acquireTransactionArtifacts = (port = 3104) =>
+  acquireArtifacts(port, "../dist/federation/transaction-node");
+
 /** Promise adapter for the existing packaged-app script; every server resource belongs to this scope. */
 export async function serveThreadContextArtifacts(port = 3103) {
   const scope = await Effect.runPromise(Scope.make());
   try {
     const artifact = await Effect.runPromise(
       acquireThreadContextArtifacts(port).pipe(
+        Scope.provide(scope),
+        Effect.provide(NodeServices.layer),
+      ),
+    );
+    return { ...artifact, close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
+  } catch (cause) {
+    await Effect.runPromise(Scope.close(scope, Exit.fail(cause)));
+    throw cause;
+  }
+}
+
+export async function serveTransactionArtifacts(port = 3104) {
+  const scope = await Effect.runPromise(Scope.make());
+  try {
+    const artifact = await Effect.runPromise(
+      acquireTransactionArtifacts(port).pipe(
         Scope.provide(scope),
         Effect.provide(NodeServices.layer),
       ),

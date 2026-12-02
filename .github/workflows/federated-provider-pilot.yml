@@ -9,6 +9,7 @@ on:
         codex/provider-contributions-release-selection,
         codex/federated-composer-ui,
         codex/federated-feature-runtime,
+        codex/federated-feature-state,
       ]
     paths:
       - .github/workflows/federated-provider-pilot.yml
@@ -28,12 +29,22 @@ on:
       - apps/server/scripts/check-grok-federation.ts
       - apps/server/scripts/check-provider-federation.ts
       - apps/server/scripts/check-feature-federation.ts
+      - apps/server/scripts/check-feature-domain-runtime.ts
       - apps/server/src/auth/RpcAuthorization*
       - apps/server/src/observability/RpcInstrumentation*
       - apps/server/src/ws.test.ts
       - apps/server/src/plugins/**
       - apps/server/src/persistence/Migrations.ts
       - apps/server/src/persistence/Migrations/121_FeaturePluginState.ts
+      - apps/server/src/persistence/Migrations/122_FeatureDomainTransactions.ts
+      - apps/server/src/orchestration-v2/Domain*
+      - apps/server/src/orchestration-v2/EffectOutbox*
+      - apps/server/src/orchestration-v2/EffectWorker*
+      - apps/server/src/orchestration-v2/PluginTaskWorker*
+      - apps/server/src/orchestration-v2/EventSink*
+      - apps/server/src/orchestration-v2/Orchestrator*
+      - apps/server/src/orchestration-v2/runtimeLayer.ts
+      - apps/server/src/orchestration-v2/testkit/ProviderReplayHarness.ts
       - apps/server/src/provider/**
       - apps/server/src/usage/**
       - apps/server/src/server.ts
@@ -69,6 +80,7 @@ on:
       - packages/client-runtime/src/state/server.ts
       - packages/client-runtime/src/rpc/session*
       - packages/client-runtime/src/rpc/featureOperations*
+      - packages/client-runtime/src/rpc/featureCommands*
       - packages/provider-grok/**
       - packages/provider-fixture/**
       - packages/plugin-api/**
@@ -173,6 +185,11 @@ jobs:
           src/plugins/providerOwnership.test.ts
           src/plugins/FeatureRuntime.test.ts
           src/plugins/FeatureStateStore.test.ts
+          src/plugins/DomainCommit.test.ts
+          src/orchestration-v2/PluginTaskWorker.test.ts
+          src/orchestration-v2/FoundationPersistence.test.ts
+          src/orchestration-v2/EffectWorker.test.ts
+          src/orchestration-v2/Orchestrator.control-reads.test.ts
           src/plugins/nodeArtifact.test.ts
           src/auth/RpcAuthorization.test.ts
           src/observability/RpcInstrumentation.test.ts
@@ -189,6 +206,7 @@ jobs:
           src/providerPlugins.test.ts
           src/rpc/session.test.ts
           src/rpc/featureOperations.test.ts
+          src/rpc/featureCommands.test.ts
 
       - name: Test workspace ownership and third-party notices
         working-directory: scripts
@@ -242,6 +260,7 @@ jobs:
         run: |
           vp test run --config test/feature-ui.vite.config.ts test/feature-ui.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.test.tsx
+          vp test run --config test/feature-ui.vite.config.ts test/feature-transaction.browser.test.tsx
 
       - name: Verify real feature artifacts, state upgrades, adoption, and retained data
         timeout-minutes: 3
@@ -250,6 +269,10 @@ jobs:
       - name: Register an independent provider and retain its account across restarts
         timeout-minutes: 3
         run: node apps/server/scripts/check-provider-federation.ts
+
+      - name: Commit a real feature transaction and recover its durable task
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-feature-domain-runtime.ts
 
       - name: Load the selected Grok Node release and verify host service identity
         timeout-minutes: 3
@@ -352,7 +375,7 @@ jobs:
         run: |
           provider_selection="$(node scripts/provider-plugin-smoke-selection.ts)"
           ui_selection="$(node scripts/composer-plugin-smoke-selection.ts)"
-          feature_selection="$(node scripts/feature-plugin-smoke-selection.ts)"
+          feature_selection="$(node scripts/feature-plugin-smoke-selection.ts --transaction)"
           printf 'T3CODE_FEATURE_PLUGINS=%s\n' "$feature_selection" >> "$GITHUB_ENV"
           printf 'T3CODE_UI_PLUGINS=%s\n' "$ui_selection" >> "$GITHUB_ENV"
           printf 'T3CODE_PROVIDER_PLUGINS=%s\n' "$provider_selection" >> "$GITHUB_ENV"
@@ -411,7 +434,7 @@ jobs:
           drain_pid=$!
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
-              --federated-grok --composer-plugins --feature-plugins --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/available"
+              --federated-grok --composer-plugins --feature-plugins --feature-transaction-smoke --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/available"
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
               --federated-grok --grok-server-unavailable --feature-plugins --feature-server-unavailable \
