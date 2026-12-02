@@ -95,6 +95,29 @@ describe("composer UI composition registry", () => {
     registry.dispose();
   });
 
+  it("keeps an enabled contribution usable when its ordering dependency is disabled", () => {
+    const first = release({
+      pluginId: "example/a",
+      contributions: [{ localId: "action", kind: "toolbar", order: 10 }],
+    });
+    const second = release({
+      pluginId: "example/b",
+      contributions: [
+        { localId: "action", kind: "toolbar", order: 0, after: ["example/a/action"] },
+      ],
+    });
+    const registry = createComposerUiRegistry({
+      format: 1,
+      plugins: [
+        { enabled: false, release: first },
+        { enabled: true, release: second },
+      ],
+    });
+    registry.register(second, moduleFor(second));
+    expect(registry.getSnapshot().toolbar.map((entry) => entry.id)).toEqual(["example/b/action"]);
+    registry.dispose();
+  });
+
   it.each([
     {
       contributions: [
