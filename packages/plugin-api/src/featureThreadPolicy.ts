@@ -18,24 +18,14 @@ const Implementation = Schema.Struct({
 const decodeImplementation = Schema.decodeUnknownSync(Implementation, {
   onExcessProperty: "error",
 });
+const sameDeclaration = Schema.toEquivalence(FeatureThreadKindDeclaration);
 
 export function validateFeatureThreadKindImplementation(
   value: unknown,
   declaration: FeatureThreadKindDeclaration,
 ): FeatureThreadKindImplementation {
   const implementation = decodeImplementation(value);
-  const actual = implementation.declaration;
-  if (
-    actual.localId !== declaration.localId ||
-    actual.contractVersion !== declaration.contractVersion ||
-    actual.configVersion !== declaration.configVersion ||
-    actual.routing.type !== declaration.routing.type ||
-    actual.routing.localId !== declaration.routing.localId ||
-    actual.routing.contractVersion !== declaration.routing.contractVersion ||
-    actual.continuation.type !== declaration.continuation.type ||
-    actual.continuation.localId !== declaration.continuation.localId ||
-    actual.continuation.contractVersion !== declaration.continuation.contractVersion
-  )
+  if (!sameDeclaration(implementation.declaration, declaration))
     throw new Error("A feature exported a different thread kind declaration.");
   return implementation;
 }
