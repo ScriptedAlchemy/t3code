@@ -138,20 +138,24 @@ const assertProviderStart = (
     .filter(
       (message) =>
         message.role === "assistant" &&
+        message.runId === run.id &&
         !message.streaming &&
         message.text.startsWith(fixturePrefix),
     )
     .map((message) => decodeFixtureInput(message.text.slice(fixturePrefix.length)))
     .filter((input) => input.phase === "start");
-  NodeAssert.equal(starts.length, 1, "The provider received one start for this thread.");
+  NodeAssert.equal(starts.length, 1, `The provider must receive exactly one start for ${run.id}.`);
   const input = starts[0]!;
   NodeAssert.equal(input.threadId, projection.thread.id);
   NodeAssert.equal(input.runId, run.id);
   NodeAssert.equal(input.messageId, run.userMessageId);
   NodeAssert.ok(input.messageText.endsWith(text));
   NodeAssert.deepEqual(
-    projection.providerTurns.map((turn) => turn.id),
+    projection.providerTurns
+      .filter((turn) => turn.runAttemptId === run.activeAttemptId)
+      .map((turn) => turn.id),
     [input.providerTurnId],
+    `The provider turn must match the recorded start for ${run.id}.`,
   );
 };
 
@@ -338,12 +342,13 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
           await page.keyboard.up(modifier);
         }
       };
-      const pendingProposal = async (threadId: ThreadId) => {
-        await card().waitFor({ state: "visible" });
+      const pendingProposal = async (threadId: ThreadId, summary: string) => {
+        await card().filter({ hasText: summary }).waitFor({ state: "visible" });
         const saved = await run(approvals(threadId));
-        NodeAssert.equal(saved.length, 1);
+        NodeAssert.equal(saved.length, 1, `${threadId} must have exactly one approval.`);
         const proposal = saved[0]!;
-        NodeAssert.equal(proposal.status, "pending");
+        NodeAssert.equal(proposal.status, "pending", `${threadId}'s approval must be pending.`);
+        NodeAssert.equal(proposal.summary, summary, `${threadId}'s approval must match its card.`);
         return proposal;
       };
       const checkPolicy = async (
@@ -440,16 +445,41 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
         if (phase === "restored") {
           NodeAssert.ok(state.restore.childThreadId);
           restoredChild = await run(projection(state.restore.childThreadId));
-          NodeAssert.equal(restored.runs.length, 1);
-          NodeAssert.equal(restoredChild.runs.length, 1);
-          const source = restored.runs[0]!;
+          NodeAssert.equal(
+            restored.runs.length,
+            2,
+            "Restoration must run the approved request and deliver one child result.",
+          );
+          NodeAssert.equal(
+            restoredChild.runs.length,
+            1,
+            "The restored approval must run the child once.",
+          );
+          const source = restored.runs.find((item) => item.id === restored.subagents[0]?.runId);
+          NodeAssert.ok(source, "The restored child must have an owning parent run.");
           const execution = restoredChild.runs[0]!;
-          assertOwnedRuns(restored, restoredChild, source);
+          const task = assertOwnedRuns(restored, restoredChild, source);
           NodeAssert.equal(execution.policyWork?.commandId, state.restore.proposal.sourceCommandId);
           NodeAssert.equal(source.status, "completed");
           NodeAssert.equal(execution.status, "completed");
           assertProviderStart(restored, source, approvalInput);
           assertProviderStart(restoredChild, execution, "Review the parent request: test-approval");
+          const wake = restored.runs.find((item) => item.id !== source.id);
+          NodeAssert.equal(
+            wake?.status,
+            "completed",
+            "The restored child's wake run must complete.",
+          );
+          const completionNotices = restored.turnItems.flatMap((item) =>
+            item.type === "notification" && item.source.kind === "delegated_task"
+              ? [{ runId: item.runId, taskIds: item.source.taskIds }]
+              : [],
+          );
+          NodeAssert.deepEqual(
+            completionNotices,
+            [{ runId: wake!.id, taskIds: [task.id] }],
+            "The restored child's result must appear once in the parent timeline.",
+          );
         } else {
           assertEmptySource(restored);
         }
@@ -507,13 +537,16 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
         NodeAssert.ok(followup);
         // A routing proposal captures an ordinary send; active steering cannot await approval.
         await queue(approvalInput);
-        const stopProposal = await pendingProposal(stopId);
+        const stopProposal = await pendingProposal(stopId, "Approve this request.");
         await captureCard("policy-lifecycle-available-owned.png");
 
         const emptyProposal = async (threadId: ThreadId) => {
           await open(threadId);
           await send(approvalInput);
-          const proposal = await pendingProposal(threadId);
+          const proposal = await pendingProposal(
+            threadId,
+            "Create a review child for this request.",
+          );
           await checkPolicy(threadId, proposal, true);
           return { threadId, proposal };
         };
@@ -628,8 +661,8 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
           restoreId,
           (value) =>
             approvalInProjection(value, state.restore.proposal, "approved") &&
-            value.subagents.length === 1 &&
-            value.runs.some(
+            value.subagents.some((item) => item.completionDelivery?.state === "delivered") &&
+            value.runs.every(
               (item) => item.status === "completed" && hasFixtureReply(value, item.id),
             ),
         ),

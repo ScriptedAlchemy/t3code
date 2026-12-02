@@ -48,6 +48,7 @@ export const featurePlugin = {
         const config = decodeConfig(input.binding.config);
         const state = decodeState(input.snapshot.state);
         const count = state.routed + 1;
+        const { status, nodeId } = input.parent;
         const work = input.relatedWork?.find((entry) => entry.target.key === "review");
         let relatedWork: FeatureHostIntent[] = [];
         if (userRequest && input.command.text === "test-enqueue") {
@@ -90,7 +91,7 @@ export const featurePlugin = {
               ...execution.active,
             },
           ];
-        } else if (userRequest && config.delegate && input.parent.nodeId !== null) {
+        } else if (userRequest && config.delegate && nodeId !== null && status !== "queued") {
           relatedWork = [
             {
               type: "related-work.create",
@@ -122,7 +123,14 @@ export const featurePlugin = {
           result: { count },
         } satisfies FeatureDomainPlan;
         return userRequest && input.command.text === "test-approval"
-          ? { type: "needs-approval", summary: "Create a review child for this request.", plan }
+          ? {
+              type: "needs-approval",
+              summary:
+                relatedWork.length > 0
+                  ? "Create a review child for this request."
+                  : "Approve this request.",
+              plan,
+            }
           : { type: "augment", plan };
       },
     },
