@@ -13259,5 +13259,12 @@
   "22681fd6734f5c9c": "Reset to chat policy",
   "ddfee7c89431c5fb": "Retry policy reset",
   "746f7a1706f8c734": "Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
-  "a64efb376227230b": "Återställningen av policyn väntar på bekräftelse"
+  "a64efb376227230b": "Återställningen av policyn väntar på bekräftelse",
+  "7ad7abdc1372a10e": "Inbyggd chatt",
+  "73a19bc973ca1953": "Distributionens standard",
+  "b713182cc941adbc": "Distributionens standard (inte deklarerad av den här servern)",
+  "1b60aa553743c7ac": "Standardtrådtyp",
+  "4a4e76a251690f78": "Den typ av agenttråd som nya trådar i det här projektet startar som.",
+  "5b7d40adc2756651": "Den typ av agenttråd som nya trådar startar som. Projekt kan åsidosätta den.",
+  "51465af892534408": "Återställ standardtrådtyp"
 }

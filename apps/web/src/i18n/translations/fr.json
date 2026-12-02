@@ -13252,5 +13252,12 @@
   "22681fd6734f5c9c": "Reset to chat policy",
   "ddfee7c89431c5fb": "Retry policy reset",
   "746f7a1706f8c734": "Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
-  "a64efb376227230b": "Réinitialisation de la politique en attente de confirmation"
+  "a64efb376227230b": "Réinitialisation de la politique en attente de confirmation",
+  "7ad7abdc1372a10e": "Chat intégré",
+  "73a19bc973ca1953": "Valeur par défaut de la distribution",
+  "b713182cc941adbc": "Valeur par défaut de la distribution (non déclarée par ce serveur)",
+  "1b60aa553743c7ac": "Type de fil par défaut",
+  "4a4e76a251690f78": "Le type de fil d'agent avec lequel les nouveaux fils de ce projet démarrent.",
+  "5b7d40adc2756651": "Le type de fil d'agent avec lequel les nouveaux fils démarrent. Les projets peuvent le remplacer.",
+  "51465af892534408": "Réinitialiser le type de fil par défaut"
 }

@@ -195,6 +195,10 @@
       "types": "./src/threadPolicyApproval.ts",
       "default": "./src/threadPolicyApproval.ts"
     },
+    "./thread-policy-default": {
+      "types": "./src/threadPolicyDefault.ts",
+      "default": "./src/threadPolicyDefault.ts"
+    },
     "./rpc/feature-commands": {
       "types": "./src/rpc/featureCommands.ts",
       "import": "./src/rpc/featureCommands.ts"
