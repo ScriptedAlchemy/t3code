@@ -14,6 +14,7 @@ import {
   type ThreadPolicyWorkTarget,
 } from "@t3tools/contracts";
 import type { FeatureHostIntent } from "@t3tools/plugin-api/feature-domain";
+import type { FeatureThreadRoutingInput } from "@t3tools/plugin-api/feature-thread-policy";
 import type { ProviderAdapterV2SteerInput } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
