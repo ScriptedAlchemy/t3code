@@ -152,9 +152,9 @@ export const layer = Layer.effect(
       identity: DomainStore.DomainIdentity,
     ) {
       yield* validateScope(identity.scope);
-      const stored = yield* store.inspect(identity);
       const registration = registry.get(identity.pluginId, identity.domainId);
       if (registration === undefined) {
+        const stored = yield* store.inspect(identity);
         if (stored === null) return yield* fail("snapshot", "unavailable");
         return DomainPlanner.freezeSnapshot(stored);
       }
