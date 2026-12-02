@@ -267,6 +267,10 @@ describe("host thread policy approvals", () => {
         });
         expect(yield* commands.respond.run(registry, target)).toEqual(committed);
         expect(yield* commands.respond.run(registry, target)).toEqual(committed);
+        expect(yield* commands.recover.run(registry, target)).toEqual({
+          status: "committed",
+          ...committed,
+        });
         expect(responses).toEqual([request, request]);
         expect(recoveries).toEqual([request, request, request]);
         expect(registry.get(commands.stateAtom(request))).toMatchObject({
