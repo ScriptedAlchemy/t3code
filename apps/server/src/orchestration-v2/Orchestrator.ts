@@ -7168,6 +7168,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         providerThreadId: providerThread.id,
         providerInstanceId: targetRun.providerInstanceId,
       });
+      // A user's steer makes the turn theirs; the policy may no longer interrupt it exactly.
+      if (steerCarriesSelection && targetRun.policyWork !== undefined)
+        yield* emitEvent({
+          type: "run.policy-released",
+          threadId: input.command.threadId,
+          runId: targetRun.id,
+          nodeId: rootNodeId,
+          providerInstanceId: targetRun.providerInstanceId,
+          occurredAt: now,
+          payload: { runId: targetRun.id },
+        });
       yield* Ref.update(input.effects, (existing) => [
         ...existing,
         {
@@ -16886,7 +16897,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       catch: () =>
         new ThreadPolicyRefusal({ threadId: command.threadId, reason: "invalid-decision" }),
     });
-    if (relatedWork.length > 0 && (!isActiveRun(parentRun) || parentRun.rootNodeId === null))
+    // A child copies the parent's worktree, which a preparing run has not bound yet; starting it
+    // now would run it in the project root. The same command retries once the workspace commits.
+    if (
+      relatedWork.length > 0 &&
+      (!isActiveRun(parentRun) || parentRun.rootNodeId === null || parentRun.status === "preparing")
+    )
       return yield* new ThreadPolicyRefusal({
         threadId: command.threadId,
         reason: "invalid-decision",

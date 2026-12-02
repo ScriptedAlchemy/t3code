@@ -6,18 +6,14 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
-  CheckpointId,
   CommandId,
   EnvironmentId,
   EventId,
   MessageId,
   ProjectId,
-  ProviderDriverKind,
   ProviderInstanceId,
   ThreadId,
-  TurnItemId,
   type OrchestrationV2Command,
-  type OrchestrationV2DomainEvent,
   type RunId,
   type ThreadPolicyApprovalRespondRequest,
   type ThreadPolicyBinding,
@@ -31,13 +27,13 @@ import {
   threadContinuationIdentity,
   threadContinuationRelease,
 } from "@t3tools/plugin-thread-context/thread-continuation-metadata";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Result from "effect/Result";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Command from "effect/cli/Command";
@@ -45,13 +41,14 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { acquireThreadContinuationArtifacts } from "../../../packages/plugin-thread-context/scripts/artifacts.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
-import { CodexProviderCapabilitiesV2 } from "../src/orchestration-v2/Adapters/CodexAdapterV2.ts";
+import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
 import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
+import { planProjectCommand } from "../src/orchestration-v2/ProjectCommands.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
-import * as ProviderAdapterRegistry from "../src/orchestration-v2/ProviderAdapterRegistry.ts";
 import * as ThreadPolicyContinuationWorker from "../src/orchestration-v2/ThreadPolicyContinuationWorker.ts";
+import * as PolicyProviderFixture from "../src/orchestration-v2/testkit/PolicyProviderFixture.ts";
 import * as ProviderReplayHarness from "../src/orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
 import * as DomainRegistry from "../src/plugins/DomainRegistry.ts";
@@ -98,18 +95,6 @@ const domainIdentity = {
   scope: { environmentId, projectId, threadId },
 };
 
-const providerLayer = ProviderAdapterRegistry.layerFromAdaptersEffect(
-  Effect.map(ProviderAdapter.ProviderAdapterV2, (adapter) => [adapter]),
-).pipe(
-  Layer.provide(
-    Layer.mock(ProviderAdapter.ProviderAdapterV2)({
-      instanceId: providerInstanceId,
-      driver: ProviderDriverKind.make("codex"),
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
-    }),
-  ),
-);
-
 function runtimeLayer(
   filename: string,
   release: FeaturePluginRelease,
@@ -146,9 +131,13 @@ function runtimeLayer(
   const continuation = ThreadPolicyContinuation.layer.pipe(Layer.provide(infrastructure));
   return ProviderReplayHarness.layerWithRegistry(
     { name: "emitted-thread-continuation" },
-    providerLayer,
+    PolicyProviderFixture.layerProvider(providerInstanceId),
     { databaseLayer: database, runEffectWorker: false, runContinuationWorker: false },
-  ).pipe(Layer.provideMerge(Layer.mergeAll(feature, routing, continuation)));
+  ).pipe(
+    Layer.provideMerge(
+      Layer.mergeAll(feature, routing, continuation, PolicyProviderFixture.startedTurnsLayer),
+    ),
+  );
 }
 
 const seedProject = Effect.gen(function* () {
@@ -160,26 +149,20 @@ const seedProject = Effect.gen(function* () {
     projectId,
     commandType: "project.create",
     acceptedAt: now,
-    event: {
-      eventId: EventId.make("thread-continuation-proof:project-created"),
-      aggregateKind: "project",
-      aggregateId: projectId,
-      commandId,
-      causationEventId: null,
-      correlationId: null,
-      metadata: {},
-      occurredAt: DateTime.formatIso(now),
-      type: "project.created",
-      payload: {
-        projectId,
-        title: "Thread continuation proof",
-        workspaceRoot: "/fixture",
-        defaultModelSelection: null,
-        scripts: [],
-        createdAt: DateTime.formatIso(now),
-        updatedAt: DateTime.formatIso(now),
-      },
-    },
+    event: Result.getOrThrow(
+      planProjectCommand({
+        command: {
+          type: "project.create",
+          commandId,
+          projectId,
+          title: "Thread continuation proof",
+          workspaceRoot: "/fixture",
+        },
+        state: { project: undefined, workspaceOwner: undefined },
+        eventId: EventId.make("thread-continuation-proof:project-created"),
+        now,
+      }),
+    ),
   });
 });
 
@@ -227,88 +210,13 @@ const settleRun = Effect.fn("ThreadContinuationProof.settleRun")(function* (
   id: ThreadId,
   runId: RunId,
 ) {
-  const orchestrator = yield* Orchestrator.OrchestratorV2;
-  const sink = yield* EventSink.EventSinkV2;
-  const projection = yield* orchestrator.getThreadProjection(id);
-  const run = projection.runs.find((entry) => entry.id === runId);
-  if (run === undefined)
-    return yield* new ThreadContinuationProofError({ stage: "settle-run", cause: "Missing run." });
-  const now = yield* DateTime.now;
-  const events: Array<OrchestrationV2DomainEvent> = [
-    ...projection.attempts
-      .filter((attempt) => attempt.runId === runId)
-      .map((attempt) => ({
-        id: EventId.make(`${attempt.id}:proof-completed`),
-        type: "run-attempt.updated" as const,
-        threadId: id,
-        runId,
-        occurredAt: now,
-        payload: { ...attempt, status: "completed" as const, startedAt: now, completedAt: now },
-      })),
-    ...projection.nodes
-      .filter((node) => node.runId === runId)
-      .map((node) => ({
-        id: EventId.make(`${node.id}:proof-completed`),
-        type: "node.updated" as const,
-        threadId: id,
-        runId,
-        occurredAt: now,
-        payload: { ...node, status: "completed" as const, startedAt: now, completedAt: now },
-      })),
-    ...projection.turnItems
-      .filter((item) => item.runId === runId && item.type === "user_message")
-      .map((item) => ({
-        id: EventId.make(`${item.id}:proof-completed`),
-        type: "turn-item.updated" as const,
-        threadId: id,
-        runId,
-        occurredAt: now,
-        payload: { ...item, status: "completed" as const, completedAt: now, updatedAt: now },
-      })),
-    {
-      id: EventId.make(`${runId}:proof-answer`),
-      type: "turn-item.updated",
-      threadId: id,
-      runId,
-      occurredAt: now,
-      payload: {
-        id: TurnItemId.make(`${runId}:proof-answer`),
-        threadId: id,
-        runId,
-        nodeId: null,
-        providerThreadId: null,
-        providerTurnId: null,
-        nativeItemRef: null,
-        parentItemId: null,
-        ordinal: run.ordinal,
-        status: "completed",
-        title: null,
-        startedAt: now,
-        completedAt: now,
-        updatedAt: now,
-        type: "assistant_message",
-        messageId: MessageId.make(`${runId}:proof-answer`),
-        phase: "final_answer",
-        text: "The controlled fixture step is complete.",
-        streaming: false,
-      },
-    },
-    {
-      id: EventId.make(`${runId}:proof-terminal`),
-      type: "run.updated",
-      threadId: id,
-      runId,
-      occurredAt: now,
-      payload: {
-        ...run,
-        status: "completed",
-        startedAt: now,
-        completedAt: now,
-        checkpointId: CheckpointId.make(`${runId}:proof-checkpoint`),
-      },
-    },
-  ];
-  yield* sink.write({ events });
+  const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+  const settledRunId = yield* PolicyProviderFixture.finishTurn(
+    id,
+    "The controlled fixture step is complete.",
+  );
+  yield* assert("provider-finished-the-expected-run", () => NodeAssert.equal(settledRunId, runId));
+  yield* worker.drain();
 });
 
 type PolicyInvocations = () => { readonly routing: number; readonly continuation: number };
@@ -473,8 +381,9 @@ export const checkThreadContinuationRuntime = Effect.gen(function* () {
     });
     yield* seedProject;
     const runId = yield* seedThread(threadId);
-    const stoppedRunId = yield* seedThread(stoppedThreadId);
     yield* settleRun(threadId, runId);
+    const stoppedRunId = yield* seedThread(stoppedThreadId);
+    yield* settleRun(stoppedThreadId, stoppedRunId);
     const record = yield* ledger.findByRun(threadId, runId);
     yield* assert("source-observation-is-durable-before-worker", () => {
       NodeAssert.equal(record?.status, "pending");
@@ -495,7 +404,6 @@ export const checkThreadContinuationRuntime = Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const ledger = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
     yield* ThreadPolicyContinuationWorker.processOnce("emitted-continuation-missing-code");
-    yield* settleRun(stoppedThreadId, source.stoppedRunId);
     const policy = yield* orchestrator.getThreadPolicy({ threadId });
     const parked = yield* ledger.get(source.observationId);
     const stoppedSource = yield* ledger.findByRun(stoppedThreadId, source.stoppedRunId);
@@ -734,7 +642,7 @@ export const checkThreadContinuationRuntime = Effect.gen(function* () {
   }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, release, loader))), Effect.scoped);
 
   yield* Console.log(
-    "Emitted format 14 continuation artifact: actual SDK/Effect identity; unchanged ordinary continuation; inert captured complete/continue approval with released worker leases; approval, replay and receipt recovery without continuation or inbound-routing callbacks; unchanged chain lineage and original command identity; unrelated title changes; pending approval, decline and Stop with missing code; compatible restoration; and no duplicate work after SQLite reopen passed. Provider workers were disabled and terminal observations were controlled fixture events; no provider or model call was made.",
+    "Emitted format 14 continuation artifact passed ordinary continuation, approval capture and recovery, missing-code decline and Stop, restored lineage, and SQLite reopen checks. A fixture provider drove terminal events through orchestration without network or model calls.",
   );
 });
 
