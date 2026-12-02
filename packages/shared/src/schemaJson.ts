@@ -54,11 +54,15 @@ export function extractJsonObject(raw: string): string {
     return trimmed;
   }
 
-  const start = trimmed.indexOf("{");
+  const objectStart = trimmed.indexOf("{");
+  const arrayStart = trimmed.indexOf("[");
+  const start =
+    objectStart < 0 ? arrayStart : arrayStart < 0 ? objectStart : Math.min(objectStart, arrayStart);
   if (start < 0) {
     return trimmed;
   }
 
+  const closing = trimmed[start] === "{" ? "}" : "]";
   let depth = 0;
   let inString = false;
   let escaping = false;
@@ -80,14 +84,14 @@ export function extractJsonObject(raw: string): string {
       continue;
     }
 
-    if (char === "{") {
+    if (char === "{" || char === "[") {
       depth += 1;
       continue;
     }
 
-    if (char === "}") {
+    if (char === "}" || char === "]") {
       depth -= 1;
-      if (depth === 0) {
+      if (depth === 0 && char === closing) {
         return trimmed.slice(start, index + 1);
       }
     }
