@@ -351,16 +351,13 @@ export const layer: Layer.Layer<
               return yield* refusal("stale-decision");
           }
           const live = yield* sessions.getExactInterruptRuntime(providerThread.providerSessionId);
-          if (
-            Option.isNone(live) ||
-            live.value.runtime.canInterruptTurnExact === undefined ||
-            live.value.runtime.interruptTurnExact === undefined
-          )
-            return yield* refusal("unavailable");
+          if (Option.isNone(live)) return yield* refusal("unavailable");
+          const { exactInterrupt } = live.value.runtime;
+          if (exactInterrupt === undefined) return yield* refusal("unavailable");
           if (live.value.runtime.instanceId !== run.providerInstanceId)
             return yield* refusal("stale-decision");
           if (
-            !(yield* live.value.runtime.canInterruptTurnExact({
+            !(yield* exactInterrupt.canInterrupt({
               threadId: input.threadId,
               runId: run.id,
               attemptId: attempt.id,
@@ -407,9 +404,8 @@ export const layer: Layer.Layer<
           )
             return "stale" as const;
           const { runtime } = live.value;
-          const { canInterruptTurnExact, interruptTurnExact } = runtime;
-          if (canInterruptTurnExact === undefined || interruptTurnExact === undefined)
-            return "stale" as const;
+          const { exactInterrupt } = runtime;
+          if (exactInterrupt === undefined) return "stale" as const;
           const isCurrent = Effect.gen(function* () {
             const context = yield* projections.getPolicyOwnedInterruptContext(threadId, target);
             const latest = yield* sessions.getExactInterruptRuntime(target.providerSessionId);
@@ -430,9 +426,9 @@ export const layer: Layer.Layer<
             nativeTurnId: target.nativeTurnId,
             isCurrent,
           };
-          if (!(yield* canInterruptTurnExact.call(runtime, input)) || !(yield* isCurrent))
+          if (!(yield* exactInterrupt.canInterrupt(input)) || !(yield* isCurrent))
             return "stale" as const;
-          const outcome = yield* interruptTurnExact.call(runtime, input);
+          const outcome = yield* exactInterrupt.interrupt(input);
           if (outcome === "interrupted")
             yield* awaitSettled(threadId, {
               providerThreadId: target.providerThreadId,
