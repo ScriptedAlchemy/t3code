@@ -260,16 +260,23 @@ export function readFeatureCompositionSmokeEvidence(
             ]
           : []),
       ].join("\n\n");
+      const userMessage = `\n\nUser message:\n${sourceMessage.text}`;
+      const deliveryLabel = `${phase} delivery for ${threadId}, message ${messageId}`;
       NodeAssert.ok(
-        evidence.messageText.endsWith(`${context}\n\nUser message:\n${sourceMessage.text}`),
+        evidence.messageText.endsWith(`${context}${userMessage}`),
+        `Expected plugin context and original input in ${deliveryLabel}.`,
       );
+      // A continuation can quote a fixture reply that echoes its earlier prompt.
+      const injectedContext = evidence.messageText.slice(0, -userMessage.length);
       NodeAssert.equal(
-        evidence.messageText.split("[Plugin context: t3/context-policy-fixture/").length - 1,
+        injectedContext.split("[Plugin context: t3/context-policy-fixture/").length - 1,
         1,
+        `Expected one required policy context in ${deliveryLabel}.`,
       );
       NodeAssert.equal(
-        evidence.messageText.split("[Plugin context: t3/context-notes-fixture/").length - 1,
+        injectedContext.split("[Plugin context: t3/context-notes-fixture/").length - 1,
         hasNote ? 1 : 0,
+        `Unexpected notes context count in ${deliveryLabel}.`,
       );
 
       const effect = one(
