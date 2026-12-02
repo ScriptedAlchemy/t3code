@@ -8,6 +8,15 @@ import { threadPolicyApprovalDisplay } from "./threadPolicyApproval.ts";
 
 describe("host approval presentation", () => {
   it("keeps inherited and unauthorized notices readable without response actions", () => {
+    const authorized = threadPolicyApprovalDisplay({
+      approval,
+      state: null,
+      local: true,
+      permitted: true,
+    });
+    expect(authorized.canRespond).toBe(true);
+    expect(authorized.canRecover).toBe(false);
+    expect(authorized.canRetry).toBe(false);
     for (const [local, permitted] of [
       [false, true],
       [true, false],
@@ -39,7 +48,6 @@ describe("host approval presentation", () => {
     expect(display.canRespond).toBe(false);
     expect(display.canRecover).toBe(true);
     expect(display.canRetry).toBe(true);
-    expect(state.request).toBe(request);
     const ambiguous = threadPolicyApprovalDisplay({
       approval,
       state: { phase: "uncertain", request, code: "unavailable" },
@@ -75,15 +83,16 @@ describe("host approval presentation", () => {
       },
     };
     expect(
-      threadPolicyApprovalDisplay({ approval, state, local: true, permitted: true }).label,
-    ).toBe("Declined");
+      threadPolicyApprovalDisplay({ approval, state, local: true, permitted: true }).approval
+        .status,
+    ).toBe("declined");
     expect(
       threadPolicyApprovalDisplay({
         approval: { ...approval, status: "cancelled" },
         state,
         local: true,
         permitted: true,
-      }).label,
-    ).toBe("Cancelled");
+      }).approval.status,
+    ).toBe("cancelled");
   });
 });

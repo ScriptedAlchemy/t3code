@@ -59,25 +59,27 @@ export function resolveFeatureSubscription(
   if (config === null) return { available: false, code: "unavailable" };
   if (config.environment.environmentId !== scope.environmentId)
     return { available: false, code: "invalid-scope" };
-  const owners =
+  const [plugin, duplicatePlugin] =
     config.featurePlugins?.filter((entry) => entry.pluginId === identity.pluginId) ?? [];
-  if (owners.length === 0) return { available: false, code: "unavailable" };
-  if (owners.length !== 1) return { available: false, code: "incompatible" };
-  const plugin = owners[0]!;
+  if (plugin === undefined) return { available: false, code: "unavailable" };
+  if (duplicatePlugin !== undefined) return { available: false, code: "incompatible" };
   if (!plugin.available || !plugin.generation) return { available: false, code: "unavailable" };
   if (plugin.releaseId !== identity.releaseId || plugin.hostApiVersion !== identity.hostApiVersion)
     return { available: false, code: "incompatible" };
-  const matches =
+  const [match, duplicateMatch] =
     plugin.subscriptions?.filter((entry) => entry.localId === subscription.localId) ?? [];
-  const domains = plugin.domains?.filter((entry) => entry.localId === subscription.domainId) ?? [];
+  const [domain, duplicateDomain] =
+    plugin.domains?.filter((entry) => entry.localId === subscription.domainId) ?? [];
   if (
-    matches.length !== 1 ||
-    matches[0]!.version !== subscription.version ||
-    matches[0]!.domainId !== subscription.domainId ||
-    domains.length !== 1
+    match === undefined ||
+    duplicateMatch !== undefined ||
+    match.version !== subscription.version ||
+    match.domainId !== subscription.domainId ||
+    domain === undefined ||
+    duplicateDomain !== undefined
   )
     return { available: false, code: "incompatible" };
-  return { available: true, generation: plugin.generation, stateVersion: domains[0]!.stateVersion };
+  return { available: true, generation: plugin.generation, stateVersion: domain.stateVersion };
 }
 
 interface WatchOptions<State> {

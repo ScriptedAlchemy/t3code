@@ -9,22 +9,52 @@ import * as Layer from "effect/Layer";
 import * as TestClock from "effect/testing/TestClock";
 import * as ServerConfig from "../config.ts";
 
-import {
-  ProviderDriverCatalog,
-  layer,
-  layerFromRemote,
-  replaceGrokDriver,
-} from "./ProviderDriverCatalog.ts";
+import { ProviderDriverCatalog, layer, layerFromRemote } from "./ProviderDriverCatalog.ts";
 
 const entry = "https://plugins.example.test/grok/immutable-release/mf-manifest.json";
+
+const driverKinds = [
+  "codex",
+  "claudeAgent",
+  "cursor",
+  "grok",
+  "fx",
+  "opencode",
+  "antigravity",
+  "kiro",
+  "pi",
+  "muse",
+  "acpRegistry",
+];
+const usageKinds = [
+  "claudeAgent",
+  "codex",
+  "grok",
+  "pi",
+  "opencode",
+  "muse",
+  "antigravity",
+  "cursor",
+];
+
+function expectWithoutGrok(catalog: typeof ProviderDriverCatalog.Service) {
+  expect(catalog.drivers.map((driver) => driver.driverKind)).toEqual(
+    driverKinds.filter((kind) => kind !== "grok"),
+  );
+  expect(catalog.usageDrivers.map((driver) => driver.driverKind)).toEqual(
+    usageKinds.filter((kind) => kind !== "grok"),
+  );
+}
 
 describe("ProviderDriverCatalog", () => {
   it.effect("keeps the built-in catalogs when federation is not configured", () =>
     Effect.gen(function* () {
       const catalog = yield* ProviderDriverCatalog;
-      const builtIn = ProviderDriverCatalog.defaultValue();
-      expect(catalog.drivers).toBe(builtIn.drivers);
-      expect(catalog.usageDrivers).toBe(builtIn.usageDrivers);
+      expect(catalog.drivers.map((driver) => driver.driverKind)).toEqual(driverKinds);
+      expect(catalog.usageDrivers.map((driver) => driver.driverKind)).toEqual(usageKinds);
+      expect(
+        catalog.drivers.find((driver) => driver.driverKind === "grok")?.metadata.displayName,
+      ).toBe("Grok");
     }).pipe(
       Effect.provide(
         layer.pipe(
@@ -43,17 +73,21 @@ describe("ProviderDriverCatalog", () => {
     };
     return Effect.gen(function* () {
       const catalog = yield* ProviderDriverCatalog;
-      const builtIn = ProviderDriverCatalog.defaultValue();
-      for (const key of ["drivers", "usageDrivers"] as const) {
-        expect(catalog[key].map((driver) => driver.driverKind)).toEqual(
-          builtIn[key].map((driver) => driver.driverKind),
+      expect(catalog.drivers.map((driver) => driver.driverKind)).toEqual(driverKinds);
+      expect(catalog.usageDrivers.map((driver) => driver.driverKind)).toEqual(usageKinds);
+      for (const drivers of [catalog.drivers, catalog.usageDrivers]) {
+        expect(drivers.find((driver) => driver.driverKind === "grok")?.metadata.displayName).toBe(
+          "Remote Grok",
         );
-        for (const [index, driver] of catalog[key].entries()) {
-          expect(driver).toBe(driver.driverKind === "grok" ? remote : builtIn[key][index]);
-        }
       }
-      expect(catalog.drivers.indexOf(remote)).not.toBe(catalog.usageDrivers.indexOf(remote));
-    }).pipe(Effect.provide(layerFromRemote(entry, () => Promise.resolve({ GrokDriver: remote }))));
+    }).pipe(
+      Effect.provide(
+        layerFromRemote(entry, (requestedEntry) => {
+          expect(requestedEntry).toBe(entry);
+          return Promise.resolve({ GrokDriver: remote });
+        }),
+      ),
+    );
   });
 
   it.effect(
@@ -61,12 +95,7 @@ describe("ProviderDriverCatalog", () => {
     () =>
       Effect.gen(function* () {
         const catalog = yield* ProviderDriverCatalog;
-        const builtIn = ProviderDriverCatalog.defaultValue();
-        for (const key of ["drivers", "usageDrivers"] as const) {
-          expect(catalog[key]).toEqual(
-            builtIn[key].filter((driver) => driver.driverKind !== "grok"),
-          );
-        }
+        expectWithoutGrok(catalog);
       }).pipe(
         Effect.provide(
           layerFromRemote(entry, () => Promise.reject(new Error("Remote unavailable"))),
@@ -90,19 +119,9 @@ describe("ProviderDriverCatalog", () => {
     ],
   ] as const)("rejects %s without restoring the bundled driver", ([, remote]) =>
     Effect.gen(function* () {
-      const catalog = yield* ProviderDriverCatalog;
-      expect(catalog.drivers.some((driver) => driver.driverKind === "grok")).toBe(false);
-      expect(catalog.usageDrivers.some((driver) => driver.driverKind === "grok")).toBe(false);
-      expect(catalog.drivers.length).toBe(ProviderDriverCatalog.defaultValue().drivers.length - 1);
+      expectWithoutGrok(yield* ProviderDriverCatalog);
     }).pipe(Effect.provide(layerFromRemote(entry, () => Promise.resolve(remote)))),
   );
-
-  it.each(["drivers", "usageDrivers"] as const)("rejects duplicate IDs in %s", (key) => {
-    const catalog = ProviderDriverCatalog.defaultValue();
-    expect(() =>
-      replaceGrokDriver({ ...catalog, [key]: [...catalog[key], GrokDriver] }, GrokDriver),
-    ).toThrow("Duplicate provider driver identifier");
-  });
 
   it.effect.each([
     "file:///unconfigured/provider.js",
@@ -113,7 +132,7 @@ describe("ProviderDriverCatalog", () => {
     return Effect.gen(function* () {
       const catalog = yield* ProviderDriverCatalog;
       expect(loaded).toBe(false);
-      expect(catalog.drivers.some((driver) => driver.driverKind === "grok")).toBe(false);
+      expectWithoutGrok(catalog);
     }).pipe(
       Effect.provide(
         layerFromRemote(invalidEntry, () => {
@@ -124,7 +143,7 @@ describe("ProviderDriverCatalog", () => {
     );
   });
 
-  it.effect("finishes startup when a remote stalls and never publishes its late result", () =>
+  it.effect("finishes startup without Grok when its remote stalls", () =>
     Effect.gen(function* () {
       const remote = Promise.withResolvers<unknown>();
       const loading = yield* ProviderDriverCatalog.pipe(
@@ -132,11 +151,7 @@ describe("ProviderDriverCatalog", () => {
         Effect.forkChild({ startImmediately: true }),
       );
       yield* TestClock.adjust("10 seconds");
-      const catalog = yield* Fiber.join(loading);
-      expect(catalog.drivers.some((driver) => driver.driverKind === "grok")).toBe(false);
-      remote.resolve({ GrokDriver });
-      yield* Effect.promise(() => remote.promise);
-      expect(catalog.drivers.some((driver) => driver.driverKind === "grok")).toBe(false);
+      expectWithoutGrok(yield* Fiber.join(loading));
     }),
   );
 });

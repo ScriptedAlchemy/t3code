@@ -19,7 +19,6 @@ import { createModelSelection } from "./model.ts";
 import { resolveProjectScripts } from "./projectScripts.ts";
 import {
   applyServerSettingsPatch,
-  changesThreadPolicyDefaults,
   fallbackTextGenerationModelSelection,
   modelPreferencesMigrationPatch,
   resolveModelPreferences,
@@ -64,55 +63,6 @@ describe("thread policy default patches", () => {
     expect(
       applyServerSettingsPatch(updated, { defaultAutoPull: false }).defaultThreadPolicySelection,
     ).toEqual(replacement);
-  });
-
-  it("detects selector changes and implicit resets without elevating unrelated project edits", () => {
-    const projectId = ProjectId.make("project-policy");
-    const selection: ThreadPolicySelection = {
-      kind: { pluginId: "example/workflow", localId: "review", contractVersion: "1" },
-      configVersion: 1,
-      config: { first: 1, second: { a: true, b: "value" } },
-    };
-    const current = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
-      defaultThreadPolicySelection: selection,
-      projectSettingsOverrides: {
-        [projectId]: { defaultThreadPolicySelection: null, defaultAutoPull: true },
-      },
-    });
-    for (const patch of [
-      { defaultThreadPolicySelection: null },
-      { projectSettingsOverrides: { [projectId]: null } },
-      { projectSettingsOverrides: { [projectId]: { defaultAutoPull: true } } },
-      { projectSettingsOverrides: { [projectId]: { defaultThreadPolicySelection: selection } } },
-    ]) {
-      expect(changesThreadPolicyDefaults(current, applyServerSettingsPatch(current, patch))).toBe(
-        true,
-      );
-    }
-    for (const patch of [
-      { defaultAutoPull: true },
-      { projectSettingsOverrides: { other: { defaultAutoPull: false } } },
-      {
-        projectSettingsOverrides: {
-          [projectId]: { defaultThreadPolicySelection: null, defaultAutoPull: false },
-        },
-      },
-      {
-        defaultThreadPolicySelection: {
-          ...selection,
-          config: { second: { b: "value", a: true }, first: 1 },
-        },
-      },
-    ]) {
-      expect(changesThreadPolicyDefaults(current, applyServerSettingsPatch(current, patch))).toBe(
-        false,
-      );
-    }
-    const pinnedChat = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
-      projectSettingsOverrides: { [projectId]: { defaultThreadPolicySelection: null } },
-    });
-    expect(changesThreadPolicyDefaults(DEFAULT_SERVER_SETTINGS, pinnedChat)).toBe(true);
-    expect(changesThreadPolicyDefaults(pinnedChat, DEFAULT_SERVER_SETTINGS)).toBe(true);
   });
 });
 
