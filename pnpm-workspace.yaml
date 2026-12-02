@@ -234,6 +234,7 @@ packageExtensions:
       vite-plus: "catalog:"
 
 patchedDependencies:
+  "@module-federation/metro@2.9.5": patches/@module-federation__metro@2.9.5.patch
   # Mobile's GB18030 TextDecoder polyfill imports these typings; their unused Node reference would
   # give the React Native program Node's globals.
   "@exodus/bytes@1.15.1": patches/@exodus__bytes@1.15.1.patch
@@ -318,6 +319,12 @@ peerDependencyRules:
     - typescript
     - vite
   allowedVersions:
+    # The mobile federation spike exercises these Metro 0.87 peers in both the host and remote.
+    "@module-federation/metro@2.9.5>metro": "0.87.1"
+    "@module-federation/metro@2.9.5>metro-config": "0.87.1"
+    "@module-federation/metro@2.9.5>metro-file-map": "0.87.1"
+    "@module-federation/metro@2.9.5>metro-resolver": "0.87.1"
+    "@module-federation/metro@2.9.5>metro-source-map": "0.87.1"
     vite: "*"
     # Our react-native-screens fork is a 5.x prerelease, which ">= 4.0.0" excludes.
     "@react-navigation/native-stack>react-native-screens": "*"

@@ -201,6 +201,13 @@
       "entry": ["src/{client,server}.{ts,tsx}!"],
       "ignoreIssues": { "src/{client,server}.{ts,tsx}": ["exports"] },
     },
+    "packages/plugin-mobile-fixture": {
+      "includeEntryExports": true,
+      "entry": ["src/{component,service}.ts!", "prove.mjs"],
+      "ignoreIssues": { "src/{component,service}.ts": ["exports"] },
+      // Expo's Babel transformer inserts the runtime helper imports.
+      "ignoreDependencies": ["@babel/runtime"],
+    },
     "packages/provider-fixture": {
       "includeEntryExports": true,
       // These module envelopes are consumed from independently built federation artifacts.

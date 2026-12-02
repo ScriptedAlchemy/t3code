@@ -34,6 +34,12 @@ import {
   uniformMobileSetting,
 } from "./settings-scoped-server";
 
+const NativeFederationProbe =
+  process.env.EXPO_PUBLIC_T3_NATIVE_FEDERATION === "1"
+    ? (require("../development/NativeFederationProbe")
+        .NativeFederationProbe as typeof import("../development/NativeFederationProbe").NativeFederationProbe)
+    : null;
+
 export function SettingsLabsRouteScreen() {
   const gt = useGT();
   const insets = useSafeAreaInsets();
@@ -66,6 +72,7 @@ export function SettingsLabsRouteScreen() {
           )}
         />
         <AgentFeedbackSection />
+        {NativeFederationProbe ? <NativeFederationProbe /> : null}
       </ScrollView>
     </SettingsScreen>
   );

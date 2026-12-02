@@ -111,10 +111,56 @@ async function prepareStreamScripts() {
 }
 
 module.exports = Promise.all([generateMobileThirdPartyLicenses(), prepareStreamScripts()]).then(
-  () =>
-    withUniwindConfig(config, {
+  () => {
+    const mobileConfig = withUniwindConfig(config, {
       cssEntryFile: "./global.css",
       extraThemes,
       polyfills: { rem: 14 },
-    }),
+    });
+    const resolveRequest = mobileConfig.resolver.resolveRequest;
+    if (process.env.APP_VARIANT !== "development" || process.env.T3_NATIVE_FEDERATION !== "1") {
+      mobileConfig.resolver.resolveRequest = (context, name, platform) => {
+        // Dev Metro still resolves dependencies inside branches gated by Expo's public env.
+        if (
+          name === "./src/features/development/native-federation-entry" ||
+          name === "../development/NativeFederationProbe"
+        ) {
+          return { type: "empty" };
+        }
+        return (resolveRequest ?? context.resolveRequest)(context, name, platform);
+      };
+      return mobileConfig;
+    }
+
+    const { withModuleFederation } = require("@module-federation/metro");
+    const { nativeFederationShares } = require("../../scripts/lib/native-federation-shares.cjs");
+    const federationConfig = withModuleFederation(
+      {
+        ...mobileConfig,
+        resolver: {
+          ...mobileConfig.resolver,
+          resolveRequest(context, name, platform) {
+            // The generated initializer uses require for eager shares. Plugin API exposes ESM.
+            if (name === "@t3tools/plugin-api/feature-services") {
+              context = { ...context, isESMImport: true };
+            }
+            return (resolveRequest ?? context.resolveRequest)(context, name, platform);
+          },
+        },
+      },
+      { name: "t3NativeHost", shared: nativeFederationShares(require) },
+      { flags: { unstable_patchRuntimeRequire: true } },
+    );
+    const resolveFederatedRequest = federationConfig.resolver.resolveRequest;
+    const uniwindRoot = path.dirname(require.resolve("uniwind/package.json")) + path.sep;
+    federationConfig.resolver.resolveRequest = (context, name, platform) => {
+      // The shared host export is Uniwind's wrapper. Its internals need the underlying RN module.
+      if (name === "react-native" && context.originModulePath.startsWith(uniwindRoot)) {
+        return (resolveRequest ?? context.resolveRequest)(context, name, platform);
+      }
+      return resolveFederatedRequest(context, name, platform);
+    };
+    federationConfig.server.rewriteRequestUrl = mobileConfig.server.rewriteRequestUrl;
+    return federationConfig;
+  },
 );

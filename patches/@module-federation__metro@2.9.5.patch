@@ -1,0 +1,247 @@
+diff --git a/dist/modules/asyncRequire.ts b/dist/modules/asyncRequire.ts
+index 24bf5a4..68a56f6 100644
+--- a/dist/modules/asyncRequire.ts
++++ b/dist/modules/asyncRequire.ts
+@@ -79,3 +79,3 @@ function buildLoadBundleAsyncWrapper(
+   return async (originalBundlePath: string): Promise<void> => {
+-    const loadBundleAsync = getLoadBundleAsync();
++    const loadBundleAsync = (path: string) => getLoadBundleAsync()(path);
+     const scope = globalThis.__FEDERATION__.__NATIVE__[__METRO_GLOBAL_PREFIX__];
+diff --git a/dist/plugin/generators.js b/dist/plugin/generators.js
+index c92dc9a..16a62db 100644
+--- a/dist/plugin/generators.js
++++ b/dist/plugin/generators.js
+@@ -131,11 +131,16 @@ function getSharedModuleEntry(name, options) {
+         shareConfig: {
+             singleton: options.singleton,
+             eager: options.eager,
+-            requiredVersion: options.requiredVersion
++            requiredVersion: options.requiredVersion,
++            strictVersion: options.strictVersion
+         },
+         get: options.eager ? '__GET_SYNC_PLACEHOLDER__' : '__GET_ASYNC_PLACEHOLDER__'
+     };
+     const templateString = JSON.stringify(template);
++    if (false === options.import) {
++        return templateString.replace(/"__(?:GET_SYNC|GET_ASYNC)_PLACEHOLDER__"/, () =>
++            `() => { throw new Error(${JSON.stringify(`Missing host share: ${name}`)}); }`);
++    }
+     return templateString.replaceAll('"__GET_SYNC_PLACEHOLDER__"', `() => () => require("${name}")`).replaceAll('"__GET_ASYNC_PLACEHOLDER__"', `async () => import("${name}").then((m) => () => m)`);
+ }
+ function resolveRuntimeModule(moduleName) {
+diff --git a/dist/plugin/generators.mjs b/dist/plugin/generators.mjs
+index 5d149aa..b0374d5 100644
+--- a/dist/plugin/generators.mjs
++++ b/dist/plugin/generators.mjs
+@@ -85,11 +85,16 @@ function getSharedModuleEntry(name, options) {
+         shareConfig: {
+             singleton: options.singleton,
+             eager: options.eager,
+-            requiredVersion: options.requiredVersion
++            requiredVersion: options.requiredVersion,
++            strictVersion: options.strictVersion
+         },
+         get: options.eager ? '__GET_SYNC_PLACEHOLDER__' : '__GET_ASYNC_PLACEHOLDER__'
+     };
+     const templateString = JSON.stringify(template);
++    if (false === options.import) {
++        return templateString.replace(/"__(?:GET_SYNC|GET_ASYNC)_PLACEHOLDER__"/, () =>
++            `() => { throw new Error(${JSON.stringify(`Missing host share: ${name}`)}); }`);
++    }
+     return templateString.replaceAll('"__GET_SYNC_PLACEHOLDER__"', `() => () => require("${name}")`).replaceAll('"__GET_ASYNC_PLACEHOLDER__"', `async () => import("${name}").then((m) => () => m)`);
+ }
+ function resolveRuntimeModule(moduleName) {
+diff --git a/dist/plugin/helpers.js b/dist/plugin/helpers.js
+index 2211b28..a4af663 100644
+--- a/dist/plugin/helpers.js
++++ b/dist/plugin/helpers.js
+@@ -54,6 +54,7 @@ const external_constants_js_namespaceObject = require("./constants.js");
+ function isUsingMFCommand(command = process.argv[2]) {
+     const allowedCommands = [
+         'start',
++        'export',
+         'bundle-mf-host',
+         'bundle-mf-remote'
+     ];
+diff --git a/dist/plugin/helpers.mjs b/dist/plugin/helpers.mjs
+index 3f9ae46..b12a4f4 100644
+--- a/dist/plugin/helpers.mjs
++++ b/dist/plugin/helpers.mjs
+@@ -5,6 +5,7 @@ import { TMP_DIR_NAME } from "./constants.mjs";
+ function isUsingMFCommand(command = process.argv[2]) {
+     const allowedCommands = [
+         'start',
++        'export',
+         'bundle-mf-host',
+         'bundle-mf-remote'
+     ];
+diff --git a/dist/plugin/index.js b/dist/plugin/index.js
+index 8c21bc5..2c6bc69 100644
+--- a/dist/plugin/index.js
++++ b/dist/plugin/index.js
+@@ -116,7 +116,7 @@ function augmentConfig(config, federationOptions, extraOptions) {
+         ...config,
+         serializer: {
+             ...config.serializer,
+-            customSerializer: (0, external_serializer_js_namespaceObject.getModuleFederationSerializer)(options, (0, external_helpers_js_namespaceObject.isUsingMFBundleCommand)(), manifestPath, manifestOptions),
++            customSerializer: (0, external_serializer_js_namespaceObject.getModuleFederationSerializer)(options, (0, external_helpers_js_namespaceObject.isUsingMFBundleCommand)(), manifestPath, manifestOptions, isHost ? config.serializer.customSerializer : undefined),
+             getModulesRunBeforeMainModule: (entryFilePath)=>{
+                 if (flags.unstable_patchInitializeCore) return config.serializer.getModulesRunBeforeMainModule(entryFilePath);
+                 if (isRemote) return [];
+diff --git a/dist/plugin/index.mjs b/dist/plugin/index.mjs
+index 6354a13..89341ca 100644
+--- a/dist/plugin/index.mjs
++++ b/dist/plugin/index.mjs
+@@ -75,7 +75,7 @@ function augmentConfig(config, federationOptions, extraOptions) {
+         ...config,
+         serializer: {
+             ...config.serializer,
+-            customSerializer: getModuleFederationSerializer(options, isUsingMFBundleCommand(), manifestPath, manifestOptions),
++            customSerializer: getModuleFederationSerializer(options, isUsingMFBundleCommand(), manifestPath, manifestOptions, isHost ? config.serializer.customSerializer : undefined),
+             getModulesRunBeforeMainModule: (entryFilePath)=>{
+                 if (flags.unstable_patchInitializeCore) return config.serializer.getModulesRunBeforeMainModule(entryFilePath);
+                 if (isRemote) return [];
+diff --git a/dist/plugin/manifest.js b/dist/plugin/manifest.js
+index bda30e3..5e090ef 100644
+--- a/dist/plugin/manifest.js
++++ b/dist/plugin/manifest.js
+@@ -79,7 +79,7 @@ function generateManifest(config, hashes, manifestOptions = {}) {
+         id: config.name,
+         name: config.name,
+         metaData: generateMetaData(config, hashes),
+-        exposes: generateExposes(config, hashes),
++        exposes: generateExposes(config, hashes, manifestOptions),
+         remotes: generateRemotes(config),
+         shared: generateShared(config, hashes, manifestOptions)
+     };
+@@ -109,11 +109,11 @@ function generateMetaData(config, hashes) {
+         publicPath: 'auto'
+     };
+ }
+-function generateExposes(config, hashes) {
++function generateExposes(config, hashes, manifestOptions) {
+     return Object.keys(config.exposes).map((expose)=>{
+         const formatKey = expose.replace('./', '');
+         const assets = getEmptyAssets();
+-        assets.js.sync.push(config.exposes[expose]);
++        assets.js.sync.push(manifestOptions.target === "build" ? `exposed/${formatKey}.bundle` : config.exposes[expose]);
+         return {
+             id: `${config.name}:${formatKey}`,
+             name: formatKey,
+@@ -134,7 +134,7 @@ function generateRemotes(config) {
+ function generateShared(config, hashes, manifestOptions = {}) {
+     return Object.keys(config.shared).map((sharedName)=>{
+         const assets = getEmptyAssets();
+-        if (config.shared[sharedName].eager) assets.js.sync.push(config.filename);
++        if (false !== config.shared[sharedName].import && config.shared[sharedName].eager) assets.js.sync.push(config.filename);
+         else if (false !== config.shared[sharedName].import) assets.js.sync.push(getSharedAssetPath(sharedName, manifestOptions));
+         return {
+             id: sharedName,
+diff --git a/dist/plugin/manifest.mjs b/dist/plugin/manifest.mjs
+index 33691cf..5ff6448 100644
+--- a/dist/plugin/manifest.mjs
++++ b/dist/plugin/manifest.mjs
+@@ -32,7 +32,7 @@ function generateManifest(config, hashes, manifestOptions = {}) {
+         id: config.name,
+         name: config.name,
+         metaData: generateMetaData(config, hashes),
+-        exposes: generateExposes(config, hashes),
++        exposes: generateExposes(config, hashes, manifestOptions),
+         remotes: generateRemotes(config),
+         shared: generateShared(config, hashes, manifestOptions)
+     };
+@@ -62,11 +62,11 @@ function generateMetaData(config, hashes) {
+         publicPath: 'auto'
+     };
+ }
+-function generateExposes(config, hashes) {
++function generateExposes(config, hashes, manifestOptions) {
+     return Object.keys(config.exposes).map((expose)=>{
+         const formatKey = expose.replace('./', '');
+         const assets = getEmptyAssets();
+-        assets.js.sync.push(config.exposes[expose]);
++        assets.js.sync.push(manifestOptions.target === "build" ? `exposed/${formatKey}.bundle` : config.exposes[expose]);
+         return {
+             id: `${config.name}:${formatKey}`,
+             name: formatKey,
+@@ -87,7 +87,7 @@ function generateRemotes(config) {
+ function generateShared(config, hashes, manifestOptions = {}) {
+     return Object.keys(config.shared).map((sharedName)=>{
+         const assets = getEmptyAssets();
+-        if (config.shared[sharedName].eager) assets.js.sync.push(config.filename);
++        if (false !== config.shared[sharedName].import && config.shared[sharedName].eager) assets.js.sync.push(config.filename);
+         else if (false !== config.shared[sharedName].import) assets.js.sync.push(getSharedAssetPath(sharedName, manifestOptions));
+         return {
+             id: sharedName,
+diff --git a/dist/plugin/serializer.js b/dist/plugin/serializer.js
+index 60a195e..fab8b46 100644
+--- a/dist/plugin/serializer.js
++++ b/dist/plugin/serializer.js
+@@ -45,7 +45,7 @@ const errors_js_namespaceObject = require("../utils/errors.js");
+ const external_helpers_js_namespaceObject = require("./helpers.js");
+ const external_manifest_js_namespaceObject = require("./manifest.js");
+ const metro_compat_js_namespaceObject = require("../utils/metro-compat.js");
+-function getModuleFederationSerializer(mfConfig, isUsingMFBundleCommand, manifestPath, manifestOptions) {
++function getModuleFederationSerializer(mfConfig, isUsingMFBundleCommand, manifestPath, manifestOptions, hostSerializer) {
+     const bundleHashes = new Map();
+     return async (entryPoint, preModules, graph, options)=>{
+         const syncRemoteModules = collectSyncRemoteModules(graph, mfConfig.remotes);
+@@ -57,7 +57,10 @@ function getModuleFederationSerializer(mfConfig, isUsingMFBundleCommand, manifes
+                 getEarlyRemotes(syncRemoteModules),
+                 ...preModules
+             ];
++            if (hostSerializer) return hostSerializer(entryPoint, finalPreModules, graph, options);
+             code = getBundleCode(entryPoint, finalPreModules, graph, options);
++        } else if (hostSerializer) {
++            return hostSerializer(entryPoint, preModules, graph, options);
+         } else if (isProjectSource(entryPoint, options.projectRoot)) {
+             const bundlePath = getBundlePath(entryPoint, options.projectRoot, mfConfig.exposes, isUsingMFBundleCommand);
+             const finalPreModules = [
+diff --git a/dist/plugin/serializer.mjs b/dist/plugin/serializer.mjs
+index 1ee2a66..0fda16d 100644
+--- a/dist/plugin/serializer.mjs
++++ b/dist/plugin/serializer.mjs
+@@ -4,7 +4,7 @@ import { ConfigError } from "../utils/errors.mjs";
+ import { toPosixPath } from "./helpers.mjs";
+ import { recordBundleHash, updateManifest } from "./manifest.mjs";
+ import { CountingSet, baseJSBundle, bundleToString } from "../utils/metro-compat.mjs";
+-function getModuleFederationSerializer(mfConfig, isUsingMFBundleCommand, manifestPath, manifestOptions) {
++function getModuleFederationSerializer(mfConfig, isUsingMFBundleCommand, manifestPath, manifestOptions, hostSerializer) {
+     const bundleHashes = new Map();
+     return async (entryPoint, preModules, graph, options)=>{
+         const syncRemoteModules = collectSyncRemoteModules(graph, mfConfig.remotes);
+@@ -16,7 +16,10 @@ function getModuleFederationSerializer(mfConfig, isUsingMFBundleCommand, manifes
+                 getEarlyRemotes(syncRemoteModules),
+                 ...preModules
+             ];
++            if (hostSerializer) return hostSerializer(entryPoint, finalPreModules, graph, options);
+             code = getBundleCode(entryPoint, finalPreModules, graph, options);
++        } else if (hostSerializer) {
++            return hostSerializer(entryPoint, preModules, graph, options);
+         } else if (isProjectSource(entryPoint, options.projectRoot)) {
+             const bundlePath = getBundlePath(entryPoint, options.projectRoot, mfConfig.exposes, isUsingMFBundleCommand);
+             const finalPreModules = [
+diff --git a/dist/plugin/validate-options.js b/dist/plugin/validate-options.js
+index 7ac7735..b23a32d 100644
+--- a/dist/plugin/validate-options.js
++++ b/dist/plugin/validate-options.js
+@@ -66,7 +66,6 @@ const unsupportedSharedFields = [
+     'packageName',
+     'shareKey',
+     'shareScope',
+-    'strictVersion',
+     'treeShaking',
+     'shareStrategy'
+ ];
+diff --git a/dist/plugin/validate-options.mjs b/dist/plugin/validate-options.mjs
+index 1d559f0..7167a39 100644
+--- a/dist/plugin/validate-options.mjs
++++ b/dist/plugin/validate-options.mjs
+@@ -24,7 +24,6 @@ const unsupportedSharedFields = [
+     'packageName',
+     'shareKey',
+     'shareScope',
+-    'strictVersion',
+     'treeShaking',
+     'shareStrategy'
+ ];

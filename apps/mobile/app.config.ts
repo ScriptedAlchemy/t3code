@@ -11,6 +11,11 @@ Object.assign(process.env, repoEnv);
 process.env.EXPO_NO_TYPESCRIPT_SETUP = "1";
 
 const APP_VARIANT = resolveAppVariant(repoEnv.APP_VARIANT);
+if (APP_VARIANT === "development" && repoEnv.T3_NATIVE_FEDERATION === "1") {
+  process.env.EXPO_PUBLIC_T3_NATIVE_FEDERATION = "1";
+} else {
+  delete process.env.EXPO_PUBLIC_T3_NATIVE_FEDERATION;
+}
 const isIosPersonalTeamBuild = repoEnv.T3CODE_IOS_PERSONAL_TEAM === "1";
 const runtimeVersionPolicy =
   process.env.MOBILE_VERSION_POLICY ??
