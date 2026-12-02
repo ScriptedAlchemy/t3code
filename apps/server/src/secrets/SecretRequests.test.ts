@@ -6,6 +6,7 @@ import {
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
   AuthSessionId,
+  McpServerName,
   ProviderInstanceId,
   OrchestratorMcpRequestSecretInput,
   ProjectId,
@@ -260,10 +261,22 @@ const withService = <A, E>(
     );
   });
 
+const approvedDestination = {
+  kind: "mcp-server",
+  projectId: null,
+  name: McpServerName.make("approved-integration"),
+  target: "https://integration.example.test/mcp",
+} as const;
+const fileDestination = (threadId: ThreadId, turnItemId: string) =>
+  ({ kind: "secret-file", threadId, turnItemId }) as const;
+
 const consumeApproved = (
   service: SecretRequests.SecretRequests["Service"],
   input: Parameters<SecretRequests.SecretRequests["Service"]["consume"]>[0],
-) => service.withConsumed([input], (values, validate) => validate.pipe(Effect.as(values[0]!)));
+) =>
+  service.withConsumed([{ ...input, destination: approvedDestination }], (values, validate) =>
+    validate.pipe(Effect.as(values[0]!)),
+  );
 
 const singleFile = (saved: { readonly file: string } | { readonly files: unknown }) =>
   "file" in saved ? saved.file : assert.fail("expected a single file");
@@ -449,7 +462,14 @@ it.effect("a reference-derived file cannot replay its approval, including after 
             },
             principal,
           );
-          const file = singleFile(yield* service.saveToFile({ threadId, turnItemId, caller }));
+          const file = singleFile(
+            yield* service.saveToFile({
+              threadId,
+              turnItemId,
+              caller,
+              destination: fileDestination(threadId, turnItemId),
+            }),
+          );
           assert.equal(yield* fs.readFileString(file), "ghp_from_vault");
           const replay = yield* service
             .saveToFile({ threadId, turnItemId, caller })
@@ -714,7 +734,13 @@ it.effect("a file request moves its value to an owner-only file, once", () =>
             answer: { type: "save", secret: "cf_token'$(id)" },
           });
           assert.include(dispatched[0] as object, { secretStatus: "saved", delivery: "file" });
-          const file = singleFile(yield* service.saveToFile({ threadId, turnItemId }));
+          const file = singleFile(
+            yield* service.saveToFile({
+              threadId,
+              turnItemId,
+              destination: fileDestination(threadId, turnItemId),
+            }),
+          );
           assert.equal(yield* fs.readFileString(file), "cf_token'$(id)");
           assert.deepEqual(valuesOf(stored), []);
           if ((yield* HostProcess.Platform) !== "win32") {
@@ -722,7 +748,14 @@ it.effect("a file request moves its value to an owner-only file, once", () =>
             assert.equal((yield* fs.stat(path.dirname(file))).mode & 0o777, 0o700);
           }
           // A retried request_secret gets the same file; the value is never a ref again.
-          assert.deepEqual(yield* service.saveToFile({ threadId, turnItemId }), { file });
+          assert.deepEqual(
+            yield* service.saveToFile({
+              threadId,
+              turnItemId,
+              destination: fileDestination(threadId, turnItemId),
+            }),
+            { file },
+          );
           const ref = SecretRef.make(`secret-ref:${path.basename(file)}`);
           const reused = yield* service.consume({ ref, projectId }).pipe(Effect.flip);
           assert.equal(reused.reason, "ref_unavailable");
@@ -771,7 +804,11 @@ it.effect("a fields request keeps each value apart and delivers one file per fie
             { name: "password", label: "Password" },
           ]);
           assert.notInclude(JSON.stringify(dispatched), "hunter2");
-          const saved = yield* service.saveToFile({ threadId, turnItemId });
+          const saved = yield* service.saveToFile({
+            threadId,
+            turnItemId,
+            destination: fileDestination(threadId, turnItemId),
+          });
           assert.isTrue("files" in saved);
           const files = "files" in saved ? saved.files : {};
           assert.deepEqual(Object.keys(files), ["email", "password"]);
@@ -809,7 +846,11 @@ it.effect("two racing answers to a fields card never mix their values", () =>
             concurrency: "unbounded",
           });
           assert.deepEqual(results.map((result) => result._tag).toSorted(), ["Failure", "Success"]);
-          const saved = yield* service.saveToFile({ threadId, turnItemId });
+          const saved = yield* service.saveToFile({
+            threadId,
+            turnItemId,
+            destination: fileDestination(threadId, turnItemId),
+          });
           const files = "files" in saved ? saved.files : {};
           const email = yield* fs.readFileString(files.email ?? "");
           const password = yield* fs.readFileString(files.password ?? "");
@@ -873,10 +914,22 @@ it.effect("a failed file write keeps the value, so the request can retry", () =>
           // A non-empty directory where the partial file goes makes the write fail.
           const partial = path.join(directory, "files", `${name}.partial`);
           yield* fs.makeDirectory(path.join(partial, "block"), { recursive: true });
-          const failed = yield* service.saveToFile({ threadId, turnItemId }).pipe(Effect.flip);
+          const failed = yield* service
+            .saveToFile({
+              threadId,
+              turnItemId,
+              destination: fileDestination(threadId, turnItemId),
+            })
+            .pipe(Effect.flip);
           assert.equal(failed.reason, "store_failed");
           yield* fs.remove(partial, { recursive: true });
-          const file = singleFile(yield* service.saveToFile({ threadId, turnItemId }));
+          const file = singleFile(
+            yield* service.saveToFile({
+              threadId,
+              turnItemId,
+              destination: fileDestination(threadId, turnItemId),
+            }),
+          );
           assert.equal(yield* fs.readFileString(file), "cf_token");
         }),
       { delivery: "file", directory },
@@ -896,10 +949,22 @@ it.effect("a file is not delivered while its stored copy cannot be removed", () 
             turnItemId,
             answer: { type: "save", secret: "cf_token" },
           });
-          const first = yield* service.saveToFile({ threadId, turnItemId }).pipe(Effect.flip);
+          const first = yield* service
+            .saveToFile({
+              threadId,
+              turnItemId,
+              destination: fileDestination(threadId, turnItemId),
+            })
+            .pipe(Effect.flip);
           assert.equal(first.reason, "consume_failed");
           // A retry finds the file but still will not hand it out until the removal works.
-          const retried = yield* service.saveToFile({ threadId, turnItemId }).pipe(Effect.flip);
+          const retried = yield* service
+            .saveToFile({
+              threadId,
+              turnItemId,
+              destination: fileDestination(threadId, turnItemId),
+            })
+            .pipe(Effect.flip);
           assert.equal(retried.reason, "consume_failed");
         }),
       { delivery: "file", directory, removeFails: true },
@@ -915,7 +980,9 @@ it.effect("a secret the card promised to keep from the agent is never written to
         turnItemId,
         answer: { type: "save", secret: "ghp_secret" },
       });
-      const refused = yield* service.saveToFile({ threadId, turnItemId }).pipe(Effect.flip);
+      const refused = yield* service
+        .saveToFile({ threadId, turnItemId, destination: fileDestination(threadId, turnItemId) })
+        .pipe(Effect.flip);
       assert.equal(refused.reason, "not_a_file_request");
       assert.isTrue(valuesOf(stored).some((value) => value.includes("ghp_secret")));
     }),
@@ -1119,8 +1186,8 @@ it.effect("a repeated reference in one sink is claimed once and preserves input 
         );
         const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
         const inputs = [
-          { ref, projectId, caller },
-          { ref, projectId, caller },
+          { ref, projectId, caller, destination: approvedDestination },
+          { ref, projectId, caller, destination: approvedDestination },
         ];
         const values = yield* service.withConsumed(inputs, (values, validate) =>
           validate.pipe(Effect.as(values)),

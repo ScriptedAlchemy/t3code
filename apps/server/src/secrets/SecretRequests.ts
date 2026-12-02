@@ -4,6 +4,7 @@
 // A secret the user pasted in chat goes straight to such a file, with no card.
 import {
   CommandId,
+  SecretDestination,
   SecretRef,
   SecretRequestError,
   type OrchestrationV2TurnItem,
@@ -84,10 +85,12 @@ function answerValues(
   return entries;
 }
 
-interface ConsumptionInput {
+export interface ConsumptionInput {
   readonly ref: SecretRef;
   readonly projectId: ProjectId;
   readonly caller?: McpThreadCaller | undefined;
+  /** Where the value is written; the approval is bound to it and the sink is handed it. */
+  readonly destination: SecretDestination;
 }
 
 export class SecretRequests extends Context.Service<
@@ -103,11 +106,13 @@ export class SecretRequests extends Context.Service<
     }) => Effect.Effect<Option.Option<SecretRef>>;
     /** Legacy typed values only; external approvals must stay scoped through a privileged sink. */
     readonly consume: (input: ConsumptionInput) => Effect.Effect<string, SecretRequestError>;
+    /** `sink` receives, per input, the destination its approval is bound to. */
     readonly withConsumed: <A, E, R>(
       inputs: ReadonlyArray<ConsumptionInput>,
       sink: (
         values: ReadonlyArray<string>,
         validate: Effect.Effect<void, SecretRequestError>,
+        destinations: ReadonlyArray<SecretDestination>,
       ) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | SecretRequestError, R>;
     /** Moves a saved `file` request's values to owner-only files, one per field. */
@@ -115,6 +120,8 @@ export class SecretRequests extends Context.Service<
       readonly threadId: ThreadId;
       readonly turnItemId: string;
       readonly caller?: McpThreadCaller | undefined;
+      /** The command's own files; the approval is bound to this request's card. */
+      readonly destination: SecretDestination;
     }) => Effect.Effect<
       { readonly file: string } | { readonly files: { readonly [name: string]: string } },
       SecretRequestError
@@ -374,6 +381,7 @@ const make = Effect.gen(function* () {
     ) => Effect.Effect<A, E, R>,
   ) {
     const unique = new Map<SecretRef, ConsumptionInput>();
+    const sameDestination = Schema.toEquivalence(SecretDestination);
     for (const input of inputs) {
       const previous = unique.get(input.ref);
       if (
@@ -382,7 +390,8 @@ const make = Effect.gen(function* () {
           previous.caller?.threadId !== input.caller?.threadId ||
           previous.caller?.providerSessionId !== input.caller?.providerSessionId ||
           previous.caller?.providerInstanceId !== input.caller?.providerInstanceId ||
-          previous.caller?.subagent !== input.caller?.subagent)
+          previous.caller?.subagent !== input.caller?.subagent ||
+          !sameDestination(previous.destination, input.destination))
       )
         return yield* new SecretRequestError({ reason: "ref_unavailable" });
       unique.set(input.ref, input);
@@ -400,6 +409,7 @@ const make = Effect.gen(function* () {
               sink(
                 inputs.map((input) => values.get(input.ref)!),
                 validate,
+                inputs.map((input) => input.destination),
               ),
             ),
           );
@@ -412,10 +422,12 @@ const make = Effect.gen(function* () {
               return approvals
                 .deliver(
                   {
-                    ...input,
                     approvalId: saved.approvalId,
+                    ref: input.ref,
+                    projectId: input.projectId,
                     delivery: "secretRef",
                     caller: input.caller,
+                    destination: input.destination,
                   },
                   (value, validate) => {
                     values.set(input.ref, value);
@@ -507,6 +519,7 @@ const make = Effect.gen(function* () {
               projectId,
               delivery: "file",
               caller: input.caller,
+              destination: input.destination,
             },
             (value, validate) =>
               executor.withLock(

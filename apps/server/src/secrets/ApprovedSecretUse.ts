@@ -6,6 +6,7 @@ import {
   type OrchestrationV2TurnItem,
   type OrchestrationV2StoredEvent,
   type ProjectId,
+  SecretDestination,
   type SecretReference,
   type SecretRef,
   type ServerSettings,
@@ -37,6 +38,7 @@ const MAX_APPROVALS = 256;
 const decodeConfigWith = Schema.decodeUnknownOption<Schema.Codec<unknown, unknown>>;
 const encodeSnapshot = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const requiredScopes = [AuthOrchestrationOperateScope, AuthProvidersManageScope] as const;
+const isDestination = Schema.is(SecretDestination);
 const unavailable = () => new SecretRequestError({ reason: "ref_unavailable" });
 const unreadable = () => new SecretRequestError({ reason: "reference_unreadable" });
 const stopped = () => new SecretRequestError({ reason: "agent_stopped" });
@@ -57,6 +59,7 @@ interface DeliveryInput {
   readonly projectId: ProjectId;
   readonly delivery: "secretRef" | "file";
   readonly caller: McpThreadCaller | undefined;
+  readonly destination: SecretDestination;
 }
 
 export class ApprovedSecretUse extends Context.Service<
@@ -66,11 +69,13 @@ export class ApprovedSecretUse extends Context.Service<
       input: ApprovalInput,
       persist: (approvalId: string) => Effect.Effect<void, E, R>,
     ) => Effect.Effect<void, E | SecretRequestError, R>;
+    /** `sink` receives the one destination the approval is bound to; it writes nowhere else. */
     readonly deliver: <A, E, R>(
       input: DeliveryInput,
       sink: (
         value: string,
         validate: Effect.Effect<void, SecretRequestError>,
+        destination: SecretDestination,
       ) => Effect.Effect<A, E, R>,
     ) => Effect.Effect<A, E | SecretRequestError, R>;
   }
@@ -169,6 +174,8 @@ const make = Effect.gen(function* () {
     checkedSequence: number;
     readonly cancelled: Deferred.Deferred<void>;
     phase: "approving" | "ready" | "claimed";
+    /** Set at the claim; the sink is handed this and nothing else. */
+    destination: SecretDestination | undefined;
     invalid: boolean;
   }
   const grants = new Map<string, Grant>();
@@ -447,6 +454,7 @@ const make = Effect.gen(function* () {
           checkedSequence: sequence,
           cancelled: yield* Deferred.make<void>(),
           phase: "approving",
+          destination: undefined,
           invalid: false,
         };
         const id = approvalId;
@@ -490,7 +498,8 @@ const make = Effect.gen(function* () {
         caller === undefined ||
         caller.threadId !== grant.input.threadId ||
         caller.providerInstanceId !== grant.request.providerInstanceId ||
-        caller.providerSessionId !== grant.request.providerSessionId
+        caller.providerSessionId !== grant.request.providerSessionId ||
+        !isDestination(input.destination)
       )
         return yield* unavailable();
       // Recording "saved" can wake the requesting tool before approval's final live checks finish.
@@ -500,6 +509,7 @@ const make = Effect.gen(function* () {
         return yield* unavailable();
       // No asynchronous gap between checking readiness and the single-use claim.
       grant.phase = "claimed";
+      grant.destination = input.destination;
       return yield* guarded(
         grant,
         Effect.gen(function* () {
@@ -533,7 +543,7 @@ const make = Effect.gen(function* () {
           if (typeof value !== "string" || value.trim() === "" || value.length > 1024 * 1024)
             return yield* unreadable();
           yield* validate(grant, ["saved"]);
-          const result = yield* sink(value, validate(grant, ["saved"]));
+          const result = yield* sink(value, validate(grant, ["saved"]), grant.destination!);
           yield* validate(grant, ["saved"]);
           return result;
         }),
