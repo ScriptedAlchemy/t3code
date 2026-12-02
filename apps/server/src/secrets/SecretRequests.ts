@@ -432,6 +432,7 @@ const make = Effect.gen(function* () {
     sink: (
       values: ReadonlyArray<string>,
       validate: Effect.Effect<void, SecretRequestError>,
+      destinations: ReadonlyArray<SecretDestination>,
     ) => Effect.Effect<A, E, R>,
   ) {
     const unique = new Map<SecretRef, ConsumptionInput>();
@@ -540,8 +541,11 @@ const make = Effect.gen(function* () {
     const item = records.turnItems.find((candidate) => candidate.id === input.turnItemId);
     // Only a card that told the user the agent's commands can read the value may write it out.
     // A card closed after use still promised that, so a replay reaches the per-field refusal.
-    const answered = item.secretStatus === "saved" || item.secretEnd !== undefined;
-    if (item?.type !== "secret_request" || !answered || item.delivery !== "file") {
+    if (
+      item?.type !== "secret_request" ||
+      (item.secretStatus !== "saved" && item.secretEnd === undefined) ||
+      item.delivery !== "file"
+    ) {
       return yield* new SecretRequestError({ reason: "not_a_file_request" });
     }
     if (filesDir === undefined) return yield* new SecretRequestError({ reason: "store_failed" });
