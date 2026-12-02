@@ -33,7 +33,7 @@ export default Effect.gen(function* () {
       json_extract(event.payload_json, '$.policyWork.owner.kindLocalId'),
       json_extract(event.payload_json, '$.policyWork.owner.kindContractVersion'),
       json_extract(event.payload_json, '$.policyWork.owner.bindingRevision'),
-      json_extract(event.payload_json, '$.policyWork.owner.key'),
+      json_extract(event.payload_json, '$.policyWork.key'),
       json_extract(event.payload_json, '$.threadId'),
       json_extract(event.payload_json, '$.id')
     FROM orchestration_events AS event
