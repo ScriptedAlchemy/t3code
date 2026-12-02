@@ -460,7 +460,11 @@ Authors define codecs with `defineFeatureService`, export factories with `implem
 
 Node extensions execute as trusted code in the host process and can deliberately replace public Effect contexts. Scoped service calls follow that cooperation contract. Remote request authorization remains at the generic operation transport.
 
-The runtime loads and validates definitions before freezing the dependency plan. Providers activate before consumers, workers remain parked until all registry finalization completes, and captured service bindings refuse calls before readiness or after shutdown. Teardown closes consumers before providers. A consumer never imports another plugin's private remote exports. Calls within the Node host use the resolved binding; browser or native callers continue through the generic authorized operation and stream transport. The service schema names all three targets, but this implementation executes service factories only in the Node host.
+The runtime loads and validates definitions before freezing the dependency plan. Providers activate before consumers, workers remain parked until all registry finalization completes, and captured service bindings refuse calls before readiness or after shutdown. Teardown closes consumers before providers. A consumer never imports another plugin's private remote exports. Calls within the Node host use the resolved binding; a web service that needs server data continues through the generic authorized operation and stream transport.
+
+The pure planner lives in `@t3tools/plugin-api/feature-dependency-plan` so the Node host and the web client plan with the same ordering, cycle detection, missing-provider and duplicate rules. Each host validates exported factories against its own target, so a `web` dependency is satisfied only by a `web` provider and a `node` factory is never admitted in the browser. A provided service must ship an artifact for its own target.
+
+`native`-target services are refused at admission. This is platform policy, not missing code: React Native has no Module Federation loader, and App Store guideline 2.5.2 and Google Play policy forbid downloading code that changes app behavior. The mobile app does not load web plugins, so it runs neither web nor native service factories.
 
 The independently built fixture containers in `@t3tools/plugin-thread-context` demonstrate the boundary. Build the package with its existing `build:federation` task, then run the following commands in separate processes so each order starts with a cold federation cache:
 
@@ -469,4 +473,16 @@ node apps/server/scripts/check-feature-services-runtime.ts --order forward
 node apps/server/scripts/check-feature-services-runtime.ts --order reverse
 ```
 
-These checks serve two distinct emitted artifact directories, verify shared SDK and Effect identity, refuse activation-time calls, resolve an explicitly absent optional service, and invoke the required service through the normal operation authorization path against a temporary SQLite database. They check project scope narrowing, caller identity, required-service absence and version mismatch, retained canonical project/thread reads, and dependent-before-provider cleanup. Focused planner and runtime tests also cover ambiguous providers, cycles, failed acquisition cleanup, nested typed service composition, and a blocked registry-finalization window. This fixture does not exercise browser or native service execution or a live provider conversation.
+These checks serve two distinct emitted artifact directories, verify shared SDK and Effect identity, refuse activation-time calls, resolve an explicitly absent optional service, and invoke the required service through the normal operation authorization path against a temporary SQLite database. They check project scope narrowing, caller identity, required-service absence and version mismatch, retained canonical project/thread reads, and dependent-before-provider cleanup. Focused planner and runtime tests also cover ambiguous providers, cycles, failed acquisition cleanup, nested typed service composition, and a blocked registry-finalization window.
+
+### Web services
+
+A feature release's `web` artifact exports its `web` service implementations next to its UI contributions, and a service-only release needs no contribution. The web client plans with the shared planner and acquires each provider inside an Effect scope owned by the mounted owner: `environment` maps to the connected environment, `project` to the active project route, and `thread` to the mounted thread. Provider finalizers run in reverse when the owner changes, on disconnect, and on plugin unload. A contribution reaches its resolved services through `useFeatureClient().service(pluginId, localId, definition, input)`, where `localId` is the alias the plugin declared.
+
+If a provider is missing, the graph has a cycle, or acquisition fails, the consuming contribution is withheld and the composer names it with a translated reason while the rest of the app keeps working. Web and the desktop Electron renderer share this runtime. Build the fixtures with `build:federation`, stage them with `node scripts/stage-feature-federation.ts`, then run the browser proof from `apps/web`:
+
+```sh
+vp test run --config test/feature-web-services.vite.config.ts
+```
+
+It proves the consumer calls its provider through the scoped service, that the thread-scoped service is finalized and re-acquired on thread switch, and that a missing provider withholds the consumer with a visible reason. This fixture does not exercise native service execution or a live provider conversation.
