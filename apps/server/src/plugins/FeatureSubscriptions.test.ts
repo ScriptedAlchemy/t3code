@@ -77,6 +77,7 @@ const setup = Effect.gen(function* () {
       readonly noEvent?: boolean;
       readonly padding?: number;
       readonly commandId?: string;
+      readonly relations?: number;
     } = {},
   ) {
     yield* sql.withTransaction(
@@ -103,7 +104,14 @@ const setup = Effect.gen(function* () {
                     payload: { count: revision, padding: "x".repeat(options.padding ?? 0) },
                   },
                 ],
-            intents: [],
+            intents:
+              options.relations === undefined
+                ? []
+                : Array.from({ length: options.relations }, (_, index) => ({
+                    type: "relation.put" as const,
+                    localId: `link-${index}`,
+                    targetThreadId: ThreadId.make(`thread:target-${index}`),
+                  })),
             jobs: [],
             result: { count: revision },
           },
@@ -313,6 +321,26 @@ describe("FeatureSubscriptions", () => {
         ).toEqual([{ type: "resync", requestId: "request:progress", reason: "expired" }]);
         expect(yield* first()).toMatchObject({ snapshot: { revision: 2 }, events: [] });
       }).pipe(Effect.provide(testLayer), Effect.scoped),
+  );
+
+  it.effect("reports an oversized snapshot as retryable and recovers once the domain shrinks", () =>
+    Effect.gen(function* () {
+      const { sql, subscriptions, registration, persist } = yield* setup;
+      // Each relation serializes to roughly 50 bytes; 24,000 of them pass the 1 MiB frame budget.
+      yield* persist(1, { noEvent: true, relations: 24_000 });
+      const oversized = yield* subscriptions
+        .subscribe(input(), definition, registration)
+        .pipe(Stream.runCollect, Effect.flip);
+      expect(oversized).toMatchObject({ code: "oversized", retryable: true });
+      // Commands need no subscription, so the plugin can shrink its domain and resubscribe.
+      yield* sql`DELETE FROM plugin_domain_relations WHERE local_id LIKE 'link-%' AND local_id <> 'link-1'`;
+      const frames = yield* subscriptions
+        .subscribe(input(), definition, registration)
+        .pipe(Stream.take(1), Stream.runCollect);
+      expect(frames).toMatchObject([
+        { type: "snapshot", snapshot: { revision: 1, relations: [{ localId: "link-1" }] } },
+      ]);
+    }).pipe(Effect.provide(testLayer), Effect.scoped),
   );
 
   it.effect("rejects a stale activation before exposing another committed update", () =>
