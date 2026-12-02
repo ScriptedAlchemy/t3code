@@ -10,6 +10,7 @@ import * as Path from "effect/Path";
 import * as ServerConfig from "../config.ts";
 import { createPendingAttachmentId, resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
+import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import { assert, it, vi } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import {
@@ -78,7 +79,6 @@ import {
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
-import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadTitleRegeneration from "./ThreadTitleRegenerationService.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
@@ -172,16 +172,18 @@ interface HarnessOptions {
 function makeHarness(options: HarnessOptions = {}) {
   const layerDatabase = SqlitePersistence.layerMemory;
   const layerRegistry = ProviderAdapterRegistry.layerFromAdapters(options.adapters ?? [adapter]);
-  const layerServerSettings = ServerSettings.layerTest(options.serverSettings);
+  const layerServerSettings = ServerSettings.layerTest({
+    responseStreamingMode: "turn",
+    ...options.serverSettings,
+  });
   const layerOrchestrator = Layer.unwrap(
-    Effect.gen(function* () {
-      const serverSettings = yield* ServerSettings.ServerSettingsService;
-      return ProviderReplayHarness.layerWithRegistry({ name: "thread-launch" }, layerRegistry, {
+    Effect.map(ServerSettings.ServerSettingsService, (serverSettings) =>
+      ProviderReplayHarness.layerWithRegistry({ name: "thread-launch" }, layerRegistry, {
         databaseLayer: layerDatabase,
         runEffectWorker: false,
         serverSettings,
-      });
-    }),
+      }),
+    ),
   ).pipe(Layer.provide(layerServerSettings));
   const layerReceipts = CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase));
   const layerThreadManagement = ThreadManagement.layer.pipe(
@@ -219,6 +221,7 @@ function makeHarness(options: HarnessOptions = {}) {
     options.generateTitle ?? (() => Effect.succeed({ title: "Generated title" })),
   );
   const layerExternalServices = Layer.mergeAll(
+    ThreadCommandExecutor.layer,
     WorktreeSetupTracker.layer,
     Layer.mock(ProjectCloneTracker.ProjectCloneTracker)({ get: () => Effect.succeed(null) }),
     Layer.mock(TerminalManager.TerminalManager)({ close: closeTerminal }),
@@ -299,10 +302,11 @@ function makeHarness(options: HarnessOptions = {}) {
   const layerLaunch = ThreadLaunch.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
-        layerOrchestrator,
         layerExternalServices,
-        layerLaunchThreads,
         layerReceipts,
+        layerOrchestrator,
+        // The replay harness also exports a dispatch facade; launch needs the full service.
+        layerLaunchThreads,
         ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layer), Layer.provide(layerDatabase)),
         NodeServices.layer,
         IdAllocator.layer,
@@ -354,7 +358,6 @@ function makeHarness(options: HarnessOptions = {}) {
       layerLaunch,
       layerRegistry,
       layerThreadManagement,
-      ThreadCommandExecutor.layer,
       layerTitleRegeneration,
       layerOutbox,
       layerDatabase,

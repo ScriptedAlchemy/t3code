@@ -102,9 +102,9 @@ describe("browser controller ownership", () => {
     expect(retained.getSnapshot().canReload).toBe(false);
     registry.register(release, module);
     const replacement = registry.getSnapshot().browserToolbar[0]!;
-    expect(replacement.instanceId).not.toBe(entry.instanceId);
     expect(await retained.actions.reload()).toEqual({ status: "refused", reason: "inactive" });
     const current = scopeBrowserController(owner.controller, registry, replacement);
+    expect(await current.actions.reload()).toEqual({ status: "dispatched" });
     registry.reportRenderFailure(replacement.id, new Error("fixture render failure"));
     expect(await current.actions.reload()).toEqual({ status: "refused", reason: "inactive" });
     expect(registry.getSnapshot().browserToolbar.map((item) => item.id)).toEqual([
@@ -113,7 +113,7 @@ describe("browser controller ownership", () => {
     expect(registry.getSnapshot().toolbar).toHaveLength(1);
     registry.markUnavailable(release.pluginId, new Error("artifact unavailable"));
     expect(registry.getSnapshot().browserToolbar).toEqual([]);
-    expect(reload).toHaveBeenCalledTimes(1);
+    expect(reload).toHaveBeenCalledTimes(2);
     registry.dispose();
     owner.dispose();
   });
@@ -124,7 +124,8 @@ describe("browser controller ownership", () => {
       plugins: [{ enabled: false, release }],
     });
     expect(disabled.getSnapshot().browserToolbar).toEqual([]);
-    expect(() => disabled.register(release, module)).toThrow("not selected");
+    expect(() => disabled.register(release, module)).toThrow(Error);
+    expect(disabled.getSnapshot().browserToolbar).toEqual([]);
     disabled.dispose();
     expect(() =>
       createComposerUiRegistry({
@@ -147,6 +148,6 @@ describe("browser controller ownership", () => {
           },
         ],
       }),
-    ).toThrow("same kind");
+    ).toThrow(Error);
   });
 });

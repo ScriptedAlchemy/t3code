@@ -68,6 +68,7 @@ export interface BrowserActionButtonProps {
 
 export interface BrowserSurfaceProps {
   readonly parts: typeof BrowserParts;
+  readonly locale?: string;
 }
 
 const inactive = Object.freeze({ status: "refused", reason: "inactive" } as const);
@@ -247,6 +248,7 @@ function BrowserContribution(props: {
   readonly registry: ComposerUiRegistry;
   readonly entry: RegisteredBrowserComponent;
   readonly controller: BrowserController;
+  readonly locale: string;
 }) {
   const controller = useMemo(
     () => scopeBrowserController(props.controller, props.registry, props.entry),
@@ -255,7 +257,7 @@ function BrowserContribution(props: {
   return createElement(
     BrowserControllerContext,
     { value: controller },
-    createElement(props.entry.Component, { parts: BrowserParts }),
+    createElement(props.entry.Component, { parts: BrowserParts, locale: props.locale }),
   );
 }
 
@@ -263,6 +265,7 @@ export function BrowserExtensionSurface(props: {
   readonly registry: ComposerUiRegistry;
   readonly controller: BrowserController;
   readonly ActionButton: ComponentType<BrowserActionButtonProps>;
+  readonly locale?: string;
   readonly onError?: (error: unknown, contributionId: string) => void;
 }) {
   const snapshot = useSyncExternalStore(
@@ -289,6 +292,7 @@ export function BrowserExtensionSurface(props: {
             entry,
             registry: props.registry,
             controller: props.controller,
+            locale: props.locale ?? "en",
           }),
         ),
       ),

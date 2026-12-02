@@ -175,8 +175,10 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
     const decorators: RegisteredUiComponent[] = [];
     let replacement: RegisteredUiComponent | null = null;
     for (const entry of planned) {
-      const contribution = implementation(entry);
+      const registration = registrations.get(entry.release.pluginId);
+      const contribution = registration?.contributions.get(entry.declaration.localId);
       if (
+        !registration ||
         !contribution ||
         contribution.kind === "composer.intent.validate" ||
         failedRenders.has(entry.id)
@@ -188,7 +190,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
             id: entry.id,
             pluginId: entry.release.pluginId,
             releaseId: entry.release.releaseId,
-            instanceId: registrations.get(entry.release.pluginId)!.instanceId,
+            instanceId: registration.instanceId,
             Component: contribution.Component,
           }),
         );

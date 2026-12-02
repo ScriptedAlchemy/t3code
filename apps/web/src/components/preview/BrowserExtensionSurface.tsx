@@ -15,6 +15,7 @@ import {
 } from "@t3tools/plugin-api/ui";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
+import { useLocale } from "gt-react";
 import { useLayoutEffect, useState, type RefObject } from "react";
 
 import { rendersServerTabNatively } from "~/browser/previewRuntime";
@@ -24,6 +25,7 @@ import { recordVisitForThread } from "~/browserHistoryStore";
 import { Button } from "~/components/ui/button";
 import { getUiComposition } from "~/federation/uiComposition";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { DEFAULT_LOCALE } from "~/i18n/locales";
 import { randomUUID } from "~/lib/utils";
 import {
   previewNavStatus,
@@ -68,6 +70,7 @@ function ExtensionOwner(props: {
   readonly snapshot: BrowserSnapshot;
   readonly actions: BrowserActions;
 }) {
+  const locale = useLocale() ?? DEFAULT_LOCALE;
   const [owner] = useState(() => createBrowserController(props.snapshot, props.actions));
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the external controller lifetime, including Strict Mode reconnects
   useLayoutEffect(() => {
@@ -81,6 +84,7 @@ function ExtensionOwner(props: {
       registry={getUiComposition()}
       controller={owner.controller}
       ActionButton={ExtensionActionButton}
+      locale={locale}
       onError={(error, contributionId) => {
         console.error("A browser extension failed to render.", { contributionId, error });
       }}
