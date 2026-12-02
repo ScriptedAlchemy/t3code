@@ -103,10 +103,24 @@ describe("thread policy approval persistence", () => {
       expect(yield* store.get(record.id, elsewhere)).toBeNull();
       expect(yield* store.list({ scope: elsewhere })).toEqual([]);
       const listed = yield* store.list({ scope });
-      expect(listed).toEqual([Store.toPublicApproval(record)]);
-      expect(JSON.stringify(listed)).not.toContain("privateText");
-      expect(listed[0]).not.toHaveProperty("requestingPrincipal");
-      expect(listed[0]).not.toHaveProperty("payload");
+      expect(listed).toEqual([
+        {
+          id: "proposal:first",
+          scope,
+          sourceCommandId: "source:first",
+          digest: "digest:first",
+          binding: {
+            kind: { pluginId: "fixture/approvals", localId: "review", contractVersion: "1" },
+            configVersion: 1,
+            config: {},
+            revision: 1,
+          },
+          summary: "Create the requested review task.",
+          requestedAt,
+          expiresAt,
+          status: "pending",
+        },
+      ]);
       expect(
         yield* store
           .insert({ ...proposal("invalid-time"), expiresAt: "tomorrow" })
@@ -170,7 +184,7 @@ describe("thread policy approval persistence", () => {
                 proposalId: record.id,
                 scope,
                 digest: record.digest,
-                status: status === "approved" ? "approved" : "declined",
+                status,
                 resolvedAt,
                 resultSequence: status === "approved" ? 7 : 9,
               });
@@ -180,7 +194,7 @@ describe("thread policy approval persistence", () => {
               const request = response(status === "approved" ? "approve" : "decline");
               const result: ThreadPolicyApprovalRespondResult = {
                 commandId: request.commandId,
-                sequence: approval.resultSequence!,
+                sequence: status === "approved" ? 7 : 9,
                 approval,
               };
               yield* store.recordResponse(request, principal, result);
@@ -208,9 +222,11 @@ describe("thread policy approval persistence", () => {
           .pipe(Effect.flip),
       ).toMatchObject({ reason: "conflict" });
       expect(yield* store.insert(record)).toBe(false);
-      expect((yield* store.get(record.id, scope))?.status).toBe(winner.result.approval.status);
+      const expectedStatus = winner.request.decision === "approve" ? "approved" : "declined";
+      expect(winner.result.approval.status).toBe(expectedStatus);
+      expect((yield* store.get(record.id, scope))?.status).toBe(expectedStatus);
       expect((yield* store.getBySourceCommandId(record.sourceCommandId))?.status).toBe(
-        winner.result.approval.status,
+        expectedStatus,
       );
       expect(
         yield* store
@@ -227,7 +243,7 @@ describe("thread policy approval persistence", () => {
         yield* store.recoverResponse(winner.request, "different-principal").pipe(Effect.flip),
       ).toMatchObject({ reason: "conflict" });
       expect(yield* sql`SELECT * FROM approval_test_work`).toHaveLength(
-        winner.result.approval.status === "approved" ? 1 : 0,
+        expectedStatus === "approved" ? 1 : 0,
       );
     }).pipe(Effect.provide(testLayer())),
   );

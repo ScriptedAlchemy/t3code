@@ -133,9 +133,9 @@ describe("feature operation client", () => {
       expect(result).toEqual({ ok: true, value: { total: 7 } });
       expect(requests).toEqual([
         {
-          pluginId: identity.pluginId,
-          releaseId: identity.releaseId,
-          generation: plugin.generation,
+          pluginId: "test/context",
+          releaseId: "v1",
+          generation: "generation-a",
           operationId: "context",
           operationVersion: "1",
           requestId: "request-a",
@@ -165,29 +165,29 @@ describe("feature operation client", () => {
       [{ ...plugin, operations: [...plugin.operations, ...plugin.operations] }],
       "incompatible",
     ],
-  ] as const)(
-    "fails closed when %s without mixing environment catalogs",
-    (_label, plugins, code) => {
-      const advertised = {
-        ...config,
-        featurePlugins: plugins as ReadonlyArray<ServerFeaturePlugin>,
-      };
-      expect(resolveFeatureOperation(advertised, identity, operation, scope)).toEqual({
-        available: false,
-        code,
-      });
-      expect(resolveFeatureOperation(config, identity, operation, scope)).toEqual({
-        available: true,
-        generation: "generation-a",
-      });
-      expect(
-        resolveFeatureOperation(config, identity, operation, {
-          ...scope,
-          environmentId: "environment-b",
-        }),
-      ).toEqual({ available: false, code: "invalid-scope" });
-    },
-  );
+  ] as const)("fails closed when the catalog is %s", (_label, plugins, code) => {
+    const advertised = {
+      ...config,
+      featurePlugins: plugins as ReadonlyArray<ServerFeaturePlugin>,
+    };
+    expect(resolveFeatureOperation(advertised, identity, operation, scope)).toEqual({
+      available: false,
+      code,
+    });
+  });
+
+  it("advertises the matching release only in the requested environment", () => {
+    expect(resolveFeatureOperation(config, identity, operation, scope)).toEqual({
+      available: true,
+      generation: "generation-a",
+    });
+    expect(
+      resolveFeatureOperation(config, identity, operation, {
+        ...scope,
+        environmentId: "environment-b",
+      }),
+    ).toEqual({ available: false, code: "invalid-scope" });
+  });
 
   it.effect(
     "rejects invalid scope, stale sessions, generations, inputs and deadlines before transport",
@@ -223,7 +223,7 @@ describe("feature operation client", () => {
       const responses = [
         Effect.succeed({ requestId: "request-a", value: { total: "invalid" } }),
         Effect.succeed({ requestId: "another-request", value: { total: "7" } }),
-        Effect.succeed({ requestId: "request-a", value: "x".repeat(65_537) }),
+        Effect.succeed({ requestId: "request-a", value: { total: "0".repeat(65_537) + "7" } }),
         Effect.fail(
           new PluginOperationError({
             requestId: "request-a",

@@ -59,7 +59,7 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
   };
   const finish = Effect.fn("ControlledProvider.finish")(function* (
     runId: RunId,
-    status: "completed" | "interrupted",
+    status: "completed" | "interrupted" | "failed",
   ) {
     const execution = executions.get(runId);
     if (execution === undefined) return yield* Effect.die(`Missing fixture provider run ${runId}.`);
@@ -77,8 +77,18 @@ export const makeControlledProvider = Effect.fn("ControlledProvider.make")(funct
       providerThreadId: execution.turn.providerThreadId,
       providerTurnId: execution.turn.id,
       runOrdinal: execution.input.runOrdinal,
-      status,
-      failure: null,
+      ...(status === "failed"
+        ? {
+            status,
+            failureItemOrdinal: 1,
+            failure: {
+              class: "validation_error",
+              message: "The provider rejected the original prompt.",
+              code: null,
+              retryable: false,
+            },
+          }
+        : { status, failure: null }),
       threadDisposition: "reusable",
     });
   });

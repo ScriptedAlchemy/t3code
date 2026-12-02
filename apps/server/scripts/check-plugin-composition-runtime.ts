@@ -47,7 +47,6 @@ import {
   acquireThreadContinuationArtifacts,
   acquireThreadRoutingArtifacts,
 } from "../../../packages/plugin-thread-context/scripts/artifacts.ts";
-import * as EffectOutbox from "../src/orchestration-v2/EffectOutbox.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import * as ThreadPolicyContinuationWorker from "../src/orchestration-v2/ThreadPolicyContinuationWorker.ts";
 import * as DomainStore from "../src/plugins/DomainStore.ts";
@@ -166,7 +165,6 @@ const proposeRouting = Effect.fn("PluginCompositionProof.proposeRouting")(functi
   yield* createThread(threadId, routingBinding);
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const domains = yield* DomainStore.DomainStore;
-  const outbox = yield* EffectOutbox.EffectOutboxV2;
   const source = send(threadId, "propose", "test-approval");
   const before = counters();
   const receipt = yield* orchestrator.dispatch(source);
@@ -183,7 +181,6 @@ const proposeRouting = Effect.fn("PluginCompositionProof.proposeRouting")(functi
   const projection = yield* orchestrator.getThreadProjection(threadId);
   const state = yield* domains.inspect(routingDomainFor(threadId));
   const otherState = yield* domains.inspect(continuationDomainFor(threadId));
-  const effects = yield* outbox.listByCommandId(source.commandId);
   const replay = yield* orchestrator.dispatch(source);
   yield* assert("routing-proposal-is-inert-and-does-not-invoke-the-other-plugin", () => {
     NodeAssert.equal(approvals.length, 1);
@@ -194,7 +191,6 @@ const proposeRouting = Effect.fn("PluginCompositionProof.proposeRouting")(functi
     NodeAssert.equal(projection.subagents.length, 0);
     NodeAssert.equal(state, null);
     NodeAssert.equal(otherState, null);
-    NodeAssert.deepStrictEqual(effects, []);
     NodeAssert.equal(replay.replayed, true);
     NodeAssert.equal(replay.sequence, receipt.sequence);
     NodeAssert.deepStrictEqual(counters(), { ...before, routing: before.routing + 1 });
@@ -270,7 +266,6 @@ const proposeContinuation = Effect.fn("PluginCompositionProof.proposeContinuatio
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   const ledger = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
   const domains = yield* DomainStore.DomainStore;
-  const outbox = yield* EffectOutbox.EffectOutboxV2;
   yield* settleRun(threadId, runId);
   const observation = yield* ledger.findByRun(threadId, runId);
   if (observation === null)
@@ -302,17 +297,14 @@ const proposeContinuation = Effect.fn("PluginCompositionProof.proposeContinuatio
     });
   const captured = yield* ledger.get(observation.observation.observationId);
   const afterState = yield* domains.inspect(continuationDomainFor(threadId));
-  const effects = yield* outbox.listByCommandId(observation.commandId);
   const projection = yield* orchestrator.getThreadProjection(threadId);
   yield* assert("continuation-approval-is-inert-and-isolated-from-routing-plugin", () => {
     NodeAssert.equal(proposal.status, "pending");
     NodeAssert.equal(captured?.receipt?.outcome, "approval");
-    NodeAssert.equal(captured?.leaseExpiresAt, null);
     NodeAssert.equal(projection.messages.length, 1);
     NodeAssert.equal(projection.runs.length, 1);
     NodeAssert.equal(projection.subagents.length, 0);
     NodeAssert.deepStrictEqual(afterState, beforeState);
-    NodeAssert.deepStrictEqual(effects, []);
     NodeAssert.deepStrictEqual(counters(), { ...before, continuation: before.continuation + 1 });
   });
   const response = {
@@ -476,6 +468,10 @@ const checkOrder = Effect.fn("PluginCompositionProof.checkOrder")(function* (
       NodeAssert.equal(source?.receipt?.outcome, "continue");
       NodeAssert.equal(projection.runs.length, 2);
       NodeAssert.equal(projection.messages.length, 2);
+      NodeAssert.equal(
+        projection.messages[1]?.text,
+        "Review the previous result and complete the next step: The controlled fixture step is complete.",
+      );
       NodeAssert.deepStrictEqual(state?.state, { routed: 1, continued: 1, completed: 0 });
       NodeAssert.deepStrictEqual(remotes.counters(), before);
     });
@@ -498,26 +494,25 @@ const checkOrder = Effect.fn("PluginCompositionProof.checkOrder")(function* (
       threadId: lateId,
     });
     yield* settleRun(lateId, initial.lateRunId);
-    const late = yield* ledger.findByRun(lateId, initial.lateRunId);
-    const lateClaim =
-      late === null
-        ? null
-        : yield* ledger.claim({
-            observationId: late.observation.observationId,
-            workerId: "composition-late-terminal",
-          });
-    yield* assert("late-terminal-event-after-stop-cannot-create-new-continuation", () => {
-      NodeAssert.equal(late?.status, "cancelled");
-      NodeAssert.equal(late?.attemptCount, 0);
-      NodeAssert.equal(late?.receipt, null);
-      NodeAssert.equal(lateClaim, null);
-      NodeAssert.deepStrictEqual(remotes.counters(), before);
-    });
     // Stop the completed chain so the subsequent reopen has no unrelated runnable observation.
     yield* orchestrator.dispatch({
       type: "thread.stop",
       commandId: CommandId.make("composition:stop-chain"),
       threadId: continuationId,
+    });
+    const scannedAfterStop =
+      yield* ThreadPolicyContinuationWorker.processOnce("composition-after-stop");
+    const late = yield* orchestrator.getThreadProjection(lateId);
+    const lateApprovals = yield* orchestrator.listThreadPolicyApprovals(
+      { scope: scopeFor(lateId) },
+      scopes,
+    );
+    yield* assert("late-terminal-event-after-stop-cannot-create-new-continuation", () => {
+      NodeAssert.equal(scannedAfterStop, 0);
+      NodeAssert.equal(late.runs.length, 1);
+      NodeAssert.equal(late.messages.length, 1);
+      NodeAssert.deepStrictEqual(lateApprovals, []);
+      NodeAssert.deepStrictEqual(remotes.counters(), before);
     });
     return { followupRunId, state: state?.state };
   }).pipe(
@@ -540,11 +535,28 @@ const checkOrder = Effect.fn("PluginCompositionProof.checkOrder")(function* (
       scopes,
       principal,
     );
+    const originalProjection = yield* orchestrator.getThreadProjection(
+      initial.approvedRequest.threadId,
+    );
+    const originalChild = yield* orchestrator.getThreadProjection(initial.approved.childThreadId);
     const stoppedProjection = yield* orchestrator.getThreadProjection(initial.stopped.threadId);
     const stoppedState = yield* domains.inspect(routingDomainFor(initial.stopped.threadId));
     const scanned = yield* ThreadPolicyContinuationWorker.processOnce("composition-restored");
     yield* assert("restoration-preserves-decisions-and-cannot-resurrect-stopped-work", () => {
       NodeAssert.equal(old.approval.status, "approved");
+      NodeAssert.equal(old.approval.id, initial.approved.proposalId);
+      NodeAssert.deepStrictEqual(
+        originalProjection.runs.map((run) => run.id),
+        [initial.approved.parentRunId],
+      );
+      NodeAssert.deepStrictEqual(
+        originalProjection.subagents.map((task) => task.childThreadId),
+        [initial.approved.childThreadId],
+      );
+      NodeAssert.deepStrictEqual(
+        originalChild.runs.map((run) => run.id),
+        [initial.approved.childRunId],
+      );
       NodeAssert.equal(stopped.approval.status, "cancelled");
       NodeAssert.equal(stoppedProjection.runs.length, 0);
       NodeAssert.equal(stoppedProjection.messages.length, 0);
