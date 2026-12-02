@@ -108,6 +108,9 @@ export const layer = Layer.effect(
     const deliveries = yield* ContextDeliveryStore.ContextDeliveryStore;
     const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
     const environmentId = yield* environment.getEnvironmentId;
+    const hasContributorsFor = (phase: FeatureContextRequest["phase"]) =>
+      registry.declarations().some(({ declaration }) => declaration.phases.includes(phase));
+
     const makeRequest = Effect.fn("ContextCoordinator.makeRequest")(function* (input: ContextTurn) {
       const { threadId, projectId, ...turn } = input;
       const request = yield* decodeRequest({
@@ -314,7 +317,7 @@ export const layer = Layer.effect(
         valid.push({ registration, items, reads: entry.reads });
       }
       if (!(yield* input.isCurrent)) return yield* new ContextPreparationError({ reason: "stale" });
-      return { request, valid, context: render(valid) };
+      return { request, valid };
     });
 
     const quietSettle = (
@@ -334,11 +337,7 @@ export const layer = Layer.effect(
         makeRequest(turn).pipe(Effect.flatMap(deliveries.assertReplayable)),
       ),
       hasContributors: Effect.fn("ContextCoordinator.hasContributors")((phase) =>
-        registry.ready.pipe(
-          Effect.map(() =>
-            registry.declarations().some(({ declaration }) => declaration.phases.includes(phase)),
-          ),
-        ),
+        registry.ready.pipe(Effect.map(() => hasContributorsFor(phase))),
       ),
       deliver: Effect.fn("ContextCoordinator.deliver")(
         <A, E, R>(
@@ -351,9 +350,7 @@ export const layer = Layer.effect(
               const prepared = yield* prepare(input);
               // A disabled/empty source must not bypass a prior accepted or uncertain delivery.
               if (
-                !registry
-                  .declarations()
-                  .some(({ declaration }) => declaration.phases.includes(prepared.request.phase)) &&
+                !hasContributorsFor(prepared.request.phase) &&
                 !(yield* deliveries.hasPrior(prepared.request))
               )
                 return yield* send("");

@@ -430,6 +430,7 @@ const fixture = Effect.fn("fixture")(function* (
         ready: Effect.void,
         getSettings: Ref.get(settings),
         getSecretUseSnapshot: () => Effect.die("Unexpected secret approval"),
+        getDefaultThreadPolicySelection: () => Effect.die("Unexpected thread policy lookup"),
         updateSettings: (patch) =>
           Ref.updateAndGet(settings, (current) => ({
             ...current,

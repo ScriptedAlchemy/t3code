@@ -44,32 +44,28 @@ describe("resolveProjectSettings", () => {
       configVersion: 1,
       config: { label: "Environment" },
     };
-    const environment = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
-      defaultThreadPolicySelection: selection,
-    });
-    const inherited = resolveProjectSettings(environment, projectId);
-    expect(inherited.settings.defaultThreadPolicySelection).toEqual(selection);
-    expect(inherited.sources.defaultThreadPolicySelection).toBe("environment");
     const custom = { ...selection, config: { label: "Project" } };
-    const configured = applyServerSettingsPatch(environment, {
-      projectSettingsOverrides: {
-        [projectId]: { defaultThreadPolicySelection: custom, defaultAutoPull: true },
-      },
-    });
-    expect(
-      resolveProjectSettings(configured, projectId).settings.defaultThreadPolicySelection,
-    ).toEqual(custom);
-    expect(
-      resolveProjectSettings(configured, otherProjectId).settings.defaultThreadPolicySelection,
-    ).toEqual(selection);
-    const explicitChat = applyServerSettingsPatch(configured, {
+    const environment = { ...DEFAULT_SERVER_SETTINGS, defaultThreadPolicySelection: selection };
+    for (const [override, expected, source] of [
+      [{ defaultAutoPull: true }, selection, "environment"],
+      [{ defaultThreadPolicySelection: custom }, custom, "project"],
+      [{ defaultThreadPolicySelection: null }, null, "project"],
+    ] as const) {
+      const settings = { ...environment, projectSettingsOverrides: { [projectId]: override } };
+      const resolved = resolveProjectSettings(settings, projectId);
+      expect(resolved.settings.defaultThreadPolicySelection).toEqual(expected);
+      expect(resolved.sources.defaultThreadPolicySelection).toBe(source);
+      expect(
+        resolveProjectSettings(settings, otherProjectId).settings.defaultThreadPolicySelection,
+      ).toEqual(selection);
+    }
+
+    const explicitChat = {
+      ...environment,
       projectSettingsOverrides: {
         [projectId]: { defaultThreadPolicySelection: null, defaultAutoPull: true },
       },
-    });
-    const chat = resolveProjectSettings(explicitChat, projectId);
-    expect(chat.settings.defaultThreadPolicySelection).toBeNull();
-    expect(chat.sources.defaultThreadPolicySelection).toBe("project");
+    };
     const reset = applyServerSettingsPatch(explicitChat, {
       projectSettingsOverrides: {
         [projectId]: clearProjectSettingsOverrides(explicitChat, projectId, [

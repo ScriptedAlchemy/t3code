@@ -409,7 +409,6 @@ const make = Effect.gen(function* () {
       if (!open || requests.has(key) || requests.size >= MAX_APPROVALS) return yield* unavailable();
       const deadline = now + APPROVAL_TTL_MS;
       requests.set(key, deadline);
-      let persisted = false;
       let approvalId: string | undefined;
       return yield* Effect.gen(function* () {
         yield* checkPrincipal(input.principal);
@@ -455,12 +454,7 @@ const make = Effect.gen(function* () {
         yield* guarded(
           grant,
           validate(grant, ["pending"]).pipe(
-            Effect.andThen(
-              Effect.suspend(() => {
-                persisted = true;
-                return persist(id);
-              }),
-            ),
+            Effect.andThen(Effect.suspend(() => persist(id))),
             Effect.andThen(validate(grant, ["saved"])),
           ),
         );
@@ -476,7 +470,7 @@ const make = Effect.gen(function* () {
               yield* Deferred.succeed(grant.cancelled, undefined);
             }
             if (approvalId !== undefined) grants.delete(approvalId);
-            if (!persisted) requests.delete(key);
+            if (requests.get(key) === deadline) requests.delete(key);
           }),
         ),
       );

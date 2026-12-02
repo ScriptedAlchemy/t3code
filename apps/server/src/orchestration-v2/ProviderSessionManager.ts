@@ -2678,6 +2678,32 @@ export const layerWithOptions = (
               modelFamily: normalizeModelMetricLabel(model),
             },
           });
+        // A provider starved of memory can stop answering, so no caller may wait on it unbounded.
+        const interrupt = <A>(
+          operation: "interrupt" | "interrupt-exact",
+          input: ProviderAdapter.ProviderAdapterV2InterruptInput,
+          effect: Effect.Effect<A, ProviderAdapter.ProviderAdapterV2Error>,
+        ) =>
+          observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
+            Effect.andThen(
+              effect.pipe(
+                Effect.timeoutOrElse({
+                  duration: PROVIDER_INTERRUPT_TIMEOUT_MS,
+                  orElse: () =>
+                    Effect.fail(
+                      new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+                        driver: runtime.driver,
+                        providerThreadId: input.providerThread.id,
+                        providerTurnId: input.providerTurnId,
+                        timeoutMs: PROVIDER_INTERRUPT_TIMEOUT_MS,
+                      }),
+                    ),
+                }),
+                turnMetrics(operation),
+              ),
+            ),
+          );
+        const exactInterrupt = runtime.exactInterrupt;
         // A start, continuation or compaction keeps the session busy until its turn.terminal.
         const busyTurn = <E>(
           input: Pick<
@@ -2913,50 +2939,15 @@ export const layerWithOptions = (
             observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
               Effect.andThen(runtime.steerTurn(input).pipe(turnMetrics("steer"))),
             ),
-          // A provider starved of memory can stop answering, so no caller may wait on it unbounded.
-          interruptTurn: (input) =>
-            observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
-              Effect.andThen(
-                runtime.interruptTurn(input).pipe(
-                  Effect.timeoutOrElse({
-                    duration: PROVIDER_INTERRUPT_TIMEOUT_MS,
-                    orElse: () =>
-                      Effect.fail(
-                        new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
-                          driver: runtime.driver,
-                          providerThreadId: input.providerThread.id,
-                          providerTurnId: input.providerTurnId,
-                          timeoutMs: PROVIDER_INTERRUPT_TIMEOUT_MS,
-                        }),
-                      ),
-                  }),
-                  turnMetrics("interrupt"),
-                ),
-              ),
-            ),
-          ...(runtime.interruptTurnExact === undefined
+          interruptTurn: (input) => interrupt("interrupt", input, runtime.interruptTurn(input)),
+          ...(exactInterrupt === undefined
             ? {}
             : {
-                interruptTurnExact: (input: ProviderAdapter.ProviderAdapterV2ExactInterruptInput) =>
-                  observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
-                    Effect.andThen(
-                      runtime.interruptTurnExact!(input).pipe(
-                        Effect.timeoutOrElse({
-                          duration: PROVIDER_INTERRUPT_TIMEOUT_MS,
-                          orElse: () =>
-                            Effect.fail(
-                              new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
-                                driver: runtime.driver,
-                                providerThreadId: input.providerThread.id,
-                                providerTurnId: input.providerTurnId,
-                                timeoutMs: PROVIDER_INTERRUPT_TIMEOUT_MS,
-                              }),
-                            ),
-                        }),
-                        turnMetrics("interrupt-exact"),
-                      ),
-                    ),
-                  ),
+                exactInterrupt: {
+                  canInterrupt: (input) => exactInterrupt.canInterrupt(input),
+                  interrupt: (input) =>
+                    interrupt("interrupt-exact", input, exactInterrupt.interrupt(input)),
+                },
               }),
           respondToRuntimeRequest: (input) =>
             observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(

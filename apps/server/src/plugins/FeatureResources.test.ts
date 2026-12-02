@@ -15,6 +15,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../processRunner.ts";
 import * as FeatureResources from "./FeatureResources.ts";
@@ -62,7 +63,14 @@ describe("scoped feature helper resources", () => {
     () =>
       Effect.gen(function* () {
         const fixture = yield* prepare(
-          output("process.stdout.write(JSON.stringify({keys:Object.keys(process.env)}));"),
+          `let text = "";
+          for await (const chunk of process.stdin) text += chunk;
+          process.stdout.write(JSON.stringify({
+            input: JSON.parse(text),
+            electronAsNode: process.env.ELECTRON_RUN_AS_NODE,
+            hasPath: "PATH" in process.env,
+            hasNodeOptions: "NODE_OPTIONS" in process.env
+          }));`,
         );
         const context = yield* Layer.build(
           FeatureResources.layerFromRoot(fixture.root).pipe(Layer.provide(ProcessRunner.layer)),
@@ -72,10 +80,12 @@ describe("scoped feature helper resources", () => {
         const bound = yield* host.bind(fixture.release, () => admitted);
         expect((yield* bound.run("helper", null).pipe(Effect.flip)).code).toBe("stale");
         admitted = true;
-        const result = yield* bound.run("helper", null);
-        expect(result).toEqual({ keys: expect.arrayContaining(["ELECTRON_RUN_AS_NODE"]) });
-        expect(JSON.stringify(result)).not.toContain("PATH");
-        expect(JSON.stringify(result)).not.toContain("NODE_OPTIONS");
+        expect(yield* bound.run("helper", { files: ["src/index.ts"] })).toEqual({
+          input: { files: ["src/index.ts"] },
+          electronAsNode: "1",
+          hasPath: false,
+          hasNodeOptions: false,
+        });
         expect((yield* bound.run("undeclared", null).pipe(Effect.flip)).code).toBe("unavailable");
         expect((yield* bound.run("helper", "x".repeat(4_096)).pipe(Effect.flip)).code).toBe(
           "invalid-input",
@@ -149,7 +159,7 @@ describe("scoped feature helper resources", () => {
         FeatureResources.layerFromRoot(fixture.root).pipe(Layer.provide(ProcessRunner.layer)),
       );
       const host = Context.get(context, FeatureResources.FeatureResources);
-      const failure = yield* host.bind(fixture.release, () => false).pipe(Effect.flip);
+      const failure = yield* host.bind(fixture.release, () => true).pipe(Effect.flip);
       expect(failure.code).toBe("unavailable");
     }).pipe(
       Effect.scoped,
@@ -196,9 +206,9 @@ describe("scoped feature helper resources", () => {
             () =>
               Deferred.await(complete).pipe(
                 Effect.as({
-                  stdout: "null",
+                  stdout: '{"completed":true}',
                   stderr: "",
-                  code: null,
+                  code: ChildProcessSpawner.ExitCode(0),
                   timedOut: false,
                   stdoutTruncated: false,
                   stderrTruncated: false,

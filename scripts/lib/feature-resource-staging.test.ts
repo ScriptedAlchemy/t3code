@@ -111,6 +111,8 @@ describe("selected feature resource staging", () => {
 
   it.effect("validates the packaging target including both universal architectures", () =>
     Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const fixture = yield* prepare;
       for (const overrides of [
         { platforms: ["darwin"] as const },
@@ -148,6 +150,8 @@ describe("selected feature resource staging", () => {
           selectionConfig([{ enabled: true, release: fixture.release }], fixture.root),
         ),
       );
+      const staged = path.join(fixture.destination, fixture.directory, fixture.resource.path);
+      expect(yield* fs.readFileString(staged)).toBe(source);
     }).pipe(Effect.scoped, Effect.provide(services)),
   );
 

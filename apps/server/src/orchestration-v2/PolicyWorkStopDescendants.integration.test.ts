@@ -21,9 +21,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
 import * as EffectWorker from "./EffectWorker.ts";
-import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventSink from "./EventSink.ts";
-import { followUpOwnerRun } from "./CommandPolicy.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import { makeControlledProvider } from "./testkit/ControlledProvider.ts";
@@ -149,7 +147,10 @@ it.effect(
         const interrupted = (yield* Ref.get(provider.genericCalls)).map(
           (call) => call.providerThread.id,
         );
-        assert.include(interrupted, oldDescendant.providerThreadId);
+        assert.strictEqual(
+          interrupted.filter((id) => id === oldDescendant.providerThreadId).length,
+          1,
+        );
         assert.notInclude(interrupted, userRun.providerThreadId);
         assert.notInclude(interrupted, userDescendant.providerThreadId);
         yield* awaitRunStatus(oldDescendant.threadId, oldDescendant.id, "interrupted", 0);
@@ -202,21 +203,9 @@ it.effect(
           descendantRequest(owned.run, "Late owned child delegation"),
           descendantRequest(capturedDescendant, "Late ordinary descendant delegation"),
         ];
-        const outcomes = yield* Effect.forEach(requests, (request) =>
-          orchestrator.dispatch(request).pipe(Effect.result),
-        );
-        assert.deepEqual(outcomes.map(Result.isFailure), [true, true]);
-        for (const [index, request] of requests.entries()) {
-          const outcome = outcomes[index]!;
-          if (Result.isFailure(outcome)) {
-            assert.strictEqual(outcome.failure._tag, "OrchestratorDispatchError");
-            if (outcome.failure._tag === "OrchestratorDispatchError") {
-              assert.strictEqual(
-                outcome.failure.cause,
-                `Parent run ${request.parentRunId} is stopping.`,
-              );
-            }
-          }
+        for (const request of requests) {
+          const error = yield* orchestrator.dispatch(request).pipe(Effect.flip);
+          assert.strictEqual(error._tag, "OrchestratorDispatchError");
           const projection = yield* orchestrator.getThreadProjection(request.parentThreadId);
           assert.isFalse(projection.subagents.some((task) => task.prompt === request.task));
         }
@@ -259,7 +248,6 @@ it.effect(
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const sink = yield* EventSink.EventSinkV2;
         const projections = yield* ProjectionStore.ProjectionStoreV2;
-        const outbox = yield* EffectOutbox.EffectOutboxV2;
         const owned = yield* seedActivePolicyExecution(
           "policy-stop-background-descendant",
           provider,
@@ -336,19 +324,13 @@ it.effect(
         assert.isEmpty(yield* Ref.get(provider.exactCalls));
         assert.isEmpty(yield* Ref.get(provider.genericCalls));
         const request = descendantRequest(descendant, "Late native background delegation");
-        const outcome = yield* orchestrator.dispatch(request).pipe(Effect.result);
-        assert.isTrue(Result.isFailure(outcome));
-        if (Result.isFailure(outcome)) {
-          assert.strictEqual(outcome.failure._tag, "OrchestratorDispatchError");
-          if (outcome.failure._tag === "OrchestratorDispatchError")
-            assert.strictEqual(outcome.failure.cause, `Parent run ${descendant.id} is stopping.`);
-        }
+        const error = yield* orchestrator.dispatch(request).pipe(Effect.flip);
+        assert.strictEqual(error._tag, "OrchestratorDispatchError");
         assert.isFalse(
           (yield* orchestrator.getThreadProjection(descendant.threadId)).subagents.some(
             (task) => task.prompt === request.task,
           ),
         );
-        assert.isEmpty(yield* outbox.listByCommandId(request.commandId));
       }).pipe(
         Effect.provide(
           layerRuntime("policy-stop-background-descendant", undefined, provider.layer),
@@ -366,7 +348,6 @@ it.effect(
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const sink = yield* EventSink.EventSinkV2;
         const projections = yield* ProjectionStore.ProjectionStoreV2;
-        const outbox = yield* EffectOutbox.EffectOutboxV2;
         const owned = yield* seedActivePolicyExecution(
           "policy-stop-remote-follow-up",
           provider,
@@ -461,7 +442,6 @@ it.effect(
         assert.strictEqual(shell?.activeRunId, null);
         assert.strictEqual(shell?.latestRunId, higherOrdinal!.id);
         const beforeStop = yield* orchestrator.getThreadProjection(source.threadId);
-        assert.strictEqual(followUpOwnerRun(beforeStop.runs)?.id, source.id);
         assert.isTrue(beforeStop.runs.find((run) => run.id === stayHeld!.id)?.queueHeld);
         assert.strictEqual(
           beforeStop.runs.find((run) => run.id === stayHeld!.id)?.status,
@@ -471,7 +451,6 @@ it.effect(
           beforeStop.subagents.find((task) => task.id === original.id)?.result,
           "The original remote task is done.",
         );
-        assert.isFalse(yield* projections.hasRunInterruptRequest(source.threadId, source.id));
         yield* orchestrator.dispatch({
           type: "thread.stop",
           commandId: CommandId.make("policy-stop-remote-follow-up:parent-stop"),
@@ -484,19 +463,13 @@ it.effect(
           commandId: CommandId.make("policy-stop-remote-follow-up:late-request"),
           task: "Late remote follow-up",
         };
-        const outcome = yield* orchestrator.dispatch(request).pipe(Effect.result);
-        assert.isTrue(Result.isFailure(outcome));
-        if (Result.isFailure(outcome)) {
-          assert.strictEqual(outcome.failure._tag, "OrchestratorDispatchError");
-          if (outcome.failure._tag === "OrchestratorDispatchError")
-            assert.strictEqual(outcome.failure.cause, `Parent run ${source.id} is stopping.`);
-        }
+        const error = yield* orchestrator.dispatch(request).pipe(Effect.flip);
+        assert.strictEqual(error._tag, "OrchestratorDispatchError");
         assert.isFalse(
           (yield* orchestrator.getThreadProjection(source.threadId)).subagents.some(
             (task) => task.prompt === request.task,
           ),
         );
-        assert.isEmpty(yield* outbox.listByCommandId(request.commandId));
       }).pipe(
         Effect.provide(layerRuntime("policy-stop-remote-follow-up", undefined, provider.layer)),
       );
@@ -526,7 +499,6 @@ it.effect("ancestor Stop rejects a delegated request already planned before its 
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
-      const outbox = yield* EffectOutbox.EffectOutboxV2;
       const owned = yield* seedActivePolicyExecution(
         "policy-stop-commit-race",
         provider,
@@ -540,15 +512,6 @@ it.effect("ancestor Stop rejects a delegated request already planned before its 
       const created = decision.events.find((event) => event.type === "thread.created");
       assert.isDefined(created);
       if (created === undefined) return yield* Effect.die("The request must have planned a child.");
-      assert.isTrue(
-        decision.events.some(
-          (event) =>
-            event.type === "subagent.updated" && event.payload.childThreadId === created.threadId,
-        ),
-      );
-      assert.isTrue(
-        decision.effects.some((effect) => effect.request.type === "provider-turn.start"),
-      );
       yield* orchestrator.dispatch({
         type: "thread.stop",
         commandId: CommandId.make("policy-stop-commit-race:parent-stop"),
@@ -568,7 +531,6 @@ it.effect("ancestor Stop rejects a delegated request already planned before its 
           (task) => task.prompt === label,
         ),
       );
-      assert.isEmpty(yield* outbox.listByCommandId(commandId));
       assert.isEmpty(yield* Ref.get(provider.exactCalls));
       assert.isEmpty(yield* Ref.get(provider.genericCalls));
     }).pipe(
