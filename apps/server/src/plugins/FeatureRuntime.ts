@@ -13,6 +13,7 @@ import {
   type PluginOperationResult,
   type ServerFeaturePlugin,
   type ThreadId,
+  type ThreadPolicySelection,
 } from "@t3tools/contracts";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import {
@@ -107,6 +108,8 @@ export class FeatureRuntime extends Context.Service<
   FeatureRuntime,
   {
     readonly catalog: ReadonlyArray<ServerFeaturePlugin>;
+    /** The thread policy a distribution's manifest declares for `"distribution"` defaults. */
+    readonly distributionThreadPolicyDefault: ThreadPolicySelection | undefined;
     readonly tools: ReadonlyArray<FeatureToolBinding>;
     readonly subscribe: (
       input: PluginSubscriptionInput,
@@ -548,11 +551,23 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       if (domainServices?.continuations !== undefined)
         yield* domainServices.continuations.notifyAvailable;
     } else {
-      yield* Scope.close(scope, result).pipe(
-        Effect.catchCause(() =>
-          Effect.logWarning("Feature activation cleanup failed", { pluginId: release.pluginId }),
-        ),
+      // Finalizers run uninterruptibly, so a wedged plugin cleanup is detached rather than awaited.
+      const cleanup = yield* Scope.close(scope, result).pipe(
+        Effect.exit,
+        Effect.forkDetach({ startImmediately: true }),
       );
+      const cleanupExit = yield* Fiber.join(cleanup).pipe(
+        Effect.timeoutOption(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS),
+      );
+      if (Option.isNone(cleanupExit)) {
+        yield* Effect.logWarning("Feature activation cleanup timed out", {
+          pluginId: release.pluginId,
+        });
+      } else if (Exit.isFailure(cleanupExit.value)) {
+        yield* Effect.logWarning("Feature activation cleanup failed", {
+          pluginId: release.pluginId,
+        });
+      }
       if (Cause.hasInterrupts(result.cause)) return yield* Effect.failCause(result.cause);
       catalog.push(Object.freeze({ ...advertised, available: false }));
       yield* Effect.logWarning("Feature plugin is unavailable", { pluginId: release.pluginId });
@@ -803,6 +818,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   });
   return FeatureRuntime.of({
     catalog: Object.freeze(catalog),
+    distributionThreadPolicyDefault: selected.defaultThreadPolicySelection,
     tools: Object.freeze(tools),
     subscribe,
     invoke,

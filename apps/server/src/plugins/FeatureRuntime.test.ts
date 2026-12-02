@@ -819,6 +819,40 @@ describe("feature activation and operations", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("publishes the distribution's declared thread policy default for clients", () =>
+    Effect.gen(function* () {
+      const kindRelease: FeaturePluginRelease = {
+        ...release,
+        format: 7,
+        threadKinds: [
+          {
+            localId: "review",
+            contractVersion: "1",
+            configVersion: 1,
+            routing: { type: "builtin", localId: "chat", contractVersion: "1" },
+            continuation: { type: "builtin", localId: "chat", contractVersion: "1" },
+          },
+        ],
+      };
+      const declared = {
+        kind: { pluginId: release.pluginId, localId: "review", contractVersion: "1" },
+        configVersion: 1,
+        config: { mode: "thorough" },
+      };
+      const runtime = yield* build(
+        fixture({
+          selected: {
+            format: 2,
+            plugins: [{ enabled: true, release: kindRelease }],
+            defaultThreadPolicySelection: declared,
+          },
+        }),
+      );
+      expect(runtime.distributionThreadPolicyDefault).toEqual(declared);
+      expect((yield* build(fixture())).distributionThreadPolicyDefault).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
   it.effect.each([
     "environment",
     "project",
@@ -1596,6 +1630,53 @@ describe("feature activation and operations", () => {
       expect(activated).toBe(0);
       expect(runtime.catalog[0]?.available).toBe(false);
     }).pipe(Effect.scoped, Effect.provide(stateStorageLayer())),
+  );
+
+  it.effect("bounds cleanup after a failed activation and still admits the next plugin", () =>
+    Effect.gen(function* () {
+      const hangingRelease = { ...release, pluginId: "example/hanging-cleanup" };
+      const cleanupStarted = yield* Deferred.make<void>();
+      const fiber = yield* Effect.forkChild(
+        build(
+          fixture({
+            selected: {
+              format: 1,
+              plugins: [
+                { enabled: true, release: hangingRelease },
+                { enabled: true, release },
+              ],
+            },
+            load: (selected) =>
+              Promise.resolve({
+                featurePlugin: {
+                  pluginId: selected.pluginId,
+                  releaseId: selected.releaseId,
+                  hostApiVersion: selected.hostApiVersion,
+                  target: "node",
+                  activate:
+                    selected.pluginId === hangingRelease.pluginId
+                      ? Effect.addFinalizer(() =>
+                          Deferred.succeed(cleanupStarted, undefined).pipe(
+                            Effect.andThen(Effect.never),
+                          ),
+                        ).pipe(Effect.andThen(Effect.die(new Error("Activation failed"))))
+                      : Effect.succeed([readContext]),
+                },
+              }),
+          }),
+        ),
+      );
+      yield* Deferred.await(cleanupStarted);
+      yield* TestClock.adjust(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS);
+      const runtime = yield* Fiber.join(fiber);
+      expect(runtime.catalog.map(({ pluginId, available }) => ({ pluginId, available }))).toEqual([
+        { pluginId: hangingRelease.pluginId, available: false },
+        { pluginId: release.pluginId, available: true },
+      ]);
+      expect((yield* runtime.invoke(request(runtime), principal)).value).toMatchObject({
+        title: "Canonical thread",
+      });
+    }).pipe(Effect.scoped),
   );
 
   it.effect.each(["deadline", "host-close"] as const)(
