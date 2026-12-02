@@ -213,6 +213,7 @@ import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuat
 import * as ThreadPolicyApprovalStore from "../plugins/ThreadPolicyApprovalStore.ts";
 import * as PolicyApproval from "./PolicyApproval.ts";
 import * as ThreadPolicyPlanner from "../plugins/ThreadPolicyPlanner.ts";
+import { FEATURE_THREAD_RELATED_WORK_LIMIT } from "@t3tools/plugin-api/feature-thread-policy";
 import * as DomainPlanner from "../plugins/DomainPlanner.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -14601,13 +14602,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     return;
   });
 
-  // A stopped turn can't take a steer, and a steer the policy refused stays pending with no
-  // limit. Cancelling it here lets Stop's interrupt be claimed instead of queueing behind it.
+  // A stopped turn can't take a steer, and a steer the policy refused is deferred with no
+  // attempt limit, which blocks Stop's interrupt behind it. Cancelling only the deferred ones
+  // frees the interrupt; a steer that is still claimable runs, sees the turn ended and requeues
+  // the user's message, and one a worker already holds records its accepted or declined outcome.
   const cancelPendingSteers = (runId: RunId) =>
     ({
       effectTypes: ["provider-turn.steer"],
+      deferredOnly: true,
       reason: `Run ${runId} was stopped.`,
     }) satisfies {
+      readonly deferredOnly?: true;
       readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
       readonly reason: string;
     };
@@ -16706,9 +16711,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   run.rootNodeId === null
                 )
                   return yield* refuse("busy");
-                const requestId = TurnItemId.make(
-                  `turn-item:policy-interrupt:${operation.commandId}`,
-                );
+                // Key the obligation on the requesting command, not only the attempt: a later
+                // request must be able to replace one whose effect failed permanently.
+                const requestId = TurnItemId.make(`turn-item:policy-interrupt:${sourceCommandId}`);
                 const persisted = yield* projectionStore.getTurnItem({
                   threadId: target.childThreadId,
                   itemId: requestId,
@@ -16746,7 +16751,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   thread: child.thread,
                   run,
                   target: interrupt,
-                  effectId: `effect:${operation.commandId}:provider-turn.interrupt-exact`,
+                  effectId: `effect:${sourceCommandId}:provider-turn.interrupt-exact`,
                   events: input.events,
                   effects: input.effects,
                 });
@@ -16786,6 +16791,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               },
             );
             if (existing.messages.length !== 0 || existing.runs.length !== 0)
+              return yield* refuse("invalid-decision");
+            // The key stays reserved after the run that first held it releases its ownership.
+            if (
+              yield* projectionStore.hasThreadPolicyWorkKey({
+                parentThreadId: input.threadId,
+                taskId: target.taskId,
+                owner: operation.policyWork.owner,
+                key: operation.intent.key,
+              })
+            )
               return yield* refuse("invalid-decision");
             const parent = yield* projectionStore.getThread(input.threadId);
             if (exceededDispatchModeLimit(parent, child.thread) !== undefined)
@@ -16896,6 +16911,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       logicalTime: DateTime.formatIso(message.updatedAt),
       ...(approved === undefined ? {} : { approved }),
     });
+    // Count the owned work the way the next snapshot reads it, so a plan cannot open more than
+    // the plugin can later be shown. A thread created in this plan holds nothing yet.
+    const parentCreatedInPlan = (yield* Ref.get(events)).some(
+      (event) => event.type === "thread.created" && event.threadId === command.threadId,
+    );
+    const ownedWorkCount = parentCreatedInPlan
+      ? 0
+      : (yield* projectionStore
+          .getThreadRecords(command.threadId, ["subagents"], {
+            subagentPolicyOwner: {
+              pluginId: pin.binding.kind.pluginId,
+              domainId: routing.declaration.domainId,
+              kindLocalId: pin.binding.kind.localId,
+              kindContractVersion: pin.binding.kind.contractVersion,
+              bindingRevision: pin.binding.revision,
+            },
+            subagentLimit: FEATURE_THREAD_RELATED_WORK_LIMIT + 1,
+          })
+          .pipe(mapDispatchError(command))).subagents.length;
     const relatedWork = yield* Effect.try({
       try: () =>
         ThreadPolicyPlanner.prepareRelatedWork({
@@ -16904,6 +16938,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           parentRunId: parentRun.id,
           intents: domainPlan.write.plan.intents,
+          ownedWorkCount,
           subagents: projection.subagents,
           supportsInitialRelatedWork: pin.supportsInitialRelatedWork,
         }),
@@ -17013,6 +17048,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       readonly cancelUnsettledEffects?: {
         readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
         readonly reason: string;
+        readonly deferredOnly?: true;
       };
       readonly updateDelegatedCompletionOnlyRunId?: RunId;
     },
@@ -17709,6 +17745,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           : undefined;
     const policyPins = new Map<ThreadId, ThreadPolicyRegistry.ThreadPolicyPin>();
     if (selectedPolicy !== undefined) policyPins.set(commandThreadId(command), selectedPolicy);
+    // An edit replaces the text a queued turn will send, so it meets the same routing as a new send.
+    const editedQueuedRun =
+      command.type === "queued-run.edit"
+        ? (yield* loadProjectionForCommand(command, ["runs"])).runs.find(
+            (run) => run.id === command.runId,
+          )
+        : undefined;
     const routingMessage =
       command.type === "message.dispatch"
         ? command
@@ -17716,7 +17759,19 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ? threadCreateInitialMessage(command)
           : command.type === "thread.metadata.update"
             ? metadataUpdateContinuation(command)
-            : undefined;
+            : command.type === "queued-run.edit" && editedQueuedRun !== undefined
+              ? {
+                  type: "message.dispatch" as const,
+                  commandId: command.commandId,
+                  threadId: command.threadId,
+                  messageId: editedQueuedRun.userMessageId,
+                  text: command.text,
+                  attachments: command.attachments ?? [],
+                  dispatchMode: { type: "queue_after_active" as const },
+                  createdBy: "agent" as const,
+                  creationSource: "mcp" as const,
+                }
+              : undefined;
     // These commands can promote queued work before dispatchOnce runs.
     if (
       command.type === "message.dispatch" ||

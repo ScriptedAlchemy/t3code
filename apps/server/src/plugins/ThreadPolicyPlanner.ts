@@ -11,7 +11,10 @@ import {
   type ThreadPolicyRunWork,
 } from "@t3tools/contracts";
 import type { FeatureHostIntent } from "@t3tools/plugin-api/feature-domain";
-import type { FeatureThreadRelatedWorkSnapshot } from "@t3tools/plugin-api/feature-thread-policy";
+import {
+  FEATURE_THREAD_RELATED_WORK_LIMIT,
+  type FeatureThreadRelatedWorkSnapshot,
+} from "@t3tools/plugin-api/feature-thread-policy";
 
 import { stableId } from "./DomainPlanner.ts";
 
@@ -213,6 +216,8 @@ export function prepareRelatedWork(input: {
   readonly parentRunId: RunId;
   readonly supportsInitialRelatedWork: boolean;
   readonly intents: ReadonlyArray<FeatureHostIntent>;
+  /** Open owned subagents the parent already holds, counted the way the snapshot reads them. */
+  readonly ownedWorkCount: number;
   readonly subagents: ReadonlyArray<
     Pick<OrchestrationV2Subagent, "threadId" | "runId" | "origin" | "policyOwnership">
   >;
@@ -263,5 +268,9 @@ export function prepareRelatedWork(input: {
       ),
     });
   }
+  // The next parent send builds its snapshot from at most FEATURE_THREAD_RELATED_WORK_LIMIT owned
+  // targets; admitting more would make every later send fail before the plugin runs.
+  if (input.ownedWorkCount + prepared.length > FEATURE_THREAD_RELATED_WORK_LIMIT)
+    throw new Error("A policy plan would open more owned work than the snapshot can hold.");
   return prepared;
 }

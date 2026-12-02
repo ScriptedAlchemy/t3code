@@ -91,6 +91,7 @@ const claimTask = Effect.fn("GenerationPort.test.claimTask")(function* (taskId =
   if (Option.isNone(claimed)) return yield* Effect.die("Expected a real task claim.");
   return {
     taskId,
+    commandId: claimed.value.commandId,
     workerId,
     attempt: claimed.value.attemptCount,
     pluginId,
@@ -408,3 +409,27 @@ it.effect("keeps output validation inside the deadline and hides provider failur
     }).pipe(Effect.provide(mockLayer(run)));
   }).pipe(Effect.scoped),
 );
+
+it.effect("accepts a top-level JSON array of objects as structured output", () => {
+  const output = Schema.Array(
+    Schema.Struct({
+      label: Schema.String,
+      score: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 100 })),
+    }),
+  );
+  const run: TextGenerationOperations.Runner = (input) =>
+    TextGenerationOperations.decodeJsonReply(
+      input,
+      "Generation fixture",
+      'Here you go:\n```json\n[{"label":"first","score":11},{"label":"second","score":22}]\n```',
+    );
+  return Effect.gen(function* () {
+    const port = yield* GenerationPort.GenerationPort;
+    const claim = yield* claimTask();
+    const capability = yield* port.forTask({ claim, isCurrent: () => true });
+    assert.deepEqual(yield* capability.generate({ ...request, output }), [
+      { label: "first", score: 11 },
+      { label: "second", score: 22 },
+    ]);
+  }).pipe(Effect.provide(mockLayer(run)), Effect.scoped);
+});
