@@ -451,6 +451,60 @@ it.effect(
     }).pipe(Effect.provide(layerRuntime("continuation-checkpoint"))),
 );
 
+it.effect("keeps the previous turn's continuation when a later queued message is cancelled", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const store = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
+    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+    let decisions = 0;
+    yield* activate(() => {
+      decisions++;
+      return { type: "complete", plan: plan(decisions) };
+    });
+    yield* createProject;
+    const command = create("continuation-cancel-queued");
+    yield* orchestrator.dispatch(command);
+    // The first turn is live, so the next message waits behind it.
+    yield* worker.drain();
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("continuation-cancel-queued:queue"),
+      threadId: command.threadId,
+      messageId: MessageId.make("continuation-cancel-queued:queued"),
+      text: "A queued turn the user retracts",
+      attachments: [],
+      createdBy: "user",
+      creationSource: "web",
+      dispatchMode: { type: "queue_after_active" },
+    });
+    const queued = (yield* orchestrator.getThreadProjection(command.threadId)).runs.find(
+      (run) => run.status === "queued",
+    )!;
+    assert.isDefined(queued);
+    // The user retracts the queued follow-up while the first turn is still running.
+    yield* orchestrator.dispatch({
+      type: "queued-run.cancel",
+      commandId: CommandId.make("continuation-cancel-queued:cancel"),
+      threadId: command.threadId,
+      runId: queued.id,
+    });
+    assert.strictEqual(
+      (yield* orchestrator.getThreadProjection(command.threadId)).runs.find(
+        (run) => run.id === queued.id,
+      )?.status,
+      "cancelled",
+    );
+    const runId = yield* settle(command.threadId);
+    assert.isNotNull(yield* store.findByRun(command.threadId, runId));
+
+    assert.strictEqual(yield* ThreadPolicyContinuationWorker.processOnce("cancel-worker"), 1);
+    const record = yield* store.findByRun(command.threadId, runId);
+    assert.strictEqual(record?.status, "processed");
+    assert.strictEqual(record?.receipt?.outcome, "complete");
+    assert.strictEqual(decisions, 1);
+  }).pipe(Effect.provide(layerRuntime("continuation-cancel-queued"))),
+);
+
 it.effect(
   "fails an observation whose handler a later release replaced instead of reparking it",
   () =>
