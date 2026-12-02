@@ -53,10 +53,6 @@ const StateRow = Schema.Struct({
   minimumReaderVersion: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   valueJson: Schema.NullOr(Schema.String),
 });
-const Receipt = Schema.Struct({
-  ...FeatureStateMigrationDeclaration.fields,
-  releaseId: Schema.String,
-});
 const Adoption = Schema.Struct({
   sourceId: FeatureStateDeclaration.fields.namespace,
   schemaVersion: FeatureStateDeclaration.fields.schemaVersion,
@@ -129,10 +125,10 @@ const make = Effect.gen(function* () {
   });
   const readReceipts = SqlSchema.findAll({
     Request: Schema.String,
-    Result: Receipt,
+    Result: FeatureStateMigrationDeclaration,
     execute: (namespace) => sql`
       SELECT migration_id AS id, checksum, from_version AS "fromVersion",
-        to_version AS "toVersion", release_id AS "releaseId"
+        to_version AS "toVersion"
       FROM plugin_feature_state_migrations WHERE namespace = ${namespace} ORDER BY to_version
     `,
   });

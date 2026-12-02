@@ -125,7 +125,7 @@ cd apps/web
 vp test run --config test/composer-ui.vite.config.ts
 ```
 
-The packaged Linux job additionally checks the real composer with `--composer-plugins` in its available-provider launch. Its evidence includes independently requested JS/CSS, the desktop CSP, button and keyboard rejection, and draft/attachment retention after a view failure. The browser check also verifies exact shared module identities and exactly one valid dispatch through the existing host send path.
+The packaged Linux job additionally checks the real composer with `--composer-plugins` in its available-provider launch. Its evidence includes independently requested JS/CSS, the desktop CSP, button and keyboard rejection, and draft/attachment retention after a view failure. The browser check uses the normal loader and verifies that each artifact can use the host composer context and that corrected text dispatches once through the host send path.
 
 ## Scoped feature queries
 
@@ -465,19 +465,16 @@ credentials and 1Password configuration; and refusal to reuse a closed catalog's
 The fixture has no private host imports. The generic Settings browser test configures the fixture,
 retains a failed save, selects its reference and preserves that reference across unavailability.
 
-The pilot's `web` artifacts contribute to T3's interface. Browser action slots, approved credential
-filling and LastPass are still separate capabilities. This read-only catalog does not replace
-writable credential stores or automatically migrate existing credentials.
+The pilot's `web` artifacts contribute to T3's React interface. The embedded browser and the
+statically registered 1Password driver use separate host APIs. Loading 1Password as a federated
+vault, browser action slots and approved browser credential filling remain separate capabilities.
+This read-only catalog leaves writable credential stores and existing credentials in place.
 
-The [architecture](../internals/01_architecture.md#browser-and-secret-provider-extension-boundary)
-defines the host boundary, and the
-[extension design](https://chatgpt.com/space/page_924153ab19408191a044e9794562c481) records the
-implementation sequence and acceptance cases. Browser fill must be proven through an independently
-built provider artifact and the actual desktop/server browser paths, including target changes while
-approval is pending, one-use consumption, lost replies, reference preservation, redaction and the
-existing preview. Ordinary React federation or provider registration checks do not establish those
-capabilities. A read-only vault proof also does not establish replacement of writable application
-credential storage or support for a Chrome extension.
+Prove browser fill with an independently built vault artifact and the actual desktop and server
+browser paths. Cover preview behavior, target changes during approval, one-use consumption, lost
+replies, reference preservation and redaction. Prove write and refresh flows separately. Chrome
+extension compatibility requires a run with the exact packaged browser and extension. See the
+[extension design](https://chatgpt.com/space/page_924153ab19408191a044e9794562c481).
 
 ## Legacy Grok pilot and remaining limits
 

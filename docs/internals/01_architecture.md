@@ -29,53 +29,39 @@ default or sync promise.
 
 ## Browser and secret provider extension boundary
 
-The [federated extension design](https://chatgpt.com/space/page_924153ab19408191a044e9794562c481)
-requires browser contributions and external vault providers. Secret-provider artifacts now extend
-the existing server resolver; browser actions and approved filling remain separate capabilities.
-The federation pilot's web artifacts extend T3's React interface. The
-[pilot runbook](../operations/federated-provider-pilot.md) records the implementation boundary.
+Browser and vault extensions share the environment ownership boundary. Record where the browser
+runs and where the vault resolves credentials. A desktop vault is never an implicit fallback for a
+remote environment. Host authentication and bootstrap keys remain available before plugin loading.
+See the [federated extension design](https://chatgpt.com/space/page_924153ab19408191a044e9794562c481)
+and [current pilot capabilities](../operations/federated-provider-pilot.md#browser-and-secret-provider-extension-boundary).
 
 Federated vault drivers extend the existing secret-provider catalog and `SecretReference`
-format. Load and validate that catalog before provider-specific settings validation and account
-hydration, without making settings bootstrap depend on the full feature runtime. Preserve provider
-instance IDs, unknown configuration and references while code is missing. Retain unknown config
-on the server and require an explicit public/redacted projection for recognized config. Disabling
-a plugin must not invoke the configured-provider deletion path or silently choose another backend.
+format. Load and validate the catalog independently of feature activation so settings can validate
+provider configuration before hydrating accounts. When a driver is disabled or unavailable, keep
+instance IDs, references and unknown configuration on the server and leave their backend assignment
+intact. Expose recognized configuration through an explicit redacted projection.
 
 Secret selection, vault unlock and permission to consume a value are separate decisions. The host
-owns approval and delivers values only to the intended browser field, process or transport; ordinary
-plugin operations return metadata and receipts. A cached value does not confer permission. Keep
-interactive use leases separate from the settings resolver's existing refresh/cache semantics.
+owns approval and delivers values only to the approved field, process or transport. Ordinary
+plugin operations return metadata and receipts. An interactive approval belongs to its original
+request, authenticated grantor and execution lifetime. The broker reads the driver afresh and
+keeps the approval active through the final privileged write. The vault read leaves the thread
+command lock free for Stop. Relevant configuration changes invalidate approval even if the account
+is changed back. The settings resolver has its own refresh and cache behavior, and credential
+write and refresh flows require an explicitly declared vault capability.
 
-An interactive approval belongs to its original request, authenticated grantor and execution
-lifetime. The broker reads the selected driver afresh and keeps that approval active through the
-final privileged write. Do not hold the thread command lock while waiting for a vault: Stop must
-remain able to cancel the request. Relevant configuration changes invalidate approval even when
-an account is changed back; unrelated settings writes must not invalidate the approved sink itself.
-Existing consumers retain their own credential storage contracts after delivery. This boundary
-does not authorize browser credential fill.
+Browser plugins use a typed host facade and contribution points around the native and streamed
+preview, preserving guest isolation. The host retains direct access to Electron, Playwright, CDP
+and preload APIs. It derives the destination from the browser and binds
+credential use to the environment, profile, tab incarnation, frame and document, and control
+ownership. It rechecks the destination and authorization after approval or unlock and again at the
+action queue. Navigation, target replacement, revocation and stale activation invalidate pending
+use. Treat a lost fill acknowledgement as an uncertain outcome and require an explicit retry.
+Filling and submission are separate actions.
 
-Federation loads implementations into their execution process. Drivers call server services
-directly, and UI contributions call typed renderer host interfaces. Crossing to another process
-or machine uses the existing T3 transport; these hooks do not introduce a plugin RPC layer.
-
-Read-only vaults cannot replace write/refresh credential flows without an additional declared
-capability. Host authentication and bootstrap keys must remain available before plugins load.
-
-Browser plugins need a typed host facade and UI contribution points around the existing preview,
-not raw Electron, Playwright, CDP or preload access. The host derives the destination from the real
-browser and binds credential use to its environment, profile, tab incarnation, frame/document and
-control ownership. It rechecks after approval/unlock and at the existing action queue before filling.
-Navigation, target replacement, revocation and stale activation invalidate pending use. A lost fill
-acknowledgement is uncertain and must not cause automatic replay. Filling and submission are
-separate actions.
-
-Keep browser execution and vault execution locations explicit. A remote environment cannot silently
-borrow a desktop client's vault. Preserve the current native/streamed preview and guest isolation.
-Values must stay out of plugin state, transcripts and ordinary RPC; stronger protection from agent
-readback also requires mediation of browser observation paths. Trusted native plugins and a website
-that receives a password are not isolated by the credential broker. Chrome extension compatibility
-requires its own proof for the exact packaged browser and extension.
+Keep values out of plugin state, transcripts and ordinary RPC. Preventing agent readback also
+requires mediation of browser observations. The broker relies on trusted native plugins and hands
+control of a filled value to the destination site.
 
 ## Durable intent and side effects
 

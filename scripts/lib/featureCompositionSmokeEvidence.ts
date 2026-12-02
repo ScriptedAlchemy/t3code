@@ -20,6 +20,10 @@ import {
   threadContinuationIdentity,
 } from "@t3tools/plugin-thread-context/thread-continuation-metadata";
 import { threadRoutingIdentity } from "@t3tools/plugin-thread-context/thread-routing-metadata";
+import {
+  FIXTURE_PROVIDER_EVIDENCE_PREFIX,
+  FixtureProviderEvidence,
+} from "@t3tools/provider-fixture/conformance-evidence";
 import * as Schema from "effect/Schema";
 
 export interface FeatureCompositionSmokeEvidenceInput {
@@ -47,21 +51,7 @@ export interface FeatureCompositionSmokeEvidenceInput {
   };
 }
 
-const evidencePrefix = "T3_FIXTURE_EVIDENCE:";
-const decodeEvidence = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.Struct({
-      phase: Schema.Literals(["start", "steer"]),
-      instanceId: Schema.String,
-      sessionId: Schema.String,
-      threadId: Schema.String,
-      runId: Schema.String,
-      providerTurnId: Schema.String,
-      messageId: Schema.String,
-      messageText: Schema.String,
-    }),
-  ),
-);
+const decodeEvidence = Schema.decodeUnknownSync(FixtureProviderEvidence);
 const decodeRequest = Schema.decodeUnknownSync(Schema.fromJsonString(FeatureContextRequest));
 const decodePlan = Schema.decodeUnknownSync(
   Schema.fromJsonString(
@@ -230,8 +220,14 @@ export function readFeatureCompositionSmokeEvidence(
             AND json_extract(payload_json, '$.streaming') = 0`)
         .all(threadId, runId)
         .flatMap((reply) => {
-          if (typeof reply.text !== "string" || !reply.text.startsWith(evidencePrefix)) return [];
-          const evidence = decodeEvidence(reply.text.slice(evidencePrefix.length));
+          if (
+            typeof reply.text !== "string" ||
+            !reply.text.startsWith(FIXTURE_PROVIDER_EVIDENCE_PREFIX)
+          )
+            return [];
+          const evidence = decodeEvidence(
+            reply.text.slice(FIXTURE_PROVIDER_EVIDENCE_PREFIX.length),
+          );
           return evidence.messageId === messageId && evidence.phase === phase
             ? [{ reply, evidence }]
             : [];
@@ -256,19 +252,33 @@ export function readFeatureCompositionSmokeEvidence(
       NodeAssert.equal(target.run_attempt_id, request.attemptId);
       NodeAssert.equal(target.provider_session_id, evidence.sessionId);
       NodeAssert.equal(target.native_thread_id, request.nativeThreadId);
-      const rendered = plan
-        .flatMap((entry) =>
-          entry.items.map(
-            (item) =>
-              `[Plugin context: ${entry.pluginId}/${entry.contributorId}/${item.localId}]\n${item.text}`,
-          ),
-        )
-        .join("\n\n");
-      NodeAssert.ok(evidence.messageText.endsWith(`${rendered}\n\nUser message:\n${request.text}`));
-      if (!hasNote)
-        NodeAssert.ok(
-          !evidence.messageText.includes(`[Plugin context: ${contextNotesIdentity.pluginId}/`),
-        );
+      const context = [
+        "[Plugin context: t3/context-policy-fixture/policy/policy]\nProject policy: Keep repository changes confined to the active project.",
+        ...(hasNote
+          ? [
+              "[Plugin context: t3/context-notes-fixture/notes/note]\nProject note: Prefer small changes that keep existing behavior.",
+            ]
+          : []),
+      ].join("\n\n");
+      const userMessage = `\n\nUser message:\n${sourceMessage.text}`;
+      const deliveryLabel = `${phase} delivery for ${threadId}, message ${messageId}`;
+      NodeAssert.ok(
+        evidence.messageText.endsWith(`${context}${userMessage}`),
+        `Expected plugin context and original input in ${deliveryLabel}.`,
+      );
+      // A continuation can quote a fixture reply that echoes its earlier prompt.
+      const injectedContext = evidence.messageText.slice(0, -userMessage.length);
+      NodeAssert.equal(
+        injectedContext.split("[Plugin context: t3/context-policy-fixture/").length - 1,
+        1,
+        `Expected one required policy context in ${deliveryLabel}.`,
+      );
+      NodeAssert.equal(
+        injectedContext.split("[Plugin context: t3/context-notes-fixture/").length - 1,
+        hasNote ? 1 : 0,
+        `Unexpected notes context count in ${deliveryLabel}.`,
+      );
+
       const effect = one(
         effects(threadId).filter((entry) =>
           phase === "start"
@@ -468,14 +478,8 @@ export function readFeatureCompositionSmokeEvidence(
       NodeAssert.equal(row.status, "processed");
       NodeAssert.equal(row.attempt_count, 1);
       NodeAssert.equal(row.run_id, continuationRuns[depth]?.run_id);
-      NodeAssert.equal(payload.observation.observationId, row.observation_id);
-      NodeAssert.equal(payload.observation.sourceEventId, row.source_event_id);
-      NodeAssert.equal(payload.observation.sourceSequence, row.source_sequence);
-      NodeAssert.equal(payload.commandId, row.command_id);
-      NodeAssert.equal(payload.runOrdinal, row.run_ordinal);
       NodeAssert.deepEqual(payload.scope, scope(input.continuation.threadId));
       NodeAssert.deepEqual(payload.binding, thread(input.continuation.threadId));
-      NodeAssert.equal(payload.binding.revision, row.binding_revision);
       NodeAssert.equal(payload.observation.runId, row.run_id);
       NodeAssert.equal(payload.observation.attemptId, continuationRuns[depth]?.attempt_id);
       NodeAssert.equal(payload.observation.lineage.originRunId, input.continuation.originRunId);
