@@ -517,14 +517,28 @@ extension compatibility requires a run with the exact packaged browser and exten
 
 Build with `vp run --filter @t3tools/secret-provider-onepassword build:federation` and serve the
 contents of `packages/secret-provider-onepassword/dist/federation/node` from a trusted artifact
-host. Set `T3CODE_ONE_PASSWORD_NODE_REMOTE` on the T3 Code server to the URL of `mf-manifest.json`.
-This setting gives the artifact server-side code execution, so use an artifact you trust. General
-secret provider plugin selections cannot claim the built-in `one_password` slot.
+host. Use the manifest URL to generate the release selection before starting the server.
+
+```sh
+export T3CODE_SECRET_PROVIDER_PLUGINS="$(node --input-type=module - 'https://artifacts.example.com/mf-manifest.json' <<'JS'
+import { onePasswordRelease } from './packages/secret-provider-onepassword/src/release.ts';
+console.log(JSON.stringify({
+  format: 1,
+  plugins: [{ enabled: true, release: onePasswordRelease(process.argv[2]) }],
+}));
+JS
+)"
+```
+
+The `t3/builtin` owner can select a replacement for `one_password` using the same local ID.
+Selections from third-party owners cannot claim that slot. Add the release to the existing `plugins`
+array if the server already selects other secret plugins. The artifact runs code on the server.
 
 The existing [1Password setup](../user/secrets.md#connect-1password) applies. The slot keeps its
-Settings form, saved provider IDs, and references. When the variable is absent, the bundled driver
-runs. When the configured artifact is unavailable or incompatible, the slot is unavailable and
-retains its saved settings. Remove the variable and restart to use the bundled driver again.
+Settings form, saved provider IDs, and references. If the selection omits `one_password`, the
+bundled driver runs. If the selected release is disabled or its artifact is missing or incompatible,
+the slot is unavailable and retains its saved settings. Remove the release and restart to use the
+bundled driver again.
 
 The federation workflow runs `node apps/server/scripts/check-federated-onepassword.ts` against the
 emitted artifact using a synthetic `op` on PATH. Build the secret provider fixture too to exercise

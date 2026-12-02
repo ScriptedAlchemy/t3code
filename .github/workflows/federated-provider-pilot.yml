@@ -541,7 +541,7 @@ jobs:
         timeout-minutes: 3
         run: node apps/server/scripts/check-federated-secret-provider.ts
 
-      - name: Verify the emitted 1Password driver in the reserved slot with a synthetic CLI
+      - name: Verify 1Password release selection through T3CODE_SECRET_PROVIDER_PLUGINS
         timeout-minutes: 3
         run: node apps/server/scripts/check-federated-onepassword.ts
 

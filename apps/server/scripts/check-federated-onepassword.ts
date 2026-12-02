@@ -18,6 +18,10 @@ import {
   TurnItemId,
   type SecretReference,
 } from "@t3tools/contracts";
+import type {
+  SecretProviderPluginRelease,
+  SecretProviderPluginSelection,
+} from "@t3tools/plugin-api/secret-provider-release";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
 import { FixtureDriver } from "@t3tools/provider-fixture/server";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
@@ -70,14 +74,22 @@ const failedCheck = {
     'Could not read this secret from "Work". Check the provider\'s settings and that its store is unlocked.',
 };
 
-const runWithCatalog = (baseDir: string, entry?: string) =>
+const selectRelease = (
+  release: SecretProviderPluginRelease,
+  enabled = true,
+): SecretProviderPluginSelection => ({ format: 1, plugins: [{ enabled, release }] });
+
+const runWithCatalog = (baseDir: string, selection?: SecretProviderPluginSelection) =>
   ServerSettings.layer.pipe(
     Layer.provide(ServerSecretStore.layer),
     Layer.provide(ManagedPolicy.layerTest()),
     Layer.provideMerge(
       Catalog.layer.pipe(
         Layer.provide(
-          Layer.succeed(HostProcess.Environment, { T3CODE_ONE_PASSWORD_NODE_REMOTE: entry }),
+          Layer.succeed(HostProcess.Environment, {
+            T3CODE_SECRET_PROVIDER_PLUGINS:
+              selection === undefined ? undefined : JSON.stringify(selection),
+          }),
         ),
       ),
     ),
@@ -279,6 +291,7 @@ const checkFederatedOnePassword = Effect.gen(function* () {
   );
   const incompatible = yield* acquireSecretFixtureArtifacts();
   const missingEntry = new URL("missing/mf-manifest.json", artifact.entry).href;
+  const release = onePasswordRelease(artifact.entry);
 
   const presentation = yield* Effect.gen(function* () {
     const settings = yield* ServerSettings.ServerSettingsService;
@@ -411,7 +424,7 @@ const checkFederatedOnePassword = Effect.gen(function* () {
     yield* op.mode("unlocked");
   }).pipe(
     Effect.provide(
-      runWithCatalog(baseDir, artifact.entry).pipe(
+      runWithCatalog(baseDir, selectRelease(release)).pipe(
         Layer.provideMerge(
           Logger.layer([
             Logger.make((options) => {
@@ -422,20 +435,43 @@ const checkFederatedOnePassword = Effect.gen(function* () {
       ),
     ),
   );
-  NodeAssert.ok(logs.some((line) => line.includes("Loaded federated 1Password provider")));
-  NodeAssert.ok(logs.some((line) => line.includes("Could not read secret from 1Password")));
+  NodeAssert.ok(
+    logs.some(
+      (line) => line.includes("Loaded secret provider plugin") && line.includes(release.releaseId),
+    ),
+  );
+  NodeAssert.equal(
+    logs.some((line) => line.includes("Could not read secret from 1Password")),
+    false,
+  );
   NodeAssert.equal(
     [...logs, yield* encodeJson(errors)].some((line) => line.includes(syntheticValue)),
     false,
     "Credential leaked to captured logs or errors",
   );
 
-  for (const entry of [missingEntry, incompatible.entry, undefined]) {
+  yield* Console.log(
+    "PASS selected artifact: saved settings, argv, CLI failures and recovery, approval binding, cancellation, and redaction",
+  );
+
+  for (const { label, selection, available } of [
+    {
+      label: "missing artifact",
+      selection: selectRelease(onePasswordRelease(missingEntry)),
+      available: false,
+    },
+    {
+      label: "incompatible artifact",
+      selection: selectRelease(onePasswordRelease(incompatible.entry)),
+      available: false,
+    },
+    { label: "disabled release", selection: selectRelease(release, false), available: false },
+    { label: "no selection", selection: undefined, available: true },
+  ]) {
     yield* Effect.gen(function* () {
       const catalog = yield* Catalog.SecretProviderCatalog;
       const settings = yield* ServerSettings.ServerSettingsService;
       const saved = yield* settings.getSettings;
-      const available = entry === undefined;
       NodeAssert.equal(catalog.isAvailable(definition.kind), available);
       NodeAssert.deepStrictEqual(
         catalog.descriptors.filter(({ label }) => label === "1Password"),
@@ -459,30 +495,21 @@ const checkFederatedOnePassword = Effect.gen(function* () {
         "Unexpected credential availability after changing the artifact",
       );
       NodeAssert.equal((yield* op.calls) === before, !available);
-    }).pipe(Effect.provide(runWithCatalog(baseDir, entry)));
+    }).pipe(Effect.provide(runWithCatalog(baseDir, selection)));
+    yield* Console.log(
+      `PASS ${label}: ${available ? "bundled driver available" : "slot unavailable"}, settings retained`,
+    );
   }
 
-  for (const pluginId of ["example/claim", onePasswordRelease(artifact.entry).pluginId]) {
-    const selection = {
-      format: 1,
-      plugins: [{ enabled: true, release: { ...onePasswordRelease(artifact.entry), pluginId } }],
-    };
-    const failure = yield* Catalog.SecretProviderCatalog.pipe(
-      Effect.provide(
-        Catalog.layerFromSelection(selection).pipe(
-          Layer.provide(
-            ServerConfig.layerTest(HostProcess.WorkingDirectory.defaultValue(), baseDir),
-          ),
-        ),
-      ),
-      Effect.flip,
-    );
-    NodeAssert.ok(failure._tag === "SecretProviderPluginError");
-    NodeAssert.equal(failure.stage, "ownership");
-  }
-  yield* Console.log(
-    "Verified emitted 1Password, saved settings, CLI failures and recovery, approval binding, cancellation, redaction, and artifact fallback.",
+  const failure = yield* Catalog.SecretProviderCatalog.pipe(
+    Effect.provide(
+      runWithCatalog(baseDir, selectRelease({ ...release, pluginId: "example/claim" })),
+    ),
+    Effect.flip,
   );
+  NodeAssert.ok(failure._tag === "SecretProviderPluginError");
+  NodeAssert.equal(failure.stage, "ownership");
+  yield* Console.log("PASS third-party claim: rejected during ownership planning");
 });
 
 if (import.meta.main) {

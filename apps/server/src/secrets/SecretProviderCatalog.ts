@@ -12,8 +12,6 @@ import type {
   SecretProviderDriverServices,
 } from "@t3tools/secret-provider-core/server/driver";
 import { makeSecretProviderDefinitionRegistry } from "@t3tools/secret-provider-core/shared/definition";
-import { onePasswordRelease } from "@t3tools/secret-provider-onepassword/release";
-import { definition as onePasswordDefinition } from "@t3tools/secret-provider-onepassword/shared/definition";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -50,6 +48,9 @@ const builtInDescriptors = BUILT_IN_SECRET_PROVIDER_DRIVER_LIST.map(({ definitio
   configFields: definition.configFields ?? [],
   available: true,
 }));
+const builtInDrivers = new Map<SecretProviderKind, SecretProviderDriver>(
+  BUILT_IN_SECRET_PROVIDER_DRIVER_LIST.map((driver) => [driver.kind, driver]),
+);
 
 export class SecretProviderCatalog extends Context.Reference<{
   readonly drivers: ReadonlyArray<SecretProviderDriver>;
@@ -198,7 +199,6 @@ const loadRelease = Effect.fn("SecretProviderCatalog.loadRelease")(function* (
 const make = Effect.fn("SecretProviderCatalog.make")(function* (
   input: unknown,
   remoteLoader: SecretProviderRemoteLoader,
-  onePasswordEntry?: string,
 ) {
   const selection = yield* Effect.try({
     try: () => decodeSecretProviderPluginSelection(input),
@@ -222,50 +222,41 @@ const make = Effect.fn("SecretProviderCatalog.make")(function* (
       open = false;
     }).pipe(Effect.andThen(Deferred.succeed(closed, undefined))),
   );
-  // Only the host can select a replacement for this reserved slot. Ownership is planned
-  // before the replacement enters the load list, so regular selections cannot claim it.
-  const replacement =
-    onePasswordEntry === undefined ? undefined : onePasswordRelease(onePasswordEntry);
-  const drivers: SecretProviderDriver[] = BUILT_IN_SECRET_PROVIDER_DRIVER_LIST.filter(
-    ({ kind }) => replacement === undefined || kind !== onePasswordDefinition.kind,
+  const drivers = new Map(builtInDrivers);
+  const descriptors = new Map<SecretProviderKind, SecretProviderDescriptor>(
+    builtInDescriptors.map((descriptor) => [descriptor.kind, descriptor]),
   );
-  const descriptors: SecretProviderDescriptor[] = builtInDescriptors.filter(
-    ({ kind }) => replacement === undefined || kind !== onePasswordDefinition.kind,
-  );
-  const releases =
-    replacement === undefined
-      ? selection.plugins
-      : [{ enabled: true, release: replacement }, ...selection.plugins];
-  for (const { enabled, release } of releases) {
-    const reserved = release === replacement;
+  for (const { enabled, release } of selection.plugins) {
     const plugin = enabled
       ? yield* loadRelease(release, remoteLoader).pipe(
           Effect.catch((error) =>
-            Effect.logWarning(
-              reserved
-                ? "Configured 1Password remote is unavailable; bundled 1Password will not be used"
-                : "Selected secret provider plugin is unavailable",
-              {
-                pluginId: release.pluginId,
-                stage: error._tag === "SecretProviderPluginError" ? error.stage : "timeout",
-              },
-            ).pipe(Effect.as(undefined)),
-          ),
-          Effect.tap((loaded) =>
-            reserved && loaded !== undefined
-              ? Effect.logInfo("Loaded federated 1Password provider")
-              : Effect.void,
+            Effect.logWarning("Selected secret provider plugin is unavailable", {
+              pluginId: release.pluginId,
+              stage: error._tag === "SecretProviderPluginError" ? error.stage : "timeout",
+            }).pipe(Effect.as(undefined)),
           ),
         )
       : undefined;
     for (const { localId, ...presentation } of release.providers) {
-      descriptors.push(Object.freeze({ ...presentation, available: plugin !== undefined }));
+      const { kind } = presentation;
+      const builtIn = builtInDrivers.get(kind);
+      descriptors.set(
+        kind,
+        Object.freeze({
+          ...(descriptors.get(kind) ?? presentation),
+          available: plugin !== undefined,
+        }),
+      );
       const implementation = plugin?.providers.find((provider) => provider.localId === localId);
-      if (implementation === undefined) continue;
+      // A selected release owns the slot even when disabled or unavailable.
+      if (implementation === undefined) {
+        drivers.delete(kind);
+        continue;
+      }
       const { driver } = implementation;
-      drivers.push({
+      drivers.set(kind, {
         ...driver,
-        definition: reserved ? onePasswordDefinition : driver.definition,
+        definition: builtIn?.definition ?? driver.definition,
         read: (config, references) => {
           const missing = references.map(() => undefined);
           const read = Effect.suspend(() =>
@@ -279,10 +270,10 @@ const make = Effect.fn("SecretProviderCatalog.make")(function* (
             Effect.withTracerEnabled(false),
           );
           // The built-in driver bounds the whole batch and may return partial results at its deadline.
-          const result = reserved
+          const result = builtIn
             ? Effect.asSome(read)
             : read.pipe(Effect.timeoutOption("45 seconds"));
-          const decode = reserved ? decodeBuiltInReadResult : decodeReadResult;
+          const decode = builtIn ? decodeBuiltInReadResult : decodeReadResult;
           return result.pipe(
             Effect.map((result) => {
               if (!open || Option.isNone(result)) return missing;
@@ -303,13 +294,21 @@ const make = Effect.fn("SecretProviderCatalog.make")(function* (
         },
       });
     }
+    if (plugin !== undefined) {
+      yield* Effect.logInfo("Loaded secret provider plugin", {
+        pluginId: release.pluginId,
+        releaseId: release.releaseId,
+      });
+    }
   }
-  const available = new Set(drivers.map((driver) => driver.kind));
+  const availableDrivers = Object.freeze([...drivers.values()]);
   return {
-    drivers: Object.freeze(drivers),
-    descriptors: Object.freeze(descriptors),
-    definitions: makeSecretProviderDefinitionRegistry(drivers.map((driver) => driver.definition)),
-    isAvailable: (kind: SecretProviderKind) => open && available.has(kind),
+    drivers: availableDrivers,
+    descriptors: Object.freeze([...descriptors.values()]),
+    definitions: makeSecretProviderDefinitionRegistry(
+      availableDrivers.map((driver) => driver.definition),
+    ),
+    isAvailable: (kind: SecretProviderKind) => open && drivers.has(kind),
   } satisfies typeof SecretProviderCatalog.Service;
 });
 
@@ -327,7 +326,6 @@ export const layer = Layer.unwrap(
           Effect.mapError((cause) => new SecretProviderPluginError({ stage: "selection", cause })),
         )
       : { format: 1, plugins: [] };
-    const entry = environment.T3CODE_ONE_PASSWORD_NODE_REMOTE?.trim();
-    return Layer.effect(SecretProviderCatalog, make(selection, loadRemote, entry || undefined));
+    return layerFromSelection(selection);
   }),
 );
