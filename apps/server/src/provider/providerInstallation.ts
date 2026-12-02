@@ -23,6 +23,7 @@ import * as ServerSettings from "../serverSettings.ts";
 import * as AntigravityInstallation from "./AntigravityInstallation.ts";
 import { deriveProviderInstanceConfigMap } from "./ProviderInstanceRegistryHydration.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
+import * as ProviderDriverCatalog from "./ProviderDriverCatalog.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import { mergeProviderInstanceEnvironment } from "@t3tools/provider-core/server/instanceEnvironment";
 
@@ -53,6 +54,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
   const antigravityInstallation = yield* AntigravityInstallation.AntigravityInstallation;
   const codexInstallation = yield* CodexInstallation.CodexInstallation;
   const instances = yield* ProviderInstanceRegistry.ProviderInstanceRegistry;
+  const { drivers } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
   const providers = yield* ProviderRegistry.ProviderRegistry;
   const settings = yield* ServerSettings.ServerSettingsService;
   const fileSystem = yield* FileSystem.FileSystem;
@@ -75,7 +77,7 @@ const make = Effect.fn("makeProviderInstallation")(function* () {
           }),
       ),
     );
-    return deriveProviderInstanceConfigMap(current);
+    return deriveProviderInstanceConfigMap(current, drivers);
   });
 
   const requireInstance = Effect.fn("ProviderInstallation.requireInstance")(function* (

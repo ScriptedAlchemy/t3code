@@ -6,7 +6,11 @@ import {
   ProviderDriverKind,
 } from "@t3tools/contracts";
 import { acpRegistryClient } from "@t3tools/provider-acp-registry/client";
-import { makeProviderClientRegistry, type ProviderIcon } from "@t3tools/provider-core/client";
+import {
+  makeProviderClientRegistry,
+  type ProviderClientDefinition,
+  type ProviderIcon,
+} from "@t3tools/provider-core/client";
 import { modelShortName } from "@t3tools/provider-core/modelShortName";
 import { cursorClient } from "@t3tools/provider-cursor/client";
 import { fxClient } from "@t3tools/provider-fx/client";
@@ -27,7 +31,7 @@ export const openRouterIcon: ProviderIcon = {
   ],
 };
 
-export const providerClients = makeProviderClientRegistry([
+export let providerClients = makeProviderClientRegistry([
   {
     driverKind: ProviderDriverKind.make("codex"),
     label: "Codex",
@@ -58,6 +62,11 @@ export const providerClients = makeProviderClientRegistry([
   piClient,
   acpRegistryClient,
 ]);
+
+// Initialize before importing UI modules that snapshot the catalog at module scope.
+export function initializeProviderClients(definitions: ReadonlyArray<ProviderClientDefinition>) {
+  providerClients = makeProviderClientRegistry(definitions);
+}
 
 export function getProviderClient(driver: string | null | undefined) {
   return isProviderDriverKind(driver) ? providerClients.get(driver) : undefined;

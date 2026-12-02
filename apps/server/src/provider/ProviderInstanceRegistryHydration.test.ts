@@ -6,6 +6,7 @@ import {
   SecretProviderId,
   SecretProviderKind,
   type ServerSettings,
+  type ProviderInstanceConfigMap,
 } from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -31,6 +32,7 @@ import {
 } from "./ProviderInstanceRegistryHydration.ts";
 import * as ProviderHostLive from "./ProviderHostLive.ts";
 import { ProviderInstanceRegistryMutator } from "./ProviderInstanceRegistryMutator.ts";
+import { ProviderDriverCatalog, replaceGrokDriver } from "./ProviderDriverCatalog.ts";
 
 const projectId = ProjectId.make("project-a");
 const instanceId = ProviderInstanceId.make("codex_work");
@@ -40,6 +42,35 @@ function settingsWith(overrides: Partial<ServerSettings>): ServerSettings {
 }
 
 describe("deriveProviderInstanceConfigMap", () => {
+  it("derives defaults only for active drivers and preserves saved unavailable configurations", () => {
+    const grok = ProviderInstanceId.make("grok");
+    const work = ProviderInstanceId.make("grok_work");
+    const custom = {
+      driver: ProviderDriverKind.make("grok"),
+      displayName: "Work account",
+      enabled: false,
+      config: { binaryPath: "/custom/grok", retained: "future setting" },
+    };
+    const settings = settingsWith({ providerInstances: { [work]: custom } });
+    const catalog = replaceGrokDriver(undefined);
+
+    const merged = deriveProviderInstanceConfigMap(settings, catalog.drivers);
+
+    expect(merged[grok]).toBeUndefined();
+    expect(merged[ProviderInstanceId.make("codex")]).toEqual({ driver: "codex" });
+    expect(merged[work]).toEqual({
+      driver: "grok",
+      displayName: "Work account",
+      enabled: false,
+      config: { binaryPath: "/custom/grok", retained: "future setting" },
+    });
+    expect(deriveProviderInstanceConfigMap(settings)[grok]).toEqual({ driver: "grok" });
+    const explicitDefault = settingsWith({ providerInstances: { [grok]: custom } });
+    expect(deriveProviderInstanceConfigMap(explicitDefault, catalog.drivers)[grok]).toEqual(
+      merged[work],
+    );
+  });
+
   it("turns a machine-disabled instance on when a project enables it", () => {
     const settings = settingsWith({
       providerInstances: {
@@ -156,6 +187,33 @@ describe("seedDevReplayInstance", () => {
 });
 
 describe("layerSettingsWatcher", () => {
+  effectIt.effect("keeps the active driver catalog when settings are reconciled", () =>
+    Effect.gen(function* () {
+      const current = settingsWith({ providerInstances: {} });
+      const changes = yield* Queue.unbounded<ServerSettings>();
+      const reconciled = yield* Queue.unbounded<ProviderInstanceConfigMap>();
+      const catalog = replaceGrokDriver(undefined);
+      yield* Layer.build(
+        layerSettingsWatcher(Stream.fromQueue(changes), current).pipe(
+          Layer.provide(
+            Layer.succeed(ProviderInstanceRegistryMutator, {
+              reconcile: (config) => Queue.offer(reconciled, config),
+              reloadSecrets: () => Effect.void,
+              rebuild: () => Effect.void,
+              applySecret: () => Effect.succeed([]),
+            }),
+          ),
+          Layer.provide(Layer.succeed(ProviderDriverCatalog, catalog)),
+          Layer.provide(ServerSettingsService.layerTest(current)),
+        ),
+      );
+      yield* Queue.offer(changes, current);
+      const config = yield* Queue.take(reconciled);
+      expect(config[ProviderInstanceId.make("grok")]).toBeUndefined();
+      expect(config[ProviderInstanceId.make("codex")]).toEqual({ driver: "codex" });
+    }),
+  );
+
   const provider = (label: string) => ({
     [SecretProviderId.make("personal")]: {
       kind: SecretProviderKind.make("one_password"),
