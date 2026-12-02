@@ -3,17 +3,20 @@ import {
   useBrowserController,
   type BrowserActionResult,
   type BrowserController,
+  type BrowserSurfaceProps,
   type UiPlugin,
 } from "@t3tools/plugin-api/ui";
 import { useEffect, useState } from "react";
 
 import { browserActionIdentity } from "./identity.ts";
+import { browserActionLabels } from "./labels.ts";
 
 let retainedController: BrowserController | null = null;
 
-function BrowserAction() {
+function BrowserAction({ locale }: BrowserSurfaceProps) {
   const { controller, snapshot, actions } = useBrowserController();
-  const [status, setStatus] = useState<BrowserActionResult["status"] | "ready">("ready");
+  const [status, setStatus] = useState<BrowserActionResult["status"] | null>(null);
+  const labels = browserActionLabels(locale);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the mounted host handle to the emitted fixture probe for post-unmount revocation checks
   useEffect(() => {
     retainedController = controller;
@@ -28,7 +31,7 @@ function BrowserAction() {
             .then((result) => setStatus(result.status));
         }}
       >
-        Open fixture
+        {labels.open}
       </BrowserParts.ActionButton>
       <BrowserParts.ActionButton
         disabled={!snapshot.canReload}
@@ -36,10 +39,10 @@ function BrowserAction() {
           void actions.reload().then((result) => setStatus(result.status));
         }}
       >
-        Reload
+        {labels.reload}
       </BrowserParts.ActionButton>
-      <span data-testid="browser-action-result" aria-live="polite">
-        {status}
+      <span className="sr-only" role="status">
+        {status === null ? "" : labels[status]}
       </span>
     </>
   );
