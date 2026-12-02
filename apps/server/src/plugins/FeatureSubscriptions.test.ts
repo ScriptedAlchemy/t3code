@@ -1,6 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
   EnvironmentId,
+  PLUGIN_SUBSCRIPTION_MAX_BYTES,
   ProjectId,
   ThreadId,
   type PluginSubscriptionInput,
@@ -12,6 +13,7 @@ import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 
 import migrateDomain from "../persistence/Migrations/122_FeatureDomainTransactions.ts";
@@ -340,6 +342,44 @@ describe("FeatureSubscriptions", () => {
       expect(frames).toMatchObject([
         { type: "snapshot", snapshot: { revision: 1, relations: [{ localId: "link-1" }] } },
       ]);
+    }).pipe(Effect.provide(testLayer), Effect.scoped),
+  );
+
+  it.effect("stops reading replay events once the frame byte budget is spent", () =>
+    Effect.gen(function* () {
+      const { subscriptions, registration, persist, first } = yield* setup;
+      const checkpoint = yield* first();
+      // 64 events of ~20 KB each overflow the 1 MiB frame; none may be read past the budget.
+      for (let revision = 1; revision <= 64; revision++)
+        yield* persist(revision, { padding: 20_000 });
+      let observationBytes = 0;
+      const frames = yield* subscriptions
+        .subscribe(input(checkpoint.cursor), definition, registration)
+        .pipe(Stream.runCollect)
+        .pipe(
+          Effect.provideService(Statement.CurrentTransformer, (statement) => {
+            const [query] = statement.compile();
+            if (!query.includes("FROM plugin_domain_events")) return Effect.succeed(statement);
+            const observed = statement as unknown as {
+              transformRows: ((rows: ReadonlyArray<object>) => ReadonlyArray<object>) | undefined;
+            };
+            const transformRows = observed.transformRows;
+            observed.transformRows = (rows) => {
+              for (const row of rows) {
+                const observation = (row as { readonly observation_json?: unknown })
+                  .observation_json;
+                if (typeof observation === "string")
+                  observationBytes += Buffer.byteLength(observation);
+              }
+              return transformRows === undefined ? rows : transformRows(rows);
+            };
+            return Effect.succeed(statement);
+          }),
+        );
+      expect(frames).toEqual([
+        { type: "resync", requestId: "request:progress", reason: "overflow" },
+      ]);
+      expect(observationBytes).toBeLessThan(PLUGIN_SUBSCRIPTION_MAX_BYTES);
     }).pipe(Effect.provide(testLayer), Effect.scoped),
   );
 
