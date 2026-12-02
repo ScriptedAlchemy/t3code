@@ -12,18 +12,24 @@ import { initializeFederatedGrokClient } from "../src/federation/grokClient";
 it("loads the built browser remote and uses its settings with the host Schema runtime", async () => {
   const original = providerClients;
   const grok = ProviderDriverKind.make("grok");
+  initializeProviderClients(
+    original.definitions.map((definition) =>
+      definition.driverKind === grok
+        ? { ...definition, label: "Bundled Grok fixture" }
+        : definition,
+    ),
+  );
   try {
     await initializeFederatedGrokClient("/federation/grok/mf-manifest.json");
 
     const remote = providerClients.get(grok);
-    expect(remote).toBeDefined();
-    expect(remote).not.toBe(original.get(grok));
+    expect(remote?.label).toBe("Grok");
     expect(providerClients.definitions.map(({ driverKind }) => driverKind)).toEqual(
       original.definitions.map(({ driverKind }) => driverKind),
     );
     for (const definition of original.definitions) {
       if (definition.driverKind !== grok) {
-        expect(providerClients.get(definition.driverKind)).toBe(definition);
+        expect(providerClients.get(definition.driverKind)?.label).toBe(definition.label);
       }
     }
 

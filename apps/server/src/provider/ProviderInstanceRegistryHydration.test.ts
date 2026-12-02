@@ -52,16 +52,23 @@ describe("deriveProviderInstanceConfigMap", () => {
       config: { binaryPath: "/custom/grok", retained: "future setting" },
     };
     const settings = settingsWith({ providerInstances: { [work]: custom } });
-    const catalog = replaceGrokDriver(ProviderDriverCatalog.defaultValue(), undefined);
+    const catalog = replaceGrokDriver(undefined);
 
     const merged = deriveProviderInstanceConfigMap(settings, catalog.drivers);
 
     expect(merged[grok]).toBeUndefined();
     expect(merged[ProviderInstanceId.make("codex")]).toEqual({ driver: "codex" });
-    expect(merged[work]).toBe(custom);
-    expect(settings.providerInstances).toEqual({ [work]: custom });
+    expect(merged[work]).toEqual({
+      driver: "grok",
+      displayName: "Work account",
+      enabled: false,
+      config: { binaryPath: "/custom/grok", retained: "future setting" },
+    });
+    expect(deriveProviderInstanceConfigMap(settings)[grok]).toEqual({ driver: "grok" });
     const explicitDefault = settingsWith({ providerInstances: { [grok]: custom } });
-    expect(deriveProviderInstanceConfigMap(explicitDefault, catalog.drivers)[grok]).toBe(custom);
+    expect(deriveProviderInstanceConfigMap(explicitDefault, catalog.drivers)[grok]).toEqual(
+      merged[work],
+    );
   });
 
   it("turns a machine-disabled instance on when a project enables it", () => {
@@ -185,7 +192,7 @@ describe("layerSettingsWatcher", () => {
       const current = settingsWith({ providerInstances: {} });
       const changes = yield* Queue.unbounded<ServerSettings>();
       const reconciled = yield* Queue.unbounded<ProviderInstanceConfigMap>();
-      const catalog = replaceGrokDriver(ProviderDriverCatalog.defaultValue(), undefined);
+      const catalog = replaceGrokDriver(undefined);
       yield* Layer.build(
         layerSettingsWatcher(Stream.fromQueue(changes), current).pipe(
           Layer.provide(

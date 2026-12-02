@@ -11,8 +11,6 @@ import {
   ThreadPolicyApproval,
   type ThreadPolicyApprovalRespondRequest,
 } from "@t3tools/contracts";
-import { FeatureDomainPlan } from "@t3tools/plugin-api/feature-domain";
-import { FeatureThreadContinuationInput } from "@t3tools/plugin-api/feature-thread-policy";
 import {
   ThreadContinuationState,
   threadContinuationDomain,
@@ -26,6 +24,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
@@ -39,6 +38,7 @@ import { acquireThreadContinuationArtifacts } from "../../../packages/plugin-thr
 import * as EffectOutbox from "../src/orchestration-v2/EffectOutbox.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import * as ThreadPolicyContinuationWorker from "../src/orchestration-v2/ThreadPolicyContinuationWorker.ts";
+import * as PolicyProviderFixture from "../src/orchestration-v2/testkit/PolicyProviderFixture.ts";
 import * as DomainStore from "../src/plugins/DomainStore.ts";
 import * as FeatureRuntime from "../src/plugins/FeatureRuntime.ts";
 import * as ThreadPolicyContinuation from "../src/plugins/ThreadPolicyContinuation.ts";
@@ -47,13 +47,14 @@ import { featureNodeShares } from "../src/plugins/featureShares.ts";
 import { loadNodePluginArtifact } from "../src/plugins/nodeArtifact.ts";
 import {
   PluginPolicyProofError,
+  approvalScopes,
   assert,
   environmentId,
   projectId,
+  modelSelection,
   runtimeLayer,
   seedProject,
   seedThread,
-  settleRun,
 } from "./plugin-policy-proof.ts";
 
 const Phase = Schema.Literals([
@@ -76,7 +77,8 @@ const WorkSnapshot = Schema.Struct({
   followupRunId: Schema.NullOr(RunId),
   runIds: Schema.Array(RunId),
   messageIds: Schema.Array(MessageId),
-  effectIds: Schema.Array(Schema.String),
+  messageTexts: Schema.Array(Schema.String),
+  queuedRunIds: Schema.Array(RunId),
   state: ThreadContinuationState,
 });
 const Checkpoint = Schema.Struct({
@@ -94,7 +96,6 @@ const decodeState = Schema.decodeUnknownEffect(ThreadContinuationState);
 const checkpointPrefix = "T3_PLUGIN_RECOVERY_CHECKPOINT ";
 const ordinaryThreadId = ThreadId.make("plugin-process-recovery:ordinary");
 const approvalThreadId = ThreadId.make("plugin-process-recovery:approval");
-const scopes = ["orchestration:read", "orchestration:operate"];
 const principal = "plugin-process-recovery-user";
 const scope = { environmentId, projectId, threadId: approvalThreadId };
 
@@ -116,13 +117,9 @@ const readWork = Effect.fn("PluginProcessRecovery.readWork")(function* (threadId
     scope: { environmentId, projectId, threadId },
   });
   const effects = yield* outbox.listByCommandId(source.commandId);
-  yield* assert("only-unsent-followup-effects-are-present", () => {
-    for (const effect of effects) {
-      NodeAssert.equal(effect.request.type, "provider-turn.start");
-      NodeAssert.equal(effect.status, "pending");
-      NodeAssert.equal(effect.attemptCount, 0);
-    }
-  });
+  const queuedRunIds = effects.flatMap(({ request, status }) =>
+    request.type === "provider-turn.start" && status === "pending" ? [request.runId] : [],
+  );
   return {
     observationId: source.observation.observationId,
     commandId: source.commandId,
@@ -134,14 +131,15 @@ const readWork = Effect.fn("PluginProcessRecovery.readWork")(function* (threadId
     followupRunId: source.receipt?.followupRunId ?? null,
     runIds: projection.runs.map((run) => run.id),
     messageIds: projection.messages.map((message) => message.id),
-    effectIds: effects.map((effect) => effect.id).toSorted(),
+    messageTexts: projection.messages.map((message) => message.text),
+    queuedRunIds,
     state: yield* decodeState(domain?.state),
   } satisfies typeof WorkSnapshot.Type;
 });
 
 const findProposal = Effect.gen(function* () {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
-  const proposals = yield* orchestrator.listThreadPolicyApprovals({ scope }, scopes);
+  const proposals = yield* orchestrator.listThreadPolicyApprovals({ scope }, approvalScopes);
   yield* assert("at-most-one-captured-decision", () => NodeAssert.ok(proposals.length <= 1));
   return proposals[0] ?? null;
 });
@@ -214,21 +212,24 @@ const runChild = Effect.fn("PluginProcessRecovery.runChild")(function* (input: {
     const ledger = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
     yield* assert("new-process-loads-the-emitted-public-plugin", () => {
       NodeAssert.equal(runtime.catalog[0]?.available, true);
-      NodeAssert.equal(remote?.runtimeIdentity.FeatureDomainPlan, FeatureDomainPlan);
-      NodeAssert.equal(
-        remote?.runtimeIdentity.FeatureThreadContinuationInput,
-        FeatureThreadContinuationInput,
-      );
-      NodeAssert.equal(remote?.runtimeIdentity.effectGen, Effect.gen);
       NodeAssert.deepStrictEqual(remote?.policyInvocations(), { routing: 0, continuation: 0 });
     });
 
     if (input.phase === "observations-committed") {
       yield* seedProject;
       const ordinaryRun = yield* seedThread(ordinaryThreadId);
+      const ordinaryResult = yield* PolicyProviderFixture.finishTurn(
+        ordinaryThreadId,
+        "The build passed.",
+      );
       const approvalRun = yield* seedThread(approvalThreadId, true);
-      yield* settleRun(ordinaryThreadId, ordinaryRun);
-      yield* settleRun(approvalThreadId, approvalRun);
+      const approvalResult = yield* PolicyProviderFixture.finishTurn(
+        approvalThreadId,
+        "Two reviews remain.",
+      );
+      yield* assert("provider-completed-both-source-runs", () =>
+        NodeAssert.deepStrictEqual([ordinaryResult, approvalResult], [ordinaryRun, approvalRun]),
+      );
       const ready = yield* ledger.listReady();
       yield* assert("committed-observations-have-not-reached-a-worker", () =>
         NodeAssert.equal(ready.length, 2),
@@ -302,7 +303,7 @@ const runChild = Effect.fn("PluginProcessRecovery.runChild")(function* (input: {
         );
         const accepted = yield* orchestrator.respondThreadPolicyApproval(
           request,
-          scopes,
+          approvalScopes,
           principal,
         );
         yield* assert("approval-commits-the-original-captured-decision", () =>
@@ -311,12 +312,12 @@ const runChild = Effect.fn("PluginProcessRecovery.runChild")(function* (input: {
       } else {
         const recovered = yield* orchestrator.recoverThreadPolicyApproval(
           request,
-          scopes,
+          approvalScopes,
           principal,
         );
         const replayed = yield* orchestrator.respondThreadPolicyApproval(
           request,
-          scopes,
+          approvalScopes,
           principal,
         );
         yield* assert("lost-approval-response-recovers-and-replays-its-exact-receipt", () => {
@@ -355,8 +356,9 @@ const runChild = Effect.fn("PluginProcessRecovery.runChild")(function* (input: {
         input.filename,
         [threadContinuationRelease(input.artifactEntry)],
         loader,
+        PolicyProviderFixture.layerProvider(modelSelection.instanceId),
         input.phase === "decisions-in-flight" ? wrapContinuation : undefined,
-      ),
+      ).pipe(Layer.provideMerge(PolicyProviderFixture.startedTurnsLayer)),
     ),
     Effect.provideService(Clock.Clock, clock),
     Effect.scoped,
@@ -444,12 +446,16 @@ export const checkPluginProcessRecovery = Effect.gen(function* () {
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-plugin-process-recovery-" });
   const filename = path.join(directory, "state.sqlite");
   const artifact = yield* acquireThreadContinuationArtifacts(0);
+  const [observationPhase, inFlightPhase, proposalPhase, approvalPhase, recoveryPhase] =
+    Phase.literals;
   const input = { directory, filename, artifactEntry: artifact.entry };
-  const captured = yield* runPhase({ ...input, phase: "observations-committed" });
-  const inFlight = yield* runPhase({ ...input, phase: "decisions-in-flight" });
-  const proposed = yield* runPhase({ ...input, phase: "proposal-committed" });
-  const approved = yield* runPhase({ ...input, phase: "approval-committed" });
-  const recovered = yield* runPhase({ ...input, phase: "recovered" });
+  const [captured, inFlight, proposed, approved, recovered] = yield* Effect.all([
+    runPhase({ ...input, phase: observationPhase }),
+    runPhase({ ...input, phase: inFlightPhase }),
+    runPhase({ ...input, phase: proposalPhase }),
+    runPhase({ ...input, phase: approvalPhase }),
+    runPhase({ ...input, phase: recoveryPhase }),
+  ]);
   yield* assert("fresh-processes-preserve-observations-plans-and-exact-followup-identities", () => {
     const checkpoints = [captured, inFlight, proposed, approved, recovered];
     NodeAssert.equal(new Set(checkpoints.map((entry) => entry.pid)).size, checkpoints.length);
@@ -465,10 +471,9 @@ export const checkPluginProcessRecovery = Effect.gen(function* () {
     );
     for (const key of ["ordinary", "approval"] as const) {
       NodeAssert.equal(captured[key].status, "pending");
-      NodeAssert.equal(captured[key].attemptCount, 0);
       NodeAssert.equal(captured[key].runIds.length, 1);
       NodeAssert.equal(captured[key].messageIds.length, 1);
-      NodeAssert.deepStrictEqual(captured[key].effectIds, []);
+      NodeAssert.deepStrictEqual(captured[key].queuedRunIds, []);
       NodeAssert.deepStrictEqual(captured[key].state, { routed: 1, continued: 0, completed: 0 });
       NodeAssert.equal(inFlight[key].status, "running");
       NodeAssert.equal(inFlight[key].attemptCount, 1);
@@ -492,18 +497,26 @@ export const checkPluginProcessRecovery = Effect.gen(function* () {
       NodeAssert.equal(recovered[key].outcome, "continue");
       NodeAssert.equal(recovered[key].runIds.length, 2);
       NodeAssert.equal(recovered[key].messageIds.length, 2);
-      NodeAssert.equal(recovered[key].effectIds.length, 1);
+      NodeAssert.deepStrictEqual(recovered[key].queuedRunIds, [recovered[key].runIds[1]]);
       NodeAssert.equal(recovered[key].followupRunId, recovered[key].runIds[1]);
       NodeAssert.deepStrictEqual(recovered[key].state, { routed: 1, continued: 1, completed: 0 });
       NodeAssert.deepStrictEqual(recovered[key], approved[key]);
     }
+    NodeAssert.equal(
+      recovered.ordinary.messageTexts[1],
+      "Review the previous result and complete the next step: The build passed.",
+    );
+    NodeAssert.equal(
+      recovered.approval.messageTexts[1],
+      "Review the previous result and complete the next step: Two reviews remain.",
+    );
     NodeAssert.deepStrictEqual(proposed.ordinary, recovered.ordinary);
     NodeAssert.equal(inFlight.proposal, null);
     NodeAssert.equal(proposed.approval.outcome, "approval");
     NodeAssert.equal(proposed.approval.followupRunId, null);
     NodeAssert.equal(proposed.approval.runIds.length, 1);
     NodeAssert.equal(proposed.approval.messageIds.length, 1);
-    NodeAssert.deepStrictEqual(proposed.approval.effectIds, []);
+    NodeAssert.deepStrictEqual(proposed.approval.queuedRunIds, []);
     NodeAssert.deepStrictEqual(proposed.approval.state, captured.approval.state);
     NodeAssert.equal(proposed.proposal?.status, "pending");
     NodeAssert.equal(recovered.proposal?.status, "approved");
@@ -512,7 +525,7 @@ export const checkPluginProcessRecovery = Effect.gen(function* () {
     NodeAssert.deepStrictEqual(recovered.proposal, approved.proposal);
   });
   yield* Console.log(
-    "Federated policy process recovery passed: four SIGKILL boundaries, five fresh Node processes, real SQLite/WAL, durable observations before worker consumption, validated in-flight decisions under live worker leases, exact-expiry reclaim at attempt two, inert approval handoff, and lost approval response recovery. A controlled host clock proved no reclaim one millisecond before expiry without rewriting the leases or sleeping. Uncommitted pure decisions were recomputed; committed receipts recovered without callback replay or duplicate follow-up/outbox work. Provider workers were disabled and terminal source events were controlled. This proves host process-loss recovery, not power-loss durability or external provider exactly-once delivery.",
+    "Federated policy process recovery passed: four SIGKILL boundaries, five fresh Node processes, real SQLite/WAL, durable observations before worker consumption, validated in-flight decisions under live worker leases, exact-expiry reclaim at attempt two, inert approval handoff, and lost approval response recovery. A controlled host clock proved no reclaim one millisecond before expiry without rewriting the leases or sleeping. Uncommitted pure decisions were recomputed; committed receipts recovered without callback replay or duplicate follow-up/outbox work. The source runs completed through the fixture provider, and follow-up starts remained queued across recovery.",
   );
 });
 

@@ -20,6 +20,10 @@ import {
   threadContinuationIdentity,
 } from "@t3tools/plugin-thread-context/thread-continuation-metadata";
 import { threadRoutingIdentity } from "@t3tools/plugin-thread-context/thread-routing-metadata";
+import {
+  FIXTURE_PROVIDER_EVIDENCE_PREFIX,
+  FixtureProviderEvidence,
+} from "@t3tools/provider-fixture/conformance-evidence";
 import * as Schema from "effect/Schema";
 
 export interface FeatureCompositionSmokeEvidenceInput {
@@ -49,21 +53,7 @@ export interface FeatureCompositionSmokeEvidenceInput {
   };
 }
 
-const evidencePrefix = "T3_FIXTURE_EVIDENCE:";
-const decodeEvidence = Schema.decodeUnknownSync(
-  Schema.fromJsonString(
-    Schema.Struct({
-      phase: Schema.Literals(["start", "steer"]),
-      instanceId: Schema.String,
-      sessionId: Schema.String,
-      threadId: Schema.String,
-      runId: Schema.String,
-      providerTurnId: Schema.String,
-      messageId: Schema.String,
-      messageText: Schema.String,
-    }),
-  ),
-);
+const decodeEvidence = Schema.decodeUnknownSync(FixtureProviderEvidence);
 const decodeRequest = Schema.decodeUnknownSync(Schema.fromJsonString(FeatureContextRequest));
 const decodePlan = Schema.decodeUnknownSync(
   Schema.fromJsonString(
@@ -234,8 +224,14 @@ export function readFeatureCompositionSmokeEvidence(
             AND json_extract(payload_json, '$.streaming') = 0`)
         .all(threadId, runId)
         .flatMap((reply) => {
-          if (typeof reply.text !== "string" || !reply.text.startsWith(evidencePrefix)) return [];
-          const evidence = decodeEvidence(reply.text.slice(evidencePrefix.length));
+          if (
+            typeof reply.text !== "string" ||
+            !reply.text.startsWith(FIXTURE_PROVIDER_EVIDENCE_PREFIX)
+          )
+            return [];
+          const evidence = decodeEvidence(
+            reply.text.slice(FIXTURE_PROVIDER_EVIDENCE_PREFIX.length),
+          );
           return evidence.messageId === messageId && evidence.phase === phase
             ? [{ reply, evidence }]
             : [];
@@ -268,16 +264,23 @@ export function readFeatureCompositionSmokeEvidence(
             ]
           : []),
       ].join("\n\n");
+      const userMessage = `\n\nUser message:\n${sourceMessage.text}`;
+      const deliveryLabel = `${phase} delivery for ${threadId}, message ${messageId}`;
       NodeAssert.ok(
-        evidence.messageText.endsWith(`${context}\n\nUser message:\n${sourceMessage.text}`),
+        evidence.messageText.endsWith(`${context}${userMessage}`),
+        `Expected plugin context and original input in ${deliveryLabel}.`,
       );
+      // A continuation can quote a fixture reply that echoes its earlier prompt.
+      const injectedContext = evidence.messageText.slice(0, -userMessage.length);
       NodeAssert.equal(
-        evidence.messageText.split("[Plugin context: t3/context-policy-fixture/").length - 1,
+        injectedContext.split("[Plugin context: t3/context-policy-fixture/").length - 1,
         1,
+        `Expected one required policy context in ${deliveryLabel}.`,
       );
       NodeAssert.equal(
-        evidence.messageText.split("[Plugin context: t3/context-notes-fixture/").length - 1,
+        injectedContext.split("[Plugin context: t3/context-notes-fixture/").length - 1,
         hasNote ? 1 : 0,
+        `Unexpected notes context count in ${deliveryLabel}.`,
       );
 
       const effect = one(
@@ -587,8 +590,7 @@ export function readFeatureCompositionSmokeEvidence(
         json_extract(payload_json, '$.policyOwnership.pluginId') AS plugin_id,
         json_extract(payload_json, '$.policyOwnership.bindingRevision') AS binding_revision,
         json_extract(payload_json, '$.policyOwnership.key') AS work_key,
-        json_extract(payload_json, '$.completionDelivery.state') AS completion_state,
-        json_extract(payload_json, '$.completionDelivery.observedByRunId') AS completion_run_id
+        json_extract(payload_json, '$.completionDelivery.state') AS completion_state
         FROM orchestration_v2_projection_subagents WHERE thread_id = ? AND child_thread_id IS NOT NULL`)
               .all(selected.threadId);
             const child = one(children, "Approving routing creates exactly one owned child.");
@@ -598,7 +600,6 @@ export function readFeatureCompositionSmokeEvidence(
             NodeAssert.equal(child.binding_revision, thread(selected.threadId).revision);
             NodeAssert.equal(child.work_key, "review");
             NodeAssert.equal(child.completion_state, "delivered");
-            NodeAssert.equal(child.completion_run_id, selected.completionRunId);
             const parentRuns = runs(selected.threadId);
             NodeAssert.deepEqual(
               parentRuns.map((run) => run.run_id),

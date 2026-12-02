@@ -170,13 +170,12 @@ const make = Effect.gen(function* () {
   const endSession = Effect.fn("FeaturePreviews.endSession")(function* (
     session: Session,
     status: "ended" | "unavailable",
-    drain = true,
   ) {
     clearFrame(session);
     session.snapshot = Object.freeze({ ...session.snapshot, status, observation: null });
     const pending = session.pending;
     yield* Deferred.succeed(session.cancelled, undefined);
-    if (drain && pending !== undefined) yield* Deferred.await(pending).pipe(Effect.ignoreCause);
+    if (pending !== undefined) yield* Deferred.await(pending).pipe(Effect.ignoreCause);
   });
 
   const capture = Effect.fn("FeaturePreviews.capture")(function* (
@@ -443,7 +442,7 @@ const make = Effect.gen(function* () {
       if (deleted) sessions.delete(session.snapshot.sessionId);
     }
     // Core Stop must reach provider cancellation even when adapter cleanup is slow.
-    yield* Effect.forEach(affected, (session) => endSession(session, "ended", false), {
+    yield* Effect.forEach(affected, (session) => Deferred.succeed(session.cancelled, undefined), {
       discard: true,
     });
     yield* publish();

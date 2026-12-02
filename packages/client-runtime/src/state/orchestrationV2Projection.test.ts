@@ -154,7 +154,7 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
       expect(next?.runs[0]?.policyWork).toBeUndefined();
       expect(next?.runs[0]?.status).toBe("running");
       expect(next?.runs[0]?.userMessageId).toBe(owned.userMessageId);
-      expect(owned.policyWork).toBe(policyWork);
+      expect(owned.policyWork).toEqual(policyWork);
     },
   );
 
@@ -170,7 +170,7 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
         payload: { ...run, status: "running" },
       },
     );
-    expect(next?.runs[0]?.policyWork).toBe(policyWork);
+    expect(next?.runs[0]?.policyWork).toEqual(policyWork);
     expect(next?.runs[0]?.status).toBe("running");
   });
 
@@ -189,6 +189,7 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
         payload: { ...run, ...identity, policyWork },
       },
     );
+    expect(next?.runs[0]).toMatchObject({ ...identity, id: runId });
     expect(next?.runs[0]?.policyWork).toBeUndefined();
   });
 

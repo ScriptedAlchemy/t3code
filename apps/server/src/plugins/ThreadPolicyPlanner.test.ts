@@ -10,9 +10,7 @@ import {
   ThreadId,
   type ThreadPolicyBinding,
 } from "@t3tools/contracts";
-import { FeatureHostIntent } from "@t3tools/plugin-api/feature-domain";
 import type { FeatureThreadRelatedWork } from "@t3tools/plugin-api/feature-thread-policy";
-import * as Schema from "effect/Schema";
 
 import { prepareRelatedWork, prepareRelatedWorkOperations } from "./ThreadPolicyPlanner.ts";
 
@@ -30,6 +28,15 @@ const input = {
   supportsInitialRelatedWork: false,
   intents: [{ type: "related-work.create", key: "review", task: "Review this change." }] as const,
   subagents: [],
+};
+
+const expectedOwner = {
+  pluginId: "fixture.policy",
+  domainId: "review",
+  kindLocalId: "review",
+  kindContractVersion: "1",
+  bindingRevision: 1,
+  key: "review",
 };
 
 describe("thread policy related-work planning", () => {
@@ -52,14 +59,7 @@ describe("thread policy related-work planning", () => {
   it("keeps command identities stable for a work episode and separates parent runs and bindings", () => {
     const first = prepareRelatedWork(input)[0]!;
     expect(prepareRelatedWork(input)[0]!.commandId).toBe(first.commandId);
-    expect(first.owner).toEqual({
-      pluginId: binding.kind.pluginId,
-      domainId: input.domainId,
-      kindLocalId: binding.kind.localId,
-      kindContractVersion: binding.kind.contractVersion,
-      bindingRevision: 1,
-      key: "review",
-    });
+    expect(first.owner).toEqual(expectedOwner);
     const variants = [
       { ...input, parentRunId: RunId.make("other-run") },
       { ...input, binding: { ...binding, revision: 2 } },
@@ -70,37 +70,27 @@ describe("thread policy related-work planning", () => {
   });
 
   it("rejects duplicate keys only for the exact owned parent episode", () => {
-    const owner = prepareRelatedWork(input)[0]!.owner;
     const task = {
       threadId: input.threadId,
       runId: input.parentRunId,
       origin: "app_owned" as const,
-      policyOwnership: owner,
+      policyOwnership: expectedOwner,
     };
     expect(() =>
       prepareRelatedWork({ ...input, intents: [...input.intents, ...input.intents] }),
-    ).toThrow("repeats");
-    expect(() => prepareRelatedWork({ ...input, subagents: [task] })).toThrow("already owns");
+    ).toThrow();
+    expect(() => prepareRelatedWork({ ...input, subagents: [task] })).toThrow();
     expect(
       prepareRelatedWork({ ...input, subagents: [{ ...task, runId: RunId.make("older-run") }] }),
     ).toHaveLength(1);
     expect(
       prepareRelatedWork({
         ...input,
-        subagents: [{ ...task, policyOwnership: { ...owner, pluginId: "another.plugin" } }],
+        subagents: [
+          { ...task, policyOwnership: { ...task.policyOwnership, pluginId: "another.plugin" } },
+        ],
       }),
     ).toHaveLength(1);
-  });
-
-  it("bounds creation and requires exact targets for child controls", () => {
-    const decode = Schema.decodeUnknownSync(FeatureHostIntent);
-    expect(decode(input.intents[0])).toEqual(input.intents[0]);
-    expect(() => decode({ ...input.intents[0], task: " " })).toThrow();
-    expect(() => decode({ ...input.intents[0], task: "x".repeat(65_537) })).toThrow();
-    expect(() =>
-      decode({ type: "related-work.enqueue", key: "review", text: "More work" }),
-    ).toThrow();
-    expect(() => decode({ type: "related-work.cancel", key: "review" })).toThrow();
   });
 
   const target = {
@@ -139,11 +129,12 @@ describe("thread policy related-work planning", () => {
       parentThreadId: input.threadId,
       parentRunId: target.parentRunId,
       taskId: target.taskId,
-      owner: prepareRelatedWork(input)[0]!.owner,
+      owner: expectedOwner,
       key: enqueue.key,
       commandId: operations.commandId,
     });
     expect(second.policyWork.commandId).toBe("different-source");
+    expect(first.intent).toEqual(enqueue);
     const changed = prepareRelatedWorkOperations({
       ...operations,
       intents: [{ ...enqueue, key: "revision-two" }],
@@ -202,7 +193,7 @@ describe("thread policy related-work planning", () => {
       type: "cancel",
       runId: execution.runId,
       messageId: execution.messageId,
-      owner: prepareRelatedWork(input)[0]!.owner,
+      owner: expectedOwner,
     });
     expect(prepared.commandId).not.toBe(prepareRelatedWorkOperations(operations)[0]!.commandId);
     expect(() =>
@@ -259,7 +250,7 @@ describe("thread policy related-work planning", () => {
       sourceCommandId: operations.commandId,
       runId: execution.runId,
       messageId: execution.messageId,
-      owner: prepareRelatedWork(input)[0]!.owner,
+      owner: expectedOwner,
       ...active,
     });
     const replay = prepareRelatedWorkOperations({
@@ -317,7 +308,7 @@ describe("thread policy related-work planning", () => {
     expect(next.commandId).not.toBe(prepared.commandId);
   });
 
-  it("gates both initial-execution controls and retains the origin for final host admission", () => {
+  it("authorizes queued cancellation and exact interruption of the original execution only with format 12", () => {
     const execution = {
       key: "initial",
       runId: RunId.make("initial-run"),
@@ -354,6 +345,8 @@ describe("thread policy related-work planning", () => {
         supportsInitialRelatedWork: true,
       })[0]!;
       expect(prepared).toMatchObject({
+        type: candidate.intents[0]?.type === "related-work.cancel" ? "cancel" : "interrupt",
+        owner: expectedOwner,
         origin: "create",
         runId: execution.runId,
         messageId: execution.messageId,

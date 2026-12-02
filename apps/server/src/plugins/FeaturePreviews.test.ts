@@ -2,6 +2,7 @@ import { describe, expect, it } from "@effect/vitest";
 import {
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
+  CommandId,
   EnvironmentId,
   PLUGIN_PREVIEW_MAX_FRAME_BYTES,
   ProjectId,
@@ -25,8 +26,11 @@ import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as PolicyProviderFixture from "../orchestration-v2/testkit/PolicyProviderFixture.ts";
+import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as FeaturePreviews from "./FeaturePreviews.ts";
 
 const environmentId = EnvironmentId.make("environment:previews");
@@ -173,6 +177,63 @@ const snapshot = (registry: FeaturePreviews.FeaturePreviews["Service"]) =>
   registry.watch(environmentId, reader).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
 
 describe("shared feature preview sessions", () => {
+  it.effect("thread Stop ends the preview while replay leaves a new preview active", () =>
+    Effect.gen(function* () {
+      const f = yield* start();
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* orchestrator.dispatch({
+        type: "thread.create",
+        commandId: CommandId.make("preview:create"),
+        threadId,
+        projectId,
+        createdBy: "user",
+        creationSource: "web",
+        title: thread.title,
+        modelSelection: thread.modelSelection,
+        runtimeMode: thread.runtimeMode,
+        interactionMode: thread.interactionMode,
+        branch: null,
+        worktreePath: null,
+      });
+      expect((yield* f.registry.frame(f.input, reader)).bytes).toEqual(png);
+      const stop = {
+        type: "thread.stop",
+        commandId: CommandId.make("preview:stop"),
+        threadId,
+      } as const;
+      yield* orchestrator.dispatch(stop);
+      expect((yield* Effect.flip(f.registry.frame(f.input, reader))).code).toBe("ended");
+      const newInvocation = f.registry.bind({
+        pluginId: "fixture",
+        generation: "generation",
+        scope,
+        operationId: "after-stop",
+      });
+      const reopened = yield* newInvocation.open("screen", target);
+      yield* orchestrator.dispatch(stop);
+      const reopenedInput = { ...reopened, environmentId, threadId };
+      expect((yield* f.registry.frame(reopenedInput, reader)).bytes).toEqual(png);
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("preview:delete"),
+        threadId,
+      });
+      expect((yield* snapshot(f.registry)).sessions).toEqual([]);
+      expect((yield* Effect.flip(f.registry.frame(reopenedInput, reader))).code).toBe(
+        "invalid-scope",
+      );
+    }).pipe(
+      Effect.provide(
+        ProviderReplayHarness.layerWithRegistry(
+          { name: "preview-thread-lifecycle" },
+          PolicyProviderFixture.layerProvider(thread.modelSelection.instanceId),
+          { runEffectWorker: false },
+        ).pipe(Layer.provideMerge(layer())),
+      ),
+      Effect.scoped,
+    ),
+  );
+
   it.effect(
     "uses the agent capture for viewers while keeping opaque receipts and bytes out of metadata",
     () =>
