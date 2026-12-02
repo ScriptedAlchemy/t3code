@@ -49,6 +49,7 @@ import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import type { DelegatedStopScope, PolicyWorkStopTarget } from "./PolicyWorkStop.ts";
+import { isBeforeProviderStart } from "./ProviderStartEvidence.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as FeaturePreviews from "../plugins/FeaturePreviews.ts";
@@ -837,22 +838,7 @@ const layerBase: Layer.Layer<
                   AND attempt.attempt_id = json_extract(run.payload_json, '$.activeAttemptId')
                 WHERE run.thread_id = ${input.threadId} AND run.run_id = ${input.runId}
                   AND run.status IN ('preparing', 'starting')
-                  AND json_extract(run.payload_json, '$.startedAt') IS NULL
-                  AND attempt.status = 'pending' AND attempt.provider_turn_id IS NULL
-                  AND json_extract(attempt.payload_json, '$.startedAt') IS NULL
-                  AND NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_run_attempts AS previous
-                    WHERE previous.thread_id = run.thread_id AND previous.run_id = run.run_id
-                      AND (previous.provider_turn_id IS NOT NULL
-                        OR json_extract(previous.payload_json, '$.startedAt') IS NOT NULL
-                        OR previous.status = 'running')
-                  )
-                  AND NOT EXISTS (
-                    SELECT 1 FROM orchestration_v2_projection_provider_turns AS turn
-                    JOIN orchestration_v2_projection_run_attempts AS previous
-                      ON previous.attempt_id = turn.run_attempt_id
-                    WHERE previous.thread_id = run.thread_id AND previous.run_id = run.run_id
-                  )
+                  AND ${isBeforeProviderStart(sql, { runningAttemptsAreEvidence: true })}
               `;
               if (unstarted.length === 0)
                 return {

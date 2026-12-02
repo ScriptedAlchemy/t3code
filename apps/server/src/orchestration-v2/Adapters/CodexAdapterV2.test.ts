@@ -2013,9 +2013,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         if (started?.type !== "provider_turn.updated")
           return yield* Effect.die("Missing started provider turn.");
         const providerTurnId = started.providerTurn.id;
-        const canInterrupt = harness.runtime.canInterruptTurnExact;
-        const interrupt = harness.runtime.interruptTurnExact;
-        if (canInterrupt === undefined || interrupt === undefined)
+        const exactInterrupt = harness.runtime.exactInterrupt;
+        if (exactInterrupt === undefined)
           return yield* Effect.die("Codex must opt into exact interruption.");
         const target: ProviderAdapter.ProviderAdapterV2ExactInterruptInput = {
           threadId: turn.threadId,
@@ -2027,12 +2026,21 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           nativeTurnId,
           isCurrent: Effect.succeed(true),
         };
-        assert.isTrue(yield* canInterrupt(target));
+        assert.isTrue(yield* exactInterrupt.canInterrupt(target));
         assert.isFalse(
-          yield* canInterrupt({ ...target, attemptId: RunAttemptId.make("replacement-attempt") }),
+          yield* exactInterrupt.canInterrupt({
+            ...target,
+            attemptId: RunAttemptId.make("replacement-attempt"),
+          }),
         );
-        assert.equal(yield* interrupt({ ...target, isCurrent: Effect.succeed(false) }), "stale");
-        assert.equal(yield* interrupt({ ...target, nativeTurnId: "other-native-turn" }), "stale");
+        assert.equal(
+          yield* exactInterrupt.interrupt({ ...target, isCurrent: Effect.succeed(false) }),
+          "stale",
+        );
+        assert.equal(
+          yield* exactInterrupt.interrupt({ ...target, nativeTurnId: "other-native-turn" }),
+          "stale",
+        );
         assert.lengthOf(calls, 0);
         const clock = yield* Clock.Clock;
         const confirmationTimers = yield* Queue.unbounded<Deferred.Deferred<void>>();
@@ -2045,10 +2053,12 @@ describe("CodexAdapterV2 post-settle continuation", () => {
               yield* Deferred.await(elapsed);
             }),
         };
-        const interruptTarget = interrupt(target).pipe(
-          Effect.provideService(Clock.Clock, outcome === "timeout" ? confirmationClock : clock),
-          Effect.result,
-        );
+        const interruptTarget = exactInterrupt
+          .interrupt(target)
+          .pipe(
+            Effect.provideService(Clock.Clock, outcome === "timeout" ? confirmationClock : clock),
+            Effect.result,
+          );
         const expireConfirmation = Queue.take(confirmationTimers).pipe(
           Effect.flatMap((elapsed) => Deferred.succeed(elapsed, undefined)),
         );
@@ -2064,7 +2074,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             harness.terminalEvents()[0]?.status,
             outcome === "confirmed" ? "interrupted" : "completed",
           );
-          assert.equal(yield* interrupt(target), "stale");
+          assert.equal(yield* exactInterrupt.interrupt(target), "stale");
         } else {
           assert.strictEqual(
             Result.isFailure(exit) && exit.failure._tag,
