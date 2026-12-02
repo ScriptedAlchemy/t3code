@@ -138,7 +138,6 @@ try {
         T3CODE_DISABLE_AUTO_UPDATE: "true",
         ...(checksFederation
           ? {
-              T3CODE_GROK_NODE_REMOTE: "",
               T3CODE_PROVIDER_PLUGINS: JSON.stringify(
                 packagedProviderSelection({
                   grokUnavailable: values["grok-server-unavailable"],
