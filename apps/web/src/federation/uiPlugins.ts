@@ -102,7 +102,8 @@ export async function initializeFederatedUiPlugins(
       }
     }
     const services = createWebServiceContainer({
-      definitions: selection.plugins.map(({ release }) => release),
+      // A disabled plugin is intentionally absent, not unavailable, so it is not planned.
+      definitions: selection.plugins.filter(({ enabled }) => enabled).map(({ release }) => release),
       loaded: loadedPluginIds,
       implementations,
       releaseIds,
