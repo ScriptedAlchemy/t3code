@@ -327,6 +327,7 @@ describe("submitComposerDraft", () => {
       {
         snapshot: {
           environmentId: "origin-environment",
+          projectId: "project-a",
           threadId: "origin-thread",
           draftKey: "origin-draft",
           revision: 4,
