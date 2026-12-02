@@ -106,7 +106,7 @@ Screenshots of the saved account and the available Add flow, plus JSON asset, se
 The two optional UI fixtures use the existing public API package and independently built web artifacts. They do not claim a provider ID or need a Node artifact. Build and select them before starting or rebuilding the web app:
 
 ```sh
-vp run --concurrency-limit 1 --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action build:federation
+vp run --concurrency-limit 1 --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-follow build:federation
 node scripts/stage-composer-federation.ts
 export T3CODE_UI_PLUGINS="$(node scripts/composer-plugin-smoke-selection.ts)"
 vp run dev --home-dir /tmp/t3-composer-plugin-pilot
@@ -126,6 +126,28 @@ vp test run --config test/composer-ui.vite.config.ts
 ```
 
 The packaged Linux job additionally checks the real composer with `--composer-plugins` in its available-provider launch. Its evidence includes independently requested JS/CSS, the desktop CSP, button and keyboard rejection, and draft/attachment retention after a view failure. The browser check also verifies exact shared module identities and exactly one valid dispatch through the existing host send path.
+
+## Following agent work
+
+The optional Follow pane is an independent UI remote. Build the browser contributions and stage them using the composer command above, then select Follow before starting the web development server or rebuilding the application:
+
+```sh
+export T3CODE_UI_PLUGINS="$(node scripts/follow-plugin-smoke-selection.ts)"
+vp run dev --home-dir /tmp/t3-follow-plugin-pilot --no-seed
+```
+
+Open a thread and choose **Follow** from the side pane's add menu. The pane follows the selected agent's observed work. Interacting with the displayed resource pauses following; **Resume** moves to that agent's current activity. **Pin** keeps a resource selected while other work continues. **Attach context** adds a bounded capture to the current draft and leaves submission to the user.
+
+This viewer consumes the existing client projection through the shared UI module. It does not require a Node artifact, new RPC operation, polling loop, or separate activity journal. Files show the working copy read by the viewer; recorded tool output and diffs retain their source item. A paused viewer retains its displayed content. Opaque tool calls remain activity records rather than guessed file locations. Observed web links open explicitly. The host can resolve typed browser or device references through existing control surfaces, but Follow does not infer agent activity from ordinary session changes or provide a live screen mirror in this slice.
+
+The release uses the same trusted-code and exact React sharing rules as the other UI contributions. Closing the pane or losing its artifact does not cancel agent work. Captures are scoped to the active environment, thread, draft, and contribution lifetime; switching away cannot attach an old capture to a replacement draft. Mobile does not render web UI contributions.
+
+After staging, verify the independently emitted remote:
+
+```sh
+cd apps/web
+vp test run --config test/follow-ui.vite.config.ts
+```
 
 ## Scoped feature queries
 

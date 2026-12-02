@@ -1,0 +1,400 @@
+import { createInstance } from "@module-federation/runtime";
+import {
+  WorkspacePanelSurface,
+  createActivityController,
+  workspaceResourceKey,
+  type ActivityEntry,
+  type ActivityScope,
+  type ActivitySnapshot,
+  type UiPlugin,
+  type WorkspaceActionButtonProps,
+  type WorkspaceLabels,
+  type WorkspacePanelProps,
+  type WorkspaceResource,
+  type WorkspaceResourceViewProps,
+} from "@t3tools/plugin-api/ui";
+import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
+import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
+import { followRelease } from "@t3tools/plugin-follow/release";
+import { useEffect, useState, useSyncExternalStore } from "react";
+import { expect, it, vi } from "vite-plus/test";
+import { cdp, page } from "vite-plus/test/browser";
+
+import { Button } from "~/components/ui/button";
+import { uiClientShares } from "~/federation/uiShares";
+import "~/index.css";
+import { act, render } from "./render";
+
+const labels: WorkspaceLabels = {
+  agents: "Agents",
+  activity: "Recent activity",
+  follow: "Follow",
+  following: "Following",
+  pause: "Pause",
+  paused: "Paused",
+  resume: "Resume following",
+  pin: "Pin view",
+  pinned: "Pinned",
+  unpin: "Unpin view",
+  attach: "Attach this view",
+  attached: "Added to the draft",
+  attachUnavailable: "This view is no longer available to attach",
+  open: "Open",
+  loading: "Loading activity",
+  unavailable: "Activity unavailable",
+  disconnected: "Showing last observed activity",
+  waiting: "Waiting for agent activity",
+  noTarget: "No preview for this activity",
+  truncated: "Recent items",
+  newActivity: "The agent has moved on",
+};
+
+interface FollowModule {
+  readonly uiPlugin: UiPlugin;
+  readonly runtimeIdentity: {
+    readonly useState: typeof useState;
+    readonly useSyncExternalStore: typeof useSyncExternalStore;
+    readonly workspaceResourceKey: typeof workspaceResourceKey;
+  };
+}
+
+async function loadFollow(index: number) {
+  const release = followRelease();
+  const name = `follow_fixture_${index}`;
+  const runtime = createInstance({
+    name: `follow_fixture_host_${index}`,
+    remotes: [{ name, entry: new URL(release.artifacts.web.entry, window.location.href).href }],
+    shared: uiClientShares,
+    shareStrategy: "loaded-first",
+  });
+  const module = await runtime.loadRemote<FollowModule>(`${name}/ui`);
+  expect(module?.runtimeIdentity.useState).toBe(useState);
+  expect(module?.runtimeIdentity.useSyncExternalStore).toBe(useSyncExternalStore);
+  expect(module?.runtimeIdentity.workspaceResourceKey).toBe(workspaceResourceKey);
+  const registry = createComposerUiRegistry({
+    format: 1,
+    plugins: [{ enabled: true, release }],
+  });
+  const unregister = registry.register(release, module);
+  return { registry, release, module, unregister };
+}
+
+function ActionButton(props: WorkspaceActionButtonProps) {
+  return <Button variant="outline" size="sm" {...props} />;
+}
+
+function ResourceView({
+  resource,
+  live = false,
+  onUserInteraction,
+  onObservationChange,
+}: WorkspaceResourceViewProps) {
+  const key = workspaceResourceKey(resource);
+  useEffect(() => {
+    onObservationChange?.({ id: key, label: key, resource });
+    return () => onObservationChange?.(null);
+  }, [key, resource, onObservationChange]);
+  return (
+    <div
+      className="h-full overflow-auto"
+      data-testid="controlled-resource"
+      data-live={live}
+      onWheel={onUserInteraction}
+      onPointerDown={onUserInteraction}
+    >
+      <pre data-testid="controlled-resource-key">{key}</pre>
+      <pre>{Array.from({ length: 60 }, (_, index) => `Source line ${index + 1}`).join("\n")}</pre>
+    </div>
+  );
+}
+
+const scope: ActivityScope = {
+  environmentId: "follow-environment",
+  projectId: "project",
+  threadId: "thread",
+};
+
+function work(id: string, actorId = "parent", targetScope = scope): ActivityEntry {
+  return {
+    id,
+    itemId: id,
+    actorId,
+    runId: "run",
+    kind: "file_search",
+    title: `Read ${id}.ts`,
+    status: "completed",
+    updatedAt: "2026-12-02T00:00:00.000Z",
+    targets: [
+      {
+        kind: "file",
+        environmentId: targetScope.environmentId,
+        threadId: targetScope.threadId,
+        path: `src/${id}.ts`,
+        sourceItemId: id,
+      },
+    ],
+  };
+}
+
+function activity(entries: readonly ActivityEntry[], targetScope = scope): ActivitySnapshot {
+  return {
+    scope: targetScope,
+    status: "live",
+    sequence: entries.length,
+    actors: [
+      {
+        id: "parent",
+        label: "Main agent",
+        environmentId: targetScope.environmentId,
+        sourceThreadId: targetScope.threadId,
+      },
+      {
+        id: "child",
+        parentId: "parent",
+        label: "Review agent",
+        environmentId: targetScope.environmentId,
+        sourceThreadId: targetScope.threadId,
+      },
+    ],
+    entries,
+    truncated: false,
+  };
+}
+
+function panel(
+  props: WorkspacePanelProps,
+  registry: ReturnType<typeof createComposerUiRegistry>,
+  contributionId = "t3/follow/pane",
+) {
+  return (
+    <div className="flex h-128 w-96 flex-col">
+      <WorkspacePanelSurface
+        registry={registry}
+        contributionId={contributionId}
+        panelProps={props}
+        fallback={<span data-testid="follow-unavailable">Unavailable</span>}
+      />
+    </div>
+  );
+}
+
+it("loads an independent Follow remote and lets user exploration win over ongoing agent activity", async () => {
+  const installed = await loadFollow(1);
+  const first = work("first");
+  const child = work("review", "child");
+  const owner = createActivityController(activity([first, child]));
+  const attach = vi.fn<WorkspacePanelProps["actions"]["attachObservation"]>(() => ({
+    status: "completed",
+  }));
+  const open = vi.fn<WorkspacePanelProps["actions"]["openResource"]>(() => ({
+    status: "completed",
+  }));
+  using _resources = {
+    [Symbol.dispose]: () => {
+      owner.dispose();
+      installed.registry.dispose();
+    },
+  };
+  const props: WorkspacePanelProps = {
+    scope,
+    activity: owner.controller,
+    parts: { ResourceView, ActionButton },
+    actions: { attachObservation: attach, openResource: open },
+    labels,
+  };
+  // The public contribution boundary does not need a router or an application connection.
+  await using screen = await render(panel(props, installed.registry), { router: false });
+  const resource = screen.getByTestId("controlled-resource-key");
+  await expect.element(resource).toHaveTextContent("src/first.ts");
+  await expect
+    .element(screen.getByTestId("controlled-resource"))
+    .toHaveAttribute("data-live", "true");
+  const root = screen.getByTestId("federated-follow-panel");
+  expect(getComputedStyle(root.element()).getPropertyValue("--t3-follow-loaded").trim()).toBe("1");
+  expect(attach).not.toHaveBeenCalled();
+  await page.screenshot({ path: "__screenshots__/follow-plugin-following.png" });
+
+  const bounds = screen.getByTestId("controlled-resource").element().getBoundingClientRect();
+  await cdp().send("Input.dispatchMouseEvent", {
+    type: "mouseWheel",
+    x: bounds.left + bounds.width / 2,
+    y: bounds.top + Math.min(bounds.height / 2, 80),
+    deltaX: 0,
+    deltaY: 80,
+  });
+  await expect.element(root).toHaveAttribute("data-follow-mode", "paused");
+  await expect
+    .element(screen.getByTestId("controlled-resource"))
+    .toHaveAttribute("data-live", "false");
+  const second = work("second");
+  await act(() => owner.publish(activity([first, child, second])));
+  await expect.element(resource).toHaveTextContent("src/first.ts");
+  await expect.element(screen.getByTestId("follow-new-activity")).toBeVisible();
+  await screen.getByTestId("follow-pin").click();
+  await expect.element(root).toHaveAttribute("data-follow-mode", "pinned");
+  await page.screenshot({ path: "__screenshots__/follow-plugin-pinned.png" });
+  const third = work("third");
+  await act(() => owner.publish({ ...activity([first, child, second, third]), status: "cached" }));
+  await expect.element(resource).toHaveTextContent("src/first.ts");
+  await expect.element(screen.getByTestId("follow-status")).toHaveTextContent(labels.disconnected);
+  await screen.getByTestId("follow-toggle").click();
+  await expect.element(resource).toHaveTextContent("src/third.ts");
+  await expect.element(root).toHaveAttribute("data-follow-mode", "following");
+  await expect
+    .element(screen.getByTestId("controlled-resource"))
+    .toHaveAttribute("data-live", "true");
+
+  await screen.getByRole("button", { name: "Review agent", exact: true }).click();
+  await expect.element(resource).toHaveTextContent("src/review.ts");
+  await act(() => owner.publish(activity([first, child, second, third, work("fourth")])));
+  await expect.element(resource).toHaveTextContent("src/review.ts");
+  expect(attach).not.toHaveBeenCalled();
+  await screen.getByTestId("follow-attach").click();
+  expect(attach).toHaveBeenCalledExactlyOnceWith({
+    id: workspaceResourceKey(child.targets[0]!),
+    label: workspaceResourceKey(child.targets[0]!),
+    resource: child.targets[0],
+  });
+  await expect
+    .element(screen.getByTestId("follow-attachment-status"))
+    .toHaveTextContent(labels.attached);
+  attach.mockReturnValueOnce({ status: "refused", reason: "stale-observation" });
+  await screen.getByTestId("follow-attach").click();
+  await expect
+    .element(screen.getByTestId("follow-attachment-status"))
+    .toHaveTextContent(labels.attachUnavailable);
+  expect(attach).toHaveBeenCalledTimes(2);
+  await screen.getByTestId("follow-open").click();
+  expect(open).toHaveBeenCalledExactlyOnceWith(child.targets[0]);
+
+  await act(() => installed.unregister());
+  await expect.element(screen.getByTestId("follow-unavailable")).toBeVisible();
+  await expect.element(root).not.toBeInTheDocument();
+  expect(installed.registry.getSnapshot().workspacePanels).toHaveLength(0);
+  await act(() => installed.registry.register(installed.release, installed.module));
+  await expect.element(root).toHaveAttribute("data-follow-mode", "following");
+  await expect.element(resource).toHaveTextContent("src/fourth.ts");
+  expect(attach).toHaveBeenCalledTimes(2);
+  expect(installed.registry.getSnapshot().diagnostics).toEqual([]);
+});
+
+it("does not carry a pinned view or observation into another environment or a deleted scope", async () => {
+  const installed = await loadFollow(2);
+  const owner = createActivityController(activity([work("first")]));
+  const otherScope = { ...scope, environmentId: "other-environment" };
+  const otherWork = work("other", "parent", otherScope);
+  const other = createActivityController(activity([otherWork], otherScope));
+  const attached: WorkspaceResource[] = [];
+  const actions: WorkspacePanelProps["actions"] = {
+    canOpenResource: () => false,
+    attachObservation: (observation) => {
+      attached.push(observation.resource);
+      return { status: "completed" };
+    },
+    openResource: () => ({ status: "completed" }),
+  };
+  using _resources = {
+    [Symbol.dispose]: () => {
+      owner.dispose();
+      other.dispose();
+      installed.registry.dispose();
+    },
+  };
+  const props: WorkspacePanelProps = {
+    scope,
+    activity: owner.controller,
+    parts: { ResourceView, ActionButton },
+    actions,
+    labels,
+  };
+  // This drives the public contribution boundary, not application routing.
+  await using screen = await render(panel(props, installed.registry), { router: false });
+  await expect
+    .element(screen.getByTestId("controlled-resource-key"))
+    .toHaveTextContent("src/first.ts");
+  await expect.element(screen.getByTestId("follow-open")).toBeDisabled();
+  await screen.getByTestId("follow-pin").click();
+  await expect
+    .element(screen.getByTestId("federated-follow-panel"))
+    .toHaveAttribute("data-follow-mode", "pinned");
+  await screen.rerender(
+    panel({ ...props, scope: otherScope, activity: other.controller }, installed.registry),
+  );
+  await expect
+    .element(screen.getByTestId("controlled-resource-key"))
+    .toHaveTextContent("src/other.ts");
+  await expect
+    .element(screen.getByTestId("federated-follow-panel"))
+    .toHaveAttribute("data-follow-mode", "following");
+  await act(() => owner.publish(activity([work("late-old-environment")])));
+  await expect
+    .element(screen.getByTestId("controlled-resource-key"))
+    .toHaveTextContent("src/other.ts");
+  await screen.getByTestId("follow-attach").click();
+  expect(attached).toEqual([otherWork.targets[0]]);
+  await act(() => other.publish({ ...activity([otherWork], otherScope), status: "deleted" }));
+  await expect.element(screen.getByTestId("follow-empty")).toHaveTextContent(labels.unavailable);
+  await expect.element(screen.getByTestId("controlled-resource-key")).not.toBeInTheDocument();
+  expect(attached).toHaveLength(1);
+});
+
+it("isolates two workspace contributions that share one remote component and registration", async () => {
+  const loaded = await loadFollow(3);
+  loaded.registry.dispose();
+  const contribution = loaded.module?.uiPlugin.contributions.find(
+    (candidate) => candidate.kind === "workspace.panel",
+  );
+  if (!loaded.module || !contribution)
+    throw new Error("The Follow artifact has no workspace panel.");
+  const release: UiPluginRelease = {
+    ...loaded.release,
+    contributions: [
+      ...loaded.release.contributions,
+      { localId: "alternate", kind: "workspace.panel" as const, order: 21, title: "Alternate" },
+    ],
+  };
+  const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
+  registry.register(release, {
+    uiPlugin: {
+      ...loaded.module.uiPlugin,
+      contributions: [
+        ...loaded.module.uiPlugin.contributions,
+        { ...contribution, localId: "alternate" },
+      ],
+    },
+  });
+  const owner = createActivityController(activity([work("first")]));
+  using _resources = {
+    [Symbol.dispose]: () => {
+      owner.dispose();
+      registry.dispose();
+    },
+  };
+  const props: WorkspacePanelProps = {
+    scope,
+    activity: owner.controller,
+    parts: { ResourceView, ActionButton },
+    actions: {
+      attachObservation: () => ({ status: "completed" }),
+      openResource: () => ({ status: "completed" }),
+    },
+    labels,
+  };
+  // Both contributions use the same emitted component; only the public host contribution identity differs.
+  await using screen = await render(panel(props, registry), { router: false });
+  await expect
+    .element(screen.getByTestId("controlled-resource-key"))
+    .toHaveTextContent("src/first.ts");
+  await screen.getByTestId("follow-pin").click();
+  await expect
+    .element(screen.getByTestId("federated-follow-panel"))
+    .toHaveAttribute("data-follow-mode", "pinned");
+  await act(() => owner.publish(activity([work("first"), work("second")])));
+  await screen.rerender(panel(props, registry, "t3/follow/alternate"));
+  await expect
+    .element(screen.getByTestId("federated-follow-panel"))
+    .toHaveAttribute("data-follow-mode", "following");
+  await expect
+    .element(screen.getByTestId("controlled-resource-key"))
+    .toHaveTextContent("src/second.ts");
+});

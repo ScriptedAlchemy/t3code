@@ -32,6 +32,7 @@ on:
         codex/federated-secret-catalog,
         codex/federated-approved-secret-use,
         codex/federated-browser-actions,
+        codex/federated-follow-pane,
       ]
     paths:
       - .github/workflows/federated-provider-pilot.yml
@@ -156,6 +157,19 @@ on:
       - apps/web/test/provider-plugin*
       - apps/web/test/composer-ui*
       - apps/web/test/browser-ui*
+      - apps/web/test/follow-ui*
+      - apps/web/src/components/plugins/**
+      - apps/web/src/state/workspaceActivity*
+      - apps/web/src/components/ChatView.tsx
+      - apps/web/src/components/RightPanelTabs.tsx
+      - apps/web/src/components/chat/CommandOutputPanel.tsx
+      - apps/web/src/components/chat/RightPanelSurfaceContent.tsx
+      - apps/web/src/components/files/ReadOnlySourcePreview.tsx
+      - apps/web/src/components/files/sourceSelection.ts
+      - apps/web/src/rightPanelStore*
+      - apps/web/src/closedViewStore*
+      - apps/web/src/reopenClosedView*
+      - packages/client-runtime/src/state/pluginActivity*
       - apps/web/test/feature-*
       - apps/desktop/**
       - packages/client-runtime/package.json
@@ -187,6 +201,7 @@ on:
       - packages/plugin-composer-layout/**
       - packages/plugin-draft-action/**
       - packages/plugin-browser-action/**
+      - packages/plugin-follow/**
       - packages/plugin-thread-context/**
       - packages/plugin-index-progress/**
       - packages/provider-core/**
@@ -206,6 +221,7 @@ on:
       - scripts/smoke-desktop-app.ts
       - scripts/provider-plugin-smoke-selection.ts
       - scripts/composer-plugin-smoke-selection.ts
+      - scripts/follow-plugin-smoke-selection.ts
       - scripts/stage-composer-federation.ts
       - scripts/stage-feature-federation.ts
       - scripts/feature-plugin-smoke-selection.ts
@@ -252,7 +268,7 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=@t3tools/oxlint-plugin-t3code... --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-browser-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/evals...
+          install-args: --frozen-lockfile --filter=@t3tools/oxlint-plugin-t3code... --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-browser-action... --filter=@t3tools/plugin-follow... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/evals...
 
       - name: Check formatting and lint for changed sources
         shell: bash
@@ -283,7 +299,7 @@ jobs:
 
       - name: Typecheck the affected packages
         id: typecheck
-        run: vp run --concurrency-limit 1 --filter t3 --filter @t3tools/web --filter @t3tools/desktop --filter @t3tools/client-runtime --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/plugin-api --filter @t3tools/scripts --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress --filter @t3tools/contracts --filter @t3tools/evals typecheck --pretty false
+        run: vp run --concurrency-limit 1 --filter t3 --filter @t3tools/web --filter @t3tools/desktop --filter @t3tools/client-runtime --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/plugin-api --filter @t3tools/scripts --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress --filter @t3tools/contracts --filter @t3tools/evals typecheck --pretty false
 
       - name: Diagnose a failed typecheck with the pinned sibling compiler
         if: failure() && steps.typecheck.outcome == 'failure'
@@ -328,7 +344,7 @@ jobs:
           if-no-files-found: error
 
       - name: Build the Node and browser remotes
-        run: vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
+        run: vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
 
       - name: Stage the complete browser artifact subtree
         run: vp run --filter @t3tools/provider-grok --filter @t3tools/provider-fixture stage:federation
@@ -450,6 +466,11 @@ jobs:
           src/threadPolicyApproval.test.ts
           src/state/commandPermissions.test.ts
           src/state/orchestrationV2Projection.test.ts
+          src/state/pluginActivity.test.ts
+
+      - name: Retain the selected agent and paused observation
+        working-directory: packages/plugin-follow
+        run: vp test run --config ../../vite.config.ts src/follow.test.ts --maxWorkers=1
 
       - name: Test workspace ownership and third-party notices
         working-directory: scripts
@@ -475,6 +496,9 @@ jobs:
           src/federation/hostThreadPolicyClient.test.ts
           src/components/chat/composerSubmission.test.ts
           src/components/preview/previewExtensionActions.test.ts
+          src/components/plugins/workspaceObservations.test.ts
+          src/state/workspaceActivityEntries.test.ts
+          src/rightPanelStore.test.ts
           src/components/settings/providerStatus.test.ts
           src/components/settings/SecretProviderDialog.logic.test.ts
           src/components/settings/SecretsSettings.logic.test.ts
@@ -486,7 +510,7 @@ jobs:
         run: >-
           vp test run --project unit --maxWorkers=1
           src/reactCompilerCoverage.test.ts
-          -t 'PreviewView|PreviewChromeRow|BrowserExtensionSurface|ServerBrowserSurface|ChatComposer|ComposerExtensionSurface|ThreadPolicyApprovalCard|TimelineWorkEntryRow|federation/(ui|feature|hostThreadPolicy)'
+          -t 'PreviewView|PreviewChromeRow|BrowserExtensionSurface|ServerBrowserSurface|ChatComposer|ComposerExtensionSurface|ThreadPolicyApprovalCard|TimelineWorkEntryRow|Workspace|workspace|federation/(ui|feature|hostThreadPolicy)'
 
       - name: Install Chromium for the real browser artifact check
         run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
@@ -499,6 +523,7 @@ jobs:
           src/components/settings/AddProviderInstanceDialog.environment.browser.test.tsx
           src/components/settings/ProviderSettingsPanel.environment.browser.test.tsx
           src/components/settings/SecretProviderDialog.browser.test.tsx
+          src/components/plugins/WorkspaceResourceView.browser.test.tsx
 
       - name: Load the real browser artifact in Chromium
         working-directory: apps/web
@@ -514,6 +539,11 @@ jobs:
         working-directory: apps/web
         timeout-minutes: 5
         run: vp test run --config test/browser-ui.vite.config.ts
+
+      - name: Follow observed work through an independent workspace pane
+        working-directory: apps/web
+        timeout-minutes: 5
+        run: vp test run --config test/follow-ui.vite.config.ts
 
       - name: Call a scoped feature from an independent browser artifact
         working-directory: apps/web
@@ -660,7 +690,7 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-browser-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-browser-action... --filter=@t3tools/plugin-follow... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
 
       - name: Set up Rust for packaged native helpers
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
@@ -679,7 +709,7 @@ jobs:
 
       - name: Build and stage the federation artifacts
         run: |
-          vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
+          vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
           vp run --filter @t3tools/provider-grok --filter @t3tools/provider-fixture stage:federation
           node scripts/stage-composer-federation.ts
           node scripts/stage-feature-federation.ts

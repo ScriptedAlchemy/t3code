@@ -1,0 +1,377 @@
+import {
+  EnvironmentId,
+  NodeId,
+  ProviderDriverKind,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2ExecutionNode,
+  type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2Subagent,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
+import { describe, expect, it } from "vite-plus/test";
+
+import { derivePluginActivity } from "./pluginActivity.ts";
+import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
+
+const scope = {
+  environmentId: "environment",
+  projectId: v2Projection.thread.projectId,
+  threadId: v2ThreadId,
+};
+
+function command(index: number): Extract<OrchestrationV2TurnItem, { type: "command_execution" }> {
+  return {
+    id: TurnItemId.make(`item-${index}`),
+    threadId: v2ThreadId,
+    runId: RunId.make("run"),
+    nodeId: null,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: index,
+    status: "running",
+    title: "Checking the change",
+    startedAt: v2Now,
+    completedAt: null,
+    updatedAt: v2Now,
+    type: "command_execution",
+    input: "private-command-body",
+    output: "private-command-output",
+  };
+}
+
+function row(item: OrchestrationV2TurnItem): OrchestrationV2ProjectedTurnItem {
+  return {
+    position: item.ordinal,
+    visibility: "local",
+    sourceThreadId: item.threadId,
+    sourceItemId: item.id,
+    item,
+  };
+}
+
+function subagent(id: string, childThreadId: string | null): OrchestrationV2Subagent {
+  return {
+    id: NodeId.make(id),
+    threadId: v2ThreadId,
+    runId: RunId.make("run"),
+    parentNodeId: NodeId.make("root"),
+    origin: "provider_native",
+    createdBy: "agent",
+    driver: ProviderDriverKind.make("codex"),
+    providerInstanceId: ProviderInstanceId.make("codex"),
+    providerThreadId: null,
+    childThreadId: childThreadId === null ? null : ThreadId.make(childThreadId),
+    nativeTaskRef: null,
+    prompt: "private-child-prompt",
+    title: id,
+    model: null,
+    status: "running",
+    result: "private-child-result",
+    startedAt: v2Now,
+    completedAt: null,
+    updatedAt: v2Now,
+  };
+}
+
+function node(id: string, parentNodeId: string | null): OrchestrationV2ExecutionNode {
+  return {
+    id: NodeId.make(id),
+    threadId: v2ThreadId,
+    runId: RunId.make("run"),
+    parentNodeId: parentNodeId === null ? null : NodeId.make(parentNodeId),
+    rootNodeId: NodeId.make("root"),
+    kind: "tool_call",
+    status: "running",
+    countsForRun: true,
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    runtimeRequestId: null,
+    checkpointScopeId: null,
+    startedAt: v2Now,
+    completedAt: null,
+  };
+}
+
+describe("plugin activity projection", () => {
+  it("keeps local work references without including inherited history or source bodies", () => {
+    const first = command(1);
+    const foreign = { ...command(3), threadId: ThreadId.make("other") };
+    const dynamic: OrchestrationV2TurnItem = {
+      ...command(4),
+      type: "dynamic_tool",
+      title: null,
+      toolName: "opaque_tool",
+      input: { file: "do-not-infer.ts", private: "private-tool-input" },
+      output: { url: "https://do-not-infer.example", private: "private-tool-output" },
+    };
+    const projection = {
+      ...v2Projection,
+      subagents: [subagent("child", null)],
+      visibleTurnItems: [
+        row({ ...command(0), type: "reasoning", text: "private-reasoning", streaming: true }),
+        row(first),
+        { ...row(command(2)), visibility: "inherited" as const },
+        { ...row(command(5)), visibility: "synthetic" as const },
+        row(foreign),
+        row(dynamic),
+      ],
+    };
+    const snapshot = derivePluginActivity({ scope, status: "live", sequence: 7, projection });
+    expect(snapshot.entries.map((entry) => entry.itemId)).toEqual(["item-1", "item-4"]);
+    expect(snapshot.entries[0]!.targets).toEqual([
+      { environmentId: "environment", threadId: v2ThreadId, kind: "command", itemId: "item-1" },
+    ]);
+    expect(snapshot.entries[1]!.targets).toEqual([
+      { environmentId: "environment", threadId: v2ThreadId, kind: "activity", itemId: "item-4" },
+    ]);
+    expect(JSON.stringify(snapshot)).not.toContain("private-");
+    expect(JSON.stringify(snapshot)).not.toContain("do-not-infer");
+    expect(snapshot.status).toBe("live");
+    expect(snapshot.sequence).toBe(7);
+  });
+
+  it("attributes interleaved tools by canonical ancestry and keeps real child identity stable", () => {
+    const child = subagent("child-node", "child-thread");
+    const native = subagent("native-node", null);
+    const cyclic = { ...command(4), nodeId: NodeId.make("cycle") };
+    const projection = {
+      ...v2Projection,
+      subagents: [child, native],
+      nodes: [node("child-tool", child.id), node("native-tool", native.id), node("cycle", "cycle")],
+      visibleTurnItems: [
+        row({ ...command(1), nodeId: NodeId.make("child-tool") }),
+        row({ ...command(2), nodeId: NodeId.make("native-tool") }),
+        row({ ...command(3), nodeId: NodeId.make("child-tool") }),
+        row(cyclic),
+      ],
+    };
+    const snapshot = derivePluginActivity({ scope, status: "live", sequence: 8, projection });
+    const childActor = snapshot.actors.find((actor) => actor.sourceThreadId === "child-thread")!;
+    expect(snapshot.entries.map((entry) => entry.actorId)).toEqual([
+      childActor.id,
+      snapshot.actors.find((actor) => actor.label === "native-node")!.id,
+      childActor.id,
+      snapshot.actors[0]!.id,
+    ]);
+    expect(childActor.parentId).toBe(snapshot.actors[0]!.id);
+    const childSnapshot = derivePluginActivity({
+      scope: { ...scope, threadId: "child-thread" },
+      status: "live",
+      sequence: 1,
+      projection: {
+        ...v2Projection,
+        thread: { ...v2Projection.thread, id: ThreadId.make("child-thread") },
+      },
+    });
+    expect(childSnapshot.actors[0]!.id).toBe(childActor.id);
+  });
+
+  it("retains historical diff identity while current file links and structured web links stay separate", () => {
+    const change: OrchestrationV2TurnItem = {
+      ...command(1),
+      type: "file_change",
+      fileName: "src/index.ts",
+      diffStr: "private-diff-body",
+      changes: [{ operation: "modify", path: "src/index.ts" }],
+    };
+    const search: OrchestrationV2TurnItem = {
+      ...command(2),
+      type: "file_search",
+      results: [{ fileName: "src/other.ts", line: 14, preview: "private-search-body" }],
+    };
+    const web: OrchestrationV2TurnItem = {
+      ...command(3),
+      type: "web_search",
+      results: [
+        { url: "https://example.test/review", snippet: "private-web-body" },
+        { url: "https://user:password@example.test" },
+        { url: "javascript:alert(1)" },
+      ],
+    };
+    const snapshot = derivePluginActivity({
+      scope,
+      status: "cached",
+      sequence: 4,
+      projection: { ...v2Projection, visibleTurnItems: [row(change), row(search), row(web)] },
+    });
+    expect(snapshot.entries[0]!.targets.map((target) => target.kind)).toEqual(["diff", "file"]);
+    expect(snapshot.entries[0]!.targets[0]).toMatchObject({ itemId: "item-1", runId: "run" });
+    expect(snapshot.entries[1]!.targets[0]).toMatchObject({ path: "src/other.ts", line: 14 });
+    expect(snapshot.entries[2]!.targets).toEqual([
+      {
+        environmentId: "environment",
+        threadId: v2ThreadId,
+        kind: "url",
+        url: "https://example.test/review",
+      },
+    ]);
+    expect(JSON.stringify(snapshot)).not.toContain("private-");
+    expect(snapshot.status).toBe("cached");
+  });
+
+  it("uses observed browser pages rather than integration identity icons", () => {
+    const tool: OrchestrationV2TurnItem = {
+      ...command(1),
+      type: "dynamic_tool",
+      toolName: "browser_tool",
+      toolSource: {
+        key: "service",
+        name: "Service",
+        kind: "integration",
+        icon: { _tag: "website", pageUrl: "https://service.example/" },
+      },
+    };
+    const snapshot = derivePluginActivity({
+      scope,
+      status: "live",
+      sequence: 1,
+      projection: {
+        ...v2Projection,
+        visibleTurnItems: [
+          row(tool),
+          row({
+            ...tool,
+            id: TurnItemId.make("observed-page"),
+            ordinal: 2,
+            toolIcon: { _tag: "website", pageUrl: "https://observed.example/review" },
+          }),
+        ],
+      },
+    });
+    expect(snapshot.entries[0]!.targets[0]!.kind).toBe("activity");
+    expect(snapshot.entries[1]!.targets[0]).toMatchObject({
+      kind: "url",
+      url: "https://observed.example/review",
+    });
+    expect(JSON.stringify(snapshot)).not.toContain("service.example");
+  });
+
+  it("includes only real workflow child threads and accepts localized fallback labels", () => {
+    const workflow = {
+      ...subagent("workflow", null),
+      title: null,
+      workflow: {
+        phases: [],
+        agents: [
+          {
+            index: 0,
+            label: "Designer",
+            state: "running" as const,
+            childThreadId: ThreadId.make("design-thread"),
+          },
+          {
+            index: 1,
+            label: "Queued",
+            state: "queued" as const,
+            agentId: "provider-agent-not-app-thread",
+          },
+        ],
+      },
+    };
+    const snapshot = derivePluginActivity({
+      scope,
+      status: "live",
+      sequence: 1,
+      labels: {
+        agent: "Agent traduit",
+        fileChange: "Modification",
+        fileSearch: "Recherche",
+        webSearch: "Web",
+        command: "Commande",
+        tool: "Outil",
+        checkpoint: "Point",
+      },
+      projection: {
+        ...v2Projection,
+        subagents: [workflow],
+        visibleTurnItems: [row({ ...command(1), title: null })],
+      },
+    });
+    const workflowActor = snapshot.actors.find((actor) => actor.label === "Agent traduit")!;
+    expect(snapshot.actors.find((actor) => actor.sourceThreadId === "design-thread")).toMatchObject(
+      { parentId: workflowActor.id },
+    );
+    expect(snapshot.actors).toHaveLength(3);
+    expect(snapshot.entries[0]!.title).toBe("Commande");
+    expect(JSON.stringify(snapshot)).not.toContain("provider-agent-not-app-thread");
+  });
+
+  it("keeps remote child targets on their actual environment without borrowing the parent thread", () => {
+    const child: OrchestrationV2TurnItem = {
+      ...command(1),
+      type: "subagent",
+      subagentId: NodeId.make("remote-task"),
+      origin: "app_owned",
+      driver: ProviderDriverKind.make("codex"),
+      providerInstanceId: ProviderInstanceId.make("codex"),
+      childThreadId: null,
+      remoteChild: {
+        environmentId: EnvironmentId.make("remote"),
+        threadId: ThreadId.make("remote-child"),
+        label: "Remote machine",
+      },
+      prompt: "private-remote-prompt",
+      result: null,
+    };
+    const snapshot = derivePluginActivity({
+      scope,
+      status: "live",
+      sequence: 9,
+      projection: { ...v2Projection, visibleTurnItems: [row(child)] },
+    });
+    const entry = snapshot.entries[0]!;
+    expect(entry.targets).toEqual([
+      {
+        environmentId: "remote",
+        threadId: "remote-child",
+        kind: "thread",
+        targetThreadId: "remote-child",
+      },
+    ]);
+    expect(snapshot.actors.find((actor) => actor.id === entry.actorId)).toMatchObject({
+      environmentId: "remote",
+      sourceThreadId: "remote-child",
+      parentId: snapshot.actors[0]!.id,
+    });
+    expect(JSON.stringify(snapshot)).not.toContain("private-remote-prompt");
+  });
+
+  it("bounds the newest work and locations without copying unbounded payloads", () => {
+    const items = Array.from({ length: 140 }, (_, index) => row(command(index)));
+    const last: OrchestrationV2TurnItem = {
+      ...command(140),
+      type: "file_search",
+      title: "x".repeat(1000),
+      results: Array.from({ length: 1000 }, (_, index) => ({ fileName: `${index}.ts` })),
+    };
+    const snapshot = derivePluginActivity({
+      scope,
+      status: "live",
+      sequence: 1,
+      projection: { ...v2Projection, visibleTurnItems: [...items, row(last)] },
+    });
+    expect(snapshot.entries).toHaveLength(128);
+    expect(snapshot.entries[0]!.itemId).toBe("item-13");
+    expect(snapshot.entries.at(-1)!.itemId).toBe("item-140");
+    expect(snapshot.entries.at(-1)!.title).toHaveLength(256);
+    expect(snapshot.entries.at(-1)!.targets).toHaveLength(16);
+    expect(snapshot.truncated).toBe(true);
+  });
+
+  it("does not project another thread or project into the current scope, including deleted state", () => {
+    const projection = { ...v2Projection, visibleTurnItems: [row(command(1))] };
+    for (const input of [
+      { scope: { ...scope, threadId: "other" }, status: "live" as const },
+      { scope: { ...scope, projectId: "other" }, status: "live" as const },
+      { scope, status: "deleted" as const },
+    ]) {
+      expect(derivePluginActivity({ ...input, sequence: 8, projection }).entries).toEqual([]);
+    }
+  });
+});

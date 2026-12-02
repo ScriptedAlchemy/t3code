@@ -1,4 +1,10 @@
-import type { CodeViewItem, File as FileInstance, FileDiff, PostRenderPhase } from "@pierre/diffs";
+import {
+  VirtualizedFile,
+  type CodeViewItem,
+  type File as FileInstance,
+  type FileDiff,
+  type PostRenderPhase,
+} from "@pierre/diffs";
 import type { FileOptions } from "@pierre/diffs/react";
 import { type ClipboardEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 
@@ -43,6 +49,8 @@ export default function ReadOnlySourcePreview(props: {
   readonly text: string;
   readonly cacheKey?: string;
   readonly onPostRender?: FileOptions<unknown, undefined>["onPostRender"];
+  readonly onSelectionChange?: ((text: string | null) => void) | undefined;
+  readonly initialLine?: number | undefined;
   /** A preview's own wrap toggle; omitted follows the word wrap setting. */
   readonly wordWrap?: boolean;
   /** Files with more lines than this render without highlighting; omitted keeps Pierre's limit. */
@@ -51,8 +59,9 @@ export default function ReadOnlySourcePreview(props: {
   const resolvedTheme = useRenderedAppearance();
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const wordWrap = props.wordWrap ?? defaultWordWrap;
-  const { text, onPostRender } = props;
+  const { text, onPostRender, onSelectionChange } = props;
   const wrapper = useRef<HTMLDivElement>(null);
+  const revealedLine = useRef<number | null>(null);
   const [selection] = useState(() => new SourceSelection());
   // CodeView only re-renders a reused item when its version changes; bump it as streaming or
   // refreshed files update text without remounting and losing scroll position.
@@ -73,12 +82,18 @@ export default function ReadOnlySourcePreview(props: {
     const root = () => wrapper.current?.querySelector("diffs-container")?.shadowRoot;
     const sync = () => {
       const shadowRoot = root();
-      if (shadowRoot) selection.sync(shadowRoot, text);
+      if (shadowRoot) {
+        selection.sync(shadowRoot, text);
+        onSelectionChange?.(selection.selectedText(shadowRoot, text));
+      }
     };
     // A drag that autoscrolls is usually released outside the preview.
     const release = () => {
       const shadowRoot = root();
-      if (shadowRoot) selection.release(shadowRoot, text);
+      if (shadowRoot) {
+        selection.release(shadowRoot, text);
+        onSelectionChange?.(selection.selectedText(shadowRoot, text));
+      }
     };
     document.addEventListener("selectionchange", sync);
     window.addEventListener("pointerup", release, true);
@@ -88,7 +103,7 @@ export default function ReadOnlySourcePreview(props: {
       window.removeEventListener("pointerup", release, true);
       window.removeEventListener("pointercancel", release, true);
     };
-  }, [selection, text]);
+  }, [selection, text, onSelectionChange]);
   const copySelection = (event: ClipboardEvent<HTMLDivElement>) => {
     if (isEditableOrSearchTarget(event.nativeEvent)) return;
     const root =
@@ -115,6 +130,18 @@ export default function ReadOnlySourcePreview(props: {
     phase: PostRenderPhase,
   ) => {
     if (phase !== "unmount" && node.shadowRoot) selection.render(node.shadowRoot, text);
+    const line = props.initialLine;
+    if (
+      phase !== "unmount" &&
+      line !== undefined &&
+      Number.isInteger(line) &&
+      line > 0 &&
+      revealedLine.current !== line &&
+      instance instanceof VirtualizedFile
+    ) {
+      revealedLine.current = line;
+      instance.scrollToLine(line, "center", () => undefined);
+    }
     if (onPostRender && "file" in instance) return onPostRender(node, instance, phase);
   };
   const items: CodeViewItem<unknown>[] = [

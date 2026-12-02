@@ -4299,6 +4299,7 @@ export default function ChatView(props: ChatViewProps) {
           }
           surfaces={renderedRightPanelSurfaces}
           selectionScope={activeThreadKey}
+          pluginThreadRef={activeProject ? activeThreadRef : undefined}
           environmentId={activeThreadRef.environmentId}
           activeSurfaceId={renderedRightPanelSurface?.id ?? null}
           pendingSurfaceIds={pendingFileSurfaceIds}

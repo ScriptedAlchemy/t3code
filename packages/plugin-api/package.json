@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./activity": {
+      "types": "./src/activity.ts",
+      "import": "./src/activity.ts"
+    },
     "./secret-provider-release": {
       "types": "./src/secretProviderRelease.ts",
       "import": "./src/secretProviderRelease.ts"
