@@ -16376,17 +16376,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
   ) {
-    if (threadRouting === undefined || pin.routing === undefined)
+    const { routing } = pin;
+    if (threadRouting === undefined || routing === undefined)
       return yield* new ThreadPolicyRefusal({ threadId: command.threadId, reason: "unavailable" });
-    const message = (yield* Ref.get(events))
-      .flatMap((event) =>
+    const messageEvent = (yield* Ref.get(events)).findLast(
+      (event) =>
         event.type === "message.updated" &&
         event.threadId === command.threadId &&
-        event.payload.id === command.messageId
-          ? [event.payload]
-          : [],
-      )
-      .at(-1);
+        event.payload.id === command.messageId,
+    );
+    const message = messageEvent?.type === "message.updated" ? messageEvent.payload : undefined;
     // Stale host notifications can produce metadata alone; they did not admit a message.
     if (message?.runId == null) return undefined;
     const projection = yield* getProjectionWithPendingEvents(command.threadId, events, {
@@ -16416,7 +16415,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       try: () =>
         ThreadPolicyPlanner.prepareRelatedWork({
           binding: pin.binding,
-          domainId: pin.routing!.declaration.domainId,
+          domainId: routing.declaration.domainId,
           threadId: command.threadId,
           parentRunId: parentRun.id,
           intents: domainPlan.write.plan.intents,
