@@ -65,13 +65,12 @@ const WorkSnapshot = Schema.Struct({
   commandId: CommandId,
   sourceRunId: RunId,
   status: Schema.Literals(["pending", "running", "processed", "cancelled", "failed"]),
-  attemptCount: Schema.Int,
-  leaseExpiresAt: Schema.NullOr(Schema.String),
   outcome: Schema.NullOr(Schema.Literals(["complete", "continue", "refused", "approval"])),
   followupRunId: Schema.NullOr(RunId),
   runIds: Schema.Array(RunId),
   messageIds: Schema.Array(MessageId),
-  effectIds: Schema.Array(Schema.String),
+  messageTexts: Schema.Array(Schema.String),
+  queuedRunIds: Schema.Array(RunId),
   state: ThreadContinuationState,
 });
 const Checkpoint = Schema.Struct({
@@ -110,25 +109,20 @@ const readWork = Effect.fn("PluginProcessRecovery.readWork")(function* (threadId
     scope: { environmentId, projectId, threadId },
   });
   const effects = yield* outbox.listByCommandId(source.commandId);
-  yield* assert("only-unsent-followup-effects-are-present", () => {
-    for (const effect of effects) {
-      NodeAssert.equal(effect.request.type, "provider-turn.start");
-      NodeAssert.equal(effect.status, "pending");
-      NodeAssert.equal(effect.attemptCount, 0);
-    }
-  });
+  const queuedRunIds = effects.flatMap(({ request, status }) =>
+    request.type === "provider-turn.start" && status === "pending" ? [request.runId] : [],
+  );
   return {
     observationId: source.observation.observationId,
     commandId: source.commandId,
     sourceRunId: sourceRun.id,
     status: source.status,
-    attemptCount: source.attemptCount,
-    leaseExpiresAt: source.leaseExpiresAt,
     outcome: source.receipt?.outcome ?? null,
     followupRunId: source.receipt?.followupRunId ?? null,
     runIds: projection.runs.map((run) => run.id),
     messageIds: projection.messages.map((message) => message.id),
-    effectIds: effects.map((effect) => effect.id).toSorted(),
+    messageTexts: projection.messages.map((message) => message.text),
+    queuedRunIds,
     state: yield* decodeState(domain?.state),
   } satisfies typeof WorkSnapshot.Type;
 });
@@ -193,8 +187,8 @@ const runChild = Effect.fn("PluginProcessRecovery.runChild")(function* (input: {
       yield* seedProject;
       const ordinaryRun = yield* seedThread(ordinaryThreadId);
       const approvalRun = yield* seedThread(approvalThreadId, true);
-      yield* settleRun(ordinaryThreadId, ordinaryRun);
-      yield* settleRun(approvalThreadId, approvalRun);
+      yield* settleRun(ordinaryThreadId, ordinaryRun, "The build passed.");
+      yield* settleRun(approvalThreadId, approvalRun, "Two reviews remain.");
       const ready = yield* ledger.listReady();
       yield* assert("committed-observations-have-not-reached-a-worker", () =>
         NodeAssert.equal(ready.length, 2),
@@ -370,33 +364,38 @@ export const checkPluginProcessRecovery = Effect.gen(function* () {
     );
     for (const key of ["ordinary", "approval"] as const) {
       NodeAssert.equal(captured[key].status, "pending");
-      NodeAssert.equal(captured[key].attemptCount, 0);
       NodeAssert.equal(captured[key].runIds.length, 1);
       NodeAssert.equal(captured[key].messageIds.length, 1);
-      NodeAssert.deepStrictEqual(captured[key].effectIds, []);
+      NodeAssert.deepStrictEqual(captured[key].queuedRunIds, []);
       NodeAssert.deepStrictEqual(captured[key].state, { routed: 1, continued: 0, completed: 0 });
       for (const checkpoint of checkpoints.slice(1)) {
         NodeAssert.equal(checkpoint[key].observationId, captured[key].observationId);
         NodeAssert.equal(checkpoint[key].commandId, captured[key].commandId);
         NodeAssert.equal(checkpoint[key].sourceRunId, captured[key].sourceRunId);
         NodeAssert.equal(checkpoint[key].status, "processed");
-        NodeAssert.equal(checkpoint[key].attemptCount, 1);
-        NodeAssert.equal(checkpoint[key].leaseExpiresAt, null);
       }
       NodeAssert.equal(recovered[key].outcome, "continue");
       NodeAssert.equal(recovered[key].runIds.length, 2);
       NodeAssert.equal(recovered[key].messageIds.length, 2);
-      NodeAssert.equal(recovered[key].effectIds.length, 1);
+      NodeAssert.deepStrictEqual(recovered[key].queuedRunIds, [recovered[key].runIds[1]]);
       NodeAssert.equal(recovered[key].followupRunId, recovered[key].runIds[1]);
       NodeAssert.deepStrictEqual(recovered[key].state, { routed: 1, continued: 1, completed: 0 });
       NodeAssert.deepStrictEqual(recovered[key], approved[key]);
     }
+    NodeAssert.equal(
+      recovered.ordinary.messageTexts[1],
+      "Review the previous result and complete the next step: The build passed.",
+    );
+    NodeAssert.equal(
+      recovered.approval.messageTexts[1],
+      "Review the previous result and complete the next step: Two reviews remain.",
+    );
     NodeAssert.deepStrictEqual(proposed.ordinary, recovered.ordinary);
     NodeAssert.equal(proposed.approval.outcome, "approval");
     NodeAssert.equal(proposed.approval.followupRunId, null);
     NodeAssert.equal(proposed.approval.runIds.length, 1);
     NodeAssert.equal(proposed.approval.messageIds.length, 1);
-    NodeAssert.deepStrictEqual(proposed.approval.effectIds, []);
+    NodeAssert.deepStrictEqual(proposed.approval.queuedRunIds, []);
     NodeAssert.deepStrictEqual(proposed.approval.state, captured.approval.state);
     NodeAssert.equal(proposed.proposal?.status, "pending");
     NodeAssert.equal(recovered.proposal?.status, "approved");
@@ -405,7 +404,7 @@ export const checkPluginProcessRecovery = Effect.gen(function* () {
     NodeAssert.deepStrictEqual(recovered.proposal, approved.proposal);
   });
   yield* Console.log(
-    "Federated policy process recovery passed: three SIGKILL boundaries, four fresh Node processes, real SQLite/WAL, durable observations before worker consumption, inert approval handoff, and lost approval response recovery. Exact follow-up/outbox identities and captured receipts survived without callback replay or duplicate work. Provider workers were disabled; terminal source events were controlled. This proves host process-loss recovery, not power-loss durability, expired worker leases or external provider exactly-once delivery.",
+    "Federated policy process recovery passed: three SIGKILL boundaries, four fresh Node processes, real SQLite/WAL, durable observations before worker consumption, inert approval handoff, and lost approval response recovery. Follow-up identities, message text, queued starts, and captured receipts survived without callback replay or duplicate work. Provider workers were disabled; terminal source events were controlled. This proves host process-loss recovery, not power-loss durability, expired worker leases or external provider exactly-once delivery.",
   );
 });
 

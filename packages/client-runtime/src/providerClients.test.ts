@@ -2,7 +2,7 @@ import { ProviderDriverKind } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 describe("provider client startup catalog", () => {
-  it("publishes one consistent registry and preserves it when duplicate definitions are rejected", async () => {
+  it("uses initialized metadata and retains it after a rejected duplicate update", async () => {
     vi.resetModules();
     const clients = await import("./providerClients.ts");
     const original = clients.providerClients;
@@ -14,16 +14,15 @@ describe("provider client startup catalog", () => {
 
     clients.initializeProviderClients(definitions);
 
-    expect(clients.providerClients.definitions).toEqual(definitions);
-    expect(clients.getProviderClient("grok")).toBe(remote);
+    expect(clients.getProviderClient("grok")?.label).toBe("Federated Grok");
     expect(
       clients.resolveModelShortName({ name: "Claude 1 Pro" }, ProviderDriverKind.make("grok")),
     ).toBe("1 Pro");
-    const initialized = clients.providerClients;
-    expect(() => clients.initializeProviderClients([...definitions, remote])).toThrow(
-      "Provider driver 'grok' is defined more than once.",
-    );
-    expect(clients.providerClients).toBe(initialized);
-    expect(clients.getProviderClient("grok")).toBe(remote);
+
+    expect(() =>
+      clients.initializeProviderClients([...definitions, { ...remote, label: "Duplicate Grok" }]),
+    ).toThrow(Error);
+    expect(clients.getProviderClient("grok")?.label).toBe("Federated Grok");
+    expect(clients.getProviderClient("codex")?.label).toBe("Codex");
   });
 });

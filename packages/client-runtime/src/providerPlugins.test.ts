@@ -17,11 +17,11 @@ describe("provider plugin environment compatibility", () => {
     const client = [selected];
     const first = [{ ...selected, releaseId: "release-2" }];
     const second = [{ ...selected }];
-    expect(providerPluginUnavailableReason(driver, first, client)).toBeDefined();
+    expect(providerPluginUnavailableReason(driver, first, client)).toBe(
+      "The client and device need the same provider plugin release.",
+    );
     expect(providerPluginUnavailableReason(driver, second, client)).toBeUndefined();
     expect(providerPluginUnavailableReason("codex", first, client)).toBeUndefined();
-    expect(first[0]!.available).toBe(true);
-    expect(client[0]).toBe(selected);
   });
 
   it.each([

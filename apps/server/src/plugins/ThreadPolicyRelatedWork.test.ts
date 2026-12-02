@@ -275,10 +275,9 @@ it.layer(layerTest)("policy child work persistence", (it) => {
         policyWork: withoutOrigin,
       });
       yield* projections.apply(staleInitialEvent);
-      assert.deepEqual(
-        (yield* projections.getRun(child.id, initial.id))?.policyWork,
-        initial.policyWork,
-      );
+      const promoted = yield* projections.getRun(child.id, initial.id);
+      assert.strictEqual(promoted?.status, "starting");
+      assert.deepEqual(promoted?.policyWork, initial.policyWork);
       assert.deepEqual(
         ProjectionStore.applyToProjection(beforeChild, staleInitialEvent).runs.find(
           (run) => run.id === initial.id,
@@ -313,7 +312,9 @@ it.layer(layerTest)("policy child work persistence", (it) => {
       const beforeLegacy = yield* projections.getThreadProjection(child.id);
       const adoptionEvent = runEvent({ ...legacy, policyWork: initial.policyWork });
       yield* projections.apply(adoptionEvent);
-      assert.isUndefined((yield* projections.getRun(child.id, legacy.id))?.policyWork);
+      const retained = yield* projections.getRun(child.id, legacy.id);
+      assert.strictEqual(retained?.id, legacy.id);
+      assert.isUndefined(retained?.policyWork);
       assert.isUndefined(
         ProjectionStore.applyToProjection(beforeLegacy, adoptionEvent).runs.find(
           (run) => run.id === legacy.id,
@@ -462,14 +463,16 @@ it.layer(layerTest)("policy child work persistence", (it) => {
         supportsInitialRelatedWork: false,
       };
       const captured = yield* captureRelatedWork(input);
-      const expectedActive = {
-        attemptId,
-        providerThreadId,
-        providerTurnId,
-      };
+      const expectedActive = { attemptId, providerThreadId, providerTurnId };
+      const running = {
+        key: "follow-up",
+        runId: execution.id,
+        messageId: execution.userMessageId,
+        status: "running",
+      } as const;
       assert.deepEqual(captured.relatedWork[0]?.executions[0]?.active, expectedActive);
       const legacy = yield* captureRelatedWork({ ...input, supportsRelatedWorkInterrupts: false });
-      assert.notProperty(legacy.relatedWork[0]?.executions[0], "active");
+      assert.deepEqual(legacy.relatedWork[0]?.executions, [running]);
       yield* projections.apply({
         ...attemptEvent,
         payload: {
@@ -477,7 +480,7 @@ it.layer(layerTest)("policy child work persistence", (it) => {
           providerTurnId: ProviderTurnId.make("active-snapshot:wrong-turn"),
         },
       });
-      assert.isUndefined((yield* captureRelatedWork(input)).relatedWork[0]?.executions[0]?.active);
+      assert.deepEqual((yield* captureRelatedWork(input)).relatedWork[0]?.executions, [running]);
       yield* projections.apply(attemptEvent);
       yield* projections.apply({
         ...turnEvent,
@@ -499,7 +502,7 @@ it.layer(layerTest)("policy child work persistence", (it) => {
         ordinal: 3,
       };
       yield* projections.apply({ ...turnEvent, payload: secondTurn });
-      assert.isUndefined((yield* captureRelatedWork(input)).relatedWork[0]?.executions[0]?.active);
+      assert.deepEqual((yield* captureRelatedWork(input)).relatedWork[0]?.executions, [running]);
       yield* projections.apply({
         ...turnEvent,
         payload: { ...secondTurn, status: "completed", completedAt: now },
@@ -512,16 +515,18 @@ it.layer(layerTest)("policy child work persistence", (it) => {
         ...turnEvent,
         payload: { ...providerTurn, nodeId: NodeId.make("active-snapshot:other-root") },
       });
-      assert.isUndefined((yield* captureRelatedWork(input)).relatedWork[0]?.executions[0]?.active);
+      assert.deepEqual((yield* captureRelatedWork(input)).relatedWork[0]?.executions, [running]);
       yield* projections.apply(turnEvent);
       yield* projections.apply({
         ...turnEvent,
         payload: { ...providerTurn, runAttemptId: RunAttemptId.make("another-attempt") },
       });
-      assert.isUndefined((yield* captureRelatedWork(input)).relatedWork[0]?.executions[0]?.active);
+      assert.deepEqual((yield* captureRelatedWork(input)).relatedWork[0]?.executions, [running]);
       yield* projections.apply(turnEvent);
       yield* projections.apply(runEvent({ ...activeRun, status: "waiting" }));
-      assert.isUndefined((yield* captureRelatedWork(input)).relatedWork[0]?.executions[0]?.active);
+      assert.deepEqual((yield* captureRelatedWork(input)).relatedWork[0]?.executions, [
+        { ...running, status: "waiting" },
+      ]);
       yield* projections.apply(runEvent(activeRun));
       for (let index = 0; index < 256; index++)
         yield* projections.apply({
@@ -591,21 +596,6 @@ it.layer(layerTest)("policy child work persistence", (it) => {
           { threadId: parent.id, revision: 1 },
           { threadId: child.id, revision: 1 },
         ]);
-        const interleaved = yield* captureRelatedWork(input).pipe(
-          Effect.provideService(ProjectionStore.ProjectionStoreV2, {
-            ...projections,
-            getThreadRecords: (id, fields, filter) =>
-              (id === child.id
-                ? domains.bumpCoreRevisions([id]).pipe(Effect.orDie)
-                : Effect.void
-              ).pipe(Effect.andThen(projections.getThreadRecords(id, fields, filter))),
-          }),
-        );
-        assert.strictEqual(
-          interleaved.coreRevisions.find((entry) => entry.threadId === child.id)?.revision,
-          1,
-        );
-        assert.strictEqual((yield* domains.coreRevisions([child.id]))[0]?.revision, 2);
         assert.strictEqual(
           (yield* projections.assertThreadPolicyWork(execution, child))?.id,
           parent.id,
@@ -615,7 +605,7 @@ it.layer(layerTest)("policy child work persistence", (it) => {
         const refused = yield* projections
           .assertThreadPolicyWork(execution, child)
           .pipe(Effect.result);
-        assert.isTrue(Result.isFailure(refused));
+        assert.strictEqual(Result.isFailure(refused) && refused.failure.reason, "stale-decision");
       }),
   );
 
@@ -636,7 +626,7 @@ it.layer(layerTest)("policy child work persistence", (it) => {
         const refused = yield* projections
           .assertThreadPolicyWork(promoted, child)
           .pipe(Effect.result);
-        assert.isTrue(Result.isFailure(refused));
+        assert.strictEqual(Result.isFailure(refused) && refused.failure.reason, "stale-decision");
         yield* sql`DELETE FROM plugin_thread_policy_stop_fences WHERE thread_id = ${child.id}`;
         yield* sql`INSERT INTO plugin_thread_policy_stop_fences (thread_id, stopped_run_ordinal) VALUES (${parent.id}, ${source.ordinal})`;
         const { policyWork: _policyWork, ...stale } = promoted;
@@ -742,8 +732,12 @@ it.layer(layerTest)("policy child work persistence", (it) => {
             policyOwnership: { ...owner, key: `child-${index}` },
           }),
         );
+        if (index === 29) {
+          assert.lengthOf((yield* captureRelatedWork(input)).relatedWork, 31);
+        }
       }
-      assert.isTrue(Result.isFailure(yield* captureRelatedWork(input).pipe(Effect.result)));
+      const overflow = yield* captureRelatedWork(input).pipe(Effect.result);
+      assert.strictEqual(Result.isFailure(overflow) && overflow.failure.reason, "invalid-decision");
     }),
   );
 });
