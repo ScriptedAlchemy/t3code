@@ -16457,7 +16457,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   const compilePolicyChildOperations = Effect.fn("Orchestrator.compilePolicyChildOperations")(
     function* (input: {
       readonly threadId: ThreadId;
-      readonly commandId: CommandId;
       readonly operations: ReadonlyArray<ThreadPolicyPlanner.PreparedRelatedWorkOperation>;
       readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
       readonly effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>;
@@ -16495,6 +16494,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 return yield* refuse("busy");
               yield* projectionStore.assertThreadPolicyWork(run, child.thread);
               if (operation.type === "interrupt") {
+                const { sourceCommandId } = operation;
                 if (
                   run.status !== "running" ||
                   run.activeAttemptId !== operation.attemptId ||
@@ -16531,7 +16531,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 const interrupt = yield* policyTurnControl.value.prepareExactInterrupt({
                   threadId: target.childThreadId,
                   requestId,
-                  sourceCommandId: input.commandId,
+                  sourceCommandId,
                   runId: run.id,
                   messageId: operation.messageId,
                   attemptId: operation.attemptId,
@@ -16546,7 +16546,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 });
                 const eventId = yield* idAllocator.allocate.event({
                   threadId: target.childThreadId,
-                  commandId: input.commandId,
+                  commandId: sourceCommandId,
                 });
                 yield* Ref.update(input.events, (events) => [
                   ...events,
@@ -16576,7 +16576,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                       type: "system_notice",
                       message: "An interrupt was requested for this execution.",
                       policyInterrupt: {
-                        sourceCommandId: input.commandId,
+                        sourceCommandId,
                         runId: run.id,
                         attemptId: operation.attemptId,
                         providerThreadId: operation.providerThreadId,
@@ -16589,7 +16589,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   ...effects,
                   {
                     id: `effect:${operation.commandId}:provider-turn.interrupt-exact`,
-                    commandId: input.commandId,
+                    commandId: sourceCommandId,
                     threadId: target.childThreadId,
                     request: { type: "provider-turn.interrupt-exact", target: interrupt },
                   } satisfies PendingOrchestrationEffectV2,
@@ -16811,7 +16811,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
     yield* compilePolicyChildOperations({
       threadId: command.threadId,
-      commandId: command.commandId,
       operations: domainPlan.relatedWorkOperations,
       events,
       effects,
@@ -18633,7 +18632,6 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             if (plan !== undefined) {
               yield* compilePolicyChildOperations({
                 threadId,
-                commandId: claim.commandId,
                 operations: plan.relatedWorkOperations,
                 events,
                 effects,
