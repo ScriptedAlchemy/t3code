@@ -489,6 +489,7 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
       NodeAssert.ok(providerEvidence(child).length > 0);
       await screenshot("composition-routing-approved.png");
 
+      options.onStep("verifying persisted provider delivery and policy decisions");
       const durable = readFeatureCompositionSmokeEvidence(
         path.join(options.t3Home, "userdata/statev2.sqlite"),
         {
