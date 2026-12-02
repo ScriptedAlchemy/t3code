@@ -60,18 +60,16 @@ interface Registration {
 }
 
 function orderContributions(selection: UiPluginSelection): ReadonlyArray<PlannedContribution> {
-  const entries = selection.plugins.flatMap(({ enabled, release }) =>
-    enabled
-      ? release.contributions.map((declaration) =>
-          Object.freeze({
-            id: uiContributionId(release.pluginId, declaration.localId),
-            release,
-            declaration,
-          }),
-        )
-      : [],
+  const declared = selection.plugins.flatMap(({ enabled, release }) =>
+    release.contributions.map((declaration) => ({
+      id: uiContributionId(release.pluginId, declaration.localId),
+      release,
+      declaration,
+      enabled,
+    })),
   );
-  const byId = new Map(entries.map((entry) => [entry.id, entry]));
+  const byId = new Map(declared.map((entry) => [entry.id, entry]));
+  const entries = declared.filter((entry) => entry.enabled);
   const edges = new Map(entries.map((entry) => [entry.id, new Set<string>()]));
   const indegree = new Map(entries.map((entry) => [entry.id, 0]));
   const addEdge = (from: string, to: string) => {
@@ -81,6 +79,7 @@ function orderContributions(selection: UiPluginSelection): ReadonlyArray<Planned
       throw new Error(`Unknown UI contribution ordering dependency '${!source ? from : to}'.`);
     if (source.declaration.kind !== target.declaration.kind)
       throw new Error("UI contribution ordering dependencies must have the same kind.");
+    if (!source.enabled || !target.enabled) return;
     const outgoing = edges.get(from)!;
     if (!outgoing.has(to)) {
       outgoing.add(to);
