@@ -22,6 +22,7 @@ import {
   globalIdleCompaction,
   isSecretReference,
   type SecretReference,
+  type ThreadPolicySelection,
   withIdleCompaction,
 } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
@@ -47,6 +48,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import * as ServerConfig from "./config.ts";
 import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
@@ -270,6 +272,10 @@ export class ServerSettingsService extends Context.Service<
 
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
 
+    readonly getDefaultThreadPolicySelection: (
+      projectId: ProjectId | null,
+    ) => Effect.Effect<ThreadPolicySelection | null, ServerSettingsError>;
+
     readonly updateSettings: (
       patch: ServerSettingsPatch,
       options?: { readonly allowThreadPolicyDefaultChanges?: boolean },
@@ -290,7 +296,6 @@ export class ServerSettingsService extends Context.Service<
 
     readonly withSettingsSnapshot: <A, E, R>(
       use: (settings: ServerSettings) => Effect.Effect<A, E, R>,
-      options?: { readonly requireValidFile?: boolean },
     ) => Effect.Effect<A, E | ServerSettingsError, R>;
 
     readonly streamChanges: Stream.Stream<ServerSettings>;
@@ -351,6 +356,15 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     start: Effect.void,
     ready: Effect.void,
     getSettings,
+    getDefaultThreadPolicySelection: (projectId) =>
+      writeSemaphore.withPermits(1)(
+        Ref.get(currentSettingsRef).pipe(
+          Effect.map(
+            (settings) =>
+              resolveProjectSettings(settings, projectId).settings.defaultThreadPolicySelection,
+          ),
+        ),
+      ),
     updateSettings: (patch, options) =>
       updateTestSettings(
         (currentSettings) => Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
@@ -846,6 +860,27 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const readSettingsFile = Effect.gen(function* () {
+    return (yield* readConfigExists)
+      ? decodeSettingsFile(yield* readRawConfig, managed)
+      : { settings: managed.defaults, legacy: undefined, failure: undefined };
+  });
+
+  const getDefaultThreadPolicySelection = Effect.fn(
+    "ServerSettings.getDefaultThreadPolicySelection",
+  )(function* (projectId: ProjectId | null) {
+    // Creation must see disk edits that the debounced watcher has yet to publish.
+    const { settings, failure } = yield* readSettingsFile;
+    if (failure !== undefined)
+      return yield* new ServerSettingsError({
+        settingsPath,
+        operation: "read-file",
+        cause: Cause.squash(failure),
+      });
+    return resolveProjectSettings(managed.applyLocks(settings), projectId).settings
+      .defaultThreadPolicySelection;
+  }, writeSemaphore.withPermits(1));
+
   // The file before this write, parsed; only read when policy defaults need it.
   const readStoredSettings = Effect.gen(function* () {
     if (!(yield* readConfigExists)) return undefined;
@@ -930,31 +965,21 @@ const make = Effect.gen(function* () {
   );
 
   const loadSettingsFromDisk = Effect.gen(function* () {
-    let settings = managed.defaults;
-    let legacyProviders: Readonly<Record<string, unknown>> | undefined;
-    let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
-    let parseFailure = Option.none<unknown>();
-
-    if (yield* readConfigExists) {
-      const file = decodeSettingsFile(yield* readRawConfig, managed);
-      if (file.legacy !== undefined) {
-        legacyProviders = file.legacy.providers;
-        legacySourceControl = { bitbucket: file.legacy.bitbucket, github: file.legacy.github };
-      }
-      settings = file.settings;
-      if (file.failure !== undefined) {
-        parseFailure = Option.some(Cause.squash(file.failure));
-        yield* Effect.logWarning("failed to parse settings.json, using defaults", {
-          path: settingsPath,
-          issues: Cause.pretty(file.failure),
-          cause: file.failure,
-        });
-      }
+    const { settings: loadedSettings, legacy, failure } = yield* readSettingsFile;
+    const legacyProviders = legacy?.providers;
+    const legacySourceControl = { bitbucket: legacy?.bitbucket, github: legacy?.github };
+    const parseFailure = failure === undefined ? Option.none() : Option.some(Cause.squash(failure));
+    if (failure !== undefined) {
+      yield* Effect.logWarning("failed to parse settings.json, using defaults", {
+        path: settingsPath,
+        issues: Cause.pretty(failure),
+        cause: failure,
+      });
     }
     // Settings saved by a server that kept the mode in `compactIdleThreads` move
     // it to `idleCompaction`, so that switch goes to clients as a boolean. The
     // defaults gain the field too, which tells clients this server reads modes.
-    settings = withIdleCompaction(settings, globalIdleCompaction(settings));
+    let settings = withIdleCompaction(loadedSettings, globalIdleCompaction(loadedSettings));
 
     // A file that failed to decode must stay on disk for the user to repair.
     const settingsFileTrusted = Option.isNone(parseFailure);
@@ -1448,24 +1473,8 @@ const make = Effect.gen(function* () {
       }),
     );
 
-  const withSettingsSnapshot: ServerSettingsService["Service"]["withSettingsSnapshot"] = (
-    use,
-    options,
-  ) =>
-    writeSemaphore.withPermits(1)(
-      Effect.gen(function* () {
-        if (options?.requireValidFile === true) {
-          const { parseFailure } = yield* Cache.get(settingsCache, cacheKey);
-          if (Option.isSome(parseFailure))
-            return yield* new ServerSettingsError({
-              settingsPath,
-              operation: "read-file",
-              cause: parseFailure.value,
-            });
-        }
-        return yield* getMaterializedSettings.pipe(Effect.flatMap(use));
-      }),
-    );
+  const withSettingsSnapshot: ServerSettingsService["Service"]["withSettingsSnapshot"] = (use) =>
+    writeSemaphore.withPermits(1)(getMaterializedSettings.pipe(Effect.flatMap(use)));
 
   // Changes carry secrets read under the lock, so a late consumer can't pair them with a later save.
   const revalidateAndEmit = writeSemaphore.withPermits(1)(
@@ -1621,6 +1630,7 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
+    getDefaultThreadPolicySelection,
     updateSettings: (patch, options) =>
       updateAndPersistSettings(
         patch,

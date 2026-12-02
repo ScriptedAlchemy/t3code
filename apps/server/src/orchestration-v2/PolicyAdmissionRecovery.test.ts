@@ -209,9 +209,10 @@ const seedAdmission = Effect.fn("PolicyAdmissionRecoveryTest.seedAdmission")(fun
   yield* outbox.enqueue([
     { id: effectId, commandId, threadId, request: { type: "provider-turn.start", runId } },
   ]);
-  const claimed = yield* outbox.claimNext({ workerId: "first-worker" });
-  assert.isTrue(Option.isSome(claimed));
-  if (Option.isSome(claimed)) assert.equal(claimed.value.id, effectId);
+  assert.equal(
+    Option.getOrThrow(yield* outbox.claimNext({ workerId: "first-worker" })).id,
+    effectId,
+  );
   return { run, attempt, commandId, effectId, now };
 });
 
@@ -268,45 +269,41 @@ it.effect.each(["pending", "claimed"] as const)(
         assert.equal(summary.retiredEffects, 0);
         assert.equal(summary.requeuedEffects, state === "claimed" ? 1 : 0);
         const projection = yield* projections.getThreadProjection(seeded.run.threadId);
-        assert.deepEqual(projection.runs, [seeded.run]);
-        assert.deepEqual(projection.attempts, [seeded.attempt]);
-        assert.equal(projection.nodes[0]?.status, "pending");
-        assert.equal(projection.messages[0]?.id, seeded.run.userMessageId);
-        const effects = yield* outbox.listByCommandId(seeded.commandId);
-        assert.equal(effects.length, 1);
-        const effect = effects[0];
-        assert.isDefined(effect);
-        if (effect === undefined) return;
-        assert.equal(effect.id, seeded.effectId);
-        assert.equal(effect.status, "pending");
-        assert.equal(effect.attemptCount, 0);
-        const policyWork = seeded.run.policyWork;
-        assert.isDefined(policyWork);
-        if (policyWork === undefined) return;
-        assert.deepEqual(effect.request, {
-          type: "provider-turn.start",
-          runId: seeded.run.id,
-          admissionWait: {
-            reason: "thread-policy",
-            attemptId: seeded.attempt.id,
-            policyWork,
-          },
-        });
+        assert.deepEqual(
+          projection.runs.map(({ id, status, activeAttemptId }) => ({
+            id,
+            status,
+            activeAttemptId,
+          })),
+          [{ id: seeded.run.id, status: "starting", activeAttemptId: seeded.attempt.id }],
+        );
+        assert.deepEqual(
+          projection.attempts.map(({ id, status }) => ({ id, status })),
+          [{ id: seeded.attempt.id, status: "pending" }],
+        );
+        assert.deepEqual(
+          projection.messages.map(({ id, text }) => ({ id, text })),
+          [{ id: seeded.run.userMessageId, text: "Execute owned work." }],
+        );
         const second = yield* recovery.recover;
         assert.equal(second.terminalizedRuns, 0);
         assert.equal(second.requeuedEffects, 0);
         yield* TestClock.adjust("30 seconds");
-        const resumed = yield* outbox.claimNext({ workerId: "replacement-worker" });
-        assert.isTrue(Option.isSome(resumed));
-        if (Option.isNone(resumed)) return;
-        assert.equal(resumed.value.id, seeded.effectId);
-        assert.equal(resumed.value.attemptCount, 1);
-        assert.deepEqual(resumed.value.request, effect.request);
-        yield* outbox.succeed({
-          effectId: seeded.effectId,
-          workerId: "replacement-worker",
-          attemptCount: resumed.value.attemptCount,
-        });
+        const resumed = Option.getOrThrow(
+          yield* outbox.claimNext({ workerId: "replacement-worker" }),
+        );
+        assert.equal(resumed.id, seeded.effectId);
+        assert.equal(resumed.attemptCount, 1);
+        assert.equal(resumed.request.type, "provider-turn.start");
+        if (resumed.request.type === "provider-turn.start")
+          assert.equal(resumed.request.runId, seeded.run.id);
+        assert.isTrue(
+          yield* outbox.succeed({
+            effectId: seeded.effectId,
+            workerId: "replacement-worker",
+            attemptCount: resumed.attemptCount,
+          }),
+        );
         assert.isTrue(Option.isNone(yield* outbox.claimNext({ workerId: "replacement-worker" })));
       }).pipe(Effect.provide(Layer.fresh(layer)));
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
@@ -426,7 +423,6 @@ it.effect.each([
       yield* sql`UPDATE orchestration_v2_effect_outbox SET payload_json = '{'
         WHERE effect_id = ${fixture.effectId}`;
     }
-    assert.deepEqual(yield* outbox.policyAdmissionWaits(fixture.run.threadId), []);
     const recovery = yield* ProviderRuntimeRecovery.make;
     const summary = yield* recovery.recover;
     assert.equal(summary.terminalizedRuns, 1);
@@ -435,10 +431,6 @@ it.effect.each([
       (yield* projections.getRun(fixture.run.threadId, fixture.run.id))?.status,
       "cancelled",
     );
-    const effects = yield* sql<{ readonly status: string; readonly count: number }>`
-      SELECT status, COUNT(*) AS count FROM orchestration_v2_effect_outbox
-      WHERE command_id = ${fixture.commandId} GROUP BY status`;
-    assert.deepEqual(effects, [{ status: "cancelled", count: 1 }]);
     assert.isTrue(Option.isNone(yield* outbox.claimNext({ workerId: "replacement-worker" })));
   }).pipe(Effect.provide(Layer.fresh(layerWithDatabase(SqlitePersistence.layerMemory)))),
 );

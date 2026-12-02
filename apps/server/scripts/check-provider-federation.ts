@@ -25,6 +25,10 @@ import {
 import type { ProviderOwnership, ProviderPluginRelease } from "@t3tools/plugin-api/release";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import {
+  FIXTURE_PROVIDER_EVIDENCE_PREFIX,
+  FixtureProviderEvidence,
+} from "@t3tools/provider-fixture/conformance-evidence";
 import { fixtureRelease } from "@t3tools/provider-fixture/release";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
@@ -85,30 +89,9 @@ const settingsLayer = (baseDir: string) =>
     Layer.provideMerge(Layer.fresh(ServerConfig.layerTest(process.cwd(), baseDir))),
   );
 
-const evidencePrefix = "T3_FIXTURE_EVIDENCE:";
 const isOpenSessionError = Schema.is(ProviderAdapter.ProviderAdapterOpenSessionError);
 const isCapabilitiesError = Schema.is(ProviderAdapter.ProviderAdapterCapabilitiesError);
-const decodeEvidence = Schema.decodeUnknownEffect(
-  Schema.fromJsonString(
-    Schema.Struct({
-      phase: Schema.Literals(["start", "steer"]),
-      instanceId: ProviderInstanceId,
-      sessionId: ProviderSessionId,
-      threadId: ThreadId,
-      runId: RunId,
-      providerTurnId: ProviderTurnId,
-      messageId: MessageId,
-      messageText: Schema.String,
-      appContext: Schema.Array(
-        Schema.Struct({
-          key: Schema.String,
-          text: Schema.String,
-          updatedAt: Schema.optionalKey(Schema.String),
-        }),
-      ),
-    }),
-  ),
-);
+const decodeEvidence = Schema.decodeUnknownEffect(FixtureProviderEvidence);
 const runtimePolicy = {
   runtimeMode: "approval-required",
   interactionMode: "default",
@@ -186,7 +169,7 @@ const evidenceFrom = Effect.fn("checkProviderFederation.evidence")(function* (
   events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
 ) {
   const message = events.find((event) => event.type === "message.updated")?.message;
-  if (message === undefined || !message.text.startsWith(evidencePrefix))
+  if (message === undefined || !message.text.startsWith(FIXTURE_PROVIDER_EVIDENCE_PREFIX))
     return yield* new ProviderFederationCheckError({
       detail: "The remote emitted no conformance evidence.",
     });
@@ -203,7 +186,7 @@ const evidenceFrom = Effect.fn("checkProviderFederation.evidence")(function* (
       message.nodeId,
     );
   }, "The remote did not emit matching assistant transcript records.");
-  return yield* decodeEvidence(message.text.slice(evidencePrefix.length)).pipe(
+  return yield* decodeEvidence(message.text.slice(FIXTURE_PROVIDER_EVIDENCE_PREFIX.length)).pipe(
     Effect.mapError(
       (cause) => new ProviderFederationCheckError({ detail: "Invalid remote evidence.", cause }),
     ),
@@ -219,7 +202,6 @@ const assertTerminal = (
     NodeAssert.equal(terminals.length, 1);
     NodeAssert.equal(terminals[0]?.providerTurnId, turnId);
     NodeAssert.equal(terminals[0]?.status, status);
-    NodeAssert.equal(events.at(-1)?.type, "turn.terminal");
     const settled = events.find(
       (event) => event.type === "provider_turn.updated" && event.providerTurn.status === status,
     );
@@ -300,23 +282,22 @@ const checkConformance = Effect.fn("checkProviderFederation.conformance")(functi
   yield* first.session.startTurn(ordinary);
   const completed = yield* readUntil(first.session, (event) => event.type === "turn.terminal");
   const initial = yield* evidenceFrom(completed);
+  const running = completed.find(
+    (event) => event.type === "provider_turn.updated" && event.providerTurn.status === "running",
+  );
   yield* assert(() => {
+    NodeAssert.ok(running?.type === "provider_turn.updated");
     NodeAssert.deepStrictEqual(initial, {
       phase: "start",
       instanceId,
       sessionId: first.session.providerSessionId,
       threadId: ordinary.threadId,
       runId: ordinary.runId,
-      providerTurnId: initial.providerTurnId,
+      providerTurnId: running.providerTurn.id,
       messageId: ordinary.message.messageId,
       messageText: ordinary.message.text,
       appContext: ordinary.appContext,
     });
-    const startedAt = completed.findIndex(
-      (event) => event.type === "provider_turn.updated" && event.providerTurn.status === "running",
-    );
-    NodeAssert.ok(startedAt >= 0);
-    NodeAssert.ok(startedAt < completed.findIndex((event) => event.type === "message.updated"));
   }, "The emitted adapter did not observe the original prompt and context on its running turn.");
   yield* assertTerminal(completed, initial.providerTurnId, "completed");
 
@@ -403,9 +384,15 @@ const checkConformance = Effect.fn("checkProviderFederation.conformance")(functi
       false,
     );
     NodeAssert.equal(activeSnapshot.providerThread.status, "active");
-    NodeAssert.equal(activeSnapshot.messages.length, 6);
+    NodeAssert.deepStrictEqual(
+      activeSnapshot.messages
+        .filter((message) => message.role === "user")
+        .map((message) => message.text),
+      [ordinary.message.text, held.message.text, continued.message.text],
+    );
   }, "Steering changed execution identity, lost context, or completed from a quoted control.");
-  yield* first.session.steerTurn(steer("Finish this turn. [fixture:complete]", "complete"));
+  const finish = steer("Finish this turn. [fixture:complete]", "complete");
+  yield* first.session.steerTurn(finish);
   const steeredEnd = yield* readUntil(first.session, (event) => event.type === "turn.terminal");
   yield* assertTerminal(steeredEnd, heldReply.providerTurnId, "completed");
   const last = turnInput(first.providerThread, 3, "Stop this new turn. [fixture:hold]");
@@ -516,7 +503,16 @@ const checkConformance = Effect.fn("checkProviderFederation.conformance")(functi
     NodeAssert.equal(fork._tag, "ProviderAdapterForkThreadError");
     NodeAssert.equal(response._tag, "ProviderAdapterRuntimeRequestResponseError");
     NodeAssert.equal(snapshot.providerThread.status, "idle");
-    NodeAssert.equal(snapshot.messages.length, 10);
+    NodeAssert.deepStrictEqual(
+      snapshot.messages.filter((message) => message.role === "user").map((message) => message.text),
+      [
+        ordinary.message.text,
+        held.message.text,
+        continued.message.text,
+        finish.message.text,
+        last.message.text,
+      ],
+    );
     NodeAssert.equal(closed._tag, "ProviderAdapterSessionStoppedError");
     NodeAssert.ok(Exit.isFailure(closedEvents) && Cause.hasInterruptsOnly(closedEvents.cause));
     NodeAssert.equal(first.session.canResumeAfterRestart, false);

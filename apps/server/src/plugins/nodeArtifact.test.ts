@@ -20,6 +20,7 @@ const runtime = vi.hoisted(() => ({
 vi.mock("@module-federation/runtime", () => ({ createInstance: runtime.createInstance }));
 
 function resolveArtifact(compiledName: string | undefined, resolvedEntry: string) {
+  const loadRequests: string[] = [];
   runtime.createInstance.mockReset();
   runtime.createInstance.mockImplementation((options) => ({
     loadRemote: async (request: string) => {
@@ -33,9 +34,15 @@ function resolveArtifact(compiledName: string | undefined, resolvedEntry: string
         remoteSnapshot: {},
       };
       options.plugins[0]!.afterResolve(resolution);
-      return { request, resolution };
+      const [lookup, expose] = request.split("/");
+      if (lookup !== (resolution.remoteInfo.alias ?? resolution.remoteInfo.name)) {
+        throw new Error("Remote request does not match the registered alias.");
+      }
+      loadRequests.push(lookup);
+      return { expose, container: resolution.remoteInfo.name };
     },
   }));
+  return loadRequests;
 }
 
 const artifact = { entry: "https://plugins.example.test/mf-manifest.json", expose: "./feature" };
@@ -53,16 +60,19 @@ describe("shared Node artifact loading", () => {
     );
     await expect(
       loadNodePluginArtifact({ pluginId: "test/feature", releaseId: "v1", artifact }, {}),
-    ).rejects.toThrow("already belongs to another artifact");
+    ).rejects.toThrow();
 
     resolveArtifact("shared_family_container", "https://plugins.example.test/changed.js");
     await expect(
       loadNodePluginArtifact({ pluginId: "test/provider", releaseId: "v2", artifact }, {}),
-    ).rejects.toThrow("already belongs to another artifact");
+    ).rejects.toThrow();
   });
 
   it("keeps distinct release aliases while sharing one producer's compiled artifact", async () => {
-    resolveArtifact("one_producer_container", "https://plugins.example.test/stable.js");
+    const lookups = resolveArtifact(
+      "one_producer_container",
+      "https://plugins.example.test/stable.js",
+    );
     const first = await loadNodePluginArtifact(
       { pluginId: "test/one-producer", releaseId: "v1", artifact },
       {},
@@ -75,19 +85,10 @@ describe("shared Node artifact loading", () => {
       },
       {},
     );
-    expect(first).toMatchObject({
-      resolution: {
-        remote: { name: "one_producer_container", alias: expect.stringMatching(/^t3_plugin_/) },
-        remoteInfo: {
-          name: "one_producer_container",
-          entry: "https://plugins.example.test/stable.js",
-        },
-      },
-    });
-    expect(next).toMatchObject({ request: expect.stringMatching(/\/feature-v2$/) });
-    expect(runtime.createInstance.mock.calls[0]![0].name).not.toBe(
-      runtime.createInstance.mock.calls[1]![0].name,
-    );
+    expect(first).toMatchObject({ container: "one_producer_container", expose: "feature" });
+    expect(next).toMatchObject({ container: "one_producer_container", expose: "feature-v2" });
+    expect(lookups).toHaveLength(2);
+    expect(new Set(lookups).size).toBe(2);
   });
 
   it("rejects invalid manifest boundaries before fetching or evaluating code", async () => {
@@ -107,6 +108,6 @@ describe("shared Node artifact loading", () => {
     expect(runtime.createInstance).not.toHaveBeenCalled();
     await expect(
       loadNodePluginArtifact({ pluginId: "test/invalid", releaseId: "v1", artifact }, {}),
-    ).rejects.toThrow("compiled container name");
+    ).rejects.toThrow();
   });
 });

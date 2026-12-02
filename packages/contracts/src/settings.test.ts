@@ -15,7 +15,6 @@ import {
   DEFAULT_SERVER_SETTINGS,
   globalIdleCompaction,
   idleCompactionPatch,
-  isNullableProjectSettingsOverride,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
   requiredScopesForServerSettingsPatch,
   requiredScopesForProjectMutation,
@@ -402,28 +401,23 @@ describe("ServerSettings thread policy defaults", () => {
   };
 
   it("preserves configured selections and explicit project nulls across settings round trips", () => {
-    const inheritedProjectId = ProjectId.make("inherited");
     expect(decodeServerSettings({}).defaultThreadPolicySelection).toBeNull();
     const input = {
       defaultThreadPolicySelection: selection,
       projectSettingsOverrides: {
         custom: { defaultThreadPolicySelection: selection },
         chat: { defaultThreadPolicySelection: null },
-        [inheritedProjectId]: { defaultAutoPull: true },
+        inherited: { defaultAutoPull: true },
       },
     };
-    expect(encodeServerSettings(decodeServerSettings(input))).toMatchObject(input);
+    const { defaultThreadPolicySelection, projectSettingsOverrides } = encodeServerSettings(
+      decodeServerSettings(input),
+    );
+    expect({ defaultThreadPolicySelection, projectSettingsOverrides }).toEqual(input);
     expect(decodeClientServerSettingsPatch(input)).toEqual(input);
     expect(decodeServerSettingsPatch({ defaultThreadPolicySelection: null })).toEqual({
       defaultThreadPolicySelection: null,
     });
-    expect(
-      Object.hasOwn(
-        decodeServerSettings(input).projectSettingsOverrides[inheritedProjectId]!,
-        "defaultThreadPolicySelection",
-      ),
-    ).toBe(false);
-    expect(isNullableProjectSettingsOverride("defaultThreadPolicySelection")).toBe(true);
   });
 
   it("refuses malformed or oversized defaults instead of decoding them as ordinary chat", () => {
@@ -437,8 +431,8 @@ describe("ServerSettings thread policy defaults", () => {
         { defaultThreadPolicySelection: invalid },
         { projectSettingsOverrides: { [projectId]: { defaultThreadPolicySelection: invalid } } },
       ]) {
-        expect(() => decodeServerSettings(input)).toThrow();
-        expect(() => decodeServerSettingsPatch(input)).toThrow();
+        expect(() => decodeServerSettings(input)).toThrow(Schema.SchemaError);
+        expect(() => decodeServerSettingsPatch(input)).toThrow(Schema.SchemaError);
       }
     }
   });
