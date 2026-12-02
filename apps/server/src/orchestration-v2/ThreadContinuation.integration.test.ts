@@ -452,6 +452,80 @@ it.effect(
 );
 
 it.effect(
+  "fails an observation whose handler a later release replaced instead of reparking it",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const store = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
+      let decisions = 0;
+      const decide: NonNullable<FeatureThreadKindImplementation["continuation"]> = () => {
+        decisions++;
+        return { type: "complete", plan: plan(1) };
+      };
+      const scope = yield* activate(decide);
+      yield* createProject;
+      const command = create("continuation-replaced-handler");
+      yield* orchestrator.dispatch(command);
+      const runId = yield* settle(command.threadId);
+      yield* Scope.close(scope, Exit.void);
+
+      // The next release routes continuations through a different handler.
+      const replaced: FeatureThreadKindDeclaration = {
+        ...declaration,
+        continuation: { ...declaration.continuation, localId: "settled-v2" } as Extract<
+          FeatureThreadKindDeclaration["continuation"],
+          { type: "plugin" }
+        >,
+      };
+      const registry = yield* ThreadPolicyRegistry.ThreadPolicyRegistry;
+      const domains = yield* DomainRegistry.DomainRegistry;
+      const nextScope = yield* Effect.acquireRelease(Scope.make(), (owned) =>
+        Scope.close(owned, Exit.void),
+      );
+      yield* registry.configure({
+        format: 1,
+        plugins: [{ enabled: true, release: { ...release, threadKinds: [replaced] } }],
+      });
+      yield* domains
+        .register({
+          pluginId: release.pluginId,
+          releaseId: release.releaseId,
+          generation: "generation-2",
+          domain,
+          isAdmitted: () => true,
+        })
+        .pipe(Scope.provide(nextScope));
+      yield* registry
+        .register({
+          pluginId: release.pluginId,
+          releaseId: release.releaseId,
+          generation: "generation-2",
+          implementation: {
+            declaration: replaced,
+            config: Schema.Struct({}),
+            routing: (input) => ({
+              type: "augment",
+              plan: plan(decodeState(input.snapshot.state).count),
+            }),
+            continuation: decide,
+          },
+          isCurrent: () => true,
+        })
+        .pipe(Scope.provide(nextScope));
+      yield* registry.finish;
+
+      assert.strictEqual(yield* ThreadPolicyContinuationWorker.processOnce("replaced-worker"), 1);
+      const record = yield* store.findByRun(command.threadId, runId);
+      assert.strictEqual(record?.status, "failed");
+      assert.strictEqual(record?.lastReason, "invalid-decision");
+      assert.strictEqual(decisions, 0);
+      // A terminal record is never claimed again.
+      assert.strictEqual(yield* ThreadPolicyContinuationWorker.processOnce("replaced-worker"), 0);
+      yield* Scope.close(nextScope, Exit.void);
+    }).pipe(Effect.provide(layerRuntime("continuation-replaced-handler"))),
+);
+
+it.effect(
   "parks missing executable code without consuming attempts and resumes after restore",
   () =>
     Effect.gen(function* () {
