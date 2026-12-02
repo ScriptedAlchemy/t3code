@@ -814,6 +814,65 @@ it.effect(
       assert.deepEqual(policy.availability, { available: false, reason: "unavailable" });
     }).pipe(Effect.provide(layerRuntime("thread-policy-queue")), Effect.scoped),
 );
+
+it.effect("a delegated child starts its own binding history at revision 1", () =>
+  Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const scope = yield* activate();
+    const parent = create("policy-delegated-parent", selection);
+    yield* orchestrator.dispatch(parent);
+    yield* orchestrator.dispatch({
+      type: "thread.policy.rebind",
+      commandId: CommandId.make("policy-delegated-parent:rebind"),
+      threadId: parent.threadId,
+      expectedBindingRevision: 1,
+      selection: BUILTIN_CHAT_POLICY_BINDING,
+    });
+    yield* orchestrator.dispatch({
+      type: "thread.policy.rebind",
+      commandId: CommandId.make("policy-delegated-parent:rebind-again"),
+      threadId: parent.threadId,
+      expectedBindingRevision: 2,
+      selection,
+    });
+    yield* orchestrator.dispatch({
+      type: "message.dispatch",
+      commandId: CommandId.make("policy-delegated-parent:message"),
+      threadId: parent.threadId,
+      createdBy: "user",
+      creationSource: "web",
+      messageId: MessageId.make("policy-delegated-parent:message"),
+      text: "Review the change with a helper",
+      attachments: [],
+      dispatchMode: { type: "start_immediately" },
+    });
+    const parentRun = (yield* orchestrator.getThreadProjection(parent.threadId)).runs.at(-1)!;
+    yield* orchestrator.dispatch({
+      type: "delegated_task.request",
+      commandId: CommandId.make("policy-delegated-parent:delegate"),
+      parentThreadId: parent.threadId,
+      parentRunId: parentRun.id,
+      parentNodeId: parentRun.rootNodeId!,
+      task: "Review the helper change",
+      modelSelection,
+      runtimeMode: "full-access",
+      interactionMode: "default",
+      createdBy: "agent",
+      creationSource: "mcp",
+    });
+    const childThreadId = (yield* orchestrator.getThreadProjection(parent.threadId)).subagents[0]!
+      .childThreadId!;
+    assert.deepEqual((yield* orchestrator.getThreadPolicy({ threadId: parent.threadId })).binding, {
+      ...selection,
+      revision: 3,
+    });
+    assert.deepEqual((yield* orchestrator.getThreadPolicy({ threadId: childThreadId })).binding, {
+      ...selection,
+      revision: 1,
+    });
+    yield* Scope.close(scope, Exit.void);
+  }).pipe(Effect.provide(layerRuntime("thread-policy-delegated")), Effect.scoped),
+);
 const liveTurnAdapter = (
   events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>,
   cwd: string,

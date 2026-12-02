@@ -42,12 +42,19 @@ describe("UI release selection", () => {
         },
       ],
     });
-    expect(() =>
-      decodeUiPluginSelection({ ...selection, selectedReplacement: "other/layout/compact" }),
-    ).toThrow(Error);
-    expect(() =>
-      decodeUiPluginSelection({ ...selection, plugins: [{ enabled: false, release: release() }] }),
-    ).toThrow(Error);
+  });
+
+  it.each([
+    ["declared by no release", { selectedReplacement: "other/layout/compact" }],
+    ["declared by a disabled plugin", { plugins: [{ enabled: false, release: release() }] }],
+  ])("drops a replacement %s so the composer keeps its built-in layout", (_, overrides) => {
+    const decoded = decodeUiPluginSelection({
+      format: 1,
+      plugins: [{ enabled: true, release: release() }],
+      selectedReplacement: "example/layout/compact",
+      ...overrides,
+    });
+    expect(decoded).not.toHaveProperty("selectedReplacement");
   });
 
   it.each([

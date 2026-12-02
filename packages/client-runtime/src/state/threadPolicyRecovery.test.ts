@@ -8,6 +8,7 @@ import {
   ThreadPolicyRefusal,
   type ThreadPolicyRebindRequest,
   type ThreadPolicyRebindResult,
+  type ThreadPolicyRecoveryResult,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -15,6 +16,8 @@ import * as Exit from "effect/Exit";
 import * as Layer from "effect/Layer";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { Atom, AtomRegistry } from "effect/reactivity";
+
+import * as EnvironmentRegistry from "../connection/registry.ts";
 
 import {
   makeThreadPolicyRecoveryStore,
@@ -45,6 +48,12 @@ const makeHarness = Effect.fn("ThreadPolicyRecovery.makeHarness")(function* (opt
     ThreadPolicyRebindResult,
     ThreadPolicyOperationError | ThreadPolicyRecoveryStorageError
   >;
+  readonly lookup?: (
+    request: ThreadPolicyRebindRequest,
+  ) => Effect.Effect<
+    ThreadPolicyRecoveryResult,
+    ThreadPolicyOperationError | ThreadPolicyRecoveryStorageError
+  >;
 }) {
   const storage = options?.storage ?? { value: null };
   const store = makeThreadPolicyRecoveryStore((next) =>
@@ -60,9 +69,25 @@ const makeHarness = Effect.fn("ThreadPolicyRecovery.makeHarness")(function* (opt
         SecureRandom.make((size) => new Uint8Array(size).fill(++randomCalls % 256)),
       ),
       Layer.succeed(ThreadPolicyRecoveryStore, store),
+      // No environment is ever followed here, so no session generation ever changes.
+      Layer.succeed(
+        EnvironmentRegistry.EnvironmentRegistry,
+        {} as EnvironmentRegistry.EnvironmentRegistry["Service"],
+      ),
     ),
   );
   const sent: ThreadPolicyRebindRequest[] = [];
+  const lookedUp: ThreadPolicyRebindRequest[] = [];
+  const lookup =
+    options?.lookup === undefined
+      ? {}
+      : {
+          lookup: (_registry: AtomRegistry.AtomRegistry, request: ThreadPolicyRebindRequest) =>
+            Effect.suspend(() => {
+              lookedUp.push(request);
+              return options.lookup!(request);
+            }),
+        };
   const recovery = createThreadPolicyRecovery({
     runtime,
     send: (_registry, request) =>
@@ -70,10 +95,11 @@ const makeHarness = Effect.fn("ThreadPolicyRecovery.makeHarness")(function* (opt
         sent.push(request);
         return options?.send?.(request) ?? Effect.succeed(committed(request));
       }),
+    ...lookup,
   });
   const registry = AtomRegistry.make();
   yield* Effect.addFinalizer(() => Effect.sync(() => registry.dispose()));
-  return { registry, recovery, sent, store };
+  return { registry, recovery, sent, lookedUp, store };
 });
 
 const input = (expectedBindingRevision = 1) => ({
@@ -145,6 +171,79 @@ describe("thread policy recovery", () => {
       expect(retry.status).toBe("committed");
       expect(h.sent.map((request) => request.expectedBindingRevision)).toEqual([1, 2]);
       expect(h.sent[1]?.commandId).not.toBe(h.sent[0]?.commandId);
+    }),
+  );
+
+  it.effect("a reconnect settles a pending reset by its receipt without resending it", () =>
+    Effect.gen(function* () {
+      const storage = { value: null as string | null };
+      const socketClosed = new Error("socket closed before the reply");
+      const first = yield* makeHarness({
+        storage,
+        send: () => Effect.die(socketClosed),
+      });
+      yield* Effect.exit(first.recovery.recover.run(first.registry, input()));
+      expect(yield* first.store.update((stored) => stored)).toHaveLength(1);
+
+      const second = yield* makeHarness({
+        storage,
+        randomSeed: 20,
+        lookup: (request) =>
+          Effect.succeed({
+            status: "committed",
+            commandId: request.commandId,
+            binding: { ...BUILTIN_CHAT_POLICY_BINDING, revision: 2 },
+            sequence: 7,
+          }),
+      });
+      const pending = second.recovery.pendingAtom({
+        environmentId: ENVIRONMENT_ID,
+        threadId: THREAD_ID,
+      });
+      // Mounting the pending state is what a shown notice does; the reconnect runs under it.
+      const unmount = second.registry.mount(pending);
+      yield* Effect.addFinalizer(() => Effect.sync(unmount));
+      yield* Effect.yieldNow;
+      expect(second.lookedUp).toEqual(first.sent);
+      expect(second.sent).toEqual([]);
+      expect(second.registry.get(pending)).toBeNull();
+      expect(yield* second.store.update((stored) => stored)).toEqual([]);
+    }),
+  );
+
+  it.effect("a reconnect keeps a pending reset whose receipt is still missing", () =>
+    Effect.gen(function* () {
+      const storage = { value: null as string | null };
+      const first = yield* makeHarness({
+        storage,
+        send: () => Effect.die(new Error("socket closed before the reply")),
+      });
+      yield* Effect.exit(first.recovery.recover.run(first.registry, input()));
+      const second = yield* makeHarness({
+        storage,
+        randomSeed: 20,
+        lookup: (request) => Effect.succeed({ status: "missing", commandId: request.commandId }),
+      });
+      const pending = second.recovery.pendingAtom({
+        environmentId: ENVIRONMENT_ID,
+        threadId: THREAD_ID,
+      });
+      const unmount = second.registry.mount(pending);
+      yield* Effect.addFinalizer(() => Effect.sync(unmount));
+      yield* Effect.yieldNow;
+      expect(second.lookedUp).toEqual(first.sent);
+      expect(second.sent).toEqual([]);
+      expect(second.registry.get(pending)).toEqual(first.sent[0]);
+      expect(yield* second.store.update((stored) => stored)).toEqual(first.sent);
+    }),
+  );
+
+  it.effect("a reconnect with nothing pending makes no request", () =>
+    Effect.gen(function* () {
+      const h = yield* makeHarness();
+      yield* h.recovery.settleOnReconnect.run(h.registry, { environmentId: ENVIRONMENT_ID });
+      expect(h.lookedUp).toEqual([]);
+      expect(h.sent).toEqual([]);
     }),
   );
 });
