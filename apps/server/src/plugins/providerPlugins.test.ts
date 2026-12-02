@@ -89,8 +89,29 @@ describe("provider plugin loading", () => {
           pluginId: selected.pluginId,
           localId: "fixture",
           driverKind: fixtureKind,
+          secretFields: [],
         });
       }),
+  );
+
+  it.effect.each<[string, string]>([
+    ["127.0.0.1", "http://127.0.0.1:3111/fixture/v1/mf-manifest.json"],
+    ["localhost", "http://localhost:3111/fixture/v1/mf-manifest.json"],
+    ["[::1]", "http://[::1]:3111/fixture/v1/mf-manifest.json"],
+  ])("loads a plain HTTP manifest from loopback at %s", ([, loopbackEntry]) =>
+    Effect.gen(function* () {
+      const selected = release({
+        artifacts: {
+          ...release().artifacts,
+          node: { entry: loopbackEntry, expose: "./provider" },
+        },
+      });
+      const catalog = yield* loadProviderPlugins(selection(selected), () =>
+        Promise.resolve(remote(selected)),
+      );
+      expect(catalog.drivers.map(({ driverKind }) => driverKind)).toContain("fixtureProvider");
+      expect(catalog.providerPlugins[0]?.available).toBe(true);
+    }),
   );
 
   it.effect.each([
@@ -114,6 +135,24 @@ describe("provider plugin loading", () => {
             entry: "https://user:password@example.test/mf-manifest.json",
             expose: "./provider",
           },
+        },
+      }),
+    ],
+    [
+      "public HTTP manifest",
+      release({
+        artifacts: {
+          ...release().artifacts,
+          node: { entry: "http://plugins.example.test/mf-manifest.json", expose: "./provider" },
+        },
+      }),
+    ],
+    [
+      "private-network HTTP manifest",
+      release({
+        artifacts: {
+          ...release().artifacts,
+          node: { entry: "http://192.168.1.20:3111/mf-manifest.json", expose: "./provider" },
         },
       }),
     ],

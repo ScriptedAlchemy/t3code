@@ -393,6 +393,7 @@ overrides:
   yaml: ^2.9.0
   '@vercel/routing-utils>path-to-regexp': 6.3.0
   '@vercel/config>zod': 4.6.7
+  '@rspack/core': 2.3.4
 
 packageExtensionsChecksum: sha256-sOwfCxQ17OhFysHbDHotv94P7JKS/3BPThol+bv4jwo=
 
@@ -5531,7 +5532,7 @@ packages:
   '@module-federation/rspack@2.9.4':
     resolution: {integrity: sha512-UHMma0QU2jB/PnePSnx/7/SHAlHBWGTUCqGHFNfKBk+fVh9zd7Z7jzi5m6EypXmjk3XkqxFGgbZNpr3qjaT6Og==}
     peerDependencies:
-      '@rspack/core': ^0.7.0 || ^1.0.0 || ^2.0.0-0
+      '@rspack/core': 2.3.4
       typescript: ^4.9.0 || ^5.0.0 || ^6.0.0 || ^7.0.0
       vue-tsc: '>=1.0.24'
     peerDependenciesMeta:

@@ -227,6 +227,8 @@ export class PluginSubscriptionError extends Schema.TaggedError<
     "invalid-input",
     "invalid-scope",
     "forbidden",
+    /** The snapshot alone exceeds one frame; shrink the domain and resubscribe. */
+    "oversized",
     "internal",
   ]),
   retryable: Schema.Boolean,

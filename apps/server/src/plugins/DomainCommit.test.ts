@@ -36,9 +36,9 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
-import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -94,12 +94,16 @@ const taskDeclaration = {
 
 function domain(
   onDecision: (input: FeatureDomainDecisionInput<typeof CommandInput.Type>) => void = () => {},
+  extraCommands: Record<string, () => Result.Result<FeatureDomainPlan, never>> = {},
 ): FeatureDomainImplementation {
   return {
     declaration: {
       localId: domainId,
       stateVersion: 1,
-      commands: [{ localId: "record", version: "1" }],
+      commands: [
+        { localId: "record", version: "1" },
+        ...Object.keys(extraCommands).map((localId) => ({ localId, version: "1" })),
+      ],
       events: [{ localId: "recorded", version: 1 }],
       tasks: [taskDeclaration],
     },
@@ -142,6 +146,16 @@ function domain(
           } satisfies FeatureDomainPlan);
         },
       }),
+      ...Object.entries(extraCommands).map(([localId, decide]) =>
+        defineFeatureDomainCommand({
+          localId,
+          version: "1",
+          input: Schema.Struct({}),
+          output: Counter,
+          error: Schema.Never,
+          decide,
+        }),
+      ),
     ],
     events: [{ localId: "recorded", version: 1, payload: Counter }],
     tasks: [
@@ -376,6 +390,7 @@ const claimTask = (workerId = "domain-worker") =>
     }
     const claim: FeatureTaskClaim = {
       taskId: task.id,
+      commandId: task.commandId,
       workerId,
       attempt: task.attemptCount,
       pluginId: task.request.pluginId,
@@ -1083,6 +1098,56 @@ describe("domain command transactions", () => {
       expect(yield* readOutcome("cross-project", "wrong-environment")).toEqual(before);
     }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
+
+  it.effect("lets a thread drop its relation to a deleted thread", () =>
+    Effect.gen(function* () {
+      const commits = yield* DomainCommit.DomainCommit;
+      const sink = yield* EventSink.EventSinkV2;
+      const related = thread(relatedThreadId);
+      yield* register(
+        domain(() => {}, {
+          remove: () =>
+            Result.succeed({
+              state: { count: 0 },
+              events: [],
+              intents: [{ type: "relation.remove", localId: "related" }],
+              jobs: [],
+              result: { count: 0 },
+            } satisfies FeatureDomainPlan),
+        }),
+      );
+      yield* seedThreads;
+      yield* commits.execute(command("relate"), principal);
+      expect(yield* commits.snapshot({ pluginId, domainId, scope })).toMatchObject({
+        relations: [{ localId: "related", targetThreadId: relatedThreadId }],
+      });
+      yield* sink.commitCommand({
+        commandId: CommandId.make("delete-related"),
+        threadId: relatedThreadId,
+        commandType: "thread.delete",
+        acceptedAt: now,
+        events: [
+          {
+            id: EventId.make("deleted:related"),
+            type: "thread.deleted",
+            threadId: relatedThreadId,
+            providerInstanceId: related.providerInstanceId,
+            occurredAt: now,
+            payload: { ...related, deletedAt: now, updatedAt: now },
+          },
+        ],
+        effects: [],
+      });
+      const reply = yield* commits.execute(
+        command("drop-relation", {}, { commandName: "remove", commandVersion: "1" }),
+        principal,
+      );
+      expect(reply.replayed).toBe(false);
+      expect(yield* commits.snapshot({ pluginId, domainId, scope })).toMatchObject({
+        relations: [],
+      });
+    }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
 });
 
 describe("durable domain tasks", () => {
@@ -1618,6 +1683,59 @@ describe("durable domain tasks", () => {
           }),
         ).toBe(false);
         expect(yield* readOutcome("running", "pending", "unrelated")).toEqual(stoppedOutcome);
+      }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
+
+  it.effect(
+    "commits the plan of a task whose key is reused after its previous run was pruned",
+    () =>
+      Effect.gen(function* () {
+        const commits = yield* DomainCommit.DomainCommit;
+        const registry = yield* TaskRegistry.TaskRegistry;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const sql = yield* SqlClient.SqlClient;
+        yield* registry.register(yield* register());
+        yield* seedThreads;
+        yield* commits.execute(command("first"), principal);
+        const firstClaim = yield* claimTask();
+        const firstPreparation = yield* commits.prepareTask(firstClaim);
+        expect(
+          yield* commits.completeTask({
+            ...firstPreparation,
+            claim: firstClaim,
+            plan: completionPlan(firstPreparation.snapshot, "First run"),
+          }),
+        ).toBe(true);
+        expect(Option.getOrThrow(yield* outbox.get(firstClaim.taskId)).status).toBe("succeeded");
+
+        // Settled effects are pruned once their retention elapses.
+        yield* sql`DELETE FROM orchestration_v2_effect_outbox WHERE effect_id = ${firstClaim.taskId}`;
+        expect(Option.isNone(yield* outbox.get(firstClaim.taskId))).toBe(true);
+
+        yield* commits.execute(command("second", { taskKey: "first" }), principal);
+        const secondClaim = yield* claimTask();
+        expect(secondClaim.taskId).toBe(firstClaim.taskId);
+        const secondPreparation = yield* commits.prepareTask(secondClaim);
+        expect(
+          yield* commits.completeTask({
+            ...secondPreparation,
+            claim: secondClaim,
+            plan: completionPlan(secondPreparation.snapshot, "Second run"),
+          }),
+        ).toBe(true);
+        const afterSecond = yield* readOutcome("first", "second");
+        const snapshot = Option.getOrThrow(Option.fromNullishOr(afterSecond.snapshot));
+        const notices = afterSecond.events
+          .map(({ event }) => event)
+          .filter((event) => event.type === "turn-item.updated")
+          .map((event) => (event.payload as { message: string }).message);
+        expect({
+          revision: snapshot.revision,
+          notices,
+        }).toEqual({
+          revision: 4,
+          notices: ["Notice first", "First run", "Notice second", "Second run"],
+        });
       }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
 });

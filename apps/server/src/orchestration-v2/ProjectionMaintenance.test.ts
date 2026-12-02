@@ -535,6 +535,49 @@ it.effect("a deleted thread keeps only its tombstone", () =>
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("a deleted thread purges its plugin context delivery journal", () =>
+  Effect.gen(function* () {
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const now = yield* DateTime.now;
+    const deleted = makeThread(ThreadId.make("thread:purge-deliveries"), now);
+    const live = makeThread(ThreadId.make("thread:keep-deliveries"), now);
+    yield* writeThread(deleted, now);
+    yield* writeThread(live, now);
+    const sql = yield* SqlClient.SqlClient;
+    const prompt = "secret prompt in thread:purge-deliveries";
+    const insertDelivery = (threadId: ThreadId, deliveryId: string, text: string) => sql`
+      INSERT INTO plugin_context_deliveries
+        (delivery_id, request_key, environment_id, project_id, thread_id, request_json, plan_json,
+         plan_digest, status, created_at, updated_at)
+      VALUES (${deliveryId}, ${`key:${deliveryId}`}, 'environment:purge', ${`project:${threadId}`},
+        ${threadId}, ${JSON.stringify({ text })}, '[]', 'digest', 'accepted',
+        '2026-11-01T00:00:00.000Z', '2026-11-01T00:00:00.000Z')
+    `;
+    yield* insertDelivery(deleted.id, "delivery:purge", prompt);
+    yield* insertDelivery(live.id, "delivery:keep", "live prompt in thread:keep-deliveries");
+    const journalCount = () =>
+      Effect.flatMap(
+        SqlClient.SqlClient,
+        (client) => client<{ readonly count: number }>`
+          SELECT COUNT(*) AS count FROM plugin_context_deliveries WHERE thread_id = ${deleted.id}
+        `,
+      ).pipe(Effect.map((rows) => rows[0]?.count ?? 0));
+
+    yield* deleteThread(deleted, now);
+    assert.isAbove(yield* maintenance.purgeDeletedThread(deleted.id), 0);
+
+    assert.equal(yield* journalCount(), 0);
+    const leaked = yield* sql<{ readonly count: number }>`
+      SELECT COUNT(*) AS count FROM plugin_context_deliveries WHERE request_json LIKE ${`%${prompt}%`}
+    `;
+    assert.equal(leaked[0]?.count, 0);
+    const kept = yield* sql<{ readonly count: number }>`
+      SELECT COUNT(*) AS count FROM plugin_context_deliveries WHERE thread_id = ${live.id}
+    `;
+    assert.equal(kept[0]?.count, 1);
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("a deleted run-fork source stays until its last live fork is deleted", () =>
   Effect.gen(function* () {
     const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
