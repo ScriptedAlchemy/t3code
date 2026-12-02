@@ -554,14 +554,20 @@ const make = Effect.gen(function* () {
         Effect.onExit((exit) => {
           if (input.onEnd === undefined) return Effect.void;
           const failure = Exit.isFailure(exit) ? Cause.findErrorOption(exit.cause) : Option.none();
-          const end = Exit.isSuccess(exit)
-            ? "used"
-            : Option.isSome(failure) &&
-                failure.value._tag === "SecretRequestError" &&
-                failure.value.reason === "ref_expired"
-              ? "expired"
-              : "revoked";
-          return input.onEnd(end);
+          const expired = (error: unknown): boolean =>
+            typeof error === "object" &&
+            error !== null &&
+            "_tag" in error &&
+            error._tag === "SecretRequestError" &&
+            "reason" in error &&
+            error.reason === "ref_expired";
+          return input.onEnd(
+            Exit.isSuccess(exit)
+              ? "used"
+              : Option.isSome(failure) && expired(failure.value)
+                ? "expired"
+                : "revoked",
+          );
         }),
         Effect.ensuring(
           Effect.sync(() => {
