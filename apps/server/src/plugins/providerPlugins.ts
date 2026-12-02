@@ -10,6 +10,7 @@ import {
   decodeProviderPluginSelection,
   planProviderOwnership,
   validateProviderPluginIdentity,
+  validateManifestUrl,
   validateProviderReleaseCompatibility,
   type ProviderOwnership,
   type ProviderPluginRelease,
@@ -22,7 +23,7 @@ import * as Effect from "effect/Effect";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
-import { rememberProviderSecretFields } from "../settingsSecrets.ts";
+import { providerSecretFieldsOf, rememberProviderSecretFields } from "../settingsSecrets.ts";
 import {
   BUILT_IN_DRIVERS,
   BUILT_IN_USAGE_DRIVERS,
@@ -137,12 +138,9 @@ const loadRelease = Effect.fn("ProviderPlugins.loadRelease")(function* (
   yield* Effect.try({
     try: () => {
       validateProviderReleaseCompatibility(release, providerHostCompatibility);
-      const url = new URL(release.artifacts.node.entry);
-      if (url.protocol !== "http:" && url.protocol !== "https:") {
-        throw new Error("Node provider artifacts require HTTP or HTTPS manifests.");
-      }
-      if (url.username || url.password || url.hash) {
-        throw new Error("Provider manifest URLs cannot contain credentials or fragments.");
+      validateManifestUrl(release.artifacts.node.entry);
+      if (new URL(release.artifacts.node.entry).hash) {
+        throw new Error("Provider manifest URLs cannot contain fragments.");
       }
     },
     catch: (cause) => new ProviderPluginError({ stage: "compatibility", cause }),
@@ -208,6 +206,7 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
     BUILT_IN_USAGE_DRIVERS.map((driver, order) => [driver.driverKind, { driver, order }]),
   );
   const providerPlugins: Array<ServerProviderPlugin> = [];
+  const secretFields = new Map<string, ReadonlyArray<string>>();
 
   for (const { enabled, release } of selection.plugins) {
     const driverKinds = release.providers.map(({ driverKind }) => driverKind);
@@ -229,7 +228,9 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
     if (contribution !== undefined) {
       for (const { localId, driver } of contribution.providers) {
         const declaration = release.providers.find((provider) => provider.localId === localId)!;
-        rememberProviderSecretFields(driver.driverKind, driver.configSchema);
+        const fields = providerSecretFieldsOf(driver.configSchema);
+        rememberProviderSecretFields(driver.driverKind, fields);
+        secretFields.set(driver.driverKind, fields);
         drivers.set(driver.driverKind, { driver, order: declaration.driverOrder });
         if (declaration.usageOrder !== undefined) {
           usageDrivers.set(driver.driverKind, { driver, order: declaration.usageOrder });
@@ -270,6 +271,10 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
     drivers: ordered(drivers),
     usageDrivers: ordered(usageDrivers),
     providerPlugins: Object.freeze(providerPlugins),
-    owners,
+    // Owners carry what the loaded artifact declared, so the ledger outlives the artifact.
+    owners: owners.map((owner) => {
+      const fields = secretFields.get(owner.driverKind);
+      return fields === undefined ? owner : Object.freeze({ ...owner, secretFields: fields });
+    }),
   };
 });
