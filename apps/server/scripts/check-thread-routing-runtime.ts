@@ -700,12 +700,42 @@ export const checkThreadRoutingRuntime = Effect.gen(function* () {
       NodeAssert.equal(replayInterrupt.replayed, true);
       NodeAssert.equal(replayInterrupt.sequence, interrupted.sequence);
     });
+    const approvalSource = {
+      ...enqueue,
+      commandId: CommandId.make("thread-routing-proof:queue-for-approval"),
+      messageId: MessageId.make("thread-routing-proof:queue-for-approval"),
+      text: "test-approval",
+    };
+    const beforeProposal = yield* orchestrator.getThreadProjection(threadId);
+    yield* orchestrator.dispatch(approvalSource);
+    const pending = yield* orchestrator.listThreadPolicyApprovals(
+      { scope: domainIdentity.scope },
+      policyScopes,
+    );
+    const afterProposal = yield* orchestrator.getThreadProjection(threadId);
+    yield* assert("queued-approval-is-inert-while-the-parent-is-active", () => {
+      NodeAssert.equal(pending.length, 1);
+      NodeAssert.equal(pending[0]?.sourceCommandId, approvalSource.commandId);
+      NodeAssert.equal(pending[0]?.status, "pending");
+      NodeAssert.deepStrictEqual(afterProposal.runs, beforeProposal.runs);
+      NodeAssert.deepStrictEqual(afterProposal.messages, beforeProposal.messages);
+      NodeAssert.deepStrictEqual(afterProposal.subagents, beforeProposal.subagents);
+    });
     const stop = {
       type: "thread.stop",
       commandId: CommandId.make("thread-routing-proof:live-stop"),
       threadId,
     } as const satisfies OrchestrationV2Command;
     yield* orchestrator.dispatch(stop);
+    const stoppedApprovals = yield* orchestrator.listThreadPolicyApprovals(
+      { scope: domainIdentity.scope },
+      policyScopes,
+    );
+    yield* assert("stop-cancels-the-queued-proposal", () => {
+      NodeAssert.equal(stoppedApprovals.length, 1);
+      NodeAssert.equal(stoppedApprovals[0]?.id, pending[0]?.id);
+      NodeAssert.equal(stoppedApprovals[0]?.status, "cancelled");
+    });
     const stopping = yield* worker.drain().pipe(Effect.forkScoped);
     yield* Deferred.await(stopReached);
     const lateUserMessageId = MessageId.make("thread-routing-proof:late-child-user");
