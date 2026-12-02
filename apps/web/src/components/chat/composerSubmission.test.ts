@@ -346,6 +346,39 @@ describe("submitComposerDraft", () => {
     expect(onSend).toHaveBeenCalledOnce();
   });
 
+  it("validates the attachments the send dispatches with, not only those present at validation", () => {
+    // An image finished compressing after the render the validator saw; the draft store, which
+    // the host dispatches from, already holds it.
+    const attachmentsInDraft = 1;
+    const validatedCounts: number[] = [];
+    const onSend = vi.fn();
+    const extension = {
+      snapshot: { ...extensionSnapshot, attachmentCount: 0 },
+      registry: {
+        validate: (intent: ComposerIntent) => {
+          validatedCounts.push(intent.snapshot.attachmentCount);
+          return intent.snapshot.attachmentCount > 0
+            ? ({ decision: "reject", message: "Attachments need review." } as const)
+            : ({ decision: "allow" } as const);
+        },
+      },
+    };
+    const result = submitComposerDraft({
+      prompt: "Send this draft",
+      submissionTarget: "provider-turn",
+      event: undefined,
+      extension,
+      // The host reads the draft's attachments when it dispatches.
+      readAttachmentCount: () => attachmentsInDraft,
+      onSend,
+    });
+    expect(result.didDispatch).toBe(false);
+    expect(result.validationMessage).toBe("Attachments need review.");
+    expect(onSend).not.toHaveBeenCalled();
+    // Validated once, against the attachments the host would actually dispatch.
+    expect(validatedCounts).toEqual([1]);
+  });
+
   it("keeps the host input limit authoritative before extension validation", () => {
     const validate = vi.fn(() => ({ decision: "allow" }) as const);
     const onSend = vi.fn();
