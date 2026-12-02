@@ -176,7 +176,7 @@ function setup() {
 }
 
 describe("AddProviderInstanceDialog environment routing", () => {
-  it("selects an unknown provider by its exact accessible label and opens its schema", async () => {
+  it("creates an unknown provider using the settings in its contributed form", async () => {
     setup();
     await using _screen = await render(dialog());
     await click("Show more");
@@ -188,7 +188,16 @@ describe("AddProviderInstanceDialog environment routing", () => {
     const endpoint = page.getByRole("textbox", { name: "Endpoint", exact: true });
     await expect.element(endpoint).toBeVisible();
     await userEvent.fill(endpoint, "fixture://account");
-    await expect.element(endpoint).toHaveValue("fixture://account");
+    await userEvent.click(page.getByRole("button", { name: "Add instance", exact: true }));
+    expect(settingsHooks.mutate).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        operation: "create",
+        instance: expect.objectContaining({
+          driver: "federationFixture",
+          config: expect.objectContaining({ endpoint: "fixture://account" }),
+        }),
+      }),
+    );
   });
 
   it("keeps other drivers available while a selected plugin awaits a compatible device", async () => {
@@ -205,8 +214,10 @@ describe("AddProviderInstanceDialog environment routing", () => {
     ]);
     try {
       await using _screen = await render(dialog());
-      expect(radio("Grok")).toBeUndefined();
-      expect(radio("Codex")).toBeDefined();
+      await expect
+        .element(page.getByRole("radio", { name: "Grok", exact: true }))
+        .not.toBeInTheDocument();
+      await expect.element(page.getByRole("radio", { name: "Codex", exact: true })).toBeVisible();
       await click("Configure manually");
       await click("Next");
       await click("Add instance");

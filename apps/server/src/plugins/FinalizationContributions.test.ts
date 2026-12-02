@@ -410,20 +410,29 @@ it.effect.each([
     assert.equal((yield* projections.getRun(threadId, initial.id))?.checkpointId, checkpointId);
     const tasks = yield* pending;
     assert.equal(tasks.length, 2);
+    const utf8 = new TextEncoder();
     for (const { payload } of tasks) {
       assert.isTrue(isPluginJson(payload));
-      assert.isAtMost(
-        new TextEncoder().encode(JSON.stringify(payload)).byteLength,
-        PLUGIN_OPERATION_MAX_BYTES,
-      );
+      assert.isAtMost(utf8.encode(JSON.stringify(payload)).byteLength, PLUGIN_OPERATION_MAX_BYTES);
       assert.isAtMost(payload.resultText.length, FEATURE_FINALIZATION_RESULT_MAX_LENGTH);
       assert.isTrue(payload.resultTruncated);
       assert.isBelow(payload.resultText.length, sample.text.length);
       assert.isTrue(sample.text.startsWith(payload.resultText));
-      assert.equal(
-        new TextDecoder().decode(new TextEncoder().encode(payload.resultText)),
-        payload.resultText,
+      assert.equal(new TextDecoder().decode(utf8.encode(payload.resultText)), payload.resultText);
+      const nextCharacter = String.fromCodePoint(
+        sample.text.codePointAt(payload.resultText.length)!,
       );
+      if (
+        payload.resultText.length + nextCharacter.length <=
+        FEATURE_FINALIZATION_RESULT_MAX_LENGTH
+      ) {
+        assert.isAbove(
+          utf8.encode(
+            JSON.stringify({ ...payload, resultText: payload.resultText + nextCharacter }),
+          ).byteLength,
+          PLUGIN_OPERATION_MAX_BYTES,
+        );
+      }
     }
   }).pipe(Effect.provide(testLayer())),
 );
@@ -517,7 +526,6 @@ it.effect(
       const contributions = yield* FinalizationContributions.FinalizationContributions;
       const sink = yield* EventSink.EventSinkV2;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
-      const sql = yield* SqlClient.SqlClient;
       yield* seed;
       yield* contributions.install(release, () => true);
       const reloaded = yield* FinalizationContributions.FinalizationContributions.pipe(
@@ -532,10 +540,6 @@ it.effect(
           { enabled: true, release: unknown },
         ],
       });
-      assert.deepEqual(
-        yield* sql`SELECT plugin_id FROM plugin_finalization_definitions WHERE plugin_id = ${unknown.pluginId}`,
-        [],
-      );
       const complete = run(
         "run:without-code",
         "completed",
@@ -544,7 +548,13 @@ it.effect(
       yield* sink.write({ events: [runEvent("without-code", complete, "run.created")] });
       const tasks = yield* pending;
       assert.equal(tasks.length, 2);
-      assert.isTrue(tasks.every(({ request }) => request.releaseId === selected.releaseId));
+      assert.deepEqual(
+        tasks.map(({ request }) => ({ pluginId: request.pluginId, releaseId: request.releaseId })),
+        [
+          { pluginId: release.pluginId, releaseId: selected.releaseId },
+          { pluginId: release.pluginId, releaseId: selected.releaseId },
+        ],
+      );
       assert.isTrue(
         Option.isNone(yield* outbox.claimNext({ workerId: "absent-worker", pluginTasks: [] })),
       );
@@ -597,9 +607,9 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const contributions = yield* FinalizationContributions.FinalizationContributions;
-      const sql = yield* SqlClient.SqlClient;
+      const sink = yield* EventSink.EventSinkV2;
+      yield* seed;
       yield* contributions.install(release, () => true);
-      const before = yield* sql`SELECT * FROM plugin_finalization_definitions ORDER BY local_id`;
       const changed: FeaturePluginRelease = {
         ...release,
         releaseId: "fixture-v2",
@@ -607,14 +617,24 @@ it.effect(
       };
       const incompatible = yield* contributions.install(changed, () => true).pipe(Effect.flip);
       assert.equal(incompatible.reason, "incompatible");
+      const completed = run("run:original-definition", "completed");
+      yield* sink.write({ events: [runEvent("original-definition", completed, "run.created")] });
       assert.deepEqual(
-        yield* sql`SELECT * FROM plugin_finalization_definitions ORDER BY local_id`,
-        before,
+        (yield* pending).map(({ payload, request }) => ({
+          runId: payload.runId,
+          releaseId: request.releaseId,
+          maxAttempts: request.policy.maxAttempts,
+        })),
+        [{ runId: completed.id, releaseId: release.releaseId, maxAttempts: 3 }],
       );
       yield* contributions.reconcile({ format: 1, plugins: [{ enabled: true, release: changed }] });
+      const suppressed = run("run:incompatible-definition", "completed", null, 2);
+      yield* sink.write({
+        events: [runEvent("incompatible-definition", suppressed, "run.created")],
+      });
       assert.deepEqual(
-        yield* sql`SELECT local_id FROM plugin_finalization_definitions WHERE enabled = 1`,
-        [],
+        (yield* pending).map(({ payload }) => payload.runId),
+        [completed.id],
       );
     }).pipe(Effect.provide(testLayer())),
 );
@@ -624,24 +644,28 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const contributions = yield* FinalizationContributions.FinalizationContributions;
-      const sql = yield* SqlClient.SqlClient;
+      const sink = yield* EventSink.EventSinkV2;
+      yield* seed;
       const closed = yield* contributions.install(release, () => false).pipe(Effect.flip);
       assert.equal(closed.reason, "unavailable");
-      assert.deepEqual(yield* sql`SELECT * FROM plugin_finalization_definitions`, []);
+      const blocked = run("run:closed", "completed");
+      yield* sink.write({ events: [runEvent("closed", blocked, "run.created")] });
+      assert.deepEqual(yield* pending, []);
       yield* contributions.install(release, () => true);
-      const before = yield* sql`SELECT * FROM plugin_finalization_definitions ORDER BY local_id`;
-      let checks = 0;
+      let active = true;
       const interrupted = yield* contributions
         .install({ ...release, releaseId: "not-admitted" }, () => {
-          checks++;
-          return checks === 1;
+          const wasActive = active;
+          active = false;
+          return wasActive;
         })
         .pipe(Effect.flip);
-      assert.equal(checks, 2);
       assert.equal(interrupted.reason, "unavailable");
+      const retained = run("run:retained", "completed", null, 2);
+      yield* sink.write({ events: [runEvent("retained", retained, "run.created")] });
       assert.deepEqual(
-        yield* sql`SELECT * FROM plugin_finalization_definitions ORDER BY local_id`,
-        before,
+        (yield* pending).map(({ payload, request }) => [payload.runId, request.releaseId]),
+        [[retained.id, release.releaseId]],
       );
     }).pipe(Effect.provide(testLayer())),
 );
