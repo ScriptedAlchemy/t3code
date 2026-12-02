@@ -7,6 +7,7 @@ import {
   CommandId,
   ContextTransferId,
   EventId,
+  NodeId,
   ProjectId,
   ThreadId,
   ThreadPolicyOperationError,
@@ -21,9 +22,11 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -38,11 +41,13 @@ import * as DocumentText from "../provider/DocumentText.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as TerminalManager from "../terminal/Manager.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PolicyApproval from "./PolicyApproval.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
+import { makeControlledProvider } from "./testkit/ControlledProvider.ts";
 import {
   activate,
   create,
@@ -52,6 +57,8 @@ import {
   layerRuntime,
   plan,
   providerInstanceId,
+  awaitProviderTurn,
+  awaitRunStatus,
   send,
   settleRun,
 } from "./testkit/ThreadPolicyChildWorkFixture.ts";
@@ -151,6 +158,24 @@ const assertNoSourceWork = Effect.fn("ThreadPolicyApproval.integration.assertNoS
     assert.isEmpty(parent.runs);
     assert.isEmpty(parent.subagents);
     assert.isNull(yield* domains.inspect(identity(staged.scope.threadId)));
+  },
+);
+
+const awaitTaskCompletion = Effect.fn("ThreadPolicyApproval.integration.awaitTaskCompletion")(
+  function* (parentId: ThreadId, taskId: NodeId) {
+    const sink = yield* EventSink.EventSinkV2;
+    const completion = yield* sink
+      .stream({ threadId: parentId, afterSequence: 0, eventType: "subagent.updated" })
+      .pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "subagent.updated" &&
+            event.payload.id === taskId &&
+            event.payload.status === "completed",
+        ),
+        Stream.runHead,
+      );
+    assert.isTrue(Option.isSome(completion));
   },
 );
 
@@ -763,6 +788,80 @@ it.effect(
         ],
       );
     }).pipe(Effect.provide(layerRuntime("approval-later-routing")), Effect.scoped),
+);
+
+it.effect("approves a captured review delegation after an earlier review child settles", () =>
+  Effect.gen(function* () {
+    const provider = yield* makeControlledProvider(providerInstanceId);
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const review = (key: string, task: string) => ({
+        type: "related-work.create" as const,
+        key,
+        initialExecutionKey: "initial",
+        task,
+      });
+      yield* activate(
+        (input) =>
+          input.command.text === "create"
+            ? {
+                type: "augment",
+                plan: plan(decodeState(input.snapshot.state).count + 1, [
+                  review("review", "Review the first request."),
+                ]),
+              }
+            : {
+                type: "needs-approval",
+                summary: "Create a second review child.",
+                plan: plan(decodeState(input.snapshot.state).count + 1, [
+                  review("second-review", "Review the second request."),
+                ]),
+              },
+        undefined,
+        13,
+      );
+      yield* createProject();
+      const thread = create("approval-settled-sibling");
+      yield* orchestrator.dispatch(thread);
+      const first = yield* orchestrator.getThreadProjection(thread.threadId);
+      const firstTask = first.subagents[0]!;
+      assert.isDefined(firstTask.childThreadId);
+      yield* worker.drain();
+      yield* awaitProviderTurn(thread.threadId, firstTask.runId!);
+      const firstChild = yield* orchestrator.getThreadProjection(firstTask.childThreadId!);
+      const initial = firstChild.runs[0]!;
+      // The parent's first turn ends; its review child keeps working.
+      yield* provider.finish(firstTask.runId!, "completed");
+      yield* awaitRunStatus(thread.threadId, firstTask.runId!, "completed", 0);
+      yield* worker.drain();
+
+      yield* orchestrator.dispatch(
+        send(thread.threadId, "approval-settled-sibling:second", "second"),
+      );
+      yield* worker.drain();
+      yield* awaitProviderTurn(thread.threadId, first.runs.at(-1)!.id);
+      const scope = identity(thread.threadId).scope;
+      const [approval] = yield* orchestrator.listThreadPolicyApprovals({ scope }, scopes);
+      assert.isDefined(approval);
+      assert.strictEqual(approval?.status, "pending");
+
+      // The first review child settles while the second proposal waits for a person.
+      yield* provider.finish(initial.id, "completed");
+      yield* awaitRunStatus(firstTask.childThreadId!, initial.id, "completed", 0);
+      yield* worker.drain();
+      yield* awaitTaskCompletion(thread.threadId, firstTask.id);
+
+      const result = yield* orchestrator.respondThreadPolicyApproval(
+        response(approval!),
+        scopes,
+        principal,
+      );
+      assert.strictEqual(result.approval.status, "approved");
+      const parent = yield* orchestrator.getThreadProjection(thread.threadId);
+      assert.lengthOf(parent.subagents, 2);
+    }).pipe(Effect.provide(layerRuntime("approval-settled-sibling", undefined, provider.layer)));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
 it.effect("allows a presentation-only title change before recompiling the captured plan", () =>
