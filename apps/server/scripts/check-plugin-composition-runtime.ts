@@ -56,6 +56,7 @@ import { featureNodeShares } from "../src/plugins/featureShares.ts";
 import { loadNodePluginArtifact } from "../src/plugins/nodeArtifact.ts";
 import {
   PluginPolicyProofError,
+  approvalScopes,
   assert,
   environmentId,
   modelSelection,
@@ -66,8 +67,8 @@ import {
   settleRun,
 } from "./plugin-policy-proof.ts";
 
-const scopes = ["orchestration:read", "orchestration:operate"];
 const principal = "composition-proof-user";
+const loadOrders = ["forward", "reverse"] as const;
 const outcomeCodec = Schema.fromJsonString(Schema.Unknown);
 const decodeOutcome = Schema.decodeUnknownEffect(outcomeCodec);
 const encodeOutcome = Schema.encodeEffect(outcomeCodec);
@@ -170,7 +171,7 @@ const proposeRouting = Effect.fn("PluginCompositionProof.proposeRouting")(functi
   const receipt = yield* orchestrator.dispatch(source);
   const approvals = yield* orchestrator.listThreadPolicyApprovals(
     { scope: scopeFor(threadId) },
-    scopes,
+    approvalScopes,
   );
   const proposal = approvals[0];
   if (proposal === undefined)
@@ -214,17 +215,17 @@ const approveRouting = Effect.fn("PluginCompositionProof.approveRouting")(functi
   const before = counters();
   const accepted = yield* orchestrator.respondThreadPolicyApproval(
     request.response,
-    scopes,
+    approvalScopes,
     principal,
   );
   const replay = yield* orchestrator.respondThreadPolicyApproval(
     request.response,
-    scopes,
+    approvalScopes,
     principal,
   );
   const recovered = yield* orchestrator.recoverThreadPolicyApproval(
     request.response,
-    scopes,
+    approvalScopes,
     principal,
   );
   const parent = yield* orchestrator.getThreadProjection(request.threadId);
@@ -287,7 +288,7 @@ const proposeContinuation = Effect.fn("PluginCompositionProof.proposeContinuatio
   yield* orchestrator.processThreadContinuation(claim);
   const proposals = yield* orchestrator.listThreadPolicyApprovals(
     { scope: scopeFor(threadId) },
-    scopes,
+    approvalScopes,
   );
   const proposal = proposals.find((entry) => entry.sourceCommandId === observation.commandId);
   if (proposal === undefined)
@@ -367,7 +368,7 @@ const checkOrder = Effect.fn("PluginCompositionProof.checkOrder")(function* (
     const beforeDecline = remotes.counters();
     const declinedResult = yield* orchestrator.respondThreadPolicyApproval(
       { ...declined.response, decision: "decline" },
-      scopes,
+      approvalScopes,
       principal,
     );
     const declinedProjection = yield* orchestrator.getThreadProjection(declined.threadId);
@@ -416,11 +417,11 @@ const checkOrder = Effect.fn("PluginCompositionProof.checkOrder")(function* (
     const missing = yield* orchestrator.getThreadPolicy({ threadId: initial.restored.threadId });
     const present = yield* orchestrator.getThreadPolicy({ threadId: continuationId });
     const refused = yield* orchestrator
-      .respondThreadPolicyApproval(initial.restored.response, scopes, principal)
+      .respondThreadPolicyApproval(initial.restored.response, approvalScopes, principal)
       .pipe(Effect.flip);
     const pending = yield* orchestrator.listThreadPolicyApprovals(
       { scope: initial.restored.response.scope },
-      scopes,
+      approvalScopes,
     );
     yield* orchestrator.dispatch({
       type: "thread.stop",
@@ -429,22 +430,22 @@ const checkOrder = Effect.fn("PluginCompositionProof.checkOrder")(function* (
     });
     const stopped = yield* orchestrator.respondThreadPolicyApproval(
       initial.stopped.response,
-      scopes,
+      approvalScopes,
       principal,
     );
     const accepted = yield* orchestrator.respondThreadPolicyApproval(
       initial.continuation.response,
-      scopes,
+      approvalScopes,
       principal,
     );
     const replay = yield* orchestrator.respondThreadPolicyApproval(
       initial.continuation.response,
-      scopes,
+      approvalScopes,
       principal,
     );
     const recovered = yield* orchestrator.recoverThreadPolicyApproval(
       initial.continuation.response,
-      scopes,
+      approvalScopes,
       principal,
     );
     const source = yield* ledger.get(initial.continuation.observation.observation.observationId);
@@ -505,7 +506,7 @@ const checkOrder = Effect.fn("PluginCompositionProof.checkOrder")(function* (
     const late = yield* orchestrator.getThreadProjection(lateId);
     const lateApprovals = yield* orchestrator.listThreadPolicyApprovals(
       { scope: scopeFor(lateId) },
-      scopes,
+      approvalScopes,
     );
     yield* assert("late-terminal-event-after-stop-cannot-create-new-continuation", () => {
       NodeAssert.equal(scannedAfterStop, 0);
@@ -527,12 +528,12 @@ const checkOrder = Effect.fn("PluginCompositionProof.checkOrder")(function* (
     const result = yield* approveRouting(initial.restored, remotes.counters);
     const old = yield* orchestrator.respondThreadPolicyApproval(
       initial.approvedRequest.response,
-      scopes,
+      approvalScopes,
       principal,
     );
     const stopped = yield* orchestrator.respondThreadPolicyApproval(
       initial.stopped.response,
-      scopes,
+      approvalScopes,
       principal,
     );
     const originalProjection = yield* orchestrator.getThreadProjection(
@@ -609,8 +610,9 @@ export const checkPluginCompositionRuntime = Effect.gen(function* () {
   const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const executable = yield* HostProcess.ExecutablePath;
   const script = yield* path.fromFileUrl(new URL(import.meta.url));
-  const outcomes: unknown[] = [];
-  for (const order of ["forward", "reverse"]) {
+  const runOrderProcess = Effect.fn("PluginCompositionProof.runOrderProcess")(function* (
+    order: (typeof loadOrders)[number],
+  ) {
     const result = path.join(directory, `${order}.json`);
     const child = yield* spawner.spawn(
       ChildProcess.make(
@@ -634,10 +636,14 @@ export const checkPluginCompositionRuntime = Effect.gen(function* () {
     );
     const code = yield* child.exitCode;
     yield* assert(`fresh-${order}-process-completed`, () => NodeAssert.equal(code, 0));
-    outcomes.push(yield* decodeOutcome(yield* fs.readFileString(result)));
-  }
+    return yield* decodeOutcome(yield* fs.readFileString(result));
+  }, Effect.scoped);
+  const [forward, reverse] = yield* Effect.all([
+    runOrderProcess(loadOrders[0]),
+    runOrderProcess(loadOrders[1]),
+  ]);
   yield* assert("release-selection-order-preserves-public-identities-and-durable-outcomes", () =>
-    NodeAssert.deepStrictEqual(outcomes[1], outcomes[0]),
+    NodeAssert.deepStrictEqual(reverse, forward),
   );
   yield* Console.log(
     "Independent emitted routing and continuation artifacts in one host: public SDK/Effect identity, ordinary/custom binding isolation, inert approve/decline, exact receipt recovery, one missing plugin with the other still usable, host Stop and late-terminal fences, restoration, and equivalent durable identities/outcomes under reversed cold load order in fresh OS processes passed. Provider workers were disabled and terminal events were controlled fixtures; this proof makes no live-provider or abrupt-process-crash claim.",
@@ -647,7 +653,7 @@ export const checkPluginCompositionRuntime = Effect.gen(function* () {
 const orderCommand = Command.make(
   "order",
   {
-    order: Flag.Literals("order", ["forward", "reverse"]),
+    order: Flag.Literals("order", loadOrders),
     database: Flag.String("database"),
     result: Flag.String("result"),
     routingEntry: Flag.String("routing-entry"),

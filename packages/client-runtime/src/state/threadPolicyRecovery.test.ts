@@ -4,6 +4,7 @@ import {
   EnvironmentId,
   ProjectId,
   ThreadId,
+  ThreadPolicyOperationError,
   ThreadPolicyRefusal,
   type ThreadPolicyRebindRequest,
   type ThreadPolicyRebindResult,
@@ -42,7 +43,7 @@ const makeHarness = Effect.fn("ThreadPolicyRecovery.makeHarness")(function* (opt
     request: ThreadPolicyRebindRequest,
   ) => Effect.Effect<
     ThreadPolicyRebindResult,
-    ThreadPolicyRefusal | ThreadPolicyRecoveryStorageError
+    ThreadPolicyOperationError | ThreadPolicyRecoveryStorageError
   >;
 }) {
   const storage = options?.storage ?? { value: null };
@@ -126,11 +127,19 @@ describe("thread policy recovery", () => {
       const h = yield* makeHarness({
         send: (request) =>
           request.expectedBindingRevision === 1
-            ? Effect.fail(new ThreadPolicyRefusal({ threadId: THREAD_ID, reason: "stale-binding" }))
+            ? Effect.fail(
+                new ThreadPolicyOperationError({
+                  code: "refused",
+                  refusal: new ThreadPolicyRefusal({
+                    threadId: THREAD_ID,
+                    reason: "stale-binding",
+                  }),
+                }),
+              )
             : Effect.succeed(committed(request)),
       });
-      const outcome = yield* h.recovery.recover.run(h.registry, input());
-      expect(outcome).toEqual({ status: "rejected", reason: "stale-binding" });
+      const refusal = yield* Effect.flip(h.recovery.recover.run(h.registry, input()));
+      expect(refusal).toMatchObject({ code: "refused", refusal: { reason: "stale-binding" } });
       expect(yield* h.store.update((stored) => stored)).toEqual([]);
       const retry = yield* h.recovery.recover.run(h.registry, input(2));
       expect(retry.status).toBe("committed");
