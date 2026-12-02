@@ -32,7 +32,9 @@ export T3CODE_PROVIDER_PLUGINS="$(node scripts/provider-plugin-smoke-selection.t
 vp run dev --home-dir /tmp/t3-provider-plugin-pilot
 ```
 
-Use a new directory name if that home already contains data. The selection is read by the server at startup and captured by the Vite configuration at build or development-server startup. Do not also set the legacy `T3CODE_GROK_NODE_REMOTE` or `VITE_T3CODE_GROK_CLIENT_REMOTE` variables. The browser uses the derived `VITE_T3CODE_PROVIDER_PLUGINS` value; operators configure the common `T3CODE_PROVIDER_PLUGINS` input.
+Use a new directory name if that home already contains data. The selection is read by the server at startup and captured by the Vite configuration at build or development-server startup. The browser uses the derived `VITE_T3CODE_PROVIDER_PLUGINS` value; operators configure the common `T3CODE_PROVIDER_PLUGINS` input.
+
+To update an earlier Grok-only pilot checkout, rebuild and stage its Node and browser artifacts with the updated host, remove the previous Grok-specific environment settings, and keep just the `t3/builtin` entry in the selection. The provider instance ID and saved settings stay the same.
 
 The generated selection contains two entries:
 
@@ -76,7 +78,7 @@ vp run --filter t3 check:federation:grok \
   --entry http://127.0.0.1:3101/mf-manifest.json
 ```
 
-It independently verifies host module provisioning and service identity, the remote schema, and maintenance resolution through Node built-ins. Guards prevent CLI spawning and provider HTTP calls.
+It loads the selected release through the Node host and verifies host service identity, the remote schema, and maintenance resolution through Node built-ins. Guards prevent CLI spawning and provider HTTP calls.
 
 For the actual browser artifact checks, install Chromium once and run the explicit test configuration:
 
@@ -442,8 +444,6 @@ Policy approval notices append after the current transcript when first created, 
 
 This is a controlled-provider proof in packaged Linux Electron. It does not claim behavior from a live model, exactly-once external effects, a new crash-recovery boundary, or support for other packaged/native targets. The separate policy and context checkers retain their more exhaustive failure and recovery cases.
 
-## Legacy Grok pilot and remaining limits
-
-With no generic selection, the original Grok-only variables still support the earlier experiment. With neither generic nor legacy selection, built-in behavior remains active. Legacy and generic selection cannot be combined in one host. The legacy bootstrap and artifact checks remain in CI, while packaged checks use coordinated generic releases.
+## Remaining limits
 
 The existing stack proofs cover Node, HTTP Chromium, and packaged Linux Electron. The context, routing and continuation fixtures have emitted Node and SQLite proofs, plus the packaged composition scenario above. The combined policy checks add cold load-order comparison and abrupt host-process recovery at the boundaries described above. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The provider contribution supplies metadata and settings schemas, with opt-in controlled execution for conformance checks; the UI fixtures prove a bounded composer footer and client draft hook; the paired features prove scoped activation, a read-only unary query, environment-owned state with migration and adoption, thread-scoped transactional commands with durable maintenance work, checkpoint-triggered HTTP generation, read-only MCP adapters, resumable committed domain feeds and declared Node helper resources. The context slice adds coordinated provider context preparation and delivery receipts. Persisted thread kinds add explicit and environment/project default selection, configuration, binding history and admission fences. Format-8 routing augments the host message plan and can create owned delegated work; format-9 continuation durably decides one same-thread follow-up or completion; format 10 enqueues and exactly cancels policy-owned queued child executions; format 11 requests interruption of one captured active execution on a precise adapter; format 12 explicitly owns an opted-in original child execution. Formats 13 and 14 retain inert routing and continuation approvals with host-owned response recovery, expiry and Stop. Full editor replacement and draft codecs, broader streaming APIs, broader generation policies, mutating tool adapters, distribution defaults, replacement routing, policy-owned restart, child-source continuation and native UI composition remain separate increments. This pilot does not add plugin installation or updates, signatures, offline artifact management, code isolation, or a marketplace.
