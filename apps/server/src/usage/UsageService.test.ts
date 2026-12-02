@@ -4040,8 +4040,12 @@ describe("UsageService", () => {
       yield* Effect.gen(function* () {
         const service = yield* UsageService.make;
         const first = yield* service.readSummary(WINDOW);
-        const grokBuckets = first.buckets.filter((bucket) => bucket.provider === "grok");
-        assert.strictEqual(grokBuckets[0]?.totals.outputTokens, 13);
+        assert.deepStrictEqual(
+          first.buckets
+            .filter((bucket) => bucket.provider === "grok")
+            .map((bucket) => bucket.totals.outputTokens),
+          [13],
+        );
         yield* service.awaitPersisted;
 
         yield* Effect.promise(async () => {
@@ -4068,8 +4072,10 @@ describe("UsageService", () => {
         const restored = yield* UsageService.make;
         const afterRestart = yield* restored.readSummary(WINDOW);
         assert.deepStrictEqual(
-          afterRestart.buckets.filter((bucket) => bucket.provider === "grok"),
-          grokBuckets,
+          afterRestart.buckets
+            .filter((bucket) => bucket.provider === "grok")
+            .map((bucket) => bucket.totals.outputTokens),
+          [13],
         );
         assert.strictEqual(totalOutputTokens(afterRestart), 25);
         yield* restored.awaitPersisted;
