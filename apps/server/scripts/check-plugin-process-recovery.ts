@@ -36,6 +36,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import { acquireThreadContinuationArtifacts } from "../../../packages/plugin-thread-context/scripts/artifacts.ts";
 import * as EffectOutbox from "../src/orchestration-v2/EffectOutbox.ts";
+import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
 import * as ThreadPolicyContinuationWorker from "../src/orchestration-v2/ThreadPolicyContinuationWorker.ts";
 import * as PolicyProviderFixture from "../src/orchestration-v2/testkit/PolicyProviderFixture.ts";
@@ -227,6 +228,8 @@ const runChild = Effect.fn("PluginProcessRecovery.runChild")(function* (input: {
         approvalThreadId,
         "Two reviews remain.",
       );
+      const effects = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      yield* effects.drain();
       yield* assert("provider-completed-both-source-runs", () =>
         NodeAssert.deepStrictEqual([ordinaryResult, approvalResult], [ordinaryRun, approvalRun]),
       );
