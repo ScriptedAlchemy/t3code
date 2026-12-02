@@ -1227,6 +1227,61 @@ describe("durable domain tasks", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect("deleting a relation target leaves its surviving owner mutable", () =>
+    Effect.gen(function* () {
+      const commits = yield* DomainCommit.DomainCommit;
+      const sink = yield* EventSink.EventSinkV2;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      yield* register();
+      yield* seedThreads;
+      const replacementId = ThreadId.make("thread:replacement-related");
+      yield* sink.write({
+        events: [
+          {
+            id: EventId.make("replacement-created"),
+            type: "thread.created",
+            threadId: replacementId,
+            occurredAt: now,
+            payload: thread(replacementId),
+          },
+        ],
+      });
+      yield* commits.execute(command("before-target-delete"), principal);
+      yield* sink.commitCommand({
+        commandId: CommandId.make("delete-target"),
+        threadId: relatedThreadId,
+        commandType: "thread.delete",
+        acceptedAt: now,
+        events: [
+          {
+            id: EventId.make("target-deleted"),
+            type: "thread.deleted",
+            threadId: relatedThreadId,
+            occurredAt: now,
+            payload: { ...thread(relatedThreadId), deletedAt: now },
+          },
+        ],
+        effects: [],
+      });
+      expect(yield* commits.snapshot({ pluginId, domainId, scope })).toMatchObject({
+        revision: 1,
+        state: { count: 1 },
+        relations: [],
+      });
+      const result = yield* commits.execute(
+        command("after-target-delete", { targetThreadId: replacementId }),
+        principal,
+      );
+      expect(result).toMatchObject({ revision: 2, value: { count: 2 } });
+      expect(yield* commits.snapshot({ pluginId, domainId, scope })).toMatchObject({
+        relations: [{ localId: "related", targetThreadId: replacementId }],
+      });
+      expect(yield* outbox.listByCommandId(CommandId.make("before-target-delete"))).toMatchObject([
+        { status: "pending", attemptCount: 0 },
+      ]);
+    }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
+
   it.effect(
     "host Stop cancels running and pending work and owned relations without loading the plugin",
     () =>

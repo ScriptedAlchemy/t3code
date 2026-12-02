@@ -10,6 +10,7 @@ import {
   WsRpcGroup,
   type OrchestrationV2AppThread,
   type PluginOperationInput,
+  type PluginSubscriptionInput,
 } from "@t3tools/contracts";
 import { defineFeatureOperation, type FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import {
@@ -45,6 +46,7 @@ import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as RpcTest from "effect/rpc/RpcTest";
 import { McpSchema, McpServer } from "effect/ai";
 import * as TestClock from "effect/testing/TestClock";
@@ -60,6 +62,7 @@ import migrateFeatureDomains from "../persistence/Migrations/122_FeatureDomainTr
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
+import * as FeatureSubscriptions from "./FeatureSubscriptions.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
 import * as FinalizationContributions from "./FinalizationContributions.ts";
@@ -231,15 +234,21 @@ function fixture(
     readonly finalizations?: FinalizationContributions.FinalizationContributions["Service"];
     readonly domainRegistry?: DomainRegistry.DomainRegistry["Service"];
     readonly taskRegistry?: TaskRegistry.TaskRegistry["Service"];
+    readonly subscriptions?: FeatureSubscriptions.FeatureSubscriptions["Service"];
     readonly domains?: ReadonlyArray<FeatureDomainImplementation>;
     readonly selected?: unknown;
     readonly load?: FeatureRemoteLoader;
     readonly thread?: OrchestrationV2AppThread | null;
+    readonly readThread?: () => OrchestrationV2AppThread | null;
     readonly missingProject?: boolean;
     readonly providerPlugins?: ReadonlyArray<FeaturePluginIdentity>;
   } = {},
 ) {
   const storage = stateStorageLayer();
+  const domainStorage =
+    options.domainStore === undefined
+      ? DomainStore.layer.pipe(Layer.provide(storage))
+      : Layer.succeed(DomainStore.DomainStore, options.domainStore);
   const module = {
     featurePlugin: {
       pluginId: release.pluginId,
@@ -266,9 +275,10 @@ function fixture(
         options.stateStore === undefined
           ? storage
           : Layer.succeed(FeatureStateStore.FeatureStateStore, options.stateStore),
-        ...(options.domainStore === undefined
-          ? [DomainStore.layer.pipe(Layer.provide(storage))]
-          : [Layer.succeed(DomainStore.DomainStore, options.domainStore)]),
+        domainStorage,
+        options.subscriptions === undefined
+          ? FeatureSubscriptions.layer.pipe(Layer.provide(domainStorage))
+          : Layer.succeed(FeatureSubscriptions.FeatureSubscriptions, options.subscriptions),
         ...(options.finalizations === undefined
           ? []
           : [
@@ -292,7 +302,13 @@ function fixture(
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           findThread: (id) =>
             Effect.succeed(
-              id === threadId ? (options.thread === undefined ? thread : options.thread) : null,
+              id === threadId
+                ? options.readThread === undefined
+                  ? options.thread === undefined
+                    ? thread
+                    : options.thread
+                  : options.readThread()
+                : null,
             ),
         }),
       ),
@@ -321,6 +337,227 @@ function request(
     ...patch,
   };
 }
+
+const subscriptionDomain = contributedDomain("scores");
+const subscriptionDeclaration = { localId: "progress", version: "1", domainId: "scores" };
+const subscriptionRelease = {
+  ...release,
+  format: 5,
+  domains: [subscriptionDomain.declaration],
+  subscriptions: [subscriptionDeclaration],
+} satisfies FeaturePluginRelease;
+const subscriptionSelection = {
+  format: 1,
+  plugins: [{ enabled: true, release: subscriptionRelease }],
+};
+function subscriptionRequest(
+  runtime: FeatureRuntime["Service"],
+  patch: Partial<PluginSubscriptionInput> = {},
+): PluginSubscriptionInput {
+  return {
+    pluginId: release.pluginId,
+    releaseId: release.releaseId,
+    generation: runtime.catalog[0]?.generation ?? "unavailable",
+    subscriptionId: subscriptionDeclaration.localId,
+    subscriptionVersion: subscriptionDeclaration.version,
+    requestId: "request:progress",
+    scope: { environmentId, projectId, threadId },
+    ...patch,
+  };
+}
+
+describe("feature subscription authorization and lifetime", () => {
+  it.effect("admits a reader and rejects incompatible subscriptions before opening a feed", () =>
+    Effect.gen(function* () {
+      const storage = yield* Layer.build(
+        FeatureSubscriptions.layer.pipe(
+          Layer.provideMerge(DomainStore.layer.pipe(Layer.provideMerge(stateStorageLayer()))),
+        ),
+      );
+      const subscriptions = Context.get(storage, FeatureSubscriptions.FeatureSubscriptions);
+      let opens = 0;
+      const runtime = yield* build(
+        fixture({
+          selected: subscriptionSelection,
+          domains: [subscriptionDomain],
+          domainStore: Context.get(storage, DomainStore.DomainStore),
+          subscriptions: {
+            subscribe: (...args) => {
+              opens++;
+              return subscriptions.subscribe(...args);
+            },
+          },
+        }),
+      );
+      expect(runtime.catalog[0]).toMatchObject({
+        available: true,
+        subscriptions: [subscriptionDeclaration],
+      });
+      const frames = yield* runtime
+        .subscribe(subscriptionRequest(runtime), principal)
+        .pipe(Stream.take(1), Stream.runCollect);
+      expect(frames).toMatchObject([
+        { type: "snapshot", snapshot: { revision: 0, state: { count: 0 } }, events: [] },
+      ]);
+      expect(opens).toBe(1);
+      for (const patch of [
+        { releaseId: "context-v2" },
+        { generation: "obsolete" },
+        { subscriptionVersion: "2" },
+        { subscriptionId: "undeclared" },
+      ]) {
+        expect(
+          yield* runtime
+            .subscribe(subscriptionRequest(runtime, patch), principal)
+            .pipe(Stream.runDrain, Effect.flip),
+        ).toMatchObject({ code: "incompatible" });
+      }
+      expect(
+        yield* runtime
+          .subscribe(subscriptionRequest(runtime, { pluginId: "example/missing" }), principal)
+          .pipe(Stream.runDrain, Effect.flip),
+      ).toMatchObject({ code: "unavailable" });
+      expect(
+        yield* runtime
+          .subscribe(subscriptionRequest(runtime), { ...principal, scopes: [] })
+          .pipe(Stream.runDrain, Effect.flip),
+      ).toMatchObject({ code: "forbidden" });
+      expect(opens).toBe(1);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    "environment",
+    "project",
+    "thread",
+    "missing-project",
+    "deleted-thread",
+  ] as const)("rejects a subscription with the %s scope before opening a feed", (kind) =>
+    Effect.gen(function* () {
+      let opens = 0;
+      const runtime = yield* build(
+        fixture({
+          selected: subscriptionSelection,
+          domains: [subscriptionDomain],
+          subscriptions: {
+            subscribe: () => {
+              opens++;
+              return Stream.empty;
+            },
+          },
+          ...(kind === "missing-project" ? { missingProject: true } : {}),
+          ...(kind === "deleted-thread" ? { thread: { ...thread, deletedAt: now } } : {}),
+        }),
+      );
+      const scope = {
+        environmentId:
+          kind === "environment" ? EnvironmentId.make("environment:other") : environmentId,
+        projectId: kind === "project" ? otherProjectId : projectId,
+        threadId: kind === "thread" ? ThreadId.make("thread:missing") : threadId,
+      };
+      expect(
+        yield* runtime
+          .subscribe(subscriptionRequest(runtime, { scope }), principal)
+          .pipe(Stream.runDrain, Effect.flip),
+      ).toMatchObject({ code: "invalid-scope" });
+      expect(opens).toBe(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["permission", "thread"] as const)(
+    "rechecks the %s before delivering the next subscription batch",
+    (kind) =>
+      Effect.gen(function* () {
+        const storage = yield* Layer.build(
+          DomainStore.layer.pipe(Layer.provideMerge(stateStorageLayer())),
+        );
+        const store = Context.get(storage, DomainStore.DomainStore);
+        const sql = Context.get(storage, SqlClient.SqlClient);
+        yield* store.install(release.pluginId, subscriptionDomain.declaration);
+        let currentThread: OrchestrationV2AppThread | null = thread;
+        const currentPrincipal = { ...principal, scopes: [...principal.scopes] };
+        const runtime = yield* build(
+          fixture({
+            selected: subscriptionSelection,
+            domains: [subscriptionDomain],
+            domainStore: store,
+            readThread: () => currentThread,
+          }),
+        );
+        const pull = yield* Stream.toPull(
+          runtime.subscribe(subscriptionRequest(runtime), currentPrincipal),
+        );
+        expect((yield* pull)[0]?.type).toBe("snapshot");
+        if (kind === "permission") currentPrincipal.scopes.length = 0;
+        else currentThread = { ...thread, deletedAt: now };
+        yield* sql.withTransaction(
+          store.persist(
+            {
+              pluginId: release.pluginId,
+              domainId: subscriptionDomain.declaration.localId,
+              scope: { environmentId, projectId, threadId },
+              commandId: "record:subscription",
+              commandName: "record",
+              commandVersion: "1",
+              fingerprint: "fixture",
+              stateVersion: 1,
+              expectedRevision: 0,
+              coreRevisions: [],
+              logicalTime: "2026-11-01T00:00:00.000Z",
+              eventIds: [],
+              plan: { state: { count: 1 }, events: [], intents: [], jobs: [], result: {} },
+            },
+            0,
+          ),
+        );
+        expect(yield* pull.pipe(Effect.flip)).toMatchObject({
+          code: kind === "permission" ? "forbidden" : "invalid-scope",
+        });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("closes idle observers and their feed scopes with the pinned activation", () =>
+    Effect.gen(function* () {
+      const storage = yield* Layer.build(
+        FeatureSubscriptions.layer.pipe(
+          Layer.provideMerge(DomainStore.layer.pipe(Layer.provideMerge(stateStorageLayer()))),
+        ),
+      );
+      const subscriptions = Context.get(storage, FeatureSubscriptions.FeatureSubscriptions);
+      const observed = yield* Deferred.make<void>();
+      const released = yield* Deferred.make<void>();
+      const host = yield* Scope.make();
+      yield* Effect.addFinalizer(() => Scope.close(host, Exit.void));
+      const runtime = yield* build(
+        fixture({
+          selected: subscriptionSelection,
+          domains: [subscriptionDomain],
+          domainStore: Context.get(storage, DomainStore.DomainStore),
+          subscriptions: {
+            subscribe: (...args) =>
+              subscriptions
+                .subscribe(...args)
+                .pipe(Stream.ensuring(Deferred.succeed(released, undefined))),
+          },
+        }),
+      ).pipe(Scope.provide(host));
+      const observer = yield* runtime.subscribe(subscriptionRequest(runtime), principal).pipe(
+        Stream.tap(() => Deferred.succeed(observed, undefined)),
+        Stream.runDrain,
+        Effect.forkChild,
+      );
+      yield* Deferred.await(observed);
+      yield* Scope.close(host, Exit.void);
+      yield* Fiber.join(observer);
+      expect(yield* Deferred.isDone(released)).toBe(true);
+      expect(
+        yield* runtime
+          .subscribe(subscriptionRequest(runtime), principal)
+          .pipe(Stream.runDrain, Effect.flip),
+      ).toMatchObject({ code: "unavailable" });
+    }).pipe(Effect.scoped),
+  );
+});
 
 describe("feature activation and operations", () => {
   it.effect.each([

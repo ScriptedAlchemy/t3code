@@ -4,6 +4,7 @@
 // before it is published.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeAssert from "node:assert/strict";
+import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
@@ -23,6 +24,12 @@ import {
   scoringIdentity,
   scoringModelSelection,
 } from "@t3tools/plugin-thread-context/scoring-metadata";
+import { indexIdentity, indexHelper } from "@t3tools/plugin-index-progress/metadata";
+import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Effect from "effect/Effect";
+import { serveIndexArtifacts } from "../packages/plugin-index-progress/scripts/artifacts.ts";
+import { readFeatureIndexSmokeEvidence } from "./lib/featureIndexSmokeEvidence.ts";
 
 import {
   serveThreadContextArtifacts,
@@ -64,6 +71,7 @@ const { values } = NodeUtil.parseArgs({
     "feature-plugins": { type: "boolean", default: false },
     "feature-transaction-smoke": { type: "boolean", default: false },
     "feature-scoring-smoke": { type: "boolean", default: false },
+    "feature-index-smoke": { type: "boolean", default: false },
     "feature-server-unavailable": { type: "boolean", default: false },
     "feature-release-mismatch": { type: "boolean", default: false },
   },
@@ -78,7 +86,10 @@ const checksFederation = values["federated-grok"] || checksFixture;
 const checksComposer = values["composer-plugins"];
 const checksTransaction = values["feature-transaction-smoke"];
 const checksScoring = values["feature-scoring-smoke"];
-const checksFeature = values["feature-plugins"] || checksTransaction || checksScoring;
+const checksIndex = values["feature-index-smoke"];
+const platform = Effect.runSync(HostProcess.Platform);
+const checksFeature =
+  values["feature-plugins"] || checksTransaction || checksScoring || checksIndex;
 if (checksFeature && !checksFederation) {
   throw new Error("--feature-plugins requires a packaged provider scenario.");
 }
@@ -89,10 +100,10 @@ if (
   throw new Error("Feature compatibility scenarios require --feature-plugins.");
 }
 if (
-  (checksTransaction || checksScoring) &&
+  (checksTransaction || checksScoring || checksIndex) &&
   (values["feature-server-unavailable"] || values["feature-release-mismatch"])
 ) {
-  throw new Error("Feature transaction and scoring smoke checks require matching releases.");
+  throw new Error("Feature transaction, scoring and index smoke checks require matching releases.");
 }
 if (checksComposer && !checksFederation) {
   throw new Error("--composer-plugins requires a packaged provider scenario.");
@@ -118,7 +129,7 @@ async function readComposerLayout(page: Page, itemTestId: string) {
     if (!(footer instanceof HTMLElement) || !(target instanceof HTMLElement)) return false;
     const items = Array.from(
       footer.querySelectorAll(
-        '[data-testid="federated-thread-context-item"], [data-testid="federated-transaction-item"], [data-testid="federated-scoring-item"]',
+        '[data-testid="federated-thread-context-item"], [data-testid="federated-transaction-item"], [data-testid="federated-scoring-item"], [data-testid="federated-index-item"]',
       ),
     ).filter((item) => item.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
     const elements = [
@@ -227,11 +238,33 @@ let transactionArtifacts: Awaited<ReturnType<typeof serveTransactionArtifacts>> 
 let scoringArtifacts: Awaited<ReturnType<typeof serveScoringArtifacts>> | undefined;
 let scoringModel: Awaited<ReturnType<typeof serveScoringModel>> | undefined;
 let scoringSeed: FeatureScoringSmokeSeed | undefined;
+let indexArtifacts: Awaited<ReturnType<typeof serveIndexArtifacts>> | undefined;
+let indexResource:
+  | { readonly root: string; readonly file: string; readonly sha256: string }
+  | undefined;
 const rendererErrors: string[] = [];
 try {
   if (checksFederation) fixtureArtifacts = await serveFixtureArtifacts(3102);
   if (checksFeature) featureArtifacts = await serveThreadContextArtifacts(3103);
   if (checksTransaction) transactionArtifacts = await serveTransactionArtifacts(3104);
+  if (checksIndex) {
+    indexArtifacts = await serveIndexArtifacts(3107);
+    const executableDirectory = NodePath.dirname(NodeFS.realpathSync(executable));
+    const root = NodePath.join(
+      executableDirectory,
+      ...(platform === "darwin" ? ["..", "Resources"] : ["resources"]),
+      "plugin-resources",
+    );
+    const file = NodePath.join(
+      root,
+      featureResourceDirectory(indexIdentity.pluginId, indexIdentity.releaseId),
+      indexHelper.path,
+    );
+    const sha256 = NodeCrypto.createHash("sha256").update(NodeFS.readFileSync(file)).digest("hex");
+    NodeAssert.equal(sha256, indexHelper.sha256);
+    NodeAssert.equal(file.includes(".asar/"), false);
+    indexResource = { root, file, sha256 };
+  }
   if (checksScoring) {
     scoringArtifacts = await serveScoringArtifacts(3105);
     scoringModel = await serveScoringModel(3106);
@@ -282,6 +315,9 @@ try {
         T3CODE_HOME: t3Home,
         T3CODE_TELEMETRY_ENABLED: "false",
         T3CODE_DISABLE_AUTO_UPDATE: "true",
+        ...(checksIndex
+          ? { T3CODE_PLUGIN_RESOURCE_ROOT: NodePath.join(home, "unavailable-resource-root") }
+          : {}),
         T3CODE_FEATURE_PLUGINS: JSON.stringify(
           checksFeature
             ? featurePluginSmokeSelection(
@@ -292,12 +328,14 @@ try {
                   mismatch: values["feature-release-mismatch"],
                   transaction: checksTransaction,
                   scoring: checksScoring,
+                  index: checksIndex,
                   ...(transactionArtifacts === undefined
                     ? {}
                     : { transactionNodeEntry: transactionArtifacts.entry }),
                   ...(scoringArtifacts === undefined
                     ? {}
                     : { scoringNodeEntry: scoringArtifacts.entry }),
+                  ...(indexArtifacts === undefined ? {} : { indexNodeEntry: indexArtifacts.entry }),
                 },
               )
             : { format: 1, plugins: [] },
@@ -782,6 +820,77 @@ try {
         );
       }
 
+      if (checksIndex) {
+        step = "running the packaged index helper and observing committed progress";
+        NodeAssert.ok(indexResource);
+        const manifestUrl = "t3code://app/federation/index-progress/mf-manifest.json";
+        const manifest = (await (await requireResponse(manifestUrl)).json()) as {
+          metaData: { remoteEntry: { path: string; name: string } };
+          exposes: Array<{
+            path: string;
+            assets: { js: { sync: string[] }; css: { sync: string[] } };
+          }>;
+        };
+        const contribution = manifest.exposes.find((entry) => entry.path === "./index");
+        NodeAssert.ok(contribution?.assets.js.sync.length);
+        NodeAssert.ok(contribution.assets.css.sync.length);
+        const assets = [
+          manifest.metaData.remoteEntry.path + manifest.metaData.remoteEntry.name,
+          ...contribution.assets.js.sync,
+          ...contribution.assets.css.sync,
+        ].map((asset) => new URL(asset, manifestUrl).href);
+        for (const asset of assets) {
+          NodeAssert.ok(asset.startsWith("t3code://app/federation/index-progress/"));
+          await requireResponse(asset);
+        }
+        const action = page.getByTestId("federated-index");
+        const status = page.getByTestId("federated-index-status");
+        const editor = page.getByTestId("composer-editor");
+        await status.filter({ hasText: "Fixture index ready" }).waitFor();
+        NodeAssert.equal(await action.isEnabled(), true);
+        const before = await editor.textContent();
+        NodeAssert.ok(before?.trim());
+        await readComposerLayout(page, "federated-index-item");
+        await action.scrollIntoViewIfNeeded();
+        await page.screenshot({ path: NodePath.join(artifactsDir, "index-before.png") });
+        await action.click();
+        await status.filter({ hasText: "Indexed 3/3 files · 7 symbols" }).waitFor();
+        await page.getByText("Index complete: 3 files, 7 symbols.", { exact: true }).waitFor();
+        NodeAssert.equal(await editor.textContent(), before);
+        if (checksComposer)
+          await page.getByRole("img", { name: "retained.png", exact: true }).waitFor();
+        const durable = readFeatureIndexSmokeEvidence(
+          NodePath.join(t3Home, "userdata/statev2.sqlite"),
+        );
+        const layout = await readComposerLayout(page, "federated-index-item");
+        const primaryControlsRetained = await page
+          .getByRole("button", { name: "Submit message", exact: true })
+          .isVisible();
+        NodeAssert.equal(primaryControlsRetained, true);
+        await page.screenshot({ path: NodePath.join(artifactsDir, "index-after.png") });
+        NodeFS.writeFileSync(
+          NodePath.join(artifactsDir, "feature-index.json"),
+          JSON.stringify(
+            {
+              identity: indexIdentity,
+              assets: [manifestUrl, ...assets],
+              resource: indexResource,
+              inheritedResourceRootIgnored: true,
+              durable,
+              layout,
+              existingDraftRetained: true,
+              attachmentRetained: checksComposer,
+              primaryControlsRetained,
+            },
+            null,
+            2,
+          ),
+        );
+        console.log(
+          "Packaged index check passed: the emitted UI observed committed progress from three durable tasks using the verified helper outside ASAR.",
+        );
+      }
+
       step = "opening the saved provider account through desktop hash history";
       await page.goto("t3code://app/#/settings/providers", { timeout: STEP_TIMEOUT_MS });
       const settings = page.getByRole("dialog", { name: "Settings", exact: true });
@@ -909,11 +1018,11 @@ try {
           NodePath.join(artifactsDir, "feature-transaction-trace.json"),
           JSON.stringify({ commands, executions, completions }, null, 2),
         );
-        for (const spans of [commands, executions]) {
-          NodeAssert.equal(spans.length, 1, "The fixture command and task must each execute once.");
-          NodeAssert.equal(spans[0]?.exit._tag, "Success");
-        }
-        NodeAssert.equal(completions.length, checksScoring ? 2 : 1);
+        NodeAssert.equal(commands.length, checksIndex ? 2 : 1);
+        NodeAssert.ok(commands.every((span) => span.exit._tag === "Success"));
+        NodeAssert.equal(executions.length, 1, "The transaction task must execute once.");
+        NodeAssert.equal(executions[0]?.exit._tag, "Success");
+        NodeAssert.equal(completions.length, 1 + (checksScoring ? 1 : 0) + (checksIndex ? 3 : 0));
         NodeAssert.ok(completions.every((span) => span.exit._tag === "Success"));
       }
       if (checksScoring) {
@@ -927,6 +1036,22 @@ try {
         NodeFS.writeFileSync(
           NodePath.join(artifactsDir, "feature-scoring-trace.json"),
           JSON.stringify({ generations, executions, reads }, null, 2),
+        );
+      }
+      if (checksIndex) {
+        const subscriptions = serverSpans.filter(
+          (span) => span.name === "FeatureRuntime.subscribe",
+        );
+        const executions = serverSpans.filter((span) => span.name === "IndexProgress.indexChunk");
+        const helpers = serverSpans.filter((span) => span.name === "FeatureResources.run");
+        NodeAssert.ok(subscriptions.some((span) => span.exit._tag === "Success"));
+        for (const spans of [executions, helpers]) {
+          NodeAssert.equal(spans.length, 3);
+          NodeAssert.ok(spans.every((span) => span.exit._tag === "Success"));
+        }
+        NodeFS.writeFileSync(
+          NodePath.join(artifactsDir, "feature-index-trace.json"),
+          JSON.stringify({ subscriptions, executions, helpers }, null, 2),
         );
       }
       const releaseLoads = serverSpans.filter(
@@ -1034,4 +1159,5 @@ try {
   await transactionArtifacts?.close();
   await scoringArtifacts?.close();
   await scoringModel?.close();
+  await indexArtifacts?.close();
 }

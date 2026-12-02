@@ -18,12 +18,13 @@ export const stageFeatureFederation = Effect.fn("stageFeatureFederation")(functi
     directory: parent,
     prefix: ".feature-stage-",
   });
-  for (const [artifact, name] of [
-    ["web", "thread-context"],
-    ["transaction-web", "transaction-fixture"],
-    ["scoring-web", "result-scoring-fixture"],
+  for (const [packageName, artifact, name] of [
+    ["plugin-thread-context", "web", "thread-context"],
+    ["plugin-thread-context", "transaction-web", "transaction-fixture"],
+    ["plugin-thread-context", "scoring-web", "result-scoring-fixture"],
+    ["plugin-index-progress", "web", "index-progress"],
   ] as const) {
-    const source = path.join(root, "packages/plugin-thread-context/dist/federation", artifact);
+    const source = path.join(root, "packages", packageName, "dist/federation", artifact);
     yield* fs.stat(path.join(source, "mf-manifest.json"));
     const staged = path.join(temporary, name);
     yield* fs.copy(source, staged);
@@ -35,7 +36,7 @@ export const stageFeatureFederation = Effect.fn("stageFeatureFederation")(functi
 }, Effect.scoped);
 
 const command = Command.make("stage-feature-federation", {}, stageFeatureFederation).pipe(
-  Command.withDescription("Stage the independently built thread context UI artifact."),
+  Command.withDescription("Stage the independently built feature UI artifacts."),
 );
 
 if (import.meta.main) {

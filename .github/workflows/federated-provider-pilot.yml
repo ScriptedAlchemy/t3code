@@ -11,6 +11,7 @@ on:
         codex/federated-feature-runtime,
         codex/federated-feature-state,
         codex/federated-domain-transactions,
+        codex/federated-feature-operations,
       ]
     paths:
       - .github/workflows/federated-provider-pilot.yml
@@ -32,6 +33,7 @@ on:
       - apps/server/scripts/check-feature-federation.ts
       - apps/server/scripts/check-feature-domain-runtime.ts
       - apps/server/scripts/check-feature-scoring-runtime.ts
+      - apps/server/scripts/check-feature-index-runtime.ts
       - apps/server/scripts/seed-feature-scoring-smoke.ts
       - apps/server/src/mcp/**
       - apps/server/src/auth/RpcAuthorization*
@@ -55,6 +57,7 @@ on:
       - apps/server/src/server.ts
       - apps/server/src/ws.ts
       - apps/server/src/serverSettings.ts
+      - apps/server/src/processRunner*
       - apps/server/src/terminal/Manager.ts
       - apps/web/package.json
       - apps/web/tsconfig.json
@@ -86,12 +89,15 @@ on:
       - packages/client-runtime/src/rpc/session*
       - packages/client-runtime/src/rpc/featureOperations*
       - packages/client-runtime/src/rpc/featureCommands*
+      - packages/client-runtime/src/rpc/featureSubscriptions*
+      - packages/client-runtime/src/rpc/client.ts
       - packages/provider-grok/**
       - packages/provider-fixture/**
       - packages/plugin-api/**
       - packages/plugin-composer-layout/**
       - packages/plugin-draft-action/**
       - packages/plugin-thread-context/**
+      - packages/plugin-index-progress/**
       - packages/provider-core/**
       - packages/provider-acp/**
       - packages/provider-testing/**
@@ -99,6 +105,7 @@ on:
       - packages/contracts/**
       - packages/shared/src/HostProcess.ts
       - packages/shared/src/nodeSqliteClient.ts
+      - packages/shared/src/nodeRuntime.ts
       - scripts/package.json
       - scripts/tsconfig.json
       - scripts/lib/**
@@ -148,13 +155,14 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/scripts...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
 
       - name: Typecheck the affected packages
         run: >-
           vp run --concurrency-limit 1
           --filter t3
           --filter @t3tools/web
+          --filter @t3tools/desktop
           --filter @t3tools/client-runtime
           --filter @t3tools/provider-grok
           --filter @t3tools/provider-fixture
@@ -163,11 +171,12 @@ jobs:
           --filter @t3tools/plugin-composer-layout
           --filter @t3tools/plugin-draft-action
           --filter @t3tools/plugin-thread-context
+          --filter @t3tools/plugin-index-progress
           --filter @t3tools/contracts
           typecheck --pretty false
 
       - name: Build the Node and browser remotes
-        run: vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-thread-context build:federation
+        run: vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
 
       - name: Stage the complete browser artifact subtree
         run: vp run --filter @t3tools/provider-grok --filter @t3tools/provider-fixture stage:federation
@@ -191,6 +200,10 @@ jobs:
           src/plugins/FeatureRuntime.test.ts
           src/plugins/FeatureStateStore.test.ts
           src/plugins/DomainCommit.test.ts
+          src/plugins/DomainStore.test.ts
+          src/plugins/FeatureSubscriptions.test.ts
+          src/plugins/FeatureResources.test.ts
+          src/processRunner.test.ts
           src/plugins/GenerationPort.test.ts
           src/plugins/FinalizationContributions.test.ts
           src/orchestration-v2/PluginTaskWorker.test.ts
@@ -214,10 +227,19 @@ jobs:
           src/rpc/session.test.ts
           src/rpc/featureOperations.test.ts
           src/rpc/featureCommands.test.ts
+          src/rpc/featureSubscriptions.test.ts
 
       - name: Test workspace ownership and third-party notices
         working-directory: scripts
-        run: vp test run --config ../vite.config.ts lib/third-party-licenses.test.ts --maxWorkers=1
+        run: vp test run --config ../vite.config.ts lib/third-party-licenses.test.ts lib/feature-resource-staging.test.ts --maxWorkers=1
+
+      - name: Retain the original command after uncertain recovery
+        working-directory: packages/plugin-thread-context
+        run: vp test run --config ../../vite.config.ts src/commandRecovery.test.ts --maxWorkers=1
+
+      - name: Resolve installed helper resources for the desktop backend
+        working-directory: apps/desktop
+        run: vp test run src/backend/DesktopBackendConfiguration.test.ts --maxWorkers=1
 
       - name: Test browser bootstrap and unavailable remotes
         working-directory: apps/web
@@ -269,6 +291,7 @@ jobs:
           vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-transaction.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-scoring.browser.test.tsx
+          vp test run --config test/feature-ui.vite.config.ts test/feature-index.browser.test.tsx
 
       - name: Upload federated browser evidence
         if: always()
@@ -293,6 +316,10 @@ jobs:
       - name: Score a checkpoint through controlled HTTP generation and read it through UI and MCP
         timeout-minutes: 3
         run: node apps/server/scripts/check-feature-scoring-runtime.ts
+
+      - name: Run a packaged helper through the emitted plugin and resume committed progress
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-feature-index-runtime.ts
 
       - name: Load the selected Grok Node release and verify host service identity
         timeout-minutes: 3
@@ -366,7 +393,7 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
 
       - name: Set up Rust for packaged native helpers
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
@@ -385,7 +412,7 @@ jobs:
 
       - name: Build and stage the federation artifacts
         run: |
-          vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-thread-context build:federation
+          vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
           vp run --filter @t3tools/provider-grok --filter @t3tools/provider-fixture stage:federation
           node scripts/stage-composer-federation.ts
           node scripts/stage-feature-federation.ts
@@ -395,8 +422,9 @@ jobs:
         run: |
           provider_selection="$(node scripts/provider-plugin-smoke-selection.ts)"
           ui_selection="$(node scripts/composer-plugin-smoke-selection.ts)"
-          feature_selection="$(node scripts/feature-plugin-smoke-selection.ts --transaction --scoring)"
+          feature_selection="$(node scripts/feature-plugin-smoke-selection.ts --transaction --scoring --index)"
           printf 'T3CODE_FEATURE_PLUGINS=%s\n' "$feature_selection" >> "$GITHUB_ENV"
+          printf 'T3CODE_PLUGIN_RESOURCE_ROOT=%s\n' "$PWD/packages/plugin-index-progress/dist/resources" >> "$GITHUB_ENV"
           printf 'T3CODE_UI_PLUGINS=%s\n' "$ui_selection" >> "$GITHUB_ENV"
           printf 'T3CODE_PROVIDER_PLUGINS=%s\n' "$provider_selection" >> "$GITHUB_ENV"
 
@@ -454,7 +482,7 @@ jobs:
           drain_pid=$!
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
-              --federated-grok --composer-plugins --feature-plugins --feature-transaction-smoke --feature-scoring-smoke --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/available"
+              --federated-grok --composer-plugins --feature-plugins --feature-transaction-smoke --feature-scoring-smoke --feature-index-smoke --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/available"
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
               --federated-grok --grok-server-unavailable --feature-plugins --feature-server-unavailable \

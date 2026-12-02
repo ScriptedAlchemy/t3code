@@ -134,7 +134,7 @@ The packaged Linux job additionally checks the real composer with `--composer-pl
 The paired thread-context fixture adds a server operation and a composer action without claiming a provider ID. Build both target containers and stage the browser subtree:
 
 ```sh
-vp run --filter @t3tools/plugin-thread-context build:federation
+vp run --concurrency-limit 1 --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
 node scripts/stage-feature-federation.ts
 ```
 
@@ -216,6 +216,24 @@ The emitted Node proof uses real checkpoint capture, SQLite, task execution and 
 
 For the packaged proof, build with `node scripts/feature-plugin-smoke-selection.ts --transaction --scoring` and add `--feature-scoring-smoke` to the matching desktop launch. The smoke runner prepares one pending checkpoint task through the real event sink in its isolated historical database copy before launching the app. The production worker calls the local model on port `3106`, and the emitted toolbar reads the persisted score without changing the draft or attachment. The runner owns the scoring Node artifact server on `3105`; its screenshots, request evidence, durable records and production spans join the uploaded desktop artifact. Deterministic tool execution checks do not measure whether a real model chooses the tool appropriately. The existing MCP eval loads only built-in tools; it must first support an admitted feature catalog before a paid model-choice evaluation can validate this path.
 
+### Resumable progress and packaged helper resources
+
+The format-5 index fixture starts bounded durable tasks through the existing command boundary. Each task runs one declared Node helper and commits a progress event together with the updated domain snapshot. The authenticated subscription delivers those committed records, so reconnecting a browser does not restart work. The feed registers its wakeup before its first database read; snapshots, events and the replay position come from one SQLite transaction. An expired cursor or an oversized replay explicitly requests a fresh snapshot. Clients acknowledge a cursor only after their update callback completes, and old connection attempts cannot apply to a replacement session.
+
+Build and stage both feature packages with the command above. The emitted Node proof commits the first helper result, closes the producing runtime, and starts a separate Node process against the same SQLite database and staged resources. That process loads the emitted remote with a fresh federation cache and activation generation, resumes the saved cursor, completes the remaining tasks, and checks cancellation and helper failure/recovery. This proves recovery after a clean runtime shutdown; abrupt process loss and lease-expiry recovery need a separate proof:
+
+```sh
+node apps/server/scripts/check-feature-index-runtime.ts
+cd apps/web
+vp test run --config test/feature-ui.vite.config.ts test/feature-index.browser.test.tsx
+```
+
+For an isolated development launch, start the index artifact server with `vp run --filter @t3tools/plugin-index-progress serve:federation`, set `T3CODE_PLUGIN_RESOURCE_ROOT` to the absolute `packages/plugin-index-progress/dist/resources` directory, and add `--index` when generating the feature selection. The server artifact uses port `3107`. The fixture toolbar starts or stops its own index work; removing an observer leaves committed work running. Declared helper failures commit a failed state that can be retried. Kernel Stop interrupts owned work while retaining its last committed progress; the feature Stop action also records the cancelled domain phase. General projection of host task lifecycle into plugin state remains a later capability.
+
+For the packaged proof, generate the selection with `node scripts/feature-plugin-smoke-selection.ts --transaction --scoring --index`, set the resource root before building, and add `--feature-index-smoke` to the matching desktop launch. The build copies only selected, target-compatible resources after checking their digests. Electron supplies the installed resource directory outside ASAR, overriding the development resource root. The smoke check verifies the installed bytes and the emitted UI's completed progress, retained draft and attachment, SQLite receipts, completed tasks and helper execution spans.
+
+This resource capability accepts a declared, bounded JSON request to a verified, self-contained Node script. It uses the host process runner, a private working directory, an explicit minimal environment, bounded output and deadlines. Cancellation and activation/task claim fences apply before and after execution. It is a lifecycle and packaging boundary for trusted plugins; it does not sandbox plugin code or introduce a general native binary installer. The fixture counts symbols in three bundled source samples; real workspace discovery and indexing policy remain feature work.
+
 ## Remaining limits
 
-These proofs cover Node, HTTP Chromium, and packaged Linux Electron. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The provider contribution supplies metadata and settings schemas; the UI fixtures prove a bounded composer footer and client draft hook; the paired features prove scoped activation, a read-only unary query, environment-owned state with migration and adoption, thread-scoped transactional commands with durable maintenance work, checkpoint-triggered HTTP generation, and read-only MCP adapters. Full editor replacement, streams, broader generation policies, mutating tool adapters, thread-kind policies and native UI composition remain separate increments. This pilot does not add plugin installation or updates, signatures, offline artifact management, code isolation, or a marketplace.
+These proofs cover Node, HTTP Chromium, and packaged Linux Electron. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The provider contribution supplies metadata and settings schemas; the UI fixtures prove a bounded composer footer and client draft hook; the paired features prove scoped activation, a read-only unary query, environment-owned state with migration and adoption, thread-scoped transactional commands with durable maintenance work, checkpoint-triggered HTTP generation, read-only MCP adapters, resumable committed domain feeds and declared Node helper resources. Full editor replacement, broader streaming APIs, broader generation policies, mutating tool adapters, thread-kind policies and native UI composition remain separate increments. This pilot does not add plugin installation or updates, signatures, offline artifact management, code isolation, or a marketplace.

@@ -5,6 +5,7 @@ import * as FeatureState from "@t3tools/plugin-api/feature-state";
 import * as FeatureDomain from "@t3tools/plugin-api/feature-domain";
 import * as FeatureGeneration from "@t3tools/plugin-api/feature-generation";
 import * as FeatureFinalization from "@t3tools/plugin-api/feature-finalization";
+import * as FeatureResources from "@t3tools/plugin-api/feature-resources";
 import { featureNodeShareKeys, makeFeatureHostShares } from "@t3tools/plugin-api/feature-sharing";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -20,6 +21,7 @@ const featureNodeModules = {
   "@t3tools/plugin-api/feature-domain": FeatureDomain,
   "@t3tools/plugin-api/feature-generation": FeatureGeneration,
   "@t3tools/plugin-api/feature-finalization": FeatureFinalization,
+  "@t3tools/plugin-api/feature-resources": FeatureResources,
   "effect/Context": Context,
   "effect/Effect": Effect,
   "effect/Schema": Schema,

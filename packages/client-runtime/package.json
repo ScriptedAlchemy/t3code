@@ -191,6 +191,10 @@
       "types": "./src/rpc/featureOperations.ts",
       "default": "./src/rpc/featureOperations.ts"
     },
+    "./rpc/feature-subscriptions": {
+      "types": "./src/rpc/featureSubscriptions.ts",
+      "default": "./src/rpc/featureSubscriptions.ts"
+    },
     "./rpc": {
       "types": "./src/rpc/index.ts",
       "default": "./src/rpc/index.ts"

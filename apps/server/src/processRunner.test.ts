@@ -308,6 +308,31 @@ const expectHelperPid = (stdout: string) => {
 };
 
 describe("ProcessRunner.layer", () => {
+  it.live(
+    "can replace the inherited child environment without changing the default extension policy",
+    () =>
+      Effect.gen(function* () {
+        const runner = yield* ProcessRunner.ProcessRunner;
+        const command = yield* HostProcess.ExecutablePath;
+        const args = [
+          "-e",
+          "process.stdout.write(JSON.stringify({marker:process.env.T3_HELPER_TEST,path:process.env.PATH??null}))",
+        ];
+        const isolated = yield* runner.run({
+          command,
+          args,
+          env: { T3_HELPER_TEST: "isolated" },
+          extendEnv: false,
+        });
+        const extended = yield* runner.run({ command, args, env: { T3_HELPER_TEST: "extended" } });
+        expect(JSON.parse(isolated.stdout)).toEqual({ marker: "isolated", path: null });
+        expect(JSON.parse(extended.stdout)).toEqual({
+          marker: "extended",
+          path: (yield* HostProcess.Environment).PATH ?? null,
+        });
+      }).pipe(Effect.provide(ProcessRunner.layer.pipe(Layer.provide(NodeServices.layer)))),
+  );
+
   // Forking the server for every git call stalls its event loop in proportion to its RSS.
   it.live.skipIf(HostProcess.Platform.defaultValue() !== "linux")(
     "launches commands from a helper process instead of forking the server",

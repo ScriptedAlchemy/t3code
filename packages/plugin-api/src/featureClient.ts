@@ -1,8 +1,13 @@
-import type { PluginCommandError, PluginOperationError } from "@t3tools/contracts";
+import type {
+  PluginCommandError,
+  PluginOperationError,
+  PluginSubscriptionError,
+} from "@t3tools/contracts";
 import { createContext, createElement, useContext, type ReactNode } from "react";
 
 import type { FeatureOperation, FeaturePluginIdentity } from "./feature.ts";
 import type { FeatureDomainCommandDefinition } from "./featureDomain.ts";
+import type { FeatureSubscription, FeatureSubscriptionOptions } from "./featureSubscription.ts";
 
 export interface FeatureScope {
   readonly environmentId: string;
@@ -11,6 +16,15 @@ export interface FeatureScope {
 }
 
 export type FeatureFailureCode = PluginOperationError["code"] | "cancelled";
+
+export type FeatureSubscriptionResult =
+  | { readonly ok: true; readonly value: void }
+  | {
+      readonly ok: false;
+      readonly code: FeatureFailureCode | PluginSubscriptionError["code"];
+      readonly retryable: boolean;
+      readonly pluginError?: Error;
+    };
 
 export type FeatureResult<Output, Error> =
   | { readonly ok: true; readonly value: Output }
@@ -59,6 +73,16 @@ export type FeatureCommandResult<Output, Error> =
     };
 
 export interface FeatureClient {
+  readonly subscriptionAvailability: (
+    identity: FeaturePluginIdentity,
+    subscription: Pick<FeatureSubscription<unknown>, "localId" | "version" | "domainId">,
+    scope: FeatureScope,
+  ) => FeatureAvailability;
+  readonly watch: <State>(
+    identity: FeaturePluginIdentity,
+    subscription: FeatureSubscription<State>,
+    options: FeatureSubscriptionOptions<State>,
+  ) => Promise<FeatureSubscriptionResult>;
   readonly commandAvailability: (
     identity: FeaturePluginIdentity,
     domainId: string,

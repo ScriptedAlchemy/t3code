@@ -75,6 +75,16 @@ it("confirms an uncertain command with the original ID and preserves the draft",
   const receipts = new Map<string, PluginCommandResult>();
   using _commands = answerRpc(WS_METHODS.pluginsCommand, (input: PluginCommandInput) => {
     requests.push(input);
+    if (requests.length === 2) {
+      return Effect.fail(
+        new PluginCommandError({
+          requestId: input.requestId,
+          commandId: input.commandId,
+          code: "forbidden",
+          retryable: false,
+        }),
+      );
+    }
     const previous = receipts.get(input.commandId);
     if (previous !== undefined)
       return Effect.succeed({ ...previous, requestId: input.requestId, replayed: true });
@@ -133,24 +143,30 @@ it("confirms an uncertain command with the original ID and preserves the draft",
   await action.click();
   await expect
     .element(page.getByTestId("federated-transaction-status"))
+    .toHaveTextContent("This session cannot publish notices.");
+  await expect.element(action).toHaveTextContent("Confirm notice");
+  await expect.element(editor).toMatchTextContent(/Keep this draft unchanged/);
+  await action.click();
+  await expect
+    .element(page.getByTestId("federated-transaction-status"))
     .toHaveTextContent("The previous notice was already published.");
   await expect.element(editor).toMatchTextContent(/Keep this draft unchanged/);
-  expect(requests).toHaveLength(2);
-  expect(requests[1]?.commandId).toBe(requests[0]?.commandId);
-  expect(requests[1]?.requestId).not.toBe(requests[0]?.requestId);
+  expect(requests).toHaveLength(3);
+  expect(requests[2]?.commandId).toBe(requests[0]?.commandId);
+  expect(requests[2]?.requestId).not.toBe(requests[0]?.requestId);
   await action.click();
   await expect
     .element(page.getByTestId("federated-transaction-status"))
     .toHaveTextContent("Notice 2 published.");
-  expect(requests).toHaveLength(3);
-  expect(requests[2]?.commandId).not.toBe(requests[0]?.commandId);
+  expect(requests).toHaveLength(4);
+  expect(requests[3]?.commandId).not.toBe(requests[0]?.commandId);
   await act(() => router.navigate({ to: `/${ENVIRONMENT_ID}/${second.id}` }));
   await expect.element(action).toBeEnabled();
   await action.click();
   await expect
     .element(page.getByTestId("federated-transaction-status"))
     .toHaveTextContent("Notice 3 published.");
-  expect(requests).toHaveLength(4);
-  expect(requests[3]?.scope.threadId).toBe(second.id);
-  expect(requests[3]?.commandId).not.toBe(requests[2]?.commandId);
+  expect(requests).toHaveLength(5);
+  expect(requests[4]?.scope.threadId).toBe(second.id);
+  expect(requests[4]?.commandId).not.toBe(requests[3]?.commandId);
 });
