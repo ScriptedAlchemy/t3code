@@ -218,6 +218,7 @@ describe("feature thread kind admission", () => {
       ]),
     ).toThrow();
     const decodeIntent = Schema.decodeUnknownSync(FeatureHostIntent, { onExcessProperty: "error" });
+    const create = { type: "related-work.create", key: "review", task: "Review the change." };
     const enqueue = {
       type: "related-work.enqueue",
       target,
@@ -230,9 +231,12 @@ describe("feature thread kind admission", () => {
       key: execution.key,
       runId: execution.runId,
     };
+    expect(decodeIntent(create)).toEqual(create);
     expect(decodeIntent(enqueue)).toEqual(enqueue);
     expect(decodeIntent(cancel)).toEqual(cancel);
     for (const invalid of [
+      { ...create, task: " " },
+      { ...create, task: "x".repeat(65_537) },
       { ...enqueue, target: { key: "review" } },
       { ...enqueue, target: { ...target, key: "../foreign" } },
       { ...enqueue, text: " " },

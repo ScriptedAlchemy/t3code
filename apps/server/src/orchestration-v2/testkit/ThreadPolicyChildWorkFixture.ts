@@ -370,9 +370,17 @@ export const seed = Effect.fn("ThreadPolicyChildWork.integration.seed")(function
   const parent = yield* orchestrator.getThreadProjection(command.threadId);
   const task = parent.subagents[0]!;
   const parentRunId = task.runId;
+  const policyOwnership = task.policyOwnership;
   if (parentRunId === null) return yield* Effect.die("The fixture requires a parent run.");
+  if (policyOwnership === undefined)
+    return yield* Effect.die("The fixture requires a policy-owned child.");
   assert.isNotNull(task.childThreadId);
-  return { parentId: command.threadId, parentRunId, task, childId: task.childThreadId! };
+  return {
+    parentId: command.threadId,
+    parentRunId,
+    task: { ...task, runId: parentRunId, policyOwnership },
+    childId: task.childThreadId!,
+  };
 });
 
 export const settleRun = Effect.fn("ThreadPolicyChildWork.integration.settleRun")(function* (
@@ -442,6 +450,28 @@ export const awaitRunStatus = Effect.fn("ThreadPolicyChildWork.integration.await
   },
 );
 
+export const awaitProviderTurn = Effect.fn("ThreadPolicyChildWork.integration.awaitProviderTurn")(
+  function* (threadId: ThreadId, runId: RunId) {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* awaitRunStatus(threadId, runId, "running", 0);
+    const projection = yield* orchestrator.getThreadProjection(threadId);
+    const run = projection.runs.find((entry) => entry.id === runId)!;
+    const sink = yield* EventSink.EventSinkV2;
+    const started = yield* sink
+      .stream({ threadId, afterSequence: 0, eventType: "provider-turn.updated" })
+      .pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "provider-turn.updated" &&
+            event.payload.runAttemptId === run.activeAttemptId &&
+            event.payload.status === "running",
+        ),
+        Stream.runHead,
+      );
+    assert.isTrue(Option.isSome(started));
+  },
+);
+
 export const seedActivePolicyExecution = Effect.fn("ThreadPolicyChildWork.integration.seedActive")(
   function* (
     id: string,
@@ -468,7 +498,7 @@ export const seedActivePolicyExecution = Effect.fn("ThreadPolicyChildWork.integr
     let execution = original;
     let afterSequence = 0;
     if (executionKey === "follow-up") {
-      yield* awaitRunStatus(seeded.childId, original.id, "running", 0);
+      yield* awaitProviderTurn(seeded.childId, original.id);
       yield* orchestrator.dispatch(send(seeded.parentId, `${id}:enqueue`, "enqueue"));
       const queued = yield* orchestrator.getThreadProjection(seeded.childId);
       execution = queued.runs.find((run) => run.policyWork?.key === "follow-up")!;
@@ -503,7 +533,6 @@ export const seedActivePolicyExecution = Effect.fn("ThreadPolicyChildWork.integr
     const active = yield* orchestrator.getThreadProjection(seeded.childId);
     const run = active.runs.find((run) => run.id === execution.id)!;
     const attempt = active.attempts.find((attempt) => attempt.id === run.activeAttemptId)!;
-    assert.isNull(attempt.providerTurnId);
     const providerTurns = active.providerTurns.filter(
       (turn) =>
         turn.runAttemptId === attempt.id &&

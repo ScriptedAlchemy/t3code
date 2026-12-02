@@ -572,7 +572,6 @@ it.effect.each([
       } as OrchestrationV2Run,
     };
     let failScopeRead = false;
-    const captured: ContextCoordinator.ContextDeliveryInput[] = [];
     const steered: ProviderAdapter.ProviderAdapterV2SteerInput[] = [];
     const runtime = {
       instanceId: providerInstanceId,
@@ -586,7 +585,6 @@ it.effect.each([
       checkReplay: () => Effect.void,
       deliver: (input, send) =>
         Effect.gen(function* () {
-          captured.push(input);
           switch (change) {
             case "project-moved":
               thread = { ...thread, projectId: ProjectId.make("project:other") };
@@ -631,13 +629,18 @@ it.effect.each([
               thread = { ...thread, policyBinding: { ...binding, revision: 4 } };
               break;
           }
-          assert.equal(yield* input.isCurrent, change === "ready" || change === "required-source");
-          if (change !== "ready" && change !== "policy-unloaded" && change !== "policy-rebound")
+          if (
+            change !== "policy-unloaded" &&
+            change !== "policy-rebound" &&
+            !(yield* input.isCurrent)
+          )
+            return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
+          if (change === "required-source")
             return yield* new ContextCoordinator.ContextPreparationError({
-              reason: change === "required-source" ? "unavailable" : "stale",
+              reason: "unavailable",
               pluginId: "example/required-policy",
             });
-          return yield* send("FEDERATED_STEERING_CONTEXT");
+          return yield* send(`Policy for ${input.turn.phase} in ${input.turn.threadId}`);
         }),
       dropped: () => Effect.void,
     });
@@ -669,30 +672,27 @@ it.effect.each([
         messageId,
       });
     }).pipe(Effect.provide(layerControl), Effect.result);
-    assert.equal(captured.length, change === "policy-missing" ? 0 : 1);
-    if (change === "policy-missing") {
-      assert.equal(result._tag, "Failure");
+    if (
+      change === "policy-missing" ||
+      change === "policy-unloaded" ||
+      change === "policy-rebound"
+    ) {
+      if (result._tag !== "Failure") throw new Error("Steer succeeded");
+      assert.strictEqual(result.failure._tag, "ProviderTurnControlError");
+      assert.strictEqual(result.failure.operation, "steer");
+      const cause = result.failure.cause;
+      assert.instanceOf(cause, ThreadPolicyRegistry.ThreadPolicyResolutionError);
+      assert.strictEqual(cause.reason, change === "policy-missing" ? "unavailable" : "stale");
       assert.deepEqual(steered, []);
       return;
     }
-    assert.deepEqual(captured[0]!.turn, {
-      threadId,
-      projectId: projection.thread.projectId,
-      runId: RunId.make("run:federated-steer"),
-      attemptId,
-      messageId,
-      providerThreadId: providerThread.id,
-      nativeThreadId: "native-thread:federated-steer",
-      phase: "steer",
-      text: '[T3 Code: the agent in T3 thread "thread:steering-sender" sent this message, not the user.]\n\nApply the new constraint.',
-    });
-    assert.isAbove(captured[0]!.budgetBytes, 0);
     if (change === "ready") {
       assert.equal(result._tag, "Success");
       assert.equal(steered.length, 1);
       assert.equal(steered[0]!.message.messageId, messageId);
-      assert.include(steered[0]!.message.text, "FEDERATED_STEERING_CONTEXT");
-      assert.include(steered[0]!.message.text, captured[0]!.turn.text);
+      assert.include(steered[0]!.message.text, "Policy for steer in thread:federated-steer");
+      assert.include(steered[0]!.message.text, "Apply the new constraint.");
+      assert.include(steered[0]!.message.text, "thread:steering-sender");
     } else {
       assert.equal(result._tag, "Failure");
       if (result._tag === "Failure") {
@@ -810,7 +810,13 @@ it.effect.each([
       },
     };
     let current = change !== "missing-marker";
-    let nativeCalls = 0;
+    const nativeCalls: Array<{
+      runId: RunId;
+      attemptId: RunAttemptId;
+      providerTurnId: ProviderTurnId;
+      nativeThreadId: string;
+      nativeTurnId: string;
+    }> = [];
     const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
       instanceId: providerInstanceId,
       driver,
@@ -838,21 +844,29 @@ it.effect.each([
       respondToRuntimeRequest: () => Effect.die("unused"),
       readThreadSnapshot: () => Effect.die("unused"),
       rollbackThread: () => Effect.die("unused"),
-      canInterruptTurnExact: () => Effect.succeed(true),
-      interruptTurnExact: (input) =>
-        Effect.gen(function* () {
-          if (change === "changed-before-native") current = false;
-          if (!(yield* input.isCurrent)) return "stale" as const;
-          nativeCalls += 1;
-          if (change === "timeout")
-            return yield* new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
-              driver,
-              providerThreadId: target.providerThreadId,
-              providerTurnId: target.providerTurnId,
-              timeoutMs: 10,
+      exactInterrupt: {
+        canInterrupt: () => Effect.succeed(true),
+        interrupt: (input) =>
+          Effect.gen(function* () {
+            if (change === "changed-before-native") current = false;
+            if (!(yield* input.isCurrent)) return "stale" as const;
+            nativeCalls.push({
+              runId: input.runId,
+              attemptId: input.attemptId,
+              providerTurnId: input.providerTurnId,
+              nativeThreadId: input.nativeThreadId,
+              nativeTurnId: input.nativeTurnId,
             });
-          return "interrupted" as const;
-        }),
+            if (change === "timeout")
+              return yield* new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+                driver,
+                providerThreadId: target.providerThreadId,
+                providerTurnId: target.providerTurnId,
+                timeoutMs: 10,
+              });
+            return "interrupted" as const;
+          }),
+      },
     };
     const result = yield* Effect.gen(function* () {
       return yield* (yield* ProviderTurnControlService.ProviderTurnControlServiceV2).interruptExact(
@@ -888,7 +902,20 @@ it.effect.each([
       ),
       Effect.result,
     );
-    assert.equal(nativeCalls, change === "current" || change === "timeout" ? 1 : 0);
+    assert.deepEqual(
+      nativeCalls,
+      change === "current" || change === "timeout"
+        ? [
+            {
+              runId: target.runId,
+              attemptId: target.attemptId,
+              providerTurnId: target.providerTurnId,
+              nativeThreadId: "native-thread",
+              nativeTurnId: "native-turn",
+            },
+          ]
+        : [],
+    );
     if (change === "timeout") {
       assert.equal(result._tag, "Failure");
       if (result._tag === "Failure") assert.isTrue(result.failure.unresponsive);

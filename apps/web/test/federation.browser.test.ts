@@ -3,27 +3,46 @@ import {
   initializeProviderClients,
   providerClients,
 } from "@t3tools/client-runtime/provider-clients";
+import { getProviderPluginClients } from "@t3tools/client-runtime/provider-plugins";
 import { ProviderDriverKind } from "@t3tools/contracts";
 import type { grokClient } from "@t3tools/provider-grok/client";
+import { grokPluginRelease } from "@t3tools/provider-grok/federation/release";
 import * as Schema from "effect/Schema";
 
-import { initializeFederatedGrokClient } from "../src/federation/grokClient";
+import { initializeFederatedProviderClients } from "../src/federation/providerClients";
 
 it("loads the built browser remote and uses its settings with the host Schema runtime", async () => {
   const original = providerClients;
+  const plugins = getProviderPluginClients();
   const grok = ProviderDriverKind.make("grok");
+  initializeProviderClients(
+    original.definitions.map((definition) =>
+      definition.driverKind === grok
+        ? { ...definition, label: "Bundled Grok fixture" }
+        : definition,
+    ),
+  );
   try {
-    await initializeFederatedGrokClient("/federation/grok/mf-manifest.json");
+    const release = grokPluginRelease(
+      "http://127.0.0.1:3101/mf-manifest.json",
+      "/federation/grok/mf-manifest.json",
+    );
+    await initializeFederatedProviderClients({
+      format: 1,
+      plugins: [{ enabled: true, release }],
+    });
+    expect(getProviderPluginClients()).toMatchObject([
+      { pluginId: release.pluginId, releaseId: release.releaseId, available: true },
+    ]);
 
     const remote = providerClients.get(grok);
-    expect(remote).toBeDefined();
-    expect(remote).not.toBe(original.get(grok));
+    expect(remote?.label).toBe("Grok");
     expect(providerClients.definitions.map(({ driverKind }) => driverKind)).toEqual(
       original.definitions.map(({ driverKind }) => driverKind),
     );
     for (const definition of original.definitions) {
       if (definition.driverKind !== grok) {
-        expect(providerClients.get(definition.driverKind)).toBe(definition);
+        expect(providerClients.get(definition.driverKind)?.label).toBe(definition.label);
       }
     }
 
@@ -37,6 +56,6 @@ it("loads the built browser remote and uses its settings with the host Schema ru
       "binaryPath",
     ]);
   } finally {
-    initializeProviderClients(original.definitions);
+    initializeProviderClients(original.definitions, plugins);
   }
 });

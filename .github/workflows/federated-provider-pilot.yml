@@ -246,12 +246,10 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     env:
-      T3CODE_GROK_NODE_REMOTE: ""
       T3CODE_PROVIDER_PLUGINS: ""
       T3CODE_UI_PLUGINS: ""
       T3CODE_FEATURE_PLUGINS: ""
       T3CODE_SECRET_PROVIDER_PLUGINS: ""
-      VITE_T3CODE_GROK_CLIENT_REMOTE: ""
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -626,7 +624,7 @@ jobs:
         timeout-minutes: 3
         run: node apps/server/scripts/check-plugin-process-recovery.ts
 
-      - name: Load the real Node artifact and verify host module identity
+      - name: Load the selected Grok Node release and verify host service identity
         timeout-minutes: 3
         shell: bash
         run: |
@@ -682,8 +680,6 @@ jobs:
     env:
       CARGO_BUILD_JOBS: "2"
       NODE_OPTIONS: --max-old-space-size=4096
-      T3CODE_GROK_NODE_REMOTE: ""
-      VITE_T3CODE_GROK_CLIENT_REMOTE: ""
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0

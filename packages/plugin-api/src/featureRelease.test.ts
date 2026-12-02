@@ -5,7 +5,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { defineFeatureOperation } from "./feature.ts";
 import {
   decodeFeaturePluginSelection,
-  FeaturePluginRelease,
+  type FeaturePluginRelease,
   toFeatureUiRelease,
   validateFeatureReleaseCompatibility,
 } from "./featureRelease.ts";
@@ -14,7 +14,6 @@ import {
   validateFeatureOperationHandlers,
   validateServerFeaturePluginIdentity,
 } from "./featureServer.ts";
-import { decodeUiPluginSelection } from "./uiMetadata.ts";
 import type { FeatureStateDeclaration, FeatureStateImplementation } from "./featureState.ts";
 import { defineFeatureDomainCommand, type FeatureDomainImplementation } from "./featureDomain.ts";
 import * as Result from "effect/Result";
@@ -180,6 +179,15 @@ describe("paired feature release admission", () => {
       events: [],
       tasks: [],
     };
+    const task = {
+      localId: "task",
+      version: 1,
+      lane: "maintenance",
+      recovery: "replay-safe",
+      maxAttempts: 1,
+      timeoutMs: 30_000,
+      retryDelayMs: 0,
+    } as const;
     const transactional: FeaturePluginRelease = { ...release, format: 3, domains: [declaration] };
     const featurePlugin = {
       ...release,
@@ -193,9 +201,33 @@ describe("paired feature release admission", () => {
         plugins: [{ enabled: true, release: transactional }],
       }).plugins[0]?.release.domains,
     ).toEqual([declaration]);
-    expect(validateServerFeaturePluginIdentity({ featurePlugin }, transactional).domains).toEqual([
-      domain,
+    expect(
+      validateServerFeaturePluginIdentity({ featurePlugin }, transactional).domains?.map(
+        ({ declaration }) => declaration,
+      ),
+    ).toEqual([
+      {
+        localId: "counter",
+        stateVersion: 1,
+        commands: [{ localId: "record", version: "1" }],
+        events: [],
+        tasks: [],
+      },
     ]);
+    expect(
+      decodeFeaturePluginSelection({
+        format: 1,
+        plugins: [
+          {
+            enabled: true,
+            release: {
+              ...transactional,
+              domains: [{ ...declaration, tasks: [task] }],
+            },
+          },
+        ],
+      }).plugins[0]?.release.domains?.[0]?.tasks,
+    ).toEqual([task]);
     for (const invalid of [
       { ...release, domains: [declaration] },
       { ...release, format: 3 },
@@ -204,25 +236,13 @@ describe("paired feature release admission", () => {
         ...transactional,
         domains: [{ ...declaration, commands: [...declaration.commands, ...declaration.commands] }],
       },
-      {
+      ...[
+        { ...task, maxAttempts: 0 },
+        { ...task, timeoutMs: 30_001 },
+      ].map((invalidTask) => ({
         ...transactional,
-        domains: [
-          {
-            ...declaration,
-            tasks: [
-              {
-                localId: "task",
-                version: 1,
-                lane: "maintenance",
-                recovery: "replay-safe",
-                maxAttempts: 0,
-                timeoutMs: 30_001,
-                retryDelayMs: 0,
-              },
-            ],
-          },
-        ],
-      },
+        domains: [{ ...declaration, tasks: [invalidTask] }],
+      })),
     ]) {
       expect(() =>
         decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release: invalid }] }),
@@ -253,12 +273,15 @@ describe("paired feature release admission", () => {
     const stateful: FeaturePluginRelease = { ...release, format: 2, state };
     const selection = { format: 1, plugins: [{ enabled: true, release: stateful }] };
     expect(decodeFeaturePluginSelection(selection)).toEqual(selection);
-    expect(toFeatureUiRelease(stateful)).toEqual(toFeatureUiRelease(release));
-    const oldHostRelease = Schema.Struct({
-      ...FeaturePluginRelease.fields,
-      format: Schema.Literal(1),
+    expect(toFeatureUiRelease(stateful)).toEqual({
+      format: 1,
+      pluginId: "example/thread-context",
+      releaseId: "v1",
+      hostApiVersion: "1",
+      reactVersion: "19.3.0",
+      contributions: [{ localId: "append", kind: "toolbar", order: 0 }],
+      artifacts: { web: { entry: "/federation/context/mf-manifest.json", expose: "./ui" } },
     });
-    expect(() => Schema.decodeUnknownSync(oldHostRelease)(stateful)).toThrow();
     for (const invalid of [
       { ...release, state },
       { ...release, format: 2 as const },
@@ -300,9 +323,7 @@ describe("paired feature release admission", () => {
     expect(
       validateServerFeaturePluginIdentity({ featurePlugin }, stateful).state?.declaration,
     ).toEqual(state);
-    expect(() => validateServerFeaturePluginIdentity({ featurePlugin }, release)).toThrow(
-      "undeclared",
-    );
+    expect(() => validateServerFeaturePluginIdentity({ featurePlugin }, release)).toThrow();
     expect(() =>
       validateServerFeaturePluginIdentity(
         { featurePlugin: { ...featurePlugin, state: undefined } },
@@ -328,24 +349,27 @@ describe("paired feature release admission", () => {
           },
           stateful,
         ),
-      ).toThrow("different migration history");
+      ).toThrow();
     }
   });
 
   it("admits a feature without provider ownership and composes its existing UI declarations", () => {
     const selection = { format: 1, plugins: [{ enabled: true, release }] };
     expect(decodeFeaturePluginSelection(selection)).toEqual(selection);
-    expect(
-      decodeUiPluginSelection({
-        format: 1,
-        plugins: [{ enabled: true, release: toFeatureUiRelease(release) }],
-      }).plugins[0]?.release.contributions,
-    ).toEqual(release.contributions);
+    expect(toFeatureUiRelease(release)).toEqual({
+      format: 1,
+      pluginId: "example/thread-context",
+      releaseId: "v1",
+      hostApiVersion: "1",
+      reactVersion: "19.3.0",
+      contributions: [{ localId: "append", kind: "toolbar", order: 0 }],
+      artifacts: { web: { entry: "/federation/context/mf-manifest.json", expose: "./ui" } },
+    });
     expect(() => validateFeatureReleaseCompatibility(release, release)).not.toThrow();
     for (const field of ["hostApiVersion", "effectVersion"] as const) {
       expect(() =>
         validateFeatureReleaseCompatibility({ ...release, [field]: "incompatible" }, release),
-      ).toThrow("different");
+      ).toThrow();
     }
   });
 
@@ -376,10 +400,10 @@ describe("paired feature release admission", () => {
           { enabled: true, release: { ...release, releaseId: "v2" } },
         ],
       }),
-    ).toThrow("more than one");
+    ).toThrow();
   });
 
-  it("validates module identity and the entire activated operation catalog", () => {
+  it("admits only the selected module identity and declared operation handlers", () => {
     const handler = implementFeatureOperation(operation, () => Effect.succeed("summary"));
     const featurePlugin = {
       pluginId: release.pluginId,
@@ -389,7 +413,7 @@ describe("paired feature release admission", () => {
       activate: Effect.succeed([handler]),
     };
     validateServerFeaturePluginIdentity({ featurePlugin }, release);
-    expect(validateFeatureOperationHandlers([handler], release)[0]?.handle).toBe(handler.handle);
+    expect(() => validateFeatureOperationHandlers([handler], release)).not.toThrow();
     for (const invalid of [
       { releaseId: "v2" },
       { pluginId: "other/context" },

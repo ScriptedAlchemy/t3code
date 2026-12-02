@@ -542,6 +542,31 @@ it.effect("a save whose record failed can be saved again", () =>
   ),
 );
 
+it.effect("an external approval can retry when recording its answer failed", () =>
+  withService(
+    ({ service }) =>
+      Effect.gen(function* () {
+        const approve = service.answer(
+          {
+            threadId,
+            turnItemId,
+            answer: {
+              type: "reference",
+              reference: { provider: vault, reference: "fake://github/token" },
+            },
+          },
+          principal,
+        );
+        assert.equal((yield* approve.pipe(Effect.flip)).reason, "record_failed");
+        assert.isTrue(Option.isNone(yield* service.savedRef({ threadId, turnItemId })));
+        yield* approve;
+        const ref = Option.getOrThrow(yield* service.savedRef({ threadId, turnItemId }));
+        assert.equal(yield* consumeApproved(service, { ref, projectId, caller }), "ghp_from_vault");
+      }),
+    { failedRecords: 1 },
+  ),
+);
+
 it.effect("a ref only works in the project it was entered for", () =>
   withService(({ service }) =>
     Effect.gen(function* () {

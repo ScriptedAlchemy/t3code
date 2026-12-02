@@ -1369,23 +1369,20 @@ it.effect(
         });
         const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
         const firstRuntime = yield* open;
-        const first = yield* manager.getExactInterruptRuntime(providerSessionId);
-        assert.isTrue(Option.isSome(first));
-        if (Option.isNone(first)) return;
-        assert.strictEqual(first.value.runtime, firstRuntime);
+        const first = Option.getOrThrow(yield* manager.getExactInterruptRuntime(providerSessionId));
+        assert.strictEqual(first.runtime, firstRuntime);
         yield* open;
-        const same = yield* manager.getExactInterruptRuntime(providerSessionId);
-        assert.isTrue(Option.isSome(same));
-        if (Option.isSome(same)) assert.equal(same.value.generation, first.value.generation);
+        const same = Option.getOrThrow(yield* manager.getExactInterruptRuntime(providerSessionId));
+        assert.strictEqual(same.generation, first.generation);
         yield* manager.close(providerSessionId);
         assert.isTrue(Option.isNone(yield* manager.getExactInterruptRuntime(providerSessionId)));
         const replacementRuntime = yield* open;
-        const replacement = yield* manager.getExactInterruptRuntime(providerSessionId);
-        assert.isTrue(Option.isSome(replacement));
-        if (Option.isNone(replacement)) return;
-        assert.strictEqual(replacement.value.runtime, replacementRuntime);
-        assert.notStrictEqual(replacement.value.runtime, first.value.runtime);
-        assert.notEqual(replacement.value.generation, first.value.generation);
+        const replacement = Option.getOrThrow(
+          yield* manager.getExactInterruptRuntime(providerSessionId),
+        );
+        assert.strictEqual(replacement.runtime, replacementRuntime);
+        assert.notStrictEqual(replacement.runtime, first.runtime);
+        assert.notEqual(replacement.generation, first.generation);
       }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })));
     }),
 );
