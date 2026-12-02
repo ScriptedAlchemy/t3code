@@ -1,4 +1,5 @@
 import { Connection } from "@t3tools/client-runtime/connection";
+import { getProviderPluginClients } from "@t3tools/client-runtime/provider-plugins";
 import { ShellSnapshotLoader } from "@t3tools/client-runtime/state/shell";
 import {
   BoundedThreadSnapshotLoader,
@@ -35,6 +36,7 @@ type ConnectionLayerSource =
 const layerProvidedClientConnection = layerSnapshotLoader.pipe(
   Layer.provideMerge(
     Connection.layerWithOptions({
+      providerPlugins: getProviderPluginClients(),
       environmentThemes: true,
       usageLimitSources: true,
       hostPressure: true,

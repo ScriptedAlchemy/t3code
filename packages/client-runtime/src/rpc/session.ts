@@ -3,6 +3,7 @@ import { translatableDetail } from "../errors/translatable.ts";
 import {
   type ServerConfig,
   type ServerConfigStreamEvent,
+  type ServerProviderPlugin,
   WsSubscribeServerConfigRpc,
   WS_METHODS,
 } from "@t3tools/contracts";
@@ -50,6 +51,11 @@ import {
 } from "../state/serverConfigProjection.ts";
 import { environmentMismatchError } from "../connection/errors.ts";
 import { recordServerClock } from "../clock.ts";
+import {
+  adaptProviderPluginConfigEvent,
+  applyProviderPluginCompatibility,
+  getProviderPluginClients,
+} from "../providerPlugins.ts";
 
 const SOCKET_OPEN_TIMEOUT = "15 seconds";
 
@@ -69,6 +75,7 @@ export interface RpcSession {
 }
 
 export interface RpcSessionOptions {
+  readonly providerPlugins?: ReadonlyArray<ServerProviderPlugin>;
   readonly environmentThemes?: boolean;
   readonly usageLimitSources?: boolean;
   readonly hostPressure?: boolean;
@@ -193,6 +200,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
   options: RpcSessionOptions = {},
 ) {
   const webSocketConstructor = yield* Socket.WebSocketConstructor;
+  const providerPlugins = options.providerPlugins ?? getProviderPluginClients();
   const serverConfigInput: ServerConfigSubscriptionInput = {
     ...(options.environmentThemes === true ? { environmentThemes: true } : {}),
     ...(options.usageLimitSources === true ? { usageLimitSources: true } : {}),
@@ -468,6 +476,7 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
             actual: config.environment.environmentId,
           }),
       ),
+      Effect.map((config) => applyProviderPluginCompatibility(config, providerPlugins)),
       Effect.withSpan("environment.initialSync"),
     );
     const serverConfigEvents = Stream.unwrap(
@@ -533,6 +542,18 @@ export const make = Effect.fn("RpcSessionFactory.make")(function* (
               ? serverConfigEvents
               : protocolClient[WS_METHODS.subscribeServerConfig](onDemandSnapshots(input)),
           ),
+        ),
+      ).pipe(
+        Stream.mapAccum(
+          (): ReadonlyArray<ServerProviderPlugin> | undefined => undefined,
+          (plugins, event) => {
+            const [nextPlugins, adapted] = adaptProviderPluginConfigEvent(
+              plugins,
+              event,
+              providerPlugins,
+            );
+            return [nextPlugins, [adapted]];
+          },
         ),
       );
     const probe = initialConfig.pipe(

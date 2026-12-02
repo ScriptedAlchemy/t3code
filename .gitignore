@@ -54,3 +54,5 @@ node_modules/
 
 /apps/web/public/federation/grok/
 /apps/web/public/federation/.grok-stage-*/
+/apps/web/public/federation/fixture/
+/apps/web/public/federation/.fixture-stage-*/

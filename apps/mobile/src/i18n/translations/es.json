@@ -5818,5 +5818,8 @@
   "7385ca17ce898a69": "Subagentes en ejecución",
   "f1fe5ff1f4c8bef4": "Mantén pulsado un elemento para arrastrarlo a otra línea, o a Oculto para ocultarlo. Toca el título, Rama o Entorno para cambiar cómo se muestra.",
   "0d42104c6921fb4a": "Una línea",
-  "c799f2ecb8c6429a": "Ajustar a dos líneas"
+  "c799f2ecb8c6429a": "Ajustar a dos líneas",
+  "c92ca6d427aa7a3f": "This provider's plugin is unavailable in this client.",
+  "af3f8662f74980d2": "This provider's plugin is unavailable on this device.",
+  "77933cfe309bee66": "The client and device need the same provider plugin release."
 }

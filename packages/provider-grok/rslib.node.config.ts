@@ -2,7 +2,7 @@ import { pluginModuleFederation } from "@module-federation/rsbuild-plugin";
 import { defineConfig } from "@rslib/core";
 
 import { grokProducerShares } from "./federation.shared.config.ts";
-import { grokNodeShareKeys } from "./src/federation/sharedKeys.ts";
+import { providerNodeShareKeys } from "@t3tools/plugin-api/sharing";
 
 export default defineConfig({
   source: { entry: {} },
@@ -25,9 +25,9 @@ export default defineConfig({
       {
         name: "t3_grok_node",
         filename: "remoteEntry.js",
-        exposes: { "./provider": "./src/server.ts" },
+        exposes: { "./plugin": "./src/federation/server.ts" },
         dts: false,
-        shared: grokProducerShares(grokNodeShareKeys),
+        shared: grokProducerShares(providerNodeShareKeys),
       },
       { target: "node" },
     ),

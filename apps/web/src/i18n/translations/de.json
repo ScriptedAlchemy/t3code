@@ -13231,5 +13231,8 @@
   "9a0d4e2bbb72187d": "Drücke Leertaste oder Eingabe, um einen Block aufzunehmen. Verschiebe ihn mit den Pfeiltasten, lege ihn mit Leertaste oder Eingabe ab und brich mit Escape ab.",
   "e4ed2fe1630d8098": "{item} ist über {target}.",
   "b0fd34adb523d69c": "{item} bei {target} abgelegt.",
-  "f8dbc1bf18416476": "{item} ist wieder an seinem Platz."
+  "f8dbc1bf18416476": "{item} ist wieder an seinem Platz.",
+  "c92ca6d427aa7a3f": "This provider's plugin is unavailable in this client.",
+  "af3f8662f74980d2": "This provider's plugin is unavailable on this device.",
+  "77933cfe309bee66": "The client and device need the same provider plugin release."
 }

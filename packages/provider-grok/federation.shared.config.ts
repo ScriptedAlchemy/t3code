@@ -1,12 +1,12 @@
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- Federation's build config matches resolved source files.
 import * as NodeURL from "node:url";
 
-import { grokShareConfig } from "./src/federation/sharedKeys.ts";
+import { providerShareConfig } from "@t3tools/plugin-api/sharing";
 
 export const grokProducerShares = (keys: ReadonlyArray<string>) =>
   Object.fromEntries(
     keys.flatMap((key) => {
-      const config = { ...grokShareConfig(key), shareKey: key, import: false as const };
+      const config = { ...providerShareConfig(key), shareKey: key, import: false as const };
       // Helpers also reach host service modules through relative imports.
       return [
         [key, config] as const,

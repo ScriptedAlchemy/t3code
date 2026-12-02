@@ -23,13 +23,9 @@
       "types": "./src/testing.ts",
       "import": "./src/testing.ts"
     },
-    "./federation/nodeShares": {
-      "types": "./src/federation/nodeShares.ts",
-      "import": "./src/federation/nodeShares.ts"
-    },
-    "./federation/clientShares": {
-      "types": "./src/federation/clientShares.ts",
-      "import": "./src/federation/clientShares.ts"
+    "./federation/release": {
+      "types": "./src/federation/release.ts",
+      "import": "./src/federation/release.ts"
     }
   },
   "scripts": {
@@ -42,6 +38,7 @@
   "dependencies": {
     "@effect/platform-node": "catalog:",
     "@t3tools/contracts": "workspace:*",
+    "@t3tools/plugin-api": "workspace:*",
     "@t3tools/provider-acp": "workspace:*",
     "@t3tools/provider-core": "workspace:*",
     "@t3tools/shared": "workspace:*",

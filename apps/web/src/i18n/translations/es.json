@@ -13226,5 +13226,8 @@
   "9a0d4e2bbb72187d": "Para tomar un bloque, pulsa Espacio o Intro. Muévelo con las flechas, suéltalo con Espacio o Intro y cancela con Escape.",
   "e4ed2fe1630d8098": "{item} está sobre {target}.",
   "b0fd34adb523d69c": "{item} se soltó en {target}.",
-  "f8dbc1bf18416476": "{item} vuelve a su lugar."
+  "f8dbc1bf18416476": "{item} vuelve a su lugar.",
+  "c92ca6d427aa7a3f": "This provider's plugin is unavailable in this client.",
+  "af3f8662f74980d2": "This provider's plugin is unavailable on this device.",
+  "77933cfe309bee66": "The client and device need the same provider plugin release."
 }

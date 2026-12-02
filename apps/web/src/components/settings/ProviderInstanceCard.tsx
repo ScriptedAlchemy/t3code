@@ -862,17 +862,19 @@ export function ProviderInstanceCard({
   const gt = useGT();
   const m = useMessages();
   const enabled = projectOverride?.effectiveEnabled ?? resolveProviderInstanceEnabled(instance);
+  const unavailable = liveProvider?.availability === "unavailable";
   const effectiveProvider = liveProvider && { ...liveProvider, enabled };
-  const compatibility = enabled ? liveProvider?.compatibilityAdvisory : undefined;
-  const statusKey = enabled ? getProviderStatusKey(effectiveProvider) : "disabled";
+  const compatibility = enabled && !unavailable ? liveProvider?.compatibilityAdvisory : undefined;
+  const statusKey = enabled || unavailable ? getProviderStatusKey(effectiveProvider) : "disabled";
   const statusStyle = PROVIDER_STATUS_STYLES[statusKey];
-  const summary = enabled
-    ? getProviderSummary(effectiveProvider, m)
-    : { headline: gt("Disabled", { $context: "provider status" }), detail: null };
+  const summary =
+    enabled || unavailable
+      ? getProviderSummary(effectiveProvider, m)
+      : { headline: gt("Disabled", { $context: "provider status" }), detail: null };
   const authEmail = liveProvider?.auth.email?.trim();
-  const isAuthenticated = enabled && liveProvider?.auth.status === "authenticated";
+  const isAuthenticated = enabled && !unavailable && liveProvider?.auth.status === "authenticated";
   const authLabel =
-    enabled && liveProvider?.auth.status === "authenticated"
+    enabled && !unavailable && liveProvider?.auth.status === "authenticated"
       ? (providerAuthLabel(liveProvider.auth, m) ?? null)
       : null;
   const versionLabel = getProviderVersionLabel(liveProvider?.version);
@@ -900,11 +902,12 @@ export function ProviderInstanceCard({
       : null);
   const updateCommand = versionAdvisory?.updateCommand ?? null;
   const updateState = liveProvider?.updateState;
-  const updateProgress = isUpdating
-    ? ((updateState?.status === "queued" || updateState?.status === "running"
-        ? updateState.message
-        : null) ?? gt("Starting update"))
-    : null;
+  const updateProgress =
+    isUpdating && !unavailable
+      ? ((updateState?.status === "queued" || updateState?.status === "running"
+          ? updateState.message
+          : null) ?? gt("Starting update"))
+      : null;
   const updateProblem =
     !isUpdating && (updateState?.status === "failed" || updateState?.status === "unchanged")
       ? updateState.message
