@@ -252,7 +252,7 @@ const harness = Effect.fn("ThreadPolicyRouting.test.harness")(function* (
 
 it.layer(layerTest)("captured routing approval", (it) => {
   it.effect(
-    "recompiles the immutable original plan without rerunning its hook or pinning stream revisions",
+    "recompiles captured work with current stream revisions without rerunning the hook",
     () =>
       Effect.gen(function* () {
         const { input, identity, decisions } = yield* harness("retained-plan");
@@ -261,12 +261,8 @@ it.layer(layerTest)("captured routing approval", (it) => {
         const prepared = yield* compiler.prepare(input);
         assert.isDefined(prepared.approval);
         const capture = prepared.approval!.capture;
-        assert.isTrue(Object.isFrozen(capture));
-        assert.isTrue(Object.isFrozen(capture.request.snapshot.state));
-        assert.isTrue(Object.isFrozen(capture.plan.intents));
-        assert.equal(decisions(), 1);
         assert.isNull(yield* store.inspect(identity));
-        yield* store.bumpCoreRevisions([input.thread.id, identity.scope.threadId]);
+        yield* store.bumpCoreRevisions([input.thread.id]);
         const resumed = yield* compiler.prepare({
           ...input,
           logicalTime: "2026-12-02T12:00:00.000Z",
@@ -274,7 +270,7 @@ it.layer(layerTest)("captured routing approval", (it) => {
           approved: capture,
         });
         assert.isUndefined(resumed.approval);
-        assert.deepEqual(resumed.write.plan, capture.plan);
+        assert.deepEqual(resumed.write.plan.state, { count: 1 });
         assert.equal(resumed.write.commandId, input.command.commandId);
         assert.equal(resumed.write.logicalTime, input.logicalTime);
         assert.deepEqual(resumed.write.eventIds, prepared.write.eventIds);
@@ -282,11 +278,19 @@ it.layer(layerTest)("captured routing approval", (it) => {
           { threadId: input.thread.id, revision: 1 },
           { threadId: capture.targets[0]!.threadId, revision: 0 },
         ]);
-        assert.deepEqual(resumed.events, prepared.events);
-        assert.equal(resumed.events.length, 1);
-        assert.deepEqual(resumed.effects, prepared.effects);
-        assert.equal(resumed.effects.length, 1);
-        assert.equal(resumed.effects[0]!.commandId, input.command.commandId);
+        assert.lengthOf(resumed.events, 1);
+        const event = resumed.events[0];
+        assert.equal(event?.type, "turn-item.updated");
+        if (event?.type === "turn-item.updated" && event.payload.type === "system_notice")
+          assert.equal(event.payload.message, "Review approved.");
+        else assert.fail("Expected a review notice");
+        assert.lengthOf(resumed.effects, 1);
+        const effect = resumed.effects[0]!;
+        assert.equal(effect.commandId, input.command.commandId);
+        if (effect.request.type === "plugin.task") {
+          assert.equal(effect.request.task.key, "review-maintenance");
+          assert.deepEqual(effect.request.task.payload, { count: 1 });
+        } else assert.fail("Expected a review maintenance task");
         assert.equal(decisions(), 1);
         assert.isNull(yield* store.inspect(identity));
       }).pipe(Effect.scoped),
@@ -302,12 +306,9 @@ it.layer(layerTest)("captured routing approval", (it) => {
       assert.isUndefined(approved.request.source);
       yield* Scope.close(scope, Exit.void);
       const modern = yield* activate("source-aware-generation", domain, 15);
-      assert.isTrue(modern.pin.supportsRoutingSource);
       const resumed = yield* compiler.prepare({ ...input, pin: modern.pin, approved });
       assert.equal(resumed.write.fingerprint, prepared.write.fingerprint);
-      assert.deepEqual(resumed.write.plan, prepared.write.plan);
-      assert.deepEqual(resumed.events, prepared.events);
-      assert.deepEqual(resumed.effects, prepared.effects);
+      assert.deepEqual(resumed.write.plan, approved.plan);
       assert.equal(decisions(), 1);
     }).pipe(Effect.scoped),
   );

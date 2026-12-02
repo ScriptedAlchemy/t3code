@@ -125,7 +125,7 @@ cd apps/web
 vp test run --config test/composer-ui.vite.config.ts
 ```
 
-The packaged Linux job additionally checks the real composer with `--composer-plugins` in its available-provider launch. Its evidence includes independently requested JS/CSS, the desktop CSP, button and keyboard rejection, and draft/attachment retention after a view failure. The browser check also verifies exact shared module identities and exactly one valid dispatch through the existing host send path.
+The packaged Linux job additionally checks the real composer with `--composer-plugins` in its available-provider launch. Its evidence includes independently requested JS/CSS, the desktop CSP, button and keyboard rejection, and draft/attachment retention after a view failure. The browser check uses the normal loader and verifies that each artifact can use the host composer context and that corrected text dispatches once through the host send path.
 
 ## Scoped feature queries
 
@@ -423,9 +423,7 @@ node apps/server/scripts/check-plugin-process-recovery.ts
 
 The composition check loads both independently emitted policies into one host alongside ordinary chat. Separate fresh Node processes exercise forward and reversed artifact selection, then compare durable work identities and outcomes. It checks inert routing and continuation approvals, exactly one approved child or follow-up, decline without proposed work, receipt recovery without callback replay, and independent domain state. Removing the routing artifact preserves its binding and history while the continuation policy and host Stop remain usable. Restoring it cannot revive stopped work; a late terminal event remains cancelled and unclaimable. An additional baseline dispatches ordinary chat with no selected artifacts.
 
-The recovery check serves the actual continuation artifact to four successive Node processes sharing one SQLite database. The parent sends `SIGKILL` only to its own child after each of three observed milestones: committed terminal observations before worker consumption, the committed inert approval handoff, and approval committed before a simulated client receives its result. It verifies that the killed processes did not run scope finalizers. Fresh processes recover the same observation, proposal, command, follow-up and outbox identities; an approved decision creates one follow-up and one unsent provider-start obligation. Response recovery and replay retain the original receipt without invoking the policy again.
-
-These are host persistence and policy composition checks. Provider workers remain disabled and terminal source events are controlled. They do not establish power-loss durability, recovery of an expired in-flight worker lease, live provider delivery or exactly-once external I/O. The packaged application scenario below exercises the production provider delivery path with a controlled fixture; the broader target matrix retains separate gates.
+The recovery check serves the continuation artifact to five successive Node processes sharing one SQLite database. A fixture provider completes the two source runs. The parent sends `SIGKILL` to its child at four milestones: committed terminal observations, validated decisions awaiting commit under worker leases, a committed inert approval proposal, and an approval committed before the simulated client receives its response. A controlled clock checks that a fresh worker leaves both leases alone just before expiry and reclaims both observations at expiry. Fresh processes retain the original follow-up messages, queued provider starts, and response receipts. Approval recovery returns the original receipt without invoking the policy again.
 
 ### Packaged application composition
 

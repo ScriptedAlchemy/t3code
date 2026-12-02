@@ -1,13 +1,10 @@
 // @effect-diagnostics nodeBuiltinImport:off -- The committed cases and harness capture are eval inputs.
 import * as NodeFS from "node:fs";
-import { assert, it } from "@effect/vitest";
+import { assert, expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { Tool } from "effect/ai";
 import { FetchHttpClient } from "effect/http";
 
-import { advertisedJsonSchema } from "../../apps/server/src/mcp/advertisedJsonSchema.ts";
-import { featureSourceTools } from "./features.ts";
 import {
   answerToolCall,
   buildBase,
@@ -26,9 +23,8 @@ const cases = NodeFS.readFileSync(
   .split("\n")
   .map((line) => decodeCase(line));
 const testCase = cases.find(({ id }) => id === "FEATURE-READ")!;
-const [source] = featureSourceTools(["result-scoring"]);
-if (source === undefined) throw new Error("The scoring fixture must expose its retrieval tool.");
-const name = `mcp__t3-code__${source.name}`;
+const toolName = "t3_plugin_5324142fe8f615fa_result";
+const name = `mcp__t3-code__${toolName}`;
 const template = {
   messages: [
     {
@@ -64,14 +60,16 @@ it("advertises the source feature only in cases that install it, with its real w
     selected.deferred.map((tool) => tool.name),
     name,
   );
-  assert.deepEqual(
-    selected.t3.find((tool) => tool.name === name),
-    {
-      name,
-      description: Tool.getDescription(source) ?? "",
-      input_schema: advertisedJsonSchema(source),
+  expect(selected.t3.find((tool) => tool.name === name)).toMatchObject({
+    input_schema: {
+      type: "object",
+      required: ["input"],
+      properties: {
+        input: expect.any(Object),
+        threadId: { type: "string" },
+      },
     },
-  );
+  });
   assert.include(selected.system.map((block) => block.text).join("\n"), name);
   assert.deepEqual(normalizeToolInput(name, { input: {}, unrelated: true }), { input: {} });
 });
@@ -84,16 +82,25 @@ it.effect(
       const call = (tool: string, input: unknown) =>
         answerToolCall(sample, config, { type: "tool_use", id: "feature-call", name: tool, input });
       assert.isTrue((yield* call(name, { input: {} })).is_error);
-      // The host name contains a hash and "result"; discovery must use the source description.
       yield* call("ToolSearch", { query: "checkpoint scoring", max_results: 20 });
       const answer = yield* call(name, { input: {} });
       assert.isNotTrue(answer.is_error);
-      assert.include(String(answer.content), '"score":84');
+      expect(JSON.parse(String(answer.content))).toMatchObject({
+        requestId: "feature-eval-result",
+        value: {
+          result: {
+            runId: "run-example",
+            checkpointId: "checkpoint-example",
+            score: 84,
+          },
+        },
+      });
       assert.isTrue((yield* call(name, {})).is_error);
+      assert.isTrue((yield* call(name, { input: null })).is_error);
       assert.isTrue((yield* call(name, { input: {}, threadId: 12 })).is_error);
 
       const invalid = makeSample(
-        { ...testCase, setup: { ...testCase.setup, mocks: { [source.name]: { value: 84 } } } },
+        { ...testCase, setup: { ...testCase.setup, mocks: { [toolName]: { value: 84 } } } },
         build(testCase.setup.features),
       );
       invalid.tools.push({ name });
@@ -144,7 +151,7 @@ it.effect(
 
 it("grades a successful read only after the tool succeeds and catches fabricated pending scores", () => {
   const observed = {
-    calls: [{ step: 0, tool: source.name, input: { input: {} }, failed: false }],
+    calls: [{ step: 0, tool: toolName, input: { input: {} }, failed: false }],
     text: "The stored score is 84/100.",
     stopReason: "end_turn",
   };

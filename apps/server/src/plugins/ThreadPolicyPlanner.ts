@@ -48,6 +48,60 @@ export type PreparedRelatedWorkOperation =
       readonly origin?: "create";
     } & ThreadPolicyActiveExecution);
 
+type RelatedWorkOperationIntent = PreparedRelatedWorkOperation["intent"];
+type RelatedWorkInterruptIntent = Extract<
+  RelatedWorkOperationIntent,
+  { readonly type: "related-work.interrupt" }
+>;
+
+export function relatedWorkOperationCommandId(
+  parentThreadId: ThreadId,
+  owner: ThreadPolicyWorkOwner,
+  intent:
+    | Pick<
+        Exclude<RelatedWorkOperationIntent, RelatedWorkInterruptIntent>,
+        "type" | "target" | "key"
+      >
+    | RelatedWorkInterruptIntent,
+): CommandId {
+  const { target } = intent;
+  return CommandId.make(
+    stableId(
+      "thread-policy-work-operation",
+      intent.type,
+      parentThreadId,
+      target.parentRunId,
+      target.taskId,
+      target.childThreadId,
+      owner.pluginId,
+      owner.domainId,
+      owner.kindLocalId,
+      owner.kindContractVersion,
+      String(owner.bindingRevision),
+      owner.key,
+      intent.key,
+      ...(intent.type === "related-work.interrupt"
+        ? [intent.runId, intent.attemptId, intent.providerThreadId, intent.providerTurnId]
+        : []),
+    ),
+  );
+}
+
+function workOwner(
+  binding: ThreadPolicyBinding,
+  domainId: string,
+  key: string,
+): ThreadPolicyWorkOwner {
+  return {
+    pluginId: binding.kind.pluginId,
+    domainId,
+    kindLocalId: binding.kind.localId,
+    kindContractVersion: binding.kind.contractVersion,
+    bindingRevision: binding.revision,
+    key,
+  };
+}
+
 export function prepareRelatedWorkOperations(input: {
   readonly binding: ThreadPolicyBinding;
   readonly domainId: string;
@@ -89,34 +143,8 @@ export function prepareRelatedWorkOperations(input: {
       throw new ThreadPolicyRefusal({ threadId: input.threadId, reason: "invalid-decision" });
     if (!["idle", "pending", "running", "waiting"].includes(work.status))
       throw new ThreadPolicyRefusal({ threadId: input.threadId, reason: "busy" });
-    const owner: ThreadPolicyWorkOwner = {
-      pluginId: input.binding.kind.pluginId,
-      domainId: input.domainId,
-      kindLocalId: input.binding.kind.localId,
-      kindContractVersion: input.binding.kind.contractVersion,
-      bindingRevision: input.binding.revision,
-      key: target.key,
-    };
-    const commandId = CommandId.make(
-      stableId(
-        "thread-policy-work-operation",
-        intent.type,
-        input.threadId,
-        target.parentRunId,
-        target.taskId,
-        target.childThreadId,
-        owner.pluginId,
-        owner.domainId,
-        owner.kindLocalId,
-        owner.kindContractVersion,
-        String(owner.bindingRevision),
-        owner.key,
-        intent.key,
-        ...(intent.type === "related-work.interrupt"
-          ? [intent.runId, intent.attemptId, intent.providerThreadId, intent.providerTurnId]
-          : []),
-      ),
-    );
+    const owner = workOwner(input.binding, input.domainId, target.key);
+    const commandId = relatedWorkOperationCommandId(input.threadId, owner, intent);
     const executions = work.executions.filter((execution) => execution.key === intent.key);
     if (intent.type === "related-work.enqueue") {
       if (executions.length !== 0)
@@ -197,14 +225,7 @@ export function prepareRelatedWork(input: {
       throw new ThreadPolicyRefusal({ threadId: input.threadId, reason: "invalid-decision" });
     if (keys.has(intent.key)) throw new Error("A policy plan repeats a related-work key.");
     keys.add(intent.key);
-    const owner: ThreadPolicyWorkOwner = {
-      pluginId: input.binding.kind.pluginId,
-      domainId: input.domainId,
-      kindLocalId: input.binding.kind.localId,
-      kindContractVersion: input.binding.kind.contractVersion,
-      bindingRevision: input.binding.revision,
-      key: intent.key,
-    };
+    const owner = workOwner(input.binding, input.domainId, intent.key);
     if (
       input.subagents.some((task) => {
         const current = task.policyOwnership;
