@@ -1587,6 +1587,9 @@ const visibleActivityGroups = new WeakMap<
 
 function zenKeepsActivity(activity: ThreadFeedActivity): boolean {
   const item = activity.projectedItem.item;
+  if (item.type === "system_notice" && item.policyApproval !== undefined) {
+    return item.policyApproval.status === "pending";
+  }
   return (
     activity.prominent ||
     activity.workEntry.questionAnswer !== undefined ||

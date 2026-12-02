@@ -1,5 +1,9 @@
 import {
+  BUILTIN_CHAT_POLICY_BINDING,
+  CommandId,
+  EnvironmentId,
   MessageId,
+  ProjectId,
   RuntimeRequestId,
   NodeId,
   ProviderInstanceId,
@@ -50,6 +54,59 @@ it.each(["info", "warning", "error", undefined] as const)(
     expect(activity?.summary).toBe(item.message);
   },
 );
+
+it("keeps pending policy approvals visible in Zen and settled approvals in other modes", () => {
+  const requestedAt = "2026-08-29T00:00:00.000Z";
+  const feed = buildThreadFeed(
+    (["pending", "declined"] as const).map((status, ordinal) =>
+      projected(
+        {
+          ...base(status, requestedAt, ordinal),
+          type: "system_notice",
+          runId: null,
+          message: "Run the proposed review.",
+          policyApproval: {
+            id: `review-approval:${status}`,
+            scope: {
+              environmentId: EnvironmentId.make("environment"),
+              projectId: ProjectId.make("project"),
+              threadId,
+            },
+            sourceCommandId: CommandId.make(`review-command:${status}`),
+            binding: BUILTIN_CHAT_POLICY_BINDING,
+            digest: "review-digest",
+            summary: "Run the proposed review.",
+            status,
+            requestedAt,
+            expiresAt: "2026-08-30T00:00:00.000Z",
+          },
+        },
+        ordinal,
+      ),
+    ),
+  );
+
+  for (const toolCallVisibility of ["showAll", "hideSuccessful", "hideAll", "zen"] as const) {
+    const shown = deriveThreadFeedPresentation(
+      feed,
+      null,
+      new Set(),
+      new Set(),
+      null,
+      false,
+      undefined,
+      {
+        toolCallVisibility,
+        revealedMessageId: null,
+      },
+    ).flatMap((row) =>
+      row.type === "activity-group"
+        ? row.activities.map((activity) => activity.projectedItem.item.id)
+        : [],
+    );
+    expect(shown).toEqual(toolCallVisibility === "zen" ? ["pending"] : ["pending", "declined"]);
+  }
+});
 
 it("shows a captured MCP app for a failed deferred write", () => {
   const mcpApp = {
