@@ -1,4 +1,6 @@
+import type { SecretRequestItem } from "@t3tools/client-runtime/secret-request";
 import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { expect, it } from "vite-plus/test";
 
 import { render } from "../../../test/render";
@@ -8,7 +10,9 @@ import { SecretRequestCard } from "./SecretRequestCard";
 const environmentId = EnvironmentId.make("env");
 const threadId = ThreadId.make("thread");
 
-function savedCard(secretEnd: "used" | "expired" | "revoked") {
+const at = (iso: string) => DateTime.makeUnsafe(iso);
+
+function savedCard(secretEnd: "used" | "expired" | "revoked"): SecretRequestItem {
   return {
     id: "turn-item:secret-request:thread:1",
     threadId,
@@ -21,15 +25,15 @@ function savedCard(secretEnd: "used" | "expired" | "revoked") {
     ordinal: 1,
     status: "cancelled",
     title: "API token",
-    startedAt: "2026-11-01T00:00:00.000Z",
-    completedAt: "2026-11-01T00:00:01.000Z",
-    updatedAt: "2026-11-01T00:00:02.000Z",
-    type: "secret_request" as const,
+    startedAt: at("2026-11-01T00:00:00.000Z"),
+    completedAt: at("2026-11-01T00:00:01.000Z"),
+    updatedAt: at("2026-11-01T00:00:02.000Z"),
+    type: "secret_request",
     label: "API token",
     reason: "Configure an integration.",
-    secretStatus: "cancelled" as const,
+    secretStatus: "cancelled",
     secretEnd,
-  };
+  } as unknown as SecretRequestItem;
 }
 
 it.each([
