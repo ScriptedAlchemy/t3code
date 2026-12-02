@@ -219,6 +219,8 @@ it.each([
   ["https://app.example.test/settings", "https://app.example.test/plugins/mf-manifest.json"],
   ["t3code://app/settings", "t3code://app/plugins/mf-manifest.json"],
   ["t3code-dev://app/settings", "t3code-dev://app/plugins/mf-manifest.json"],
+  ["http://localhost:3773/settings", "http://localhost:3773/plugins/mf-manifest.json"],
+  ["http://127.0.0.1:3773/settings", "http://127.0.0.1:3773/plugins/mf-manifest.json"],
 ])("resolves relative provider artifacts from %s", (page, expected) => {
   expect(providerBrowserEntry("/plugins/mf-manifest.json", page)).toBe(expected);
 });
@@ -228,6 +230,14 @@ it.each([
   "javascript:void(0)",
   "https://user:password@example.test/mf-manifest.json",
   "t3code://elsewhere/mf-manifest.json",
+  "http://plugins.example.test/mf-manifest.json",
+  "http://192.168.1.20:3111/mf-manifest.json",
 ])("rejects unsupported or credentialed provider artifacts at %s", (entry) => {
   expect(() => providerBrowserEntry(entry, "t3code://app/")).toThrow();
+});
+
+it("refuses a plain HTTP artifact resolved from a page served on a LAN address", () => {
+  expect(() =>
+    providerBrowserEntry("/plugins/mf-manifest.json", "http://192.168.1.20:3773/settings"),
+  ).toThrow();
 });

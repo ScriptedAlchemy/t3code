@@ -10,6 +10,7 @@ import {
   decodeProviderPluginSelection,
   planProviderOwnership,
   validateProviderPluginIdentity,
+  validateManifestUrl,
   validateProviderReleaseCompatibility,
   type ProviderOwnership,
   type ProviderPluginRelease,
@@ -137,12 +138,9 @@ const loadRelease = Effect.fn("ProviderPlugins.loadRelease")(function* (
   yield* Effect.try({
     try: () => {
       validateProviderReleaseCompatibility(release, providerHostCompatibility);
-      const url = new URL(release.artifacts.node.entry);
-      if (url.protocol !== "http:" && url.protocol !== "https:") {
-        throw new Error("Node provider artifacts require HTTP or HTTPS manifests.");
-      }
-      if (url.username || url.password || url.hash) {
-        throw new Error("Provider manifest URLs cannot contain credentials or fragments.");
+      validateManifestUrl(release.artifacts.node.entry);
+      if (new URL(release.artifacts.node.entry).hash) {
+        throw new Error("Provider manifest URLs cannot contain fragments.");
       }
     },
     catch: (cause) => new ProviderPluginError({ stage: "compatibility", cause }),

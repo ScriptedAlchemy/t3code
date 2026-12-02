@@ -8,6 +8,7 @@ import type { ClientProviderPlugin } from "@t3tools/plugin-api/client";
 import {
   decodeProviderPluginSelection,
   planProviderOwnership,
+  validateManifestUrl,
   validateProviderPluginIdentity,
   validateProviderReleaseCompatibility,
   type ProviderPluginRelease,
@@ -23,19 +24,14 @@ type RemoteLoader = (release: ProviderPluginRelease, index: number) => Promise<u
 export function providerBrowserEntry(entry: string, pageHref: string): string {
   const page = new URL(pageHref);
   const remote = new URL(entry, page);
+  // Electron serves the app from its own privileged origin, which is as trusted as the bundle.
   const desktopOrigin =
     (page.protocol === "t3code:" || page.protocol === "t3code-dev:") &&
     remote.protocol === page.protocol &&
     remote.host === page.host;
-  if (
-    (remote.protocol !== "http:" && remote.protocol !== "https:" && !desktopOrigin) ||
-    remote.username !== "" ||
-    remote.password !== ""
-  ) {
-    throw new Error(
-      "Provider artifacts must use HTTP, HTTPS, or the desktop origin without credentials.",
-    );
-  }
+  validateManifestUrl(remote.href, {
+    allowOrigins: desktopOrigin ? [remote.origin] : [],
+  });
   return remote.href;
 }
 

@@ -70,6 +70,29 @@ export function contributedDriverKinds(
   ];
 }
 
+/**
+ * A manifest URL a host may load executable code from. Plain HTTP is allowed only on this
+ * machine's loopback interface; anywhere else, anyone on the network path could replace the code.
+ */
+export function validateManifestUrl(
+  entry: string,
+  options: { readonly allowOrigins?: ReadonlyArray<string> } = {},
+): void {
+  const url = new URL(entry);
+  const loopback =
+    url.hostname === "localhost" ||
+    url.hostname === "127.0.0.1" ||
+    url.hostname === "[::1]" ||
+    url.hostname === "::1";
+  const allowedOrigin = options.allowOrigins?.includes(url.origin) ?? false;
+  if (url.protocol !== "https:" && !(url.protocol === "http:" && loopback) && !allowedOrigin) {
+    throw new Error("Plugin manifests must use HTTPS, or HTTP on loopback.");
+  }
+  if (url.username || url.password) {
+    throw new Error("Plugin manifest URLs cannot contain credentials.");
+  }
+}
+
 export interface ProviderHostCompatibility {
   readonly hostApiVersion: string;
   readonly effectVersion: string;
