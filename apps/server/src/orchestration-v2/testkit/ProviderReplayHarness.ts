@@ -292,6 +292,7 @@ interface ReplayRuntimeOptions {
   readonly runEffectWorker?: boolean;
   readonly runContinuationWorker?: boolean;
   readonly useRealThreadManagement?: boolean;
+  readonly exposeServerSettings?: boolean;
   readonly recoverOnStartup?: boolean;
   readonly continueThreadsAfterServerUpdate?: boolean;
   /** Lets a test hold a projection read open to order concurrent dispatches. */
@@ -335,6 +336,11 @@ export function layerWithRegistry<Error>(
   | ServerSettings.ServerSettingsService,
   Error | ReplayError
 >;
+export function layerWithRegistry<Error>(
+  scenario: ReplayScenario,
+  registryLayer: ReplayRegistryLayer<Error>,
+  options: ReplayRuntimeOptions & { readonly exposeServerSettings: true },
+): Layer.Layer<ReplayServices | ServerSettings.ServerSettingsService, Error | ReplayError>;
 export function layerWithRegistry<Error>(
   scenario: ReplayScenario,
   registryLayer: ReplayRegistryLayer<Error>,
@@ -674,8 +680,9 @@ export function layerWithRegistry<Error>(
   const layerReplayRuntime = Layer.mergeAll(
     layerEffectOutboxProvided,
     layerOrchestratorProvided,
-    options.useRealThreadManagement === true
-      ? Layer.merge(layerThreadManagementProvided, layerServerSettings)
+    options.useRealThreadManagement === true ? layerThreadManagementProvided : Layer.empty,
+    options.useRealThreadManagement === true || options.exposeServerSettings === true
+      ? layerServerSettings
       : Layer.empty,
     layerProviderSessionManagerProvided,
     layerEffectWorkerProvided,
