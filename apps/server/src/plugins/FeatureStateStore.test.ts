@@ -417,4 +417,23 @@ describe("durable feature state", () => {
       expect(yield* persistedRows).toEqual(cleaned);
     }).pipe(Effect.provide(storageLayer())),
   );
+
+  it.effect("lets a disabled plugin's namespace be claimed by another plugin", () =>
+    Effect.gen(function* () {
+      const store = yield* FeatureStateStore.FeatureStateStore;
+      const owner = release(declaration(), "owner-v1", "example/owner");
+      const disabled = release(declaration(), "disabled-v1", "example/disabled");
+      yield* store.reserve({
+        format: 1,
+        plugins: [
+          { enabled: false, release: disabled },
+          { enabled: true, release: owner },
+        ],
+      });
+      expect((yield* store.prepare(owner, implementation())).pluginId).toBe(owner.pluginId);
+      expect((yield* persistedRows).state).toEqual([
+        expect.objectContaining({ namespace: "example.context", plugin_id: owner.pluginId }),
+      ]);
+    }).pipe(Effect.provide(storageLayer())),
+  );
 });
