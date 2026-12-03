@@ -682,7 +682,8 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     event.clipboardData.setData(COMPOSER_CONTEXT_CLIPBOARD_MIME, fragment);
   };
   const renderContextReference = (reference: ChatMarkdownContextReference) => {
-    const record = asKnownContextRecord(resolvedContext.recordsById.get(reference.contextId));
+    const rawRecord = resolvedContext.recordsById.get(reference.contextId);
+    const record = asKnownContextRecord(rawRecord);
     if (record?.kind === "file" && userAudio.some((file) => file.id === record.attachmentId))
       return null;
     const annotationImage =
@@ -706,6 +707,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
         <UserMessageContextReferenceChip
           reference={reference}
           record={record}
+          extensionRecord={rawRecord && "payload" in rawRecord ? rawRecord : undefined}
           annotationImage={annotationImage}
           attachment={attachment}
           onExpandImage={(image) => {

@@ -13331,20 +13331,6 @@
   "0af59245d6e0f846": "已被智能体使用",
   "113f54fd3c0b47a4": "已过期。请重新请求",
   "7b979359239c231d": "已撤销。请重新请求",
-  "6855de06fd5c0e7f": "请输入名称。",
-  "eb91d60b57d46345": "请输入 1Password 账户。",
-  "02f531b974fc3dd5": "添加 1Password 提供方",
-  "787b3fff435313e4": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " 上的提供方变量可以按名称从中读取值。提供方启动时，会在该服务器上使用 op CLI 读取值。"
-  ],
-  "c3d6c8494c7d4b8f": "填写 op account list 显示的账户简称、登录地址（不含 https://）或 ID。",
-  "1c9374501ee389d3": "添加一个 1Password 账户，然后将它选为提供方变量的来源。",
-  "40426afd511710f8": "不支持的提供方（{kind}）",
   "7ad7abdc1372a10e": "内置聊天",
   "73a19bc973ca1953": "发行版默认值",
   "b713182cc941adbc": "发行版默认值（此服务器未声明）",
@@ -13375,5 +13361,22 @@
   "e337774c658f30b0": "无法显示预览",
   "e60b3936c5e2190b": "预览不可用",
   "ed1bff963af166ae": "当前观测图像",
-  "ed539c309e15c5fb": "预览已断开连接"
+  "ed539c309e15c5fb": "预览已断开连接",
+  "d8d3cd44d8c4d4d4": "Approves one fill into the selected field without submitting. The website receives the value.",
+  "eeb2a7b41c72694a": "Approved for one browser fill",
+  "12b45927a3f43219": "This context is preserved, but its saved preview is unavailable.",
+  "8987117caba89938": "This context is preserved with the message. Its extension prepares it when you send.",
+  "19a856330f78c2da": "A required context extension is unavailable. Restore the extension or remove its context item before sending.",
+  "3472501948db7ae3": "A context extension could not read this item. Restore a compatible extension or remove the item before sending.",
+  "637dfb3187ab35a8": "A context item belongs to another project or thread. Return to its scope or remove it before sending.",
+  "dbfb70e09bbce5b2": "The draft or its context extension changed while preparing this message. Review it and send again.",
+  "a8d557fb30890187": "Remove context tied to this project before moving the draft.",
+  "a86e9186246655ed": "Remove context item",
+  "843a28ee6fe86bed": "Approve fill",
+  "431eab959a9a3c95": "Destination",
+  "3a462e5311152b6c": "Form destination",
+  "1931bc876b7377f1": "Field",
+  "5183108833b08ea1": "Browser host",
+  "cb44d2034b41e74d": "Allow vault prompts on the connected server",
+  "6fba8f4847e10302": "Remove extension context before answering this question."
 }

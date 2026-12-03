@@ -2081,8 +2081,11 @@ describe("OrchestratorMcpService provider resolution", () => {
 
   it.effect("browser secret cards use the captured destination and reject alternate delivery", () =>
     Effect.gen(function* () {
+      if (scope.thread === undefined)
+        throw new Error("The browser fixture requires a thread caller.");
       const browserScope = {
         ...scope,
+        thread: scope.thread,
         capabilities: new Set(["orchestration", "preview"] as const),
       };
       const binding: BrowserCredentialBinding = {

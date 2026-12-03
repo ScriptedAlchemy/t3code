@@ -14,7 +14,7 @@ import * as Schema from "effect/Schema";
 
 export const scoringIdentity = {
   pluginId: "t3/result-scoring-fixture",
-  releaseId: "scoring-v1",
+  releaseId: "scoring-v2",
   hostApiVersion: "1",
 } as const;
 
@@ -38,7 +38,15 @@ export const ScoringResult = Schema.Struct({
 export const ScoringState = Schema.Struct({
   epoch: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   latest: Schema.NullOr(ScoringResult),
+  outputTokenBudget: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 16_384 })),
 });
+
+export const scoringStateMigration = {
+  id: "scoring-output-budget-v2",
+  checksum: "808a1ced7a9d1e7f433acb3be23d56a1c47ce1b4a2ac3384cecbe613a77721f6",
+  fromVersion: 1,
+  toVersion: 2,
+} as const;
 
 export const scoringRead = defineFeatureOperation({
   localId: "result",
@@ -60,8 +68,9 @@ export const scoringClear = defineFeatureCommand({
 
 export const scoringTask = {
   localId: "score-result",
-  version: 1,
+  version: 2,
   lane: "maintenance",
+  resourceClass: "generation",
   recovery: "replay-safe",
   maxAttempts: 3,
   timeoutMs: 30_000,
@@ -70,7 +79,8 @@ export const scoringTask = {
 
 export const scoringDomain = {
   localId: "scores",
-  stateVersion: 1,
+  stateVersion: 2,
+  migrations: [scoringStateMigration],
   commands: [{ localId: scoringClear.localId, version: scoringClear.version }],
   events: [
     { localId: "scored", version: 1 },
@@ -81,7 +91,7 @@ export const scoringDomain = {
 
 const scoringFinalization = {
   localId: "score-completed",
-  version: 1,
+  version: 2,
   phase: "checkpoint-ready",
   domainId: scoringDomain.localId,
   taskId: scoringTask.localId,
@@ -101,7 +111,7 @@ export function scoringRelease(
   webEntry = "/federation/result-scoring-fixture/mf-manifest.json",
 ): FeaturePluginRelease {
   return {
-    format: 4,
+    format: 20,
     ...scoringIdentity,
     ...featureHostCompatibility,
     domains: [scoringDomain],

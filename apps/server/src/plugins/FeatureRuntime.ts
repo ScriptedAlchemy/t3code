@@ -594,6 +594,20 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
                     closed
                   )
                     return yield* new FeatureDomainReadError({ reason: "unavailable" });
+                  yield* domainServices!.store
+                    .prepare(
+                      { pluginId: release.pluginId, domainId, scope: request.scope },
+                      registration.domain,
+                      () => admitted && live && !closed && registration.isCurrent(),
+                    )
+                    .pipe(
+                      Effect.mapError(
+                        (error) =>
+                          new FeatureDomainReadError({
+                            reason: error.reason === "incompatible" ? "incompatible" : "internal",
+                          }),
+                      ),
+                    );
                   const snapshot = yield* domainServices!.store
                     .snapshot(
                       {
@@ -766,6 +780,20 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         ) {
           return yield* new FeatureDomainReadError({ reason: "unavailable" });
         }
+        yield* domainServices.store
+          .prepare(
+            { pluginId: request.pluginId, domainId, scope },
+            registration.domain,
+            () => !closed && registration.isCurrent(),
+          )
+          .pipe(
+            Effect.mapError(
+              (error) =>
+                new FeatureDomainReadError({
+                  reason: error.reason === "incompatible" ? "incompatible" : "internal",
+                }),
+            ),
+          );
         const snapshot = yield* domainServices.store
           .snapshot({ pluginId: request.pluginId, domainId, scope }, registration.domain)
           .pipe(

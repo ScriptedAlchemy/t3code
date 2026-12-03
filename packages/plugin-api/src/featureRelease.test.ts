@@ -44,6 +44,19 @@ const release: FeaturePluginRelease = {
 };
 
 describe("paired feature release admission", () => {
+  it("requires format 19 for a composer context codec so older hosts reject it", () => {
+    const codecRelease = {
+      ...release,
+      format: 19 as const,
+      contributions: [
+        { localId: "excerpt", kind: "composer.context.codec" as const, order: 0, schemaVersion: 1 },
+      ],
+    };
+    const decode = (value: unknown) =>
+      decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release: value }] });
+    expect(decode(codecRelease).plugins[0]?.release).toEqual(codecRelease);
+    expect(() => decode({ ...codecRelease, format: 17 })).toThrow("format 19");
+  });
   it("admits a Node-only preview at format 16 and binds its exact implementation", () => {
     const declaration = { localId: "screen", version: "1", title: "Screen" };
     const previewRelease = {
@@ -328,6 +341,44 @@ describe("paired feature release admission", () => {
         ],
       }).plugins[0]?.release.domains?.[0]?.tasks,
     ).toEqual([task]);
+    const scheduled = {
+      ...task,
+      lane: "turn" as const,
+      resourceClass: "cpu" as const,
+      coalescing: "latest" as const,
+      cancellation: "root" as const,
+      sources: "domain-revisions" as const,
+    };
+    expect(
+      decodeFeaturePluginSelection({
+        format: 1,
+        plugins: [
+          {
+            enabled: true,
+            release: {
+              ...transactional,
+              format: 20,
+              domains: [{ ...declaration, tasks: [scheduled] }],
+            },
+          },
+        ],
+      }).plugins[0]?.release.domains?.[0]?.tasks,
+    ).toEqual([scheduled]);
+    expect(() =>
+      decodeFeaturePluginSelection({
+        format: 1,
+        plugins: [
+          {
+            enabled: true,
+            release: {
+              ...transactional,
+              format: 17,
+              domains: [{ ...declaration, tasks: [scheduled] }],
+            },
+          },
+        ],
+      }),
+    ).toThrow(/format 20/);
     for (const invalid of [
       { ...release, domains: [declaration] },
       { ...release, format: 3 },
@@ -360,6 +411,82 @@ describe("paired feature release admission", () => {
         validateServerFeaturePluginIdentity({ featurePlugin: invalid }, transactional),
       ).toThrow();
     expect(() => validateServerFeaturePluginIdentity({ featurePlugin }, release)).toThrow();
+  });
+
+  it("binds a complete mutable migration history before activating format 20", () => {
+    const migration = {
+      id: "label-v2",
+      checksum: "a".repeat(64),
+      fromVersion: 1,
+      toVersion: 2,
+    };
+    const declaration = {
+      localId: "labels",
+      stateVersion: 2,
+      commands: [{ localId: "clear", version: "1" }],
+      events: [],
+      tasks: [],
+      migrations: [migration],
+    };
+    const selected = { ...release, format: 20, domains: [declaration] } as const;
+    const decode = (value: unknown) =>
+      decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release: value }] });
+    expect(decode(selected).plugins[0]?.release).toEqual(selected);
+    for (const invalid of [
+      { ...selected, format: 17 },
+      { ...selected, domains: [{ ...declaration, migrations: [] }] },
+      {
+        ...selected,
+        domains: [{ ...declaration, migrations: [{ ...migration, fromVersion: 0 }] }],
+      },
+      { ...selected, domains: [{ ...declaration, stateVersion: 3 }] },
+    ])
+      expect(() => decode(invalid)).toThrow();
+    const domain = {
+      declaration,
+      state: Schema.Struct({ label: Schema.String }),
+      initialState: { label: "" },
+      commands: [
+        defineFeatureDomainCommand({
+          localId: "clear",
+          version: "1",
+          input: Schema.Struct({}),
+          output: Schema.Null,
+          error: Schema.Never,
+          decide: () =>
+            Result.succeed({
+              state: { label: "" },
+              events: [],
+              intents: [],
+              jobs: [],
+              result: null,
+            }),
+        }),
+      ],
+      events: [],
+      tasks: [],
+      migrations: [{ ...migration, migrate: () => Result.succeed({ label: "migrated" }) }],
+    } satisfies FeatureDomainImplementation;
+    const featurePlugin = {
+      ...release,
+      target: "node",
+      domains: [domain],
+      activate: Effect.succeed([]),
+    };
+    expect(validateServerFeaturePluginIdentity({ featurePlugin }, selected).domains).toHaveLength(
+      1,
+    );
+    for (const migrations of [
+      [],
+      [{ ...domain.migrations[0], checksum: "b".repeat(64) }],
+      [{ ...domain.migrations[0], migrate: null }],
+    ])
+      expect(() =>
+        validateServerFeaturePluginIdentity(
+          { featurePlugin: { ...featurePlugin, domains: [{ ...domain, migrations }] } },
+          selected,
+        ),
+      ).toThrow();
   });
 
   it("requires the state manifest format before loading while preserving the UI contract", () => {

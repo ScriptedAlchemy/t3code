@@ -693,7 +693,7 @@ export function useThreadComposerState(input: {
       return null;
     }
 
-    const contextBlockReason = composerContextSendBlockReason(draft.context);
+    const contextBlockReason = composerContextSendBlockReason(draft.context, draft.text);
     if (contextBlockReason) {
       Dialog.alert(m(msg("Too much context")), contextBlockReason);
       return null;

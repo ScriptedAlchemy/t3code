@@ -1,10 +1,18 @@
-import { PROVIDER_SEND_TURN_MAX_INPUT_CHARS } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  type ExtensionContextRecord,
+} from "@t3tools/contracts";
 import type { ComposerIntent, ComposerSnapshot } from "@t3tools/plugin-api/ui";
 import type { ComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
+import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
 import { expandAssistantCitationsForProvider } from "@t3tools/shared/assistantCitations";
 import { msg } from "gt-react";
 
 import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
+import { composerContextFailureMessage } from "../../federation/composerContext";
 
 type ComposerSubmitEvent = { preventDefault: () => void };
 
@@ -18,7 +26,8 @@ type ComposerSubmissionInput = {
 // separate host actions, and server authorization still applies at dispatch.
 export type ComposerExtensionValidation = {
   readonly snapshot: ComposerSnapshot;
-  readonly registry: Pick<ComposerUiRegistry, "validate">;
+  readonly registry: Pick<ComposerUiRegistry, "validate"> &
+    Partial<Pick<ComposerUiRegistry, "inspectContext">>;
   readonly dispatchMode?: ComposerIntent["dispatchMode"];
 };
 
@@ -26,7 +35,40 @@ function getComposerExtensionValidationMessage(
   input: ComposerSubmissionInput,
   extension: ComposerExtensionValidation | undefined,
 ): string | null {
-  if (!extension || input.submissionTarget === "pending-user-input") return null;
+  if (!extension) return null;
+  const contexts = extension.snapshot.extensionContexts ?? [];
+  const missing = collectComposerContextReferences(input.prompt).find(
+    (reference) =>
+      reference.kind === "plugin" &&
+      !contexts.some((record) => record.contextId === reference.contextId),
+  );
+  if (missing)
+    return composerContextFailureMessage({
+      ok: false,
+      contextId: missing.contextId,
+      reason: "unavailable",
+    });
+  if (
+    !extension.registry.inspectContext &&
+    contexts.some((record) => record.kind === "plugin" && "required" in record && record.required)
+  )
+    return composerContextFailureMessage({ ok: false, contextId: "", reason: "unavailable" });
+  const contextFailure = extension.registry.inspectContext?.(
+    extension.snapshot.extensionContexts ?? [],
+    {
+      environmentId: EnvironmentId.make(extension.snapshot.environmentId),
+      projectId:
+        extension.snapshot.projectId === null ? null : ProjectId.make(extension.snapshot.projectId),
+      threadId:
+        extension.snapshot.threadId === null ? null : ThreadId.make(extension.snapshot.threadId),
+    },
+  );
+  if (contextFailure) return composerContextFailureMessage(contextFailure);
+  if (input.submissionTarget === "pending-user-input") {
+    return contexts.length > 0
+      ? m(msg("Remove extension context before answering this question."))
+      : null;
+  }
   try {
     const result = extension.registry.validate({
       snapshot: Object.freeze({
@@ -113,12 +155,18 @@ export function submitComposerDraft(
      * render the validator saw, so the final attachments are validated again before dispatch.
      */
     readAttachmentCount?: () => number;
+    readExtensionContexts?: () => ReadonlyArray<ExtensionContextRecord>;
   },
 ): { validationMessage: string | null; didDispatch: boolean } {
-  const extension =
+  let extension =
     options.extension && options.readAttachmentCount
       ? withFinalAttachmentCount(options.extension, options.readAttachmentCount())
       : options.extension;
+  if (extension && options.readExtensionContexts)
+    extension = {
+      ...extension,
+      snapshot: { ...extension.snapshot, extensionContexts: options.readExtensionContexts() },
+    };
   const validationMessage =
     getComposerSubmissionValidationMessage(options) ??
     getComposerExtensionValidationMessage(options, extension);

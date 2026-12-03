@@ -162,6 +162,7 @@ export const layer = Layer.effect(
         if (stored === null) return yield* fail("snapshot", "unavailable");
         return DomainPlanner.freezeSnapshot(stored);
       }
+      yield* store.prepare(identity, registration.domain, registration.isCurrent);
       const snapshot = yield* store.snapshot(identity, registration.domain);
       const frozen = yield* Effect.try({
         try: () => DomainPlanner.freezeSnapshot(snapshot),
@@ -394,6 +395,7 @@ export const layer = Layer.effect(
       if (registration.generation !== claim.generation) return yield* fail("prepare-task", "stale");
       // Finalization can enqueue the first task before any user command installs its domain.
       yield* store.install(claim.pluginId, registration.domain.declaration);
+      yield* store.assertTaskSources(claim, claim.sources ?? []);
       const snapshot = yield* readSnapshot(claim);
       return {
         snapshot,
@@ -433,7 +435,7 @@ export const layer = Layer.effect(
       return yield* sink.commitFeatureCommand(compiled).pipe(
         Effect.as(true),
         Effect.catchIf(
-          (error) => error.reason === "stale",
+          (error) => error.reason === "stale" && error.operation !== "task-sources",
           () => Effect.succeed(false),
         ),
       );

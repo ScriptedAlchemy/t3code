@@ -27,7 +27,7 @@ import {
   type OrchestrationV2DomainEvent,
   type OrchestrationV2Run,
 } from "@t3tools/contracts";
-import { FeatureTaskContext } from "@t3tools/plugin-api/feature-domain";
+import { FeatureDomainSnapshot, FeatureTaskContext } from "@t3tools/plugin-api/feature-domain";
 import { FeatureGeneration } from "@t3tools/plugin-api/feature-generation";
 import type {
   FeaturePluginRelease,
@@ -107,6 +107,7 @@ const assert = (stage: string, check: () => void) =>
   Effect.try({ try: check, catch: (cause) => new ScoringProofError({ stage, cause }) });
 const decodeMcpResult = Schema.decodeUnknownEffect(Schema.fromJsonString(PluginOperationResult));
 const decodeScoringState = Schema.decodeUnknownEffect(ScoringState);
+const encodeSnapshot = Schema.encodeEffect(Schema.fromJsonString(FeatureDomainSnapshot));
 
 const environmentId = EnvironmentId.make("scoring-proof-environment");
 const projectId = ProjectId.make("scoring-proof-project");
@@ -583,8 +584,33 @@ const checkFeatureScoringRuntime = Effect.gen(function* () {
     });
     yield* seedProject;
     yield* first.seed;
+    const domainStore = yield* DomainStore.DomainStore;
+    const sql = yield* SqlClient.SqlClient;
+    yield* domainStore.install(scoringIdentity.pluginId, scoringDomain);
+    const legacySnapshot = {
+      ...first.identity,
+      stateVersion: 1,
+      revision: 1,
+      state: { epoch: 0, latest: null },
+      relations: [],
+    };
+    const legacySnapshotJson = yield* encodeSnapshot(legacySnapshot);
+    yield* sql`INSERT INTO plugin_domain_aggregates(plugin_id, domain_id, thread_id, state_version, revision, snapshot_json)
+      VALUES (${scoringIdentity.pluginId}, ${scoringDomain.localId}, ${first.scope.threadId}, 1, 1, ${legacySnapshotJson})`;
     const terminalReceipts = yield* receipts;
     const initial = yield* read(first, "scoring-before-checkpoint");
+    const migrated = yield* domainStore.inspect(first.identity);
+    const migrationReceipts = yield* sql`SELECT to_version FROM plugin_domain_migrations
+      WHERE plugin_id = ${scoringIdentity.pluginId} AND domain_id = ${scoringDomain.localId} AND thread_id = ${first.scope.threadId}`;
+    yield* assert("emitted-mutable-state-migration", () => {
+      NodeAssert.equal(migrated?.stateVersion, 2);
+      NodeAssert.deepStrictEqual(migrated?.state, {
+        epoch: 0,
+        latest: null,
+        outputTokenBudget: 512,
+      });
+      NodeAssert.deepStrictEqual(migrationReceipts, [{ to_version: 2 }]);
+    });
     yield* assert("terminal-is-not-checkpoint-ready", () => {
       NodeAssert.equal(terminalReceipts.length, 0);
       NodeAssert.equal(model.requests().length, 0);
@@ -684,12 +710,24 @@ const checkFeatureScoringRuntime = Effect.gen(function* () {
       NodeAssert.equal(count, 2);
       NodeAssert.equal(Option.isSome(firstTask) && firstTask.value.status, "succeeded");
       NodeAssert.equal(Option.isSome(firstTask) && firstTask.value.attemptCount, 2);
-      NodeAssert.deepStrictEqual(snapshot.state, { epoch: 0, latest: expectedResult(first) });
-      NodeAssert.deepStrictEqual(otherSnapshot.state, { epoch: 0, latest: expectedResult(absent) });
+      NodeAssert.deepStrictEqual(snapshot.state, {
+        epoch: 0,
+        latest: expectedResult(first),
+        outputTokenBudget: 512,
+      });
+      NodeAssert.deepStrictEqual(otherSnapshot.state, {
+        epoch: 0,
+        latest: expectedResult(absent),
+        outputTokenBudget: 512,
+      });
       NodeAssert.equal(observations.length, 1);
       NodeAssert.equal(observations[0]?.event.localId, "scored");
       NodeAssert.equal(model.requests().length, 2);
       NodeAssert.equal(model.requests()[0]?.model, scoringModelSelection.model);
+      NodeAssert.equal(
+        model.requests().every((request) => request.max_completion_tokens === 512),
+        true,
+      );
       NodeAssert.equal(
         model.requests().some(({ messages }) => messages[0].content.includes(first.answer.text)),
         true,
@@ -760,7 +798,11 @@ const checkFeatureScoringRuntime = Effect.gen(function* () {
     yield* assert("clear-fences-late-completion", () => {
       NodeAssert.equal(duplicate.replayed, true);
       NodeAssert.equal(Option.isSome(task) && task.value.status, "cancelled");
-      NodeAssert.deepStrictEqual(snapshot.state, { epoch: 1, latest: null });
+      NodeAssert.deepStrictEqual(snapshot.state, {
+        epoch: 1,
+        latest: null,
+        outputTokenBudget: 512,
+      });
       NodeAssert.equal(observations.length, 1);
       NodeAssert.equal(observations[0]?.event.localId, "cleared");
     });

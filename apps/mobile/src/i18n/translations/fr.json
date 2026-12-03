@@ -5880,5 +5880,14 @@
       },
       "t": "p"
     }
-  }
+  },
+  "d8d3cd44d8c4d4d4": "Approves one fill into the selected field without submitting. The website receives the value.",
+  "eeb2a7b41c72694a": "Approved for one browser fill",
+  "4f0173fb66877436": "A context item is unavailable. Restore it on a supported device or remove it before sending.",
+  "3165496165e760d3": "A required context extension is unavailable on this device. Restore it on a supported device or remove its context item before sending.",
+  "f22a848a1331a5e9": "Form destination",
+  "918df96c1d524235": "Field",
+  "f0175c4f7c9057a6": "Browser host",
+  "dc925b41e3b8eb53": "Allow vault prompts on the connected server",
+  "ea6d574c3bf31874": "Approve fill"
 }

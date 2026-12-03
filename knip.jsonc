@@ -199,10 +199,10 @@
     "packages/plugin-thread-context": {
       "includeEntryExports": true,
       "entry": [
-        "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer,scoringClient,scoringServer,contextNotesServer,contextPolicyServer,threadPolicyClient}.{ts,tsx}!",
+        "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer,scoringClient,scoringServer,contextNotesServer,contextPolicyServer,threadPolicyClient,contextCodecClient}.{ts,tsx}!",
       ],
       "ignoreIssues": {
-        "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer,scoringClient,scoringServer,contextNotesServer,contextPolicyServer,threadPolicyClient}.{ts,tsx}": [
+        "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer,scoringClient,scoringServer,contextNotesServer,contextPolicyServer,threadPolicyClient,contextCodecClient}.{ts,tsx}": [
           "exports",
         ],
       },
@@ -234,11 +234,6 @@
       "ignoreIssues": { "src/server.ts": ["exports"] },
     },
     "packages/secret-provider-onepassword": {
-      "includeEntryExports": true,
-      "entry": ["src/server.ts!"],
-      "ignoreIssues": { "src/server.ts": ["exports"] },
-    },
-    "packages/secret-provider-lastpass": {
       "includeEntryExports": true,
       "entry": ["src/server.ts!"],
       "ignoreIssues": { "src/server.ts": ["exports"] },

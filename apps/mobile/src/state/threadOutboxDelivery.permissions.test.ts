@@ -1,6 +1,7 @@
 import {
   AuthOrchestrationOperateScope,
   CommandId,
+  ComposerContextId,
   EnvironmentId,
   MessageId,
   ProjectId,
@@ -185,6 +186,7 @@ import { dispatchingQueuedMessageIdsAtom, editingQueuedMessageIdsAtom } from "./
 
 const sendingMessageIds = () => Object.keys(appAtomRegistry.get(dispatchingQueuedMessageIdsAtom));
 import { createThreadOutboxDelivery } from "./threadOutboxDelivery";
+import { threadComposerErrorsAtom } from "./thread-composer-error";
 import { workspaceConnections } from "./workspace";
 
 const message = (overrides: Partial<QueuedThreadMessage> = {}): QueuedThreadMessage => ({
@@ -261,6 +263,58 @@ beforeEach(() => {
 });
 
 describe("queued PR checkout", () => {
+  it("parks required extension context without losing the queued payload, then sends after explicit removal", async () => {
+    setOperateGrant("secondary", true);
+    appAtomRegistry.set(threadComposerErrorsAtom, {});
+    const queued = message({
+      text: "[Build result](t3-context://v1/plugin/build-result)",
+      context: {
+        version: 1,
+        records: [
+          {
+            version: 1,
+            kind: "plugin",
+            contextId: ComposerContextId.make("build-result"),
+            label: "Build result",
+            pluginId: "example/context",
+            codecId: "excerpt",
+            schemaVersion: 1,
+            required: true,
+            scopePolicy: "retain",
+            scope: {
+              environmentId: EnvironmentId.make("secondary"),
+              projectId: null,
+              threadId: null,
+            },
+            sources: [{ sourceId: "build-1", sourceRevision: "sha-1" }],
+            payload: { text: "Opaque retained source" },
+            prepared: { releaseId: "previous", text: "Saved preview", sources: [] },
+          },
+        ],
+      },
+    });
+    const blocked = Promise.withResolvers<void>();
+    const stop = appAtomRegistry.subscribe(threadComposerErrorsAtom, (errors) => {
+      if (errors["secondary:thread"]?.messageId === queued.messageId) blocked.resolve();
+    });
+    await state.manager.enqueue(queued);
+    startDelivery();
+    await blocked.promise;
+    stop();
+    expect(state.start).not.toHaveBeenCalled();
+    expect(state.prepare).not.toHaveBeenCalled();
+    expect(remaining()).toEqual([queued]);
+    const drained = runDrain();
+    const { context: _removedContext, ...withoutContext } = queued;
+    await state.manager.update(
+      { ...withoutContext, text: "Ready to send" },
+      state.manager.revisionOf(queued.messageId),
+    );
+    await drained;
+    expect(state.start).toHaveBeenCalledOnce();
+    expect(remaining()).toEqual([]);
+  });
+
   const queuedPullRequest = () =>
     message({
       threadId: ThreadId.make("new-pr-thread"),

@@ -11,6 +11,7 @@ import type { ThreadStructure } from "@t3tools/client-runtime/state/shell";
 import { deriveThreadQueueWorkflowState } from "@t3tools/client-runtime/state/thread-workflows";
 import {
   PROVIDER_SEND_TURN_MAX_ATTACHMENTS,
+  type ExtensionContextRecord,
   type ChatAttachment,
   type ComposerContextRecord,
   type EnvironmentContextRecord,
@@ -57,6 +58,10 @@ import { readFileAsDataUrl } from "../../lib/imageCompression";
 import type { TerminalContextDraft } from "../../lib/terminalContext";
 import type { ComposerSubmissionIntent } from "../../composer-logic";
 import type { ReviewCommentContext } from "../../reviewCommentContext";
+import {
+  prepareComposerExtensionContext,
+  composerContextFailureMessage,
+} from "../../federation/composerContext";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { environmentServerConfigsAtom } from "../../state/server";
 import {
@@ -105,11 +110,12 @@ interface QueuedRunEditContent {
   readonly previewAnnotations: ReadonlyArray<PreviewAnnotationPayload>;
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
+  readonly extensionContexts?: ReadonlyArray<ExtensionContextRecord>;
   readonly replyTo?: ResponseContextRecord | null;
 }
 
 const isDraftOwnedRecord = (record: ComposerContextRecord) =>
-  record.kind === "thread" || record.kind === "environment";
+  record.kind === "thread" || record.kind === "environment" || "payload" in record;
 
 async function submitQueuedRunEdit(input: {
   readonly environmentId: EnvironmentId;
@@ -154,7 +160,24 @@ async function submitQueuedRunEdit(input: {
     });
     if (input.draftChanged())
       return m(msg("Draft changed while preparing this message. Review it and save again."));
-    // The edit draft owns thread and machine mentions, so a chip removed while editing is dropped.
+    const prepared = await prepareComposerExtensionContext({
+      target: draftTarget,
+      prompt: content.prompt,
+      records: content.extensionContexts ?? [],
+      scope: {
+        environmentId,
+        projectId:
+          appAtomRegistry.get(
+            environmentThreadShells.threadShellAtom({ environmentId, threadId: editing.threadId }),
+          )?.projectId ?? null,
+        threadId: editing.threadId,
+      },
+    });
+    if (!prepared.ok) return prepared.message;
+    if (input.draftChanged() || !prepared.isCodeCurrent()) {
+      return composerContextFailureMessage({ ok: false, contextId: "", reason: "changed" });
+    }
+    // The edit draft owns these chips, so removal also removes the sent context.
     const keptRecords = (editing.context?.records ?? []).filter(
       (record) =>
         !isDraftOwnedRecord(record) &&
@@ -170,6 +193,7 @@ async function submitQueuedRunEdit(input: {
         previewAnnotations: content.previewAnnotations,
         threadContexts: content.threadContexts,
         environmentContexts: content.environmentContexts,
+        extensionContexts: prepared.records,
         replyTo: content.replyTo ?? null,
         attachments: newAttachments.map((attachment, index) => ({
           attachment,
@@ -318,7 +342,11 @@ export function useQueuedRunEdit(input: {
     const store = useComposerDraftStore.getState();
     store.clearComposerContent(target);
     store.clearDraftThread(target);
-    store.setPrompt(target, text);
+    store.setExtensionContexts(
+      target,
+      records.filter((record): record is ExtensionContextRecord => "payload" in record),
+      { prompt: text, appendReference: false },
+    );
     const run = serverProjection?.runs.find((run) => run.id === request.runId);
     const followsThreadSelection = message?.followsThreadSelection === true;
     const originalModelSelection = followsThreadSelection

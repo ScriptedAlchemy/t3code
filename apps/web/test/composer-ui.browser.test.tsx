@@ -1,5 +1,9 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { WS_METHODS } from "@t3tools/contracts";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  type OrchestrationV2Command,
+  WS_METHODS,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
   ComposerExtensionSurface,
@@ -17,6 +21,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { composerLayoutRelease } from "@t3tools/plugin-composer-layout/release";
+import { contextCodecRelease } from "@t3tools/plugin-thread-context/release";
 import { draftActionRelease } from "@t3tools/plugin-draft-action/release";
 import { AppRoot } from "~/AppRoot";
 // Transform the real composer before the test's timeout starts.
@@ -257,4 +262,75 @@ it("composes independent UI artifacts around the real composer without replacing
   await userEvent.keyboard("{Enter}");
   await vi.waitFor(() => expect(messages()).toHaveLength(1));
   expect(messages()[0]).toMatchObject({ text: "Approved federated draft", attachments: [] });
+});
+
+it("prepares independently emitted context and retains it while its required codec is unavailable", async () => {
+  const selection = {
+    format: 1 as const,
+    plugins: [{ enabled: true, release: contextCodecRelease() }],
+  };
+  let installed = await initializeFederatedUiPlugins(selection);
+  using _plugins = { [Symbol.dispose]: () => installed.dispose() };
+  const thread = threadWithHistory("composer-context-codec", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const sent = Promise.withResolvers<OrchestrationV2Command>();
+  using _dispatch = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+    (command: OrchestrationV2Command) =>
+      Effect.sync(() => {
+        sent.resolve(command);
+        return { sequence: 1 };
+      }),
+  );
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await page.getByRole("button", { name: "Attach fixture context", exact: true }).click();
+  await expect.element(editor).toHaveTextContent("Fixture build result");
+  await act(() =>
+    installed.registry.markUnavailable("t3/context-codec-fixture", new Error("Fixture unloaded")),
+  );
+  await page.getByRole("button", { name: "Submit message", exact: true }).click();
+  await expect
+    .element(
+      page
+        .getByText(
+          "A required context extension is unavailable. Restore the extension or remove its context item before sending.",
+        )
+        .first(),
+    )
+    .toBeVisible();
+  await expect.element(editor).toHaveTextContent("Fixture build result");
+  expect(dispatchedCommands()).toHaveLength(0);
+  await act(async () => {
+    installed = await initializeFederatedUiPlugins(selection);
+  });
+  await page.getByRole("button", { name: "Submit message", exact: true }).click();
+  const command = await sent.promise;
+  expect(command).toMatchObject({
+    type: "message.dispatch",
+    context: {
+      version: 1,
+      records: [
+        {
+          kind: "plugin",
+          pluginId: "t3/context-codec-fixture",
+          codecId: "excerpt",
+          required: true,
+          prepared: {
+            releaseId: "v1",
+            text: "Frozen fixture build result",
+            sources: [{ sourceId: "fixture-build", sourceRevision: "sha-1" }],
+          },
+        },
+      ],
+    },
+  });
 });

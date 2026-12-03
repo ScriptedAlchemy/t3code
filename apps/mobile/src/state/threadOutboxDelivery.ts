@@ -39,7 +39,11 @@ import { createDebugLogger } from "../lib/debugLog";
 import type { DraftComposerAttachment } from "../lib/composerImages";
 import { scopedThreadKey } from "../lib/scopedEntities";
 import { buildProjectThreadStartTurnInput } from "../lib/projectThreadStartTurn";
-import { serializeComposerMessageForServer, uploadedComposerContext } from "../lib/composerContext";
+import {
+  composerContextSendBlockReason,
+  serializeComposerMessageForServer,
+  uploadedComposerContext,
+} from "../lib/composerContext";
 import { prepareTurnAttachments } from "../lib/attachmentUpload";
 import { randomHex } from "../lib/uuid";
 import {
@@ -1355,6 +1359,16 @@ export function createThreadOutboxDelivery(): {
     }
     if (deliveryAction === "send" && !operableEnvironments.has(nextQueuedMessage.environmentId)) {
       return { _tag: "Wait" };
+    }
+    if (deliveryAction === "send") {
+      const contextBlockReason = composerContextSendBlockReason(
+        nextQueuedMessage.context,
+        nextQueuedMessage.text,
+      );
+      if (contextBlockReason !== null) {
+        setThreadComposerError(threadKey, contextBlockReason, messageId);
+        return { _tag: "Wait" };
+      }
     }
     const dispatchStep = resolveThreadOutboxDispatchStep({
       deliveryAction,

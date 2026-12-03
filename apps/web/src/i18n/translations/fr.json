@@ -13316,21 +13316,6 @@
   "0af59245d6e0f846": "Utilisé par l'agent",
   "113f54fd3c0b47a4": "Expiré. Demandez-en un nouveau",
   "7b979359239c231d": "Révoqué. Demandez-en un nouveau",
-  "6855de06fd5c0e7f": "Saisissez un nom.",
-  "eb91d60b57d46345": "Saisissez le compte 1Password.",
-  "02f531b974fc3dd5": "Ajouter un fournisseur 1Password",
-  "787b3fff435313e4": [
-    "Les variables de fournisseur sur ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " peuvent y lire des valeurs par nom. Les valeurs sont lues avec la CLI op sur ce serveur au démarrage d’un fournisseur."
-  ],
-  "c3d6c8494c7d4b8f": "Le raccourci du compte, l’adresse de connexion sans https://, ou l’ID affiché par op account list.",
-  "1c9374501ee389d3": "Ajoutez un compte 1Password, puis choisissez-le comme source d’une variable de fournisseur.",
-  "40426afd511710f8": "Fournisseur non pris en charge ({kind})",
   "7ad7abdc1372a10e": "Chat intégré",
   "73a19bc973ca1953": "Valeur par défaut de la distribution",
   "b713182cc941adbc": "Valeur par défaut de la distribution (non déclarée par ce serveur)",
@@ -13361,5 +13346,22 @@
   "e337774c658f30b0": "Impossible d’afficher l’aperçu",
   "e60b3936c5e2190b": "Aperçu indisponible",
   "ed1bff963af166ae": "Observation actuelle",
-  "ed539c309e15c5fb": "Aperçu déconnecté"
+  "ed539c309e15c5fb": "Aperçu déconnecté",
+  "d8d3cd44d8c4d4d4": "Approves one fill into the selected field without submitting. The website receives the value.",
+  "eeb2a7b41c72694a": "Approved for one browser fill",
+  "12b45927a3f43219": "This context is preserved, but its saved preview is unavailable.",
+  "8987117caba89938": "This context is preserved with the message. Its extension prepares it when you send.",
+  "19a856330f78c2da": "A required context extension is unavailable. Restore the extension or remove its context item before sending.",
+  "3472501948db7ae3": "A context extension could not read this item. Restore a compatible extension or remove the item before sending.",
+  "637dfb3187ab35a8": "A context item belongs to another project or thread. Return to its scope or remove it before sending.",
+  "dbfb70e09bbce5b2": "The draft or its context extension changed while preparing this message. Review it and send again.",
+  "a8d557fb30890187": "Remove context tied to this project before moving the draft.",
+  "a86e9186246655ed": "Remove context item",
+  "843a28ee6fe86bed": "Approve fill",
+  "431eab959a9a3c95": "Destination",
+  "3a462e5311152b6c": "Form destination",
+  "1931bc876b7377f1": "Field",
+  "5183108833b08ea1": "Browser host",
+  "cb44d2034b41e74d": "Allow vault prompts on the connected server",
+  "6fba8f4847e10302": "Remove extension context before answering this question."
 }

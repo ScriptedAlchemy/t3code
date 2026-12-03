@@ -1,4 +1,17 @@
 import type { ComponentType } from "react";
+import {
+  PluginContextRecord,
+  type ExtensionContextRecord,
+  type PluginContextScope,
+} from "@t3tools/contracts";
+import * as Schema from "effect/Schema";
+import {
+  decodePreparedPluginContext,
+  freezeContextData,
+  pluginContextScopeMatches,
+  type ComposerContextFailure,
+  type ComposerContextPreparation,
+} from "./composerContext.ts";
 
 import type { BrowserSurfaceProps } from "./browser.ts";
 import type { WorkspacePanelProps } from "./workspace.ts";
@@ -81,6 +94,16 @@ export interface ComposerUiRegistry {
   readonly getSnapshot: () => ComposerUiRegistrySnapshot;
   readonly subscribe: (listener: () => void) => () => void;
   readonly validate: (intent: ComposerIntent) => ComposerValidationResult;
+  readonly inspectContext: (
+    records: ReadonlyArray<ExtensionContextRecord>,
+    scope: PluginContextScope,
+  ) => ComposerContextFailure | null;
+  readonly prepareContext: (
+    records: ReadonlyArray<ExtensionContextRecord>,
+    scope: PluginContextScope,
+    signal: AbortSignal,
+    isCurrent: () => boolean,
+  ) => Promise<ComposerContextPreparation>;
   readonly dispose: () => void;
 }
 
@@ -149,6 +172,7 @@ function orderContributions(selection: UiPluginSelection): ReadonlyArray<Planned
 
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const allow = Object.freeze({ decision: "allow" } as const);
+const isPluginContextRecord = Schema.is(PluginContextRecord);
 
 let nextUiInstanceId = 0;
 
@@ -165,6 +189,41 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
   const failedRenders = new Set<string>();
   const listeners = new Set<() => void>();
   let disposed = false;
+  const contextCodec = (entry: PluginContextRecord) => {
+    const registered = registrations.get(entry.pluginId);
+    const contribution = registered?.contributions.get(entry.codecId);
+    return contribution?.kind === "composer.context.codec" &&
+      contribution.codec.schemaVersion === entry.schemaVersion
+      ? { registered, codec: contribution.codec }
+      : undefined;
+  };
+  const inspectContext = (
+    records: ReadonlyArray<ExtensionContextRecord>,
+    scope: PluginContextScope,
+  ): ComposerContextFailure | null => {
+    for (const entry of records) {
+      if (entry.kind !== "plugin") continue;
+      if (!isPluginContextRecord(entry))
+        return { ok: false, contextId: entry.contextId, reason: "invalid" };
+      if (!pluginContextScopeMatches(entry, scope))
+        return { ok: false, contextId: entry.contextId, reason: "scope" };
+      const binding = disposed ? undefined : contextCodec(entry);
+      if (!binding) {
+        if (entry.required) return { ok: false, contextId: entry.contextId, reason: "unavailable" };
+        continue;
+      }
+      try {
+        const decoded = binding.codec.decode(freezeContextData(structuredClone(entry.payload)));
+        if (decoded instanceof Promise) {
+          void decoded.catch(() => {});
+          return { ok: false, contextId: entry.contextId, reason: "invalid" };
+        }
+      } catch {
+        return { ok: false, contextId: entry.contextId, reason: "invalid" };
+      }
+    }
+    return null;
+  };
 
   const record = (diagnostic: UiDiagnostic) => {
     const key = `${diagnostic.stage}:${diagnostic.contributionId ?? diagnostic.pluginId}`;
@@ -193,6 +252,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       if (
         !registration ||
         !contribution ||
+        contribution.kind === "composer.context.codec" ||
         contribution.kind === "composer.intent.validate" ||
         failedRenders.has(entry.id)
       )
@@ -271,6 +331,71 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
   };
 
   return Object.freeze({
+    inspectContext,
+    prepareContext: async (
+      records: ReadonlyArray<ExtensionContextRecord>,
+      scope: PluginContextScope,
+      signal: AbortSignal,
+      isCurrent: () => boolean,
+    ): Promise<ComposerContextPreparation> => {
+      const failure = inspectContext(records, scope);
+      if (failure) return failure;
+      const captured = freezeContextData(structuredClone(records));
+      const bindings = new Map(
+        captured
+          .filter(isPluginContextRecord)
+          .map((entry) => [entry, contextCodec(entry)] as const),
+      );
+      const result: ExtensionContextRecord[] = [];
+      for (const entry of captured) {
+        if (!isPluginContextRecord(entry)) {
+          result.push(entry);
+          continue;
+        }
+        const binding = bindings.get(entry);
+        if (!binding) {
+          if (entry.required)
+            return { ok: false, contextId: entry.contextId, reason: "unavailable" };
+          const { prepared: _previous, ...unavailable } = entry;
+          result.push(unavailable);
+          continue;
+        }
+        if (signal.aborted || !isCurrent())
+          return { ok: false, contextId: entry.contextId, reason: "changed" };
+        try {
+          const value = await binding.codec.prepare(entry.payload, {
+            scope: freezeContextData(structuredClone(scope)),
+            signal,
+          });
+          if (
+            signal.aborted ||
+            !isCurrent() ||
+            disposed ||
+            registrations.get(entry.pluginId) !== binding.registered
+          )
+            return { ok: false, contextId: entry.contextId, reason: "changed" };
+          const prepared = decodePreparedPluginContext({
+            ...value,
+            releaseId: selected.get(entry.pluginId)!.releaseId,
+          });
+          result.push(freezeContextData(structuredClone({ ...entry, prepared })));
+        } catch {
+          return {
+            ok: false,
+            contextId: entry.contextId,
+            reason: signal.aborted || !isCurrent() ? "changed" : "invalid",
+          };
+        }
+      }
+      return signal.aborted ||
+        !isCurrent() ||
+        disposed ||
+        [...bindings].some(
+          ([entry, binding]) => binding && registrations.get(entry.pluginId) !== binding.registered,
+        )
+        ? { ok: false, contextId: "", reason: "changed" }
+        : { ok: true, records: Object.freeze(result) };
+    },
     getSnapshot: () => snapshot,
     subscribe: (listener: () => void) => {
       if (disposed) return () => {};
@@ -356,6 +481,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       const entry = planned.find((candidate) => candidate.id === contributionId);
       if (
         !entry ||
+        entry.declaration.kind === "composer.context.codec" ||
         entry.declaration.kind === "composer.intent.validate" ||
         failedRenders.has(contributionId)
       )

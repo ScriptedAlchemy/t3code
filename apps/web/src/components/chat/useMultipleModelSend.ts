@@ -1,5 +1,6 @@
 import { msg } from "gt-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import { composerContextFailureMessage } from "../../federation/composerContext";
 import { m } from "~/i18n/messages";
 import {
   type EnvironmentId,
@@ -102,6 +103,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     readFileBlockReason,
     buildOutgoingMessageContext,
     isCurrentSend,
+    preparedContextIsCurrent,
     draftChangedDuringPreparation,
   }: {
     readonly threadId: ThreadId;
@@ -119,6 +121,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     ) => ReturnType<typeof buildMessageContext>;
     /** False once a newer send from this composer started. */
     readonly isCurrentSend: () => boolean;
+    readonly preparedContextIsCurrent: () => boolean;
     readonly draftChangedDuringPreparation: () => boolean;
   }) => {
     const { attachments: attachmentsSnapshot } = sendSnapshot;
@@ -160,6 +163,10 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
       setThreadError(threadId, null);
       const starts = Promise.all(
         targets.map(async (target) => {
+          if (!preparedContextIsCurrent())
+            throw new Error(
+              composerContextFailureMessage({ ok: false, contextId: "", reason: "changed" }),
+            );
           const started = await startFanoutThread({
             retryKey: JSON.stringify([
               routeThreadKey,

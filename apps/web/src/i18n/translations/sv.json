@@ -13323,21 +13323,6 @@
   "0af59245d6e0f846": "Använt av agenten",
   "113f54fd3c0b47a4": "Utgått. Be om en ny",
   "7b979359239c231d": "Återkallad. Be om en ny",
-  "6855de06fd5c0e7f": "Ange ett namn.",
-  "eb91d60b57d46345": "Ange 1Password-kontot.",
-  "02f531b974fc3dd5": "Lägg till en 1Password-leverantör",
-  "787b3fff435313e4": [
-    "Leverantörsvariabler på ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " kan läsa värden från den via namn. Värden läses med op-CLI:t på den servern när en leverantör startar."
-  ],
-  "c3d6c8494c7d4b8f": "Kontots kortnamn, inloggningsadressen utan https:// eller id:t som op account list visar.",
-  "1c9374501ee389d3": "Lägg till ett 1Password-konto och välj det sedan som källa för en leverantörsvariabel.",
-  "40426afd511710f8": "Leverantör som inte stöds ({kind})",
   "7ad7abdc1372a10e": "Inbyggd chatt",
   "73a19bc973ca1953": "Distributionens standard",
   "b713182cc941adbc": "Distributionens standard (inte deklarerad av den här servern)",
@@ -13368,5 +13353,22 @@
   "e337774c658f30b0": "Det gick inte att visa förhandsvisningen",
   "e60b3936c5e2190b": "Förhandsvisningen är inte tillgänglig",
   "ed1bff963af166ae": "Aktuell bild",
-  "ed539c309e15c5fb": "Förhandsvisningen frånkopplad"
+  "ed539c309e15c5fb": "Förhandsvisningen frånkopplad",
+  "d8d3cd44d8c4d4d4": "Approves one fill into the selected field without submitting. The website receives the value.",
+  "eeb2a7b41c72694a": "Approved for one browser fill",
+  "12b45927a3f43219": "This context is preserved, but its saved preview is unavailable.",
+  "8987117caba89938": "This context is preserved with the message. Its extension prepares it when you send.",
+  "19a856330f78c2da": "A required context extension is unavailable. Restore the extension or remove its context item before sending.",
+  "3472501948db7ae3": "A context extension could not read this item. Restore a compatible extension or remove the item before sending.",
+  "637dfb3187ab35a8": "A context item belongs to another project or thread. Return to its scope or remove it before sending.",
+  "dbfb70e09bbce5b2": "The draft or its context extension changed while preparing this message. Review it and send again.",
+  "a8d557fb30890187": "Remove context tied to this project before moving the draft.",
+  "a86e9186246655ed": "Remove context item",
+  "843a28ee6fe86bed": "Approve fill",
+  "431eab959a9a3c95": "Destination",
+  "3a462e5311152b6c": "Form destination",
+  "1931bc876b7377f1": "Field",
+  "5183108833b08ea1": "Browser host",
+  "cb44d2034b41e74d": "Allow vault prompts on the connected server",
+  "6fba8f4847e10302": "Remove extension context before answering this question."
 }

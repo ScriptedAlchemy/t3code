@@ -1,4 +1,5 @@
 import { mergeProps } from "@base-ui/react/merge-props";
+import { type ExtensionContextRecord } from "@t3tools/contracts";
 import type { UiUnavailableReason } from "@t3tools/plugin-api/ui-registry";
 import {
   ComposerExtensionSurface as PublicComposerExtensionSurface,
@@ -26,6 +27,10 @@ type ComposerExtensionEdit = (
 ) => boolean;
 
 type ComposerExtensionSubmit = (origin: ComposerExtensionOrigin) => boolean;
+type ComposerExtensionContextEdit = (
+  origin: ComposerExtensionOrigin,
+  change: { readonly add: ExtensionContextRecord } | { readonly remove: string },
+) => boolean;
 
 export function useComposerExtensionSnapshot(input: Omit<ComposerSnapshot, "revision">) {
   const [snapshot, setSnapshot] = useState<ComposerSnapshot>(() =>
@@ -41,7 +46,8 @@ export function useComposerExtensionSnapshot(input: Omit<ComposerSnapshot, "revi
     snapshot.canEdit !== input.canEdit ||
     snapshot.canSubmit !== input.canSubmit ||
     snapshot.disabledReason !== input.disabledReason ||
-    snapshot.isRunning !== input.isRunning
+    snapshot.isRunning !== input.isRunning ||
+    snapshot.extensionContexts !== input.extensionContexts
   ) {
     const next = Object.freeze({
       ...input,
@@ -60,6 +66,7 @@ function createHostComposerController(
   snapshot: ComposerSnapshot,
   edit: ComposerExtensionEdit,
   submit: ComposerExtensionSubmit,
+  editContext?: ComposerExtensionContextEdit,
 ) {
   const origin = Object.freeze({
     environmentId: snapshot.environmentId,
@@ -69,6 +76,8 @@ function createHostComposerController(
     appendText: (text) => edit(origin, text, "append"),
     replaceText: (text) => edit(origin, text, "replace"),
     requestSubmit: () => submit(origin),
+    addContext: (record) => editContext?.(origin, { add: record }) ?? false,
+    removeContext: (contextId) => editContext?.(origin, { remove: contextId }) ?? false,
   });
 }
 
@@ -159,16 +168,19 @@ export function ComposerExtensionSurface({
   snapshot,
   onEdit,
   onSubmit,
+  onContextEdit,
   children,
 }: {
   readonly snapshot: ComposerSnapshot;
   readonly onEdit: ComposerExtensionEdit;
   readonly onSubmit: ComposerExtensionSubmit;
+  readonly onContextEdit?: ComposerExtensionContextEdit;
   readonly children?: ReactNode;
 }) {
   const edit = useStableCallback(onEdit);
   const submit = useStableCallback(onSubmit);
-  const [owner] = useState(() => createHostComposerController(snapshot, edit, submit));
+  const editContext = useStableCallback(onContextEdit ?? (() => false));
+  const [owner] = useState(() => createHostComposerController(snapshot, edit, submit, editContext));
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the external controller subscription lifetime, including Strict Mode reconnects
   useLayoutEffect(() => {

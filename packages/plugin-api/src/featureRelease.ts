@@ -42,7 +42,7 @@ export const FeatureToolDeclaration = Schema.Struct({
 export type FeatureToolDeclaration = typeof FeatureToolDeclaration.Type;
 
 export const FeaturePluginRelease = Schema.Struct({
-  format: Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]),
+  format: Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20]),
   pluginId: ProviderPluginRelease.fields.pluginId,
   releaseId: ProviderPluginRelease.fields.releaseId,
   hostApiVersion: ProviderPluginRelease.fields.hostApiVersion,
@@ -278,6 +278,12 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     release.previews === undefined
   )
     throw new Error("A feature must declare an executable capability.");
+  if (
+    release.contributions.some((contribution) => contribution.kind === "composer.context.codec") &&
+    release.format < 19
+  ) {
+    throw new Error("Composer context codecs require manifest format 19 or later.");
+  }
   if (release.previews !== undefined) {
     if (release.format < 16)
       throw new Error("Feature previews require manifest format 16 or later.");
@@ -378,6 +384,22 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     const ids = new Set<string>();
     for (const domain of release.domains ?? []) {
       validateFeatureDomainDeclaration(domain);
+      if (release.format < 20 && domain.migrations !== undefined)
+        throw new Error("Mutable domain migrations require manifest format 20 or later.");
+      if (
+        release.format < 20 &&
+        domain.tasks.some(
+          (task) =>
+            task.lane !== "maintenance" ||
+            task.resourceClass !== undefined ||
+            task.coalescing !== undefined ||
+            task.cancellation !== undefined ||
+            task.sources !== undefined,
+        )
+      )
+        throw new Error(
+          "Feature task scheduling and source policies require manifest format 20 or later.",
+        );
       if (ids.has(domain.localId)) throw new Error("A feature release declares a domain twice.");
       ids.add(domain.localId);
       if (

@@ -961,15 +961,24 @@ const layerPluginTaskExecution = Layer.effect(
             domainId: request.domainId,
             generation: registered.generation,
             scope: Object.freeze({ ...request.scope }),
+            ...(request.task.sources === undefined
+              ? {}
+              : {
+                  sources: Object.freeze(
+                    request.task.sources.map((source) => Object.freeze({ ...source })),
+                  ),
+                }),
           });
           const execution = Effect.gen(function* () {
             const preparation = yield* commits.prepareTask(claim).pipe(
               Effect.asSome,
               Effect.catchTags({
                 DomainError: (error) =>
-                  error.reason === "unavailable" || error.reason === "stale"
-                    ? outbox.deferFenced(fence).pipe(Effect.as(Option.none()))
-                    : Effect.fail(error),
+                  error.operation === "task-sources" && error.reason === "stale"
+                    ? outbox.cancelFenced(fence).pipe(Effect.as(Option.none()))
+                    : error.reason === "unavailable" || error.reason === "stale"
+                      ? outbox.deferFenced(fence).pipe(Effect.as(Option.none()))
+                      : Effect.fail(error),
               }),
             );
             if (Option.isNone(preparation)) return "settled" as const;
@@ -981,6 +990,11 @@ const layerPluginTaskExecution = Layer.effect(
             const generation =
               generationPort === undefined
                 ? FeatureGeneration.of({
+                    capabilities: Effect.fn("FeatureGeneration.capabilities")(() =>
+                      Effect.fail(
+                        new FeatureGenerationError({ code: "unavailable", retryable: true }),
+                      ),
+                    ),
                     generate: Effect.fn("FeatureGeneration.generate")(() =>
                       Effect.fail(
                         new FeatureGenerationError({ code: "unavailable", retryable: true }),
@@ -1028,7 +1042,14 @@ const layerPluginTaskExecution = Layer.effect(
                 }),
               ),
             );
-            const completed = yield* commits.completeTask({ claim, plan, ...preparation.value });
+            const completed = yield* commits
+              .completeTask({ claim, plan, ...preparation.value })
+              .pipe(
+                Effect.catchIf(
+                  (error) => error.operation === "task-sources" && error.reason === "stale",
+                  () => outbox.cancelFenced(fence).pipe(Effect.as(true)),
+                ),
+              );
             if (!completed && (yield* outbox.isClaimCurrent(fence))) {
               return yield* new OrchestrationEffectExecutionError({
                 effectId: effect.id,
@@ -1068,11 +1089,13 @@ export interface OrchestrationEffectWorkerV2Shape {
   readonly runOnce: (input?: {
     readonly maxRunningTitleGenerations?: number;
     readonly maxRunningMaintenance?: number;
+    readonly maxRunningResources?: EffectOutbox.PluginTaskResourceLimits;
   }) => Effect.Effect<boolean, OrchestrationEffectWorkerError>;
   readonly runRecoveryOnce: Effect.Effect<boolean, OrchestrationEffectWorkerError>;
   readonly nextClaimableAt: (input?: {
     readonly maxRunningTitleGenerations?: number;
     readonly maxRunningMaintenance?: number;
+    readonly maxRunningResources?: EffectOutbox.PluginTaskResourceLimits;
   }) => Effect.Effect<Option.Option<DateTime.Utc>, OrchestrationEffectWorkerError>;
   readonly drain: (maxEffects?: number) => Effect.Effect<number, OrchestrationEffectWorkerError>;
 }
