@@ -94,6 +94,7 @@
   "devDependencies": {
     "@effect/platform-node": "catalog:",
     "@effect/vitest": "catalog:",
+    "@t3tools/plugin-browser-action": "workspace:*",
     "@t3tools/plugin-composer-layout": "workspace:*",
     "@t3tools/plugin-draft-action": "workspace:*",
     "@t3tools/plugin-index-progress": "workspace:*",

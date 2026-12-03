@@ -10,6 +10,22 @@ import {
   type ReactNode,
 } from "react";
 
+import type { BrowserSurfaceProps } from "./browser.ts";
+export {
+  BrowserExtensionSurface,
+  BrowserParts,
+  createBrowserController,
+  useBrowserController,
+  type BrowserActionButtonProps,
+  type BrowserActionRefusal,
+  type BrowserActionResult,
+  type BrowserActions,
+  type BrowserController,
+  type BrowserSnapshot,
+  type BrowserSurfaceProps,
+  type BrowserTarget,
+} from "./browser.ts";
+
 import type {
   ComposerUiRegistry,
   ComposerUiRegistrySnapshot,
@@ -66,6 +82,11 @@ export interface ComposerSurfaceProps {
 }
 
 export type UiContribution =
+  | {
+      readonly localId: string;
+      readonly kind: "browser.toolbar";
+      readonly Component: ComponentType<BrowserSurfaceProps>;
+    }
   | {
       readonly localId: string;
       readonly kind: "toolbar" | "decorator" | "replacement";
