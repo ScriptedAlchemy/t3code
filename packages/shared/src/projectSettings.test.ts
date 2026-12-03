@@ -3,6 +3,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  type ThreadPolicySelection,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 import { createModelSelection } from "./model.ts";
@@ -37,6 +38,47 @@ describe("resolveSendEnvMode", () => {
 });
 
 describe("resolveProjectSettings", () => {
+  it("distinguishes inherited, configured, and explicit built-in thread policy defaults", () => {
+    const selection: ThreadPolicySelection = {
+      kind: { pluginId: "example/workflow", localId: "review", contractVersion: "1" },
+      configVersion: 1,
+      config: { label: "Environment" },
+    };
+    const custom = { ...selection, config: { label: "Project" } };
+    const environment = { ...DEFAULT_SERVER_SETTINGS, defaultThreadPolicySelection: selection };
+    for (const [override, expected, source] of [
+      [{ defaultAutoPull: true }, selection, "environment"],
+      [{ defaultThreadPolicySelection: custom }, custom, "project"],
+      [{ defaultThreadPolicySelection: null }, null, "project"],
+    ] as const) {
+      const settings = { ...environment, projectSettingsOverrides: { [projectId]: override } };
+      const resolved = resolveProjectSettings(settings, projectId);
+      expect(resolved.settings.defaultThreadPolicySelection).toEqual(expected);
+      expect(resolved.sources.defaultThreadPolicySelection).toBe(source);
+      expect(
+        resolveProjectSettings(settings, otherProjectId).settings.defaultThreadPolicySelection,
+      ).toEqual(selection);
+    }
+
+    const explicitChat = {
+      ...environment,
+      projectSettingsOverrides: {
+        [projectId]: { defaultThreadPolicySelection: null, defaultAutoPull: true },
+      },
+    };
+    const reset = applyServerSettingsPatch(explicitChat, {
+      projectSettingsOverrides: {
+        [projectId]: clearProjectSettingsOverrides(explicitChat, projectId, [
+          "defaultThreadPolicySelection",
+        ]),
+      },
+    });
+    const resetProject = resolveProjectSettings(reset, projectId);
+    expect(resetProject.settings.defaultThreadPolicySelection).toEqual(selection);
+    expect(resetProject.sources.defaultThreadPolicySelection).toBe("environment");
+    expect(resetProject.settings.defaultAutoPull).toBe(true);
+  });
+
   it("ignores an override left undefined by a forward-compatible decode", () => {
     const resolved = resolveProjectSettings(
       {

@@ -31,6 +31,7 @@ import {
   secretSetting,
   SettingsSecretValue,
   type SimlockDeviceHostConfig,
+  type ThreadPolicySelection,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { assert, it } from "@effect/vitest";
@@ -585,6 +586,141 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.instanceOf(error.cause, Error);
       assert.equal(yield* fs.readFileString(config.settingsPath), raw);
     }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("reads policy defaults after an external edit without waiting for the watcher", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const selection: ThreadPolicySelection = {
+        kind: { pluginId: "example/policy", localId: "review", contractVersion: "1" },
+        configVersion: 1,
+        config: { label: "Review" },
+      };
+      const read = service.getDefaultThreadPolicySelection(null);
+      assert.isNull((yield* service.getSettings).defaultThreadPolicySelection);
+      assert.isNull(yield* read);
+
+      yield* fs.writeFileString(config.settingsPath, '{"defaultThreadPolicySelection":');
+      const invalid = yield* read.pipe(Effect.result);
+      assert.equal(invalid._tag, "Failure");
+      if (invalid._tag === "Failure") assert.equal(invalid.failure.operation, "read-file");
+
+      yield* fs.writeFileString(
+        config.settingsPath,
+        JSON.stringify({ defaultThreadPolicySelection: selection }),
+      );
+      assert.deepEqual(yield* read, selection);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect.each(["persisted", "in-memory"] as const)(
+    "authorizes actual thread-policy default changes in %s settings",
+    (storage) => {
+      const program = Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const projectId = ProjectId.make("policy-default-auth");
+        const selection: ThreadPolicySelection = {
+          kind: { pluginId: "example/policy", localId: "review", contractVersion: "1" },
+          configVersion: 1,
+          config: { label: "Review", nested: { first: 1, second: 2 } },
+        };
+        yield* service.updateSettings(
+          {
+            defaultThreadPolicySelection: selection,
+            projectSettingsOverrides: {
+              [projectId]: { defaultThreadPolicySelection: null, defaultAutoPull: true },
+            },
+          },
+          { allowThreadPolicyDefaultChanges: true },
+        );
+        const unrelated = yield* service.updateSettings(
+          {
+            responseStreamingMode: "turn",
+            defaultThreadPolicySelection: {
+              ...selection,
+              config: { nested: { second: 2, first: 1 }, label: "Review" },
+            },
+            projectSettingsOverrides: {
+              [projectId]: { defaultThreadPolicySelection: null, defaultAutoPull: false },
+            },
+          },
+          { allowThreadPolicyDefaultChanges: false },
+        );
+        assert.equal(unrelated.responseStreamingMode, "turn");
+        assert.deepEqual(unrelated.projectSettingsOverrides[projectId], {
+          defaultThreadPolicySelection: null,
+          defaultAutoPull: false,
+        });
+        const stored =
+          storage === "persisted" ? yield* fs.readFileString(config.settingsPath) : undefined;
+        const forbidden: ReadonlyArray<ServerSettingsPatch> = [
+          { defaultThreadPolicySelection: null },
+          { projectSettingsOverrides: { [projectId]: { defaultAutoPull: true } } },
+          { projectSettingsOverrides: { [projectId]: null } },
+          {
+            projectSettingsOverrides: {
+              [projectId]: { defaultThreadPolicySelection: selection },
+            },
+          },
+        ];
+        for (const patch of forbidden) {
+          const error = yield* service
+            .updateSettings(patch, { allowThreadPolicyDefaultChanges: false })
+            .pipe(Effect.flip);
+          assert.deepInclude(error, {
+            _tag: "ServerSettingsError",
+            operation: "write-thread-policy-default",
+          });
+          assert.deepEqual(yield* service.getSettings, unrelated);
+          if (storage === "persisted")
+            assert.equal(yield* fs.readFileString(config.settingsPath), stored);
+        }
+
+        const mutation = {
+          operation: "create" as const,
+          instanceId: ProviderInstanceId.make("codex_policy_defaults"),
+          instance: { driver: ProviderDriverKind.make("codex") },
+        };
+        const reset = { projectSettingsOverrides: { [projectId]: null } };
+        const blockedProvider = yield* service
+          .updateProviderInstance(mutation, reset, { allowThreadPolicyDefaultChanges: false })
+          .pipe(Effect.flip);
+        assert.deepInclude(blockedProvider, {
+          _tag: "ServerSettingsError",
+          operation: "write-thread-policy-default",
+        });
+        assert.deepEqual(yield* service.getSettings, unrelated);
+        if (storage === "persisted")
+          assert.equal(yield* fs.readFileString(config.settingsPath), stored);
+
+        const allowed = yield* service.updateProviderInstance(mutation, reset, {
+          allowThreadPolicyDefaultChanges: true,
+        });
+        assert.isUndefined(allowed.projectSettingsOverrides[projectId]);
+        assert.equal(
+          allowed.providerInstances[mutation.instanceId]?.driver,
+          mutation.instance.driver,
+        );
+        assert.deepEqual(allowed.defaultThreadPolicySelection, selection);
+        const cleared = yield* service.updateSettings({ defaultThreadPolicySelection: null });
+        assert.isNull(cleared.defaultThreadPolicySelection);
+      });
+      return storage === "persisted"
+        ? program.pipe(Effect.provide(layerServerSettings()))
+        : program.pipe(
+            Effect.provide(
+              ServerSettingsModule.layerTest().pipe(
+                Layer.provideMerge(
+                  ServerConfig.layerTest(process.cwd(), { prefix: "t3code-policy-default-auth-" }),
+                ),
+              ),
+            ),
+          );
+    },
   );
 
   it.effect("creates provider instances atomically without overwriting a concurrent add", () =>
@@ -3282,6 +3418,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
   it.effect.each([
     { label: "malformed JSON", broken: '{"defaultAutoPull": tru' },
     { label: "invalid retention", broken: '{"usageHistoryRetentionDays": 0}' },
+    {
+      label: "invalid thread policy selection",
+      broken:
+        '{"defaultThreadPolicySelection":{"kind":{"pluginId":"example/policy","localId":"review","contractVersion":"1"},"configVersion":0,"config":{}}}',
+    },
   ])("leaves settings.json with $label untouched and disables destructive defaults", ({ broken }) =>
     Effect.gen(function* () {
       const serverConfig = yield* ServerConfig.ServerConfig;
@@ -3308,6 +3449,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.isFalse(settings.enableAgentBrowserAccess);
       assert.equal(settings.defaultRuntimeMode, "approval-required");
       assert.deepEqual(settings.projectSettingsOverrides, {});
+
+      const strict = yield* serverSettings.getDefaultThreadPolicySelection(null).pipe(Effect.flip);
+      assert.equal(strict.operation, "read-file");
+      assert.equal(strict.settingsPath, serverConfig.settingsPath);
+      assert.instanceOf(strict.cause, Error);
+      assert.isFalse(
+        yield* serverSettings.withSettingsSnapshot((snapshot) =>
+          Effect.succeed(snapshot.defaultAutoPull),
+        ),
+      );
 
       assert.equal(yield* fileSystem.readFileString(serverConfig.settingsPath), broken);
     }).pipe(Effect.provide(layerServerSettings())),

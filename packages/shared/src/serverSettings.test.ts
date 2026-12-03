@@ -9,6 +9,7 @@ import {
   ServerSettingsPatch,
   UsageLimitSourceId,
   type ServerProvider,
+  type ThreadPolicySelection,
 } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
 import * as Schema from "effect/Schema";
@@ -32,6 +33,38 @@ const decodeServerSettings = Schema.decodeUnknownSync(ServerSettings);
 const decodeServerSettingsPatch = Schema.decodeUnknownSync(ServerSettingsPatch);
 
 const FOLDED_SERVER_SETTINGS = { ...DEFAULT_SERVER_SETTINGS, projectSettingsFolded: true };
+
+describe("thread policy default patches", () => {
+  it("replaces the complete selection without merging a previous kind's configuration", () => {
+    const original: ThreadPolicySelection = {
+      kind: { pluginId: "example/first", localId: "review", contractVersion: "1" },
+      configVersion: 1,
+      config: { oldOnly: true, nested: { previous: "retained only in the old settings" } },
+    };
+    const replacement: ThreadPolicySelection = {
+      kind: { pluginId: "example/second", localId: "discussion", contractVersion: "2" },
+      configVersion: 3,
+      config: { nested: { current: "new configuration" } },
+    };
+    const current = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
+      defaultThreadPolicySelection: original,
+      defaultAutoPull: true,
+    });
+    const updated = applyServerSettingsPatch(current, {
+      defaultThreadPolicySelection: replacement,
+    });
+    expect(updated.defaultThreadPolicySelection).toEqual(replacement);
+    expect(current.defaultThreadPolicySelection).toEqual(original);
+    expect(updated.defaultAutoPull).toBe(true);
+    expect(
+      applyServerSettingsPatch(updated, { defaultThreadPolicySelection: null })
+        .defaultThreadPolicySelection,
+    ).toBeNull();
+    expect(
+      applyServerSettingsPatch(updated, { defaultAutoPull: false }).defaultThreadPolicySelection,
+    ).toEqual(replacement);
+  });
+});
 
 describe("fallbackTextGenerationModelSelection", () => {
   it("uses Big Pickle when only OpenCode is enabled", () => {

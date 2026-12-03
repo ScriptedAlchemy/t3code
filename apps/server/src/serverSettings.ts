@@ -22,6 +22,7 @@ import {
   globalIdleCompaction,
   isSecretReference,
   type SecretReference,
+  type ThreadPolicySelection,
   withIdleCompaction,
 } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
@@ -47,12 +48,14 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
+import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { resolveSymlinkTarget } from "@t3tools/shared/symlink";
 import * as ServerConfig from "./config.ts";
 import { type DeepPartial, deepMerge } from "@t3tools/shared/Struct";
 import { fromJsonStringPretty, fromLenientJson } from "@t3tools/shared/schemaJson";
 import {
   applyServerSettingsPatch,
+  changesThreadPolicyDefaults,
   deriveLegacyProjectOverrides,
   fallbackTextGenerationModelSelection,
   isModelSelectionProviderEnabled,
@@ -311,13 +314,19 @@ export class ServerSettingsService extends Context.Service<
 
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
 
+    readonly getDefaultThreadPolicySelection: (
+      projectId: ProjectId | null,
+    ) => Effect.Effect<ThreadPolicySelection | null, ServerSettingsError>;
+
     readonly updateSettings: (
       patch: ServerSettingsPatch,
+      options?: { readonly allowThreadPolicyDefaultChanges?: boolean },
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     readonly updateProviderInstance: (
       mutation: ProviderInstanceMutation,
       patch?: ServerSettingsPatch,
+      options?: { readonly allowThreadPolicyDefaultChanges?: boolean },
     ) => Effect.Effect<ServerSettings, ServerSettingsError>;
 
     /** One MCP server in a project's overrides, set on the latest settings so no other change is lost. */
@@ -365,14 +374,23 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
 
   const updateTestSettings = (
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
+    options?: { readonly allowThreadPolicyDefaultChanges?: boolean },
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
-      Ref.get(currentSettingsRef).pipe(
-        Effect.flatMap(update),
-        Effect.flatMap(normalizeServerSettings),
-        Effect.tap((nextSettings) => Ref.set(currentSettingsRef, nextSettings)),
-        Effect.map(resolveTextGenerationProvider),
-      ),
+      Effect.gen(function* () {
+        const current = yield* Ref.get(currentSettingsRef);
+        const next = yield* update(current).pipe(Effect.flatMap(normalizeServerSettings));
+        if (
+          options?.allowThreadPolicyDefaultChanges === false &&
+          changesThreadPolicyDefaults(current, next)
+        )
+          return yield* new ServerSettingsError({
+            settingsPath: "test settings",
+            operation: "write-thread-policy-default",
+          });
+        yield* Ref.set(currentSettingsRef, next);
+        return resolveTextGenerationProvider(next);
+      }),
     );
 
   return {
@@ -380,17 +398,33 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     start: Effect.void,
     ready: Effect.void,
     getSettings,
-    updateSettings: (patch) =>
-      updateTestSettings((currentSettings) =>
-        Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
+    getDefaultThreadPolicySelection: (projectId) =>
+      writeSemaphore.withPermits(1)(
+        Ref.get(currentSettingsRef).pipe(
+          Effect.map(
+            (settings) =>
+              resolveProjectSettings(settings, projectId).settings.defaultThreadPolicySelection,
+          ),
+        ),
       ),
-    updateProviderInstance: (mutation, patch = {}) =>
-      updateTestSettings((currentSettings) =>
-        Effect.gen(function* () {
-          yield* ensureProviderInstanceMutationAllowed(currentSettings, mutation, "test settings");
-          const patched = applyServerSettingsPatch(currentSettings, patch);
-          return applyProviderInstanceMutation(patched, mutation);
-        }),
+    updateSettings: (patch, options) =>
+      updateTestSettings(
+        (currentSettings) => Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
+        options,
+      ),
+    updateProviderInstance: (mutation, patch = {}, options) =>
+      updateTestSettings(
+        (currentSettings) =>
+          Effect.gen(function* () {
+            yield* ensureProviderInstanceMutationAllowed(
+              currentSettings,
+              mutation,
+              "test settings",
+            );
+            const patched = applyServerSettingsPatch(currentSettings, patch);
+            return applyProviderInstanceMutation(patched, mutation);
+          }),
+        options,
       ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateTestSettings((currentSettings) =>
@@ -867,6 +901,27 @@ const make = Effect.gen(function* () {
     ),
   );
 
+  const readSettingsFile = Effect.gen(function* () {
+    return (yield* readConfigExists)
+      ? decodeSettingsFile(yield* readRawConfig, managed)
+      : { settings: managed.defaults, legacy: undefined, failure: undefined };
+  });
+
+  const getDefaultThreadPolicySelection = Effect.fn(
+    "ServerSettings.getDefaultThreadPolicySelection",
+  )(function* (projectId: ProjectId | null) {
+    // Creation must see disk edits that the debounced watcher has yet to publish.
+    const { settings, failure } = yield* readSettingsFile;
+    if (failure !== undefined)
+      return yield* new ServerSettingsError({
+        settingsPath,
+        operation: "read-file",
+        cause: Cause.squash(failure),
+      });
+    return resolveProjectSettings(managed.applyLocks(settings), projectId).settings
+      .defaultThreadPolicySelection;
+  }, writeSemaphore.withPermits(1));
+
   // The file before this write, parsed; only read when policy defaults need it.
   const readStoredSettings = Effect.gen(function* () {
     if (!(yield* readConfigExists)) return undefined;
@@ -951,31 +1006,21 @@ const make = Effect.gen(function* () {
   );
 
   const loadSettingsFromDisk = Effect.gen(function* () {
-    let settings = managed.defaults;
-    let legacyProviders: Readonly<Record<string, unknown>> | undefined;
-    let legacySourceControl: Parameters<typeof migrateLegacySourceControlSettings>[1] = {};
-    let parseFailure = Option.none<unknown>();
-
-    if (yield* readConfigExists) {
-      const file = decodeSettingsFile(yield* readRawConfig, managed);
-      if (file.legacy !== undefined) {
-        legacyProviders = file.legacy.providers;
-        legacySourceControl = { bitbucket: file.legacy.bitbucket, github: file.legacy.github };
-      }
-      settings = file.settings;
-      if (file.failure !== undefined) {
-        parseFailure = Option.some(Cause.squash(file.failure));
-        yield* Effect.logWarning("failed to parse settings.json, using defaults", {
-          path: settingsPath,
-          issues: Cause.pretty(file.failure),
-          cause: file.failure,
-        });
-      }
+    const { settings: loadedSettings, legacy, failure } = yield* readSettingsFile;
+    const legacyProviders = legacy?.providers;
+    const legacySourceControl = { bitbucket: legacy?.bitbucket, github: legacy?.github };
+    const parseFailure = failure === undefined ? Option.none() : Option.some(Cause.squash(failure));
+    if (failure !== undefined) {
+      yield* Effect.logWarning("failed to parse settings.json, using defaults", {
+        path: settingsPath,
+        issues: Cause.pretty(failure),
+        cause: failure,
+      });
     }
     // Settings saved by a server that kept the mode in `compactIdleThreads` move
     // it to `idleCompaction`, so that switch goes to clients as a boolean. The
     // defaults gain the field too, which tells clients this server reads modes.
-    settings = withIdleCompaction(settings, globalIdleCompaction(settings));
+    let settings = withIdleCompaction(loadedSettings, globalIdleCompaction(loadedSettings));
 
     // A file that failed to decode must stay on disk for the user to repair.
     const settingsFileTrusted = Option.isNone(parseFailure);
@@ -1382,6 +1427,7 @@ const make = Effect.gen(function* () {
   const updateAndPersistSettings = (
     patch: ServerSettingsPatch,
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
+    options?: { readonly allowThreadPolicyDefaultChanges?: boolean },
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
@@ -1427,6 +1473,14 @@ const make = Effect.gen(function* () {
             managedBy: managedPolicy?.organization,
           });
         }
+        if (
+          options?.allowThreadPolicyDefaultChanges === false &&
+          changesThreadPolicyDefaults(current, vettedProviders.settings)
+        )
+          return yield* new ServerSettingsError({
+            settingsPath,
+            operation: "write-thread-policy-default",
+          });
         // After vetting, which can keep stored variables a policy hides from clients.
         const persisted = yield* persistSettingsSecrets(
           current,
@@ -1617,20 +1671,27 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
-    updateSettings: (patch) =>
-      updateAndPersistSettings(patch, (current) =>
-        ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
-          Effect.as(applyServerSettingsPatch(current, patch)),
-        ),
+    getDefaultThreadPolicySelection,
+    updateSettings: (patch, options) =>
+      updateAndPersistSettings(
+        patch,
+        (current) =>
+          ensureSecretProviderWritesAllowed(patch, settingsPath).pipe(
+            Effect.as(applyServerSettingsPatch(current, patch)),
+          ),
+        options,
       ),
-    updateProviderInstance: (mutation, patch = {}) =>
-      updateAndPersistSettings(patch, (current) =>
-        Effect.gen(function* () {
-          yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
-          yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
-          const patched = applyServerSettingsPatch(current, patch);
-          return applyProviderInstanceMutation(patched, mutation);
-        }),
+    updateProviderInstance: (mutation, patch = {}, options) =>
+      updateAndPersistSettings(
+        patch,
+        (current) =>
+          Effect.gen(function* () {
+            yield* ensureSecretProviderWritesAllowed(patch, settingsPath);
+            yield* ensureProviderInstanceMutationAllowed(current, mutation, settingsPath);
+            const patched = applyServerSettingsPatch(current, patch);
+            return applyProviderInstanceMutation(patched, mutation);
+          }),
+        options,
       ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateAndPersistSettings({}, (current) =>

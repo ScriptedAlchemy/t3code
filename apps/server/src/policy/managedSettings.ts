@@ -85,11 +85,14 @@ const setPath = (tree: unknown, segments: Segments, value: unknown): unknown => 
 };
 
 /** Fills keys `target` lacks from `defaults`, recursing into objects both sides hold. */
-const fillMissing = (target: unknown, defaults: unknown): unknown => {
+const fillMissing = (target: unknown, defaults: unknown, topLevel = true): unknown => {
   if (!isRecord(target) || !isRecord(defaults)) return target;
   const next: Record<string, unknown> = { ...target };
   for (const [key, value] of Object.entries(defaults)) {
-    next[key] = key in target ? fillMissing(target[key], value) : value;
+    if (!(key in target)) next[key] = value;
+    // A selected kind, configuration version and configuration are one indivisible choice.
+    else if (!topLevel || key !== "defaultThreadPolicySelection")
+      next[key] = fillMissing(target[key], value, false);
   }
   return next;
 };

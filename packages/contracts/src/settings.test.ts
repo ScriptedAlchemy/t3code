@@ -16,6 +16,7 @@ import {
   globalIdleCompaction,
   idleCompactionPatch,
   PROJECT_SCOPED_SERVER_SETTING_KEYS,
+  requiredScopesForServerSettingsPatch,
   requiredScopesForProjectMutation,
   resolveIdleCompaction,
   resolveProjectProviderInstanceEnabled,
@@ -24,6 +25,7 @@ import {
   ServerSettingsPatch,
   withIdleCompaction,
 } from "./settings.ts";
+import type { ThreadPolicySelection } from "./threadPolicy.ts";
 
 const decodeClientSettings = Schema.decodeUnknownSync(ClientSettingsSchema);
 const decodeClientSettingsPatch = Schema.decodeUnknownSync(ClientSettingsPatch);
@@ -387,6 +389,72 @@ describe("ServerSettings worktree defaults", () => {
     expect(
       encode(decodeServerSettings({ defaultThreadEnvMode: "worktree" })).defaultThreadEnvMode,
     ).toBe("worktree");
+  });
+});
+
+describe("ServerSettings thread policy defaults", () => {
+  const projectId = ProjectId.make("project");
+  const selection: ThreadPolicySelection = {
+    kind: { pluginId: "example/workflow", localId: "review", contractVersion: "1" },
+    configVersion: 2,
+    config: { label: "Review", retained: { unknownToHost: [1, null, true] } },
+  };
+
+  it("preserves configured selections and explicit project nulls across settings round trips", () => {
+    expect(decodeServerSettings({}).defaultThreadPolicySelection).toBeNull();
+    const input = {
+      defaultThreadPolicySelection: selection,
+      projectSettingsOverrides: {
+        custom: { defaultThreadPolicySelection: selection },
+        chat: { defaultThreadPolicySelection: null },
+        inherited: { defaultAutoPull: true },
+      },
+    };
+    const { defaultThreadPolicySelection, projectSettingsOverrides } = encodeServerSettings(
+      decodeServerSettings(input),
+    );
+    expect({ defaultThreadPolicySelection, projectSettingsOverrides }).toEqual(input);
+    expect(decodeClientServerSettingsPatch(input)).toEqual(input);
+    expect(decodeServerSettingsPatch({ defaultThreadPolicySelection: null })).toEqual({
+      defaultThreadPolicySelection: null,
+    });
+  });
+
+  it("refuses malformed or oversized defaults instead of decoding them as ordinary chat", () => {
+    for (const invalid of [
+      { ...selection, configVersion: 0 },
+      { ...selection, kind: { ...selection.kind, localId: "invalid kind" } },
+      { ...selection, config: { text: "x".repeat(65_536) } },
+      { kind: selection.kind, config: {} },
+    ]) {
+      for (const input of [
+        { defaultThreadPolicySelection: invalid },
+        { projectSettingsOverrides: { [projectId]: { defaultThreadPolicySelection: invalid } } },
+      ]) {
+        expect(() => decodeServerSettings(input)).toThrow(Schema.SchemaError);
+        expect(() => decodeServerSettingsPatch(input)).toThrow(Schema.SchemaError);
+      }
+    }
+  });
+
+  it("requires execution authority for environment defaults without blocking project entry replacements", () => {
+    for (const value of [selection, null]) {
+      expect(requiredScopesForServerSettingsPatch({ defaultThreadPolicySelection: value })).toEqual(
+        ["settings:write", "orchestration:operate"],
+      );
+      expect(
+        requiredScopesForServerSettingsPatch({
+          projectSettingsOverrides: {
+            [projectId]: { defaultThreadPolicySelection: value, defaultAutoPull: true },
+          },
+        }),
+      ).toEqual(["settings:write"]);
+    }
+    expect(
+      requiredScopesForServerSettingsPatch({
+        projectSettingsOverrides: { [projectId]: { defaultAutoPull: true } },
+      }),
+    ).toEqual(["settings:write"]);
   });
 });
 

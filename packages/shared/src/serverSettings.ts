@@ -26,6 +26,7 @@ import {
 } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
+import * as RecordUtils from "effect/Record";
 import * as Schema from "effect/Schema";
 import { deepMerge } from "./Struct.ts";
 import { fromLenientJson } from "./schemaJson.ts";
@@ -44,6 +45,35 @@ const ServerObservabilitySettingsJson = fromLenientJson(
 const decodeServerObservabilitySettingsJson = Schema.decodeUnknownOption(
   ServerObservabilitySettingsJson,
 );
+const equivalentThreadPolicySelection = Schema.toEquivalence(
+  ServerSettings.fields.defaultThreadPolicySelection,
+);
+
+/** Removing an override changes future selection too: absent inherits, while null selects chat. */
+export function changesThreadPolicyDefaults(
+  current: ServerSettings,
+  next: ServerSettings,
+): boolean {
+  if (
+    !equivalentThreadPolicySelection(
+      current.defaultThreadPolicySelection,
+      next.defaultThreadPolicySelection,
+    )
+  )
+    return true;
+  const projectIds = new Set([
+    ...RecordUtils.keys(current.projectSettingsOverrides),
+    ...RecordUtils.keys(next.projectSettingsOverrides),
+  ]);
+  for (const projectId of projectIds) {
+    const before = current.projectSettingsOverrides[projectId]?.defaultThreadPolicySelection;
+    const after = next.projectSettingsOverrides[projectId]?.defaultThreadPolicySelection;
+    if (before === undefined || after === undefined) {
+      if (before !== after) return true;
+    } else if (!equivalentThreadPolicySelection(before, after)) return true;
+  }
+  return false;
+}
 
 export function isModelSelectionProviderEnabled(
   settings: ServerSettings,
@@ -603,6 +633,9 @@ export function applyServerSettingsPatch(
       : {}),
     ...(patch.defaultModelSelection !== undefined
       ? { defaultModelSelection: patch.defaultModelSelection }
+      : {}),
+    ...(patch.defaultThreadPolicySelection !== undefined
+      ? { defaultThreadPolicySelection: patch.defaultThreadPolicySelection }
       : {}),
     ...(patch.fallbackModelSelection !== undefined
       ? { fallbackModelSelection: patch.fallbackModelSelection }

@@ -25,6 +25,7 @@ on:
         codex/federated-policy-approvals,
         codex/federated-continuation-approvals,
         codex/federated-composition-recovery,
+        codex/federated-policy-defaults,
       ]
     paths:
       - .github/workflows/federated-provider-pilot.yml
@@ -49,6 +50,7 @@ on:
       - apps/server/scripts/check-feature-index-runtime.ts
       - apps/server/scripts/check-feature-context-runtime.ts
       - apps/server/scripts/check-thread-policy-runtime.ts
+      - apps/server/scripts/check-thread-policy-defaults-runtime.ts
       - apps/server/scripts/check-thread-routing-runtime.ts
       - apps/server/scripts/check-thread-continuation-runtime.ts
       - apps/server/scripts/check-plugin-composition-runtime.ts
@@ -110,7 +112,7 @@ on:
       - apps/server/src/usage/**
       - apps/server/src/server.ts
       - apps/server/src/ws.ts
-      - apps/server/src/serverSettings.ts
+      - apps/server/src/serverSettings*
       - apps/server/src/processRunner*
       - apps/server/src/terminal/Manager.ts
       - apps/web/package.json
@@ -176,6 +178,8 @@ on:
       - packages/shared/src/HostProcess.ts
       - packages/shared/src/nodeSqliteClient.ts
       - packages/shared/src/nodeRuntime.ts
+      - packages/shared/src/serverSettings*
+      - packages/shared/src/projectSettings*
       - scripts/package.json
       - scripts/tsconfig.json
       - scripts/lib/**
@@ -290,7 +294,11 @@ jobs:
 
       - name: Test persisted thread policy wire contracts
         working-directory: packages/contracts
-        run: vp test run --config ../../vite.config.ts src/threadPolicy.test.ts
+        run: vp test run --config ../../vite.config.ts src/threadPolicy.test.ts src/settings.test.ts
+
+      - name: Test project settings inheritance and policy selection replacement
+        working-directory: packages/shared
+        run: vp test run --config ../../vite.config.ts src/serverSettings.test.ts src/projectSettings.test.ts --maxWorkers=2
 
       - name: Test server catalog, hydration, installation, and usage
         working-directory: apps/server
@@ -347,6 +355,8 @@ jobs:
           src/auth/RpcAuthorization.test.ts
           src/observability/RpcInstrumentation.test.ts
           src/ws.test.ts
+          src/serverSettings.test.ts
+          src/policy/ManagedPolicy.test.ts
           src/provider/ProviderInstanceRegistryHydration.test.ts
           src/provider/providerInstallation.test.ts
           src/usage/UsageService.test.ts
@@ -475,6 +485,10 @@ jobs:
       - name: Persist selected thread policies through unavailable and restored remote activations
         timeout-minutes: 3
         run: node apps/server/scripts/check-thread-policy-runtime.ts
+
+      - name: Resolve persisted defaults through an independent thread-kind artifact
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-thread-policy-defaults-runtime.ts
 
       - name: Interrupt owned executions and preserve later user work through an independent artifact
         timeout-minutes: 3
