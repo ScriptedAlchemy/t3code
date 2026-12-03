@@ -48,6 +48,9 @@ const builtInDescriptors = BUILT_IN_SECRET_PROVIDER_DRIVER_LIST.map(({ definitio
   configFields: definition.configFields ?? [],
   available: true,
 }));
+const builtInDrivers = new Map<SecretProviderKind, SecretProviderDriver>(
+  BUILT_IN_SECRET_PROVIDER_DRIVER_LIST.map((driver) => [driver.kind, driver]),
+);
 
 export class SecretProviderCatalog extends Context.Reference<{
   readonly drivers: ReadonlyArray<SecretProviderDriver>;
@@ -100,6 +103,9 @@ const ReadResult = Schema.Array(
   Schema.Union([Schema.String.check(Schema.isMaxLength(1024 * 1024)), Schema.Undefined]),
 );
 const decodeReadResult = Schema.decodeUnknownOption(ReadResult);
+const decodeBuiltInReadResult = Schema.decodeUnknownOption(
+  Schema.Array(Schema.Union([Schema.String, Schema.Undefined])),
+);
 const OwnersJson = Schema.fromJsonString(Schema.Array(SecretProviderOwnership));
 const decodeOwners = Schema.decodeEffect(OwnersJson);
 const encodeOwners = Schema.encodeEffect(OwnersJson);
@@ -216,8 +222,10 @@ const make = Effect.fn("SecretProviderCatalog.make")(function* (
       open = false;
     }).pipe(Effect.andThen(Deferred.succeed(closed, undefined))),
   );
-  const drivers: SecretProviderDriver[] = [...BUILT_IN_SECRET_PROVIDER_DRIVER_LIST];
-  const descriptors: SecretProviderDescriptor[] = [...builtInDescriptors];
+  const drivers = new Map(builtInDrivers);
+  const descriptors = new Map<SecretProviderKind, SecretProviderDescriptor>(
+    builtInDescriptors.map((descriptor) => [descriptor.kind, descriptor]),
+  );
   for (const { enabled, release } of selection.plugins) {
     const plugin = enabled
       ? yield* loadRelease(release, remoteLoader).pipe(
@@ -230,15 +238,28 @@ const make = Effect.fn("SecretProviderCatalog.make")(function* (
         )
       : undefined;
     for (const { localId, ...presentation } of release.providers) {
-      descriptors.push(Object.freeze({ ...presentation, available: plugin !== undefined }));
+      const { kind } = presentation;
+      const builtIn = builtInDrivers.get(kind);
+      descriptors.set(
+        kind,
+        Object.freeze({
+          ...(descriptors.get(kind) ?? presentation),
+          available: plugin !== undefined,
+        }),
+      );
       const implementation = plugin?.providers.find((provider) => provider.localId === localId);
-      if (implementation === undefined) continue;
+      // A selected release owns the slot even when disabled or unavailable.
+      if (implementation === undefined) {
+        drivers.delete(kind);
+        continue;
+      }
       const { driver } = implementation;
-      drivers.push({
+      drivers.set(kind, {
         ...driver,
+        definition: builtIn?.definition ?? driver.definition,
         read: (config, references) => {
           const missing = references.map(() => undefined);
-          return Effect.suspend(() =>
+          const read = Effect.suspend(() =>
             open ? driver.read(config, references) : Effect.succeed(missing),
           ).pipe(
             // Vault diagnostics can contain credentials, including annotations on the caller's span.
@@ -247,10 +268,16 @@ const make = Effect.fn("SecretProviderCatalog.make")(function* (
               Context.omit(Tracer.ParentSpan)(context),
             ),
             Effect.withTracerEnabled(false),
-            Effect.timeoutOption("45 seconds"),
+          );
+          // The built-in driver bounds the whole batch and may return partial results at its deadline.
+          const result = builtIn
+            ? Effect.asSome(read)
+            : read.pipe(Effect.timeoutOption("45 seconds"));
+          const decode = builtIn ? decodeBuiltInReadResult : decodeReadResult;
+          return result.pipe(
             Effect.map((result) => {
               if (!open || Option.isNone(result)) return missing;
-              const decoded = decodeReadResult(result.value);
+              const decoded = decode(result.value);
               return Option.isSome(decoded) && decoded.value.length === references.length
                 ? decoded.value
                 : missing;
@@ -267,13 +294,21 @@ const make = Effect.fn("SecretProviderCatalog.make")(function* (
         },
       });
     }
+    if (plugin !== undefined) {
+      yield* Effect.logInfo("Loaded secret provider plugin", {
+        pluginId: release.pluginId,
+        releaseId: release.releaseId,
+      });
+    }
   }
-  const available = new Set(drivers.map((driver) => driver.kind));
+  const availableDrivers = Object.freeze([...drivers.values()]);
   return {
-    drivers: Object.freeze(drivers),
-    descriptors: Object.freeze(descriptors),
-    definitions: makeSecretProviderDefinitionRegistry(drivers.map((driver) => driver.definition)),
-    isAvailable: (kind: SecretProviderKind) => open && available.has(kind),
+    drivers: availableDrivers,
+    descriptors: Object.freeze([...descriptors.values()]),
+    definitions: makeSecretProviderDefinitionRegistry(
+      availableDrivers.map((driver) => driver.definition),
+    ),
+    isAvailable: (kind: SecretProviderKind) => open && drivers.has(kind),
   } satisfies typeof SecretProviderCatalog.Service;
 });
 

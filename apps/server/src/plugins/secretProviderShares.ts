@@ -4,6 +4,7 @@ import {
   makeSecretProviderHostShares,
   secretProviderNodeShareKeys,
 } from "@t3tools/plugin-api/secret-provider-sharing";
+import * as SnapshotProbe from "@t3tools/provider-core/server/snapshotProbe";
 import * as SecretDefinition from "@t3tools/secret-provider-core/shared/definition";
 import * as SecretDriver from "@t3tools/secret-provider-core/server/driver";
 import * as Context from "effect/Context";
@@ -20,6 +21,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 const modules = {
   "@t3tools/contracts": Contracts,
   "@t3tools/plugin-api/secret-provider-release": SecretRelease,
+  "@t3tools/provider-core/server/snapshotProbe": SnapshotProbe,
   "@t3tools/secret-provider-core/shared/definition": SecretDefinition,
   "@t3tools/secret-provider-core/server/driver": SecretDriver,
   "effect/Context": Context,

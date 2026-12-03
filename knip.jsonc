@@ -218,6 +218,11 @@
       "entry": ["src/server.ts!"],
       "ignoreIssues": { "src/server.ts": ["exports"] },
     },
+    "packages/secret-provider-onepassword": {
+      "includeEntryExports": true,
+      "entry": ["src/server.ts!"],
+      "ignoreIssues": { "src/server.ts": ["exports"] },
+    },
     "packages/effect-acp": {
       "includeEntryExports": true,
       "entry": ["test/fixtures/*.ts"],

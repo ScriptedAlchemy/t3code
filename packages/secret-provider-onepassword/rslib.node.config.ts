@@ -1,0 +1,57 @@
+import * as NodeURL from "node:url";
+
+import { pluginModuleFederation } from "@module-federation/rsbuild-plugin";
+import { defineConfig } from "@rslib/core";
+import { secretProviderShareConfig } from "@t3tools/plugin-api/secret-provider-sharing";
+
+const shared = Object.fromEntries(
+  [
+    "@t3tools/contracts",
+    "@t3tools/plugin-api/secret-provider-release",
+    "@t3tools/provider-core/server/snapshotProbe",
+    "@t3tools/secret-provider-core/server/driver",
+    "@t3tools/secret-provider-core/shared/definition",
+    "effect/Duration",
+    "effect/Effect",
+    "effect/FileSystem",
+    "effect/Option",
+    "effect/Schema",
+    "effect/crypto/SecureRandom",
+    "effect/process/ChildProcess",
+  ].flatMap((key) => {
+    const config = { ...secretProviderShareConfig(key), shareKey: key, import: false as const };
+    return [
+      [key, config],
+      [NodeURL.fileURLToPath(import.meta.resolve(key)), config],
+    ];
+  }),
+);
+
+export default defineConfig({
+  source: { entry: {} },
+  lib: [
+    {
+      format: "mf",
+      dts: false,
+      output: {
+        target: "node",
+        assetPrefix: "auto",
+        distPath: { root: "./dist/federation/node" },
+        autoExternal: false,
+      },
+      tools: { rspack: { externalsType: "commonjs" } },
+    },
+  ],
+  plugins: [
+    pluginModuleFederation(
+      {
+        name: "t3_one_password_node",
+        filename: "remoteEntry.js",
+        exposes: { "./secret-provider": "./src/server.ts" },
+        dts: false,
+        shared,
+      },
+      { target: "node" },
+    ),
+  ],
+});
