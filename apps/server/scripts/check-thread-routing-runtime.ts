@@ -235,7 +235,7 @@ const checkThreadRoutingRuntime = Effect.gen(function* () {
       NodeAssert.equal(remote?.runtimeIdentity.effectGen, Effect.gen);
     });
     yield* seed;
-    yield* orchestrator.dispatch(message);
+    const accepted = yield* orchestrator.dispatch(message);
     const parent = yield* orchestrator.getThreadProjection(threadId);
     const state = yield* domains.inspect(domainIdentity);
     const observations = yield* domains.readCommitted(domainIdentity);
@@ -258,16 +258,34 @@ const checkThreadRoutingRuntime = Effect.gen(function* () {
     if (task?.childThreadId == null)
       return yield* new ThreadRoutingProofError({ stage: "child-thread", cause: "Missing child." });
     const child = yield* orchestrator.getThreadProjection(task.childThreadId);
+    const initialRun = child.runs[0];
+    if (initialRun === undefined)
+      return yield* new ThreadRoutingProofError({ stage: "initial-run", cause: "Missing run." });
     yield* assert("child-uses-host-lifecycle", () => {
       NodeAssert.deepStrictEqual(child.thread.policyBinding, BUILTIN_CHAT_POLICY_BINDING);
       NodeAssert.equal(child.messages.length, 1);
       NodeAssert.equal(child.runs.length, 1);
+      NodeAssert.equal(initialRun.status, "starting");
+      NodeAssert.equal(initialRun.delegatedTaskId, task.id);
+      NodeAssert.deepStrictEqual(initialRun.policyWork, {
+        parentThreadId: threadId,
+        parentRunId: task.runId,
+        taskId: task.id,
+        owner: task.policyOwnership,
+        key: "initial",
+        origin: "create",
+        commandId: message.commandId,
+        queuedOrdinal: initialRun.ordinal,
+      });
     });
     const replay = yield* orchestrator.dispatch(message);
     const afterReplay = yield* domains.inspect(domainIdentity);
+    const childAfterReplay = yield* orchestrator.getThreadProjection(task.childThreadId);
     yield* assert("accepted-replay-does-not-decide-again", () => {
       NodeAssert.equal(replay.replayed, true);
+      NodeAssert.equal(replay.sequence, accepted.sequence);
       NodeAssert.deepStrictEqual(afterReplay, state);
+      NodeAssert.deepStrictEqual(childAfterReplay, child);
     });
     const beforeRefusal = yield* orchestrator.getThreadProjection(threadId);
     const refused = yield* orchestrator
@@ -361,6 +379,8 @@ const checkThreadRoutingRuntime = Effect.gen(function* () {
     });
     return {
       childThreadId: task.childThreadId,
+      initialRunId: initialRun.id,
+      initialWork: initialRun.policyWork,
       policyRunId: policyRun.id,
       policyWork: policyRun.policyWork,
       userRunId: userRun.id,
@@ -390,6 +410,10 @@ const checkThreadRoutingRuntime = Effect.gen(function* () {
       NodeAssert.equal(replay.replayed, true);
       NodeAssert.equal(enqueueReplay.replayed, true);
       NodeAssert.equal(cancelReplay.replayed, true);
+      NodeAssert.deepStrictEqual(
+        child.runs.find((run) => run.id === owned.initialRunId)?.policyWork,
+        owned.initialWork,
+      );
       NodeAssert.deepStrictEqual(
         child.runs.find((run) => run.id === owned.policyRunId)?.policyWork,
         owned.policyWork,
@@ -423,7 +447,7 @@ const checkThreadRoutingRuntime = Effect.gen(function* () {
   }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, release, loader))), Effect.scoped);
 
   yield* Console.log(
-    "Emitted format 11 routing artifact: public SDK/Effect identity, atomic owned-child creation and exact queued follow-up, cancellation preserving unrelated user work, replay without resurrection, refused-plan rollback, durable execution ownership, and missing-code reads/replay/core Stop across reopened SQLite passed. Provider and continuation workers were disabled; active interruption was not exercised and no provider or model call was made.",
+    "Emitted format 12 routing artifact: public SDK/Effect identity, explicit original-run ownership with the accepted source command, atomic owned-child creation and exact queued follow-up, cancellation preserving unrelated user work, replay without duplication or resurrection, refused-plan rollback, durable original and follow-up ownership, and missing-code reads/replay/core Stop across reopened SQLite passed. Provider and continuation workers were disabled; active interruption was not exercised and no provider or model call was made.",
   );
 });
 

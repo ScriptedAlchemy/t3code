@@ -33,6 +33,7 @@ import {
   threadPolicyBindingOf,
   type ThreadPolicyBinding,
   ThreadPolicyWorkOwner,
+  type ThreadPolicyRunWork,
   type ThreadPolicyHistoryInput,
   type ThreadPolicyState,
   type ThreadPolicyScope,
@@ -2815,10 +2816,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (
         ownerPolicy !== undefined &&
         storedQueuedRun.policyWork !== undefined &&
-        !ThreadPolicyRegistry.threadPolicyPinMatchesWorkOwner(
+        (!ThreadPolicyRegistry.threadPolicyPinMatchesWorkOwner(
           ownerPolicy,
           storedQueuedRun.policyWork.owner,
-        )
+        ) ||
+          (storedQueuedRun.policyWork.origin === "create" &&
+            !ownerPolicy.supportsInitialRelatedWork))
       )
         return;
       const queuedMessage = projection.messages.find(
@@ -10437,6 +10440,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       policyWork?: {
         readonly parentProjection: OrchestrationV2ThreadProjection;
         readonly ownership: ThreadPolicyWorkOwner;
+        readonly sourceCommandId: CommandId;
+        readonly initialExecutionKey?: string;
       },
     ) {
       const parentProjection =
@@ -10518,8 +10523,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       const childThreadId = idAllocator.derive.delegatedTaskThread({
         commandId: command.commandId,
       });
+      // The enqueue planner uses this message identity to reserve the key after ownership is released.
       const childMessageId = idAllocator.derive.delegatedTaskMessage({
-        commandId: command.commandId,
+        commandId:
+          policyWork?.initialExecutionKey === undefined
+            ? command.commandId
+            : ThreadPolicyPlanner.relatedWorkOperationCommandId(
+                command.parentThreadId,
+                policyWork.ownership,
+                {
+                  type: "related-work.enqueue",
+                  target: {
+                    parentRunId: command.parentRunId,
+                    taskId: taskNodeId,
+                    childThreadId,
+                    key: policyWork.ownership.key,
+                  },
+                  key: policyWork.initialExecutionKey,
+                },
+              ),
       });
       const taskTurnItemId = idAllocator.derive.delegatedTaskTurnItem({
         commandId: command.commandId,
@@ -10673,15 +10695,50 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       } satisfies Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
       yield* dispatchMessage(childMessageCommand, events, effects);
 
-      if (policyWork !== undefined)
+      if (policyWork !== undefined) {
+        const created = (yield* Ref.get(events)).find(
+          (event) =>
+            event.type === "run.created" &&
+            event.threadId === childThreadId &&
+            event.payload.userMessageId === childMessageId,
+        );
+        if (created?.type !== "run.created")
+          return yield* new OrchestratorDispatchError({
+            commandId: command.commandId,
+            commandType: command.type,
+            cause: "The delegated child did not create its initial execution.",
+          });
+        const initialWork: ThreadPolicyRunWork | undefined =
+          policyWork.initialExecutionKey === undefined
+            ? undefined
+            : {
+                parentThreadId: command.parentThreadId,
+                parentRunId: command.parentRunId,
+                taskId: taskNodeId,
+                owner: policyWork.ownership,
+                key: policyWork.initialExecutionKey,
+                commandId: policyWork.sourceCommandId,
+                queuedOrdinal: created.payload.ordinal,
+                origin: "create",
+              };
+        // Ownership must be in the first insertion; later updates cannot claim an existing run.
         yield* Ref.update(events, (pending) =>
           pending.map((event) =>
             (event.type === "run.created" || event.type === "run.updated") &&
-            event.threadId === childThreadId
-              ? { ...event, payload: { ...event.payload, delegatedTaskId: taskNodeId } }
+            event.threadId === childThreadId &&
+            event.payload.id === created.payload.id
+              ? {
+                  ...event,
+                  payload: {
+                    ...event.payload,
+                    delegatedTaskId: taskNodeId,
+                    ...(initialWork === undefined ? {} : { policyWork: initialWork }),
+                  },
+                }
               : event,
           ),
         );
+      }
 
       const childProjection = yield* getProjectionWithPendingEvents(childThreadId, events);
       const childRun = childProjection.runs[0];
@@ -16463,6 +16520,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     function* (input: {
       readonly threadId: ThreadId;
       readonly operations: ReadonlyArray<ThreadPolicyPlanner.PreparedRelatedWorkOperation>;
+      readonly supportsInitialRelatedWork: boolean;
       readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
       readonly effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>;
     }) {
@@ -16492,6 +16550,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 work.parentRunId !== target.parentRunId ||
                 work.taskId !== target.taskId ||
                 work.key !== operation.intent.key ||
+                work.origin !== operation.origin ||
+                (work.origin === "create" && !input.supportsInitialRelatedWork) ||
                 !sameThreadPolicyWorkOwner(work.owner, operation.owner)
               )
                 return yield* refuse("invalid-decision");
@@ -16620,10 +16680,32 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             });
             const existing = yield* projectionStore.getThreadRecords(
               target.childThreadId,
-              ["messages"],
-              { messageIds: [messageId] },
+              ["messages", "runs"],
+              {
+                messageIds: [messageId],
+                runPolicyWork: {
+                  parentThreadId: input.threadId,
+                  parentRunId: target.parentRunId,
+                  taskId: target.taskId,
+                  owner: operation.policyWork.owner,
+                  includeInitial: true,
+                  executionKey: operation.intent.key,
+                },
+                runLimit: 1,
+              },
             );
-            if (existing.messages.length !== 0) return yield* refuse("invalid-decision");
+            if (existing.messages.length !== 0 || existing.runs.length !== 0)
+              return yield* refuse("invalid-decision");
+            // The key stays reserved after the run that first held it releases its ownership.
+            if (
+              yield* projectionStore.hasThreadPolicyWorkKey({
+                parentThreadId: input.threadId,
+                taskId: target.taskId,
+                owner: operation.policyWork.owner,
+                key: operation.intent.key,
+              })
+            )
+              return yield* refuse("invalid-decision");
             const parent = yield* projectionStore.getThread(input.threadId);
             if (exceededDispatchModeLimit(parent, child.thread) !== undefined)
               return yield* refuse("invalid-decision");
@@ -16760,6 +16842,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           intents: domainPlan.write.plan.intents,
           ownedWorkCount,
           subagents: projection.subagents,
+          supportsInitialRelatedWork: pin.supportsInitialRelatedWork,
         }),
       catch: () =>
         new ThreadPolicyRefusal({ threadId: command.threadId, reason: "invalid-decision" }),
@@ -16826,7 +16909,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         },
         events,
         effects,
-        { parentProjection, ownership: work.owner },
+        {
+          parentProjection,
+          ownership: work.owner,
+          sourceCommandId: command.commandId,
+          ...(work.intent.initialExecutionKey === undefined
+            ? {}
+            : { initialExecutionKey: work.intent.initialExecutionKey }),
+        },
       ).pipe(
         Effect.mapError(
           () => new ThreadPolicyRefusal({ threadId: command.threadId, reason: "invalid-decision" }),
@@ -16836,6 +16926,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     yield* compilePolicyChildOperations({
       threadId: command.threadId,
       operations: domainPlan.relatedWorkOperations,
+      supportsInitialRelatedWork: pin.supportsInitialRelatedWork,
       events,
       effects,
     });
@@ -18677,6 +18768,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               yield* compilePolicyChildOperations({
                 threadId,
                 operations: plan.relatedWorkOperations,
+                supportsInitialRelatedWork: pin.supportsInitialRelatedWork,
                 events,
                 effects,
               });

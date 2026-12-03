@@ -1555,6 +1555,7 @@ effectIt.effect.each(["ready", "missing-code", "unloaded", "rebound"] as const)(
             generation: "review-generation-1",
             supportsRelatedWork: false,
             supportsRelatedWorkInterrupts: false,
+            supportsInitialRelatedWork: false,
             isCurrent: () => live,
           }),
       });
@@ -1594,129 +1595,149 @@ effectIt.effect.each(["ready", "missing-code", "unloaded", "rebound"] as const)(
     }),
 );
 
-effectIt.effect.each(["ready", "stopped-during-resolution", "unloaded-before-send"] as const)(
-  "fences an owned child's parent authority before provider I/O: %s",
-  (change) =>
-    Effect.gen(function* () {
-      const binding: ThreadPolicyBinding = {
-        kind: { pluginId: "example/thread-kind", localId: "review", contractVersion: "1" },
-        configVersion: 1,
-        config: { label: "review" },
-        revision: 3,
-      };
-      const parentThreadId = ThreadId.make("policy-parent");
-      let ownerLive = true;
-      let admissible = true;
-      const ownerPin: ThreadPolicyRegistry.ThreadPolicyPin = {
-        binding,
-        releaseId: "review-1",
-        generation: "review-generation-1",
-        supportsRelatedWork: true,
-        supportsRelatedWorkInterrupts: false,
-        isCurrent: () => ownerLive,
-        routing: {
-          declaration: {
-            type: "plugin",
-            localId: "route",
-            contractVersion: "1",
-            domainId: "review",
-          },
-          decide: () => Effect.die("Provider startup must not execute the policy callback."),
+effectIt.effect.each([
+  "ready",
+  "stopped-during-resolution",
+  "unloaded-before-send",
+  "initial-ready",
+  "initial-missing-code",
+  "initial-stopped-during-resolution",
+  "initial-unloaded-before-send",
+  "initial-downgraded",
+] as const)("fences an owned child's parent authority before provider I/O: %s", (change) =>
+  Effect.gen(function* () {
+    const initial = change.startsWith("initial-");
+    const stage = initial ? change.slice("initial-".length) : change;
+    const binding: ThreadPolicyBinding = {
+      kind: { pluginId: "example/thread-kind", localId: "review", contractVersion: "1" },
+      configVersion: 1,
+      config: { label: "review" },
+      revision: 3,
+    };
+    const parentThreadId = ThreadId.make("policy-parent");
+    let ownerLive = true;
+    let admissible = true;
+    const ownerPin: ThreadPolicyRegistry.ThreadPolicyPin = {
+      binding,
+      releaseId: "review-1",
+      generation: "review-generation-1",
+      supportsRelatedWork: true,
+      supportsRelatedWorkInterrupts: initial,
+      supportsInitialRelatedWork: initial && stage !== "downgraded",
+      isCurrent: () => ownerLive,
+      routing: {
+        declaration: {
+          type: "plugin",
+          localId: "route",
+          contractVersion: "1",
+          domainId: "review",
         },
-      };
-      const registry = ThreadPolicyRegistry.ThreadPolicyRegistry.of({
-        configure: () => Effect.void,
-        ready: Effect.void,
-        finish: Effect.void,
-        register: () => Effect.void,
-        resolve: (selected) =>
-          Effect.sync(() => {
-            if (selected.kind.pluginId === binding.kind.pluginId) {
-              if (change === "stopped-during-resolution") admissible = false;
-              return ownerPin;
-            }
-            return {
-              binding: selected,
-              releaseId: "builtin",
-              generation: "builtin",
-              supportsRelatedWork: false,
-              supportsRelatedWorkInterrupts: false,
-              isCurrent: () => true,
-            };
-          }),
-      });
-      const coordinator = ContextCoordinator.ContextCoordinator.of({
-        hasContributors: () => Effect.succeed(true),
-        checkReplay: () => Effect.void,
-        deliver: (_input, send) =>
-          Effect.gen(function* () {
-            if (change === "unloaded-before-send") ownerLive = false;
-            return yield* send("REVIEW_CONTEXT");
-          }),
-        dropped: () => Effect.void,
-      });
-      const harness = makeLocalCommandHarness({
-        text: "Review the next change.",
-        sideChat: { contextRun: "current" },
-        threadPolicies: registry,
-        featureContext: coordinator,
-      });
-      const projection = harness.projection();
-      const parent = {
-        ...projection.thread,
-        id: parentThreadId,
-        policyBinding: binding,
-        lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: parentThreadId },
-      };
-      const taskId = NodeId.make("policy-task");
-      harness.setProjection({
-        ...projection,
-        runs: projection.runs.map((run) => ({
-          ...run,
-          delegatedTaskId: taskId,
-          policyWork: {
-            parentThreadId,
-            parentRunId: RunId.make("policy-parent-run"),
-            taskId,
-            owner: {
-              pluginId: binding.kind.pluginId,
-              domainId: "review",
-              kindLocalId: binding.kind.localId,
-              kindContractVersion: binding.kind.contractVersion,
-              bindingRevision: binding.revision,
-              key: "review-child",
-            },
-            key: "next-review",
-            commandId: CommandId.make("policy-source-command"),
-            queuedOrdinal: run.ordinal,
+        decide: () => Effect.die("Provider startup must not execute the policy callback."),
+      },
+    };
+    const registry = ThreadPolicyRegistry.ThreadPolicyRegistry.of({
+      configure: () => Effect.void,
+      ready: Effect.void,
+      finish: Effect.void,
+      register: () => Effect.void,
+      resolve: (selected) =>
+        Effect.gen(function* () {
+          if (selected.kind.pluginId === binding.kind.pluginId) {
+            if (stage === "missing-code")
+              return yield* new ThreadPolicyRegistry.ThreadPolicyResolutionError({
+                reason: "unavailable",
+              });
+            if (stage === "stopped-during-resolution") admissible = false;
+            return ownerPin;
+          }
+          return {
+            binding: selected,
+            releaseId: "builtin",
+            generation: "builtin",
+            supportsRelatedWork: false,
+            supportsRelatedWorkInterrupts: false,
+            supportsInitialRelatedWork: false,
+            isCurrent: () => true,
+          };
+        }),
+    });
+    const coordinator = ContextCoordinator.ContextCoordinator.of({
+      hasContributors: () => Effect.succeed(true),
+      checkReplay: () => Effect.void,
+      deliver: (_input, send) =>
+        Effect.gen(function* () {
+          if (stage === "unloaded-before-send") ownerLive = false;
+          return yield* send("REVIEW_CONTEXT");
+        }),
+      dropped: () => Effect.void,
+    });
+    const harness = makeLocalCommandHarness({
+      text: "Review the next change.",
+      sideChat: { contextRun: "current" },
+      threadPolicies: registry,
+      featureContext: coordinator,
+    });
+    const projection = harness.projection();
+    const parent = {
+      ...projection.thread,
+      id: parentThreadId,
+      policyBinding: binding,
+      lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: parentThreadId },
+    };
+    const taskId = NodeId.make("policy-task");
+    harness.setProjection({
+      ...projection,
+      runs: projection.runs.map((run) => ({
+        ...run,
+        delegatedTaskId: taskId,
+        policyWork: {
+          parentThreadId,
+          parentRunId: RunId.make("policy-parent-run"),
+          taskId,
+          owner: {
+            pluginId: binding.kind.pluginId,
+            domainId: "review",
+            kindLocalId: binding.kind.localId,
+            kindContractVersion: binding.kind.contractVersion,
+            bindingRevision: binding.revision,
+            key: "review-child",
           },
-        })),
+          key: initial ? "initial" : "next-review",
+          commandId: CommandId.make("policy-source-command"),
+          queuedOrdinal: run.ordinal,
+          ...(initial ? { origin: "create" as const } : {}),
+        },
+      })),
+    });
+    const previousRead = harness.getThreadRecords.getMockImplementation()!;
+    harness.getThreadRecords.mockImplementation((id, sections, filter) =>
+      id === parentThreadId
+        ? Effect.succeed({ ...harness.projection(), thread: parent })
+        : previousRead(id, sections, filter),
+    );
+    harness.assertThreadPolicyWork.mockImplementation(() =>
+      admissible
+        ? Effect.succeed(parent)
+        : Effect.fail(
+            new ThreadPolicyRefusal({ threadId: projection.thread.id, reason: "stale-decision" }),
+          ),
+    );
+    const result = yield* harness.start.pipe(Effect.result);
+    if (stage === "ready") expect(result._tag).toBe("Success");
+    expect(harness.startTurn).toHaveBeenCalledTimes(stage === "ready" ? 1 : 0);
+    if (
+      stage === "stopped-during-resolution" ||
+      stage === "missing-code" ||
+      stage === "downgraded"
+    ) {
+      expect(result).toMatchObject({
+        _tag: "Failure",
+        failure: { _tag: "ProviderTurnStartError", runId: projection.runs.at(-1)?.id },
       });
-      const previousRead = harness.getThreadRecords.getMockImplementation()!;
-      harness.getThreadRecords.mockImplementation((id, sections, filter) =>
-        id === parentThreadId
-          ? Effect.succeed({ ...harness.projection(), thread: parent })
-          : previousRead(id, sections, filter),
-      );
-      harness.assertThreadPolicyWork.mockImplementation(() =>
-        admissible
-          ? Effect.succeed(parent)
-          : Effect.fail(
-              new ThreadPolicyRefusal({ threadId: projection.thread.id, reason: "stale-decision" }),
-            ),
-      );
-      const result = yield* harness.start.pipe(Effect.result);
-      expect(harness.startTurn).toHaveBeenCalledTimes(change === "ready" ? 1 : 0);
-      if (change === "ready") expect(result._tag).toBe("Success");
-      if (change === "stopped-during-resolution") {
-        expect(result).toMatchObject({
-          _tag: "Failure",
-          failure: { _tag: "ProviderTurnStartError", runId: projection.runs.at(-1)?.id },
-        });
-        expect(harness.open).not.toHaveBeenCalled();
-        expect(harness.projection().runs.at(-1)?.status).toBe("starting");
-      }
-    }),
+      expect(harness.open).not.toHaveBeenCalled();
+      expect(harness.projection().runs.at(-1)?.status).toBe("starting");
+    }
+  }),
 );
 
 effectIt.effect("sends side-chat and scoped federated context with the user prompt", () =>

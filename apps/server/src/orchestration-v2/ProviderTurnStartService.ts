@@ -465,6 +465,10 @@ export const layer: Layer.Layer<
           threadPolicyBindingOf(selectedParent),
           Option.getOrUndefined(threadPolicies),
         );
+        if (input.run.policyWork.origin === "create" && !ownerPolicy.supportsInitialRelatedWork)
+          return yield* new ThreadPolicyRegistry.ThreadPolicyResolutionError({
+            reason: "incompatible",
+          });
         const parent = yield* projectionStore.assertThreadPolicyWork(input.run, thread).pipe(
           Effect.mapError(
             (refusal) =>

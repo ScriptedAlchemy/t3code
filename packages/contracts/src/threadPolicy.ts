@@ -101,7 +101,7 @@ export const ThreadPolicyInterruptMarker = Schema.Struct({
 });
 export type ThreadPolicyInterruptMarker = typeof ThreadPolicyInterruptMarker.Type;
 
-/** The host stamps the queued run; plugins cannot claim ownership of arbitrary child work. */
+/** The host stamps an admitted run; plugins cannot claim ownership of arbitrary child work. */
 export const ThreadPolicyRunWork = Schema.Struct({
   parentThreadId: ThreadId,
   parentRunId: RunId,
@@ -110,6 +110,7 @@ export const ThreadPolicyRunWork = Schema.Struct({
   key: ThreadPolicyWorkOwner.fields.key,
   commandId: CommandId,
   queuedOrdinal: NonNegativeInt,
+  origin: Schema.optionalKey(Schema.Literal("create")),
 });
 export type ThreadPolicyRunWork = typeof ThreadPolicyRunWork.Type;
 

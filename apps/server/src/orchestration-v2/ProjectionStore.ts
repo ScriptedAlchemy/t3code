@@ -430,6 +430,8 @@ export interface ProjectionRecordFilter {
     readonly parentRunId: RunId;
     readonly taskId: NodeId;
     readonly owner: ThreadPolicyWorkOwner;
+    readonly includeInitial?: boolean;
+    readonly executionKey?: string;
   };
   readonly runLimit?: number;
   /** Without `includeLatestRun`, reads through a status index and sorts the matches, so keep it to statuses few runs hold. */
@@ -735,6 +737,13 @@ export interface ProjectionStoreV2Shape {
     run: OrchestrationV2Run,
     childThread: OrchestrationV2AppThread,
   ) => Effect.Effect<OrchestrationV2AppThread | undefined, ThreadPolicyRefusal>;
+  /** A reserved key stays taken after the run that first held it releases its ownership. */
+  readonly hasThreadPolicyWorkKey: (input: {
+    readonly parentThreadId: ThreadId;
+    readonly taskId: NodeId;
+    readonly owner: Omit<ThreadPolicyWorkOwner, "key">;
+    readonly key: string;
+  }) => Effect.Effect<boolean, ProjectionStoreV2Error>;
   /** Like getThread, but a missing thread is null, so an expected miss is not an error span. */
   readonly findThread: (
     threadId: ThreadId,
@@ -2917,6 +2926,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ),
                 )}
             `;
+              // The key stays reserved after ownership is released, so record it apart from the run.
+              if (event.payload.policyWork !== undefined) {
+                const work = event.payload.policyWork;
+                yield* sql`
+                INSERT INTO plugin_thread_policy_work_keys (
+                  parent_thread_id, task_id, plugin_id, domain_id, kind_local_id,
+                  kind_contract_version, binding_revision, key, child_thread_id, run_id
+                ) VALUES (
+                  ${work.parentThreadId}, ${work.taskId}, ${work.owner.pluginId}, ${work.owner.domainId},
+                  ${work.owner.kindLocalId}, ${work.owner.kindContractVersion},
+                  ${work.owner.bindingRevision}, ${work.key}, ${event.threadId}, ${event.payload.id}
+                )
+                ON CONFLICT DO NOTHING
+              `;
+              }
               break;
             }
             case "run.background-work-cancelled": {
@@ -4482,7 +4506,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 AND json_extract(payload_json, '$.policyWork.parentRunId') = ${filter.runPolicyWork.parentRunId}
                 AND json_extract(payload_json, '$.policyWork.taskId') = ${filter.runPolicyWork.taskId}
                 AND json_extract(payload_json, '$.policyWork.owner.key') = ${filter.runPolicyWork.owner.key}
-                AND ${policyOwnerMatches(sql`payload_json`, "$.policyWork.owner", filter.runPolicyWork.owner)}`
+                AND ${policyOwnerMatches(sql`payload_json`, "$.policyWork.owner", filter.runPolicyWork.owner)}
+                ${filter.runPolicyWork.includeInitial === true ? sql`` : sql`AND json_extract(payload_json, '$.policyWork.origin') IS NULL`}
+                ${filter.runPolicyWork.executionKey === undefined ? sql`` : sql`AND json_extract(payload_json, '$.policyWork.key') = ${filter.runPolicyWork.executionKey}`}`
               }
               ${
                 filter?.latestRunLimit !== undefined
@@ -6616,6 +6642,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ),
         ),
     );
+
+    const hasThreadPolicyWorkKey: ProjectionStoreV2Shape["hasThreadPolicyWorkKey"] = (input) =>
+      sql<{ readonly found: number }>`
+        SELECT 1 AS found FROM plugin_thread_policy_work_keys
+        WHERE parent_thread_id = ${input.parentThreadId}
+          AND task_id = ${input.taskId}
+          AND plugin_id = ${input.owner.pluginId}
+          AND domain_id = ${input.owner.domainId}
+          AND kind_local_id = ${input.owner.kindLocalId}
+          AND kind_contract_version = ${input.owner.kindContractVersion}
+          AND binding_revision = ${input.owner.bindingRevision}
+          AND key = ${input.key}
+        LIMIT 1`.pipe(
+        Effect.map((rows) => rows.length > 0),
+        Effect.mapError(
+          (cause) => new ProjectionStoreReadError({ threadId: input.parentThreadId, cause }),
+        ),
+      );
 
     const findThread: ProjectionStoreV2Shape["findThread"] = Effect.fn(
       "ProjectionStore.findThread",
@@ -10790,6 +10834,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThreadWorktreePaths: readOnReader(getThreadWorktreePaths),
       getOpenRemoteDelegatedTasks: getOpenRemoteDelegatedTasks.pipe(NodeSqliteClient.readOnly),
       getThreadProjection: readOnReader(getThreadProjection),
+      hasThreadPolicyWorkKey,
       getTurnStartContext: readOnReader(getTurnStartContext),
       getTurnStartHistory: readOnReader(getTurnStartHistory),
       getRuntimeRecoveryProjection: readOnReader(getRuntimeRecoveryProjection),
