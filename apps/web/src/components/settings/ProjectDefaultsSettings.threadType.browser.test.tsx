@@ -24,11 +24,17 @@ const declared = {
   configVersion: 1,
   config: { mode: "thorough" },
 };
-const state = vi.hoisted(() => ({
-  selection: null as ThreadPolicyDefaultSelection,
-  declared: undefined as typeof declared | undefined,
-  updateSettings: vi.fn<(patch: ScopedSettingsPatch) => void>(),
-}));
+const state = vi.hoisted(
+  (): {
+    selection: ThreadPolicyDefaultSelection;
+    declared: typeof declared | undefined;
+    updateSettings: ReturnType<typeof vi.fn<(patch: ScopedSettingsPatch) => void>>;
+  } => ({
+    selection: null,
+    declared: undefined,
+    updateSettings: vi.fn<(patch: ScopedSettingsPatch) => void>(),
+  }),
+);
 
 const decodeConfig = Schema.decodeSync(ServerConfig);
 const config = () =>
