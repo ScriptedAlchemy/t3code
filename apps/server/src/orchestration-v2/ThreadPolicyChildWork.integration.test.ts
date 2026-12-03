@@ -1,35 +1,21 @@
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
-  EnvironmentId,
   EventId,
   MessageId,
   type NodeId,
-  ProjectId,
   ProviderDriverKind,
-  ProviderInstanceId,
   ProviderTurnId,
-  ThreadId,
+  RunAttemptId,
   type OrchestrationV2Command,
-  type OrchestrationV2ProviderTurn,
-  type OrchestrationV2Run,
   type RunId,
+  type ThreadId,
   type ThreadPolicyWorkTarget,
 } from "@t3tools/contracts";
-import type {
-  FeatureDomainImplementation,
-  FeatureDomainPlan,
-  FeatureHostIntent,
-} from "@t3tools/plugin-api/feature-domain";
-import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
-import type {
-  FeatureThreadKindDeclaration,
-  FeatureThreadKindImplementation,
-  FeatureThreadRoutingInput,
-} from "@t3tools/plugin-api/feature-thread-policy";
-import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import type { FeatureHostIntent } from "@t3tools/plugin-api/feature-domain";
+import type { FeatureThreadRoutingInput } from "@t3tools/plugin-api/feature-thread-policy";
+import type { ProviderAdapterV2SteerInput } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -38,323 +24,39 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
-import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
-import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as DomainRegistry from "../plugins/DomainRegistry.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
-import * as ThreadPolicyContinuation from "../plugins/ThreadPolicyContinuation.ts";
 import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
-import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
-import * as ThreadPolicyRouting from "../plugins/ThreadPolicyRouting.ts";
-import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import * as ProjectStore from "./ProjectStore.ts";
-import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
-import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
-
-const environmentId = EnvironmentId.make("child-work-environment");
-const projectId = ProjectId.make("child-work-project");
-const providerInstanceId = ProviderInstanceId.make("child-work-provider");
-const modelSelection = { instanceId: providerInstanceId, model: "child-work-model" };
-const State = Schema.Struct({ count: Schema.Int });
-const decodeState = Schema.decodeUnknownSync(State);
-const declaration: FeatureThreadKindDeclaration = {
-  localId: "review",
-  contractVersion: "1",
-  configVersion: 1,
-  routing: { type: "plugin", localId: "augment", contractVersion: "1", domainId: "review" },
-  continuation: {
-    type: "plugin",
-    localId: "settled",
-    contractVersion: "1",
-    domainId: "review",
-    maxContinuations: 2,
-  },
-};
-const domain: FeatureDomainImplementation = {
-  declaration: {
-    localId: "review",
-    stateVersion: 1,
-    commands: [],
-    events: [{ localId: "decided", version: 1 }],
-    tasks: [],
-  },
-  state: State,
-  initialState: { count: 0 },
-  commands: [],
-  events: [{ localId: "decided", version: 1, payload: State }],
-  tasks: [],
-};
-const release: FeaturePluginRelease = {
-  format: 10,
-  pluginId: "example/thread-child-work",
-  releaseId: "child-work-v1",
-  hostApiVersion: "1",
-  effectVersion: "4.1.6",
-  reactVersion: "19.3.0",
-  operations: [],
-  contributions: [],
-  domains: [domain.declaration],
-  threadKinds: [declaration],
-  artifacts: { node: { entry: "https://example.com/mf-manifest.json", expose: "./feature" } },
-};
-const selection = {
-  kind: { pluginId: release.pluginId, localId: declaration.localId, contractVersion: "1" },
-  configVersion: 1,
-  config: {},
-};
-const providerLayer = ProviderAdapterRegistry.layerFromAdaptersEffect(
-  Effect.map(ProviderAdapter.ProviderAdapterV2, (adapter) => [adapter]),
-).pipe(
-  Layer.provide(
-    Layer.mock(ProviderAdapter.ProviderAdapterV2)({
-      instanceId: providerInstanceId,
-      driver: ProviderDriverKind.make("codex"),
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
-    }),
-  ),
-);
-
-function layerRuntime(
-  name: string,
-  afterDecision?: () => Effect.Effect<void>,
-  adapters: Layer.Layer<ProviderAdapterRegistry.ProviderAdapterRegistryV2> = providerLayer,
-) {
-  const database = SqlitePersistence.layerMemory;
-  const environment = Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
-    getEnvironmentId: Effect.succeed(environmentId),
-  });
-  const stores = Layer.mergeAll(
-    DomainStore.layer,
-    ProjectionStore.layer,
-    ProjectStore.layer,
-    CommandReceiptStore.layer,
-  ).pipe(Layer.provide(Layer.merge(database, NodeCrypto.layer)));
-  const features = Layer.merge(DomainRegistry.layer, ThreadPolicyRegistry.layer);
-  const continuationStore = ThreadPolicyContinuationStore.layer.pipe(
-    Layer.provide(Layer.mergeAll(stores, environment, database, NodeCrypto.layer)),
-  );
-  const continuation = ThreadPolicyContinuation.layer.pipe(
-    Layer.provide(Layer.mergeAll(features, stores, environment)),
-  );
-  const baseRouting = ThreadPolicyRouting.layer.pipe(
-    Layer.provide(Layer.mergeAll(features, stores, environment)),
-  );
-  const routing =
-    afterDecision === undefined
-      ? baseRouting
-      : Layer.effect(
-          ThreadPolicyRouting.ThreadPolicyRouting,
-          Effect.gen(function* () {
-            const compiler = yield* ThreadPolicyRouting.ThreadPolicyRouting;
-            return {
-              ...compiler,
-              prepare: (input: Parameters<typeof compiler.prepare>[0]) =>
-                compiler.prepare(input).pipe(Effect.tap(afterDecision)),
-            };
-          }),
-        ).pipe(Layer.provide(baseRouting));
-  return ProviderReplayHarness.layerWithRegistry({ name }, adapters, {
-    databaseLayer: database,
-    runEffectWorker: false,
-    runContinuationWorker: false,
-  }).pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(
-        features,
-        stores,
-        routing,
-        continuation,
-        continuationStore,
-        environment,
-        database,
-      ),
-    ),
-  );
-}
-
-const plan = (count: number, intents: ReadonlyArray<FeatureHostIntent>): FeatureDomainPlan => ({
-  state: { count },
-  events: [{ localId: "decided", version: 1, payload: { count } }],
-  intents,
-  jobs: [],
-  result: null,
-});
-
-const route = (
-  input: FeatureThreadRoutingInput,
-  retainedTarget?: ThreadPolicyWorkTarget,
-  initialExecutionKey?: string,
-): ReturnType<NonNullable<FeatureThreadKindImplementation["routing"]>> => {
-  const work = input.relatedWork?.find((entry) => entry.target.key === "review");
-  const target = retainedTarget ?? work?.target;
-  const key = input.command.text === "interrupt-initial" ? "initial" : "follow-up";
-  const execution = work?.executions.find((entry) => entry.key === key);
-  let intents: FeatureHostIntent[];
-  if (input.command.text === "create") {
-    intents = [
-      {
-        type: "related-work.create",
-        key: "review",
-        task: "Review the change",
-        ...(initialExecutionKey === undefined ? {} : { initialExecutionKey }),
-      },
-    ];
-  } else if (
-    (input.command.text === "enqueue" || input.command.text === "enqueue-initial") &&
-    target !== undefined
-  ) {
-    intents = [
-      {
-        type: "related-work.enqueue",
-        target,
-        key: input.command.text === "enqueue-initial" ? "initial" : "follow-up",
-        text: "Review the follow-up",
-      },
-    ];
-  } else if (input.command.text === "cancel" && target !== undefined && execution !== undefined) {
-    intents = [{ type: "related-work.cancel", target, key: execution.key, runId: execution.runId }];
-  } else if (
-    (input.command.text === "interrupt" || input.command.text === "interrupt-initial") &&
-    target !== undefined &&
-    execution?.active !== undefined
-  ) {
-    intents = [
-      {
-        type: "related-work.interrupt",
-        target,
-        key: execution.key,
-        runId: execution.runId,
-        ...execution.active,
-      },
-    ];
-  } else {
-    return { type: "refused", reason: "invalid-request" };
-  }
-  return { type: "augment", plan: plan(decodeState(input.snapshot.state).count + 1, intents) };
-};
-
-const routeInitial = (input: FeatureThreadRoutingInput) => route(input, undefined, "initial");
-
-const activate = Effect.fn("ThreadPolicyChildWork.integration.activate")(function* (
-  routing: NonNullable<FeatureThreadKindImplementation["routing"]> = route,
-  continuation: NonNullable<FeatureThreadKindImplementation["continuation"]> = () => ({
-    type: "refused",
-    reason: "unsupported",
-  }),
-  format: 10 | 11 | 12 = 10,
-) {
-  const activeRelease = { ...release, format } satisfies FeaturePluginRelease;
-  const registry = yield* ThreadPolicyRegistry.ThreadPolicyRegistry;
-  const domains = yield* DomainRegistry.DomainRegistry;
-  const continuations = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
-  const scope = yield* Effect.acquireRelease(Scope.make(), (owned) =>
-    Scope.close(owned, Exit.void),
-  );
-  yield* registry.configure({ format: 1, plugins: [{ enabled: true, release: activeRelease }] });
-  yield* domains
-    .register({
-      pluginId: release.pluginId,
-      releaseId: release.releaseId,
-      generation: "generation-1",
-      domain,
-      isAdmitted: () => true,
-    })
-    .pipe(Scope.provide(scope));
-  yield* registry
-    .register({
-      pluginId: release.pluginId,
-      releaseId: release.releaseId,
-      generation: "generation-1",
-      implementation: { declaration, config: Schema.Struct({}), routing, continuation },
-      isCurrent: () => true,
-    })
-    .pipe(Scope.provide(scope));
-  yield* continuations.install(activeRelease, () => true);
-  yield* registry.finish;
-  return scope;
-});
-
-const createProject = Effect.fn("ThreadPolicyChildWork.integration.createProject")(function* (
-  workspaceRoot = "/fixture",
-) {
-  const sink = yield* EventSink.EventSinkV2;
-  const now = yield* DateTime.now;
-  const commandId = CommandId.make("child-work:project");
-  yield* sink.commitProjectCommand({
-    commandId,
-    projectId,
-    commandType: "project.create",
-    acceptedAt: now,
-    event: {
-      eventId: EventId.make("child-work:project"),
-      aggregateKind: "project",
-      aggregateId: projectId,
-      commandId,
-      causationEventId: null,
-      correlationId: null,
-      metadata: {},
-      occurredAt: DateTime.formatIso(now),
-      type: "project.created",
-      payload: {
-        projectId,
-        title: "Child work",
-        workspaceRoot,
-        defaultModelSelection: null,
-        scripts: [],
-        createdAt: DateTime.formatIso(now),
-        updatedAt: DateTime.formatIso(now),
-      },
-    },
-  });
-});
-
-const create = (id: string): Extract<OrchestrationV2Command, { type: "thread.create" }> => ({
-  type: "thread.create",
-  commandId: CommandId.make(`${id}:create`),
-  threadId: ThreadId.make(id),
-  projectId,
-  createdBy: "user",
-  creationSource: "web",
-  title: "Owned child integration",
-  modelSelection,
-  runtimeMode: "full-access",
-  interactionMode: "default",
-  branch: null,
-  worktreePath: null,
-  policySelection: selection,
-  initialMessage: { messageId: MessageId.make(`${id}:message`), text: "create", attachments: [] },
-});
-
-const send = (
-  threadId: ThreadId,
-  id: string,
-  text: string,
-): Extract<OrchestrationV2Command, { type: "message.dispatch" }> => ({
-  type: "message.dispatch",
-  commandId: CommandId.make(id),
-  threadId,
-  messageId: MessageId.make(`${id}:message`),
-  text,
-  attachments: [],
-  createdBy: "user",
-  creationSource: "web",
-  dispatchMode: { type: "queue_after_active" },
-});
+import { makeControlledProvider } from "./testkit/ControlledProvider.ts";
+import {
+  providerInstanceId,
+  decodeState,
+  layerRuntime,
+  plan,
+  route,
+  routeInitial,
+  activate,
+  createProject,
+  create,
+  send,
+  identity,
+  seed,
+  awaitProviderTurn,
+  awaitRunStatus,
+  seedActivePolicyExecution,
+} from "./testkit/ThreadPolicyChildWorkFixture.ts";
 
 const steer = (
   threadId: ThreadId,
@@ -366,360 +68,14 @@ const steer = (
   dispatchMode: { type: "steer_active", targetRunId },
 });
 
-const identity = (threadId: ThreadId) => ({
-  pluginId: release.pluginId,
-  domainId: domain.declaration.localId,
-  scope: { environmentId, projectId, threadId },
-});
-
-const seed = Effect.fn("ThreadPolicyChildWork.integration.seed")(function* (
-  id: string,
-  workspaceRoot?: string,
-) {
-  const orchestrator = yield* Orchestrator.OrchestratorV2;
-  yield* createProject(workspaceRoot);
-  const command = create(id);
-  yield* orchestrator.dispatch(command);
-  const parent = yield* orchestrator.getThreadProjection(command.threadId);
-  const task = parent.subagents[0]!;
-  const parentRunId = task.runId;
-  const policyOwnership = task.policyOwnership;
-  if (parentRunId === null) return yield* Effect.die("The fixture requires a parent run.");
-  if (policyOwnership === undefined)
-    return yield* Effect.die("The fixture requires a policy-owned child.");
-  assert.isNotNull(task.childThreadId);
-  return {
-    parentId: command.threadId,
-    parentRunId,
-    task: { ...task, runId: parentRunId, policyOwnership },
-    childId: task.childThreadId!,
-  };
-});
-
-const awaitRunStatus = Effect.fn("ThreadPolicyChildWork.integration.awaitRunStatus")(function* (
-  threadId: ThreadId,
-  runId: RunId,
-  status: OrchestrationV2Run["status"],
-  afterSequence: number,
-) {
-  const sink = yield* EventSink.EventSinkV2;
-  const event = yield* sink.stream({ threadId, afterSequence, eventType: "run.updated" }).pipe(
-    Stream.filter(
-      ({ event }) =>
-        event.type === "run.updated" &&
-        event.payload.id === runId &&
-        event.payload.status === status,
-    ),
-    Stream.runHead,
-  );
-  assert.isTrue(Option.isSome(event));
-});
-
-const makeControlledProvider = Effect.fn("ThreadPolicyChildWork.integration.makeProvider")(
-  function* (
-    options: {
-      readonly beforeExact?: Effect.Effect<void>;
-      readonly failExact?: boolean;
-      readonly failExactFor?: number;
-      readonly supportsExact?: boolean;
-      readonly steers?: boolean;
-    } = {},
-  ) {
-    const driver = ProviderDriverKind.make("codex");
-    const exactFailuresLeft = yield* Ref.make(options.failExactFor ?? 0);
-    const exactCalls = yield* Ref.make<
-      ReadonlyArray<ProviderAdapter.ProviderAdapterV2ExactInterruptInput>
-    >([]);
-    const genericCalls = yield* Ref.make<
-      ReadonlyArray<ProviderAdapter.ProviderAdapterV2InterruptInput>
-    >([]);
-    const steerCalls = yield* Ref.make<ReadonlyArray<ProviderAdapter.ProviderAdapterV2SteerInput>>(
-      [],
-    );
-    const executions = new Map<
-      RunId,
-      {
-        readonly input: ProviderAdapter.ProviderAdapterV2TurnInput;
-        readonly events: Queue.Queue<ProviderAdapter.ProviderAdapterV2Event>;
-        turn: OrchestrationV2ProviderTurn;
-      }
-    >();
-    const matchesExecution = (
-      input: Omit<ProviderAdapter.ProviderAdapterV2ExactInterruptInput, "isCurrent">,
-    ) => {
-      const execution = executions.get(input.runId);
-      return (
-        execution?.turn.status === "running" &&
-        execution.input.threadId === input.threadId &&
-        execution.input.attemptId === input.attemptId &&
-        execution.turn.id === input.providerTurnId &&
-        execution.turn.providerThreadId === input.providerThread.id &&
-        execution.turn.nativeTurnRef?.nativeId === input.nativeTurnId &&
-        execution.input.providerThread.nativeThreadRef?.nativeId === input.nativeThreadId
-      );
-    };
-    const finish = Effect.fn("ThreadPolicyChildWork.integration.finishProviderTurn")(function* (
-      runId: RunId,
-      status: "completed" | "interrupted" | "failed",
-    ) {
-      const execution = executions.get(runId);
-      if (execution === undefined)
-        return yield* Effect.die(`Missing fixture provider run ${runId}.`);
-      const now = yield* DateTime.now;
-      execution.turn = { ...execution.turn, status, completedAt: now };
-      yield* Queue.offer(execution.events, {
-        type: "provider_turn.updated",
-        driver,
-        threadId: execution.input.threadId,
-        providerTurn: execution.turn,
-      });
-      yield* Queue.offer(execution.events, {
-        type: "turn.terminal",
-        driver,
-        providerThreadId: execution.turn.providerThreadId,
-        providerTurnId: execution.turn.id,
-        runOrdinal: execution.input.runOrdinal,
-        ...(status === "failed"
-          ? {
-              status,
-              failureItemOrdinal: 1,
-              failure: {
-                class: "validation_error",
-                message: "The provider rejected the original prompt.",
-                code: null,
-                retryable: false,
-              },
-            }
-          : { status, failure: null }),
-        threadDisposition: "reusable",
-      });
+const makeSteerableProvider = Effect.fn("ThreadPolicyChildWork.integration.makeSteerableProvider")(
+  function* (beforeExact: Effect.Effect<void> = Effect.void) {
+    const steerCalls = yield* Ref.make<ReadonlyArray<ProviderAdapterV2SteerInput>>([]);
+    const provider = yield* makeControlledProvider(providerInstanceId, {
+      beforeExact,
+      onSteer: (input) => Ref.update(steerCalls, (calls) => [...calls, input]),
     });
-    const adapter = ProviderAdapter.ProviderAdapterV2.of({
-      instanceId: providerInstanceId,
-      driver,
-      getCapabilities: () => Effect.succeed(CodexProviderCapabilitiesV2),
-      planSelectionTransition: () => Effect.succeed({ type: "apply_on_next_turn" }),
-      openSession: (opened) =>
-        Effect.gen(function* () {
-          const cwd = opened.runtimePolicy.cwd;
-          if (cwd === null) return yield* Effect.die("The fixture requires a workspace.");
-          const now = yield* DateTime.now;
-          const events = yield* Queue.unbounded<ProviderAdapter.ProviderAdapterV2Event>();
-          yield* Effect.addFinalizer(() => Queue.shutdown(events));
-          return {
-            instanceId: providerInstanceId,
-            driver,
-            providerSessionId: opened.providerSessionId,
-            providerSession: {
-              id: opened.providerSessionId,
-              providerInstanceId,
-              driver,
-              status: "ready",
-              cwd,
-              model: opened.modelSelection.model,
-              capabilities: CodexProviderCapabilitiesV2,
-              createdAt: now,
-              updatedAt: now,
-              lastError: null,
-            },
-            events: Stream.fromQueue(events),
-            hasPendingBackgroundWork: Effect.succeed(false),
-            hasPendingBackgroundWorkForThread: () => Effect.succeed(false),
-            ensureThread: (input) =>
-              input.existingProviderThread === undefined
-                ? Effect.die("The fixture requires the host's persisted provider thread.")
-                : Effect.succeed({
-                    ...input.existingProviderThread,
-                    providerSessionId: opened.providerSessionId,
-                    nativeThreadRef: {
-                      driver,
-                      nativeId: `native:${input.existingProviderThread.id}`,
-                      strength: "strong",
-                    },
-                    status: "idle",
-                  }),
-            resumeThread: ({ providerThread }) => Effect.succeed(providerThread),
-            startTurn: (input) =>
-              Effect.gen(function* () {
-                const startedAt = yield* DateTime.now;
-                const turn: OrchestrationV2ProviderTurn = {
-                  id: ProviderTurnId.make(`child-work:turn:${input.attemptId}`),
-                  providerThreadId: input.providerThread.id,
-                  nodeId: input.rootNodeId,
-                  runAttemptId: input.attemptId,
-                  nativeTurnRef: {
-                    driver,
-                    nativeId: `native:${input.attemptId}`,
-                    strength: "strong",
-                  },
-                  ordinal: input.providerTurnOrdinal,
-                  status: "running",
-                  startedAt,
-                  completedAt: null,
-                };
-                executions.set(input.runId, { input, turn, events });
-                yield* Queue.offer(events, {
-                  type: "provider_turn.updated",
-                  driver,
-                  threadId: input.threadId,
-                  providerTurn: turn,
-                });
-              }),
-            steerTurn: (input) =>
-              options.steers === true
-                ? Ref.update(steerCalls, (calls) => [...calls, input])
-                : Effect.die("The fixture must not steer another execution."),
-            interruptTurn: (input) =>
-              Ref.update(genericCalls, (calls) => [...calls, input]).pipe(
-                Effect.andThen(Effect.die("Policy interruption must not use generic Stop.")),
-              ),
-            ...(options.supportsExact === false
-              ? {}
-              : {
-                  exactInterrupt: {
-                    canInterrupt: (
-                      input: Omit<
-                        ProviderAdapter.ProviderAdapterV2ExactInterruptInput,
-                        "isCurrent"
-                      >,
-                    ) => Effect.sync(() => matchesExecution(input)),
-                    interrupt: (input: ProviderAdapter.ProviderAdapterV2ExactInterruptInput) =>
-                      Effect.gen(function* () {
-                        yield* options.beforeExact ?? Effect.void;
-                        if (!(yield* input.isCurrent)) return "stale" as const;
-                        if (!matchesExecution(input)) return "stale" as const;
-                        yield* Ref.update(exactCalls, (calls) => [...calls, input]);
-                        const failThis =
-                          options.failExact === true || (yield* Ref.get(exactFailuresLeft)) > 0;
-                        if (failThis)
-                          yield* Ref.update(exactFailuresLeft, (left) => Math.max(0, left - 1));
-                        if (failThis) {
-                          return yield* new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
-                            driver,
-                            providerThreadId: input.providerThread.id,
-                            providerTurnId: input.providerTurnId,
-                            timeoutMs: 1,
-                          });
-                        }
-                        yield* finish(input.runId, "interrupted");
-                        return "interrupted" as const;
-                      }),
-                  },
-                }),
-            unloadThread: () => Effect.void,
-            respondToRuntimeRequest: () => Effect.die("No approval is pending in this fixture."),
-            readThreadSnapshot: ({ providerThread }) =>
-              Effect.succeed({ providerThread, messages: [], runtimeRequests: [] }),
-            rollbackThread: () => Effect.die("The interruption must not roll back a thread."),
-            forkThread: () =>
-              Effect.die("The active source uses portable context in this fixture."),
-          } satisfies ProviderAdapter.ProviderAdapterV2SessionRuntime;
-        }),
-    });
-    return {
-      layer: ProviderAdapterRegistry.layerSingle(adapter),
-      finish,
-      exactCalls,
-      genericCalls,
-      steerCalls,
-    };
-  },
-);
-
-const seedActivePolicyExecution = Effect.fn("ThreadPolicyChildWork.integration.seedActive")(
-  function* (
-    id: string,
-    provider: Effect.Success<ReturnType<typeof makeControlledProvider>>,
-    continuation?: NonNullable<FeatureThreadKindImplementation["continuation"]>,
-    executionKey: "follow-up" | "initial" = "follow-up",
-  ) {
-    const fs = yield* FileSystem.FileSystem;
-    const workspaceRoot = yield* fs.makeTempDirectoryScoped({
-      prefix: "t3-child-policy-interrupt-",
-    });
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
-    const sink = yield* EventSink.EventSinkV2;
-    const scope = yield* activate(
-      executionKey === "initial" ? routeInitial : route,
-      continuation,
-      executionKey === "initial" ? 12 : 11,
-    );
-    const seeded = yield* seed(id, workspaceRoot);
-    const child = yield* orchestrator.getThreadProjection(seeded.childId);
-    const original = child.runs[0]!;
-    yield* worker.drain();
-    let execution = original;
-    let afterSequence = 0;
-    if (executionKey === "follow-up") {
-      yield* awaitProviderTurn(seeded.childId, original.id);
-      yield* orchestrator.dispatch(send(seeded.parentId, `${id}:enqueue`, "enqueue"));
-      const queued = yield* orchestrator.getThreadProjection(seeded.childId);
-      execution = queued.runs.find((run) => run.policyWork?.key === "follow-up")!;
-      afterSequence = yield* sink.latestSequence({ threadId: seeded.childId });
-      yield* provider.finish(original.id, "completed");
-      yield* awaitRunStatus(seeded.childId, original.id, "completed", afterSequence);
-      yield* worker.drain();
-      yield* awaitRunStatus(seeded.childId, execution.id, "starting", afterSequence);
-      yield* worker.drain();
-    }
-    yield* awaitRunStatus(seeded.childId, execution.id, "running", afterSequence);
-    const started = yield* orchestrator.getThreadProjection(seeded.childId);
-    const startedRun = started.runs.find((run) => run.id === execution.id)!;
-    const turnStarted = yield* sink
-      .stream({
-        threadId: seeded.childId,
-        afterSequence,
-        eventType: "provider-turn.updated",
-      })
-      .pipe(
-        Stream.filter(
-          ({ event }) =>
-            event.type === "provider-turn.updated" &&
-            event.payload.runAttemptId === startedRun.activeAttemptId &&
-            event.payload.providerThreadId === startedRun.providerThreadId &&
-            event.payload.nodeId === startedRun.rootNodeId &&
-            event.payload.status === "running",
-        ),
-        Stream.runHead,
-      );
-    assert.isTrue(Option.isSome(turnStarted));
-    const active = yield* orchestrator.getThreadProjection(seeded.childId);
-    const run = active.runs.find((run) => run.id === execution.id)!;
-    const attempt = active.attempts.find((attempt) => attempt.id === run.activeAttemptId)!;
-    const providerTurns = active.providerTurns.filter(
-      (turn) =>
-        turn.runAttemptId === attempt.id &&
-        turn.providerThreadId === run.providerThreadId &&
-        turn.nodeId === run.rootNodeId &&
-        turn.status === "running",
-    );
-    assert.strictEqual(providerTurns.length, 1);
-    const providerTurn = providerTurns[0]!;
-    assert.strictEqual(providerTurn.status, "running");
-    return { ...seeded, scope, run, attempt, providerTurn };
-  },
-);
-
-const awaitProviderTurn = Effect.fn("ThreadPolicyChildWork.integration.awaitProviderTurn")(
-  function* (threadId: ThreadId, runId: RunId) {
-    const orchestrator = yield* Orchestrator.OrchestratorV2;
-    yield* awaitRunStatus(threadId, runId, "running", 0);
-    const projection = yield* orchestrator.getThreadProjection(threadId);
-    const run = projection.runs.find((entry) => entry.id === runId)!;
-    const sink = yield* EventSink.EventSinkV2;
-    const started = yield* sink
-      .stream({ threadId, afterSequence: 0, eventType: "provider-turn.updated" })
-      .pipe(
-        Stream.filter(
-          ({ event }) =>
-            event.type === "provider-turn.updated" &&
-            event.payload.runAttemptId === run.activeAttemptId &&
-            event.payload.status === "running",
-        ),
-        Stream.runHead,
-      );
-    assert.isTrue(Option.isSome(started));
+    return { ...provider, steerCalls };
   },
 );
 
@@ -733,7 +89,7 @@ const withControlledProvider = <E>(
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const workspaceRoot = yield* fs.makeTempDirectoryScoped({ prefix: "t3-child-policy-" });
-    const provider = yield* makeControlledProvider();
+    const provider = yield* makeControlledProvider(providerInstanceId);
     yield* test(provider, workspaceRoot).pipe(
       Effect.provide(layerRuntime(name, undefined, provider.layer)),
     );
@@ -1276,7 +632,7 @@ it.effect.each(["follow-up", "initial", "initial-unloaded"] as const)(
   "interrupts the exact %s policy attempt after atomic commit and preserves user work",
   (execution) =>
     Effect.gen(function* () {
-      const provider = yield* makeControlledProvider();
+      const provider = yield* makeControlledProvider(providerInstanceId);
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -1374,7 +730,7 @@ it.effect.each(["follow-up", "initial", "initial-unloaded"] as const)(
 
 it.effect("a user steer into a policy attempt makes a later exact interrupt refused", () =>
   Effect.gen(function* () {
-    const provider = yield* makeControlledProvider({ steers: true });
+    const provider = yield* makeSteerableProvider();
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -1424,7 +780,7 @@ it.effect("a user steer into a policy attempt makes a later exact interrupt refu
 
 it.effect("a user steer releases the initial execution but keeps its key reserved", () =>
   Effect.gen(function* () {
-    const provider = yield* makeControlledProvider({ steers: true });
+    const provider = yield* makeSteerableProvider();
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -1463,7 +819,7 @@ it.effect("a user steer releases the initial execution but keeps its key reserve
 
 it.effect("a user steer after an exact interrupt is queued leaves the turn running", () =>
   Effect.gen(function* () {
-    const provider = yield* makeControlledProvider({ steers: true });
+    const provider = yield* makeSteerableProvider();
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -1509,10 +865,49 @@ it.effect("a user steer after an exact interrupt is queued leaves the turn runni
 );
 
 it.effect(
+  "a queued user message beside a policy attempt leaves its interrupt authority intact",
+  () =>
+    Effect.gen(function* () {
+      const steerCalls = yield* Ref.make(0);
+      const provider = yield* makeControlledProvider(providerInstanceId, {
+        onSteer: () => Ref.update(steerCalls, (count) => count + 1),
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const active = yield* seedActivePolicyExecution("child-work-beside", provider);
+        const user = send(active.childId, "child-work:beside-user", "A later user request");
+        yield* orchestrator.dispatch(user);
+        yield* worker.drain();
+        const beside = yield* orchestrator.getThreadProjection(active.childId);
+        const besideRun = beside.runs.find((run) => run.id === active.run.id)!;
+        assert.strictEqual(besideRun.status, "running");
+        assert.deepEqual(besideRun.policyWork, active.run.policyWork);
+        assert.strictEqual(
+          beside.runs.find((run) => run.userMessageId === user.messageId)?.status,
+          "queued",
+        );
+        assert.strictEqual(yield* Ref.get(steerCalls), 0);
+        const command = send(active.parentId, "child-work:beside-interrupt", "interrupt");
+        yield* orchestrator.dispatch(command);
+        yield* worker.drain();
+        yield* awaitRunStatus(active.childId, active.run.id, "interrupted", 0);
+        assert.strictEqual((yield* Ref.get(provider.exactCalls)).length, 1);
+        assert.strictEqual(
+          (yield* orchestrator.getThreadProjection(active.childId)).runs.find(
+            (run) => run.id === active.run.id,
+          )?.status,
+          "interrupted",
+        );
+      }).pipe(Effect.provide(layerRuntime("child-work-beside", undefined, provider.layer)));
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
   "rolls the exact interruption marker, effect, and domain state back with a failed receipt",
   () =>
     Effect.gen(function* () {
-      const provider = yield* makeControlledProvider();
+      const provider = yield* makeControlledProvider(providerInstanceId);
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -1546,16 +941,111 @@ it.effect(
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
 
+it.effect(
+  "a replaced attempt cannot be interrupted after the old request reaches the adapter",
+  () =>
+    Effect.gen(function* () {
+      const reached = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      const provider = yield* makeControlledProvider(providerInstanceId, {
+        beforeExact: Deferred.succeed(reached, undefined).pipe(
+          Effect.andThen(Deferred.await(resume)),
+        ),
+      });
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const active = yield* seedActivePolicyExecution("child-work-interrupt-replaced", provider);
+        const user = send(active.childId, "child-work:replaced-user", "Retain this user message");
+        yield* orchestrator.dispatch(user);
+        const command = send(active.parentId, "child-work:interrupt-replaced", "interrupt");
+        yield* orchestrator.dispatch(command);
+        const executing = yield* worker.drain().pipe(Effect.forkScoped);
+        yield* Deferred.await(reached);
+        const now = yield* DateTime.now;
+        const attemptId = RunAttemptId.make("child-work:replacement-attempt");
+        const providerTurnId = ProviderTurnId.make("child-work:replacement-turn");
+        yield* sink.write({
+          events: [
+            {
+              id: EventId.make("child-work:attempt-superseded"),
+              type: "run-attempt.updated",
+              threadId: active.childId,
+              runId: active.run.id,
+              occurredAt: now,
+              payload: { ...active.attempt, status: "superseded", completedAt: now },
+            },
+            {
+              id: EventId.make("child-work:attempt-replacement"),
+              type: "run-attempt.created",
+              threadId: active.childId,
+              runId: active.run.id,
+              occurredAt: now,
+              payload: {
+                ...active.attempt,
+                id: attemptId,
+                attemptOrdinal: active.attempt.attemptOrdinal + 1,
+                providerTurnId,
+                reason: "steering_restart",
+                status: "running",
+                startedAt: now,
+                completedAt: null,
+              },
+            },
+            {
+              id: EventId.make("child-work:provider-turn-replacement"),
+              type: "provider-turn.updated",
+              threadId: active.childId,
+              runId: active.run.id,
+              occurredAt: now,
+              payload: {
+                ...active.providerTurn,
+                id: providerTurnId,
+                runAttemptId: attemptId,
+                ordinal: active.providerTurn.ordinal + 1,
+                nativeTurnRef: {
+                  driver: ProviderDriverKind.make("codex"),
+                  nativeId: "native:replacement",
+                  strength: "strong",
+                },
+                startedAt: now,
+              },
+            },
+            {
+              id: EventId.make("child-work:active-attempt-replacement"),
+              type: "run.updated",
+              threadId: active.childId,
+              runId: active.run.id,
+              occurredAt: now,
+              payload: { ...active.run, activeAttemptId: attemptId },
+            },
+          ],
+        });
+        yield* Deferred.succeed(resume, undefined);
+        yield* Fiber.join(executing);
+        assert.isEmpty(yield* Ref.get(provider.exactCalls));
+        assert.isEmpty(yield* Ref.get(provider.genericCalls));
+        const replacement = yield* orchestrator.getThreadProjection(active.childId);
+        const run = replacement.runs.find((entry) => entry.id === active.run.id);
+        assert.strictEqual(run?.activeAttemptId, attemptId);
+        assert.strictEqual(run?.status, "running");
+        const retained = replacement.runs.find((run) => run.userMessageId === user.messageId);
+        assert.strictEqual(retained?.status, "queued");
+        assert.notStrictEqual(retained?.queueHeld, true);
+      }).pipe(
+        Effect.provide(layerRuntime("child-work-interrupt-replaced", undefined, provider.layer)),
+      );
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
 it.effect("steering while the adapter is about to interrupt revokes the accepted request", () =>
   Effect.gen(function* () {
     const reached = yield* Deferred.make<void>();
     const resume = yield* Deferred.make<void>();
-    const provider = yield* makeControlledProvider({
-      beforeExact: Deferred.succeed(reached, undefined).pipe(
-        Effect.andThen(Deferred.await(resume)),
-      ),
-      steers: true,
-    });
+    const provider = yield* makeSteerableProvider(
+      Deferred.succeed(reached, undefined).pipe(Effect.andThen(Deferred.await(resume))),
+    );
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -1590,7 +1080,7 @@ it.effect(
   "a failed exact provider interruption does not falsely settle work or invoke generic Stop",
   () =>
     Effect.gen(function* () {
-      const provider = yield* makeControlledProvider({ failExact: true });
+      const provider = yield* makeControlledProvider(providerInstanceId, { failExact: true });
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -1624,7 +1114,7 @@ it.effect(
 
 it.effect("refuses active interruption when the live provider has no exact-turn capability", () =>
   Effect.gen(function* () {
-    const provider = yield* makeControlledProvider({ supportsExact: false });
+    const provider = yield* makeControlledProvider(providerInstanceId, { supportsExact: false });
     yield* Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
@@ -1652,7 +1142,7 @@ it.effect(
   "a complete continuation interrupts the exact active child from its durable observation",
   () =>
     Effect.gen(function* () {
-      const provider = yield* makeControlledProvider();
+      const provider = yield* makeControlledProvider(providerInstanceId);
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const sink = yield* EventSink.EventSinkV2;
@@ -1788,7 +1278,7 @@ it.effect(
   "a new request can interrupt an attempt whose earlier exact interrupt failed permanently",
   () =>
     Effect.gen(function* () {
-      const provider = yield* makeControlledProvider({ failExactFor: 5 });
+      const provider = yield* makeControlledProvider(providerInstanceId, { failExactFor: 5 });
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -1849,7 +1339,7 @@ it.effect(
   "keeps the key of a released initial execution reserved when its message predates the key fix",
   () =>
     Effect.gen(function* () {
-      const provider = yield* makeControlledProvider({ steers: true });
+      const provider = yield* makeSteerableProvider();
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -1968,7 +1458,7 @@ it.effect(
   "a user restart with new input releases the initial execution but keeps its key reserved",
   () =>
     Effect.gen(function* () {
-      const provider = yield* makeControlledProvider();
+      const provider = yield* makeControlledProvider(providerInstanceId);
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;

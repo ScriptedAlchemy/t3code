@@ -42,6 +42,7 @@ import {
   RunId,
   type ScheduledTaskId,
   ThreadId,
+  ThreadPolicyRefusal,
   type TurnItemId,
 } from "@t3tools/contracts";
 import { delegatedTaskProgress } from "@t3tools/provider-core/server/subagentProjection";
@@ -64,6 +65,7 @@ import * as Stream from "effect/Stream";
 
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import type { DelegatedStopScope } from "./PolicyWorkStop.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { projectedRowEncodedBytes } from "./threadHistoryPaging.ts";
 import { threadPullRequestsOf } from "../sourceControl/threadPullRequests.ts";
@@ -557,6 +559,9 @@ export interface ThreadManagementServiceShape {
     readonly threadId: ThreadId;
     readonly commandId: CommandId;
     readonly reason?: string | undefined;
+    readonly scope?: DelegatedStopScope | undefined;
+    /** The accepted root Stop when traversing its already captured descendant scope. */
+    readonly stopThreadId?: ThreadId;
   }) => Effect.Effect<
     void,
     Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
@@ -644,6 +649,7 @@ const SETTLE_AFTER_RUN_WAIT_MS = 24 * 60 * 60 * 1_000;
 const FORCE_STOP_REASON = "Force stopped by user";
 const FORCE_STOP_RELEASE_WAIT = "10 seconds";
 const isForceStopThreadError = Schema.is(OrchestrationV2ForceStopThreadError);
+const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
 
 const make = Effect.gen(function* () {
   const threadDispatch = yield* ThreadCommandExecutor.ThreadCommandExecutor;
@@ -1819,10 +1825,49 @@ const make = Effect.gen(function* () {
   const stopDelegatedTasks: ThreadManagementServiceShape["stopDelegatedTasks"] = Effect.fn(
     "ThreadManagementService.stopDelegatedTasks",
   )(function* (input) {
-    const { subagents } = yield* orchestrator.getThreadRecords(input.threadId, ["subagents"]);
     const failures: Array<
       Orchestrator.OrchestratorV2Error | ThreadManagementProviderInstanceDisabledError
     > = [];
+    if (input.scope !== undefined && input.stopThreadId === undefined) {
+      for (const target of input.scope.policyWork)
+        yield* orchestrator
+          .stopPolicyOwnedWork({
+            stopThreadId: input.threadId,
+            commandId: input.commandId,
+            target,
+          })
+          .pipe(Effect.catch((error) => Effect.sync(() => failures.push(error))));
+      // The transaction captured the entire authorized subtree. A retry never
+      // walks newly discovered tasks beneath one of these historical children.
+      for (const captured of input.scope.threads)
+        yield* stopDelegatedTasks({
+          ...input,
+          stopThreadId: input.threadId,
+          threadId: captured.threadId,
+        }).pipe(Effect.catch((error) => Effect.sync(() => failures.push(error))));
+      // A busy target must still be retried even when another target failed for a
+      // different reason; the worker only defers a Stop that reports busy.
+      const busy = failures.find(
+        (error) => isThreadPolicyRefusal(error) && error.reason === "busy",
+      );
+      if (busy !== undefined) return yield* busy;
+      if (failures[0] !== undefined) return yield* failures[0];
+      return;
+    }
+    const records = yield* orchestrator.getThreadRecords(input.threadId, ["subagents"]);
+    const policyChildThreadIds = new Set(
+      records.subagents.flatMap((task) =>
+        task.policyOwnership !== undefined && task.childThreadId !== null
+          ? [task.childThreadId]
+          : [],
+      ),
+    );
+    const subagents = records.subagents.filter(
+      (task) =>
+        task.policyOwnership === undefined &&
+        (task.childThreadId === null || !policyChildThreadIds.has(task.childThreadId)) &&
+        (input.scope === undefined || input.scope.taskIds.includes(task.id)),
+    );
     const activeChildThreadIds = new Set(
       subagents.flatMap((task) =>
         task.origin === "app_owned" &&
@@ -1892,15 +1937,24 @@ const make = Effect.gen(function* () {
           );
         }
         if (shouldStop) {
-          yield* dispatch({
-            type: "thread.stop",
-            commandId: CommandId.make(`${input.commandId}:stop:${threadId}`),
-            threadId,
-            stopDelegatedTasks: false,
-            ...(input.reason === undefined ? {} : { reason: input.reason }),
-          });
+          if (input.scope !== undefined) {
+            yield* orchestrator.stopCapturedDelegatedThread({
+              stopThreadId: input.stopThreadId ?? input.threadId,
+              commandId: input.commandId,
+              threadId,
+              ...(input.reason === undefined ? {} : { reason: input.reason }),
+            });
+          } else {
+            yield* dispatch({
+              type: "thread.stop",
+              commandId: CommandId.make(`${input.commandId}:stop:${threadId}`),
+              threadId,
+              stopDelegatedTasks: false,
+              ...(input.reason === undefined ? {} : { reason: input.reason }),
+            });
+          }
         }
-        if (hasAppOwnedChildren) {
+        if (hasAppOwnedChildren && input.scope === undefined) {
           yield* stopDelegatedTasks({ threadId, commandId: input.commandId, reason: input.reason });
         }
       }).pipe(

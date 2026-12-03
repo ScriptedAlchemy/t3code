@@ -20,6 +20,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import type { ThreadPolicyPin } from "../plugins/ThreadPolicyRegistry.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
@@ -44,6 +45,8 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import type { DelegatedStopScope, PolicyWorkStopTarget } from "./PolicyWorkStop.ts";
+import { isBeforeProviderStart } from "./ProviderStartEvidence.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
@@ -166,8 +169,10 @@ export interface EventSinkV2Shape {
     readonly commandId?: CommandId;
     readonly threadId: ThreadId;
     readonly runId: RunId;
-    readonly activeAttemptId: RunAttemptId;
+    readonly activeAttemptId: RunAttemptId | null;
     readonly expectedStatus: OrchestrationV2Run["status"];
+    /** Cancel only this run's start after proving that its attempt never reached provider I/O. */
+    readonly cancelUnstartedRun?: true;
     /** Also refuse while this run interrupt request is stored without its result. */
     readonly unlessInterruptRequested?: {
       readonly requestId: OrchestrationV2TurnItem["id"];
@@ -256,6 +261,7 @@ export interface EventSinkV2Shape {
     readonly cancelUnsettledEffects?: {
       readonly effectTypes: ReadonlyArray<EffectOutbox.OrchestrationEffectRequestV2["type"]>;
       readonly reason: string;
+      readonly preservePolicyAdmission?: true;
       readonly deferredOnly?: true;
     };
     /** Like writeWithEffects' updateDelegatedCompletionOnly, for this run's run.updated only. */
@@ -329,6 +335,7 @@ const layerBase: Layer.Layer<
   EventSinkV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const idAllocator = yield* IdAllocator.IdAllocatorV2;
     const clock = yield* Clock.Clock;
     const featureDomains = Option.getOrUndefined(
       yield* Effect.serviceOption(DomainStore.DomainStore),
@@ -789,6 +796,32 @@ const layerBase: Layer.Layer<
               }
             }
 
+            // The running boundary precedes provider I/O. A pending attempt with no
+            // native evidence can be ended here; an in-flight start must retain its
+            // exact cleanup obligation until its native turn is known.
+            let cancelledEffectIds: ReadonlyArray<string> = [];
+            if (input.cancelUnstartedRun === true) {
+              const unstarted = yield* sql`
+                SELECT 1 FROM orchestration_v2_projection_runs AS run
+                JOIN orchestration_v2_projection_run_attempts AS attempt
+                  ON attempt.thread_id = run.thread_id AND attempt.run_id = run.run_id
+                  AND attempt.attempt_id = json_extract(run.payload_json, '$.activeAttemptId')
+                WHERE run.thread_id = ${input.threadId} AND run.run_id = ${input.runId}
+                  AND run.status IN ('preparing', 'starting')
+                  AND ${isBeforeProviderStart(sql, { runningAttemptsAreEvidence: true })}
+              `;
+              if (unstarted.length === 0)
+                return {
+                  committed: false as const,
+                  storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+                };
+              cancelledEffectIds = yield* effectOutbox.cancelUnsettled({
+                threadId: input.threadId,
+                providerStartRunId: input.runId,
+                reason: "Owned execution stopped before provider start.",
+              });
+            }
+
             const normalized = yield* normalizeEvents(
               input.guardPendingUserInputCancellations === true
                 ? yield* guardUserInputCancellations(input.events)
@@ -800,11 +833,12 @@ const layerBase: Layer.Layer<
             });
             const outcomes = yield* applyStoredEvents(storedEvents);
             yield* effectOutbox.enqueue(input.effects ?? []);
-            return { committed: true as const, storedEvents, outcomes };
+            return { committed: true as const, storedEvents, outcomes, cancelledEffectIds };
           }),
           (result) =>
             Effect.gen(function* () {
               if (!result.committed) return;
+              yield* effectOutbox.signalCancellations(result.cancelledEffectIds);
               if (input.effects !== undefined && input.effects.length > 0) {
                 yield* effectOutbox.notifyAvailable(input.effects.length);
               }
@@ -977,6 +1011,249 @@ const layerBase: Layer.Layer<
         );
         return { receipt: existing.value, storedEvents };
       });
+
+    const captureDelegatedStopScope = Effect.fn("EventSink.captureDelegatedStopScope")(function* (
+      rootThreadId: ThreadId,
+    ) {
+      const taskIds = new Set<NodeId>();
+      const threads: Array<DelegatedStopScope["threads"][number]> = [];
+      const policyWork: Array<PolicyWorkStopTarget> = [];
+      const stopSources = new Map<RunId, OrchestrationV2Run>();
+      const visited = new Map<ThreadId, Set<RunId> | null>();
+      const capturedRuns = new Set<RunId>();
+      const pending: Array<{
+        readonly threadId: ThreadId;
+        readonly runIds?: ReadonlyArray<RunId>;
+      }> = [{ threadId: rootThreadId }];
+      for (let index = 0; index < pending.length; index++) {
+        const next = pending[index]!;
+        const previous = visited.get(next.threadId);
+        if (previous === null) continue;
+        const runIds = next.runIds?.filter((runId) => !previous?.has(runId));
+        if (runIds?.length === 0) continue;
+        visited.set(
+          next.threadId,
+          runIds === undefined ? null : new Set([...(previous ?? []), ...runIds]),
+        );
+        const thread = yield* projectionStore.findThread(next.threadId);
+        if (thread === null || thread.deletedAt !== null) continue;
+        const records = yield* projectionStore.getThreadRecords(
+          next.threadId,
+          ["runs", "subagents"],
+          {
+            runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+            includeLatestRun: true,
+          },
+        );
+        if (next.threadId !== rootThreadId) {
+          // The ordinary freshness snapshot includes unrelated runs on a shared
+          // policy child. Admission closes only the traversal's owned source IDs.
+          const sources =
+            runIds === undefined
+              ? records.runs
+              : (yield* projectionStore.getThreadRecords(next.threadId, ["runs"], { runIds })).runs;
+          for (const run of sources) stopSources.set(run.id, run);
+          if (runIds === undefined) {
+            // Remote completed-task follow-ups use followUpOwnerRun, whose fallback
+            // is the latest executed run rather than the newest ordinal or shell source.
+            const executed = yield* projectionStore.getThreadRecords(next.threadId, ["runs"], {
+              runStatuses: [],
+              includeLatestExecutedRun: true,
+            });
+            for (const run of executed.runs) stopSources.set(run.id, run);
+            // backgroundSubagentOutlivesRun uses the shell's presented source.
+            // A newer held queue can hide it from the ordinary freshness read.
+            const sourceId = (yield* projectionStore.getThreadShell(next.threadId))?.latestRunId;
+            if (sourceId != null && !stopSources.has(sourceId)) {
+              const source = yield* projectionStore.getRun(next.threadId, sourceId);
+              if (source !== undefined) stopSources.set(source.id, source);
+            }
+          }
+        }
+        if (previous === undefined)
+          threads.push({
+            threadId: next.threadId,
+            lastRunOrdinal: records.runs.reduce(
+              (ordinal, run) => Math.max(ordinal, run.ordinal),
+              0,
+            ),
+            runs: records.runs.map((run) => ({ runId: run.id, attemptId: run.activeAttemptId })),
+          });
+        const policyChildren = new Set(
+          records.subagents.flatMap((task) =>
+            task.policyOwnership !== undefined && task.childThreadId !== null
+              ? [task.childThreadId]
+              : [],
+          ),
+        );
+        for (const task of records.subagents) {
+          if (runIds !== undefined && (task.runId === null || !runIds.includes(task.runId)))
+            continue;
+          if (task.origin !== "app_owned") continue;
+          if (task.policyOwnership === undefined) {
+            if (task.childThreadId !== null && policyChildren.has(task.childThreadId)) continue;
+            taskIds.add(task.id);
+            if (task.childThreadId !== null) pending.push({ threadId: task.childThreadId });
+            continue;
+          }
+          // Legacy initial runs carry no immutable execution ownership. They never
+          // acquire broad control authority through a Stop replay.
+          if (task.childThreadId === null || task.runId === null) continue;
+          const child = yield* projectionStore.findThread(task.childThreadId);
+          if (child === null || child.deletedAt !== null) continue;
+          const owned = yield* projectionStore.getThreadRecords(task.childThreadId, ["runs"], {
+            runPolicyWork: {
+              parentThreadId: next.threadId,
+              parentRunId: task.runId,
+              taskId: task.id,
+              owner: task.policyOwnership,
+              includeInitial: true,
+            },
+          });
+          for (const run of owned.runs) {
+            if (
+              run.policyWork === undefined ||
+              capturedRuns.has(run.id) ||
+              !["queued", "preparing", "starting", "running", "waiting"].includes(run.status)
+            )
+              continue;
+            capturedRuns.add(run.id);
+            const turns =
+              run.activeAttemptId === null
+                ? []
+                : (yield* projectionStore.getThreadRecords(task.childThreadId, ["providerTurns"], {
+                    providerTurnAttemptIds: [run.activeAttemptId],
+                    providerTurnStatuses: ["running"],
+                    providerTurnLimit: 2,
+                  })).providerTurns;
+            policyWork.push({
+              parentThreadId: next.threadId,
+              childThreadId: task.childThreadId,
+              runId: run.id,
+              messageId: run.userMessageId,
+              policyWork: run.policyWork,
+              attemptId: run.activeAttemptId,
+              providerTurnId: turns.length === 1 ? turns[0]!.id : null,
+            });
+          }
+          // Descendants belong to the captured executions, not to later user runs
+          // that happen to reuse this same child thread.
+          if (owned.runs.length > 0)
+            pending.push({ threadId: task.childThreadId, runIds: owned.runs.map((run) => run.id) });
+        }
+      }
+      return {
+        scope: { taskIds: [...taskIds], threads, policyWork } satisfies DelegatedStopScope,
+        stopSources: Array.from(stopSources.values()),
+      };
+    });
+
+    const delegatedStopMarkers = Effect.fn("EventSink.delegatedStopMarkers")(function* (
+      input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
+      sources: ReadonlyArray<OrchestrationV2Run>,
+    ) {
+      const markers: Array<OrchestrationV2DomainEvent> = [];
+      const planned = new Set(
+        input.events.flatMap((event) =>
+          event.type === "turn-item.updated" && event.payload.type === "run_interrupt_request"
+            ? [event.payload.runId]
+            : [],
+        ),
+      );
+      const ordinals = new Map<ThreadId, number>();
+      for (const run of sources) {
+        if (
+          planned.has(run.id) ||
+          (yield* projectionStore.hasRunInterruptRequest(run.threadId, run.id))
+        )
+          continue;
+        const ordinal =
+          ordinals.get(run.threadId) ??
+          (yield* projectionStore.getNextTurnItemOrdinal(run.threadId));
+        ordinals.set(run.threadId, ordinal + 1);
+        // This is an admission fence, not fabricated native completion evidence.
+        // It survives plugin unloading and closes late tool calls before cleanup runs.
+        markers.push({
+          id: yield* idAllocator.allocate.event({
+            threadId: run.threadId,
+            commandId: input.commandId,
+          }),
+          type: "turn-item.updated",
+          threadId: run.threadId,
+          runId: run.id,
+          ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: input.acceptedAt,
+          payload: {
+            id: idAllocator.derive.runSignalTurnItem({
+              runId: run.id,
+              signal: "interrupt-request",
+            }),
+            threadId: run.threadId,
+            runId: run.id,
+            nodeId: run.rootNodeId,
+            providerThreadId: run.providerThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal,
+            status: "completed",
+            title: "Interrupt requested",
+            startedAt: input.acceptedAt,
+            completedAt: input.acceptedAt,
+            updatedAt: input.acceptedAt,
+            type: "run_interrupt_request",
+            message: "Stopped with its parent.",
+          },
+        });
+      }
+      return markers;
+    });
+
+    const assertDelegatedTaskAdmission = Effect.fn("EventSink.assertDelegatedTaskAdmission")(
+      function* (input: Parameters<EventSinkV2Shape["commitCommand"]>[0]) {
+        const createdChildren = new Set(
+          input.events.flatMap((event) =>
+            event.type === "thread.created" ? [event.threadId] : [],
+          ),
+        );
+        for (const event of input.events) {
+          if (event.type !== "subagent.updated") continue;
+          const task = event.payload;
+          if (
+            task.origin !== "app_owned" ||
+            task.runId === null ||
+            (input.commandType !== "delegated_task.request" &&
+              input.commandType !== "delegated_task.remote.request" &&
+              (task.childThreadId === null || !createdChildren.has(task.childThreadId)))
+          )
+            continue;
+          // User follow-ups create task metadata for an existing child. They are
+          // separate intake, not fresh delegation from the historical source run.
+          const existing = yield* sql`
+            SELECT 1 FROM orchestration_v2_projection_subagents
+            WHERE thread_id = ${event.threadId} AND subagent_id = ${task.id} LIMIT 1
+          `;
+          if (existing.length > 0) continue;
+          const stoppedInPlan = input.events.some(
+            (candidate) =>
+              candidate.type === "turn-item.updated" &&
+              candidate.threadId === event.threadId &&
+              candidate.payload.type === "run_interrupt_request" &&
+              candidate.payload.runId === task.runId,
+          );
+          if (
+            stoppedInPlan ||
+            (!createdChildren.has(event.threadId) &&
+              (yield* projectionStore.hasRunInterruptRequest(event.threadId, task.runId)))
+          )
+            return yield* new ThreadPolicyRefusal({
+              threadId: event.threadId,
+              reason: "stale-decision",
+            });
+        }
+      },
+    );
 
     // A policy request only authorizes the one rebind command it was issued for.
     const admitPolicyRequest = Effect.fn("EventSink.admitPolicyRequest")(function* (input: {
@@ -1290,11 +1567,31 @@ const layerBase: Layer.Layer<
             }
           }
 
+          // A request can finish planning before an ancestor Stop commits. Check
+          // the source again with the new task, child, receipt and outbox still atomic.
+          yield* assertDelegatedTaskAdmission(input);
+          // Freeze cleanup authority before Stop changes the projections or closes
+          // admission. This snapshot, the receipt and the Stop fence commit together.
+          const stopCapture =
+            (input.commandType === "thread.stop" || input.commandType === "run.interrupt") &&
+            input.effects.some((effect) => effect.request.type === "delegated-tasks.stop")
+              ? yield* captureDelegatedStopScope(input.threadId)
+              : undefined;
+          const stopScope = stopCapture?.scope;
+          const effects = input.effects.map((effect) =>
+            stopScope !== undefined && effect.request.type === "delegated-tasks.stop"
+              ? { ...effect, request: { ...effect.request, scope: stopScope } }
+              : effect,
+          );
+          const events =
+            stopCapture === undefined
+              ? input.events
+              : [...input.events, ...(yield* delegatedStopMarkers(input, stopCapture.stopSources))];
           const runId = input.updateDelegatedCompletionOnlyRunId;
           const normalized = yield* normalizeEvents(
             runId === undefined
-              ? input.events
-              : yield* updateDelegatedCompletionOnly(input.events, (id) => id === runId),
+              ? events
+              : yield* updateDelegatedCompletionOnly(events, (id) => id === runId),
           );
           const storedEvents = yield* eventStore.append({
             commandId: input.commandId,
@@ -1302,7 +1599,9 @@ const layerBase: Layer.Layer<
           });
           const featureCancelled =
             featureDomains !== undefined &&
-            (input.commandType === "thread.stop" || input.commandType === "thread.delete")
+            (input.commandType === "thread.stop" ||
+              input.commandType === "thread.delete" ||
+              stopScope !== undefined)
               ? yield* featureDomains.cancelThreadWork(input.threadId, {
                   deleted: input.commandType === "thread.delete",
                 })
@@ -1325,7 +1624,9 @@ const layerBase: Layer.Layer<
           // Cancellation follows capture so Stop's own terminal updates cannot schedule a wake.
           if (
             continuations !== undefined &&
-            (input.commandType === "thread.stop" || input.commandType === "thread.delete")
+            (input.commandType === "thread.stop" ||
+              input.commandType === "thread.delete" ||
+              stopScope !== undefined)
           )
             yield* continuations.cancelThread(
               input.threadId,
@@ -1337,7 +1638,7 @@ const layerBase: Layer.Layer<
               : yield* featureDomains.cancelOwnedWork(domainPlan.write);
           if (domainPlan !== undefined && featureDomains !== undefined)
             yield* featureDomains.persist(domainPlan.write, sequence);
-          yield* effectOutbox.enqueue(input.effects);
+          yield* effectOutbox.enqueue(effects);
           const receipt: CommandReceiptStore.CommandReceiptV2 = {
             commandId: input.commandId,
             threadId: input.threadId,
@@ -1994,7 +2295,7 @@ const layerBase: Layer.Layer<
         ),
     } satisfies EventSinkV2Shape);
   }),
-);
+).pipe(Layer.provide(IdAllocator.layer));
 
 /** Share the worker's outbox instance: enqueue wakeups are in-memory. */
 export const layerFromStores = layerBase;

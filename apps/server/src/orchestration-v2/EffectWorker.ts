@@ -61,19 +61,22 @@ const isOrchestrationEffectExecutionError = Schema.is(OrchestrationEffectExecuti
 const isThreadPolicyResolutionError = Schema.is(ThreadPolicyRegistry.ThreadPolicyResolutionError);
 const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
 
-function isThreadPolicyFailure(error: unknown): boolean {
-  if (isThreadPolicyResolutionError(error) || isThreadPolicyRefusal(error)) return true;
+function isThreadPolicyFailure(error: unknown, reason?: ThreadPolicyRefusal["reason"]): boolean {
+  if (isThreadPolicyResolutionError(error)) return reason === undefined;
+  if (isThreadPolicyRefusal(error)) return reason === undefined || error.reason === reason;
   if (
     isOrchestrationEffectExecutionError(error) ||
     ProviderTurnStartService.isProviderTurnStartError(error) ||
     isProviderTurnControlError(error)
   )
-    return isThreadPolicyFailure(error.cause);
+    return isThreadPolicyFailure(error.cause, reason);
   return false;
 }
 
-const hasThreadPolicyFailure = (cause: Cause.Cause<unknown>) =>
-  Option.exists(Cause.findErrorOption(cause), isThreadPolicyFailure);
+const hasThreadPolicyFailure = (
+  cause: Cause.Cause<unknown>,
+  reason?: ThreadPolicyRefusal["reason"],
+) => Option.exists(Cause.findErrorOption(cause), (error) => isThreadPolicyFailure(error, reason));
 
 /**
  * Do not apply this to `provider-turn.restart`: that compound effect also runs
@@ -826,6 +829,7 @@ export const layerExecutor: Layer.Layer<
                 threadId: effect.threadId,
                 commandId: effect.commandId,
                 reason: effect.request.reason,
+                scope: effect.request.scope,
               })
               .pipe(
                 Effect.mapError(
@@ -1294,13 +1298,18 @@ const layerWorkerWithOptions = (
             }).pipe(Effect.onError((cause) => recoverPostSuccessSettlement(effect, cause)));
           }
 
-          if (hasThreadPolicyFailure(exit.cause)) {
+          const policyWait =
+            effect.request.type === "delegated-tasks.stop"
+              ? effect.request.scope !== undefined && hasThreadPolicyFailure(exit.cause, "busy")
+              : hasThreadPolicyFailure(exit.cause);
+          if (policyWait) {
             const deferred = yield* outbox
               .deferFenced({
                 effectId: effect.id,
                 workerId,
                 attemptCount: effect.attemptCount,
                 delayMs: 30_000,
+                ...(effect.request.type === "provider-turn.start" ? { policyAdmission: true } : {}),
               })
               .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
             if (deferred || (yield* wasCancelled(effect.id))) return true;
