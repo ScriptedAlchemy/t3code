@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  activityTargetsFromToolItem,
   compactDynamicToolOutput,
   compactT3McpToolOutput,
   MAX_TOOL_OUTPUT_IMAGES,
@@ -9,9 +10,227 @@ import {
   sentMessageFromToolItem,
   toolOutputImages,
   toolOutputIndicatesFailure,
+  type ToolActivityTarget,
 } from "./toolOutput.ts";
 
 describe("compactDynamicToolOutput", () => {
+  it("preserves only resolved native destinations through result recovery and repeated compaction", () => {
+    const cases: Array<{ toolName: string; output: unknown; target: ToolActivityTarget }> = [
+      {
+        toolName: "t3-code.preview_open",
+        output: { tabId: "resolved-tab", visibleText: "Private page" },
+        target: { kind: "preview", tabId: "resolved-tab" },
+      },
+      {
+        toolName: "mcp__t3-code__device_open",
+        output: {
+          device: { hostId: "host-1", id: "booted-device", platform: "ios", name: "Phone" },
+          agentDevice: { command: "/private/launcher", session: "Private session" },
+        },
+        target: {
+          kind: "device",
+          hostId: "host-1",
+          deviceId: "booted-device",
+          platform: "ios",
+          name: "Phone",
+        },
+      },
+      {
+        toolName: "t3-code.pull_request_read",
+        output: {
+          host: "github.com",
+          repository: "acme/app",
+          number: 42,
+          url: "https://github.com/acme/app/pull/42",
+          body: "Private review",
+        },
+        target: {
+          kind: "pull-request",
+          host: "github.com",
+          repository: "acme/app",
+          number: 42,
+          url: "https://github.com/acme/app/pull/42",
+        },
+      },
+    ];
+    for (const { toolName, output, target } of cases) {
+      for (const envelope of [
+        output,
+        { structuredContent: output, content: [{ type: "image", data: "Private pixels" }] },
+        [{ type: "text", text: JSON.stringify(output) }],
+      ]) {
+        const compact = compactT3McpToolOutput(toolName, envelope);
+        expect(compact).toEqual({ activityTargets: [target] });
+        expect(compactDynamicToolOutput(compact, toolName)).toEqual(compact);
+        expect(
+          activityTargetsFromToolItem(
+            { toolName, input: {}, output: compact },
+            { environmentId: "local", threadId: "caller" },
+          ),
+        ).toEqual([target]);
+        expect(JSON.stringify(compact)).not.toContain("Private");
+      }
+    }
+  });
+
+  it("accepts explicit preview presentation identity, never evaluated values or unknown tools", () => {
+    const target = { kind: "preview", tabId: "broker-resolved" };
+    const output = {
+      activityTargets: [{ ...target, environmentId: "spoofed", threadId: "spoofed" }],
+      value: { tabId: "page-script", body: "Private page" },
+    };
+    expect(compactDynamicToolOutput(output, "preview_evaluate")).toEqual({
+      activityTargets: [target],
+    });
+    expect(compactDynamicToolOutput({ tabId: "page-script" }, "preview_evaluate")).toBeUndefined();
+    expect(compactDynamicToolOutput(output.value, "preview_evaluate")).toBeUndefined();
+    expect(compactDynamicToolOutput(output, "other.preview_evaluate")).toBeUndefined();
+    expect(compactDynamicToolOutput(output, "device_open")).toBeUndefined();
+    expect(compactDynamicToolOutput(output)).toBeUndefined();
+  });
+
+  it("drops failed, malformed, and credential-bearing activity destinations", () => {
+    const pullRequest = {
+      host: "github.com",
+      repository: "acme/app",
+      number: 42,
+      url: "https://github.com/acme/app/pull/42",
+    };
+    for (const invalid of [
+      { ...pullRequest, number: 0 },
+      { ...pullRequest, number: 1.5 },
+      { ...pullRequest, url: "https://user:password@github.com/acme/app/pull/42" },
+      { ...pullRequest, url: "javascript:alert(1)" },
+      { ...pullRequest, repository: "x".repeat(1025) },
+    ]) {
+      expect(compactDynamicToolOutput(invalid, "pull_request_read")).toBeUndefined();
+    }
+    expect(
+      compactDynamicToolOutput(
+        { isError: true, structuredContent: pullRequest },
+        "pull_request_read",
+      ),
+    ).toEqual({ isError: true });
+    expect(
+      activityTargetsFromToolItem({
+        toolName: "pull_request_read",
+        status: "failed",
+        output: pullRequest,
+      }),
+    ).toEqual([]);
+    for (const tabId of ["", "\0tab", "x".repeat(257)]) {
+      expect(compactDynamicToolOutput({ tabId }, "preview_open")).toBeUndefined();
+    }
+  });
+
+  it("bounds destination count and bytes without displacing existing compact summary evidence", () => {
+    const pullRequests = Array.from({ length: 100 }, (_, index) => ({
+      host: "github.com",
+      repository: "acme/app",
+      number: index + 1,
+      url: `https://github.com/acme/app/pull/${index + 1}`,
+      body: "Private body",
+    }));
+    const compact = compactDynamicToolOutput({ pullRequests }, "list_thread_pull_requests");
+    expect(compact?.activityTargets).toHaveLength(16);
+    const oversized = compactDynamicToolOutput(
+      {
+        linkedCount: 100,
+        activityTargets: pullRequests.slice(0, 16).map((target) => ({
+          ...target,
+          kind: "pull-request",
+          url: `${target.url}?${"x".repeat(3900)}`,
+        })),
+      },
+      "list_thread_pull_requests",
+    );
+    expect(oversized).toMatchObject({ linkedCount: 100 });
+    expect(oversized?.activityTargets?.length).toBeGreaterThan(0);
+    expect(oversized?.activityTargets?.length).toBeLessThan(16);
+    expect(new TextEncoder().encode(JSON.stringify(oversized)).byteLength).toBeLessThanOrEqual(
+      8192,
+    );
+    expect(
+      compactDynamicToolOutput(
+        { activityTargets: Array.from({ length: 17 }, () => ({ kind: "preview", tabId: "tab" })) },
+        "preview_act",
+      ),
+    ).toBeUndefined();
+  });
+
+  it("keeps guide outcome counts without presenting a rejected requested PR as resolved", () => {
+    const identity = {
+      host: "github.com",
+      repository: "acme/app",
+      number: 42,
+      url: "https://github.com/acme/app/pull/42",
+    };
+    const compact = compactDynamicToolOutput(
+      {
+        guides: [
+          {
+            ...identity,
+            number: 999,
+            url: "https://github.com/acme/app/pull/999",
+            outcome: "failed",
+          },
+          { ...identity, outcome: "started" },
+          { ...identity, outcome: "running" },
+        ],
+      },
+      "write_pull_request_guides",
+    );
+    expect(compact).toEqual({
+      activityTargets: [{ kind: "pull-request", ...identity }],
+      guides: [{ outcome: "failed" }, { outcome: "started" }, { outcome: "running" }],
+    });
+  });
+
+  it("retains only bounded PR request selectors and degrades foreign or unknown scope to a URL", () => {
+    const source = { environmentId: "local", threadId: "caller" };
+    const identity = {
+      host: "github.com",
+      repository: "acme/app",
+      number: 42,
+      url: "https://github.com/acme/app/pull/42",
+    };
+    const toolName = "pull_request_read";
+    const target = { kind: "pull-request", ...identity };
+    for (const input of [{}, source, JSON.stringify(source)]) {
+      expect(activityTargetsFromToolItem({ toolName, input, output: identity }, source)).toEqual([
+        target,
+      ]);
+    }
+    for (const input of [
+      { environmentId: "remote" },
+      { threadId: "another-project-thread" },
+      { environmentId: "self" },
+      undefined,
+      "not JSON",
+      { summary: "a summarized request", truncated: true },
+      JSON.stringify({ environmentId: "remote", body: "x".repeat(20_000) }),
+    ]) {
+      expect(activityTargetsFromToolItem({ toolName, input, output: identity }, source)).toEqual([
+        { kind: "url", url: identity.url },
+      ]);
+    }
+    const compact = compactT3McpToolOutput(toolName, identity, {
+      environmentId: "remote",
+      threadId: "remote-thread",
+      body: "Private request body",
+    });
+    expect(compact).toEqual({
+      activityTargets: [target],
+      activityRequestScope: { environmentId: "remote", threadId: "remote-thread" },
+    });
+    const summarizedInput = { summary: "bounded request", truncated: true };
+    expect(compactDynamicToolOutput(compact, toolName, summarizedInput)).toEqual(compact);
+    expect(
+      activityTargetsFromToolItem({ toolName, input: summarizedInput, output: compact }, source),
+    ).toEqual([{ kind: "url", url: identity.url }]);
+    expect(JSON.stringify(compact)).not.toContain("Private");
+  });
+
   it("extracts IDs through the MCP result envelopes used by T3 summaries", () => {
     const metadata = { threadId: "thread-1", messageId: "message-1" };
     const json = JSON.stringify({ ...metadata, response: "Private response body" });

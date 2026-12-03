@@ -41,6 +41,65 @@ async function reloadRightPanelStore() {
 }
 
 describe("rightPanelStore", () => {
+  it("opens one registered plugin pane per contribution and restores it after close", async () => {
+    const store = useRightPanelStore.getState();
+    store.openPluginPanel(refA, "follow/agent-work", "Follow me");
+    store.openPluginPanel(refA, "follow/agent-work", "Agent activity");
+    const surface = selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)!;
+    expect(surface).toEqual({
+      id: "plugin-panel:follow%2Fagent-work",
+      kind: "plugin-panel",
+      contributionId: "follow/agent-work",
+      title: "Agent activity",
+    });
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refA).surfaces,
+    ).toHaveLength(1);
+    expect(
+      selectThreadRightPanelState(useRightPanelStore.getState().byThreadKey, refB).surfaces,
+    ).toEqual([]);
+    store.closeSurface(refA, surface.id);
+    expect(
+      await reopenClosedView(useClosedViewStore.getState().entries[0]!, {
+        workspaceAvailable: true,
+        openPreview: async () => {
+          throw new Error("A plugin panel must not create a browser session");
+        },
+      }),
+    ).toBe(true);
+    expect(selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, refA)).toEqual(
+      surface,
+    );
+  });
+
+  it("retains unavailable plugin panes in storage while dropping malformed declarations", () => {
+    const migrated = migratePersistedRightPanelState({
+      byThreadKey: {
+        [scopedThreadKey(refA)]: {
+          isOpen: true,
+          activeSurfaceId: "plugin-panel:missing",
+          surfaces: [
+            {
+              kind: "plugin-panel",
+              id: "plugin-panel:missing",
+              contributionId: "missing",
+              title: "Follow me",
+            },
+            { kind: "plugin-panel", contributionId: "", title: "Bad" },
+            { kind: "plugin-panel", contributionId: "another", title: " " },
+            { kind: "plugin-panel", contributionId: "\ud800", title: "Invalid Unicode" },
+          ],
+        },
+      },
+    });
+    expect(selectActiveRightPanelSurface(migrated.byThreadKey, refA)).toEqual({
+      id: "plugin-panel:missing",
+      kind: "plugin-panel",
+      contributionId: "missing",
+      title: "Follow me",
+    });
+    expect(selectThreadRightPanelState(migrated.byThreadKey, refA).surfaces).toHaveLength(1);
+  });
   it("opens a hosted side chat's panel actions in its parent's panel until unhosted", () => {
     const store = useRightPanelStore.getState();
     const unhost = hostRightPanel(refB, refA);

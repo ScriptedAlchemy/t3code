@@ -18,7 +18,7 @@ export const stageComposerFederation = Effect.fn("stageComposerFederation")(func
     directory: destinationRoot,
     prefix: ".composer-stage-",
   });
-  const names = ["composer-layout", "draft-action", "browser-action"] as const;
+  const names = ["composer-layout", "draft-action", "browser-action", "follow"] as const;
   for (const name of names) {
     const source = path.join(root, `packages/plugin-${name}/dist/federation/web`);
     yield* fs.stat(path.join(source, "mf-manifest.json"));

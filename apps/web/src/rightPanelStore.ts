@@ -32,6 +32,7 @@ const RIGHT_PANEL_KINDS = [
   "issue",
   "thread",
   "linked-thread",
+  "plugin-panel",
 ] as const;
 export type RightPanelKind = (typeof RIGHT_PANEL_KINDS)[number];
 
@@ -45,6 +46,12 @@ export interface DeviceTabTarget {
 }
 
 export type RightPanelSurface =
+  | {
+      id: `plugin-panel:${string}`;
+      kind: "plugin-panel";
+      contributionId: string;
+      title: string;
+    }
   | { id: `browser:${string}`; kind: "preview"; resourceId: string }
   | { id: "browser:new"; kind: "preview"; resourceId: null }
   | { id: "device" | `device:${string}`; kind: "device"; target?: DeviceTabTarget; title?: string }
@@ -129,8 +136,33 @@ export function decodeThreadSurface(surface: object): ThreadSurface | null {
   return threadId === "" ? null : threadSurface(ThreadId.make(threadId));
 }
 
+export function decodePluginPanelSurface(
+  value: object,
+): Extract<RightPanelSurface, { kind: "plugin-panel" }> | null {
+  const { contributionId, title } = value as Record<string, unknown>;
+  if (
+    typeof contributionId !== "string" ||
+    contributionId.length === 0 ||
+    contributionId.length > 512 ||
+    typeof title !== "string" ||
+    title.trim().length === 0 ||
+    title.length > 128
+  )
+    return null;
+  try {
+    return {
+      id: `plugin-panel:${encodeURIComponent(contributionId)}`,
+      kind: "plugin-panel",
+      contributionId,
+      title,
+    };
+  } catch {
+    return null;
+  }
+}
+
 const RIGHT_PANEL_STORAGE_KEY = "t3code:right-panel-state:v2";
-const RIGHT_PANEL_STORAGE_VERSION = 16;
+const RIGHT_PANEL_STORAGE_VERSION = 17;
 
 export const PULL_REQUESTS_PANEL_REF = scopeThreadRef(
   EnvironmentId.make("pull-requests-panel"),
@@ -187,11 +219,12 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread"
+      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "plugin-panel"
     >,
   ) => void;
   /** Opens a side chat or subagent of `ref`'s environment as a tab; `ref` itself has no tab. */
   openThread: (ref: ScopedThreadRef, threadId: ThreadId) => void;
+  openPluginPanel: (ref: ScopedThreadRef, contributionId: string, title: string) => void;
   openLinkedThread: (ref: ScopedThreadRef, target: LinkedThreadTarget) => void;
   /** Records the title the linked environment gave, so the tab and a reopened one show it. */
   setLinkedThreadTitle: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
@@ -263,7 +296,7 @@ interface RightPanelStoreState {
     ref: ScopedThreadRef,
     kind: Exclude<
       RightPanelKind,
-      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread"
+      "file" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread" | "plugin-panel"
     >,
   ) => void;
   setThreadPanelOpen: (
@@ -289,7 +322,14 @@ const DEFAULT_THREAD_PANEL_VISIBILITY: ThreadPanelVisibility = {
 const singletonSurface = (
   kind: Exclude<
     RightPanelKind,
-    "file" | "preview" | "terminal" | "pull-request" | "issue" | "thread" | "linked-thread"
+    | "file"
+    | "preview"
+    | "terminal"
+    | "pull-request"
+    | "issue"
+    | "thread"
+    | "linked-thread"
+    | "plugin-panel"
   >,
 ): RightPanelSurface => {
   switch (kind) {
@@ -618,6 +658,10 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                     }
                     // Also drops kinds this build does not know, such as one a newer build saved.
                     if (!(RIGHT_PANEL_KINDS as ReadonlyArray<unknown>).includes(kind)) return [];
+                    if (surface.kind === "plugin-panel") {
+                      const decoded = decodePluginPanelSurface(surface);
+                      return decoded === null ? [] : [decoded];
+                    }
                     if (surface.kind === "linked-thread") {
                       const decoded = decodeLinkedThreadSurface(surface);
                       return decoded === null ? [] : [decoded];
@@ -854,6 +898,18 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             return upsertSurface(current, singletonSurface(kind));
           }),
         ),
+      openPluginPanel: (ref, contributionId, title) =>
+        set((state) => {
+          const surface = decodePluginPanelSurface({ contributionId, title });
+          if (surface === null) return state;
+          return userAction(state, scopedThreadKey(ref), (current) => {
+            const next = upsertSurface(current, surface);
+            return {
+              ...next,
+              surfaces: next.surfaces.map((entry) => (entry.id === surface.id ? surface : entry)),
+            };
+          });
+        }),
       openDevice: (ref, target, automatic = false) =>
         set((state) =>
           (automatic ? automaticUpdate : userAction)(state, scopedThreadKey(ref), (current) => {

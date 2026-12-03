@@ -134,6 +134,44 @@ it.effect("targets multiple tabs explicitly while retaining a default tab", () =
 );
 
 it.effect.each([true, false])(
+  "does not select a tab from evaluated page values (implicit: %s)",
+  (implicit) =>
+    Effect.gen(function* () {
+      const broker = yield* makeBroker;
+      const initialTabId = PreviewTabId.make("initial-tab");
+      const explicitTabId = PreviewTabId.make("explicit-tab");
+      const pageValue = { tabId: "page-script-target" };
+      const routedRequests: RoutedRequest[] = [];
+      const requests = requestsFrom(yield* broker.connect(makeHost()));
+      yield* Stream.runForEach(requests, (request) => {
+        routedRequests.push(request);
+        return broker.respond({
+          clientId: "client-1",
+          connectionId: request.connectionId,
+          requestId: request.requestId,
+          ok: true,
+          result: request.operation === "evaluate" ? pageValue : {},
+        });
+      }).pipe(Effect.forkScoped);
+      yield* Effect.yieldNow;
+
+      yield* broker.invoke({ scope, operation: "status", input: {}, tabId: initialTabId });
+      expect(
+        yield* broker.invoke({
+          scope,
+          operation: "evaluate",
+          input: { expression: "({ tabId: 'page-script-target' })" },
+          ...(implicit ? {} : { tabId: explicitTabId }),
+        }),
+      ).toEqual(pageValue);
+      yield* broker.invoke({ scope, operation: "snapshot", input: {} });
+
+      expect(routedRequests[1]?.tabId).toBe(implicit ? initialTabId : explicitTabId);
+      expect(routedRequests[2]?.tabId).toBe(implicit ? initialTabId : explicitTabId);
+    }),
+);
+
+it.effect.each([true, false])(
   "keeps an older target stable while a newer explicit tab responds (implicit: %s)",
   (implicit) =>
     Effect.gen(function* () {

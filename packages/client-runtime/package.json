@@ -706,6 +706,10 @@
     "./provider-plugins": {
       "types": "./src/providerPlugins.ts",
       "import": "./src/providerPlugins.ts"
+    },
+    "./state/plugin-activity": {
+      "types": "./src/state/pluginActivity.ts",
+      "default": "./src/state/pluginActivity.ts"
     }
   },
   "scripts": {

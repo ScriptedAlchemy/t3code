@@ -18,6 +18,7 @@ import {
   RuntimeMode,
   ThreadId,
 } from "@t3tools/contracts";
+import { compactT3McpToolOutput } from "@t3tools/shared/toolOutput";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -473,7 +474,12 @@ it.effect.each([
             Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
             Effect.provideService(McpSchema.McpServerClient, client),
           );
-        const metadata = { ...page, title: `Snapshot ${call}`, screenshot };
+        const metadata = {
+          ...page,
+          title: `Snapshot ${call}`,
+          screenshot,
+          activityTargets: [{ kind: "preview", tabId: alternateTabId }],
+        };
         const { accessibilityTree: _tree, ...boundedMetadata } = metadata;
         expect(snapshot.isError).toBe(false);
         expect(snapshot.structuredContent).toEqual({
@@ -519,83 +525,104 @@ it.effect.each([
   ).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("saves the uncapped screenshot while the agent sees the capped one", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const server = yield* McpServer.McpServer;
-      const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
-      const connected = yield* Deferred.make<void>();
-      const capped =
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
-      const full =
-        "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADklEQVR4nGNgYGBgYAAAAAYAAXKCmeoAAAAASUVORK5CYII=";
-      const events = yield* broker.connect({ clientId: "mcp-save-client", environmentId });
-      yield* Stream.runForEach(events, (event) => {
-        if (event.type === "connected") return Deferred.succeed(connected, undefined);
-        expect(event.request.input).toEqual({ fullScreenshot: true });
-        return broker.respond({
-          clientId: "mcp-save-client",
-          connectionId: event.connectionId,
-          requestId: event.request.requestId,
-          ok: true,
-          result: {
-            ...snapshotResult,
-            screenshot: { mimeType: "image/png", data: capped, width: 1, height: 1 },
-            fullScreenshot: { data: full, width: 2, height: 2 },
-          },
+it.effect.each([true, false])(
+  "saves the uncapped screenshot and preserves its tab identity (includeImage: %s)",
+  (includeImage) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const server = yield* McpServer.McpServer;
+        const broker = yield* PreviewAutomationBroker.PreviewAutomationBroker;
+        const connected = yield* Deferred.make<void>();
+        const capped =
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+        const full =
+          "iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAAAAABX3VL4AAAADklEQVR4nGNgYGBgYAAAAAYAAXKCmeoAAAAASUVORK5CYII=";
+        const events = yield* broker.connect({ clientId: "mcp-save-client", environmentId });
+        yield* Stream.runForEach(events, (event) => {
+          if (event.type === "connected") return Deferred.succeed(connected, undefined);
+          expect(event.request.input).toEqual({ fullScreenshot: true });
+          return broker.respond({
+            clientId: "mcp-save-client",
+            connectionId: event.connectionId,
+            requestId: event.request.requestId,
+            ok: true,
+            result: {
+              ...snapshotResult,
+              screenshot: { mimeType: "image/png", data: capped, width: 1, height: 1 },
+              fullScreenshot: { data: full, width: 2, height: 2 },
+            },
+          });
+        }).pipe(Effect.forkScoped);
+        yield* Deferred.await(connected);
+
+        const snapshot = yield* server
+          .callTool({
+            name: "preview_snapshot",
+            arguments: { tabId: alternateTabId, save: true, includeImage },
+          })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+        const { screenshotPath } = snapshot.structuredContent as {
+          readonly screenshotPath: string;
+        };
+        const saved = yield* (yield* FileSystem.FileSystem).readFile(screenshotPath);
+
+        expect(Buffer.from(saved).toString("base64")).toBe(full);
+        expect(snapshot.structuredContent).not.toHaveProperty("fullScreenshot");
+        expect(compactT3McpToolOutput("preview_snapshot", snapshot)).toEqual({
+          activityTargets: [{ kind: "preview", tabId: alternateTabId }],
         });
-      }).pipe(Effect.forkScoped);
-      yield* Deferred.await(connected);
-
-      const snapshot = yield* server
-        .callTool({
-          name: "preview_snapshot",
-          arguments: { tabId: alternateTabId, save: true, includeImage: true },
-        })
-        .pipe(
-          Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
-          Effect.provideService(McpSchema.McpServerClient, client),
-        );
-      const { screenshotPath } = snapshot.structuredContent as { readonly screenshotPath: string };
-      const saved = yield* (yield* FileSystem.FileSystem).readFile(screenshotPath);
-
-      expect(Buffer.from(saved).toString("base64")).toBe(full);
-      expect(snapshot.structuredContent).not.toHaveProperty("fullScreenshot");
-      expect(snapshot.content.at(-1)).toEqual({
-        type: "image",
-        mimeType: "image/png",
-        data: new Uint8Array(Buffer.from(capped, "base64")),
-      });
-    }),
-  ).pipe(Effect.provide(layerTest)),
+        if (includeImage) {
+          expect(snapshot.content.at(-1)).toEqual({
+            type: "image",
+            mimeType: "image/png",
+            data: new Uint8Array(Buffer.from(capped, "base64")),
+          });
+        } else {
+          expect(snapshot.content.map((content) => content.type)).toEqual(["text"]);
+          expect(snapshot.structuredContent).toEqual({
+            url: snapshotResult.url,
+            screenshotPath,
+            activityTargets: [{ kind: "preview", tabId: alternateTabId }],
+          });
+        }
+      }),
+    ).pipe(Effect.provide(layerTest)),
 );
 
-it.effect("keeps screenshot results only for provider instances that recover them", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const sessions = yield* McpProviderSessions.McpProviderSessions;
-      const png =
-        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
-      yield* serveSnapshots("mcp-capture-client", {
-        ...snapshotResult,
-        screenshot: { mimeType: "image/png", data: png, width: 1, height: 1 },
-      });
-      const args = { tabId: alternateTabId, includeImage: true };
+it.effect(
+  "keeps screenshot images only for providers that recover them, and retains tab identity for all",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const png =
+          "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZkAAAAASUVORK5CYII=";
+        yield* serveSnapshots("mcp-capture-client", {
+          ...snapshotResult,
+          screenshot: { mimeType: "image/png", data: png, width: 1, height: 1 },
+        });
+        const args = { tabId: alternateTabId, includeImage: true };
 
-      yield* callSnapshot(args);
-      expect(yield* sessions.takeToolResult(threadId, "preview_snapshot", args)).toBeUndefined();
+        yield* callSnapshot(args);
+        expect(yield* sessions.takeToolResult(threadId, "preview_snapshot", args)).toEqual({
+          activityTargets: [{ kind: "preview", tabId: alternateTabId }],
+        });
 
-      yield* sessions.recoversToolResultImages(invocation.thread.providerInstanceId);
-      yield* callSnapshot(args);
-      expect(yield* sessions.takeToolResult(threadId, "preview_snapshot", args)).toMatchObject({
-        content: [{ type: "image", mimeType: "image/png", data: png }],
-        structuredContent: {
-          url: snapshotResult.url,
-          screenshot: { mimeType: "image/png", width: 1, height: 1 },
-        },
-      });
-    }),
-  ).pipe(Effect.provide(layerTest.pipe(Layer.provideMerge(McpProviderSessions.layer)))),
+        yield* sessions.recoversToolResultImages(invocation.thread.providerInstanceId);
+        yield* callSnapshot(args);
+        expect(yield* sessions.takeToolResult(threadId, "preview_snapshot", args)).toMatchObject({
+          content: [{ type: "image", mimeType: "image/png", data: png }],
+          structuredContent: {
+            url: snapshotResult.url,
+            screenshot: { mimeType: "image/png", width: 1, height: 1 },
+            activityTargets: [{ kind: "preview", tabId: alternateTabId }],
+          },
+        });
+      }),
+    ).pipe(Effect.provide(layerTest.pipe(Layer.provideMerge(McpProviderSessions.layer)))),
 );
 
 it.effect("names the screenshot destination when saving it fails", () =>

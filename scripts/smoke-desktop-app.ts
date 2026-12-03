@@ -34,6 +34,7 @@ import * as Scope from "effect/Scope";
 import { serveIndexArtifacts } from "../packages/plugin-index-progress/scripts/artifacts.ts";
 import { readFeatureIndexSmokeEvidence } from "./lib/featureIndexSmokeEvidence.ts";
 import { runFeatureCompositionSmoke } from "./lib/featureCompositionSmoke.ts";
+import { runFollowWorkspaceSmoke } from "./lib/followWorkspaceSmoke.ts";
 
 import {
   acquireContextNotesArtifacts,
@@ -108,6 +109,7 @@ const { values } = NodeUtil.parseArgs({
     "federated-provider-fixture": { type: "boolean", default: false },
     "provider-release-mismatch": { type: "boolean", default: false },
     "composer-plugins": { type: "boolean", default: false },
+    "follow-plugin": { type: "boolean", default: false },
     "feature-plugins": { type: "boolean", default: false },
     "feature-transaction-smoke": { type: "boolean", default: false },
     "feature-scoring-smoke": { type: "boolean", default: false },
@@ -125,6 +127,7 @@ if (!executable)
 const checksFixture = values["federated-provider-fixture"];
 const checksFederation = values["federated-grok"] || checksFixture;
 const checksComposition = values["feature-composition-smoke"];
+const checksFollow = values["follow-plugin"];
 const checksComposer = values["composer-plugins"] || checksComposition;
 const checksTransaction = values["feature-transaction-smoke"];
 const checksScoring = values["feature-scoring-smoke"];
@@ -149,6 +152,9 @@ if (
 }
 if (checksComposer && !checksFederation) {
   throw new Error("--composer-plugins requires a packaged provider scenario.");
+}
+if (checksFollow && (!checksFixture || values["provider-release-mismatch"])) {
+  throw new Error("--follow-plugin requires the matching packaged provider fixture.");
 }
 if (checksFederation && values.app) {
   throw new Error("The federation check requires a packaged executable without --app.");
@@ -236,7 +242,8 @@ const seededAccounts = {
     displayName: "Fixture work",
     enabled: true,
     config: {
-      endpoint: checksComposition ? "fixture://conformance" : "fixture://saved-endpoint",
+      endpoint:
+        checksComposition || checksFollow ? "fixture://conformance" : "fixture://saved-endpoint",
       model: "saved-model",
       note: "Keep this account across plugin restarts.",
     },
@@ -507,6 +514,44 @@ try {
           throw new Error(`The plugin artifact escaped the desktop application origin: ${asset}.`);
         }
         await requireResponse(asset);
+      }
+
+      if (checksFollow) {
+        await runFollowWorkspaceSmoke({
+          page,
+          t3Home,
+          artifactsDir,
+          onStep: (current) => {
+            step = current;
+          },
+        });
+        step = "verifying the packaged Follow UI artifacts and CSS";
+        const followManifestUrl = "t3code://app/federation/follow/mf-manifest.json";
+        const followManifest = (await (await requireResponse(followManifestUrl)).json()) as {
+          metaData: { remoteEntry: { path: string; name: string } };
+          exposes: Array<{
+            path: string;
+            assets: { js: { sync: string[] }; css: { sync: string[] } };
+          }>;
+        };
+        const followUi = followManifest.exposes.find((entry) => entry.path === "./ui");
+        NodeAssert.ok(followUi?.assets.js.sync.length, "Follow must load its emitted UI chunks.");
+        NodeAssert.ok(followUi.assets.css.sync.length, "Follow must load its own CSS.");
+        for (const asset of [
+          followManifest.metaData.remoteEntry.path + followManifest.metaData.remoteEntry.name,
+          ...followUi.assets.js.sync,
+          ...followUi.assets.css.sync,
+        ]) {
+          const url = new URL(asset, followManifestUrl).href;
+          NodeAssert.ok(
+            url.startsWith("t3code://app/federation/follow/"),
+            `The Follow artifact must stay under the packaged Follow base: ${url}`,
+          );
+          await requireResponse(url);
+        }
+        console.log(
+          "Packaged Follow passed: emitted UI, provider work, pause/pin/resume and explicit draft attachment.",
+        );
       }
 
       if (checksComposer) {

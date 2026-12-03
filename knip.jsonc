@@ -32,6 +32,8 @@
       "entry": [
         // These fixture scripts are injected into a browser page by path.
         "fixtures/*/*.js",
+        // The Follow pilot's opt-in selection is invoked directly from the runbook.
+        "follow-plugin-smoke-selection.ts",
         "knip-schemas.ts",
         "linux-after-pack.ts",
         "mobile-behavior/run.ts",
@@ -113,6 +115,7 @@
         "test/federation.vite.config.ts",
         "test/composer-ui.vite.config.ts",
         "test/browser-ui.vite.config.ts",
+        "test/follow-ui.vite.config.ts",
         "test/feature-ui.vite.config.ts",
       ],
       // UI component modules are copied and adapted as cohesive sets. Keep their
@@ -175,6 +178,11 @@
       // Rslib's MF plugin loads exposes by path; Knip only discovers source.entry.
       "entry": ["src/federation/{client,server}.ts!"],
       "ignoreIssues": { "src/federation/{client,server}.ts": ["exports"] },
+    },
+    "packages/plugin-follow": {
+      "includeEntryExports": true,
+      "entry": ["src/client.tsx!"],
+      "ignoreIssues": { "src/client.tsx": ["exports"] },
     },
     "packages/plugin-browser-action": {
       "includeEntryExports": true,

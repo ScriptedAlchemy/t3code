@@ -63,6 +63,7 @@ import * as FeatureToolkit from "./toolkits/features/toolkit.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import {
+  activityTargetsFromToolItem,
   compactT3McpToolOutput,
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
   MAX_TOOL_OUTPUT_IMAGES,
@@ -797,9 +798,14 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                   : undefined;
               // Providers replay images on later requests, and some reject them; include images only when requested.
               if (screenshotPath !== undefined && !includeImage) {
+                const activityTargets = activityTargetsFromToolItem({
+                  toolName: tool.name,
+                  output: page,
+                });
                 const saved = {
                   url: cutText(snapshot.url, MAX_SNAPSHOT_IDENTIFIER_CHARS),
                   screenshotPath,
+                  ...(activityTargets.length > 0 ? { activityTargets } : {}),
                 };
                 return new McpSchema.CallToolResult({
                   isError: false,
@@ -1327,7 +1333,7 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
                     : undefined;
                 const output =
                   exit._tag === "Success"
-                    ? (screenshot ?? compactT3McpToolOutput(toolName, exit.value))
+                    ? (screenshot ?? compactT3McpToolOutput(toolName, exit.value, payload))
                     : { isError: true };
                 if (output === undefined) return;
                 yield* mcpSessions.value.recordToolResult(

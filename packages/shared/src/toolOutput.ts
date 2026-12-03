@@ -16,6 +16,14 @@ import {
   type McpAppReference,
 } from "./mcpApp.ts";
 import { resolveT3McpToolId } from "./t3McpToolPresentation.ts";
+import {
+  readToolActivityRequestScope,
+  readToolActivityTargets,
+  type ToolActivityRequestScope,
+  type ToolActivityTarget,
+} from "./toolOutputTargets.ts";
+
+export type { ToolActivityTarget } from "./toolOutputTargets.ts";
 
 export const SEND_TO_USER_TOOL_NAME = "send_to_user";
 // 4,000 UTF-16 units stay inside MAX_PARSED_BYTES even as 3-byte characters.
@@ -46,6 +54,8 @@ interface ResultEnvelope {
 
 interface CompactToolOutput {
   isError?: true;
+  activityTargets?: ToolActivityTarget[];
+  activityRequestScope?: ToolActivityRequestScope;
   threadId?: string;
   messageId?: string;
   taskId?: string;
@@ -147,7 +157,11 @@ function readEntries<T>(
   return entries;
 }
 
-export function compactDynamicToolOutput(value: unknown): CompactToolOutput | undefined {
+export function compactDynamicToolOutput(
+  value: unknown,
+  toolName?: string | null,
+  toolInput?: unknown,
+): CompactToolOutput | undefined {
   const budget: ResultReadBudget = {
     remainingBytes: MAX_PARSED_BYTES,
     remainingNodes: MAX_ENVELOPE_NODES,
@@ -157,6 +171,16 @@ export function compactDynamicToolOutput(value: unknown): CompactToolOutput | un
   const output: CompactToolOutput = result.failed ? { isError: true } : {};
   const data = budget.exceeded ? undefined : result.data;
   if (data !== undefined) {
+    if (!result.failed) {
+      const targets = readToolActivityTargets(resolveT3McpToolId(toolName), data);
+      if (targets.length > 0) output.activityTargets = targets;
+      if (targets.some((target) => target.kind === "pull-request")) {
+        const requestScope =
+          readToolActivityRequestScope(toolInput) ??
+          readToolActivityRequestScope(data.activityRequestScope);
+        if (requestScope !== undefined) output.activityRequestScope = requestScope;
+      }
+    }
     for (const key of ["threadId", "messageId", "taskId", "scheduledTaskId"] as const) {
       const id = boundedId(data[key]);
       if (id !== undefined) output[key] = id;
@@ -226,6 +250,12 @@ export function compactDynamicToolOutput(value: unknown): CompactToolOutput | un
     }
   }
   const oversized = () => encoder.encode(JSON.stringify(output)).byteLength > MAX_METADATA_BYTES;
+  // Destinations must not displace existing summary evidence or expand the compact output budget.
+  while (output.activityTargets?.length && oversized()) output.activityTargets.pop();
+  if (output.activityTargets?.length === 0) {
+    delete output.activityTargets;
+    delete output.activityRequestScope;
+  }
   if (oversized()) {
     delete output.threads;
     delete output.threadId;
@@ -240,6 +270,31 @@ export function compactDynamicToolOutput(value: unknown): CompactToolOutput | un
   }
   if (oversized()) delete output[MCP_APP_OUTPUT_KEY];
   return Object.keys(output).length === 0 ? undefined : output;
+}
+
+/** Confirmed destinations for a native tool, without its request, response body, or credentials. */
+export function activityTargetsFromToolItem(
+  item: {
+    readonly toolName: string | null | undefined;
+    readonly status?: string;
+    readonly input?: unknown;
+    readonly output?: unknown;
+  },
+  source?: { readonly environmentId: string; readonly threadId: string },
+): ReadonlyArray<ToolActivityTarget | { readonly kind: "url"; readonly url: string }> {
+  if (item.status === "failed" || item.status === "cancelled" || item.status === "interrupted") {
+    return [];
+  }
+  const output = compactDynamicToolOutput(item.output, item.toolName, item.input);
+  const request = output?.activityRequestScope;
+  const local =
+    source !== undefined &&
+    request !== undefined &&
+    (request.environmentId === undefined || request.environmentId === source.environmentId) &&
+    (request.threadId === undefined || request.threadId === source.threadId);
+  return (output?.activityTargets ?? []).map((target) =>
+    target.kind === "pull-request" && !local ? { kind: "url", url: target.url } : target,
+  );
 }
 
 // OpenCode 2 Code Mode reports a script's nested T3 tool calls as one item with the script's result.
@@ -296,10 +351,11 @@ export function previewRecordingIdFromToolItem(item: {
 export function compactT3McpToolOutput(
   toolName: string | null | undefined,
   value: unknown,
+  toolInput?: unknown,
 ): Record<string, unknown> | undefined {
   const resolved = resolveT3McpToolId(toolName);
   if (resolved === null) return undefined;
-  const compact = compactDynamicToolOutput(value);
+  const compact = compactDynamicToolOutput(value, resolved, toolInput);
   if (resolved === "preview_recording_stop" && !compact?.isError) {
     const recordingId = previewRecordingIdFromToolItem({ toolName: resolved, output: value });
     if (recordingId !== undefined) {

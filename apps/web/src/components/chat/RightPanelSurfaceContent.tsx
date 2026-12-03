@@ -37,6 +37,11 @@ const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+const HostWorkspacePanel = lazy(() =>
+  import("../plugins/HostWorkspacePanel").then((module) => ({
+    default: module.HostWorkspacePanel,
+  })),
+);
 
 type RightPanelTerminalProps = Omit<
   PersistentThreadTerminalPanelProps,
@@ -91,6 +96,17 @@ export function RightPanelSurfaceContent(props: {
   const gt = useGT();
   if (surface === null) return null;
   switch (surface.kind) {
+    case "plugin-panel":
+      return props.files.projectId && visible && props.activeSurfaceId === surface.id ? (
+        <Suspense fallback={null}>
+          <HostWorkspacePanel
+            contributionId={surface.contributionId}
+            threadRef={threadRef}
+            projectId={props.files.projectId}
+            composerDraftTarget={props.composerDraftTarget}
+          />
+        </Suspense>
+      ) : null;
     case "preview":
       return (
         <Suspense fallback={null}>
