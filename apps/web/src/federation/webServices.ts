@@ -64,6 +64,7 @@ export interface WebServiceContainer {
   readonly bind: (scoped: ScopedWebServices, pluginId: string) => FeatureServices["Service"];
   /** Releases an acquired owner and runs provider finalizers in reverse order. Resolves when they finish. */
   readonly release: (scoped: ScopedWebServices) => Promise<void>;
+  readonly forOwner: (owner: WebServiceOwner) => ScopedWebServices | undefined;
   /** Every owner that is currently acquired. */
   readonly acquired: () => ReadonlyArray<ScopedWebServices>;
   /** Releases every acquired owner. Plugin unload calls this so no provider outlives its release. */
@@ -223,5 +224,6 @@ export function createWebServiceContainer(input: {
     await Promise.all(acquired().map(release));
   };
 
-  return Object.freeze({ plan: exposedPlan, acquire, bind, release, acquired, dispose });
+  const forOwner = (owner: WebServiceOwner) => live.get(ownerKey(owner))?.scoped;
+  return Object.freeze({ plan: exposedPlan, acquire, bind, release, forOwner, acquired, dispose });
 }
