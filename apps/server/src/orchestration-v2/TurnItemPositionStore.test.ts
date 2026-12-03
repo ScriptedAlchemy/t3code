@@ -1,5 +1,15 @@
 import { assert, it } from "@effect/vitest";
-import { RunId, ThreadId, TurnItemId } from "@t3tools/contracts";
+import {
+  BUILTIN_CHAT_POLICY_BINDING,
+  CommandId,
+  EnvironmentId,
+  ProjectId,
+  RunId,
+  ThreadId,
+  TurnItemId,
+  type OrchestrationV2TurnItem,
+} from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -76,4 +86,80 @@ it.effect("places a run-start item ahead of the run's items, then appends once t
     assert.equal(yield* allocate("item:retry-recovery", "run_start"), message + 1);
     assert.equal(yield* allocate("item:reply"), message + 2);
   }).pipe(Effect.provide(layerTest)),
+);
+
+it.effect(
+  "allocates approvals after this thread's history and keeps ordinary notices separate",
+  () =>
+    Effect.gen(function* () {
+      const positions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
+      const threadId = ThreadId.make("thread:policy-notice");
+      const otherThread = ThreadId.make("thread:other-history");
+      const now = yield* DateTime.now;
+      const ordinary = {
+        type: "system_notice",
+        id: TurnItemId.make("notice:ordinary"),
+        threadId,
+        ordinal: 0,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        startedAt: now,
+        updatedAt: now,
+        completedAt: now,
+        title: null,
+        message: "Local notice",
+        status: "completed",
+      } satisfies OrchestrationV2TurnItem;
+      const approval = {
+        ...ordinary,
+        id: TurnItemId.make("notice:pending-review"),
+        policyApproval: {
+          id: "review-approval",
+          scope: {
+            environmentId: EnvironmentId.make("position-environment"),
+            projectId: ProjectId.make("position-project"),
+            threadId,
+          },
+          sourceCommandId: CommandId.make("review-command"),
+          binding: BUILTIN_CHAT_POLICY_BINDING,
+          digest: "review-digest",
+          summary: "Approve the review.",
+          status: "pending",
+          requestedAt: DateTime.formatIso(now),
+          expiresAt: DateTime.formatIso(DateTime.add(now, { hours: 24 })),
+        },
+      } satisfies OrchestrationV2TurnItem;
+
+      const localHistory = yield* positions.allocate({
+        threadId,
+        turnItemId: TurnItemId.make("item:local-result"),
+        runId: RunId.make("run:local"),
+        runOrdinal: 2,
+      });
+      const otherHistory = yield* positions.allocate({
+        threadId: otherThread,
+        turnItemId: TurnItemId.make("item:other-result"),
+        runId: RunId.make("run:other"),
+        runOrdinal: 3,
+      });
+      const ordinaryPosition = (yield* positions.normalize(ordinary)).ordinal;
+      const approvalPosition = (yield* positions.normalize(approval)).ordinal;
+      assert.isBelow(ordinaryPosition, localHistory);
+      assert.strictEqual(approvalPosition, localHistory + 1);
+      assert.strictEqual(
+        (yield* positions.normalize({
+          ...approval,
+          threadId: otherThread,
+          policyApproval: {
+            ...approval.policyApproval,
+            scope: { ...approval.policyApproval.scope, threadId: otherThread },
+          },
+        })).ordinal,
+        otherHistory + 1,
+      );
+    }).pipe(Effect.provide(layerTest)),
 );

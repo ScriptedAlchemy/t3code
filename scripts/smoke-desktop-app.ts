@@ -10,6 +10,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeTimersPromises from "node:timers/promises";
 import * as NodeUtil from "node:util";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   chromium,
   type Browser,
@@ -28,10 +29,17 @@ import { indexIdentity, indexHelper } from "@t3tools/plugin-index-progress/metad
 import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Scope from "effect/Scope";
 import { serveIndexArtifacts } from "../packages/plugin-index-progress/scripts/artifacts.ts";
 import { readFeatureIndexSmokeEvidence } from "./lib/featureIndexSmokeEvidence.ts";
+import { runFeatureCompositionSmoke } from "./lib/featureCompositionSmoke.ts";
 
 import {
+  acquireContextNotesArtifacts,
+  acquireContextPolicyArtifacts,
+  acquireThreadContinuationArtifacts,
+  acquireThreadRoutingArtifacts,
   serveThreadContextArtifacts,
   serveTransactionArtifacts,
   serveScoringArtifacts,
@@ -57,6 +65,38 @@ const THREAD_TITLE = "Release launch check";
 const THREAD_MESSAGE = "The release opens and shows this thread.";
 const STEP_TIMEOUT_MS = 60_000;
 
+const acquireCompositionArtifacts = Effect.gen(function* () {
+  const [notes, policy, routing, continuation] = yield* Effect.all(
+    [
+      acquireContextNotesArtifacts(0),
+      acquireContextPolicyArtifacts(0),
+      acquireThreadRoutingArtifacts(0),
+      acquireThreadContinuationArtifacts(0),
+    ],
+    { concurrency: "unbounded" },
+  );
+  return {
+    contextNotesNodeEntry: notes.entry,
+    contextPolicyNodeEntry: policy.entry,
+    threadRoutingNodeEntry: routing.entry,
+    threadContinuationNodeEntry: continuation.entry,
+  };
+});
+
+/** This runner owns the Promise lifetime; each artifact server remains scoped. */
+async function serveCompositionArtifacts() {
+  const scope = await Effect.runPromise(Scope.make());
+  try {
+    const entries = await Effect.runPromise(
+      acquireCompositionArtifacts.pipe(Scope.provide(scope), Effect.provide(NodeServices.layer)),
+    );
+    return { ...entries, close: () => Effect.runPromise(Scope.close(scope, Exit.void)) };
+  } catch (cause) {
+    await Effect.runPromise(Scope.close(scope, Exit.fail(cause)));
+    throw cause;
+  }
+}
+
 const { values } = NodeUtil.parseArgs({
   options: {
     executable: { type: "string" },
@@ -72,6 +112,7 @@ const { values } = NodeUtil.parseArgs({
     "feature-transaction-smoke": { type: "boolean", default: false },
     "feature-scoring-smoke": { type: "boolean", default: false },
     "feature-index-smoke": { type: "boolean", default: false },
+    "feature-composition-smoke": { type: "boolean", default: false },
     "feature-server-unavailable": { type: "boolean", default: false },
     "feature-release-mismatch": { type: "boolean", default: false },
   },
@@ -83,10 +124,11 @@ if (!executable)
   );
 const checksFixture = values["federated-provider-fixture"];
 const checksFederation = values["federated-grok"] || checksFixture;
-const checksComposer = values["composer-plugins"];
+const checksComposition = values["feature-composition-smoke"];
+const checksComposer = values["composer-plugins"] || checksComposition;
 const checksTransaction = values["feature-transaction-smoke"];
 const checksScoring = values["feature-scoring-smoke"];
-const checksIndex = values["feature-index-smoke"];
+const checksIndex = values["feature-index-smoke"] || checksComposition;
 const platform = Effect.runSync(HostProcess.Platform);
 const checksFeature =
   values["feature-plugins"] || checksTransaction || checksScoring || checksIndex;
@@ -119,6 +161,11 @@ if (values["provider-release-mismatch"] && !checksFixture) {
 }
 if (values["federated-grok"] && checksFixture) {
   throw new Error("Select one provider scenario per packaged launch.");
+}
+if (checksComposition && (!checksFixture || checksTransaction || checksScoring)) {
+  throw new Error(
+    "--feature-composition-smoke requires --federated-provider-fixture without the transaction/scoring smoke flags.",
+  );
 }
 const artifactsDir = NodePath.resolve(values["artifacts-dir"] ?? "desktop-launch-check");
 
@@ -189,7 +236,7 @@ const seededAccounts = {
     displayName: "Fixture work",
     enabled: true,
     config: {
-      endpoint: "fixture://saved-endpoint",
+      endpoint: checksComposition ? "fixture://conformance" : "fixture://saved-endpoint",
       model: "saved-model",
       note: "Keep this account across plugin restarts.",
     },
@@ -239,6 +286,7 @@ let scoringArtifacts: Awaited<ReturnType<typeof serveScoringArtifacts>> | undefi
 let scoringModel: Awaited<ReturnType<typeof serveScoringModel>> | undefined;
 let scoringSeed: FeatureScoringSmokeSeed | undefined;
 let indexArtifacts: Awaited<ReturnType<typeof serveIndexArtifacts>> | undefined;
+let compositionArtifacts: Awaited<ReturnType<typeof serveCompositionArtifacts>> | undefined;
 let indexResource:
   | { readonly root: string; readonly file: string; readonly sha256: string }
   | undefined;
@@ -247,6 +295,7 @@ try {
   if (checksFederation) fixtureArtifacts = await serveFixtureArtifacts(3102);
   if (checksFeature) featureArtifacts = await serveThreadContextArtifacts(3103);
   if (checksTransaction) transactionArtifacts = await serveTransactionArtifacts(3104);
+  if (checksComposition) compositionArtifacts = await serveCompositionArtifacts();
   if (checksIndex) {
     indexArtifacts = await serveIndexArtifacts(3107);
     const executableDirectory = NodePath.dirname(NodeFS.realpathSync(executable));
@@ -329,6 +378,7 @@ try {
                   transaction: checksTransaction,
                   scoring: checksScoring,
                   index: checksIndex,
+                  composition: checksComposition,
                   ...(transactionArtifacts === undefined
                     ? {}
                     : { transactionNodeEntry: transactionArtifacts.entry }),
@@ -336,6 +386,15 @@ try {
                     ? {}
                     : { scoringNodeEntry: scoringArtifacts.entry }),
                   ...(indexArtifacts === undefined ? {} : { indexNodeEntry: indexArtifacts.entry }),
+                  ...(compositionArtifacts === undefined
+                    ? {}
+                    : {
+                        contextNotesNodeEntry: compositionArtifacts.contextNotesNodeEntry,
+                        contextPolicyNodeEntry: compositionArtifacts.contextPolicyNodeEntry,
+                        threadRoutingNodeEntry: compositionArtifacts.threadRoutingNodeEntry,
+                        threadContinuationNodeEntry:
+                          compositionArtifacts.threadContinuationNodeEntry,
+                      }),
                 },
               )
             : { format: 1, plugins: [] },
@@ -820,7 +879,7 @@ try {
         );
       }
 
-      if (checksIndex) {
+      if (checksIndex && !checksComposition) {
         step = "running the packaged index helper and observing committed progress";
         NodeAssert.ok(indexResource);
         const manifestUrl = "t3code://app/federation/index-progress/mf-manifest.json";
@@ -891,6 +950,23 @@ try {
         );
       }
 
+      if (checksComposition) {
+        NodeAssert.ok(indexResource);
+        await runFeatureCompositionSmoke({
+          page,
+          t3Home,
+          artifactsDir,
+          resource: indexResource,
+          onStep: (current) => {
+            step = current;
+          },
+          readLayout: (itemTestId) => readComposerLayout(page, itemTestId),
+        });
+        console.log(
+          "Packaged composition check passed: real provider start/steer/Stop, two context contributors, bounded policy approvals and the retained layout/index/helper ran together.",
+        );
+      }
+
       step = "opening the saved provider account through desktop hash history";
       await page.goto("t3code://app/#/settings/providers", { timeout: STEP_TIMEOUT_MS });
       const settings = page.getByRole("dialog", { name: "Settings", exact: true });
@@ -899,7 +975,11 @@ try {
       const fieldNames = checksFixture ? ["Endpoint", "Model", "Account note"] : ["Binary path"];
       if (expectedAvailable) {
         const expectedValues = checksFixture
-          ? ["fixture://saved-endpoint", "saved-model", "Keep this account across plugin restarts."]
+          ? [
+              seededAccounts.federation_fixture_work.config.endpoint,
+              "saved-model",
+              "Keep this account across plugin restarts.",
+            ]
           : ["grok"];
         for (const [index, name] of fieldNames.entries()) {
           const field = settings.getByRole("textbox", { name, exact: true });
@@ -1160,4 +1240,5 @@ try {
   await scoringArtifacts?.close();
   await scoringModel?.close();
   await indexArtifacts?.close();
+  await compositionArtifacts?.close();
 }

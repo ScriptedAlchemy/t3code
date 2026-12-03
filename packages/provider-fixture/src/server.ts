@@ -13,6 +13,7 @@ import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Stream from "effect/Stream";
 
+import { makeConformanceAdapter } from "./conformance.ts";
 import { fixtureDriverKind, fixtureIdentity, fixtureLocalId } from "./identity.ts";
 import { FixtureSettings } from "./settings.ts";
 
@@ -32,6 +33,7 @@ export const FixtureDriver: ProviderDriver<FixtureSettings, ProviderHost.Provide
   create: Effect.fn("FixtureDriver.create")(function* (input) {
     const host = yield* ProviderHost.ProviderHost;
     const checkedAt = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
+    const conformance = input.config.endpoint === "fixture://conformance";
     const snapshot: ServerProvider = {
       instanceId: input.instanceId,
       driver: fixtureDriverKind,
@@ -39,10 +41,12 @@ export const FixtureDriver: ProviderDriver<FixtureSettings, ProviderHost.Provide
       enabled: input.enabled,
       installed: true,
       version: "1.0.0",
-      status: input.enabled ? "warning" : "disabled",
+      status: input.enabled ? (conformance ? "ready" : "warning") : "disabled",
       auth: { status: "authenticated" },
       checkedAt,
-      message: "Reference provider for plugin conformance checks.",
+      message: conformance
+        ? "Deterministic sessions for plugin conformance checks."
+        : "Reference provider for plugin conformance checks.",
       supportsTextGeneration: false,
       models: [
         {
@@ -80,21 +84,26 @@ export const FixtureDriver: ProviderDriver<FixtureSettings, ProviderHost.Provide
             latestVersionCacheKey: host.paths.baseDir,
           }),
       },
-      orchestrationAdapter: {
-        instanceId: input.instanceId,
-        driver: fixtureDriverKind,
-        getCapabilities: () =>
-          Effect.fail(new ProviderAdapterCapabilitiesError({ driver: fixtureDriverKind })),
-        planSelectionTransition: () =>
-          Effect.succeed({
-            type: "reject" as const,
-            reason: "The conformance fixture has no sessions.",
-          }),
-        openSession: ({ providerSessionId }) =>
-          Effect.fail(
-            new ProviderAdapterOpenSessionError({ driver: fixtureDriverKind, providerSessionId }),
-          ),
-      },
+      orchestrationAdapter: conformance
+        ? makeConformanceAdapter(input.instanceId)
+        : {
+            instanceId: input.instanceId,
+            driver: fixtureDriverKind,
+            getCapabilities: () =>
+              Effect.fail(new ProviderAdapterCapabilitiesError({ driver: fixtureDriverKind })),
+            planSelectionTransition: () =>
+              Effect.succeed({
+                type: "reject" as const,
+                reason: "The conformance fixture has no sessions.",
+              }),
+            openSession: ({ providerSessionId }) =>
+              Effect.fail(
+                new ProviderAdapterOpenSessionError({
+                  driver: fixtureDriverKind,
+                  providerSessionId,
+                }),
+              ),
+          },
       textGeneration: {
         generateTranscriptionPostProcessing: unsupportedGeneration,
         generateCommitMessage: unsupportedGeneration,

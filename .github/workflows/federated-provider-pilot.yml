@@ -26,6 +26,7 @@ on:
         codex/federated-continuation-approvals,
         codex/federated-composition-recovery,
         codex/federated-policy-defaults,
+        codex/federated-platform-composition,
       ]
     paths:
       - .github/workflows/federated-provider-pilot.yml
@@ -77,6 +78,7 @@ on:
       - apps/server/src/orchestration-v2/ThreadPolicyProjection*
       - apps/server/src/orchestration-v2/ThreadPolicy.integration.test.ts
       - apps/server/src/orchestration-v2/ThreadPolicyApproval.integration.test.ts
+      - apps/server/src/orchestration-v2/TurnItemPositionStore*
       - apps/server/src/orchestration-v2/ThreadRouting.integration.test.ts
       - apps/server/src/orchestration-v2/ThreadPolicyChildWork.integration.test.ts
       - apps/server/src/orchestration-v2/PolicyAdmissionRecovery.test.ts
@@ -113,6 +115,7 @@ on:
       - apps/server/src/server.ts
       - apps/server/src/ws.ts
       - apps/server/src/serverSettings*
+      - apps/server/src/policy/**
       - apps/server/src/processRunner*
       - apps/server/src/terminal/Manager.ts
       - apps/web/package.json
@@ -325,6 +328,7 @@ jobs:
           src/orchestration-v2/ThreadPolicyProjection.test.ts
           src/orchestration-v2/ThreadPolicy.integration.test.ts
           src/orchestration-v2/ThreadPolicyApproval.integration.test.ts
+          src/orchestration-v2/TurnItemPositionStore.test.ts
           src/orchestration-v2/ThreadMessageIntake.test.ts
           src/orchestration-v2/ThreadRouting.integration.test.ts
           src/orchestration-v2/ThreadPolicyChildWork.integration.test.ts
@@ -390,7 +394,7 @@ jobs:
 
       - name: Retain the original command after uncertain recovery
         working-directory: packages/plugin-thread-context
-        run: vp test run --config ../../vite.config.ts src/commandRecovery.test.ts src/threadPolicyRecovery.test.ts --maxWorkers=1
+        run: vp test run --config ../../vite.config.ts src/commandRecovery.test.ts src/threadPolicyRecovery.test.ts src/threadRoutingServer.test.ts --maxWorkers=1
 
       - name: Resolve installed helper resources for the desktop backend
         working-directory: apps/desktop
@@ -607,7 +611,7 @@ jobs:
         run: |
           provider_selection="$(node scripts/provider-plugin-smoke-selection.ts)"
           ui_selection="$(node scripts/composer-plugin-smoke-selection.ts)"
-          feature_selection="$(node scripts/feature-plugin-smoke-selection.ts --transaction --scoring --index)"
+          feature_selection="$(node scripts/feature-plugin-smoke-selection.ts --transaction --scoring --index --composition)"
           printf 'T3CODE_FEATURE_PLUGINS=%s\n' "$feature_selection" >> "$GITHUB_ENV"
           printf 'T3CODE_PLUGIN_RESOURCE_ROOT=%s\n' "$PWD/packages/plugin-index-progress/dist/resources" >> "$GITHUB_ENV"
           printf 'T3CODE_UI_PLUGINS=%s\n' "$ui_selection" >> "$GITHUB_ENV"
@@ -680,6 +684,10 @@ jobs:
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
               --federated-provider-fixture --provider-release-mismatch --feature-plugins --feature-release-mismatch \
               --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/fixture-mismatch"
+          xvfb-run -a node scripts/smoke-desktop-app.ts \
+              --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
+              --federated-provider-fixture --composer-plugins --feature-index-smoke --feature-composition-smoke \
+              --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/composition"
 
       - name: Upload packaged federation evidence
         if: always()
