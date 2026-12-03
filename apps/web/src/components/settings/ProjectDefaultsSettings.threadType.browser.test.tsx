@@ -1,4 +1,9 @@
-import { EnvironmentId, ProjectId, ServerConfig } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ServerConfig,
+  type ThreadPolicyDefaultSelection,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
@@ -19,18 +24,17 @@ const declared = {
   configVersion: 1,
   config: { mode: "thorough" },
 };
-const state = vi.hoisted(() => ({
-  selection: null as
-    | null
-    | "distribution"
-    | {
-        kind: { pluginId: string; localId: string; contractVersion: string };
-        configVersion: number;
-        config: object;
-      },
-  declared: undefined as typeof declared | undefined,
-  updateSettings: vi.fn<(patch: ScopedSettingsPatch) => void>(),
-}));
+const state = vi.hoisted(
+  (): {
+    selection: ThreadPolicyDefaultSelection;
+    declared: typeof declared | undefined;
+    updateSettings: ReturnType<typeof vi.fn<(patch: ScopedSettingsPatch) => void>>;
+  } => ({
+    selection: null,
+    declared: undefined,
+    updateSettings: vi.fn<(patch: ScopedSettingsPatch) => void>(),
+  }),
+);
 
 const decodeConfig = Schema.decodeSync(ServerConfig);
 const config = () =>
