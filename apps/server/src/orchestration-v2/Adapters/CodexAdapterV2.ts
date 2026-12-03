@@ -2544,6 +2544,11 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           new Map<string, Map<string, CodexDynamicToolItem>>(),
         );
         const interruptingNativeTurns = yield* Ref.make(new Set<string>());
+        const exactInterrupts = new Map<string, Deferred.Deferred<"interrupted" | "stale">>();
+        const isTurnInterrupting = (nativeTurnId: string) =>
+          Ref.get(interruptingNativeTurns).pipe(
+            Effect.map((turns) => turns.has(nativeTurnId) || exactInterrupts.has(nativeTurnId)),
+          );
         // Running commands the user is stopping outside a turn interrupt; their exit wakes nobody.
         const userStoppedCommandItemIds = yield* Ref.make(new Set<string>());
         if (adapterOptions.watchCommandStops !== undefined) {
@@ -3290,7 +3295,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 const context = (yield* Ref.get(settledTurns)).get(nativeTurnId);
                 const items = (yield* Ref.get(runningCommandItemsByTurn)).get(nativeTurnId);
                 if (context === undefined || items === undefined) return;
-                if ((yield* Ref.get(interruptingNativeTurns)).has(nativeTurnId)) return;
+                if (yield* isTurnInterrupting(nativeTurnId)) return;
                 // A command whose process id Codex never sent may own any terminal no tracked command claims.
                 const claimed = new Set<string>();
                 for (const tracked of (yield* Ref.get(runningCommandItemsByTurn)).values()) {
@@ -6165,7 +6170,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   context.subagent === null &&
                   continuationRequests !== undefined &&
                   !userStopped &&
-                  !(yield* Ref.get(interruptingNativeTurns)).has(payload.turnId)
+                  !(yield* isTurnInterrupting(payload.turnId))
                 ) {
                   const alreadyOffered = yield* Ref.modify(
                     offeredContinuationItemsByTurn,
@@ -7407,7 +7412,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                 const retries = yield* Ref.get(providerRetries);
                 if (
                   retries.get(input.context.providerTurnId) !== input.stalledRetry.state ||
-                  (yield* Ref.get(interruptingNativeTurns)).has(input.nativeTurnId)
+                  (yield* isTurnInterrupting(input.nativeTurnId))
                 )
                   return false;
                 input.context.latestProviderFailure ??= input.stalledRetry.failure;
@@ -7671,6 +7676,14 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               const interruptInProgress = (yield* Ref.get(interruptingNativeTurns)).has(
                 input.nativeTurnId,
               );
+              const exactInterrupt = exactInterrupts.get(input.nativeTurnId);
+              if (exactInterrupt !== undefined) {
+                yield* Deferred.succeed(
+                  exactInterrupt,
+                  input.status === "interrupted" ? "interrupted" : "stale",
+                );
+                exactInterrupts.delete(input.nativeTurnId);
+              }
               const retainSettledContext =
                 input.status === "completed" &&
                 (yield* turnHasRetainedBackgroundWork(input.nativeTurnId));
@@ -7826,7 +7839,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               if (context.capacityRetryPending !== undefined) return true;
               if (
                 (context.capacityRetryAttempt ?? 0) >= CODEX_CAPACITY_MAX_RETRIES ||
-                (yield* Ref.get(interruptingNativeTurns)).has(terminal.nativeTurnId)
+                (yield* isTurnInterrupting(terminal.nativeTurnId))
               )
                 return false;
 
@@ -7875,7 +7888,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                         if (
                           (yield* Ref.get(activeTurns)).get(terminal.nativeTurnId) !== context ||
                           goalStops.has(nativeThreadId) ||
-                          (yield* Ref.get(interruptingNativeTurns)).has(terminal.nativeTurnId)
+                          (yield* isTurnInterrupting(terminal.nativeTurnId))
                         )
                           return false;
                         capacityContinuations.set(nativeThreadId, { context, retry: state });
@@ -8606,6 +8619,36 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           }
         });
 
+        const exactInterruptContext = Effect.fnUntraced(function* (
+          target: Omit<ProviderAdapter.ProviderAdapterV2ExactInterruptInput, "isCurrent">,
+        ) {
+          const context = (yield* Ref.get(activeTurns)).get(target.nativeTurnId);
+          if (
+            context === undefined ||
+            context.subagent !== null ||
+            context.projectionThreadId !== target.threadId ||
+            context.projectionRunId !== target.runId ||
+            context.input.attemptId !== target.attemptId ||
+            context.providerThread.id !== target.providerThread.id ||
+            context.providerThread.nativeThreadRef?.nativeId !== target.nativeThreadId ||
+            context.providerTurnId !== target.providerTurnId ||
+            target.providerThread.providerSessionId !== input.providerSessionId ||
+            context.promptPending === true ||
+            context.capacityRetryPending !== undefined ||
+            capacityContinuations.has(target.nativeThreadId) ||
+            continuedRuns.has(target.providerTurnId) ||
+            goalHolds.has(target.nativeThreadId) ||
+            goalActivations.has(target.nativeThreadId) ||
+            goalUpdatesHeld.has(target.nativeThreadId) ||
+            goalsByNativeThread.get(target.nativeThreadId)?.status === "active" ||
+            (yield* Ref.get(pendingRootTurns)).has(target.nativeThreadId) ||
+            (context.nativeStartReady !== undefined &&
+              !(yield* Deferred.isDone(context.nativeStartReady)))
+          )
+            return undefined;
+          return context;
+        });
+
         const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
           instanceId: adapterOptions.instanceId,
           driver: CODEX_PROVIDER,
@@ -8619,6 +8662,100 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
           normalizeThreadLoadModelSelection: normalizeCodexThreadLoadModelSelection,
           // Exec sessions, background terminals and subagents all live in the app-server process.
           backgroundTasksEndWithProcess: true,
+          exactInterrupt: {
+            canInterrupt: (target) =>
+              exactInterruptContext(target).pipe(
+                Effect.map((context) => context !== undefined),
+                turnTerminalizationPermit.withPermits(1),
+              ),
+            interrupt: Effect.fn("CodexAdapterV2.interruptTurnExact")(
+              function* (target) {
+                const eligible = yield* turnTerminalizationPermit.withPermits(1)(
+                  Effect.gen(function* () {
+                    if (!(yield* target.isCurrent)) return false;
+                    return (yield* exactInterruptContext(target)) !== undefined;
+                  }),
+                );
+                if (!eligible) return "stale" as const;
+                const unsent = Effect.fn("CodexAdapterV2.clearUnsentExactInterrupt")(function* (
+                  completion: Deferred.Deferred<"interrupted" | "stale">,
+                ) {
+                  if (exactInterrupts.get(target.nativeTurnId) === completion)
+                    exactInterrupts.delete(target.nativeTurnId);
+                  yield* Deferred.succeed(completion, "stale");
+                });
+                return yield* Effect.acquireUseRelease(
+                  Effect.sync(() => {
+                    const existing = exactInterrupts.get(target.nativeTurnId);
+                    const completion = existing ?? Deferred.makeUnsafe<"interrupted" | "stale">();
+                    if (existing === undefined)
+                      exactInterrupts.set(target.nativeTurnId, completion);
+                    return { completion, send: existing === undefined, requestStarted: false };
+                  }),
+                  (accepted) =>
+                    Effect.gen(function* () {
+                      if (accepted.send) {
+                        if (
+                          !(yield* target.isCurrent) ||
+                          (yield* exactInterruptContext(target)) === undefined
+                        )
+                          return "stale" as const;
+                        accepted.requestStarted = true;
+                        // A timeout is ambiguous; retries join this exact request until native terminal confirmation.
+                        yield* client
+                          .request("turn/interrupt", {
+                            threadId: target.nativeThreadId,
+                            turnId: target.nativeTurnId,
+                          })
+                          .pipe(
+                            Effect.catchTags({
+                              CodexAppServerRequestError: Effect.fn(
+                                "CodexAdapterV2.onExactInterruptRequestError",
+                              )(function* (cause: CodexErrors.CodexAppServerRequestError) {
+                                if (
+                                  cause.operation === "encode-payload" ||
+                                  (cause.operation === "receive-response" &&
+                                    [-32600, -32601, -32602].includes(cause.code))
+                                )
+                                  yield* unsent(accepted.completion);
+                                return yield* cause;
+                              }),
+                            }),
+                          );
+                      }
+                      const settled = yield* Deferred.await(accepted.completion).pipe(
+                        Effect.timeoutOption(CODEX_STOP_CONFIRM_TIMEOUT_MS),
+                      );
+                      if (Option.isNone(settled))
+                        return yield* new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+                          driver: CODEX_PROVIDER,
+                          providerThreadId: target.providerThread.id,
+                          providerTurnId: target.providerTurnId,
+                          timeoutMs: CODEX_STOP_CONFIRM_TIMEOUT_MS,
+                        });
+                      return settled.value;
+                    }),
+                  (accepted) =>
+                    accepted.send && !accepted.requestStarted
+                      ? unsent(accepted.completion)
+                      : Effect.void,
+                );
+              },
+              (effect, target) =>
+                effect.pipe(
+                  Effect.mapError((cause) =>
+                    cause._tag === "ProviderAdapterInterruptTimeoutError"
+                      ? cause
+                      : new ProviderAdapter.ProviderAdapterInterruptError({
+                          driver: CODEX_PROVIDER,
+                          providerThreadId: target.providerThread.id,
+                          providerTurnId: target.providerTurnId,
+                          cause,
+                        }),
+                  ),
+                ),
+            ),
+          },
           // Idle release can beat delayed subagent resumes: Codex reports them completed between turns with no resume-expected signal.
           hasPendingBackgroundWork: Effect.gen(function* () {
             for (const items of (yield* Ref.get(runningCommandItemsByTurn)).values()) {

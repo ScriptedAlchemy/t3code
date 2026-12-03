@@ -18,6 +18,8 @@ on:
         codex/federated-thread-policy-controls,
         codex/federated-thread-policy-decisions,
         codex/federated-policy-continuations,
+        codex/federated-owned-child-operations,
+        codex/federated-owned-child-interruption,
       ]
     paths:
       - .github/workflows/federated-provider-pilot.yml
@@ -70,6 +72,9 @@ on:
       - apps/server/src/orchestration-v2/ContextHandoffDelivery*
       - apps/server/src/orchestration-v2/ProviderTurnStartService*
       - apps/server/src/orchestration-v2/ProviderTurnControlService*
+      - apps/server/src/orchestration-v2/ProviderSessionManager*
+      - apps/server/src/orchestration-v2/ProviderRuntimeRecoveryService*
+      - apps/server/src/orchestration-v2/Adapters/CodexAdapterV2*
       - apps/server/src/orchestration-v2/Domain*
       - apps/server/src/orchestration-v2/EffectOutbox*
       - apps/server/src/orchestration-v2/EffectWorker*
@@ -295,6 +300,9 @@ jobs:
           src/persistence/Migrations/125_ThreadPolicyBindings.test.ts
           src/orchestration-v2/ProviderTurnStartService.test.ts
           src/orchestration-v2/ProviderTurnControlService.test.ts
+          src/orchestration-v2/ProviderSessionManager.test.ts
+          src/orchestration-v2/ProviderRuntimeRecoveryService.test.ts
+          src/orchestration-v2/Adapters/CodexAdapterV2.test.ts
           src/orchestration-v2/ContextHandoffDelivery.test.ts
           src/processRunner.test.ts
           src/plugins/GenerationPort.test.ts

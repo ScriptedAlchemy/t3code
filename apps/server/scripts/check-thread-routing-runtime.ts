@@ -423,7 +423,7 @@ const checkThreadRoutingRuntime = Effect.gen(function* () {
   }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, release, loader))), Effect.scoped);
 
   yield* Console.log(
-    "Emitted format 10 routing artifact: public SDK/Effect identity, atomic owned-child creation and exact queued follow-up, cancellation preserving unrelated user work, replay without resurrection, refused-plan rollback, durable execution ownership, and missing-code reads/replay/core Stop across reopened SQLite passed. Provider and continuation workers were disabled; no provider or model call was made.",
+    "Emitted format 11 routing artifact: public SDK/Effect identity, atomic owned-child creation and exact queued follow-up, cancellation preserving unrelated user work, replay without resurrection, refused-plan rollback, durable execution ownership, and missing-code reads/replay/core Stop across reopened SQLite passed. Provider and continuation workers were disabled; active interruption was not exercised and no provider or model call was made.",
   );
 });
 

@@ -342,6 +342,20 @@ export const layerExecutor: Layer.Layer<
                   }),
               ),
             );
+          case "provider-turn.interrupt-exact":
+            return providerTurnControl
+              .interruptExact({ threadId: effect.threadId, target: effect.request.target })
+              .pipe(
+                Effect.asVoid,
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationEffectExecutionError({
+                      effectId: effect.id,
+                      effectType: effect.request.type,
+                      cause,
+                    }),
+                ),
+              );
           case "provider-turn.interrupt": {
             const request = effect.request;
             return providerTurnControl

@@ -39,6 +39,7 @@ import * as CodexClient from "effect-codex-app-server/client";
 import * as CodexReplay from "effect-codex-app-server/replay";
 import * as CodexError from "effect-codex-app-server/errors";
 import type * as CodexSchema from "effect-codex-app-server/schema";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Digest from "effect/crypto/Digest";
@@ -52,6 +53,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Result from "effect/Result";
 import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 import * as Option from "effect/Option";
@@ -1910,6 +1912,200 @@ describe("CodexAdapterV2 post-settle continuation", () => {
         awaitTerminal: (count: number) => changes.until(() => terminalEvents().length >= count),
       };
     });
+
+  it.effect.each(["confirmed", "completed", "timeout"] as const)(
+    "exact interrupt keeps the captured native target and awaits confirmation: %s",
+    (outcome) =>
+      Effect.gen(function* () {
+        const nativeThreadId = `exact-interrupt-thread-${outcome}`;
+        const nativeTurnId = `exact-interrupt-turn-${outcome}`;
+        const prompt = "Work on this execution.";
+        const progress = "Working on the captured execution.";
+        const requested = yield* Deferred.make<void>();
+        const calls: Array<unknown> = [];
+        const entries: Array<CodexReplay.CodexAppServerReplayEntry> = [
+          ...codexReplayPreamble({ nativeThreadId, nativeTurnId, prompt }),
+          {
+            type: "emit_inbound",
+            frame: {
+              method: "item/started",
+              params: {
+                threadId: nativeThreadId,
+                turnId: nativeTurnId,
+                startedAtMs: 1782622441000,
+                item: {
+                  type: "userMessage",
+                  id: `exact-interrupt-prompt-${outcome}`,
+                  content: [{ type: "text", text: prompt }],
+                },
+              },
+            },
+          },
+          {
+            type: "emit_inbound",
+            frame: {
+              method: "item/completed",
+              params: {
+                threadId: nativeThreadId,
+                turnId: nativeTurnId,
+                completedAtMs: 1782622442000,
+                item: {
+                  type: "agentMessage",
+                  id: `exact-interrupt-progress-${outcome}`,
+                  text: progress,
+                  phase: "commentary",
+                },
+              },
+            },
+          },
+          {
+            type: "expect_outbound",
+            frame: {
+              id: 4,
+              method: "turn/interrupt",
+              params: { threadId: nativeThreadId, turnId: nativeTurnId },
+            },
+          },
+          { type: "emit_inbound", frame: { id: 4, result: {} } },
+        ];
+        if (outcome !== "timeout")
+          entries.push({
+            type: "emit_inbound",
+            frame: {
+              method: "turn/completed",
+              params: {
+                threadId: nativeThreadId,
+                turn: makeCodexReplayTurn({
+                  id: nativeTurnId,
+                  status: outcome === "confirmed" ? "interrupted" : "completed",
+                }),
+              },
+            },
+          });
+        const harness = yield* makeCodexReplayHarness(
+          makeCodexReplayTranscript({ scenario: `exact-interrupt-${outcome}`, entries }),
+          () => Effect.void,
+          (method, params) =>
+            method === "turn/interrupt"
+              ? Effect.sync(() => {
+                  calls.push(params);
+                }).pipe(Effect.andThen(Deferred.succeed(requested, undefined)))
+              : Effect.void,
+        );
+        const turn = makeCodexTestTurnInput({
+          threadId: harness.threadId,
+          providerThread: harness.providerThread,
+          now: yield* DateTime.now,
+          attemptId: RunAttemptId.make(`exact-interrupt-attempt-${outcome}`),
+          text: prompt,
+        });
+        yield* harness.runtime.startTurn(turn);
+        yield* harness.until(() =>
+          harness.events.some(
+            (event) => event.type === "message.updated" && event.message.text === progress,
+          ),
+        );
+        const started = harness.events.find(
+          (event) =>
+            event.type === "provider_turn.updated" &&
+            event.providerTurn.runAttemptId === turn.attemptId,
+        );
+        if (started?.type !== "provider_turn.updated")
+          return yield* Effect.die("Missing started provider turn.");
+        const providerTurnId = started.providerTurn.id;
+        const exactInterrupt = harness.runtime.exactInterrupt;
+        if (exactInterrupt === undefined)
+          return yield* Effect.die("Codex must opt into exact interruption.");
+        const target: ProviderAdapter.ProviderAdapterV2ExactInterruptInput = {
+          threadId: turn.threadId,
+          runId: turn.runId,
+          attemptId: turn.attemptId,
+          providerThread: turn.providerThread,
+          providerTurnId,
+          nativeThreadId,
+          nativeTurnId,
+          isCurrent: Effect.succeed(true),
+        };
+        assert.isTrue(yield* exactInterrupt.canInterrupt(target));
+        assert.isFalse(
+          yield* exactInterrupt.canInterrupt({
+            ...target,
+            attemptId: RunAttemptId.make("replacement-attempt"),
+          }),
+        );
+        assert.equal(
+          yield* exactInterrupt.interrupt({ ...target, isCurrent: Effect.succeed(false) }),
+          "stale",
+        );
+        assert.equal(
+          yield* exactInterrupt.interrupt({ ...target, nativeTurnId: "other-native-turn" }),
+          "stale",
+        );
+        assert.lengthOf(calls, 0);
+        const clock = yield* Clock.Clock;
+        const confirmationTimers = yield* Queue.unbounded<Deferred.Deferred<void>>();
+        const confirmationClock: Clock.Clock = {
+          ...clock,
+          sleep: () =>
+            Effect.gen(function* () {
+              const elapsed = yield* Deferred.make<void>();
+              yield* Queue.offer(confirmationTimers, elapsed);
+              yield* Deferred.await(elapsed);
+            }),
+        };
+        const interruptTarget = exactInterrupt
+          .interrupt(target)
+          .pipe(
+            Effect.provideService(Clock.Clock, outcome === "timeout" ? confirmationClock : clock),
+            Effect.result,
+          );
+        const expireConfirmation = Queue.take(confirmationTimers).pipe(
+          Effect.flatMap((elapsed) => Deferred.succeed(elapsed, undefined)),
+        );
+        const result = yield* interruptTarget.pipe(Effect.forkScoped);
+        yield* Deferred.await(requested);
+        if (outcome === "timeout") yield* expireConfirmation;
+        const exit = yield* Fiber.join(result);
+        assert.deepEqual(calls, [{ threadId: nativeThreadId, turnId: nativeTurnId }]);
+        if (outcome !== "timeout") {
+          assert.deepEqual(exit, Result.succeed(outcome === "confirmed" ? "interrupted" : "stale"));
+          yield* harness.awaitTerminal(1);
+          assert.equal(
+            harness.terminalEvents()[0]?.status,
+            outcome === "confirmed" ? "interrupted" : "completed",
+          );
+          assert.equal(yield* exactInterrupt.interrupt(target), "stale");
+        } else {
+          assert.strictEqual(
+            Result.isFailure(exit) && exit.failure._tag,
+            "ProviderAdapterInterruptTimeoutError",
+          );
+          assert.isEmpty(harness.terminalEvents());
+          const replay = yield* interruptTarget.pipe(Effect.forkScoped);
+          yield* expireConfirmation;
+          const retried = yield* Fiber.join(replay);
+          assert.strictEqual(
+            Result.isFailure(retried) && retried.failure._tag,
+            "ProviderAdapterInterruptTimeoutError",
+          );
+          assert.lengthOf(
+            calls,
+            1,
+            "An ambiguous timeout must not resend or widen the interruption.",
+          );
+        }
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(
+          Layer.mergeAll(
+            IdAllocator.layer,
+            McpProviderSessions.layer,
+            NodeServices.layer,
+            NodeCrypto.layer,
+          ),
+        ),
+      ),
+  );
 
   it.effect.each([
     { serverName: "t3-code", asked: true, expected: { own: true } },

@@ -927,15 +927,19 @@ it.effect(
       assert.equal(summary.terminalizedRuns, 1);
       assert.equal(summary.stoppedSessions, 1);
       assert.equal(summary.retiredEffects, 2);
-      assert.deepEqual(committedInput?.cancelUnsettledEffects?.effectTypes, [
-        "provider-session.apply-model-selection",
-        "provider-session.apply-thread-title",
-        "provider-turn.start",
-        "provider-turn.interrupt",
-        "provider-turn.steer",
-        "provider-turn.restart",
-        "runtime-request.respond",
-      ]);
+      assert.sameMembers(
+        [...(committedInput?.cancelUnsettledEffects?.effectTypes ?? [])],
+        [
+          "provider-session.apply-model-selection",
+          "provider-session.apply-thread-title",
+          "provider-turn.start",
+          "provider-turn.interrupt",
+          "provider-turn.interrupt-exact",
+          "provider-turn.steer",
+          "provider-turn.restart",
+          "runtime-request.respond",
+        ],
+      );
       const events = committedInput?.events ?? [];
       assert.deepEqual(
         events.map((event) => [

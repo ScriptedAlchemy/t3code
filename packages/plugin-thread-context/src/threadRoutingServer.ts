@@ -65,6 +65,19 @@ export const featurePlugin = {
               runId: execution.runId,
             },
           ];
+        } else if (input.command.text === "test-interrupt") {
+          const execution = work?.executions.find((entry) => entry.key === "follow-up");
+          if (work === undefined || execution?.active === undefined)
+            return { type: "refused", reason: "invalid-request" };
+          relatedWork = [
+            {
+              type: "related-work.interrupt",
+              target: work.target,
+              key: execution.key,
+              runId: execution.runId,
+              ...execution.active,
+            },
+          ];
         } else if (config.delegate && input.parent.nodeId !== null) {
           relatedWork = [
             {

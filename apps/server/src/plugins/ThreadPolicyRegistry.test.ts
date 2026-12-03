@@ -7,6 +7,9 @@ import {
   MessageId,
   NodeId,
   ProjectId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
   RunId,
   ThreadId,
   type ThreadPolicyBinding,
@@ -274,6 +277,104 @@ const continuationHarness = Effect.fn("ThreadPolicyRegistry.test.continuationHar
 });
 
 describe("selected thread policy registrations", () => {
+  it.effect(
+    "gates exact active interruption on format 11 and strips its input from format 10",
+    () =>
+      Effect.gen(function* () {
+        const target = {
+          parentRunId: RunId.make("source"),
+          taskId: NodeId.make("task"),
+          childThreadId: ThreadId.make("child"),
+          key: "review",
+        };
+        const active = {
+          attemptId: RunAttemptId.make("attempt"),
+          providerThreadId: ProviderThreadId.make("provider-thread"),
+          providerTurnId: ProviderTurnId.make("provider-turn"),
+        };
+        const execution = {
+          key: "follow-up",
+          runId: RunId.make("run"),
+          messageId: MessageId.make("message"),
+          status: "running" as const,
+          active,
+        };
+        const relatedWork: FeatureThreadRelatedWorkSnapshot = [
+          { target, status: "running", executions: [execution] },
+        ];
+        const intent = {
+          type: "related-work.interrupt",
+          target,
+          key: execution.key,
+          runId: execution.runId,
+          ...active,
+        } as const;
+        const routed = { ...augment(), plan: { ...augment().plan, intents: [intent] } };
+        const route = routingRequest();
+        const request = {
+          ...route,
+          relatedWork,
+          revisions: [...route.revisions, { threadId: target.childThreadId, revision: 1 }],
+        };
+        const legacy = yield* routingHarness(
+          (input) => {
+            const { active: _active, ...oldExecution } = execution;
+            expect(input.relatedWork?.[0]?.executions).toEqual([oldExecution]);
+            return routed;
+          },
+          () => true,
+          10,
+        );
+        const refused = yield* Effect.result(legacy.pin.routing!.decide(request));
+        expect(Result.isFailure(refused) && refused.failure.reason).toBe("invalid-decision");
+        const current = yield* routingHarness(
+          (input) => {
+            expect(input.relatedWork?.[0]?.executions[0]?.active).toEqual(active);
+            expect(Object.isFrozen(input.relatedWork?.[0]?.executions[0]?.active)).toBe(true);
+            return routed;
+          },
+          () => true,
+          11,
+        );
+        expect(yield* current.pin.routing!.decide(request)).toEqual(routed);
+        const invalid = yield* Effect.result(
+          current.pin.routing!.decide({
+            ...request,
+            relatedWork: [
+              { target, status: "running", executions: [{ ...execution, status: "queued" }] },
+            ],
+          }),
+        );
+        expect(Result.isFailure(invalid) && invalid.failure.reason).toBe("invalid-input");
+        const completed = { ...complete(), plan: { ...complete().plan, intents: [intent] } };
+        const continuation = {
+          ...continuationRequest(),
+          relatedWork,
+          revisions: request.revisions,
+        };
+        const oldContinuation = yield* continuationHarness(
+          (input) => {
+            const { active: _active, ...oldExecution } = execution;
+            expect(input.relatedWork?.[0]?.executions).toEqual([oldExecution]);
+            return completed;
+          },
+          () => true,
+          3,
+          10,
+        );
+        const rejected = yield* Effect.result(
+          oldContinuation.pin.continuation!.decide(continuation),
+        );
+        expect(Result.isFailure(rejected) && rejected.failure.reason).toBe("invalid-decision");
+        const newContinuation = yield* continuationHarness(
+          () => completed,
+          () => true,
+          3,
+          11,
+        );
+        expect(yield* newContinuation.pin.continuation!.decide(continuation)).toEqual(completed);
+      }).pipe(Effect.scoped),
+  );
   it.effect("gates child controls on format 10 while keeping legacy callback inputs exact", () =>
     Effect.gen(function* () {
       const target = {

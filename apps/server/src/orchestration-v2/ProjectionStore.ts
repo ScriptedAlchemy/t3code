@@ -125,6 +125,7 @@ import {
   JAVASCRIPT_TRIM_WHITESPACE,
 } from "./deferredCommandMessage.ts";
 import { readableSearchText } from "./messageSearchIndex.ts";
+import type { PolicyOwnedInterruptTarget } from "./EffectOutbox.ts";
 import {
   isFoldableWorkItem,
   isThreadHistoryUserTurn,
@@ -348,6 +349,13 @@ export interface ProjectionProviderControlContext {
   readonly run: OrchestrationV2Run | undefined;
 }
 
+export interface PolicyOwnedInterruptContext {
+  readonly run: OrchestrationV2Run;
+  readonly attempt: OrchestrationV2ThreadProjection["attempts"][number];
+  readonly providerThread: OrchestrationV2ProviderThread;
+  readonly providerTurn: OrchestrationV2ProviderTurn;
+}
+
 export interface ProjectionProviderControlTarget {
   readonly providerThreadId: ProviderThreadId;
   readonly providerTurnId: ProviderTurnId;
@@ -403,6 +411,8 @@ export interface ProjectionRecordFilter {
   readonly providerThreadIds?: ReadonlyArray<ProviderThreadId>;
   readonly providerTurnIds?: ReadonlyArray<ProviderTurnId>;
   readonly providerTurnAttemptIds?: ReadonlyArray<RunAttemptId>;
+  readonly providerTurnStatuses?: ReadonlyArray<OrchestrationV2ProviderTurn["status"]>;
+  readonly providerTurnLimit?: number;
   readonly attemptIds?: ReadonlyArray<RunAttemptId>;
   readonly checkpointIds?: ReadonlyArray<CheckpointId>;
   readonly messageRoles?: ReadonlyArray<OrchestrationV2ConversationMessage["role"]>;
@@ -852,6 +862,10 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     target: ProjectionProviderControlTarget,
   ) => Effect.Effect<ProjectionProviderControlContext, ProjectionStoreV2Error>;
+  readonly getPolicyOwnedInterruptContext: (
+    threadId: ThreadId,
+    target: PolicyOwnedInterruptTarget,
+  ) => Effect.Effect<PolicyOwnedInterruptContext | undefined, ProjectionStoreV2Error>;
   readonly getRunningTurnContext: (
     threadId: ThreadId,
   ) => Effect.Effect<
@@ -4784,6 +4798,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               filter?.providerTurnIds,
               filter?.providerTurnAttemptIds,
               filter?.providerTurnThreadIds,
+              filter?.providerTurnStatuses,
             ))
             ? Effect.succeed([])
             : window === undefined
@@ -4801,6 +4816,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               }
               ${filter?.providerTurnAttemptIds === undefined ? sql`` : sql`AND run_attempt_id IN (SELECT value FROM json_each(${encodeIdList(filter.providerTurnAttemptIds)}))`}
               ${filter?.providerTurnThreadIds === undefined ? sql`` : sql`AND provider_thread_id IN (SELECT value FROM json_each(${encodeIdList(filter.providerTurnThreadIds)}))`}
+              ${filter?.providerTurnStatuses === undefined ? sql`` : sql`AND status IN (SELECT value FROM json_each(${encodeIdList(filter.providerTurnStatuses)}))`}
               ${
                 filter?.latestProviderTurnUsageOnly === true
                   ? sql`AND json_extract(payload_json, '$.tokenUsage') IS NOT NULL
@@ -4809,6 +4825,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             LIMIT 1`
                   : sql`ORDER BY provider_thread_id ASC, ordinal ASC`
               }
+              ${filter?.latestProviderTurnUsageOnly === true || filter?.providerTurnLimit === undefined ? sql`` : sql`LIMIT ${filter.providerTurnLimit}`}
           `
               : sql<PayloadRow>`
             SELECT payload_json FROM orchestration_v2_projection_provider_turns
@@ -6839,6 +6856,94 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           }),
         )
         .pipe(Effect.mapError(controlReadError(threadId)));
+
+    const getPolicyOwnedInterruptContext: ProjectionStoreV2Shape["getPolicyOwnedInterruptContext"] =
+      Effect.fn("ProjectionStore.getPolicyOwnedInterruptContext")(
+        function* (threadId, target) {
+          const rows = yield* sql<{
+            readonly thread_json: string;
+            readonly run_json: string;
+            readonly attempt_json: string;
+            readonly provider_thread_json: string;
+            readonly provider_turn_json: string;
+            readonly request_json: string;
+          }>`
+            SELECT thread.payload_json AS thread_json, run.payload_json AS run_json,
+              attempt.payload_json AS attempt_json, provider_thread.payload_json AS provider_thread_json,
+              provider_turn.payload_json AS provider_turn_json, request.payload_json AS request_json
+            FROM orchestration_v2_projection_runs AS run
+            JOIN orchestration_v2_projection_threads AS thread ON thread.thread_id = run.thread_id
+            JOIN orchestration_v2_projection_run_attempts AS attempt
+              ON attempt.thread_id = run.thread_id AND attempt.attempt_id = ${target.attemptId}
+            JOIN orchestration_v2_projection_provider_threads AS provider_thread
+              ON provider_thread.thread_id = run.thread_id AND provider_thread.provider_thread_id = ${target.providerThreadId}
+            JOIN orchestration_v2_projection_provider_turns AS provider_turn
+              ON provider_turn.thread_id = run.thread_id AND provider_turn.provider_turn_id = ${target.providerTurnId}
+            JOIN orchestration_v2_projection_turn_items AS request
+              ON request.thread_id = run.thread_id AND request.turn_item_id = ${target.requestId}
+            WHERE run.thread_id = ${threadId} AND run.run_id = ${target.runId}
+              AND NOT EXISTS (
+                SELECT 1 FROM orchestration_v2_projection_provider_turns AS other
+                WHERE other.thread_id = run.thread_id
+                  AND other.run_attempt_id = ${target.attemptId}
+                  AND other.provider_thread_id = ${target.providerThreadId}
+                  AND other.status = 'running'
+                  AND other.provider_turn_id <> ${target.providerTurnId}
+              )
+          `;
+          const row = rows[0];
+          if (row === undefined) return undefined;
+          const thread = yield* decodeThreadPayload(row.thread_json);
+          const run = yield* decodeRunPayload(row.run_json);
+          const attempt = yield* decodeRunAttemptPayload(row.attempt_json);
+          const providerThread = yield* decodeProviderThreadPayload(row.provider_thread_json);
+          const providerTurn = yield* decodeProviderTurnPayload(row.provider_turn_json);
+          const request = yield* decodeTurnItemPayload(row.request_json);
+          const marker = request.type === "system_notice" ? request.policyInterrupt : undefined;
+          // This is a committed obligation: later parent authority or plugin availability is irrelevant.
+          if (
+            thread.deletedAt !== null ||
+            run.threadId !== threadId ||
+            run.userMessageId !== target.messageId ||
+            run.policyWork === undefined ||
+            !runPolicyWorkEqual(run.policyWork, target.policyWork) ||
+            run.delegatedTaskId !== target.policyWork.taskId ||
+            run.status !== "running" ||
+            run.activeAttemptId !== target.attemptId ||
+            run.providerThreadId !== target.providerThreadId ||
+            attempt.runId !== run.id ||
+            attempt.status !== "running" ||
+            attempt.providerThreadId !== target.providerThreadId ||
+            (attempt.providerTurnId !== null && attempt.providerTurnId !== target.providerTurnId) ||
+            attempt.rootNodeId !== run.rootNodeId ||
+            attempt.providerInstanceId !== run.providerInstanceId ||
+            (attempt.nativeThreadId !== undefined &&
+              attempt.nativeThreadId !== target.nativeThreadId) ||
+            providerThread.appThreadId !== threadId ||
+            providerThread.providerInstanceId !== run.providerInstanceId ||
+            providerThread.providerSessionId !== target.providerSessionId ||
+            providerThread.nativeThreadRef?.nativeId !== target.nativeThreadId ||
+            providerTurn.providerThreadId !== target.providerThreadId ||
+            providerTurn.runAttemptId !== target.attemptId ||
+            providerTurn.nodeId !== run.rootNodeId ||
+            providerTurn.status !== "running" ||
+            providerTurn.nativeTurnRef?.nativeId !== target.nativeTurnId ||
+            (providerTurn.nativeThreadRef !== undefined &&
+              providerTurn.nativeThreadRef.nativeId !== target.nativeThreadId) ||
+            request.runId !== run.id ||
+            request.providerThreadId !== target.providerThreadId ||
+            request.providerTurnId !== target.providerTurnId ||
+            marker?.sourceCommandId !== target.sourceCommandId ||
+            marker.runId !== target.runId ||
+            marker.attemptId !== target.attemptId ||
+            marker.providerThreadId !== target.providerThreadId ||
+            marker.providerTurnId !== target.providerTurnId
+          )
+            return undefined;
+          return { run, attempt, providerThread, providerTurn };
+        },
+        (effect, threadId, _target) => effect.pipe(Effect.mapError(controlReadError(threadId))),
+      );
 
     const getThreadProviderContext: ProjectionStoreV2Shape["getThreadProviderContext"] = (
       threadId,
@@ -10720,6 +10825,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getRuntimeRequest: readOnReader(getRuntimeRequest),
       getPlan: readOnReader(getPlan),
       getProviderControlContext: readOnReader(getProviderControlContext),
+      getPolicyOwnedInterruptContext: readOnReader(getPolicyOwnedInterruptContext),
       getLimitRecoveryCandidates: readOnReader(getLimitRecoveryCandidates),
       getLimitRecoveryWakeAt: readOnReader(getLimitRecoveryWakeAt),
       getRecoveryThreadIds: readOnReader(getRecoveryThreadIds),

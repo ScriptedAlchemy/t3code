@@ -20,7 +20,7 @@ import {
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
-  type ProviderSessionId,
+  ProviderSessionId,
   RunId,
   ThreadId,
   TurnItemId,
@@ -1345,6 +1345,46 @@ it.effect("ProviderSessionManagerV2 opens a duplicate session only once", () =>
       ),
     );
   }),
+);
+
+it.effect(
+  "ProviderSessionManagerV2 rotates exact-interrupt generations when a session ID is reused",
+  () =>
+    Effect.gen(function* () {
+      const state = yield* Ref.make(emptyState);
+      yield* Effect.gen(function* () {
+        const sink = yield* EventSink.EventSinkV2;
+        const allocator = yield* IdAllocator.IdAllocatorV2;
+        const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+        const threadId = ThreadId.make("thread-exact-interrupt-generation");
+        const providerSessionId = ProviderSessionId.make("session-exact-interrupt-generation");
+        yield* sink.write({
+          events: [
+            yield* makeThreadCreatedEvent({
+              idAllocator: allocator,
+              threadId,
+              now: yield* DateTime.now,
+            }),
+          ],
+        });
+        const open = manager.open({ threadId, providerSessionId, modelSelection, runtimePolicy });
+        const firstRuntime = yield* open;
+        const first = Option.getOrThrow(yield* manager.getExactInterruptRuntime(providerSessionId));
+        assert.strictEqual(first.runtime, firstRuntime);
+        yield* open;
+        const same = Option.getOrThrow(yield* manager.getExactInterruptRuntime(providerSessionId));
+        assert.strictEqual(same.generation, first.generation);
+        yield* manager.close(providerSessionId);
+        assert.isTrue(Option.isNone(yield* manager.getExactInterruptRuntime(providerSessionId)));
+        const replacementRuntime = yield* open;
+        const replacement = Option.getOrThrow(
+          yield* manager.getExactInterruptRuntime(providerSessionId),
+        );
+        assert.strictEqual(replacement.runtime, replacementRuntime);
+        assert.notStrictEqual(replacement.runtime, first.runtime);
+        assert.notEqual(replacement.generation, first.generation);
+      }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })));
+    }),
 );
 
 it.effect(

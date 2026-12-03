@@ -3,6 +3,8 @@ import {
   ThreadPolicyRefusal,
   threadPolicyBindingOf,
   type OrchestrationV2AppThread,
+  type RunId,
+  type ThreadPolicyActiveExecution,
   type ThreadPolicyBinding,
 } from "@t3tools/contracts";
 import {
@@ -20,6 +22,7 @@ export const captureRelatedWork = Effect.fn("ThreadPolicyRelatedWork.capture")(f
   readonly binding: ThreadPolicyBinding;
   readonly domainId: string;
   readonly coreRevisions: ReadonlyArray<DomainStore.CoreRevision>;
+  readonly supportsRelatedWorkInterrupts: boolean;
 }) {
   const projections = yield* ProjectionStore.ProjectionStoreV2;
   const domains = yield* DomainStore.DomainStore;
@@ -112,14 +115,86 @@ export const captureRelatedWork = Effect.fn("ThreadPolicyRelatedWork.capture")(f
     executionCount += child.runs.length;
     if (executionCount > FEATURE_THREAD_RELATED_EXECUTION_LIMIT)
       return yield* refusal("invalid-decision");
+    const active = new Map<RunId, ThreadPolicyActiveExecution>();
+    const candidates = input.supportsRelatedWorkInterrupts
+      ? child.runs.filter(
+          (execution) =>
+            execution.status === "running" &&
+            execution.activeAttemptId !== null &&
+            execution.providerThreadId !== null,
+        )
+      : [];
+    if (candidates.length > 0) {
+      const { attempts } = yield* projections
+        .getThreadRecords(task.childThreadId, ["attempts"], {
+          attemptIds: candidates.flatMap((execution) =>
+            execution.activeAttemptId === null ? [] : [execution.activeAttemptId],
+          ),
+        })
+        .pipe(Effect.mapError(unavailable));
+      const { providerThreads, providerTurns } = yield* projections
+        .getThreadRecords(task.childThreadId, ["providerThreads", "providerTurns"], {
+          providerThreadIds: candidates.flatMap((execution) =>
+            execution.providerThreadId === null ? [] : [execution.providerThreadId],
+          ),
+          providerTurnAttemptIds: attempts.map((attempt) => attempt.id),
+          providerTurnThreadIds: candidates.flatMap((execution) =>
+            execution.providerThreadId === null ? [] : [execution.providerThreadId],
+          ),
+          providerTurnStatuses: ["running"],
+          providerTurnLimit: FEATURE_THREAD_RELATED_EXECUTION_LIMIT + 1,
+        })
+        .pipe(Effect.mapError(unavailable));
+      if (providerTurns.length > FEATURE_THREAD_RELATED_EXECUTION_LIMIT)
+        return yield* refusal("invalid-decision");
+      for (const execution of candidates) {
+        const attempt = attempts.find((entry) => entry.id === execution.activeAttemptId);
+        const providerThread = providerThreads.find(
+          (entry) => entry.id === execution.providerThreadId,
+        );
+        const turns = providerTurns.filter(
+          (entry) =>
+            entry.runAttemptId === execution.activeAttemptId &&
+            entry.providerThreadId === execution.providerThreadId &&
+            entry.status === "running",
+        );
+        const turn = turns.length === 1 ? turns[0] : undefined;
+        if (
+          attempt === undefined ||
+          attempt.runId !== execution.id ||
+          attempt.status !== "running" ||
+          attempt.providerThreadId !== execution.providerThreadId ||
+          attempt.providerInstanceId !== execution.providerInstanceId ||
+          attempt.rootNodeId !== execution.rootNodeId ||
+          providerThread === undefined ||
+          providerThread.appThreadId !== task.childThreadId ||
+          providerThread.providerInstanceId !== execution.providerInstanceId ||
+          providerThread.providerSessionId === null ||
+          turn === undefined ||
+          (attempt.providerTurnId !== null && attempt.providerTurnId !== turn.id) ||
+          turn.nodeId !== execution.rootNodeId ||
+          turn.status !== "running" ||
+          turn.runAttemptId !== attempt.id ||
+          turn.providerThreadId !== providerThread.id
+        )
+          continue;
+        active.set(execution.id, {
+          attemptId: attempt.id,
+          providerThreadId: providerThread.id,
+          providerTurnId: turn.id,
+        });
+      }
+    }
     const executions: Array<FeatureThreadRelatedWorkSnapshot[number]["executions"][number]> = [];
     for (const execution of child.runs) {
       if (execution.policyWork === undefined) return yield* refusal("invalid-decision");
+      const activeExecution = active.get(execution.id);
       executions.push({
         key: execution.policyWork.key,
         runId: execution.id,
         messageId: execution.userMessageId,
         status: execution.status,
+        ...(activeExecution === undefined ? {} : { active: activeExecution }),
       });
     }
     relatedWork.push({

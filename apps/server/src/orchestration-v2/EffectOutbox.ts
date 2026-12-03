@@ -17,6 +17,8 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  ThreadPolicyRunWork,
+  TurnItemId,
 } from "@t3tools/contracts";
 import {
   FeatureDomainDeclaration,
@@ -86,6 +88,22 @@ export interface EffectClaimFence {
   readonly attemptCount: number;
 }
 
+export const PolicyOwnedInterruptTarget = Schema.Struct({
+  requestId: TurnItemId,
+  sourceCommandId: CommandId,
+  runId: RunId,
+  messageId: MessageId,
+  policyWork: ThreadPolicyRunWork,
+  attemptId: RunAttemptId,
+  providerThreadId: ProviderThreadId,
+  providerTurnId: ProviderTurnId,
+  providerSessionId: ProviderSessionId,
+  nativeThreadId: Schema.String,
+  nativeTurnId: Schema.String,
+  runtimeGeneration: Schema.String,
+});
+export type PolicyOwnedInterruptTarget = typeof PolicyOwnedInterruptTarget.Type;
+
 export const OrchestrationEffectRequestV2 = Schema.Union([
   PluginTaskRequest,
   Schema.Struct({
@@ -123,6 +141,10 @@ export const OrchestrationEffectRequestV2 = Schema.Union([
     providerThreadId: ProviderThreadId,
     providerTurnId: ProviderTurnId,
     subagent: Schema.optional(Schema.Struct({ id: NodeId, nativeTaskId: Schema.String })),
+  }),
+  Schema.Struct({
+    type: Schema.Literal("provider-turn.interrupt-exact"),
+    target: PolicyOwnedInterruptTarget,
   }),
   Schema.Struct({
     type: Schema.Literal("provider-turn.steer"),
@@ -220,6 +242,7 @@ export const PROCESS_BOUND_EFFECT_TYPES = [
   "provider-session.apply-thread-title",
   "provider-turn.start",
   "provider-turn.interrupt",
+  "provider-turn.interrupt-exact",
   "provider-turn.steer",
   "provider-turn.restart",
   "runtime-request.respond",

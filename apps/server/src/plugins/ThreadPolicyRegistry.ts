@@ -33,6 +33,7 @@ export interface ThreadPolicyPin {
   readonly releaseId: string;
   readonly generation: string;
   readonly supportsRelatedWork: boolean;
+  readonly supportsRelatedWorkInterrupts: boolean;
   readonly isCurrent: () => boolean;
   readonly routing?: {
     readonly declaration: Extract<
@@ -82,6 +83,7 @@ interface ThreadKindDeclaration {
   readonly releaseId: string;
   readonly declaration: FeatureThreadKindDeclaration;
   readonly supportsRelatedWork: boolean;
+  readonly supportsRelatedWorkInterrupts: boolean;
 }
 
 export class ThreadPolicyResolutionError extends Schema.TaggedError<
@@ -179,6 +181,24 @@ const decodeContinuationDecisionJson = Schema.decodeResult(continuationDecisionC
 const sameSummary = Schema.toEquivalence(ThreadPolicySummary);
 const sameContinuationHandler = Schema.toEquivalence(ThreadPolicyContinuationHandler);
 
+const requestForRelease = (
+  request: FeatureThreadRoutingRequest | FeatureThreadContinuationRequest,
+  supportsRelatedWork: boolean,
+  supportsRelatedWorkInterrupts: boolean,
+) => {
+  const { relatedWork, ...legacyRequest } = request;
+  if (!supportsRelatedWork || relatedWork === undefined) return legacyRequest;
+  return {
+    ...legacyRequest,
+    relatedWork: supportsRelatedWorkInterrupts
+      ? relatedWork
+      : relatedWork.map((work) => ({
+          ...work,
+          executions: work.executions.map(({ active: _active, ...execution }) => execution),
+        })),
+  };
+};
+
 const validRelatedWork = (
   input: Pick<FeatureThreadRoutingRequest, "relatedWork" | "revisions" | "snapshot">,
 ) => {
@@ -195,19 +215,13 @@ const validRelatedWork = (
         new Set(entry.executions.map((execution) => execution.runId)).size ===
           entry.executions.length &&
         new Set(entry.executions.map((execution) => execution.messageId)).size ===
-          entry.executions.length,
+          entry.executions.length &&
+        entry.executions.every(
+          (execution) => execution.active === undefined || execution.status === "running",
+        ),
     )
   );
 };
-
-// Formats before 10 cannot see or emit related-work controls; a refusal carries no plan.
-const requestsRelatedWorkControl = (
-  decision: FeatureThreadRoutingDecision | FeatureThreadContinuationDecision,
-) =>
-  decision.type !== "refused" &&
-  decision.plan.intents.some(
-    (intent) => intent.type === "related-work.enqueue" || intent.type === "related-work.cancel",
-  );
 
 function freezeJson(value: unknown): void {
   if (value === null || typeof value !== "object") return;
@@ -292,6 +306,7 @@ const resolveBuiltin = Effect.fn("ThreadPolicyRegistry.resolveBuiltin")(function
     releaseId: "builtin",
     generation: "builtin",
     supportsRelatedWork: false,
+    supportsRelatedWorkInterrupts: false,
     isCurrent: () => true,
   });
 });
@@ -339,6 +354,7 @@ const make = Effect.gen(function* () {
     if (!registration.isCurrent())
       return yield* new ThreadPolicyResolutionError({ reason: "unavailable" });
     const supportsRelatedWork = declared.supportsRelatedWork;
+    const supportsRelatedWorkInterrupts = declared.supportsRelatedWorkInterrupts;
     const routingDeclaration = registration.implementation.declaration.routing;
     const routing =
       routingDeclaration.type === "builtin"
@@ -346,13 +362,16 @@ const make = Effect.gen(function* () {
         : Object.freeze({
             declaration: Object.freeze({ ...routingDeclaration }),
             decide: Effect.fn("ThreadPolicyRegistry.decideRouting")(
-              (request: FeatureThreadRoutingRequest) => {
-                const { relatedWork: _relatedWork, ...legacyRequest } = request;
-                return decidePolicy({
+              (request: FeatureThreadRoutingRequest) =>
+                decidePolicy({
                   isCurrent: registration.isCurrent,
                   decodeInput: () =>
                     decodeRoutingInput({
-                      ...(supportsRelatedWork ? request : legacyRequest),
+                      ...requestForRelease(
+                        request,
+                        supportsRelatedWork,
+                        supportsRelatedWorkInterrupts,
+                      ),
                       binding,
                     }).pipe(
                       Result.flatMap(encodeRoutingInput),
@@ -381,9 +400,18 @@ const make = Effect.gen(function* () {
                       Result.flatMap(decodeRoutingDecisionJson),
                     ),
                   isDecisionValid: (decision) =>
-                    !(!supportsRelatedWork && requestsRelatedWorkControl(decision)),
-                });
-              },
+                    !(
+                      decision.type !== "refused" &&
+                      decision.plan.intents.some(
+                        (intent) =>
+                          (!supportsRelatedWork &&
+                            (intent.type === "related-work.enqueue" ||
+                              intent.type === "related-work.cancel")) ||
+                          (!supportsRelatedWorkInterrupts &&
+                            intent.type === "related-work.interrupt"),
+                      )
+                    ),
+                }),
             ),
           });
     const continuationDeclaration = registration.implementation.declaration.continuation;
@@ -393,13 +421,16 @@ const make = Effect.gen(function* () {
         : Object.freeze({
             declaration: Object.freeze({ ...continuationDeclaration }),
             decide: Effect.fn("ThreadPolicyRegistry.decideContinuation")(
-              (request: FeatureThreadContinuationRequest) => {
-                const { relatedWork: _relatedWork, ...legacyRequest } = request;
-                return decidePolicy({
+              (request: FeatureThreadContinuationRequest) =>
+                decidePolicy({
                   isCurrent: registration.isCurrent,
                   decodeInput: () =>
                     decodeContinuationInput({
-                      ...(supportsRelatedWork ? request : legacyRequest),
+                      ...requestForRelease(
+                        request,
+                        supportsRelatedWork,
+                        supportsRelatedWorkInterrupts,
+                      ),
                       binding,
                     }).pipe(
                       Result.flatMap(encodeContinuationInput),
@@ -438,7 +469,17 @@ const make = Effect.gen(function* () {
                       Result.flatMap(decodeContinuationDecisionJson),
                     ),
                   isDecisionValid: (decision, input) =>
-                    !(!supportsRelatedWork && requestsRelatedWorkControl(decision)) &&
+                    !(
+                      decision.type !== "refused" &&
+                      decision.plan.intents.some(
+                        (intent) =>
+                          (!supportsRelatedWork &&
+                            (intent.type === "related-work.enqueue" ||
+                              intent.type === "related-work.cancel")) ||
+                          (!supportsRelatedWorkInterrupts &&
+                            intent.type === "related-work.interrupt"),
+                      )
+                    ) &&
                     !(
                       decision.type === "continue" &&
                       input.observation.lineage.depth >=
@@ -447,8 +488,7 @@ const make = Effect.gen(function* () {
                           continuationDeclaration.maxContinuations,
                         )
                     ),
-                });
-              },
+                }),
             ),
           });
     return Object.freeze({
@@ -456,6 +496,7 @@ const make = Effect.gen(function* () {
       releaseId: registration.releaseId,
       generation: registration.generation,
       supportsRelatedWork,
+      supportsRelatedWorkInterrupts,
       isCurrent: registration.isCurrent,
       ...(routing === undefined ? {} : { routing }),
       ...(continuation === undefined ? {} : { continuation }),
@@ -476,6 +517,7 @@ const make = Effect.gen(function* () {
             Object.freeze({
               releaseId: release.releaseId,
               supportsRelatedWork: release.format >= 10,
+              supportsRelatedWorkInterrupts: release.format >= 11,
               declaration: copyDeclaration(declaration),
             }),
           );
