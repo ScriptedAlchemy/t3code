@@ -29,17 +29,17 @@ default or sync promise.
 
 ## Browser and secret provider extension boundary
 
-The proposed browser and vault extensions share the environment ownership boundary. Record where
-the browser runs and where the vault resolves credentials. A desktop vault is never an implicit
-fallback for a remote environment. Host authentication and bootstrap keys remain available before
-plugin loading. See the [federated extension design](https://chatgpt.com/space/page_924153ab19408191a044e9794562c481)
+Browser and vault extensions share the environment ownership boundary. Record where the browser
+runs and where the vault resolves credentials. A desktop vault is never an implicit fallback for a
+remote environment. Host authentication and bootstrap keys remain available before plugin loading.
+See the [federated extension design](https://chatgpt.com/space/page_924153ab19408191a044e9794562c481)
 and [current pilot capabilities](../operations/federated-provider-pilot.md#browser-and-secret-provider-extension-boundary).
 
-Federated vault drivers should extend the existing secret-provider catalog and `SecretReference`
-format. Load and validate the catalog independently of feature activation so settings can validate provider
-configuration before hydrating accounts. When a driver is disabled or unavailable, keep instance
-IDs, references and unknown configuration on the server and leave their backend assignment intact.
-Expose recognized configuration through an explicit redacted projection.
+Federated vault drivers extend the existing secret-provider catalog and `SecretReference`
+format. Load and validate the catalog independently of feature activation so settings can validate
+provider configuration before hydrating accounts. When a driver is disabled or unavailable, keep
+instance IDs, references and unknown configuration on the server and leave their backend assignment
+intact. Expose recognized configuration through an explicit redacted projection.
 
 Secret selection, vault unlock and permission to consume a value are separate decisions. The host
 owns approval and delivers values only to the approved field, process or transport. Ordinary

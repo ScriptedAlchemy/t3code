@@ -10015,25 +10015,12 @@
   "a8fad08ceff4e04f": "Отключённые задачи сохраняются, но не выполняются.",
   "af3bf76ebab013ff": "Секрет сохранён; введите новое значение, чтобы заменить",
   "6d5cbb6a55929e77": "Не задано",
-  "6855de06fd5c0e7f": "Введите имя.",
-  "eb91d60b57d46345": "Введите аккаунт 1Password.",
   "67678fd68bb24d27": "Имя должно содержать хотя бы одну букву или цифру.",
   "fe6fc15c3bb8022e": "Провайдер секретов с таким именем уже существует.",
   "0c816bce39329beb": "Изменить {label}",
-  "02f531b974fc3dd5": "Добавить провайдер 1Password",
   "acbf0b4710755dc1": "Личный",
   "bc714daca44e1826": "Сохранить изменения",
-  "787b3fff435313e4": [
-    "Переменные провайдеров в ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " могут читать из него значения по имени. Значения читаются через op CLI на этом сервере при запуске провайдера."
-  ],
   "daf8daec701f0863": "Аккаунт",
-  "c3d6c8494c7d4b8f": "Короткое имя аккаунта, адрес входа без https:// или ID, который показывает op account list.",
   "afa8b4a2e025dd36": "Значение",
   "13f8f1e086293635": "Источник {label}",
   "4579dce838e7c0a3": "Не удалось связаться с сервером",
@@ -10047,9 +10034,7 @@
   "f7b9aef971c1ce37": "Проверить {label}",
   "3e3cabe47b0b5c07": "Голос · {provider}",
   "cd90b098a17bca20": "Провайдеры секретов не настроены.",
-  "1c9374501ee389d3": "Добавьте аккаунт 1Password, затем выберите его как источник переменной провайдера.",
   "382541febe15f472": "Показать или скрыть аккаунт",
-  "40426afd511710f8": "Неподдерживаемый провайдер ({kind})",
   "69dc1b9968c66243": [
     "Обновите T3 Code в ",
     {
@@ -13251,5 +13236,26 @@
   "22681fd6734f5c9c": "Reset to chat policy",
   "ddfee7c89431c5fb": "Retry policy reset",
   "746f7a1706f8c734": "Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
-  "a64efb376227230b": "Сброс политики ожидает подтверждения"
+  "a64efb376227230b": "Сброс политики ожидает подтверждения",
+  "0aef6ed72724ccc3": "This secret provider is unavailable.",
+  "b2e0fc1db95dc732": "Enter a name of up to 64 characters.",
+  "1fb4b02292168a75": "Enter {field}.",
+  "c8a770e8260d6a30": "Use at most {count} characters.",
+  "a118c278889fed9d": "Check this value.",
+  "9b1ae7fd3cf2b193": "Add a secret provider",
+  "8507539c9b467db5": "Secret provider type",
+  "7a13ae3b70a050fb": "{label} (unavailable)",
+  "b11d9dac8bbeab8a": [
+    "Secrets are read by the selected provider on ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ". Saved settings keep a reference to the value."
+  ],
+  "9c3cadd160139f46": "The provider was not saved. Check the settings and try again.",
+  "a4a2e0534e01bf2c": "This secret provider is unavailable. The saved reference is retained.",
+  "e001044a680a0f91": "Add an available secret provider, then pick it as the source of a provider variable.",
+  "5afab7c9258a168d": "{label} is unavailable. Saved configuration and references are retained."
 }

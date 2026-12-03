@@ -9969,24 +9969,12 @@
   "a8fad08ceff4e04f": "비활성화된 작업은 저장된 상태로 유지되지만 실행되지 않습니다.",
   "af3bf76ebab013ff": "저장된 시크릿입니다. 바꾸려면 새 값을 입력하세요",
   "6d5cbb6a55929e77": "설정되지 않음",
-  "6855de06fd5c0e7f": "이름을 입력하세요.",
-  "eb91d60b57d46345": "1Password 계정을 입력하세요.",
   "67678fd68bb24d27": "이름에는 문자나 숫자가 하나 이상 필요합니다.",
   "fe6fc15c3bb8022e": "이 이름의 시크릿 제공자가 이미 있습니다.",
   "0c816bce39329beb": "{label} 편집",
-  "02f531b974fc3dd5": "1Password 제공자 추가",
   "acbf0b4710755dc1": "개인",
   "bc714daca44e1826": "변경 사항 저장",
-  "787b3fff435313e4": [
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    "의 제공자 변수는 이름으로 이 제공자의 값을 읽을 수 있습니다. 값은 제공자가 시작될 때 해당 서버에서 op CLI로 읽습니다."
-  ],
   "daf8daec701f0863": "계정",
-  "c3d6c8494c7d4b8f": "op account list에 표시되는 계정 약칭, https://를 뺀 로그인 주소 또는 ID입니다.",
   "afa8b4a2e025dd36": "값",
   "13f8f1e086293635": "{label} 소스",
   "4579dce838e7c0a3": "서버에 연결할 수 없습니다",
@@ -10000,9 +9988,7 @@
   "f7b9aef971c1ce37": "{label} 확인",
   "3e3cabe47b0b5c07": "음성 · {provider}",
   "cd90b098a17bca20": "구성된 시크릿 제공자가 없습니다.",
-  "1c9374501ee389d3": "1Password 계정을 추가한 뒤 제공자 변수의 소스로 선택하세요.",
   "382541febe15f472": "계정 표시 전환",
-  "40426afd511710f8": "지원되지 않는 제공자({kind})",
   "69dc1b9968c66243": [
     "시크릿 제공자를 관리하려면 ",
     {
@@ -13185,5 +13171,26 @@
   "22681fd6734f5c9c": "Reset to chat policy",
   "ddfee7c89431c5fb": "Retry policy reset",
   "746f7a1706f8c734": "Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
-  "a64efb376227230b": "정책 초기화 확인 대기 중"
+  "a64efb376227230b": "정책 초기화 확인 대기 중",
+  "0aef6ed72724ccc3": "This secret provider is unavailable.",
+  "b2e0fc1db95dc732": "Enter a name of up to 64 characters.",
+  "1fb4b02292168a75": "Enter {field}.",
+  "c8a770e8260d6a30": "Use at most {count} characters.",
+  "a118c278889fed9d": "Check this value.",
+  "9b1ae7fd3cf2b193": "Add a secret provider",
+  "8507539c9b467db5": "Secret provider type",
+  "7a13ae3b70a050fb": "{label} (unavailable)",
+  "b11d9dac8bbeab8a": [
+    "Secrets are read by the selected provider on ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ". Saved settings keep a reference to the value."
+  ],
+  "9c3cadd160139f46": "The provider was not saved. Check the settings and try again.",
+  "a4a2e0534e01bf2c": "This secret provider is unavailable. The saved reference is retained.",
+  "e001044a680a0f91": "Add an available secret provider, then pick it as the source of a provider variable.",
+  "5afab7c9258a168d": "{label} is unavailable. Saved configuration and references are retained."
 }

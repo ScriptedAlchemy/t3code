@@ -23,6 +23,8 @@ import {
   ProviderInstanceId,
   resolveProviderInstanceEnabled,
   SecretProviderId,
+  SecretProviderKind,
+  ServerSettingsError,
   ServerSettings,
   ServerSettingsPatch,
   UsageLimitSourceConfig,
@@ -52,6 +54,7 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import { sourceControlHostSecretName } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as ServerConfig from "./config.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
+import * as SecretProviderCatalog from "./secrets/SecretProviderCatalog.ts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import * as ServerSettingsModule from "./serverSettings.ts";
 import { SECRET_REDACTED } from "./settingsSecrets.ts";
@@ -70,6 +73,7 @@ const decodePreHttpUsageLimitSources = Schema.decodeUnknownSync(
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 const decodeServerSettingsJson = Schema.decodeUnknownEffect(Schema.fromJsonString(ServerSettings));
 const decodeServerSettingsPatch = Schema.decodeUnknownEffect(ServerSettingsPatch);
+const encodeServerSettingsError = Schema.encodeSync(ServerSettingsError);
 
 const layerServerSettings = (policy?: ManagedPolicyDocument) =>
   ServerSettingsModule.layer.pipe(
@@ -383,7 +387,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     Effect.gen(function* () {
       const settings = yield* decodeServerSettings({
         secretProviders: {
-          personal: { kind: "one_password", label: "Personal", config: { account: "my" } },
+          personal: {
+            kind: "one_password",
+            label: "Personal",
+            config: { account: "my", privateField: "not-public" },
+          },
           vault: { kind: "openbao", label: "Vault", config: { token: "bao-token" } },
         },
       });
@@ -414,6 +422,153 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         assert.deepInclude(yield* write(entry), { operation: "write-secret-provider" });
       }
       assert.deepStrictEqual((yield* service.getSettings).secretProviders, {});
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("withholds private configuration when a vault validator fails", () => {
+    const privateToken = "synthetic-private-vault-token";
+    const kind = SecretProviderKind.make("one_password");
+    const catalog = SecretProviderCatalog.SecretProviderCatalog.defaultValue();
+    const [definition] = catalog.definitions.definitions;
+    const faultyDefinition = {
+      ...definition!,
+      configSchema: Schema.Struct({ account: Schema.String, privateToken: Schema.String }).check(
+        Schema.makeFilter((config) => {
+          throw new Error(config.privateToken);
+        }),
+      ),
+    };
+    return Effect.gen(function* () {
+      const { settingsPath } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const initial = {
+        kind,
+        label: "Personal",
+        config: { account: "my", privateToken },
+      };
+      const id = SecretProviderId.make("personal");
+      yield* fs.writeFileString(
+        settingsPath,
+        JSON.stringify({ secretProviders: { [id]: initial } }),
+      );
+      const error = yield* service
+        .updateSettings({
+          secretProviders: { [id]: { ...initial, config: { account: "work" } } },
+        })
+        .pipe(Effect.flip);
+      assert.deepInclude(error, {
+        _tag: "ServerSettingsError",
+        operation: "write-secret-provider",
+      });
+      assert.notInclude(JSON.stringify(encodeServerSettingsError(error)), privateToken);
+      assert.deepStrictEqual((yield* service.getSettings).secretProviders[id], initial);
+    }).pipe(
+      Effect.provide(
+        layerServerSettings().pipe(
+          Layer.provide(
+            Layer.succeed(SecretProviderCatalog.SecretProviderCatalog, {
+              ...catalog,
+              definitions: { definitions: [faultyDefinition], find: () => faultyDefinition },
+            }),
+          ),
+        ),
+      ),
+    );
+  });
+
+  it.effect(
+    "edits public vault configuration without losing hidden fields or unavailable provider envelopes",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const personal = SecretProviderId.make("personal");
+        const external = SecretProviderId.make("external");
+        yield* fs.writeFileString(
+          config.settingsPath,
+          JSON.stringify({
+            secretProviders: {
+              [personal]: {
+                kind: "one_password",
+                label: "Personal",
+                config: { account: "my", retainedHint: "private-metadata" },
+              },
+              [external]: {
+                kind: "future_vault",
+                label: "External",
+                config: { privateToken: "private-token" },
+              },
+            },
+          }),
+        );
+        const current = yield* service.getSettings;
+        const visible = ServerSettingsModule.redactServerSettingsForClient(current, {
+          secretReferences: true,
+        });
+        assert.deepStrictEqual(visible.secretProviders[personal]?.config, { account: "my" });
+        assert.isUndefined(visible.secretProviders[external]?.config);
+        yield* service.updateSettings({
+          secretProviders: {
+            [personal]: { ...current.secretProviders[personal]!, config: { account: "work" } },
+            [external]: visible.secretProviders[external]!,
+          },
+        });
+        const saved = yield* service.getSettings;
+        assert.deepStrictEqual(saved.secretProviders[personal]?.config, {
+          account: "work",
+          retainedHint: "private-metadata",
+        });
+        assert.deepStrictEqual(saved.secretProviders[external], current.secretProviders[external]);
+        const failed = yield* service
+          .updateSettings({
+            secretProviders: {
+              [personal]: {
+                ...saved.secretProviders[personal]!,
+                config: { account: "other", retainedHint: "overwrite" },
+              },
+            },
+          })
+          .pipe(Effect.result);
+        assert.equal(failed._tag, "Failure");
+        assert.deepStrictEqual(
+          (yield* service.getSettings).secretProviders[personal],
+          saved.secretProviders[personal],
+        );
+        const switched = yield* service
+          .updateSettings({
+            secretProviders: {
+              [personal]: visible.secretProviders[external]!,
+            },
+          })
+          .pipe(Effect.result);
+        assert.equal(switched._tag, "Failure");
+        const persisted = yield* decodeServerSettingsJson(
+          yield* fs.readFileString(config.settingsPath),
+        );
+        assert.deepStrictEqual(persisted.secretProviders, saved.secretProviders);
+      }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("creates secret providers with ids that also name inherited object properties", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const ids = ["constructor", "toString", "valueOf"].map((id) => SecretProviderId.make(id));
+      const instances = Object.fromEntries(
+        ids.map((id) => [
+          id,
+          { kind: SecretProviderKind.make("one_password"), label: id, config: { account: "my" } },
+        ]),
+      );
+      yield* service.updateSettings(
+        yield* decodeServerSettingsPatch({ secretProviders: instances }),
+      );
+      const saved = yield* service.getSettings;
+      for (const id of ids) {
+        assert.isTrue(Object.hasOwn(saved.secretProviders, id));
+        assert.deepStrictEqual(saved.secretProviders[id], instances[id]);
+      }
     }).pipe(Effect.provide(layerServerSettings())),
   );
 

@@ -27,6 +27,9 @@ on:
         codex/federated-composition-recovery,
         codex/federated-policy-defaults,
         codex/federated-platform-composition,
+        codex/federated-policy-approval-visibility,
+        codex/federated-browser-secret-design,
+        codex/federated-secret-catalog,
       ]
     paths:
       - .github/workflows/federated-provider-pilot.yml
@@ -45,6 +48,7 @@ on:
       - apps/server/vite.config.ts
       - apps/server/scripts/check-grok-federation.ts
       - apps/server/scripts/check-provider-federation.ts
+      - apps/server/scripts/check-federated-secret-provider.ts
       - apps/server/scripts/check-feature-federation.ts
       - apps/server/scripts/check-feature-domain-runtime.ts
       - apps/server/scripts/check-feature-scoring-runtime.ts
@@ -115,6 +119,8 @@ on:
       - apps/server/src/server.ts
       - apps/server/src/ws.ts
       - apps/server/src/serverSettings*
+      - apps/server/src/secrets/**
+      - apps/server/src/settingsSecrets*
       - apps/server/src/policy/**
       - apps/server/src/processRunner*
       - apps/server/src/terminal/Manager.ts
@@ -138,6 +144,7 @@ on:
       - apps/web/src/components/settings/AddProviderInstanceDialog*
       - apps/web/src/components/settings/ProviderInstanceCard*
       - apps/web/src/components/settings/providerStatus*
+      - apps/web/src/components/settings/Secret*
       - apps/web/src/connection/runtime.ts
       - apps/web/src/vite-env.d.ts
       - apps/web/test/federation.*
@@ -149,6 +156,7 @@ on:
       - packages/client-runtime/vite.config.ts
       - packages/client-runtime/src/providerClients*
       - packages/client-runtime/src/providerPlugins*
+      - packages/client-runtime/src/secretRequest*
       - packages/client-runtime/src/registry/**
       - packages/client-runtime/src/state/server.ts
       - packages/client-runtime/src/operations/commands.ts
@@ -167,6 +175,7 @@ on:
       - packages/client-runtime/src/rpc/client.ts
       - packages/provider-grok/**
       - packages/provider-fixture/**
+      - packages/secret-provider-*/**
       - packages/plugin-api/**
       - evals/mcp-tool-use/**
       - packages/plugin-composer-layout/**
@@ -214,6 +223,7 @@ jobs:
       T3CODE_PROVIDER_PLUGINS: ""
       T3CODE_UI_PLUGINS: ""
       T3CODE_FEATURE_PLUGINS: ""
+      T3CODE_SECRET_PROVIDER_PLUGINS: ""
     steps:
       - name: Checkout
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -232,11 +242,11 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/evals...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/evals...
 
       - name: Typecheck the affected packages
         id: typecheck
-        run: vp run --concurrency-limit 1 --filter t3 --filter @t3tools/web --filter @t3tools/desktop --filter @t3tools/client-runtime --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/plugin-api --filter @t3tools/scripts --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress --filter @t3tools/contracts --filter @t3tools/evals typecheck --pretty false
+        run: vp run --concurrency-limit 1 --filter t3 --filter @t3tools/web --filter @t3tools/desktop --filter @t3tools/client-runtime --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/plugin-api --filter @t3tools/scripts --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress --filter @t3tools/contracts --filter @t3tools/evals typecheck --pretty false
 
       - name: Diagnose a failed typecheck with the pinned sibling compiler
         if: failure() && steps.typecheck.outcome == 'failure'
@@ -281,7 +291,7 @@ jobs:
           if-no-files-found: error
 
       - name: Build the Node and browser remotes
-        run: vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
+        run: vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
 
       - name: Stage the complete browser artifact subtree
         run: vp run --filter @t3tools/provider-grok --filter @t3tools/provider-fixture stage:federation
@@ -299,6 +309,10 @@ jobs:
         working-directory: packages/contracts
         run: vp test run --config ../../vite.config.ts src/threadPolicy.test.ts src/settings.test.ts
 
+      - name: Test secret reference cache and availability
+        working-directory: packages/secret-provider-core
+        run: vp test run --config ../../vite.config.ts src/server/SecretResolver.test.ts --maxWorkers=1
+
       - name: Test project settings inheritance and policy selection replacement
         working-directory: packages/shared
         run: vp test run --config ../../vite.config.ts src/serverSettings.test.ts src/projectSettings.test.ts --maxWorkers=2
@@ -310,6 +324,7 @@ jobs:
           src/provider/ProviderDriverCatalog.test.ts
           src/plugins/providerPlugins.test.ts
           src/plugins/providerOwnership.test.ts
+          src/secrets/SecretProviderCatalog.test.ts
           src/plugins/FeatureRuntime.test.ts
           src/plugins/FeatureStateStore.test.ts
           src/plugins/DomainCommit.test.ts
@@ -378,6 +393,7 @@ jobs:
           vp test run --maxWorkers=2
           src/providerClients.test.ts
           src/providerPlugins.test.ts
+          src/secretRequest.test.ts
           src/rpc/session.test.ts
           src/rpc/featureOperations.test.ts
           src/rpc/featureCommands.test.ts
@@ -412,6 +428,8 @@ jobs:
           src/federation/hostThreadPolicyClient.test.ts
           src/components/chat/composerSubmission.test.ts
           src/components/settings/providerStatus.test.ts
+          src/components/settings/SecretProviderDialog.logic.test.ts
+          src/components/settings/SecretsSettings.logic.test.ts
           src/bootstrap.test.ts
           src/main.test.ts
 
@@ -432,6 +450,7 @@ jobs:
           vp test run --project browser --maxWorkers=1
           src/components/settings/AddProviderInstanceDialog.environment.browser.test.tsx
           src/components/settings/ProviderSettingsPanel.environment.browser.test.tsx
+          src/components/settings/SecretProviderDialog.browser.test.tsx
 
       - name: Load the real browser artifact in Chromium
         working-directory: apps/web
@@ -461,6 +480,10 @@ jobs:
           name: federated-plugin-browser
           path: apps/web/**/__screenshots__/*.png
           if-no-files-found: ignore
+
+      - name: Verify the emitted vault, settings, and real credential consumer
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-federated-secret-provider.ts
 
       - name: Verify real feature artifacts, state upgrades, adoption, and retained data
         timeout-minutes: 3
@@ -582,7 +605,7 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
 
       - name: Set up Rust for packaged native helpers
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
@@ -601,7 +624,7 @@ jobs:
 
       - name: Build and stage the federation artifacts
         run: |
-          vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
+          vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
           vp run --filter @t3tools/provider-grok --filter @t3tools/provider-fixture stage:federation
           node scripts/stage-composer-federation.ts
           node scripts/stage-feature-federation.ts

@@ -4,15 +4,19 @@ import {
   SecretRequestError,
   ThreadId,
   TurnItemId,
+  type SecretProviderDescriptor,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  configuredSecretSources,
+  secretProviderCatalog,
   secretRequestAnswerInput,
   secretRequestDisplay,
   secretRequestFailureMessage,
   secretRequestLink,
   secretRequestPrivacyNote,
+  secretRequestReference,
   secretRequestSources,
 } from "./secretRequest.ts";
 
@@ -190,5 +194,52 @@ describe("secretRequestSources", () => {
         { type: "reference", source, reference: "op://vault/item/field" },
       ),
     ).toBeNull();
+  });
+
+  it("uses each environment's authoritative catalog and retains unavailable references without enabling them", () => {
+    const id = SecretProviderId.make("work");
+    const kind = SecretProviderKind.make("remote_vault");
+    const descriptor: SecretProviderDescriptor = {
+      kind,
+      label: "Remote vault",
+      available: true,
+      configFields: [],
+      referencePlaceholder: "vault://item",
+      invalidReferenceMessage: "Choose an item.",
+    };
+    const configured = {
+      [id]: { kind, label: "Work", config: { privateState: "not-a-client-authority" } },
+    };
+    const first = { secretProviderCatalog: [descriptor] };
+    const second = { secretProviderCatalog: [{ ...descriptor, available: false }] };
+    const [source] = configuredSecretSources(configured, undefined, first);
+    expect(source).toMatchObject({
+      id,
+      kind,
+      available: true,
+      referencePlaceholder: "vault://item",
+    });
+    if (!source) throw new Error("expected the independent vault");
+    expect(secretRequestReference(source, "vault://item")).toEqual({
+      provider: id,
+      reference: "vault://item",
+    });
+    expect(secretRequestReference(source, "vault://item\nother")).toBeUndefined();
+    expect(configuredSecretSources(configured, undefined, second)).toEqual([]);
+    const [unavailable] = secretRequestSources(
+      { ...second, secretRequestReferences: true },
+      configured,
+    );
+    expect(unavailable).toMatchObject({ id, label: "Work", available: false });
+    if (!unavailable) throw new Error("expected the saved unavailable source");
+    expect(secretRequestReference(unavailable, "vault://item")).toBeUndefined();
+    expect(configuredSecretSources(providers, undefined, { secretProviderCatalog: [] })).toEqual(
+      [],
+    );
+    expect(secretProviderCatalog({ secretProviderCatalog: [] })).toEqual([]);
+    expect(secretProviderCatalog(undefined).some((entry) => entry.kind === "one_password")).toBe(
+      true,
+    );
+    expect(configured[id]?.config).toEqual({ privateState: "not-a-client-authority" });
   });
 });

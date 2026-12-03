@@ -10014,25 +10014,12 @@
   "a8fad08ceff4e04f": "Deaktivierte Aufgaben bleiben gespeichert, werden aber nicht ausgeführt.",
   "af3bf76ebab013ff": "Gespeichertes Geheimnis, gib einen neuen Wert ein, um es zu ersetzen",
   "6d5cbb6a55929e77": "Nicht festgelegt",
-  "6855de06fd5c0e7f": "Gib einen Namen ein.",
-  "eb91d60b57d46345": "Gib das 1Password-Konto ein.",
   "67678fd68bb24d27": "Der Name braucht mindestens einen Buchstaben oder eine Ziffer.",
   "fe6fc15c3bb8022e": "Ein Geheimnisanbieter mit diesem Namen existiert bereits.",
   "0c816bce39329beb": "{label} bearbeiten",
-  "02f531b974fc3dd5": "1Password-Anbieter hinzufügen",
   "acbf0b4710755dc1": "Persönlich",
   "bc714daca44e1826": "Änderungen speichern",
-  "787b3fff435313e4": [
-    "Anbietervariablen auf ",
-    {
-      "i": 1,
-      "k": "_gt_value_1",
-      "v": "v"
-    },
-    " können Werte daraus per Name lesen. Die Werte werden beim Start eines Anbieters mit der op-CLI auf diesem Server gelesen."
-  ],
   "daf8daec701f0863": "Konto",
-  "c3d6c8494c7d4b8f": "Das Konto-Kürzel, die Anmeldeadresse ohne https:// oder die ID, die op account list anzeigt.",
   "afa8b4a2e025dd36": "Wert",
   "13f8f1e086293635": "Quelle für {label}",
   "4579dce838e7c0a3": "Server nicht erreichbar",
@@ -10046,9 +10033,7 @@
   "f7b9aef971c1ce37": "{label} prüfen",
   "3e3cabe47b0b5c07": "Spracheingabe · {provider}",
   "cd90b098a17bca20": "Keine Geheimnisanbieter konfiguriert.",
-  "1c9374501ee389d3": "Füge ein 1Password-Konto hinzu und wähle es dann als Quelle einer Anbietervariable.",
   "382541febe15f472": "Kontosichtbarkeit umschalten",
-  "40426afd511710f8": "Nicht unterstützter Anbieter ({kind})",
   "69dc1b9968c66243": [
     "Aktualisiere T3 Code auf ",
     {
@@ -13252,5 +13237,26 @@
   "22681fd6734f5c9c": "Reset to chat policy",
   "ddfee7c89431c5fb": "Retry policy reset",
   "746f7a1706f8c734": "Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
-  "a64efb376227230b": "Bestätigung für das Zurücksetzen der Richtlinie steht aus"
+  "a64efb376227230b": "Bestätigung für das Zurücksetzen der Richtlinie steht aus",
+  "0aef6ed72724ccc3": "This secret provider is unavailable.",
+  "b2e0fc1db95dc732": "Enter a name of up to 64 characters.",
+  "1fb4b02292168a75": "Enter {field}.",
+  "c8a770e8260d6a30": "Use at most {count} characters.",
+  "a118c278889fed9d": "Check this value.",
+  "9b1ae7fd3cf2b193": "Add a secret provider",
+  "8507539c9b467db5": "Secret provider type",
+  "7a13ae3b70a050fb": "{label} (unavailable)",
+  "b11d9dac8bbeab8a": [
+    "Secrets are read by the selected provider on ",
+    {
+      "i": 1,
+      "k": "_gt_value_1",
+      "v": "v"
+    },
+    ". Saved settings keep a reference to the value."
+  ],
+  "9c3cadd160139f46": "The provider was not saved. Check the settings and try again.",
+  "a4a2e0534e01bf2c": "This secret provider is unavailable. The saved reference is retained.",
+  "e001044a680a0f91": "Add an available secret provider, then pick it as the source of a provider variable.",
+  "5afab7c9258a168d": "{label} is unavailable. Saved configuration and references are retained."
 }

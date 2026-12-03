@@ -1,12 +1,12 @@
 import type { EnvironmentId, SecretProviderConfig, SecretProviderId } from "@t3tools/contracts";
-import { PlusIcon } from "lucide-react";
+import { secretProviderCatalog } from "@t3tools/client-runtime/secret-request";
+import { KeyRoundIcon, PlusIcon } from "lucide-react";
 import { useState } from "react";
 import { T, useGT, useMessages, Var } from "gt-react";
 
 import { useEnvironmentSettings, useUpdateEnvironmentSettings } from "../../hooks/useSettings";
 import type { EnvironmentPresentation } from "../../state/environments";
 import { useEnvironmentSessionState } from "../../state/session";
-import { OnePasswordIcon, type Icon } from "../Icons";
 import {
   AlertDialog,
   AlertDialogClose,
@@ -18,7 +18,7 @@ import {
 } from "../ui/alert-dialog";
 import { Button } from "../ui/button";
 import { SecretProviderDialog } from "./SecretProviderDialog";
-import { classifySecretProvider } from "./SecretProviderDialog.logic";
+import { draftFromSecretProvider } from "./SecretProviderDialog.logic";
 import { secretProviderUses } from "./SecretsSettings.logic";
 import {
   classifyProviderEnvironmentAccess,
@@ -28,12 +28,6 @@ import { useSettingsScope } from "./SettingsScopeContext";
 import { RedactedSensitiveText } from "./RedactedSensitiveText";
 import { useSearchableSetting } from "./settingsSearch";
 import { SettingsPageContainer, SettingsRow, SettingsSection } from "./settingsLayout";
-
-const SECRET_PROVIDER_KINDS: Readonly<
-  Record<string, { readonly name: string; readonly icon: Icon }>
-> = {
-  one_password: { name: "1Password", icon: OnePasswordIcon },
-};
 
 export function SecretsSettingsPanel() {
   const setting = useSearchableSetting();
@@ -94,6 +88,7 @@ function EnvironmentSecretProviders({
   });
   const readOnly = access.kind !== "editable" || projectScoped;
   const providers = useEnvironmentSettings(environmentId, (settings) => settings.secretProviders);
+  const catalog = secretProviderCatalog(environment.serverConfig);
   const updateSettings = useUpdateEnvironmentSettings(environmentId);
   const [dialog, setDialog] = useState<
     null | { readonly mode: "add" } | { readonly mode: "edit"; readonly id: SecretProviderId }
@@ -110,7 +105,12 @@ function EnvironmentSecretProviders({
         {...setting("secret-providers")}
         headerAction={
           !readOnly ? (
-            <Button size="xs" variant="outline" onClick={() => setDialog({ mode: "add" })}>
+            <Button
+              size="xs"
+              variant="outline"
+              disabled={!catalog.some((entry) => entry.available)}
+              onClick={() => setDialog({ mode: "add" })}
+            >
               <PlusIcon className="size-3" aria-hidden />
               <T>Add provider</T>
             </Button>
@@ -126,47 +126,51 @@ function EnvironmentSecretProviders({
           <SettingsRow
             title={gt("No secret providers configured.")}
             description={gt(
-              "Add a 1Password account, then pick it as the source of a provider variable.",
+              "Add an available secret provider, then pick it as the source of a provider variable.",
             )}
           />
         ) : (
           entries.map(([id, config]) => {
-            const classified = classifySecretProvider(config);
-            const kind =
-              classified.kind === "unsupported"
-                ? undefined
-                : SECRET_PROVIDER_KINDS[classified.kind];
+            const descriptor = catalog.find((entry) => entry.kind === config.kind);
+            const details = Object.values(draftFromSecretProvider(config, descriptor).fields)
+              .filter((value) => value.length > 0)
+              .join(" · ");
             return (
               <SettingsRow
                 key={id}
                 title={
                   <span className="flex min-w-0 items-center gap-2">
-                    {kind ? (
-                      <kind.icon className="size-4.5 shrink-0 text-foreground/80" aria-hidden />
-                    ) : null}
+                    <KeyRoundIcon className="size-4.5 shrink-0 text-foreground/80" aria-hidden />
                     <span className="min-w-0 wrap-anywhere">{config.label}</span>
                   </span>
                 }
                 description={
-                  classified.kind === "one_password" && kind ? (
+                  descriptor?.available ? (
                     <span className="flex min-w-0 items-center gap-1">
-                      <span className="shrink-0">{kind.name} ·</span>
-                      <RedactedSensitiveText
-                        value={classified.account}
-                        ariaLabel={gt("Toggle account visibility")}
-                        revealTooltip={gt("Click to reveal account")}
-                        hideTooltip={gt("Click to hide account")}
-                        className="max-w-full truncate"
-                      />
+                      <span className="shrink-0">{descriptor.label}</span>
+                      {details ? (
+                        <>
+                          <span>·</span>
+                          <RedactedSensitiveText
+                            value={details}
+                            ariaLabel={gt("Toggle account visibility")}
+                            revealTooltip={gt("Click to reveal account")}
+                            hideTooltip={gt("Click to hide account")}
+                            className="max-w-full truncate"
+                          />
+                        </>
+                      ) : null}
                     </span>
                   ) : (
-                    gt("Unsupported provider ({kind})", { kind: config.kind })
+                    gt("{label} is unavailable. Saved configuration and references are retained.", {
+                      label: descriptor?.label ?? config.kind,
+                    })
                   )
                 }
                 control={
                   !readOnly ? (
                     <div className="flex items-center gap-1">
-                      {kind ? (
+                      {descriptor?.available ? (
                         <Button
                           size="xs"
                           variant="ghost"
@@ -195,6 +199,7 @@ function EnvironmentSecretProviders({
           environmentId={environmentId}
           environmentLabel={environment.label}
           existingIds={new Set(Object.keys(providers))}
+          catalog={catalog}
           {...(editing === undefined ? {} : { existing: editing })}
         />
       ) : null}

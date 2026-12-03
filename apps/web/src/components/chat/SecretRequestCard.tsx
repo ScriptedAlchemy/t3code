@@ -121,9 +121,9 @@ function PendingSecretRequestForm(props: {
   const inputId = (index: number) => `${formId}-${index}`;
   const describedBy = error !== null ? `${privacyId} ${errorId}` : privacyId;
   const canSave =
-    source === null
+    sourceId === null
       ? secretRequestAnswerInput(item, { type: "save", values }) !== null
-      : reference.trim().length > 0;
+      : source?.available === true && reference.trim().length > 0;
 
   const send = async (reply: SecretRequestReply) => {
     const input = secretRequestAnswerInput(item, reply);
@@ -155,11 +155,12 @@ function PendingSecretRequestForm(props: {
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (source === null) {
+    if (sourceId !== null && !source?.available) return;
+    if (sourceId === null) {
       void send({ type: "save", values });
-    } else if (secretRequestReference(source, reference) === undefined) {
+    } else if (source && secretRequestReference(source, reference) === undefined) {
       setError(source.invalidReferenceMessage);
-    } else {
+    } else if (source) {
       void send({ type: "reference", source, reference });
     }
   };
@@ -236,9 +237,9 @@ function PendingSecretRequestForm(props: {
         <div className="flex min-w-0 flex-col gap-2.5">{inputs.map(field)}</div>
       ) : (
         <div className="flex min-w-0 items-center gap-2">
-          {sources.length > 0 ? (
+          {sources.length > 0 || sourceId !== null ? (
             <SecretSourceSelect
-              value={source?.id ?? null}
+              value={sourceId}
               sources={sources}
               label={item.label}
               disabled={submitting}
@@ -249,7 +250,7 @@ function PendingSecretRequestForm(props: {
             />
           ) : null}
           <div className="min-w-0 flex-1">
-            {source === null ? (
+            {sourceId === null ? (
               inputs.map(field)
             ) : (
               <Input
@@ -259,9 +260,9 @@ function PendingSecretRequestForm(props: {
                 autoCorrect="off"
                 autoCapitalize="off"
                 spellCheck={false}
-                placeholder={source.referencePlaceholder}
+                placeholder={source?.referencePlaceholder}
                 value={reference}
-                disabled={submitting}
+                disabled={submitting || source?.available !== true}
                 aria-invalid={error !== null || undefined}
                 aria-describedby={describedBy}
                 onChange={(event) => {
