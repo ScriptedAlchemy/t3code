@@ -1668,12 +1668,13 @@ describe("durable domain tasks", () => {
           }),
         ).toBe(true);
         const afterSecond = yield* readOutcome("first", "second");
+        const snapshot = Option.getOrThrow(Option.fromNullishOr(afterSecond.snapshot));
         const notices = afterSecond.events
           .map(({ event }) => event)
           .filter((event) => event.type === "turn-item.updated")
           .map((event) => (event.payload as { message: string }).message);
         expect({
-          revision: afterSecond.snapshot.revision,
+          revision: snapshot.revision,
           notices,
         }).toEqual({
           revision: 4,
