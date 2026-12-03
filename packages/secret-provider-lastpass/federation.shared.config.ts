@@ -1,8 +1,13 @@
 import * as NodeURL from "node:url";
 
-import { secretProviderShareConfig } from "@t3tools/plugin-api/secret-provider-sharing";
+import {
+  type secretProviderNodeShareKeys,
+  secretProviderShareConfig,
+} from "@t3tools/plugin-api/secret-provider-sharing";
 
-export const lastPassProducerShares = (keys: ReadonlyArray<string>) =>
+export const lastPassProducerShares = (
+  keys: ReadonlyArray<(typeof secretProviderNodeShareKeys)[number]>,
+) =>
   Object.fromEntries(
     keys.flatMap((key) => {
       const config = { ...secretProviderShareConfig(key), shareKey: key, import: false as const };

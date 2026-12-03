@@ -17,6 +17,7 @@ import {
   syntheticUnusedValue,
   syntheticNativeAnswer,
   syntheticPromptReady,
+  syntheticRuntimeEnvironment,
   type SyntheticLastPassScenario,
 } from "../../scripts/syntheticLpass.ts";
 import { makeLastPassDriver } from "./driver.ts";
@@ -54,9 +55,11 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))(
               ["status", "--color=never"],
             ],
           );
+          const runtimeEnvironment = yield* syntheticRuntimeEnvironment;
           for (const call of calls) {
             assert.strictEqual(call.stdinBytes, 0);
             assert.deepStrictEqual(call.env, {
+              ...runtimeEnvironment,
               LPASS_HOME: fixture.profile,
               LPASS_DISABLE_PINENTRY: "1",
               LANG: "C",
@@ -330,10 +333,12 @@ it.layer(Layer.merge(NodeServices.layer, NodeCrypto.layer))(
           ]);
           const prompts = yield* fixture.prompts;
           assert.lengthOf(prompts, 2);
+          const runtimeEnvironment = yield* syntheticRuntimeEnvironment;
           for (const prompt of prompts) {
             assert.deepStrictEqual(prompt.args, []);
             assert.strictEqual(prompt.stdinBytes, "GETPIN\n".length);
             assert.deepStrictEqual(prompt.env, {
+              ...runtimeEnvironment,
               LPASS_HOME: fixture.profile,
               LANG: "C",
               LC_ALL: "C",

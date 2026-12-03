@@ -31,6 +31,7 @@ import {
   syntheticPassword,
   syntheticUnusedValue,
   syntheticNativeAnswer,
+  syntheticRuntimeEnvironment,
 } from "../../../packages/secret-provider-lastpass/scripts/syntheticLpass.ts";
 import {
   lastPassDescriptor,
@@ -269,6 +270,7 @@ export const checkFederatedLastPass = Effect.gen(function* () {
   }
   const calls = yield* fixture.invocations;
   const prompts = yield* fixture.prompts;
+  const runtimeEnvironment = yield* syntheticRuntimeEnvironment;
   yield* check(() => {
     NodeAssert.ok(prompts.length >= 4);
     NodeAssert.equal(JSON.stringify(prompts).includes(syntheticNativeAnswer), false);
@@ -279,6 +281,7 @@ export const checkFederatedLastPass = Effect.gen(function* () {
       if (Object.hasOwn(call.env, "LPASS_PINENTRY")) {
         NodeAssert.ok(["show", "login"].includes(call.args[0] ?? ""));
         NodeAssert.deepStrictEqual(call.env, {
+          ...runtimeEnvironment,
           LPASS_HOME: fixture.profile,
           LANG: "C",
           LC_ALL: "C",
@@ -288,6 +291,7 @@ export const checkFederatedLastPass = Effect.gen(function* () {
         });
       } else {
         NodeAssert.deepStrictEqual(call.env, {
+          ...runtimeEnvironment,
           LPASS_HOME: fixture.profile,
           LPASS_DISABLE_PINENTRY: "1",
           LANG: "C",

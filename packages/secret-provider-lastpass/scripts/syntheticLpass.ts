@@ -2,6 +2,8 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import type { LastPassHostPolicy } from "../src/server/policy.ts";
 
@@ -10,6 +12,18 @@ export const syntheticPassword = "  synthetic-lastpass-password\n";
 export const syntheticUnusedValue = "synthetic-unused-item-field";
 export const syntheticNativeAnswer = "synthetic-native-answer";
 export const syntheticPromptReady = "SYNTHETIC_NATIVE_PROMPT_READY\n";
+
+// macOS can add this variable when Node starts, even with an empty spawn environment.
+export const syntheticRuntimeEnvironment = Effect.gen(function* () {
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  const encoding = yield* spawner.string(
+    ChildProcess.make(process.execPath, ["-p", "process.env.__CF_USER_TEXT_ENCODING ?? ''"], {
+      extendEnv: false,
+      env: {},
+    }),
+  );
+  return encoding.trim() ? { __CF_USER_TEXT_ENCODING: encoding.trim() } : {};
+});
 
 export interface SyntheticLastPassScenario {
   readonly version?: string;
