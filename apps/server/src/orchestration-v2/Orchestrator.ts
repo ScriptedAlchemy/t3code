@@ -32,7 +32,7 @@ import {
   ThreadPolicyRefusal,
   threadPolicyBindingOf,
   type ThreadPolicyBinding,
-  type ThreadPolicyWorkOwner,
+  ThreadPolicyWorkOwner,
   type ThreadPolicyHistoryInput,
   type ThreadPolicyState,
   type ThreadPolicyScope,
@@ -200,6 +200,7 @@ import * as ThreadPolicyRouting from "../plugins/ThreadPolicyRouting.ts";
 import * as ThreadPolicyContinuation from "../plugins/ThreadPolicyContinuation.ts";
 import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
 import * as ThreadPolicyPlanner from "../plugins/ThreadPolicyPlanner.ts";
+import { FEATURE_THREAD_RELATED_WORK_LIMIT } from "@t3tools/plugin-api/feature-thread-policy";
 import type * as DomainPlanner from "../plugins/DomainPlanner.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -740,6 +741,7 @@ function wakeWorkStartedAt(
 }
 
 const threadPullRequestLinksEqual = Schema.toEquivalence(Schema.NullOr(ThreadLinkedPullRequest));
+const sameThreadPolicyWorkOwner = Schema.toEquivalence(ThreadPolicyWorkOwner);
 
 /** Unfinished runs (including queued) or open requests block moving a thread to another project. */
 export function threadHasUnfinishedWork(records: {
@@ -2787,6 +2789,34 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       if (storedQueuedRun === undefined) {
         return;
       }
+      const ownedAdmission = yield* projectionStore
+        .assertThreadPolicyWork(storedQueuedRun, projection.thread)
+        .pipe(Effect.result);
+      if (Result.isFailure(ownedAdmission)) {
+        if (ownedAdmission.failure.reason === "unavailable") return;
+        yield* writeSystemEvents(
+          queuedRunCancellationEvents(projection, storedQueuedRun, yield* DateTime.now),
+        );
+        return true;
+      }
+      const ownerResolution =
+        ownedAdmission.success === undefined
+          ? undefined
+          : yield* resolveThreadPolicy(
+              ownedAdmission.success.id,
+              threadPolicyBindingOf(ownedAdmission.success),
+            ).pipe(Effect.result);
+      if (ownerResolution !== undefined && Result.isFailure(ownerResolution)) return;
+      const ownerPolicy = ownerResolution?.success;
+      if (
+        ownerPolicy !== undefined &&
+        storedQueuedRun.policyWork !== undefined &&
+        !ThreadPolicyRegistry.threadPolicyPinMatchesWorkOwner(
+          ownerPolicy,
+          storedQueuedRun.policyWork.owner,
+        )
+      )
+        return;
       const queuedMessage = projection.messages.find(
         (candidate) => candidate.id === storedQueuedRun.userMessageId,
       );
@@ -3634,7 +3664,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             request: { type: "provider-turn.start", runId: queuedRun.id },
           },
         ],
-        { threadPolicyPins: [{ threadId, pin: policy.success }] },
+        {
+          threadPolicyPins: [
+            { threadId, pin: policy.success },
+            ...(ownedAdmission.success === undefined || ownerPolicy === undefined
+              ? []
+              : [{ threadId: ownedAdmission.success.id, pin: ownerPolicy }]),
+          ],
+        },
       );
     },
     (effect, threadId, options?) =>
@@ -3648,12 +3685,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   // A provider failure hold leaves buffered wakes unheld, so a second pass starts the first one.
-  const startNextQueuedRun = (...args: Parameters<typeof startNextQueuedRunOnce>) =>
-    startNextQueuedRunOnce(...args).pipe(
-      Effect.flatMap((wakeLeftUnheld) =>
-        wakeLeftUnheld === true ? startNextQueuedRunOnce(args[0]) : Effect.void,
-      ),
-    );
+  const startNextQueuedRun = Effect.fn("Orchestrator.drainQueuedRuns")(function* (
+    ...args: Parameters<typeof startNextQueuedRunOnce>
+  ) {
+    let more = yield* startNextQueuedRunOnce(...args);
+    while (more === true) more = yield* startNextQueuedRunOnce(args[0]);
+  });
 
   // Under load a resumed provider can time out before taking the prompt; the restart still owes the turn.
   const retryContinuationStart = Effect.fn("Orchestrator.retryContinuationStart")(function* (
@@ -10621,6 +10658,16 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       } satisfies Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>;
       yield* dispatchMessage(childMessageCommand, events, effects);
 
+      if (policyWork !== undefined)
+        yield* Ref.update(events, (pending) =>
+          pending.map((event) =>
+            (event.type === "run.created" || event.type === "run.updated") &&
+            event.threadId === childThreadId
+              ? { ...event, payload: { ...event.payload, delegatedTaskId: taskNodeId } }
+              : event,
+          ),
+        );
+
       const childProjection = yield* getProjectionWithPendingEvents(childThreadId, events);
       const childRun = childProjection.runs[0];
       if (childRun === undefined) {
@@ -10772,8 +10819,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const now = message.createdAt;
     const adapter = yield* providerAdapters.get(run.providerInstanceId);
     const taskId = idAllocator.derive.delegatedTaskNode({ commandId: command.commandId });
+    const { policyOwnership: _policyOwnership, ...unownedOriginal } = original;
     const task: OrchestrationV2Subagent = {
-      ...original,
+      ...unownedOriginal,
       createdBy: command.createdBy,
       driver: adapter.driver,
       id: taskId,
@@ -13028,6 +13076,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         payload: updatedRun,
       });
     }
+    // The user replaced the policy's prompt, so the policy no longer controls this run.
+    if (queuedRun.policyWork !== undefined)
+      yield* emitEvent({
+        type: "run.policy-released",
+        threadId: command.threadId,
+        runId: queuedRun.id,
+        ...(queuedRun.rootNodeId === null ? {} : { nodeId: queuedRun.rootNodeId }),
+        providerInstanceId: queuedRun.providerInstanceId,
+        occurredAt: now,
+        payload: { runId: queuedRun.id },
+      });
     const editedAttachments =
       command.attachments === undefined ? {} : { attachments: command.attachments };
     const { followsThreadSelection: _followsThreadSelection, ...pinnedMessage } = queuedMessage;
@@ -16385,6 +16444,132 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }),
     );
 
+  const compilePolicyChildOperations = Effect.fn("Orchestrator.compilePolicyChildOperations")(
+    function* (input: {
+      readonly threadId: ThreadId;
+      readonly operations: ReadonlyArray<ThreadPolicyPlanner.PreparedRelatedWorkOperation>;
+      readonly events: Ref.Ref<Array<OrchestrationV2DomainEvent>>;
+      readonly effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>;
+    }) {
+      const refuse = (reason: ThreadPolicyRefusal["reason"]) =>
+        new ThreadPolicyRefusal({ threadId: input.threadId, reason });
+      for (const operation of input.operations) {
+        const { target } = operation.intent;
+        // The parent lock is held by admission; child intake takes that lock before this one.
+        yield* threadDispatch.withLock(
+          target.childThreadId,
+          Effect.gen(function* () {
+            const child = yield* getProjectionWithPendingEvents(
+              target.childThreadId,
+              input.events,
+              operation.type === "cancel"
+                ? { keepRunIds: [operation.runId], keepMessageId: operation.messageId }
+                : undefined,
+            );
+            if (operation.type === "cancel") {
+              const run = child.runs.find((candidate) => candidate.id === operation.runId);
+              const work = run?.policyWork;
+              if (
+                run === undefined ||
+                work === undefined ||
+                run.userMessageId !== operation.messageId ||
+                work.parentThreadId !== input.threadId ||
+                work.parentRunId !== target.parentRunId ||
+                work.taskId !== target.taskId ||
+                work.key !== operation.intent.key ||
+                !sameThreadPolicyWorkOwner(work.owner, operation.owner)
+              )
+                return yield* refuse("invalid-decision");
+              if (run.status !== "queued") return yield* refuse("busy");
+              yield* projectionStore.assertThreadPolicyWork(run, child.thread);
+              yield* dispatchQueuedRunCancel(
+                {
+                  type: "queued-run.cancel",
+                  commandId: operation.commandId,
+                  threadId: target.childThreadId,
+                  runId: operation.runId,
+                },
+                input.events,
+              );
+              return;
+            }
+
+            if (child.runs.some((run) => run.status === "queued" && run.queueHeld === true))
+              return yield* refuse("busy");
+            const messageId = idAllocator.derive.delegatedTaskMessage({
+              commandId: operation.commandId,
+            });
+            const existing = yield* projectionStore.getThreadRecords(
+              target.childThreadId,
+              ["messages"],
+              { messageIds: [messageId] },
+            );
+            if (existing.messages.length !== 0) return yield* refuse("invalid-decision");
+            const parent = yield* projectionStore.getThread(input.threadId);
+            if (exceededDispatchModeLimit(parent, child.thread) !== undefined)
+              return yield* refuse("invalid-decision");
+            const command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> =
+              {
+                type: "message.dispatch",
+                commandId: operation.commandId,
+                threadId: target.childThreadId,
+                messageId,
+                text: operation.intent.text,
+                attachments: [],
+                modelSelection: child.thread.modelSelection,
+                dispatchMode: { type: "queue_after_active" },
+                senderThreadId: input.threadId,
+                createdBy: "agent",
+                creationSource: "server",
+              };
+            yield* refuseAboveDispatchModeLimit(command, target.childThreadId, child.thread);
+            yield* dispatchMessage(command, input.events, input.effects);
+            const created = (yield* Ref.get(input.events)).findLast(
+              (event) =>
+                event.type === "run.created" &&
+                event.threadId === target.childThreadId &&
+                event.payload.userMessageId === messageId,
+            );
+            if (created?.type !== "run.created") return yield* refuse("invalid-decision");
+            if (created.payload.status !== "queued") return yield* refuse("busy");
+            const run = {
+              ...created.payload,
+              delegatedTaskId: target.taskId,
+              policyWork: { ...operation.policyWork, queuedOrdinal: created.payload.ordinal },
+            };
+            yield* projectionStore.assertThreadPolicyWork(run, child.thread);
+            // Provenance is immutable once inserted, so stamp the first event in the transaction.
+            yield* Ref.update(input.events, (pending) =>
+              pending.map((event) =>
+                (event.type === "run.created" || event.type === "run.updated") &&
+                event.threadId === target.childThreadId &&
+                event.payload.id === run.id
+                  ? {
+                      ...event,
+                      payload: {
+                        ...event.payload,
+                        delegatedTaskId: run.delegatedTaskId,
+                        policyWork: run.policyWork,
+                      },
+                    }
+                  : event,
+              ),
+            );
+            yield* refuseAboveRuntimeModeCeiling(command, yield* Ref.get(input.events));
+          }),
+        );
+      }
+    },
+    (effect, input) =>
+      effect.pipe(
+        Effect.mapError(
+          (cause) =>
+            threadPolicyRefusalCause(cause) ??
+            new ThreadPolicyRefusal({ threadId: input.threadId, reason: "invalid-decision" }),
+        ),
+      ),
+  );
+
   const augmentThreadRouting = Effect.fn("Orchestrator.augmentThreadRouting")(function* (
     command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }>,
     pin: ThreadPolicyRegistry.ThreadPolicyPin,
@@ -16427,6 +16612,25 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       coreRevisions,
       logicalTime: DateTime.formatIso(message.updatedAt),
     });
+    // Count the owned work the way the next snapshot reads it, so a plan cannot open more than
+    // the plugin can later be shown. A thread created in this plan holds nothing yet.
+    const parentCreatedInPlan = (yield* Ref.get(events)).some(
+      (event) => event.type === "thread.created" && event.threadId === command.threadId,
+    );
+    const ownedWorkCount = parentCreatedInPlan
+      ? 0
+      : (yield* projectionStore
+          .getThreadRecords(command.threadId, ["subagents"], {
+            subagentPolicyOwner: {
+              pluginId: pin.binding.kind.pluginId,
+              domainId: routing.declaration.domainId,
+              kindLocalId: pin.binding.kind.localId,
+              kindContractVersion: pin.binding.kind.contractVersion,
+              bindingRevision: pin.binding.revision,
+            },
+            subagentLimit: FEATURE_THREAD_RELATED_WORK_LIMIT + 1,
+          })
+          .pipe(mapDispatchError(command))).subagents.length;
     const relatedWork = yield* Effect.try({
       try: () =>
         ThreadPolicyPlanner.prepareRelatedWork({
@@ -16435,6 +16639,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           threadId: command.threadId,
           parentRunId: parentRun.id,
           intents: domainPlan.write.plan.intents,
+          ownedWorkCount,
           subagents: projection.subagents,
         }),
       catch: () =>
@@ -16509,6 +16714,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ),
       );
     }
+    yield* compilePolicyChildOperations({
+      threadId: command.threadId,
+      operations: domainPlan.relatedWorkOperations,
+      events,
+      effects,
+    });
     yield* Ref.update(events, (pending) => [...pending, ...domainPlan.events]);
     yield* Ref.update(effects, (pending) => [
       ...pending.map((effect) => ({ ...effect, commandId: command.commandId })),
@@ -18294,8 +18505,8 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       const isCurrent = prepared.type === "refused" ? prepared.isCurrent : prepared.plan.isCurrent;
 
-      // This slice admits only the same ordinary thread. Subagent follow-ups need the parent's
-      // delegated-task lifecycle and are refused above, before invoking plugin code.
+      // The source must be an ordinary thread. Owned child operations are admitted separately
+      // under its parent lock, without invoking the child's inbound routing policy.
       return yield* messageIntake.withLock(
         threadId,
         threadDispatch.withLock(
@@ -18343,6 +18554,14 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               if (followupRunId === undefined) return yield* refuse("invalid-decision");
             }
             const plan = prepared.type === "refused" ? undefined : prepared.plan;
+            if (plan !== undefined) {
+              yield* compilePolicyChildOperations({
+                threadId,
+                operations: plan.relatedWorkOperations,
+                events,
+                effects,
+              });
+            }
             const committed = yield* eventSink.commitCommand({
               commandId: claim.commandId,
               threadId,
@@ -18358,7 +18577,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               },
               threadPolicyPins: [{ threadId, pin }],
               events: [...(yield* Ref.get(events)), ...(plan?.events ?? [])],
-              effects: [...(yield* Ref.get(effects)), ...(plan?.effects ?? [])],
+              effects: [
+                ...(yield* Ref.get(effects)).map((effect) => ({
+                  ...effect,
+                  commandId: claim.commandId,
+                })),
+                ...(plan?.effects ?? []),
+              ],
             });
             if (
               !committed.committed ||

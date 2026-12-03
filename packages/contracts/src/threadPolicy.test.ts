@@ -6,6 +6,8 @@ import {
   ThreadPolicyBinding,
   ThreadPolicyHistoryInput,
   ThreadPolicyWorkOwner,
+  ThreadPolicyRunWork,
+  ThreadPolicyWorkTarget,
   threadPolicyBindingOf,
   threadPolicySummaryOf,
 } from "./threadPolicy.ts";
@@ -25,6 +27,43 @@ const decodeDeclaration = Schema.decodeUnknownSync(ThreadKindDeclaration, {
 });
 
 describe("thread policy wire compatibility", () => {
+  it("round-trips exact owned-work targets and host run provenance without admitting guessed ownership", () => {
+    const target = {
+      parentRunId: "parent-run",
+      taskId: "task",
+      childThreadId: "child",
+      key: "review",
+    };
+    const decodeTarget = Schema.decodeUnknownSync(ThreadPolicyWorkTarget, {
+      onExcessProperty: "error",
+    });
+    expect(decodeTarget(target)).toEqual(target);
+    expect(() => decodeTarget({ key: target.key })).toThrow();
+    const provenance = {
+      parentThreadId: "parent",
+      parentRunId: target.parentRunId,
+      taskId: target.taskId,
+      owner: {
+        pluginId: "fixture.policy",
+        domainId: "review",
+        kindLocalId: "review",
+        kindContractVersion: "1",
+        bindingRevision: 2,
+        key: target.key,
+      },
+      key: "follow-up",
+      commandId: "source-command",
+      queuedOrdinal: 2,
+    };
+    const decode = Schema.decodeUnknownSync(ThreadPolicyRunWork, { onExcessProperty: "error" });
+    const codec = Schema.fromJsonString(ThreadPolicyRunWork);
+    expect(Schema.decodeSync(codec)(Schema.encodeSync(codec)(decode(provenance)))).toEqual(
+      provenance,
+    );
+    expect(() => decode({ ...provenance, owner: undefined })).toThrow();
+    expect(() => decode({ ...provenance, key: "../other" })).toThrow();
+    expect(() => decode({ ...provenance, threadId: "arbitrary-child" })).toThrow();
+  });
   it("decodes retained ordinary thread events without changing their kind identity", () => {
     const payload = {
       id: "legacy-thread",

@@ -8,6 +8,9 @@ import {
   ThreadPolicyBinding,
   ThreadPolicyHistoryEntry,
   ThreadPolicyRefusal,
+  ThreadPolicyWorkOwner,
+  ThreadPolicyRunWork,
+  BUILTIN_CHAT_POLICY_BINDING,
   type ThreadPolicyHistoryInput,
   type ThreadPolicyHistoryPage,
 } from "@t3tools/contracts";
@@ -386,6 +389,8 @@ export interface ProjectionRuntimeResponseContext {
 const PROMPT_NARROWING_BLOCKING_FILTERS = [
   "runIds",
   "runStatuses",
+  "runPolicyWork",
+  "runLimit",
   "latestRunLimit",
   "turnItemRunId",
   "turnItemRunIds",
@@ -410,6 +415,13 @@ export interface ProjectionRecordFilter {
   readonly turnItemRunIds?: ReadonlyArray<RunId | null>;
   readonly turnItemNodeIds?: ReadonlyArray<NodeId>;
   readonly runIds?: ReadonlyArray<RunId>;
+  readonly runPolicyWork?: {
+    readonly parentThreadId: ThreadId;
+    readonly parentRunId: RunId;
+    readonly taskId: NodeId;
+    readonly owner: ThreadPolicyWorkOwner;
+  };
+  readonly runLimit?: number;
   /** Without `includeLatestRun`, reads through a status index and sorts the matches, so keep it to statuses few runs hold. */
   readonly runStatuses?: ReadonlyArray<OrchestrationV2Run["status"]>;
   /** Keeps the thread's highest-ordinal run even when `runStatuses` excludes it. */
@@ -426,6 +438,8 @@ export interface ProjectionRecordFilter {
   readonly subagentIds?: ReadonlyArray<NodeId>;
   readonly subagentRunIds?: ReadonlyArray<RunId>;
   readonly subagentChildThreadIds?: ReadonlyArray<ThreadId>;
+  readonly subagentPolicyOwner?: Omit<ThreadPolicyWorkOwner, "key">;
+  readonly subagentLimit?: number;
   readonly nodeIds?: ReadonlyArray<NodeId>;
   readonly turnItemRequestIds?: ReadonlyArray<RuntimeRequestId>;
   readonly turnItemTypes?: ReadonlyArray<OrchestrationV2TurnItem["type"]>;
@@ -707,6 +721,10 @@ export interface ProjectionStoreV2Shape {
     threadId: ThreadId,
     expectedBindingRevision: number,
   ) => Effect.Effect<ThreadPolicyBinding, ProjectionStoreV2Error | ThreadPolicyRefusal>;
+  readonly assertThreadPolicyWork: (
+    run: OrchestrationV2Run,
+    childThread: OrchestrationV2AppThread,
+  ) => Effect.Effect<OrchestrationV2AppThread | undefined, ThreadPolicyRefusal>;
   /** Like getThread, but a missing thread is null, so an expected miss is not an error span. */
   readonly findThread: (
     threadId: ThreadId,
@@ -1024,8 +1042,14 @@ function preserveRunRecordedFields(
   next: OrchestrationV2Run,
 ): OrchestrationV2Run {
   if (current === undefined) return next;
+  const { policyWork: _policyWork, ...unowned } = next;
   return {
-    ...next,
+    ...unowned,
+    ...(current.threadId === next.threadId &&
+    current.userMessageId === next.userMessageId &&
+    current.policyWork !== undefined
+      ? { policyWork: current.policyWork }
+      : {}),
     ...(next.delegatedCompletion === undefined && current.delegatedCompletion !== undefined
       ? { delegatedCompletion: current.delegatedCompletion }
       : {}),
@@ -1045,10 +1069,21 @@ function preserveCompletionDelivery(
   current: OrchestrationV2Subagent | undefined,
   next: OrchestrationV2Subagent,
 ): OrchestrationV2Subagent {
-  if (next.completionDelivery !== undefined || current?.completionDelivery === undefined) {
-    return next;
-  }
-  return { ...next, completionDelivery: current.completionDelivery };
+  if (current === undefined) return next;
+  const { policyOwnership: _policyOwnership, ...unowned } = next;
+  return {
+    ...unowned,
+    ...(current.threadId === next.threadId &&
+    current.runId === next.runId &&
+    current.childThreadId === next.childThreadId &&
+    current.origin === next.origin &&
+    current.policyOwnership !== undefined
+      ? { policyOwnership: current.policyOwnership }
+      : {}),
+    ...(next.completionDelivery === undefined && current.completionDelivery !== undefined
+      ? { completionDelivery: current.completionDelivery }
+      : {}),
+  };
 }
 
 export function emptyProjection(
@@ -1183,6 +1218,15 @@ export function applyToProjection(
         runs: base.runs.map((run) =>
           run.id === event.payload.runId ? { ...run, output: event.payload.output } : run,
         ),
+      };
+    case "run.policy-released":
+      return {
+        ...base,
+        runs: base.runs.map((run) => {
+          if (run.id !== event.payload.runId) return run;
+          const { policyWork: _policyWork, ...released } = run;
+          return released;
+        }),
       };
     case "run-attempt.created":
     case "run-attempt.updated":
@@ -1407,6 +1451,9 @@ const shellIndexLineage = (row: {
 });
 
 const encodeIdList = Schema.encodeSync(Schema.fromJsonString(Schema.Array(Schema.String)));
+const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
+const policyOwnersEqual = Schema.toEquivalence(ThreadPolicyWorkOwner);
+const runPolicyWorkEqual = Schema.toEquivalence(ThreadPolicyRunWork);
 
 // Empty filters still scan SQLite rows; short-circuit them, including turnItemTypes: [].
 const matchesNothing = (...filters: ReadonlyArray<ReadonlyArray<unknown> | undefined>) =>
@@ -2539,6 +2586,40 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         ELSE ${payload}
       END
     `;
+    const keepRecordedRunPolicy = (payload: Statement.Fragment) => sql`
+      CASE
+        WHEN orchestration_v2_projection_runs.thread_id = excluded.thread_id
+          AND json_extract(orchestration_v2_projection_runs.payload_json, '$.userMessageId')
+            IS json_extract(excluded.payload_json, '$.userMessageId')
+          AND json_type(orchestration_v2_projection_runs.payload_json, '$.policyWork') IS NOT NULL
+        THEN json_set(${payload}, '$.policyWork',
+          json_extract(orchestration_v2_projection_runs.payload_json, '$.policyWork'))
+        ELSE json_remove(${payload}, '$.policyWork')
+      END
+    `;
+    const keepRecordedSubagentPolicy = (payload: Statement.Fragment) => sql`
+      CASE
+        WHEN orchestration_v2_projection_subagents.thread_id = excluded.thread_id
+          AND orchestration_v2_projection_subagents.run_id IS excluded.run_id
+          AND orchestration_v2_projection_subagents.child_thread_id IS excluded.child_thread_id
+          AND orchestration_v2_projection_subagents.origin = excluded.origin
+          AND json_type(orchestration_v2_projection_subagents.payload_json, '$.policyOwnership') IS NOT NULL
+        THEN json_set(${payload}, '$.policyOwnership',
+          json_extract(orchestration_v2_projection_subagents.payload_json, '$.policyOwnership'))
+        ELSE json_remove(${payload}, '$.policyOwnership')
+      END
+    `;
+    const policyOwnerMatches = (
+      payload: Statement.Fragment,
+      path: string,
+      owner: Omit<ThreadPolicyWorkOwner, "key">,
+    ) => sql`
+      json_extract(${payload}, ${`${path}.pluginId`}) = ${owner.pluginId}
+      AND json_extract(${payload}, ${`${path}.domainId`}) = ${owner.domainId}
+      AND json_extract(${payload}, ${`${path}.kindLocalId`}) = ${owner.kindLocalId}
+      AND json_extract(${payload}, ${`${path}.kindContractVersion`}) = ${owner.kindContractVersion}
+      AND json_extract(${payload}, ${`${path}.bindingRevision`}) = ${owner.bindingRevision}
+    `;
 
     type TimelineIndexItem = Pick<
       OrchestrationV2TurnItem,
@@ -2810,13 +2891,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 status = excluded.status,
                 requested_at = excluded.requested_at,
                 completed_at = excluded.completed_at,
-                payload_json = ${keepRecordedRunOutput(
-                  keepRecordedRunField(
+                payload_json = ${keepRecordedRunPolicy(
+                  keepRecordedRunOutput(
                     keepRecordedRunField(
-                      keepRecordedRunField(sql`excluded.payload_json`, "$.delegatedCompletion"),
-                      "$.restartCancelledBackgroundWork",
+                      keepRecordedRunField(
+                        keepRecordedRunField(sql`excluded.payload_json`, "$.delegatedCompletion"),
+                        "$.restartCancelledBackgroundWork",
+                      ),
+                      "$.explicitQueue",
                     ),
-                    "$.explicitQueue",
                   ),
                 )}
             `;
@@ -2844,6 +2927,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               yield* sql`
               UPDATE orchestration_v2_projection_runs
               SET payload_json = json_set(payload_json, '$.output', json(${outputJson}))
+              WHERE run_id = ${event.payload.runId} AND thread_id = ${event.threadId}
+            `;
+              break;
+            }
+            case "run.policy-released": {
+              // Only this field changes, so a concurrent lifecycle write is never regressed.
+              yield* sql`
+              UPDATE orchestration_v2_projection_runs
+              SET payload_json = json_remove(payload_json, '$.policyWork')
               WHERE run_id = ${event.payload.runId} AND thread_id = ${event.threadId}
             `;
               break;
@@ -3001,7 +3093,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   excluded.completion_delivery_state,
                   orchestration_v2_projection_subagents.completion_delivery_state
                 ),
-                payload_json = CASE
+                payload_json = ${keepRecordedSubagentPolicy(sql`CASE
                   WHEN json_type(excluded.payload_json, '$.completionDelivery') IS NULL
                     AND json_type(orchestration_v2_projection_subagents.payload_json, '$.completionDelivery') IS NOT NULL
                   THEN json_set(
@@ -3013,7 +3105,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     )
                   )
                   ELSE excluded.payload_json
-                END
+                END`)}
             `;
               break;
             }
@@ -4369,6 +4461,16 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             )} = ${threadId}
               ${filter?.runIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.runIds)}))`}
               ${
+                filter?.runPolicyWork === undefined
+                  ? sql``
+                  : sql`AND
+                json_extract(payload_json, '$.policyWork.parentThreadId') = ${filter.runPolicyWork.parentThreadId}
+                AND json_extract(payload_json, '$.policyWork.parentRunId') = ${filter.runPolicyWork.parentRunId}
+                AND json_extract(payload_json, '$.policyWork.taskId') = ${filter.runPolicyWork.taskId}
+                AND json_extract(payload_json, '$.policyWork.owner.key') = ${filter.runPolicyWork.owner.key}
+                AND ${policyOwnerMatches(sql`payload_json`, "$.policyWork.owner", filter.runPolicyWork.owner)}`
+              }
+              ${
                 filter?.latestRunLimit !== undefined
                   ? sql`AND run_id IN (
                       SELECT run_id FROM (
@@ -4425,6 +4527,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     ))
                     ORDER BY ordinal ASC`
               }
+              ${filter?.runLimit === undefined ? sql`` : sql`LIMIT ${filter.runLimit}`}
           `
               : sql<PayloadRow>`
             SELECT payload_json FROM orchestration_v2_projection_runs
@@ -4551,6 +4654,24 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               ${filter?.subagentChildThreadIds === undefined ? sql`` : sql`AND child_thread_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentChildThreadIds)}))`}
               ${filter?.subagentRunIds === undefined ? sql`` : sql`AND run_id IN (SELECT value FROM json_each(${encodeIdList(filter.subagentRunIds)}))`}
               ${
+                filter?.subagentPolicyOwner === undefined
+                  ? sql``
+                  : sql`AND
+                subagent.origin = 'app_owned' AND subagent.child_thread_id IS NOT NULL
+                AND subagent.run_id IS NOT NULL AND subagent.status IN ('idle', 'pending', 'running', 'waiting')
+                AND subagent.completed_at IS NULL
+                AND json_extract(subagent.payload_json, '$.result') IS NULL
+                AND json_extract(subagent.payload_json, '$.cancelledRunId') IS NULL
+                AND json_extract(subagent.payload_json, '$.remoteChild') IS NULL
+                AND ${policyOwnerMatches(sql`subagent.payload_json`, "$.policyOwnership", filter.subagentPolicyOwner)}
+                AND NOT EXISTS (
+                  SELECT 1 FROM plugin_thread_policy_stop_fences AS fence
+                  JOIN orchestration_v2_projection_runs AS parent_run ON parent_run.thread_id = fence.thread_id
+                  WHERE fence.thread_id = subagent.thread_id AND parent_run.run_id = subagent.run_id
+                    AND parent_run.ordinal <= fence.stopped_run_ordinal
+                )`
+              }
+              ${
                 filter?.omitSettledSubagents === true
                   ? sql`AND subagent.rowid IN (${unsettledSubagentRowids(threadId)})`
                   : filter?.omitSettledSubagents !== undefined
@@ -4561,6 +4682,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                     : sql``
               }
             ORDER BY COALESCE(started_at, ''), subagent_id ASC
+              ${filter?.subagentLimit === undefined ? sql`` : sql`LIMIT ${filter.subagentLimit}`}
           `
               : sql<PayloadRow>`
             SELECT payload_json FROM orchestration_v2_projection_subagents
@@ -6361,6 +6483,122 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           return binding;
         },
       );
+
+    const assertThreadPolicyWork: ProjectionStoreV2Shape["assertThreadPolicyWork"] = Effect.fn(
+      "ProjectionStore.assertThreadPolicyWork",
+    )(
+      function* (run, childThread) {
+        const work = run.policyWork;
+        if (work === undefined) return undefined;
+        const refusal = new ThreadPolicyRefusal({
+          threadId: childThread.id,
+          reason: "stale-decision",
+        });
+        const rows = yield* sql<{
+          readonly parent_json: string;
+          readonly child_json: string;
+          readonly task_json: string;
+          readonly source_json: string;
+          readonly execution_json: string | null;
+          readonly parent_stop: number;
+          readonly child_stop: number;
+        }>`
+          SELECT parent.payload_json AS parent_json, child.payload_json AS child_json,
+            task.payload_json AS task_json, source.payload_json AS source_json,
+            execution.payload_json AS execution_json,
+            COALESCE(parent_fence.stopped_run_ordinal, 0) AS parent_stop,
+            COALESCE(child_fence.stopped_run_ordinal, 0) AS child_stop
+          FROM orchestration_v2_projection_threads AS parent
+          JOIN orchestration_v2_projection_threads AS child ON child.thread_id = ${childThread.id}
+          JOIN orchestration_v2_projection_subagents AS task
+            ON task.thread_id = parent.thread_id AND task.subagent_id = ${work.taskId}
+          JOIN orchestration_v2_projection_runs AS source
+            ON source.thread_id = parent.thread_id AND source.run_id = ${work.parentRunId}
+          LEFT JOIN orchestration_v2_projection_runs AS execution ON execution.run_id = ${run.id}
+          LEFT JOIN plugin_thread_policy_stop_fences AS parent_fence ON parent_fence.thread_id = parent.thread_id
+          LEFT JOIN plugin_thread_policy_stop_fences AS child_fence ON child_fence.thread_id = child.thread_id
+          WHERE parent.thread_id = ${work.parentThreadId}
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_turn_items AS interruption
+              WHERE interruption.thread_id = parent.thread_id AND interruption.run_id = source.run_id
+                AND interruption.type = 'run_interrupt_request'
+            )
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_v2_projection_turn_items AS interruption
+              WHERE interruption.thread_id = child.thread_id AND interruption.run_id = ${run.id}
+                AND interruption.type = 'run_interrupt_request'
+            )
+        `;
+        const row = rows[0];
+        if (row === undefined) return yield* refusal;
+        const parent = yield* decodeThreadPayload(row.parent_json);
+        const child = yield* decodeThreadPayload(row.child_json);
+        const task = yield* decodeSubagentPayload(row.task_json);
+        const source = yield* decodeRunPayload(row.source_json);
+        const execution =
+          row.execution_json === null ? undefined : yield* decodeRunPayload(row.execution_json);
+        const binding = threadPolicyBindingOf(parent);
+        const kind = threadPolicyBindingOf(child).kind;
+        const builtin = BUILTIN_CHAT_POLICY_BINDING.kind;
+        if (
+          parent.id === child.id ||
+          run.threadId !== child.id ||
+          child.projectId !== childThread.projectId ||
+          parent.projectId !== child.projectId ||
+          parent.deletedAt !== null ||
+          parent.archivedAt !== null ||
+          parent.settledOverride === "settled" ||
+          child.deletedAt !== null ||
+          child.archivedAt !== null ||
+          child.settledOverride === "settled" ||
+          child.lineage.parentThreadId !== parent.id ||
+          child.lineage.relationshipToParent !== "subagent" ||
+          child.forkedFrom?.type !== "node" ||
+          child.forkedFrom.nodeId !== task.id ||
+          kind.pluginId !== builtin.pluginId ||
+          kind.localId !== builtin.localId ||
+          kind.contractVersion !== builtin.contractVersion ||
+          task.origin !== "app_owned" ||
+          task.remoteChild !== undefined ||
+          task.childThreadId !== child.id ||
+          task.runId !== source.id ||
+          task.result !== null ||
+          task.completedAt !== null ||
+          task.cancelledRunId !== undefined ||
+          !["idle", "pending", "running", "waiting"].includes(task.status) ||
+          task.policyOwnership === undefined ||
+          !policyOwnersEqual(task.policyOwnership, work.owner) ||
+          run.delegatedTaskId !== task.id ||
+          ["queued", "interrupted", "cancelled", "failed", "rolled_back"].includes(source.status) ||
+          (source.delegatedCompletion !== undefined &&
+            source.delegatedCompletion.disposition !== "open") ||
+          binding.revision !== work.owner.bindingRevision ||
+          binding.kind.pluginId !== work.owner.pluginId ||
+          binding.kind.localId !== work.owner.kindLocalId ||
+          binding.kind.contractVersion !== work.owner.kindContractVersion ||
+          row.parent_stop >= source.ordinal ||
+          row.child_stop >= work.queuedOrdinal ||
+          (execution !== undefined &&
+            (execution.threadId !== child.id ||
+              execution.userMessageId !== run.userMessageId ||
+              ["completed", "failed", "interrupted", "cancelled", "rolled_back"].includes(
+                execution.status,
+              ) ||
+              execution.policyWork === undefined ||
+              !runPolicyWorkEqual(execution.policyWork, work)))
+        )
+          return yield* refusal;
+        return parent;
+      },
+      (effect, _run, childThread) =>
+        effect.pipe(
+          Effect.mapError((error) =>
+            isThreadPolicyRefusal(error)
+              ? error
+              : new ThreadPolicyRefusal({ threadId: childThread.id, reason: "unavailable" }),
+          ),
+        ),
+    );
 
     const findThread: ProjectionStoreV2Shape["findThread"] = Effect.fn(
       "ProjectionStore.findThread",
@@ -10438,6 +10676,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       getThread: readOnReader(getThread),
       getThreadPolicyHistory: readOnReader(getThreadPolicyHistory),
       assertThreadPolicyRebindAllowed: readOnReader(assertThreadPolicyRebindAllowed),
+      assertThreadPolicyWork: readOnReader(assertThreadPolicyWork),
       findThread: readOnReader(findThread),
       getSettlementCandidates: readOnReader(getSettlementCandidates),
       getThreadsWithPullRequests: readOnReader(getThreadsWithPullRequests),

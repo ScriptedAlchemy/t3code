@@ -1,12 +1,19 @@
 import {
   CommandId,
+  ThreadPolicyRefusal,
+  type MessageId,
   type OrchestrationV2Subagent,
   type RunId,
   type ThreadId,
   type ThreadPolicyBinding,
   type ThreadPolicyWorkOwner,
+  type ThreadPolicyRunWork,
 } from "@t3tools/contracts";
 import type { FeatureHostIntent } from "@t3tools/plugin-api/feature-domain";
+import {
+  FEATURE_THREAD_RELATED_WORK_LIMIT,
+  type FeatureThreadRelatedWorkSnapshot,
+} from "@t3tools/plugin-api/feature-thread-policy";
 
 import { stableId } from "./DomainPlanner.ts";
 
@@ -16,12 +23,129 @@ interface PreparedRelatedWork {
   readonly owner: ThreadPolicyWorkOwner;
 }
 
+export type PreparedRelatedWorkOperation =
+  | {
+      readonly type: "enqueue";
+      readonly intent: Extract<FeatureHostIntent, { readonly type: "related-work.enqueue" }>;
+      readonly commandId: CommandId;
+      readonly policyWork: Omit<ThreadPolicyRunWork, "queuedOrdinal">;
+    }
+  | {
+      readonly type: "cancel";
+      readonly intent: Extract<FeatureHostIntent, { readonly type: "related-work.cancel" }>;
+      readonly commandId: CommandId;
+      readonly owner: ThreadPolicyWorkOwner;
+      readonly runId: RunId;
+      readonly messageId: MessageId;
+    };
+
+function workOwner(
+  binding: ThreadPolicyBinding,
+  domainId: string,
+  key: string,
+): ThreadPolicyWorkOwner {
+  return {
+    pluginId: binding.kind.pluginId,
+    domainId,
+    kindLocalId: binding.kind.localId,
+    kindContractVersion: binding.kind.contractVersion,
+    bindingRevision: binding.revision,
+    key,
+  };
+}
+
+export function prepareRelatedWorkOperations(input: {
+  readonly binding: ThreadPolicyBinding;
+  readonly domainId: string;
+  readonly threadId: ThreadId;
+  readonly commandId: CommandId;
+  readonly intents: ReadonlyArray<FeatureHostIntent>;
+  readonly relatedWork: FeatureThreadRelatedWorkSnapshot;
+  readonly supportsRelatedWork: boolean;
+}): ReadonlyArray<PreparedRelatedWorkOperation> {
+  const operations: PreparedRelatedWorkOperation[] = [];
+  const keys = new Set<string>();
+  for (const intent of input.intents) {
+    if (intent.type !== "related-work.enqueue" && intent.type !== "related-work.cancel") continue;
+    const { target } = intent;
+    const key = JSON.stringify([target.taskId, intent.key]);
+    if (!input.supportsRelatedWork || keys.has(key))
+      throw new ThreadPolicyRefusal({ threadId: input.threadId, reason: "invalid-decision" });
+    keys.add(key);
+    const matches = input.relatedWork.filter(
+      (work) =>
+        work.target.parentRunId === target.parentRunId &&
+        work.target.taskId === target.taskId &&
+        work.target.childThreadId === target.childThreadId &&
+        work.target.key === target.key,
+    );
+    const work = matches[0];
+    if (matches.length !== 1 || work === undefined || target.childThreadId === input.threadId)
+      throw new ThreadPolicyRefusal({ threadId: input.threadId, reason: "invalid-decision" });
+    if (!["idle", "pending", "running", "waiting"].includes(work.status))
+      throw new ThreadPolicyRefusal({ threadId: input.threadId, reason: "busy" });
+    const owner = workOwner(input.binding, input.domainId, target.key);
+    const commandId = CommandId.make(
+      stableId(
+        "thread-policy-work-operation",
+        intent.type,
+        input.threadId,
+        target.parentRunId,
+        target.taskId,
+        target.childThreadId,
+        owner.pluginId,
+        owner.domainId,
+        owner.kindLocalId,
+        owner.kindContractVersion,
+        String(owner.bindingRevision),
+        owner.key,
+        intent.key,
+      ),
+    );
+    const executions = work.executions.filter((execution) => execution.key === intent.key);
+    if (intent.type === "related-work.enqueue") {
+      if (executions.length !== 0)
+        throw new ThreadPolicyRefusal({ threadId: input.threadId, reason: "invalid-decision" });
+      operations.push({
+        type: "enqueue",
+        intent,
+        commandId,
+        policyWork: {
+          parentThreadId: input.threadId,
+          parentRunId: target.parentRunId,
+          taskId: target.taskId,
+          owner,
+          key: intent.key,
+          commandId: input.commandId,
+        },
+      });
+      continue;
+    }
+    const execution = executions[0];
+    if (executions.length !== 1 || execution === undefined || execution.runId !== intent.runId)
+      throw new ThreadPolicyRefusal({ threadId: input.threadId, reason: "invalid-decision" });
+    if (execution.status !== "queued")
+      throw new ThreadPolicyRefusal({ threadId: input.threadId, reason: "busy" });
+    operations.push({
+      type: "cancel",
+      intent,
+      commandId,
+      owner,
+      runId: execution.runId,
+      messageId: execution.messageId,
+    });
+  }
+  return operations;
+}
+
 export function prepareRelatedWork(input: {
   readonly binding: ThreadPolicyBinding;
   readonly domainId: string;
   readonly threadId: ThreadId;
   readonly parentRunId: RunId;
   readonly intents: ReadonlyArray<FeatureHostIntent>;
+  /** Open owned subagents the parent already holds, counted the way the snapshot reads them. */
+  readonly ownedWorkCount: number;
   readonly subagents: ReadonlyArray<
     Pick<OrchestrationV2Subagent, "threadId" | "runId" | "origin" | "policyOwnership">
   >;
@@ -32,14 +156,7 @@ export function prepareRelatedWork(input: {
     if (intent.type !== "related-work.create") continue;
     if (keys.has(intent.key)) throw new Error("A policy plan repeats a related-work key.");
     keys.add(intent.key);
-    const owner: ThreadPolicyWorkOwner = {
-      pluginId: input.binding.kind.pluginId,
-      domainId: input.domainId,
-      kindLocalId: input.binding.kind.localId,
-      kindContractVersion: input.binding.kind.contractVersion,
-      bindingRevision: input.binding.revision,
-      key: intent.key,
-    };
+    const owner = workOwner(input.binding, input.domainId, intent.key);
     if (
       input.subagents.some((task) => {
         const current = task.policyOwnership;
@@ -77,5 +194,9 @@ export function prepareRelatedWork(input: {
       ),
     });
   }
+  // The next parent send builds its snapshot from at most FEATURE_THREAD_RELATED_WORK_LIMIT owned
+  // targets; admitting more would make every later send fail before the plugin runs.
+  if (input.ownedWorkCount + prepared.length > FEATURE_THREAD_RELATED_WORK_LIMIT)
+    throw new Error("A policy plan would open more owned work than the snapshot can hold.");
   return prepared;
 }

@@ -1,9 +1,15 @@
 import { describe, expect, it } from "@effect/vitest";
-import { RunId, ThreadId, type ThreadPolicyBinding } from "@t3tools/contracts";
-import { FeatureHostIntent } from "@t3tools/plugin-api/feature-domain";
-import * as Schema from "effect/Schema";
+import {
+  CommandId,
+  MessageId,
+  NodeId,
+  RunId,
+  ThreadId,
+  type ThreadPolicyBinding,
+} from "@t3tools/contracts";
+import type { FeatureThreadRelatedWork } from "@t3tools/plugin-api/feature-thread-policy";
 
-import { prepareRelatedWork } from "./ThreadPolicyPlanner.ts";
+import { prepareRelatedWork, prepareRelatedWorkOperations } from "./ThreadPolicyPlanner.ts";
 
 const binding: ThreadPolicyBinding = {
   kind: { pluginId: "fixture.policy", localId: "review", contractVersion: "1" },
@@ -17,21 +23,24 @@ const input = {
   threadId: ThreadId.make("policy-parent"),
   parentRunId: RunId.make("policy-parent-run"),
   intents: [{ type: "related-work.create", key: "review", task: "Review this change." }] as const,
+  ownedWorkCount: 0,
   subagents: [],
+};
+
+const expectedOwner = {
+  pluginId: "fixture.policy",
+  domainId: "review",
+  kindLocalId: "review",
+  kindContractVersion: "1",
+  bindingRevision: 1,
+  key: "review",
 };
 
 describe("thread policy related-work planning", () => {
   it("keeps command identities stable for a work episode and separates parent runs and bindings", () => {
     const first = prepareRelatedWork(input)[0]!;
     expect(prepareRelatedWork(input)[0]!.commandId).toBe(first.commandId);
-    expect(first.owner).toEqual({
-      pluginId: binding.kind.pluginId,
-      domainId: input.domainId,
-      kindLocalId: binding.kind.localId,
-      kindContractVersion: binding.kind.contractVersion,
-      bindingRevision: 1,
-      key: "review",
-    });
+    expect(first.owner).toEqual(expectedOwner);
     const variants = [
       { ...input, parentRunId: RunId.make("other-run") },
       { ...input, binding: { ...binding, revision: 2 } },
@@ -41,19 +50,26 @@ describe("thread policy related-work planning", () => {
     expect(new Set([first.commandId, ...variants]).size).toBe(variants.length + 1);
   });
 
+  it("refuses a plan that would open more owned work than the snapshot can hold", () => {
+    const many = (count: number) =>
+      Array.from({ length: count }, (_, index) => ({
+        type: "related-work.create" as const,
+        key: `review-${index}`,
+        task: "Review this change.",
+      }));
+    expect(prepareRelatedWork({ ...input, intents: many(31) })).toHaveLength(31);
+    expect(() => prepareRelatedWork({ ...input, intents: many(32) })).toThrow();
+    expect(prepareRelatedWork({ ...input, intents: many(1), ownedWorkCount: 30 })).toHaveLength(1);
+    expect(() => prepareRelatedWork({ ...input, intents: many(2), ownedWorkCount: 30 })).toThrow();
+    expect(prepareRelatedWork({ ...input, intents: [], ownedWorkCount: 31 })).toHaveLength(0);
+  });
+
   it("rejects duplicate keys only for the exact owned parent episode", () => {
     const task = {
       threadId: input.threadId,
       runId: input.parentRunId,
       origin: "app_owned" as const,
-      policyOwnership: {
-        pluginId: "fixture.policy",
-        domainId: "review",
-        kindLocalId: "review",
-        kindContractVersion: "1",
-        bindingRevision: 1,
-        key: "review",
-      },
+      policyOwnership: expectedOwner,
     };
     expect(() =>
       prepareRelatedWork({ ...input, intents: [...input.intents, ...input.intents] }),
@@ -72,14 +88,128 @@ describe("thread policy related-work planning", () => {
     ).toHaveLength(1);
   });
 
-  it("admits only the bounded creation intent and refuses unimplemented work actions", () => {
-    const decode = Schema.decodeUnknownSync(FeatureHostIntent);
-    expect(decode(input.intents[0])).toEqual(input.intents[0]);
-    expect(() => decode({ ...input.intents[0], task: " " })).toThrow();
-    expect(() => decode({ ...input.intents[0], task: "x".repeat(65_537) })).toThrow();
+  const target = {
+    parentRunId: input.parentRunId,
+    taskId: NodeId.make("owned-task"),
+    childThreadId: ThreadId.make("owned-child"),
+    key: "review",
+  };
+  const enqueue = {
+    type: "related-work.enqueue",
+    target,
+    key: "revision-one",
+    text: "Review the next change.",
+  } as const;
+  const work: FeatureThreadRelatedWork = { target, status: "running", executions: [] };
+  const operations = {
+    ...input,
+    commandId: CommandId.make("source-command"),
+    intents: [enqueue],
+    relatedWork: [work],
+    supportsRelatedWork: true,
+  };
+
+  it("derives stable execution IDs while preserving the source command as provenance", () => {
+    const first = prepareRelatedWorkOperations(operations)[0]!;
+    const second = prepareRelatedWorkOperations({
+      ...operations,
+      commandId: CommandId.make("different-source"),
+    })[0]!;
+    expect(first.type).toBe("enqueue");
+    expect(second.commandId).toBe(first.commandId);
+    if (first.type !== "enqueue" || second.type !== "enqueue")
+      throw new Error("Expected enqueue operations.");
+    expect(first.policyWork).toEqual({
+      parentThreadId: input.threadId,
+      parentRunId: target.parentRunId,
+      taskId: target.taskId,
+      owner: expectedOwner,
+      key: enqueue.key,
+      commandId: operations.commandId,
+    });
+    expect(second.policyWork.commandId).toBe("different-source");
+    expect(first.intent).toEqual(enqueue);
+    const changed = prepareRelatedWorkOperations({
+      ...operations,
+      intents: [{ ...enqueue, key: "revision-two" }],
+    })[0]!;
+    expect(changed.commandId).not.toBe(first.commandId);
+  });
+
+  it("refuses uncaptured targets, unsupported hosts, and reused execution keys", () => {
+    const existing = {
+      key: enqueue.key,
+      runId: RunId.make("queued-run"),
+      messageId: MessageId.make("queued-message"),
+      status: "queued" as const,
+    };
+    for (const invalid of [
+      { ...operations, supportsRelatedWork: false },
+      { ...operations, relatedWork: [] },
+      { ...operations, relatedWork: [work, work] },
+      { ...operations, intents: [enqueue, enqueue] },
+      { ...operations, relatedWork: [{ ...work, executions: [existing] }] },
+      ...[
+        { parentRunId: RunId.make("other-parent-run") },
+        { taskId: NodeId.make("other-task") },
+        { childThreadId: ThreadId.make("other-child") },
+        { key: "other-work" },
+      ].map((change) => ({
+        ...operations,
+        intents: [{ ...enqueue, target: { ...target, ...change } }],
+      })),
+    ])
+      expect(() => prepareRelatedWorkOperations(invalid)).toThrowError(
+        expect.objectContaining({ _tag: "ThreadPolicyRefusal", reason: "invalid-decision" }),
+      );
+  });
+
+  it("cancels only the exact captured queued execution and uses a separate operation ID", () => {
+    const execution = {
+      key: enqueue.key,
+      runId: RunId.make("queued-run"),
+      messageId: MessageId.make("queued-message"),
+      status: "queued" as const,
+    };
+    const cancel = {
+      type: "related-work.cancel",
+      target,
+      key: enqueue.key,
+      runId: execution.runId,
+    } as const;
+    const cancellation = {
+      ...operations,
+      intents: [cancel],
+      relatedWork: [{ ...work, executions: [execution] }],
+    };
+    const prepared = prepareRelatedWorkOperations(cancellation)[0]!;
+    expect(prepared).toMatchObject({
+      type: "cancel",
+      runId: execution.runId,
+      messageId: execution.messageId,
+      owner: expectedOwner,
+    });
+    expect(prepared.commandId).not.toBe(prepareRelatedWorkOperations(operations)[0]!.commandId);
     expect(() =>
-      decode({ type: "related-work.enqueue", key: "review", text: "More work" }),
-    ).toThrow();
-    expect(() => decode({ type: "related-work.cancel", key: "review" })).toThrow();
+      prepareRelatedWorkOperations({
+        ...cancellation,
+        intents: [{ ...cancel, runId: RunId.make("unrelated-run") }],
+      }),
+    ).toThrowError(expect.objectContaining({ reason: "invalid-decision" }));
+    for (const status of [
+      "preparing",
+      "starting",
+      "running",
+      "waiting",
+      "completed",
+      "failed",
+      "interrupted",
+    ] as const)
+      expect(() =>
+        prepareRelatedWorkOperations({
+          ...cancellation,
+          relatedWork: [{ ...work, executions: [{ ...execution, status }] }],
+        }),
+      ).toThrowError(expect.objectContaining({ _tag: "ThreadPolicyRefusal", reason: "busy" }));
   });
 });

@@ -7,6 +7,7 @@ import {
   CommandId,
   EnvironmentId,
   EventId,
+  NodeId,
   ProjectId,
   ProviderInstanceId,
   RunId,
@@ -353,6 +354,31 @@ const readOutcome = Effect.fn("DomainCommitTest.readOutcome")(function* (...comm
   };
 });
 
+const persistedRows = Effect.gen(function* () {
+  const sql = yield* SqlClient.SqlClient;
+  return {
+    aggregates:
+      yield* sql`SELECT * FROM plugin_domain_aggregates ORDER BY plugin_id, domain_id, thread_id`,
+    receipts:
+      yield* sql`SELECT * FROM plugin_domain_commands ORDER BY plugin_id, domain_id, command_id`,
+    observations: yield* sql`SELECT * FROM plugin_domain_events ORDER BY cursor`,
+    relations:
+      yield* sql`SELECT * FROM plugin_domain_relations ORDER BY plugin_id, domain_id, thread_id, local_id`,
+    revisions: yield* sql`SELECT * FROM plugin_domain_core_revisions ORDER BY thread_id`,
+    outbox: yield* sql`SELECT * FROM orchestration_v2_effect_outbox ORDER BY effect_id`,
+    events: yield* sql`SELECT * FROM orchestration_events ORDER BY sequence`,
+    items: yield* sql`SELECT * FROM orchestration_v2_projection_turn_items ORDER BY turn_item_id`,
+    positions:
+      yield* sql`SELECT * FROM orchestration_v2_turn_item_positions ORDER BY thread_id, turn_item_id`,
+  };
+});
+
+const readRoutingOutcome = Effect.fn("DomainCommitTest.readRoutingOutcome")(function* (
+  commandId: CommandId,
+) {
+  return { outcome: yield* readOutcome(commandId), rows: yield* persistedRows };
+});
+
 const claimTask = (workerId = "domain-worker") =>
   Effect.gen(function* () {
     const outbox = yield* EffectOutbox.EffectOutboxV2;
@@ -527,10 +553,40 @@ describe("domain command transactions", () => {
             },
           }),
         ).toThrow();
-        const before = yield* readOutcome(commandId);
+        expect(() =>
+          DomainPlanner.compile({
+            registration,
+            snapshot,
+            thread: thread(threadId),
+            coreRevisions: plan.write.coreRevisions,
+            commandId,
+            commandName: "legacy-policy-controls",
+            commandVersion: "1",
+            fingerprint: "legacy-policy-controls",
+            logicalTime: DateTime.formatIso(now),
+            allowRelatedWork: true,
+            plan: {
+              ...completionPlan(snapshot, "Must not enqueue"),
+              intents: [
+                {
+                  type: "related-work.enqueue",
+                  target: {
+                    parentRunId: RunId.make("parent"),
+                    taskId: NodeId.make("task"),
+                    childThreadId: relatedThreadId,
+                    key: "review",
+                  },
+                  key: "follow-up",
+                  text: "Continue reviewing",
+                },
+              ],
+            },
+          }),
+        ).toThrow();
+        const before = yield* readRoutingOutcome(commandId);
         rejectEnqueue = true;
         expect(Exit.isFailure(yield* sink.commitCommand(input).pipe(Effect.exit))).toBe(true);
-        expect(yield* readOutcome(commandId)).toEqual(before);
+        expect(yield* readRoutingOutcome(commandId)).toEqual(before);
         expect(Option.isNone(yield* receipts.getByCommandId(commandId))).toBe(true);
         rejectEnqueue = false;
         expect((yield* sink.commitCommand(input)).committed).toBe(true);
@@ -545,10 +601,10 @@ describe("domain command transactions", () => {
         expect(yield* outbox.listByCommandId(commandId)).toMatchObject([
           { status: "pending", request: { type: "plugin.task" } },
         ]);
-        const committed = yield* readOutcome(commandId);
+        const committed = yield* readRoutingOutcome(commandId);
         yield* Scope.close(pluginScope, Exit.void);
         expect((yield* sink.commitCommand(input)).committed).toBe(false);
-        expect(yield* readOutcome(commandId)).toEqual(committed);
+        expect(yield* readRoutingOutcome(commandId)).toEqual(committed);
       }).pipe(
         Effect.provide(
           testLayer({
@@ -625,7 +681,7 @@ describe("domain command transactions", () => {
           } else {
             invalidate = Scope.close(pluginScope, Exit.void);
           }
-          const before = yield* readOutcome(commandId);
+          const before = yield* readRoutingOutcome(commandId);
           expect(
             Exit.isFailure(
               yield* sink
@@ -641,7 +697,7 @@ describe("domain command transactions", () => {
                 .pipe(Effect.exit),
             ),
           ).toBe(true);
-          expect(yield* readOutcome(commandId)).toEqual(before);
+          expect(yield* readRoutingOutcome(commandId)).toEqual(before);
           expect(Option.isNone(yield* receipts.getByCommandId(commandId))).toBe(true);
         }).pipe(
           Effect.provide(
@@ -706,7 +762,7 @@ describe("domain command transactions", () => {
           occurredAt: now,
           payload: { ...thread(targetId), title: "Must not replace target" },
         };
-        const before = yield* readOutcome(commandId);
+        const before = yield* readRoutingOutcome(commandId);
         const targetBefore = yield* projections.findThread(targetId);
         expect(
           Exit.isFailure(
@@ -730,7 +786,7 @@ describe("domain command transactions", () => {
           ),
         ).toBe(true);
         expect(yield* projections.findThread(targetId)).toEqual(targetBefore);
-        expect(yield* readOutcome(commandId)).toEqual(before);
+        expect(yield* readRoutingOutcome(commandId)).toEqual(before);
         expect(Option.isNone(yield* receipts.getByCommandId(commandId))).toBe(true);
       }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
