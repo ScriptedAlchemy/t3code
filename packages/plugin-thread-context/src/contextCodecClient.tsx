@@ -5,6 +5,7 @@ import {
   useComposerController,
   type UiPlugin,
 } from "@t3tools/plugin-api/ui";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Schema from "effect/Schema";
 import { useState } from "react";
 import { contextCodecIdentity } from "./contextCodecMetadata.ts";
@@ -31,7 +32,7 @@ function AttachContext() {
         actions.addContext({
           version: 1,
           kind: "plugin",
-          contextId: ComposerContextId.make(crypto.randomUUID()),
+          contextId: ComposerContextId.make(SecureRandom.uuidV4Unsafe()),
           label: "Fixture build result",
           pluginId: contextCodecIdentity.pluginId,
           codecId: "excerpt",
