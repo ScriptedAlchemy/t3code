@@ -12,6 +12,8 @@ import {
   pullRequestLinkCommit,
   resolvePullRequestAnchorRange,
 } from "@t3tools/shared/pullRequestAnchor";
+import type { PullRequestCodeViewProps } from "@t3tools/plugin-api/ui";
+import type { RegisteredPullRequestCodeView } from "@t3tools/plugin-api/ui-registry";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
 import type {
   CodeViewItem,
@@ -39,6 +41,7 @@ import {
   Columns2Icon,
   FlaskConicalOffIcon,
   FolderTreeIcon,
+  PanelsTopLeftIcon,
   InfoIcon,
   MessageSquareOffIcon,
   PilcrowIcon,
@@ -58,16 +61,23 @@ import {
   useContext,
   useEffect,
   useEffectEvent,
+  useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
+  Suspense,
   type ComponentProps,
   type ReactNode,
 } from "react";
-import { msg, T, useGT, useMessages, Var } from "gt-react";
+import { msg, T, useGT, useLocale, useMessages, Var } from "gt-react";
 
 import { m, type MessageResolver } from "~/i18n/messages";
 
 import { observeIntersection } from "~/lib/observeIntersection";
+import { getUiComposition } from "~/federation/uiComposition";
+import { DEFAULT_LOCALE } from "~/i18n/locales";
+import { RenderErrorBoundary } from "../RenderErrorBoundary";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useLocalStorage } from "~/hooks/useLocalStorage";
 import { useClientSettings, updateClientSettings } from "~/hooks/useSettings";
 import { useRenderedAppearance } from "~/hooks/useTheme";
@@ -437,8 +447,30 @@ function isRemovedLine(fileDiff: FileDiffMetadata, oldLine: number): boolean {
   });
 }
 
+function ActiveReviewLayout({
+  layout,
+  onRevealFile,
+  ...props
+}: PullRequestCodeViewProps & { readonly layout: RegisteredPullRequestCodeView }) {
+  const active = useRef(false);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revoke retained plugin callbacks when this review scope unmounts
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+  const reveal = useStableCallback<PullRequestCodeViewArgs, void>((path, position) => {
+    if (active.current) onRevealFile(path, position);
+  });
+  return <layout.Component {...props} onRevealFile={reveal} />;
+}
+
+type PullRequestCodeViewArgs = Parameters<PullRequestCodeViewProps["onRevealFile"]>;
+
 function PullRequestCodeTab({
   scrollerRef,
+  checksStale = false,
   environmentId,
   threadRef = null,
   reference,
@@ -458,6 +490,7 @@ function PullRequestCodeTab({
   onRevealSettled,
 }: {
   scrollerRef: (node: HTMLDivElement | null) => void;
+  checksStale?: boolean;
   environmentId: EnvironmentId;
   threadRef?: ScopedThreadRef | null;
   reference: PullRequestRef;
@@ -480,6 +513,15 @@ function PullRequestCodeTab({
 }) {
   const gt = useGT();
   const messages = useMessages();
+  const locale = useLocale() ?? DEFAULT_LOCALE;
+  const registry = getUiComposition();
+  const { pullRequestCodeViews } = useSyncExternalStore(
+    registry.subscribe,
+    registry.getSnapshot,
+    registry.getSnapshot,
+  );
+  const [layoutId, setLayoutId] = useLocalStorage("t3code.pullRequestCodeView", "", Schema.String);
+  const layout = pullRequestCodeViews.find((entry) => entry.id === layoutId);
   const fixFindingLabel = requestedFixFindingLabel ?? gt("Fix in a thread");
   const resolvedTheme = useRenderedAppearance();
   // Initialize the shared tokenizer and workers while the diff request is still pending.
@@ -1216,14 +1258,16 @@ function PullRequestCodeTab({
     );
   };
 
+  const fileStats = (id: string, file: FileDiffMetadata, path: string) => {
+    const stats = sourceFileStats.get(id) ?? getDiffLineStat([file]);
+    return stats.additions === 0 && stats.deletions === 0
+      ? (omittedFileStats.get(path) ?? stats)
+      : stats;
+  };
   const renderHeaderMetadata = (item: CodeViewItem<ReviewAnnotationGroup>) => {
     if (item.type !== "diff") return null;
-    let { additions, deletions } = sourceFileStats.get(item.id) ?? getDiffLineStat([item.fileDiff]);
     const path = resolveFileDiffPath(item.fileDiff);
-    if (additions === 0 && deletions === 0) {
-      const withheld = omittedFileStats.get(path);
-      if (withheld) ({ additions, deletions } = withheld);
-    }
+    const { additions, deletions } = fileStats(item.id, item.fileDiff, path);
     return (
       <FileViewedToggle
         fileKey={item.id}
@@ -1676,6 +1720,32 @@ function PullRequestCodeTab({
         </PullRequestMetaLine>
       </div>
       <div className="flex shrink-0 items-center gap-1">
+        {pullRequestCodeViews.length > 0 ? (
+          <DropdownMenu>
+            <DropdownMenuTrigger
+              render={<Button size="xs" variant="secondary" />}
+              aria-label={gt("Review layout")}
+              title={gt("Review layout")}
+            >
+              <PanelsTopLeftIcon className="size-3.5" />
+              <span className="hidden max-w-28 truncate @lg:inline">
+                {layout?.label ?? gt("Review layout")}
+              </span>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end">
+              <DropdownMenuRadioGroup value={layout?.id ?? ""} onValueChange={setLayoutId}>
+                <DropdownMenuRadioItem value="" closeOnClick>
+                  {gt("Default")}
+                </DropdownMenuRadioItem>
+                {pullRequestCodeViews.map((entry) => (
+                  <DropdownMenuRadioItem key={entry.id} value={entry.id} closeOnClick>
+                    {entry.label}
+                  </DropdownMenuRadioItem>
+                ))}
+              </DropdownMenuRadioGroup>
+            </DropdownMenuContent>
+          </DropdownMenu>
+        ) : null}
         <DropdownMenu>
           <SharedTooltipTrigger
             render={
@@ -1984,6 +2054,102 @@ function PullRequestCodeTab({
     else orphanFiles.set(thread.path, [thread]);
   }
 
+  const diffPane = (
+    <div className="flex min-h-0 flex-1 overflow-hidden">
+      <div
+        className="relative min-h-0 min-w-0 flex-1"
+        onWheelCapture={codeViewReveal.cancel}
+        onTouchStartCapture={codeViewReveal.cancel}
+        onPointerDownCapture={codeViewReveal.cancel}
+        onKeyDownCapture={codeViewReveal.cancel}
+        // Headers live in shadow DOM; composedPath crosses that boundary.
+        onClickCapture={(event) => {
+          const composedPath = event.nativeEvent.composedPath?.() ?? [];
+          for (const node of composedPath) {
+            if (!(node instanceof HTMLElement)) continue;
+            if (node instanceof HTMLButtonElement || node instanceof HTMLAnchorElement) {
+              return;
+            }
+            if (node.hasAttribute("data-viewed-toggle")) return;
+            if (node.hasAttribute("data-diffs-header")) {
+              const filePath = node.querySelector("[data-title]")?.textContent?.trim();
+              if (filePath === undefined || filePath === "") return;
+              const item = items.find(
+                (candidate) => resolveFileDiffPath(candidate.fileDiff) === filePath,
+              );
+              if (item !== undefined) toggleFile(item.id);
+              return;
+            }
+          }
+        }}
+      >
+        {/* The viewer must own its scroll element to position virtual rows within it. */}
+        <FileViewedToggleContext value={fileViewedToggle}>
+          <StyledDiffCodeView<ReviewAnnotationGroup>
+            className="@container h-full overflow-auto [scrollbar-gutter:stable]"
+            containerRef={(node) => {
+              // Pierre sets tabIndex -1 on this root and forwards no data attributes.
+              node?.setAttribute("data-workspace-focus-default", "");
+              scrollerRef(node);
+            }}
+            viewerRef={codeViewReveal.attach}
+            items={items}
+            selectedLines={selectedLines}
+            onSelectedLinesChange={setSelectedLines}
+            options={diffViewOptions}
+            renderCodeViewFooter={renderCodeViewFooter}
+            renderHeaderPrefix={renderHeaderPrefix}
+            renderHeaderMetadata={renderHeaderMetadata}
+            renderAnnotation={renderAnnotation}
+            unsafeCSSExtra={`${REPLACE_FILE_COUNTS_CSS}\n${CUT_LINES_CSS}`}
+          />
+        </FileViewedToggleContext>
+      </div>
+      {fileTreeOpen ? (
+        <FileExplorerPane
+          resizable
+          storageKey="t3code:diff-file-tree-width"
+          defaultWidth={320}
+          defaultWidthFraction={0.4}
+          minWidth={192}
+          resizeLabel={gt("Resize PR Code files")}
+        >
+          <DiffFileTree
+            ariaLabel={gt(
+              "{term, select, mr {Merge request} cr {Change request} other {Pull request}} #{number} files",
+              {
+                term,
+                number: detail.number,
+              },
+            )}
+            entries={fileTreeEntries}
+            onSelectFile={revealFile}
+            footer={
+              nextCursor === null ? null : (
+                <div className="shrink-0 border-t border-border/60 p-2">
+                  <Button
+                    type="button"
+                    size="xs"
+                    variant="outline"
+                    className="w-full"
+                    disabled={diffQuery.isPending}
+                    onClick={diffQuery.error !== null ? () => diffQuery.refresh() : loadNextSlice}
+                  >
+                    {diffQuery.error !== null
+                      ? gt("Retry")
+                      : diffQuery.isPending
+                        ? gt("Loading more files...")
+                        : gt("Load more files")}
+                  </Button>
+                </div>
+              )
+            }
+          />
+        </FileExplorerPane>
+      ) : null}
+    </div>
+  );
+
   return (
     <div className="flex h-full min-h-0 flex-col">
       {toolbar}
@@ -2040,99 +2206,58 @@ function PullRequestCodeTab({
           </Collapsible>
         </div>
       ) : null}
-      <div className="flex min-h-0 flex-1 overflow-hidden">
-        <div
-          className="relative min-h-0 min-w-0 flex-1"
-          onWheelCapture={codeViewReveal.cancel}
-          onTouchStartCapture={codeViewReveal.cancel}
-          onPointerDownCapture={codeViewReveal.cancel}
-          onKeyDownCapture={codeViewReveal.cancel}
-          // Headers live in shadow DOM; composedPath crosses that boundary.
-          onClickCapture={(event) => {
-            const composedPath = event.nativeEvent.composedPath?.() ?? [];
-            for (const node of composedPath) {
-              if (!(node instanceof HTMLElement)) continue;
-              if (node instanceof HTMLButtonElement || node instanceof HTMLAnchorElement) {
-                return;
-              }
-              if (node.hasAttribute("data-viewed-toggle")) return;
-              if (node.hasAttribute("data-diffs-header")) {
-                const filePath = node.querySelector("[data-title]")?.textContent?.trim();
-                if (filePath === undefined || filePath === "") return;
-                const item = items.find(
-                  (candidate) => resolveFileDiffPath(candidate.fileDiff) === filePath,
-                );
-                if (item !== undefined) toggleFile(item.id);
-                return;
-              }
-            }
-          }}
+      {layout ? (
+        <RenderErrorBoundary
+          key={JSON.stringify([scopeKey, detail.headSha, layout.instanceId, layout.id])}
+          fallback={diffPane}
+          onError={(error) => registry.reportRenderFailure(layout.id, error)}
         >
-          {/* The viewer must own its scroll element to position virtual rows within it. */}
-          <FileViewedToggleContext value={fileViewedToggle}>
-            <StyledDiffCodeView<ReviewAnnotationGroup>
-              className="@container h-full overflow-auto [scrollbar-gutter:stable]"
-              containerRef={(node) => {
-                // Pierre sets tabIndex -1 on this root and forwards no data attributes.
-                node?.setAttribute("data-workspace-focus-default", "");
-                scrollerRef(node);
+          <Suspense fallback={diffPane}>
+            <ActiveReviewLayout
+              layout={layout}
+              headChecks={checksStale ? null : detail.checks}
+              environmentId={environmentId}
+              url={detail.url}
+              commitOid={commit}
+              headOid={detail.headSha ?? null}
+              locale={locale}
+              hasMoreFiles={nextCursor !== null}
+              reviewThreadsTruncated={detail.reviewThreadsTruncated === true}
+              files={annotatedFiles.map(({ fileKey, fileDiff, path }) => {
+                const { additions, deletions } = fileStats(fileKey, fileDiff, path);
+                return {
+                  path,
+                  additions,
+                  deletions,
+                  viewed: filesViewed.knownViewed(path),
+                  unresolvedThreads:
+                    threadsByPath.get(path)?.filter((thread) => !thread.isResolved).length ?? 0,
+                };
+              })}
+              onRevealFile={(path, position) => {
+                if (position === undefined) return revealFile(path);
+                const file = files.find((candidate) => resolveFileDiffPath(candidate) === path);
+                if (
+                  file &&
+                  Number.isSafeInteger(position.line) &&
+                  position.line > 0 &&
+                  isLineInFileDiff(file, position.side, position.line)
+                ) {
+                  revealFile(path, {
+                    start: position.line,
+                    end: position.line,
+                    side: toViewerSide(position.side),
+                  });
+                }
               }}
-              viewerRef={codeViewReveal.attach}
-              items={items}
-              selectedLines={selectedLines}
-              onSelectedLinesChange={setSelectedLines}
-              options={diffViewOptions}
-              renderCodeViewFooter={renderCodeViewFooter}
-              renderHeaderPrefix={renderHeaderPrefix}
-              renderHeaderMetadata={renderHeaderMetadata}
-              renderAnnotation={renderAnnotation}
-              unsafeCSSExtra={`${REPLACE_FILE_COUNTS_CSS}\n${CUT_LINES_CSS}`}
-            />
-          </FileViewedToggleContext>
-        </div>
-        {fileTreeOpen ? (
-          <FileExplorerPane
-            resizable
-            storageKey="t3code:diff-file-tree-width"
-            defaultWidth={320}
-            defaultWidthFraction={0.4}
-            minWidth={192}
-            resizeLabel={gt("Resize PR Code files")}
-          >
-            <DiffFileTree
-              ariaLabel={gt(
-                "{term, select, mr {Merge request} cr {Change request} other {Pull request}} #{number} files",
-                {
-                  term,
-                  number: detail.number,
-                },
-              )}
-              entries={fileTreeEntries}
-              onSelectFile={revealFile}
-              footer={
-                nextCursor === null ? null : (
-                  <div className="shrink-0 border-t border-border/60 p-2">
-                    <Button
-                      type="button"
-                      size="xs"
-                      variant="outline"
-                      className="w-full"
-                      disabled={diffQuery.isPending}
-                      onClick={diffQuery.error !== null ? () => diffQuery.refresh() : loadNextSlice}
-                    >
-                      {diffQuery.error !== null
-                        ? gt("Retry")
-                        : diffQuery.isPending
-                          ? gt("Loading more files...")
-                          : gt("Load more files")}
-                    </Button>
-                  </div>
-                )
-              }
-            />
-          </FileExplorerPane>
-        ) : null}
-      </div>
+            >
+              {diffPane}
+            </ActiveReviewLayout>
+          </Suspense>
+        </RenderErrorBoundary>
+      ) : (
+        diffPane
+      )}
       {unstructured}
     </div>
   );

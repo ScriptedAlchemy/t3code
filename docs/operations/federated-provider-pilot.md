@@ -129,6 +129,21 @@ vp test run --config test/composer-ui.vite.config.ts
 
 The packaged Linux job additionally checks the real composer with `--composer-plugins` in its available-provider launch. Its evidence includes independently requested JS/CSS, the desktop CSP, button and keyboard rejection, and draft/attachment retention after a view failure. The browser check uses the normal loader and verifies that each artifact can use the host composer context and that corrected text dispatches once through the host send path.
 
+## Pull request review queue
+
+Build and stage the Review queue UI fixture before starting the web app.
+
+```sh
+vp run --filter @t3tools/plugin-review-queue build:federation
+node scripts/stage-composer-federation.ts --review-queue
+export T3CODE_UI_PLUGINS="$(node scripts/review-queue-selection.ts)"
+vp run dev --home-dir /tmp/t3-review-queue-pilot
+```
+
+Open a pull request's Code tab and choose **Review queue** from **Review layout**. The first group lists loaded files with unresolved conversations so you can address feedback first. The next group orders unviewed files by total additions and deletions so the largest changes are easy to find. Choose a file to jump to it in the live diff. Choose **Default** to return to the built-in layout.
+
+To author a layout, declare `pull-request.code-view` with a menu label and render `children` to keep the live diff in the layout. Use `onRevealFile` with a path and optionally `{ side, line }` to jump to a line. `commitOid` identifies the selected commit when the reviewer narrows the diff. `headOid` identifies the PR head, and `headChecks` is `null` while the report is stale. Web and Electron share the renderer. [Example](../../packages/plugin-review-queue/src/client.tsx) · [Public types](../../packages/plugin-api/src/ui.ts)
+
 ## Scoped feature queries
 
 The paired thread-context fixture adds a server operation and a composer action without claiming a provider ID. Build both target containers and stage the browser subtree:

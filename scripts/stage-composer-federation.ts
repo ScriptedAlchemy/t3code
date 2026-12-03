@@ -7,8 +7,11 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
 
-export const stageComposerFederation = Effect.fn("stageComposerFederation")(function* () {
+export const stageComposerFederation = Effect.fn("stageComposerFederation")(function* (
+  reviewQueue: boolean,
+) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const root = yield* path.fromFileUrl(new URL("../", import.meta.url));
@@ -18,7 +21,9 @@ export const stageComposerFederation = Effect.fn("stageComposerFederation")(func
     directory: destinationRoot,
     prefix: ".composer-stage-",
   });
-  const names = ["composer-layout", "draft-action", "browser-action"] as const;
+  const names = reviewQueue
+    ? ["review-queue"]
+    : ["composer-layout", "draft-action", "browser-action"];
   for (const name of names) {
     const source = path.join(root, `packages/plugin-${name}/dist/federation/web`);
     yield* fs.stat(path.join(source, "mf-manifest.json"));
@@ -32,11 +37,16 @@ export const stageComposerFederation = Effect.fn("stageComposerFederation")(func
   yield* Console.log("Staged federated UI artifacts under the application's asset origin.");
 }, Effect.scoped);
 
-const command = Command.make("stage-composer-federation", {}, stageComposerFederation).pipe(
-  Command.withDescription(
-    "Stage the independently built composer and browser UI integration fixtures.",
-  ),
-);
+const command = Command.make(
+  "stage-composer-federation",
+  {
+    reviewQueue: Flag.Boolean("review-queue").pipe(
+      Flag.withDescription("Stage only the review queue fixture."),
+      Flag.withDefault(false),
+    ),
+  },
+  ({ reviewQueue }) => stageComposerFederation(reviewQueue),
+).pipe(Command.withDescription("Stage the independently built web UI integration fixtures."));
 
 if (import.meta.main) {
   Command.run(command, { version: "0.0.0" }).pipe(

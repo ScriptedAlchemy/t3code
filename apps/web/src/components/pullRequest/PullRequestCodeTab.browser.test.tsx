@@ -1,3 +1,4 @@
+import { RegistryProvider } from "@effect/atom-react";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
 import {
@@ -7,14 +8,18 @@ import {
   type PullRequestDetailView,
   type PullRequestDiffResult,
 } from "@t3tools/contracts";
-import { RegistryProvider } from "@effect/atom-react";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type { PullRequestCodeViewProps, UiPlugin } from "@t3tools/plugin-api/ui";
+import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
+import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
+import type { ComponentType } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import { installUiComposition } from "~/federation/uiComposition";
 import "~/index.css";
 import { __setClientSettingsForTests, persistClientSettingsPatch } from "../../hooks/useSettings";
 import { setAppearanceMode } from "../../hooks/useTheme";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 
 const diffAtoms = await vi.hoisted(async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
@@ -117,6 +122,7 @@ vi.mock(import("./usePullRequestFilesViewed"), async () => {
         enabled: viewedPaths !== null,
         viewedCount: viewedPaths?.size ?? 0,
         isViewed: (path: string) => viewedPaths?.has(path) === true,
+        knownViewed: (path: string) => (viewedPaths === null ? null : viewedPaths.has(path)),
         isStale: () => false,
         setViewed: (path: string, viewed: boolean) => {
           const next = new Set(mocks.viewedPaths);
@@ -179,7 +185,7 @@ const detail: PullRequestDetailView = {
   closedAt: null,
   reviewers: [],
   labels: [],
-  checks: [],
+  checks: [{ name: "Build", status: "success", description: null, url: null }],
   comments: [],
   commentCount: 0,
   commentsTruncated: false,
@@ -217,6 +223,79 @@ function setup({ paged }: { paged: boolean }) {
   mocks.diffCommits = [];
   mocks.viewedPaths = null;
   mocks.viewedListeners.clear();
+}
+
+function setupCodeViewPreference(selectedView?: string): Disposable {
+  const key = "t3code.pullRequestCodeView";
+  const previous = window.localStorage.getItem(key);
+  if (selectedView === undefined) window.localStorage.removeItem(key);
+  else window.localStorage.setItem(key, JSON.stringify(selectedView));
+  return {
+    [Symbol.dispose]() {
+      if (previous === null) window.localStorage.removeItem(key);
+      else window.localStorage.setItem(key, previous);
+    },
+  };
+}
+
+const codeViewRelease: UiPluginRelease = {
+  format: 1,
+  pluginId: "reviewer/layouts",
+  releaseId: "v1",
+  hostApiVersion: "1",
+  reactVersion: "19.3.0",
+  contributions: [
+    { localId: "compact", kind: "pull-request.code-view", label: "Compact review", order: 0 },
+  ],
+  artifacts: { web: { entry: "/plugins/reviewer/layouts/mf-manifest.json", expose: "./ui" } },
+};
+
+function CompactReviewView({
+  headChecks,
+  files,
+  onRevealFile,
+  children,
+}: PullRequestCodeViewProps) {
+  return (
+    <section aria-label="Compact review layout" className="flex min-h-0 flex-1 flex-col">
+      {headChecks?.map((check) => (
+        <div key={check.name}>{`${check.name}: ${check.status}`}</div>
+      ))}
+      {files.map((file) => (
+        <button
+          key={file.path}
+          type="button"
+          onClick={() => onRevealFile(file.path, { side: "right", line: 1 })}
+        >
+          {`Reviewing ${file.path} +${file.additions} -${file.deletions}`}
+        </button>
+      ))}
+      {children}
+    </section>
+  );
+}
+
+function registerCodeView(
+  registry: ReturnType<typeof createComposerUiRegistry>,
+  Component: ComponentType<PullRequestCodeViewProps> = CompactReviewView,
+) {
+  registry.register(codeViewRelease, {
+    uiPlugin: {
+      pluginId: codeViewRelease.pluginId,
+      releaseId: codeViewRelease.releaseId,
+      hostApiVersion: codeViewRelease.hostApiVersion,
+      target: "web",
+      contributions: [{ localId: "compact", kind: "pull-request.code-view", Component }],
+    } satisfies UiPlugin,
+  });
+}
+
+function setupCodeViewRegistry() {
+  const registry = createComposerUiRegistry({
+    format: 1,
+    plugins: [{ enabled: true, release: codeViewRelease }],
+  });
+  return { registry, [Symbol.dispose]: installUiComposition(registry) };
 }
 
 const tab = (
@@ -257,6 +336,91 @@ it("keeps the diff after a refresh that brings back the same page", async () => 
     .element(screen.getByText("This pull request has no file changes."))
     .not.toBeInTheDocument();
   await expect.element(screen.getByText("1 file", { exact: true })).toBeVisible();
+});
+
+it("opts into a review layout, restores the choice, and switches back to Default", async () => {
+  setup({ paged: false });
+  using _preference = setupCodeViewPreference();
+  using composition = setupCodeViewRegistry();
+  registerCodeView(composition.registry);
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(tab(0), { container });
+  const layoutButton = screen.getByRole("button", { name: "Review layout" });
+  const compactLayout = screen.getByRole("region", { name: "Compact review layout" });
+  const defaultOption = page.getByRole("menuitemradio", { name: "Default" });
+  const compactOption = page.getByRole("menuitemradio", { name: "Compact review" });
+
+  await expect.element(screen.getByRole("button", { name: "Expand diff" })).toBeVisible();
+  await expect.element(compactLayout).not.toBeInTheDocument();
+  await layoutButton.click();
+  await expect.element(defaultOption).toHaveAttribute("aria-checked", "true");
+  await compactOption.click();
+
+  await expect.element(compactLayout.getByText("Build: success")).toBeVisible();
+  await compactLayout.getByRole("button", { name: "Reviewing a.ts +1 -1" }).click();
+  await expect.element(compactLayout.getByRole("button", { name: "Collapse diff" })).toBeVisible();
+  await vi.waitFor(() =>
+    expect(
+      compactLayout
+        .element()
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector(
+          '[data-column-number="1"][data-line-type="change-addition"][data-selected-line]',
+        ),
+    ).toBeInstanceOf(HTMLElement),
+  );
+
+  await screen.rerender(null);
+  await screen.rerender(tab(1));
+  await expect.element(compactLayout).toBeVisible();
+  await layoutButton.click();
+  await expect.element(compactOption).toHaveAttribute("aria-checked", "true");
+  await defaultOption.click();
+
+  await expect.element(compactLayout).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Expand diff" }).click();
+  await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
+});
+
+it("falls back to the live diff when a selected review view throws", async () => {
+  setup({ paged: false });
+  using _preference = setupCodeViewPreference();
+  using composition = setupCodeViewRegistry();
+  registerCodeView(composition.registry, () => {
+    throw new Error("broken review view");
+  });
+  using _consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(tab(0), { container });
+  await screen.getByRole("button", { name: "Review layout" }).click();
+  await page.getByRole("menuitemradio", { name: "Compact review" }).click();
+
+  await expect
+    .element(screen.getByRole("button", { name: "Review layout" }))
+    .not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Expand diff" }).click();
+  await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
+});
+
+it("uses the default diff while a saved review view is unavailable, then restores it", async () => {
+  setup({ paged: false });
+  using _preference = setupCodeViewPreference("reviewer/layouts/compact");
+  using composition = setupCodeViewRegistry();
+  composition.registry.markUnavailable(codeViewRelease.pluginId, new Error("plugin did not load"));
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(tab(0), { container });
+  await screen.getByRole("button", { name: "Expand diff" }).click();
+  await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Review layout" }))
+    .not.toBeInTheDocument();
+
+  await act(() => registerCodeView(composition.registry));
+  const compactLayout = screen.getByRole("region", { name: "Compact review layout" });
+  await expect.element(compactLayout.getByText("three()", { exact: true })).toBeVisible();
 });
 
 it("can show test files again from the narrow Code tab empty state", async () => {

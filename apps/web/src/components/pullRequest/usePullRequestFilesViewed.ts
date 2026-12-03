@@ -16,6 +16,7 @@ import {
 export interface PullRequestFilesViewedView {
   readonly enabled: boolean;
   readonly viewedCount: number;
+  readonly knownViewed: (path: string) => boolean | null;
   readonly isViewed: (path: string) => boolean;
   readonly isStale: (path: string) => boolean;
   readonly setViewed: (path: string, viewed: boolean, revision?: string) => void;
@@ -50,6 +51,10 @@ export function usePullRequestFilesViewed(options: {
   return {
     enabled,
     viewedCount: countViewedFiles(states, overlay),
+    knownViewed: (path: string) =>
+      overlay.has(path) || (states !== null && (states.has(path) || !query.data?.truncated))
+        ? isFileViewed(path, states, overlay)
+        : null,
     isViewed: (path: string) => isFileViewed(path, states, overlay),
     isStale: (path: string) => !overlay.has(path) && isStaleViewedState(states?.get(path)),
     setViewed: scope.setViewed,

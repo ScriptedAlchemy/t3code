@@ -6725,6 +6725,7 @@
   "f00ddf6408754b94": "Ce décompte ne couvre qu’une partie de la modification",
   "a35be3a33a60ada9": "Une partie de ce diff n’a pas été affichée",
   "74c7bae34db3147e": "Les commentaires de ligne portent sur l’ensemble de la modification",
+  "0f207e1194cddcb6": "Disposition de la revue",
   "4050f873dc790f8f": "Options du diff",
   "a92edf8d81354772": "Afficher les fichiers de test",
   "48be78e4550011d3": "Chargement du diff de la {term, select, mr {merge request} cr {demande de modification} other {pull request}}...",

@@ -39,6 +39,7 @@
         // e2e loads its config and the scenarios by path, and starts the app script.
         "e2e.config.ts",
         "prove-scenario.ts",
+        "review-queue-selection.ts",
         "scenarios/*.ts",
         "setup-worktree.ts",
         "sign-macos.ts",
@@ -206,6 +207,11 @@
       "includeEntryExports": true,
       "entry": ["src/{client,server}.{ts,tsx}!"],
       "ignoreIssues": { "src/{client,server}.{ts,tsx}": ["exports"] },
+    },
+    "packages/plugin-review-queue": {
+      "includeEntryExports": true,
+      "entry": ["src/client.tsx!"],
+      "ignoreIssues": { "src/client.tsx": ["exports"] },
     },
     "packages/provider-fixture": {
       "includeEntryExports": true,

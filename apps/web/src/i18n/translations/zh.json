@@ -6735,6 +6735,7 @@
   "f00ddf6408754b94": "此计数只涵盖改动的一部分",
   "a35be3a33a60ada9": "此差异的一部分未显示",
   "74c7bae34db3147e": "请基于完整改动添加行内评论",
+  "0f207e1194cddcb6": "审查布局",
   "4050f873dc790f8f": "差异选项",
   "a92edf8d81354772": "显示测试文件",
   "48be78e4550011d3": "正在加载 {term, select, mr {merge request} cr {change request} other {pull request}} 差异...",

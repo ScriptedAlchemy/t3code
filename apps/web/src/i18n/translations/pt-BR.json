@@ -6724,6 +6724,7 @@
   "f00ddf6408754b94": "Esta contagem cobre só parte da alteração",
   "a35be3a33a60ada9": "Parte deste diff não foi mostrada",
   "74c7bae34db3147e": "Os comentários de linha são escritos a partir da alteração inteira",
+  "0f207e1194cddcb6": "Layout da revisão",
   "4050f873dc790f8f": "Opções do diff",
   "a92edf8d81354772": "Mostrar arquivos de teste",
   "48be78e4550011d3": "Carregando o diff {term, select, mr {do merge request} cr {da solicitação de alteração} other {do pull request}}...",
