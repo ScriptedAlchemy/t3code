@@ -78,6 +78,7 @@ it("keeps a pending context read when only composer submission status changes", 
       uncertain: false,
     }),
     availability: () => ({ available: true }),
+    service: async () => ({ ok: false, code: "unavailable", retryable: false }),
     invoke: async (_identity, operation) => {
       started.resolve();
       const decodeOutput = Schema.decodeUnknownSync(operation.output);

@@ -29,6 +29,7 @@ on:
         codex/federated-platform-composition,
         codex/federated-policy-approval-visibility,
         codex/federated-distribution-defaults,
+        codex/federated-service-dependencies,
       ]
     paths:
       - .github/workflows/federated-provider-pilot.yml
@@ -52,6 +53,9 @@ on:
       - apps/server/scripts/check-feature-scoring-runtime.ts
       - apps/server/scripts/check-feature-index-runtime.ts
       - apps/server/scripts/check-feature-context-runtime.ts
+      - apps/server/scripts/check-feature-services-runtime.ts
+      - apps/web/test/feature-web-services.browser.test.tsx
+      - apps/web/test/feature-web-services.vite.config.ts
       - apps/server/scripts/check-thread-policy-runtime.ts
       - apps/server/scripts/check-thread-policy-defaults-runtime.ts
       - apps/server/scripts/check-thread-routing-runtime.ts
@@ -314,6 +318,7 @@ jobs:
           src/plugins/providerPlugins.test.ts
           src/plugins/providerOwnership.test.ts
           src/plugins/FeatureRuntime.test.ts
+          src/plugins/FeatureServices.integration.test.ts
           src/plugins/FeatureStateStore.test.ts
           src/plugins/DomainCommit.test.ts
           src/plugins/DomainStore.test.ts
@@ -458,6 +463,11 @@ jobs:
           vp test run --config test/feature-ui.vite.config.ts test/feature-index.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-thread-policy.browser.test.tsx
 
+      - name: Resolve web services between independent browser artifacts
+        working-directory: apps/web
+        timeout-minutes: 5
+        run: vp test run --config test/feature-web-services.vite.config.ts
+
       - name: Upload federated browser evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -489,6 +499,12 @@ jobs:
       - name: Load independent context contributors and revalidate their scoped sources
         timeout-minutes: 3
         run: node apps/server/scripts/check-feature-context-runtime.ts
+
+      - name: Resolve independently emitted service dependencies in both cold load orders
+        timeout-minutes: 3
+        run: |
+          node apps/server/scripts/check-feature-services-runtime.ts --order forward
+          node apps/server/scripts/check-feature-services-runtime.ts --order reverse
 
       - name: Persist selected thread policies through unavailable and restored remote activations
         timeout-minutes: 3

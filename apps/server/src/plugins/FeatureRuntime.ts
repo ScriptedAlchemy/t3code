@@ -16,6 +16,7 @@ import {
   type ThreadPolicySelection,
 } from "@t3tools/contracts";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
+import { planFeatureDependencies } from "@t3tools/plugin-api/feature-dependency-plan";
 import {
   FEATURE_PLUGIN_API_VERSION,
   decodeFeaturePluginSelection,
@@ -29,7 +30,9 @@ import {
   validateFeatureOperationHandlers,
   validateServerFeaturePluginIdentity,
   type FeatureOperationHandler,
+  type ServerFeaturePlugin as FeatureDefinition,
 } from "@t3tools/plugin-api/feature-server";
+import { FeatureServices, FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
 import { FeatureState, type FeatureStateSnapshot } from "@t3tools/plugin-api/feature-state";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
@@ -64,6 +67,7 @@ import * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
 import * as ThreadPolicyContinuationStore from "./ThreadPolicyContinuationStore.ts";
 import { toolName } from "./featureToolNames.ts";
 import { freezeSnapshot } from "./DomainPlanner.ts";
+import { bindFeatureServices, type ActivatedFeatureService } from "./FeatureServiceBindings.ts";
 
 export const FEATURE_PLUGIN_STARTUP_TIMEOUT_MS = 10_000;
 
@@ -164,6 +168,7 @@ interface Activation {
   readonly operations: ReadonlyMap<string, ReturnType<typeof compileOperation>>;
   readonly subscriptions: ReadonlyMap<string, PluginSubscriptionDeclaration>;
   readonly closed: Deferred.Deferred<void>;
+  readonly services: ReadonlyMap<string, ActivatedFeatureService>;
 }
 
 interface DomainServices {
@@ -214,14 +219,70 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     Object.freeze({ pluginId, releaseId, hostApiVersion }),
   );
   let closed = false;
+  let ready = false;
   const activationScope = yield* Scope.fork(parentScope, "sequential");
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
       closed = true;
+      ready = false;
     }),
   );
 
+  const definitions = new Map<string, FeatureDefinition>();
   for (const { enabled, release } of selected.plugins) {
+    if (!enabled || closed) continue;
+    const providerConflict = providerIdentities.some(
+      (provider) =>
+        provider.pluginId === release.pluginId &&
+        (provider.releaseId !== release.releaseId ||
+          provider.hostApiVersion !== release.hostApiVersion),
+    );
+    if (providerConflict) {
+      yield* Effect.logWarning("Feature release conflicts with its provider selection", {
+        pluginId: release.pluginId,
+      });
+      continue;
+    }
+    const loaded = yield* Effect.exit(
+      Effect.gen(function* () {
+        yield* Effect.try({
+          try: () => {
+            validateFeatureReleaseCompatibility(release, {
+              hostApiVersion: FEATURE_PLUGIN_API_VERSION,
+              effectVersion: effectPackageJson.version,
+            });
+            validateNodePluginArtifact(release.artifacts.node);
+          },
+          catch: (cause) => new FeatureActivationError({ cause }),
+        });
+        const module = yield* Effect.tryPromise({
+          try: () => remoteLoader(release),
+          catch: (cause) => new FeatureActivationError({ cause }),
+        });
+        return yield* Effect.try({
+          try: () => validateServerFeaturePluginIdentity(module, release),
+          catch: (cause) => new FeatureActivationError({ cause }),
+        });
+      }).pipe(Effect.timeout(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS)),
+    );
+    if (Exit.isSuccess(loaded) && !closed) definitions.set(release.pluginId, loaded.value);
+    else if (Exit.isFailure(loaded) && Cause.hasInterrupts(loaded.cause))
+      return yield* Effect.failCause(loaded.cause);
+  }
+  const dependencyPlan = planFeatureDependencies(
+    selected.plugins.map(({ release }) => release),
+    new Set(definitions.keys()),
+  );
+  const planned = new Map(dependencyPlan.plugins.map((entry) => [entry.pluginId, entry]));
+  const selectionById = new Map(selected.plugins.map((entry) => [entry.release.pluginId, entry]));
+  const activationOrder = [
+    ...dependencyPlan.order.map((pluginId) => selectionById.get(pluginId)!),
+    ...selected.plugins.filter(
+      ({ release }) => planned.get(release.pluginId)?.unavailable !== undefined,
+    ),
+  ];
+
+  for (const { enabled, release } of activationOrder) {
     const advertised = {
       pluginId: release.pluginId,
       releaseId: release.releaseId,
@@ -265,17 +326,17 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             ),
           }),
     };
-    const providerConflict = providerIdentities.some(
-      (provider) =>
-        provider.pluginId === release.pluginId &&
-        (provider.releaseId !== release.releaseId ||
-          provider.hostApiVersion !== release.hostApiVersion),
+    const plan = planned.get(release.pluginId)!;
+    const missingRequired = plan.services.some(
+      ({ required, provider }) =>
+        required && (provider === undefined || !activations.has(provider.pluginId)),
     );
-    if (!enabled || providerConflict) {
+    if (!enabled || plan.unavailable !== undefined || missingRequired) {
       catalog.push(Object.freeze({ ...advertised, available: false }));
-      if (enabled && providerConflict) {
-        yield* Effect.logWarning("Feature release conflicts with its provider selection", {
+      if (enabled) {
+        yield* Effect.logWarning("Feature dependency plan is unavailable", {
           pluginId: release.pluginId,
+          reason: plan.unavailable ?? "required-provider-activation-failed",
         });
       }
       continue;
@@ -283,7 +344,15 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     const scope = yield* Scope.fork(activationScope, "sequential");
     let admitted = false;
     let live = true;
+    const isAdmitted = () => admitted && live && !closed;
     const activationClosed = yield* Deferred.make<void>();
+    const serviceBindings = bindFeatureServices({
+      pluginId: release.pluginId,
+      environmentId,
+      bindings: plan.services,
+      activations,
+      isCurrent: () => ready && isAdmitted(),
+    });
     yield* Scope.addFinalizer(
       scope,
       Effect.sync(() => {
@@ -291,24 +360,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       }).pipe(Effect.andThen(Deferred.succeed(activationClosed, undefined))),
     );
     const candidate = Effect.gen(function* () {
-      yield* Effect.try({
-        try: () => {
-          validateFeatureReleaseCompatibility(release, {
-            hostApiVersion: FEATURE_PLUGIN_API_VERSION,
-            effectVersion: effectPackageJson.version,
-          });
-          validateNodePluginArtifact(release.artifacts.node);
-        },
-        catch: (cause) => new FeatureActivationError({ cause }),
-      });
-      const module = yield* Effect.tryPromise({
-        try: () => remoteLoader(release),
-        catch: (cause) => new FeatureActivationError({ cause }),
-      });
-      const plugin = yield* Effect.try({
-        try: () => validateServerFeaturePluginIdentity(module, release),
-        catch: (cause) => new FeatureActivationError({ cause }),
-      });
+      const plugin = definitions.get(release.pluginId)!;
       if (plugin.domains !== undefined && domainServices === undefined) {
         return yield* new FeatureActivationError({ cause: "Feature domains are unavailable." });
       }
@@ -342,7 +394,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         release.resources === undefined
           ? undefined
           : yield* domainServices!
-              .resources!.bind(release, () => admitted && live && !closed)
+              .resources!.bind(release, () => ready && isAdmitted())
               .pipe(Effect.mapError((cause) => new FeatureActivationError({ cause })));
       if (closed) return yield* new FeatureActivationError({ cause: "Feature host closed." });
       const state =
@@ -357,6 +409,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- A remote failure is unknown until the host wraps it at this boundary.
       const handlers = yield* plugin.activate.pipe(
         Effect.provideService(FeatureState, state),
+        Effect.provideService(FeatureServices, serviceBindings),
         Scope.provide(scope),
         Effect.mapError((cause) => new FeatureActivationError({ cause })),
       );
@@ -370,6 +423,24 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           ),
         catch: (cause) => new FeatureActivationError({ cause }),
       });
+      const services = new Map<string, ActivatedFeatureService>();
+      for (const implementation of plugin.providedServices ?? []) {
+        // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- A remote acquisition failure is wrapped at the activation boundary.
+        const handle = yield* implementation.acquire.pipe(
+          Effect.provideService(FeatureState, state),
+          Effect.provideService(FeatureServices, serviceBindings),
+          Scope.provide(scope),
+          Effect.mapError((cause) => new FeatureActivationError({ cause })),
+        );
+        if (typeof handle !== "function")
+          return yield* new FeatureActivationError({
+            cause: "A provided service did not return a handler.",
+          });
+        services.set(
+          implementation.localId,
+          Object.freeze({ definition: implementation.definition, handle }),
+        );
+      }
       yield* Effect.try({
         try: () => {
           const names = new Set(tools.map(({ name }) => name));
@@ -392,7 +463,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             releaseId: release.releaseId,
             generation,
             implementation,
-            isCurrent: () => admitted && live && !closed,
+            isCurrent: isAdmitted,
           })
           .pipe(Scope.provide(scope));
       }
@@ -405,10 +476,12 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
               generation,
               domain,
               ...(resources === undefined ? {} : { resources }),
-              isAdmitted: () => admitted && !closed,
+              isAdmitted,
             })
             .pipe(Scope.provide(scope));
-          yield* domainServices.tasks.register(registration).pipe(Scope.provide(scope));
+          yield* domainServices.tasks
+            .register({ ...registration, isCurrent: () => ready && registration.isCurrent() })
+            .pipe(Scope.provide(scope));
         }
       }
       if (closed) return yield* new FeatureActivationError({ cause: "Feature host closed." });
@@ -425,7 +498,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             generation,
             declaration: implementation.declaration,
             implementation,
-            isCurrent: () => admitted && live && !closed,
+            isCurrent: isAdmitted,
             invocation: (request) => ({
               scope: request.scope,
               readDeliveries: Effect.gen(function* () {
@@ -516,6 +589,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           (release.subscriptions ?? []).map((entry) => [entry.localId, entry]),
         ),
         closed: activationClosed,
+        services,
       };
     }).pipe(Effect.timeout(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS));
     const result = yield* Effect.exit(candidate);
@@ -543,13 +617,10 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             operationVersion: operation.version,
             input: operation.input,
             output: operation.output,
-            isCurrent: () => !closed && activations.get(release.pluginId) === result.value,
+            isCurrent: () => ready && !closed && activations.get(release.pluginId) === result.value,
           }),
         );
       }
-      if (domainServices !== undefined) yield* domainServices.tasks.notifyAvailable;
-      if (domainServices?.continuations !== undefined)
-        yield* domainServices.continuations.notifyAvailable;
     } else {
       // Finalizers run uninterruptibly, so a wedged plugin cleanup is detached rather than awaited.
       const cleanup = yield* Scope.close(scope, result).pipe(
@@ -576,6 +647,11 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
 
   if (domainServices?.contexts !== undefined) yield* domainServices.contexts.finish;
   if (domainServices?.threadPolicies !== undefined) yield* domainServices.threadPolicies.finish;
+  ready = !closed;
+  if (ready && activations.size > 0 && domainServices !== undefined)
+    yield* domainServices.tasks.notifyAvailable;
+  if (ready && activations.size > 0 && domainServices?.continuations !== undefined)
+    yield* domainServices.continuations.notifyAvailable;
 
   const invoke = Effect.fn("FeatureRuntime.invoke")(function* (
     input: PluginOperationInput,
@@ -588,7 +664,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     const request = yield* decodeRequest(input).pipe(
       Effect.mapError(() => failure("invalid-input")),
     );
-    if (closed) return yield* failure("unavailable");
+    if (!ready || closed) return yield* failure("unavailable");
     const activation = activations.get(request.pluginId);
     if (!activation) return yield* failure("unavailable");
     if (
@@ -668,6 +744,12 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           readThreadContext,
           readDomainSnapshot,
         }),
+        Effect.provideService(FeatureServiceInvocation, {
+          scope: Object.freeze({ type: "thread", ...scope }),
+          principal: Object.freeze({ sessionId: principal.sessionId }),
+          pluginId: request.pluginId,
+          consumerPluginId: request.pluginId,
+        }),
         Effect.catchTags({
           FeatureHandlerError: (error) =>
             isFeatureDomainReadError(error.cause)
@@ -726,7 +808,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     );
     const services = domainServices;
     const activation = activations.get(request.pluginId);
-    if (closed || activation === undefined || services?.subscriptions === undefined) {
+    if (!ready || closed || activation === undefined || services?.subscriptions === undefined) {
       return yield* failure("unavailable");
     }
     const declaration = activation.subscriptions.get(request.subscriptionId);
@@ -817,7 +899,11 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     );
   });
   return FeatureRuntime.of({
-    catalog: Object.freeze(catalog),
+    catalog: Object.freeze(
+      selected.plugins.map(({ release }) =>
+        catalog.find((entry) => entry.pluginId === release.pluginId)!,
+      ),
+    ),
     distributionThreadPolicyDefault: selected.defaultThreadPolicySelection,
     tools: Object.freeze(tools),
     subscribe,

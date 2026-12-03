@@ -27,18 +27,34 @@ import {
   environmentConnectionAtom,
   provideAtomRuntime,
 } from "@t3tools/client-runtime/state/runtime";
-import { AuthOrchestrationReadScope, EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import {
+  AuthOrchestrationReadScope,
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type ServerConfig,
+} from "@t3tools/contracts";
 import {
   FeatureClientProvider,
   type FeatureClient,
+  type FeatureResult,
   type FeatureScope,
   type FeatureThreadPolicyResult,
 } from "@t3tools/plugin-api/feature-client";
+import {
+  FeatureServiceError,
+  FeatureServiceInvocation,
+  FeatureServices,
+  resolveFeatureService,
+  type FeatureServiceDefinition,
+} from "@t3tools/plugin-api/feature-services";
 import type { ComposerSnapshot } from "@t3tools/plugin-api/ui";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { AsyncResult } from "effect/reactivity";
 import { useLayoutEffect, useState, type ReactNode } from "react";
@@ -46,9 +62,12 @@ import { useLayoutEffect, useState, type ReactNode } from "react";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { environmentSession, useEnvironmentScope } from "../state/session";
+import { getWebServiceContainer } from "./uiComposition";
 import { createFeatureClientLifetime } from "./featureClientLifetime";
 import { createHostThreadPolicyClient } from "./hostThreadPolicyClient";
+import type { ScopedWebServices, WebServiceContainer } from "./webServices";
 
+const isFeatureServiceError = Schema.is(FeatureServiceError);
 const featureCommandTransport = createFeatureCommandTransport(connectionAtomRuntime);
 const threadPolicyTransports = createThreadPolicyTransports(connectionAtomRuntime);
 
@@ -59,6 +78,7 @@ function createHostFeatureClient(
   canRead: boolean,
   canOperate: boolean,
   lifetime: ReturnType<typeof createFeatureClientLifetime>,
+  container: WebServiceContainer,
 ): FeatureClient {
   const ownsScope = (scope: FeatureScope) =>
     scope.environmentId === owner.environmentId &&
@@ -286,8 +306,54 @@ function createHostFeatureClient(
       lifetimeRequest.release();
     }
   };
+  const service: FeatureClient["service"] = async <Input, Output, Error>(
+    pluginId: string,
+    localId: string,
+    definition: FeatureServiceDefinition<Input, Output, Error>,
+    input: Input,
+  ): Promise<FeatureResult<Output, Error>> => {
+    if (owner.projectId === null || owner.threadId === null)
+      return { ok: false, code: "unavailable", retryable: false };
+    const scope = {
+      environmentId: EnvironmentId.make(owner.environmentId),
+      projectId: ProjectId.make(owner.projectId),
+      threadId: ThreadId.make(owner.threadId),
+    };
+    const services = container.forOwner(scope);
+    if (services === undefined) return { ok: false, code: "unavailable", retryable: false };
+    const request = resolveFeatureService(localId, definition).pipe(
+      Effect.provideService(FeatureServices, container.bind(services, pluginId)),
+      Effect.flatMap((binding) =>
+        binding.status === "bound"
+          ? binding.invoke(input).pipe(
+              Effect.provideService(FeatureServiceInvocation, {
+                scope: {
+                  type: "thread",
+                  ...scope,
+                },
+                // The browser holds no session identity; authorization stays at the operation RPC.
+                principal: { sessionId: "web-client" },
+                pluginId,
+                consumerPluginId: pluginId,
+              }),
+            )
+          : Effect.fail(new FeatureServiceError({ reason: "unavailable" })),
+      ),
+      Effect.scoped,
+      Effect.result,
+    );
+    const result = await Effect.runPromise(request);
+    if (Result.isFailure(result)) {
+      const error = result.failure;
+      return isFeatureServiceError(error)
+        ? { ok: false, code: "unavailable", retryable: false }
+        : { ok: false, code: "unavailable", retryable: false, pluginError: error as Error };
+    }
+    return { ok: true, value: result.success as Output };
+  };
   return {
     threadPolicy,
+    service,
     availability,
     invoke,
     commandAvailability,
@@ -317,7 +383,52 @@ export function HostFeatureClientProvider(props: {
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canOperate = useAtomValue(featureCommandTransport.permissionAtom(environmentId));
   const session = connection?.[0].phase === "connected" ? Option.getOrNull(connection[1]) : null;
+  const container = getWebServiceContainer();
   const owner = { environmentId: ownerEnvironmentId, projectId, threadId };
-  const client = createHostFeatureClient(owner, session, config, canRead, canOperate, lifetime);
-  return <FeatureClientProvider client={client}>{props.children}</FeatureClientProvider>;
+  const client = createHostFeatureClient(
+    owner,
+    session,
+    config,
+    canRead,
+    canOperate,
+    lifetime,
+    container,
+  );
+  return (
+    <FeatureClientProvider client={client}>
+      <WebServiceScope container={container} owner={owner} />
+      {props.children}
+    </FeatureClientProvider>
+  );
+}
+
+function WebServiceScope({
+  container,
+  owner,
+}: {
+  container: WebServiceContainer;
+  owner: Pick<ComposerSnapshot, "environmentId" | "projectId" | "threadId">;
+}) {
+  const { environmentId, projectId, threadId } = owner;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- acquires and releases scoped web services as the mounted owner changes
+  useLayoutEffect(() => {
+    if (projectId === null || threadId === null) return;
+    const scopedOwner = {
+      environmentId: EnvironmentId.make(environmentId),
+      projectId: ProjectId.make(projectId),
+      threadId: ThreadId.make(threadId),
+    };
+    let current = true;
+    let acquired: ScopedWebServices | undefined;
+    void Effect.runPromise(container.acquire(scopedOwner).pipe(Effect.option)).then((result) => {
+      if (Option.isNone(result)) return;
+      if (!current) return container.release(result.value);
+      acquired = result.value;
+    });
+    return () => {
+      current = false;
+      if (acquired !== undefined) void container.release(acquired);
+    };
+  }, [container, environmentId, projectId, threadId]);
+  return null;
 }

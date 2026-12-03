@@ -1,11 +1,15 @@
 import { mergeProps } from "@base-ui/react/merge-props";
+import type { UiUnavailableReason } from "@t3tools/plugin-api/ui-registry";
 import {
   ComposerExtensionSurface as PublicComposerExtensionSurface,
   createComposerController,
   type ComposerActionButtonProps,
   type ComposerSnapshot,
 } from "@t3tools/plugin-api/ui";
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { msg, useMessages } from "gt-react";
+import { useLayoutEffect, useState, useSyncExternalStore, type ReactNode } from "react";
+
+import type { MessageResolver } from "~/i18n/messages";
 
 import { getUiComposition } from "../../federation/uiComposition";
 import { HostFeatureClientProvider } from "../../federation/featureClient";
@@ -89,6 +93,68 @@ function reportComposerExtensionError(error: unknown, contributionId: string) {
   console.error("A composer extension failed to render.", { contributionId, error });
 }
 
+// One complete sentence per reason; the plugin id is a variable so nothing is composed from fragments.
+const unavailableReasonCopy: Record<
+  UiUnavailableReason,
+  (plugin: string) => Parameters<MessageResolver>[0]
+> = {
+  "definition-unavailable": (plugin) =>
+    msg("The {plugin} extension is unavailable because its plugin release could not be loaded.", {
+      plugin,
+    }),
+  "dependency-cycle": (plugin) =>
+    msg(
+      "The {plugin} extension is unavailable because its services depend on each other in a cycle.",
+      { plugin },
+    ),
+  "ambiguous-service": (plugin) =>
+    msg(
+      "The {plugin} extension is unavailable because more than one plugin provides a service it needs.",
+      { plugin },
+    ),
+  "missing-service": (plugin) =>
+    msg(
+      "The {plugin} extension is unavailable because no loaded plugin provides a service it needs.",
+      { plugin },
+    ),
+  "unavailable-provider": (plugin) =>
+    msg(
+      "The {plugin} extension is unavailable because a plugin providing a service it needs is unavailable.",
+      { plugin },
+    ),
+  "acquisition-failed": (plugin) =>
+    msg("The {plugin} extension is unavailable because a service it needs failed to start.", {
+      plugin,
+    }),
+};
+
+/**
+ * Names every extension that is withheld because its declared web services could not be resolved.
+ * The rest of the composer keeps working; this only explains what is missing.
+ */
+function UnavailableExtensionsNotice() {
+  const m = useMessages();
+  const registry = getUiComposition();
+  const snapshot = useSyncExternalStore(
+    registry.subscribe,
+    registry.getSnapshot,
+    registry.getSnapshot,
+  );
+  const withheld = snapshot.diagnostics.filter(
+    (diagnostic) => diagnostic.unavailable !== undefined,
+  );
+  if (withheld.length === 0) return null;
+  return (
+    <p data-testid="unavailable-extensions" role="status">
+      {withheld.map((diagnostic) => (
+        <span key={diagnostic.pluginId}>
+          {m(unavailableReasonCopy[diagnostic.unavailable!](diagnostic.pluginId))}
+        </span>
+      ))}
+    </p>
+  );
+}
+
 export function ComposerExtensionSurface({
   snapshot,
   onEdit,
@@ -129,6 +195,7 @@ export function ComposerExtensionSurface({
         onError={reportComposerExtensionError}
       >
         {children}
+        <UnavailableExtensionsNotice />
       </PublicComposerExtensionSurface>
     </HostFeatureClientProvider>
   );
