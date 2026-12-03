@@ -197,6 +197,8 @@ import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ThreadCommandExecutor from "./ThreadCommandExecutor.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as ThreadPolicyRouting from "../plugins/ThreadPolicyRouting.ts";
+import * as ThreadPolicyContinuation from "../plugins/ThreadPolicyContinuation.ts";
+import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
 import * as ThreadPolicyPlanner from "../plugins/ThreadPolicyPlanner.ts";
 import type * as DomainPlanner from "../plugins/DomainPlanner.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
@@ -495,6 +497,10 @@ export interface OrchestratorV2DispatchResult {
 }
 
 export interface OrchestratorV2Shape {
+  /** Host-only admission for a durable policy observation; never exposed as a client command. */
+  readonly processThreadContinuation: (
+    claim: ThreadPolicyContinuationStore.ContinuationClaim,
+  ) => Effect.Effect<void, ThreadPolicyRefusal>;
   readonly getScopedThreadPolicy: (
     input: ThreadPolicyReadInput,
     scopes: ReadonlyArray<string>,
@@ -1813,6 +1819,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
   const threadRouting = Option.getOrUndefined(
     yield* Effect.serviceOption(ThreadPolicyRouting.ThreadPolicyRouting),
+  );
+  const threadContinuation = Option.getOrUndefined(
+    yield* Effect.serviceOption(ThreadPolicyContinuation.ThreadPolicyContinuation),
+  );
+  const continuationStore = Option.getOrUndefined(
+    yield* Effect.serviceOption(ThreadPolicyContinuationStore.ThreadPolicyContinuationStore),
   );
   const resolveThreadPolicy = Effect.fn("Orchestrator.resolveThreadPolicy")(
     (threadId: ThreadId, binding: ThreadPolicyBinding) =>
@@ -17145,6 +17157,12 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     }
 
     // Selection is explicit and durable. A later plugin installation never changes it.
+    if (command.type === "thread.policy.rebind" && continuationStore !== undefined)
+      yield* continuationStore.reconcile.pipe(
+        Effect.mapError(
+          () => new ThreadPolicyRefusal({ threadId: command.threadId, reason: "unavailable" }),
+        ),
+      );
     const selectedPolicy =
       command.type === "thread.create"
         ? yield* resolveThreadPolicy(command.threadId, {
@@ -18246,7 +18264,129 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
+  const processThreadContinuation: OrchestratorV2Shape["processThreadContinuation"] = Effect.fn(
+    "OrchestratorV2.processThreadContinuation",
+  )(
+    function* (claim) {
+      const threadId = claim.observation.threadId;
+      const refuse = (reason: ThreadPolicyRefusal["reason"]) =>
+        new ThreadPolicyRefusal({ threadId, reason });
+      if (threadContinuation === undefined || continuationStore === undefined)
+        return yield* refuse("unavailable");
+      if (!(yield* continuationStore.isClaimCurrent(claim))) return yield* refuse("stale-decision");
+      // Revisions precede every input read. The callback never holds SQL or admission locks,
+      // so Stop can cancel its lease while the decision is being prepared.
+      const revisions = yield* threadContinuation.readRevisions(threadId);
+      const thread = yield* projectionStore.getThread(threadId);
+      if (
+        isProviderNativeSubagentThread(thread) ||
+        thread.lineage.relationshipToParent === "subagent"
+      )
+        return yield* refuse("invalid-decision");
+      if (yield* worktreeSetupTracker.workspaceIsHeld(threadId)) return yield* refuse("busy");
+      const pin = yield* resolveThreadPolicy(threadId, threadPolicyBindingOf(thread));
+      const prepared = yield* threadContinuation.prepare({
+        pin,
+        thread,
+        observation: claim.observation,
+        commandId: claim.commandId,
+        coreRevisions: revisions,
+      });
+      const isCurrent = prepared.type === "refused" ? prepared.isCurrent : prepared.plan.isCurrent;
+
+      // This slice admits only the same ordinary thread. Subagent follow-ups need the parent's
+      // delegated-task lifecycle and are refused above, before invoking plugin code.
+      return yield* messageIntake.withLock(
+        threadId,
+        threadDispatch.withLock(
+          threadId,
+          Effect.gen(function* () {
+            if (!pin.isCurrent() || !isCurrent()) return yield* refuse("unavailable");
+            if (!(yield* continuationStore.isClaimCurrent(claim)))
+              return yield* refuse("stale-decision");
+            const events = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
+            const effects = yield* Ref.make<Array<PendingOrchestrationEffectV2>>([]);
+            let followupRunId: RunId | undefined;
+            if (prepared.type === "continue") {
+              const current = yield* projectionStore.getThread(threadId);
+              const messageId = MessageId.make(
+                `thread-policy-continuation:${claim.observation.observationId}`,
+              );
+              const command: Extract<
+                OrchestrationV2Command,
+                { readonly type: "message.dispatch" }
+              > = {
+                type: "message.dispatch",
+                commandId: claim.commandId,
+                threadId,
+                messageId,
+                text: prepared.text,
+                attachments: [],
+                modelSelection: current.modelSelection,
+                dispatchMode: { type: "queue_after_active" },
+                createdBy: "agent",
+                creationSource: "server",
+              };
+              // Calling the core planner directly intentionally skips inbound routing. There is
+              // one domain decision and one transaction for this source observation.
+              yield* refuseAboveDispatchModeLimit(command, threadId, current);
+              yield* dispatchMessage(command, events, effects);
+              const plannedEvents = yield* Ref.get(events);
+              yield* refuseAboveRuntimeModeCeiling(command, plannedEvents);
+              followupRunId = plannedEvents
+                .flatMap((event) =>
+                  event.type === "run.created" && event.threadId === threadId
+                    ? [event.payload.id]
+                    : [],
+                )
+                .at(0);
+              if (followupRunId === undefined) return yield* refuse("invalid-decision");
+            }
+            const plan = prepared.type === "refused" ? undefined : prepared.plan;
+            const committed = yield* eventSink.commitCommand({
+              commandId: claim.commandId,
+              threadId,
+              commandType: "thread.policy.continue",
+              acceptedAt: yield* DateTime.now,
+              ...(plan === undefined ? {} : { domainPlan: plan }),
+              continuation: {
+                claim,
+                outcome: prepared.type,
+                isCurrent,
+                ...(prepared.type === "refused" ? { readSet: prepared.readSet } : {}),
+                ...(followupRunId === undefined ? {} : { followupRunId }),
+              },
+              threadPolicyPins: [{ threadId, pin }],
+              events: [...(yield* Ref.get(events)), ...(plan?.events ?? [])],
+              effects: [...(yield* Ref.get(effects)), ...(plan?.effects ?? [])],
+            });
+            if (
+              !committed.committed ||
+              committed.receipt.status !== "accepted" ||
+              committed.receipt.threadId !== threadId ||
+              committed.receipt.commandType !== "thread.policy.continue"
+            )
+              return yield* refuse("invalid-decision");
+          }),
+        ),
+      );
+    },
+    (effect, claim) =>
+      effect.pipe(
+        Effect.mapError(
+          (cause) =>
+            threadPolicyRefusalCause(cause) ??
+            threadPolicyDomainRefusalCause(cause, claim.observation.threadId) ??
+            new ThreadPolicyRefusal({
+              threadId: claim.observation.threadId,
+              reason: "unavailable",
+            }),
+        ),
+      ),
+  );
+
   return OrchestratorV2.of({
+    processThreadContinuation,
     getThreadPolicy,
     getScopedThreadPolicy: Effect.fn("OrchestratorV2.getScopedThreadPolicy")(
       function* (input, scopes) {

@@ -23,6 +23,7 @@ import type { ThreadPolicyPin } from "../plugins/ThreadPolicyRegistry.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -48,6 +49,8 @@ import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 import * as DomainPlanner from "../plugins/DomainPlanner.ts";
 import * as FinalizationContributions from "../plugins/FinalizationContributions.ts";
+import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
+import type { ContinuationReadSet } from "../plugins/ThreadPolicyContinuation.ts";
 const isDomainError = Schema.is(DomainStore.DomainError);
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
@@ -231,6 +234,14 @@ export interface EventSinkV2Shape {
   readonly commitCommand: (input: {
     readonly policyRequest?: ThreadPolicyRebindRequest;
     readonly domainPlan?: DomainPlanner.CompiledDomainPlan;
+    /** The host consumes the observation in the same transaction as its decision. */
+    readonly continuation?: {
+      readonly claim: ThreadPolicyContinuationStore.ContinuationClaim;
+      readonly outcome: ThreadPolicyContinuationStore.ContinuationReceipt["outcome"];
+      readonly followupRunId?: RunId;
+      readonly isCurrent: () => boolean;
+      readonly readSet?: ContinuationReadSet;
+    };
     /** Host-owned registration fences; no plugin callback executes in the transaction. */
     readonly threadPolicyPins?: ReadonlyArray<{
       readonly threadId: ThreadId;
@@ -318,11 +329,15 @@ const layerBase: Layer.Layer<
   EventSinkV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const clock = yield* Clock.Clock;
     const featureDomains = Option.getOrUndefined(
       yield* Effect.serviceOption(DomainStore.DomainStore),
     );
     const finalizations = Option.getOrUndefined(
       yield* Effect.serviceOption(FinalizationContributions.FinalizationContributions),
+    );
+    const continuations = Option.getOrUndefined(
+      yield* Effect.serviceOption(ThreadPolicyContinuationStore.ThreadPolicyContinuationStore),
     );
     const threadViewers = yield* ThreadViewers.ThreadViewers;
     const commandReceipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
@@ -513,11 +528,15 @@ const layerBase: Layer.Layer<
       Effect.fnUntraced(function* (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) {
         const triggers =
           finalizations === undefined ? [] : yield* finalizations.prepare(storedEvents);
+        const continuationTriggers =
+          continuations === undefined ? [] : yield* continuations.prepare(storedEvents);
         yield* Effect.forEach(storedEvents, (stored) => projectionStore.apply(stored.event), {
           concurrency: 1,
         });
         if (finalizations !== undefined && triggers.length > 0)
           yield* finalizations.enqueue(triggers);
+        if (continuations !== undefined && continuationTriggers.length > 0)
+          yield* continuations.capture(continuationTriggers);
         if (featureDomains !== undefined && storedEvents.length > 0) {
           yield* featureDomains.bumpCoreRevisions(
             storedEvents.map((stored) => stored.event.threadId),
@@ -966,6 +985,90 @@ const layerBase: Layer.Layer<
 
           yield* checkThreadPolicyPins(input);
           const domainPlan = input.domainPlan;
+          const continuation = input.continuation;
+          if (continuation !== undefined) {
+            const owner = input.threadPolicyPins?.find(
+              (entry) => entry.threadId === input.threadId,
+            )?.pin;
+            const handler = continuation.claim.observation.lineage.handler;
+            const lineage = continuation.claim.observation.lineage;
+            if (
+              continuations === undefined ||
+              owner?.continuation === undefined ||
+              !bindingsEqual(owner.binding, continuation.claim.binding) ||
+              owner.continuation.declaration.localId !== handler.localId ||
+              owner.continuation.declaration.contractVersion !== handler.contractVersion ||
+              owner.continuation.declaration.domainId !== handler.domainId ||
+              (continuation.outcome === "continue" &&
+                lineage.depth >=
+                  Math.min(
+                    lineage.maxContinuations,
+                    owner.continuation.declaration.maxContinuations,
+                  )) ||
+              continuation.claim.commandId !== input.commandId ||
+              continuation.claim.observation.threadId !== input.threadId ||
+              input.commandType !== "thread.policy.continue" ||
+              (continuation.outcome !== "refused" && domainPlan === undefined) ||
+              (continuation.outcome === "refused" &&
+                (domainPlan !== undefined || continuation.readSet === undefined)) ||
+              (continuation.outcome === "continue"
+                ? continuation.followupRunId === undefined ||
+                  !input.events.some(
+                    (event) =>
+                      event.type === "run.created" &&
+                      event.threadId === input.threadId &&
+                      event.payload.id === continuation.followupRunId,
+                  )
+                : continuation.followupRunId !== undefined ||
+                  input.events.some((event) => event.type === "run.created"))
+            )
+              return yield* new ThreadPolicyRefusal({
+                threadId: input.threadId,
+                reason: "invalid-decision",
+              });
+            if (
+              !continuation.isCurrent() ||
+              !(yield* continuations.isClaimCurrent(continuation.claim))
+            )
+              return yield* new ThreadPolicyRefusal({
+                threadId: input.threadId,
+                reason: "stale-decision",
+              });
+            const readSet = continuation.readSet;
+            if (readSet !== undefined) {
+              if (
+                featureDomains === undefined ||
+                readSet.scope.threadId !== input.threadId ||
+                readSet.pluginId !== continuation.claim.binding.kind.pluginId ||
+                readSet.domainId !== continuation.claim.observation.lineage.handler.domainId ||
+                !readSet.coreRevisions.some((entry) => entry.threadId === input.threadId)
+              )
+                return yield* new ThreadPolicyRefusal({
+                  threadId: input.threadId,
+                  reason: "invalid-decision",
+                });
+              const snapshot = yield* featureDomains.inspect(readSet);
+              const revisions = yield* featureDomains.coreRevisions(
+                readSet.coreRevisions.map((entry) => entry.threadId),
+              );
+              if (
+                (snapshot?.revision ?? 0) !== readSet.expectedRevision ||
+                (snapshot !== null && snapshot.stateVersion !== readSet.stateVersion) ||
+                revisions.some(
+                  (entry) =>
+                    !readSet.coreRevisions.some(
+                      (expected) =>
+                        expected.threadId === entry.threadId &&
+                        expected.revision === entry.revision,
+                    ),
+                )
+              )
+                return yield* new ThreadPolicyRefusal({
+                  threadId: input.threadId,
+                  reason: "stale-decision",
+                });
+            }
+          }
           if (domainPlan !== undefined) {
             if (featureDomains === undefined)
               return yield* new DomainStore.DomainError({
@@ -1071,11 +1174,13 @@ const layerBase: Layer.Layer<
           // Domain task commits do not hold the orchestrator's thread lock. Recheck
           // owned work in this transaction before a binding change can commit.
           for (const event of input.events) {
-            if (event.type === "thread.policy-bound")
+            if (event.type === "thread.policy-bound") {
+              if (continuations !== undefined) yield* continuations.reconcile;
               yield* projectionStore.assertThreadPolicyRebindAllowed(
                 event.threadId,
                 event.payload.previousBinding.revision,
               );
+            }
           }
 
           // Planning does not lock the source. Once deletion commits, maintenance
@@ -1131,6 +1236,7 @@ const layerBase: Layer.Layer<
           const sequence =
             storedEvents.at(-1)?.sequence ??
             (input.effects.length === 0 &&
+            input.continuation === undefined &&
             input.commandType !== "thread.stop" &&
             input.commandType !== "thread.delete"
               ? undefined
@@ -1141,6 +1247,15 @@ const layerBase: Layer.Layer<
             );
           }
           const outcomes = yield* applyStoredEvents(storedEvents);
+          // Cancellation follows capture so Stop's own terminal updates cannot schedule a wake.
+          if (
+            continuations !== undefined &&
+            (input.commandType === "thread.stop" || input.commandType === "thread.delete")
+          )
+            yield* continuations.cancelThread(
+              input.threadId,
+              input.commandType === "thread.delete" ? "deleted" : "stopped",
+            );
           const domainCancelled =
             domainPlan === undefined || featureDomains === undefined
               ? []
@@ -1158,6 +1273,22 @@ const layerBase: Layer.Layer<
             error: null,
           };
           yield* commandReceipts.upsert(receipt);
+          if (
+            continuation !== undefined &&
+            continuations !== undefined &&
+            !(yield* continuations.complete(continuation.claim, {
+              outcome: continuation.outcome,
+              commandId: input.commandId,
+              resultSequence: sequence,
+              ...(continuation.followupRunId === undefined
+                ? {}
+                : { followupRunId: continuation.followupRunId }),
+            }))
+          )
+            return yield* new ThreadPolicyRefusal({
+              threadId: input.threadId,
+              reason: "stale-decision",
+            });
           if (input.policyRequest !== undefined) {
             const policyEvent = input.events.find((event) => event.type === "thread.policy-bound");
             if (
@@ -1199,6 +1330,15 @@ const layerBase: Layer.Layer<
           if (!result.committed) return undefined;
           const policyRefusal = threadPolicyGenerationRefusal(input);
           if (policyRefusal !== undefined) return policyRefusal;
+          if (
+            input.continuation !== undefined &&
+            (!input.continuation.isCurrent() ||
+              clock.currentTimeMillisUnsafe() >= Date.parse(input.continuation.claim.expiresAt))
+          )
+            return new ThreadPolicyRefusal({
+              threadId: input.threadId,
+              reason: "stale-decision",
+            });
           return input.domainPlan !== undefined && !input.domainPlan.isCurrent()
             ? new DomainStore.DomainError({ operation: "commit", reason: "stale" })
             : undefined;
@@ -1785,20 +1925,45 @@ const layerBase: Layer.Layer<
 export const layerFromStores = layerBase;
 
 export const layerFromStoresWithDomains = Layer.unwrap(
-  Effect.map(DomainStore.DomainStore, (store) =>
-    layerBase.pipe(Layer.provide(Layer.succeed(DomainStore.DomainStore, store))),
-  ),
+  Effect.gen(function* () {
+    const domains = yield* DomainStore.DomainStore;
+    const continuations = yield* Effect.serviceOption(
+      ThreadPolicyContinuationStore.ThreadPolicyContinuationStore,
+    );
+    return layerBase.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(DomainStore.DomainStore, domains),
+          Option.isNone(continuations)
+            ? Layer.empty
+            : Layer.succeed(
+                ThreadPolicyContinuationStore.ThreadPolicyContinuationStore,
+                continuations.value,
+              ),
+        ),
+      ),
+    );
+  }),
 );
 
 export const layerFromStoresWithFeatures = Layer.unwrap(
   Effect.gen(function* () {
     const domains = yield* DomainStore.DomainStore;
     const finalizations = yield* FinalizationContributions.FinalizationContributions;
+    const continuations = yield* Effect.serviceOption(
+      ThreadPolicyContinuationStore.ThreadPolicyContinuationStore,
+    );
     return layerBase.pipe(
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(DomainStore.DomainStore, domains),
           Layer.succeed(FinalizationContributions.FinalizationContributions, finalizations),
+          Option.isNone(continuations)
+            ? Layer.empty
+            : Layer.succeed(
+                ThreadPolicyContinuationStore.ThreadPolicyContinuationStore,
+                continuations.value,
+              ),
         ),
       ),
     );

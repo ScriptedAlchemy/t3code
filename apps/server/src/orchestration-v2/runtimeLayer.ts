@@ -5,6 +5,9 @@ import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Layer from "effect/Layer";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as ThreadPolicyRouting from "../plugins/ThreadPolicyRouting.ts";
+import * as ThreadPolicyContinuation from "../plugins/ThreadPolicyContinuation.ts";
+import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
+import * as ThreadPolicyContinuationWorker from "./ThreadPolicyContinuationWorker.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -124,19 +127,34 @@ const layerFeatureContext = ContextCoordinator.layer.pipe(
 export const layerFeatureFinalizations = FinalizationContributions.layer.pipe(
   Layer.provide(layerStores),
 );
+export const layerThreadPolicyContinuations = ThreadPolicyContinuationStore.layer.pipe(
+  Layer.provide(layerStores),
+);
 const layerFeatureGeneration = GenerationPort.layer.pipe(
   Layer.provide(Layer.merge(layerStores, TextGenerators.layer)),
 );
 
 // The server provides this same layer to thread subscriptions; memoized, they share one registry.
 export const layerEventSink = EventSink.layerFromStoresWithFeatures.pipe(
-  Layer.provide(Layer.mergeAll(layerStores, ThreadViewers.layer, layerFeatureFinalizations)),
+  Layer.provide(
+    Layer.mergeAll(
+      layerStores,
+      ThreadViewers.layer,
+      layerFeatureFinalizations,
+      layerThreadPolicyContinuations,
+    ),
+  ),
 );
 export const layerDomainCommit = DomainCommit.layer.pipe(
   Layer.provide(Layer.mergeAll(layerFeatureDomainRegistries, layerStores, layerEventSink)),
 );
 const layerThreadPolicyRouting = ThreadPolicyRouting.layer.pipe(
   Layer.provide(Layer.merge(layerFeatureDomainRegistries, layerStores)),
+);
+const layerThreadPolicyContinuation = ThreadPolicyContinuation.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(layerFeatureDomainRegistries, layerThreadPolicyRegistry, layerStores),
+  ),
 );
 const layerProjectionMaintenanceProvided = ProjectionMaintenance.layer.pipe(
   Layer.provide(layerStores),
@@ -286,6 +304,8 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
     Layer.mergeAll(
       layerThreadPolicyRegistry,
       layerThreadPolicyRouting,
+      layerThreadPolicyContinuation,
+      layerThreadPolicyContinuations,
       layerCheckpointServiceProvided,
       CommandPolicy.layer,
       layerStores,
@@ -406,6 +426,15 @@ const layerProviderContinuationWorkerProvided = ProviderContinuationService.laye
     ),
   ),
 );
+const layerThreadPolicyContinuationWorkerProvided = ThreadPolicyContinuationWorker.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerThreadPolicyRegistry,
+      layerThreadPolicyContinuations,
+      layerOrchestratorProvided,
+    ),
+  ),
+);
 const layerThreadTitleRegenerationProvided = ThreadTitleRegenerationService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
@@ -510,6 +539,7 @@ export const layerProduction = Layer.mergeAll(
     ),
   ),
   layerProviderContinuationWorkerProvided,
+  layerThreadPolicyContinuationWorkerProvided,
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),

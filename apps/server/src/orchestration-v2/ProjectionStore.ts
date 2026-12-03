@@ -6352,6 +6352,9 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             WHERE thread_id = ${threadId} AND status IN ('pending', 'running')
               AND effect_type NOT IN ('thread-title.generate', 'provider-session.apply-thread-title',
                 'terminal.cleanup', 'preview.cleanup', 'attachment.cleanup', 'scheduled-tasks.cleanup')
+          ) OR EXISTS (
+            SELECT 1 FROM plugin_thread_policy_observations
+            WHERE thread_id = ${threadId} AND status IN ('pending', 'running')
           )
         `.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
           if (busy.length > 0) return yield* new ThreadPolicyRefusal({ threadId, reason: "busy" });

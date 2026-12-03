@@ -1,0 +1,121 @@
+import {
+  ThreadPolicyRefusal,
+  type OrchestrationV2AppThread,
+  type ThreadId,
+} from "@t3tools/contracts";
+import type {
+  FeatureDomainImplementation,
+  FeatureDomainPlan,
+} from "@t3tools/plugin-api/feature-domain";
+import * as Effect from "effect/Effect";
+import * as Result from "effect/Result";
+import * as Schema from "effect/Schema";
+
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as DomainRegistry from "./DomainRegistry.ts";
+import * as DomainStore from "./DomainStore.ts";
+import type * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
+
+export const mapDomainReason = (error: DomainStore.DomainError): ThreadPolicyRefusal["reason"] => {
+  switch (error.reason) {
+    case "conflict":
+    case "stale":
+      return "stale-decision";
+    case "incompatible":
+      return "incompatible";
+    case "invalid-input":
+    case "invalid-scope":
+    case "command-conflict":
+      return "invalid-decision";
+    case "refused":
+      return "refused";
+    default:
+      return "unavailable";
+  }
+};
+
+const stateValidators = new WeakMap<
+  FeatureDomainImplementation,
+  ReturnType<typeof Schema.decodeUnknownResult>
+>();
+const stateValidatorFor = (domain: FeatureDomainImplementation) => {
+  const existing = stateValidators.get(domain);
+  if (existing !== undefined) return existing;
+  const compiled = Schema.decodeUnknownResult(domain.state);
+  stateValidators.set(domain, compiled);
+  return compiled;
+};
+
+export const make = Effect.gen(function* () {
+  const registry = yield* DomainRegistry.DomainRegistry;
+  const store = yield* DomainStore.DomainStore;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const environment = yield* ServerEnvironment.ServerEnvironmentIdentity;
+  const environmentId = yield* environment.getEnvironmentId;
+
+  return Effect.fn("ThreadPolicyPreparation.prepare")(function* (input: {
+    readonly pin: ThreadPolicyRegistry.ThreadPolicyPin;
+    readonly thread: OrchestrationV2AppThread;
+    readonly domainId: string;
+    readonly coreRevisions: ReadonlyArray<DomainStore.CoreRevision>;
+  }) {
+    const { pin, thread, domainId, coreRevisions } = input;
+    const refusal = (reason: ThreadPolicyRefusal["reason"]) =>
+      new ThreadPolicyRefusal({ threadId: thread.id, reason });
+    const domainFailure = (error: DomainStore.DomainError) => refusal(mapDomainReason(error));
+    const registration = registry.get(pin.binding.kind.pluginId, domainId);
+    if (registration === undefined) return yield* refusal("unavailable");
+    if (registration.releaseId !== pin.releaseId || registration.generation !== pin.generation)
+      return yield* refusal("incompatible");
+    const isCurrent = () => pin.isCurrent() && registration.isCurrent();
+    const scope = { environmentId, projectId: thread.projectId, threadId: thread.id };
+    yield* store
+      .install(registration.pluginId, registration.domain.declaration)
+      .pipe(Effect.mapError(domainFailure));
+    const snapshot = yield* store
+      .snapshot({ pluginId: registration.pluginId, domainId, scope }, registration.domain)
+      .pipe(Effect.mapError(domainFailure));
+    const state = yield* Effect.try({
+      try: () => stateValidatorFor(registration.domain)(snapshot.state),
+      catch: () => refusal("incompatible"),
+    });
+    if (Result.isFailure(state)) return yield* refusal("incompatible");
+
+    // Revisions precede the corresponding reads; a later write cannot make an old plan look fresh.
+    const revisions = new Map(coreRevisions.map((entry) => [entry.threadId, entry]));
+    const includeTargets = Effect.fn("ThreadPolicyPreparation.includeTargets")(function* (
+      targets: ReadonlyArray<ThreadId>,
+    ) {
+      const ids = [...new Set(targets)];
+      if (new Set([...revisions.keys(), ...ids]).size > 32)
+        return yield* refusal("invalid-decision");
+      const additional = yield* store
+        .coreRevisions(ids.filter((id) => !revisions.has(id)))
+        .pipe(Effect.mapError(domainFailure));
+      for (const entry of additional) revisions.set(entry.threadId, entry);
+      for (const id of ids) {
+        if (id === thread.id) return yield* refusal("invalid-decision");
+        const target = yield* projections
+          .findThread(id)
+          .pipe(Effect.mapError(() => refusal("unavailable")));
+        if (target === null || target.deletedAt !== null || target.projectId !== scope.projectId)
+          return yield* refusal("invalid-decision");
+      }
+    });
+    yield* includeTargets(snapshot.relations.map((relation) => relation.targetThreadId));
+    return {
+      registration,
+      scope,
+      snapshot,
+      isCurrent,
+      getCoreRevisions: () => [...revisions.values()],
+      includePlanTargets: (plan: FeatureDomainPlan) =>
+        includeTargets(
+          plan.intents.flatMap((intent) =>
+            intent.type === "relation.put" ? [intent.targetThreadId] : [],
+          ),
+        ),
+    };
+  });
+});

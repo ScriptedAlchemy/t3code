@@ -17,6 +17,7 @@ on:
         codex/federated-thread-policy-bindings,
         codex/federated-thread-policy-controls,
         codex/federated-thread-policy-decisions,
+        codex/federated-policy-continuations,
       ]
     paths:
       - .github/workflows/federated-provider-pilot.yml
@@ -42,6 +43,7 @@ on:
       - apps/server/scripts/check-feature-context-runtime.ts
       - apps/server/scripts/check-thread-policy-runtime.ts
       - apps/server/scripts/check-thread-routing-runtime.ts
+      - apps/server/scripts/check-thread-continuation-runtime.ts
       - apps/server/scripts/seed-feature-scoring-smoke.ts
       - apps/server/src/mcp/**
       - apps/server/src/auth/RpcAuthorization*
@@ -55,12 +57,15 @@ on:
       - apps/server/src/persistence/Migrations/124_FeatureContextDeliveries.ts
       - apps/server/src/persistence/Migrations/125_ThreadPolicyBindings*
       - apps/server/src/persistence/Migrations/126_ThreadPolicyCommands*
+      - apps/server/src/persistence/Migrations/127_ThreadPolicyContinuations*
       - apps/server/src/persistence/OrchestrationCommandReceipts*
       - apps/server/src/orchestration-v2/CommandReceiptStore*
       - apps/server/src/orchestration-v2/ThreadPolicyCommand*
       - apps/server/src/orchestration-v2/ThreadPolicyProjection*
       - apps/server/src/orchestration-v2/ThreadPolicy.integration.test.ts
       - apps/server/src/orchestration-v2/ThreadRouting.integration.test.ts
+      - apps/server/src/orchestration-v2/ThreadContinuation.integration.test.ts
+      - apps/server/src/orchestration-v2/ThreadPolicyContinuationWorker*
       - apps/server/src/orchestration-v2/ContextHandoffDelivery*
       - apps/server/src/orchestration-v2/ProviderTurnStartService*
       - apps/server/src/orchestration-v2/ProviderTurnControlService*
@@ -71,6 +76,7 @@ on:
       - apps/server/src/orchestration-v2/EventSink*
       - apps/server/src/orchestration-v2/Orchestrator*
       - apps/server/src/orchestration-v2/ProjectionStore*
+      - apps/server/src/orchestration-v2/ProjectionMaintenance*
       - apps/server/src/orchestration-v2/ThreadLaunch*
       - apps/server/src/orchestration-v2/ThreadFork*
       - apps/server/src/orchestration-v2/ThreadManagement*
@@ -273,9 +279,12 @@ jobs:
           src/plugins/ContextDeliveryStore.test.ts
           src/plugins/ThreadPolicyRegistry.test.ts
           src/plugins/ThreadPolicyPlanner.test.ts
+          src/plugins/ThreadPolicyContinuationStore.test.ts
           src/orchestration-v2/ThreadPolicyProjection.test.ts
           src/orchestration-v2/ThreadPolicy.integration.test.ts
           src/orchestration-v2/ThreadRouting.integration.test.ts
+          src/orchestration-v2/ThreadContinuation.integration.test.ts
+          src/orchestration-v2/ProjectionMaintenance.test.ts
           src/orchestration-v2/ThreadPolicyCommands.test.ts
           src/orchestration-v2/UserFacingErrors.test.ts
           src/mcp/threadAccess.test.ts
@@ -425,6 +434,10 @@ jobs:
       - name: Route a host message and create owned work through an independent artifact
         timeout-minutes: 3
         run: node apps/server/scripts/check-thread-routing-runtime.ts
+
+      - name: Resume durable policy decisions through an independent continuation artifact
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-thread-continuation-runtime.ts
 
       - name: Load the selected Grok Node release and verify host service identity
         timeout-minutes: 3

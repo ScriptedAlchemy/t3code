@@ -75,6 +75,7 @@ export const DELETED_THREAD_CONTENT_TABLES = [
   "orchestration_v2_projection_context_handoffs",
   "orchestration_v2_projection_runtime_requests",
   "orchestration_v2_projection_plans",
+  "plugin_thread_policy_observations",
   "mcp_app_model_context",
   // Holds the prompt and every plugin context item a turn delivered; it has no other expiry.
   "plugin_context_deliveries",
