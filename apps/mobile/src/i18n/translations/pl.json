@@ -5850,5 +5850,52 @@
   "972be7e4b4a995a0": "Enter a valid secret reference.",
   "0af59245d6e0f846": "Użyte przez agenta",
   "113f54fd3c0b47a4": "Wygasło. Poproś ponownie",
-  "7b979359239c231d": "Odwołano. Poproś ponownie"
+  "7b979359239c231d": "Odwołano. Poproś ponownie",
+  "7ad7abdc1372a10e": "Wbudowany czat",
+  "73a19bc973ca1953": "Domyślna dystrybucji",
+  "b713182cc941adbc": "Domyślna dystrybucji (nie zadeklarowana przez ten serwer)",
+  "1b60aa553743c7ac": "Domyślny typ wątku",
+  "4f0cff428969866c": "Zamknij sesje podglądu",
+  "ee5ed3d2eee30abd": "Sesje podglądu",
+  "648545bb8945b547": "Brak sesji podglądu w tym wątku.",
+  "52fc1d74dcbd290e": "Podgląd wtyczki pojawia się tutaj, gdy agent udostępnia go z tego wątku.",
+  "dff140d5cd34b810": "Sesja zakończona",
+  "ed539c309e15c5fb": "Podgląd rozłączony",
+  "e337774c658f30b0": "Nie można wyświetlić podglądu",
+  "ed1bff963af166ae": "Bieżący obraz",
+  "52bb01c48bbeb05c": "Zatrzymaj",
+  "f0c47536adb7c64e": "Dotknij obrazu, aby spróbować ponownie.",
+  "fc144158def7b108": "{count, plural, =1 {Pokaż podgląd} other {Pokaż podglądy ({count})}}",
+  "7e37e69272532994": "Obejrzyj podglądy udostępnione przez wtyczki z tego wątku",
+  "f8fd522d42aaf78e": {
+    "t": "Plural",
+    "i": 1,
+    "d": {
+      "b": {
+        "singular": "Udostępniono jeden podgląd",
+        "other": {
+          "t": "C2",
+          "i": 2,
+          "c": [
+            {
+              "i": 3,
+              "k": "_gt_value_3",
+              "v": "v"
+            },
+            " udostępnione podglądy"
+          ]
+        }
+      },
+      "t": "p"
+    }
+  },
+  "d8d3cd44d8c4d4d4": "Approves one fill into the selected field without submitting. The website receives the value.",
+  "eeb2a7b41c72694a": "Approved for one browser fill",
+  "4f0173fb66877436": "A context item is unavailable. Restore it on a supported device or remove it before sending.",
+  "3165496165e760d3": "A required context extension is unavailable on this device. Restore it on a supported device or remove its context item before sending.",
+  "f22a848a1331a5e9": "Form destination",
+  "918df96c1d524235": "Field",
+  "f0175c4f7c9057a6": "Browser host",
+  "dc925b41e3b8eb53": "Allow vault prompts on the connected server",
+  "ea6d574c3bf31874": "Approve fill"
 }

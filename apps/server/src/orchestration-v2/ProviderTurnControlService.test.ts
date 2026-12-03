@@ -535,6 +535,7 @@ it.effect.each([
       configure: () => Effect.void,
       ready: Effect.void,
       finish: Effect.void,
+      resolveDistributionDefault: Effect.die("Unexpected distribution default resolution."),
       register: () => Effect.void,
       resolve: (selected) =>
         Effect.succeed({

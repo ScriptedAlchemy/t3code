@@ -1,0 +1,529 @@
+// @effect-diagnostics nodeBuiltinImport:off -- This adapter owns no-follow file handles and the pre-readiness loopback asset server.
+import * as NodeCrypto from "node:crypto";
+import * as NodeFSP from "node:fs/promises";
+import * as NodeFS from "node:fs";
+import * as NodeHttp from "node:http";
+import * as NodePath from "node:path";
+
+import {
+  PluginArtifactInventory,
+  PluginArtifactLock,
+  assertPluginArtifactPath,
+  canonicalArtifactJson,
+  validatePluginArtifactInventory,
+} from "@t3tools/plugin-api/artifacts";
+import * as Schema from "effect/Schema";
+
+import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
+
+const decodeInventory = Schema.decodeUnknownSync(PluginArtifactInventory);
+const decodeLock = Schema.decodeUnknownSync(PluginArtifactLock);
+const checksum = (value: string | Uint8Array) =>
+  NodeCrypto.createHash("sha256").update(value).digest("hex");
+const identity = (value: { readonly pluginId: string; readonly releaseId: string }) =>
+  JSON.stringify([value.pluginId, value.releaseId]);
+type InventoryFile = PluginArtifactInventory["files"][number];
+
+export interface ArtifactRelease {
+  readonly pluginId: string;
+  readonly releaseId: string;
+  readonly artifacts: {
+    readonly node?: { readonly entry: string };
+    readonly web?: { readonly entry: string };
+  };
+}
+
+async function readRegular(file: string, limit: number): Promise<Buffer> {
+  const handle = await NodeFSP.open(file, NodeFS.constants.O_RDONLY | NodeFS.constants.O_NOFOLLOW);
+  try {
+    const stat = await handle.stat();
+    if (!stat.isFile() || stat.nlink !== 1 || stat.size > limit || (stat.mode & 0o6000) !== 0)
+      throw new Error("Invalid artifact file.");
+    const bytes = await handle.readFile();
+    if (bytes.length > limit) throw new Error("Artifact file exceeds its size limit.");
+    return bytes;
+  } finally {
+    await handle.close();
+  }
+}
+
+async function readInventory(directory: string, digest: string): Promise<PluginArtifactInventory> {
+  if (!(await NodeFSP.lstat(directory)).isDirectory())
+    throw new Error("Invalid artifact directory.");
+  const bytes = await readRegular(NodePath.join(directory, "inventory.json"), 8_388_608);
+  const raw: unknown = JSON.parse(bytes.toString("utf8"));
+  if (checksum(canonicalArtifactJson(raw)) !== digest)
+    throw new Error("Artifact inventory digest differs from the distribution lock.");
+  const inventory = decodeInventory(raw, { onExcessProperty: "error" });
+  validatePluginArtifactInventory(inventory);
+  return inventory;
+}
+
+async function readVerified(
+  directory: string,
+  file: InventoryFile,
+  installed: boolean,
+  subtree = "files",
+): Promise<Buffer> {
+  const pathname = NodePath.join(directory, subtree, file.path);
+  const stat = await NodeFSP.lstat(pathname);
+  const mode = stat.mode & 0o777;
+  if (
+    !stat.isFile() ||
+    stat.isSymbolicLink() ||
+    (mode & 0o111) !== (file.mode & 0o111) ||
+    (installed && mode !== file.mode)
+  )
+    throw new Error("Artifact file modes differ from the inventory.");
+  const bytes = await readRegular(pathname, file.size);
+  if (bytes.length !== file.size || checksum(bytes) !== file.sha256)
+    throw new Error("Artifact bytes differ from the inventory.");
+  return bytes;
+}
+
+async function verifyTree(
+  directory: string,
+  inventory: PluginArtifactInventory,
+  installed: boolean,
+  subtree = "files",
+): Promise<void> {
+  const expected = new Map(inventory.files.map((file) => [file.path, file]));
+  const walk = async (relative: string): Promise<void> => {
+    const absolute = NodePath.join(directory, subtree, relative);
+    if (!(await NodeFSP.lstat(absolute)).isDirectory())
+      throw new Error("Invalid artifact directory.");
+    for (const entry of await NodeFSP.readdir(absolute, { withFileTypes: true })) {
+      const name = relative ? `${relative}/${entry.name}` : entry.name;
+      assertPluginArtifactPath(name);
+      if (entry.isDirectory()) {
+        if (![...expected.keys()].some((file) => file.startsWith(`${name}/`)))
+          throw new Error("Artifact contains an undeclared directory.");
+        await walk(name);
+      } else {
+        const file = expected.get(name);
+        if (!entry.isFile() || file === undefined)
+          throw new Error("Artifact contains an undeclared file.");
+        await readVerified(directory, file, installed, subtree);
+        expected.delete(name);
+      }
+    }
+  };
+  await walk("");
+  if (expected.size !== 0) throw new Error("Artifact is missing declared files.");
+  for (const target of [inventory.targets.node, inventory.targets.web]) {
+    if (target === undefined) continue;
+    const bytes = await readVerified(
+      directory,
+      inventory.files.find((file) => file.path === target)!,
+      installed,
+      subtree,
+    );
+    validateManifest(JSON.parse(bytes.toString("utf8")), target, inventory);
+  }
+}
+
+function validateManifest(
+  input: unknown,
+  manifest: string,
+  inventory: PluginArtifactInventory,
+): void {
+  if (input === null || typeof input !== "object" || Array.isArray(input))
+    throw new Error("Invalid federation manifest.");
+  const value = input as Record<string, unknown>;
+  const metadata = value.metaData as Record<string, unknown> | undefined;
+  if (
+    metadata === undefined ||
+    (metadata.publicPath !== "auto" &&
+      metadata.publicPath !== "" &&
+      metadata.publicPath !== undefined) ||
+    (metadata.getPublicPath !== undefined && metadata.getPublicPath !== "") ||
+    (value.remotes !== undefined && (!Array.isArray(value.remotes) || value.remotes.length > 0))
+  )
+    throw new Error("Installed manifests cannot load code outside their verified artifact set.");
+  const base = NodePath.posix.dirname(manifest);
+  const checkAsset = (asset: unknown): void => {
+    if (typeof asset !== "string") throw new Error("Invalid federation asset.");
+    assertPluginArtifactPath(asset);
+    const file = base === "." ? asset : `${base}/${asset}`;
+    if (!inventory.files.some((entry) => entry.path === file))
+      throw new Error("Federation asset is absent from the installed inventory.");
+  };
+  const remoteEntry = metadata.remoteEntry as Record<string, unknown> | undefined;
+  if (!remoteEntry || typeof remoteEntry.name !== "string" || typeof remoteEntry.path !== "string")
+    throw new Error("Installed manifests must declare their entry.");
+  checkAsset(`${remoteEntry.path}${remoteEntry.name}`);
+  const assets = (input: unknown): void => {
+    if (input === null || typeof input !== "object") return;
+    if (Array.isArray(input)) {
+      for (const value of input) assets(value);
+      return;
+    }
+    for (const [key, value] of Object.entries(input)) {
+      if ((key === "sync" || key === "async") && Array.isArray(value)) {
+        for (const file of value) checkAsset(file);
+      } else assets(value);
+    }
+  };
+  assets(value.exposes);
+  assets(value.shared);
+}
+
+interface InstalledArtifact {
+  readonly inventory: PluginArtifactInventory;
+  readonly directory: string;
+  readonly digest: string;
+}
+
+export class ArtifactFiles {
+  readonly #root: string;
+  readonly #lock: PluginArtifactLock;
+  readonly #platform: string;
+  readonly #architecture: string;
+  readonly #seedRoot: string | undefined;
+  readonly #active = new Map<string, InstalledArtifact>();
+  readonly #leases = new Set<string>();
+  readonly #nonce = NodeCrypto.randomUUID();
+  #tail: Promise<void> = Promise.resolve();
+  #server: NodeHttp.Server | undefined;
+  #origin: string | undefined;
+  #closed = false;
+
+  constructor(
+    root: string,
+    lock: unknown,
+    platform: string,
+    architecture: string,
+    seedRoot?: string,
+  ) {
+    this.#root = NodePath.resolve(root);
+    this.#lock = decodeLock(lock);
+    this.#platform = platform;
+    this.#architecture = architecture;
+    this.#seedRoot = seedRoot;
+    const descriptors = new Set<string>();
+    for (const plugin of this.#lock.plugins) {
+      if (descriptors.has(plugin.descriptorSha256)) throw new Error("Duplicate locked descriptor.");
+      descriptors.add(plugin.descriptorSha256);
+    }
+  }
+
+  async #exclusive<T>(body: () => Promise<T>): Promise<T> {
+    const operation = this.#tail.then(async () => {
+      if (this.#closed) throw new Error("Artifact store is closed.");
+      await NodeFSP.mkdir(this.#root, { recursive: true });
+      if (!(await NodeFSP.lstat(this.#root)).isDirectory())
+        throw new Error("Invalid artifact store root.");
+      const release = await acquireServiceSelectionLock(NodePath.join(this.#root, "artifacts"));
+      try {
+        return await body();
+      } finally {
+        release();
+      }
+    });
+    this.#tail = operation.then(
+      () => undefined,
+      () => undefined,
+    );
+    return operation;
+  }
+
+  #validateTarget(inventory: PluginArtifactInventory, release: ArtifactRelease): void {
+    if (
+      inventory.pluginId !== release.pluginId ||
+      inventory.releaseId !== release.releaseId ||
+      !inventory.platforms.some((value) => value === this.#platform) ||
+      !inventory.architectures.some((value) => value === this.#architecture) ||
+      (release.artifacts.node !== undefined && inventory.targets.node === undefined)
+    )
+      throw new Error("Installed artifact identity or target is incompatible.");
+  }
+
+  async #install(digest: string, release: ArtifactRelease): Promise<InstalledArtifact> {
+    const installedRoot = NodePath.join(this.#root, "installed");
+    await NodeFSP.mkdir(installedRoot, { recursive: true });
+    if (!(await NodeFSP.lstat(installedRoot)).isDirectory())
+      throw new Error("Invalid installed artifact root.");
+    const directory = NodePath.join(installedRoot, digest);
+    try {
+      const inventory = await readInventory(directory, digest);
+      this.#validateTarget(inventory, release);
+      await verifyTree(directory, inventory, true);
+      return { inventory, directory, digest };
+    } catch (error) {
+      if (!isMissing(error)) throw error;
+      // An incomplete published set is corruption; only an absent set can be installed.
+      if (
+        await NodeFSP.lstat(directory).then(
+          () => true,
+          (error: unknown) => {
+            if (isMissing(error)) return false;
+            throw error;
+          },
+        )
+      )
+        throw new Error("An installed artifact is incomplete.", { cause: error });
+    }
+    const source =
+      this.#seedRoot === undefined
+        ? NodePath.join(this.#root, "staged", digest)
+        : NodePath.join(this.#seedRoot, "installed", digest);
+    if (!(await NodeFSP.lstat(NodePath.dirname(source))).isDirectory())
+      throw new Error("Invalid staged artifact root.");
+    const inventory = await readInventory(source, digest);
+    this.#validateTarget(inventory, release);
+    await verifyTree(source, inventory, false);
+    const temporary = await NodeFSP.mkdtemp(NodePath.join(installedRoot, ".install-"));
+    try {
+      for (const file of inventory.files) {
+        const target = NodePath.join(temporary, "files", file.path);
+        await NodeFSP.mkdir(NodePath.dirname(target), { recursive: true });
+        await NodeFSP.writeFile(target, await readVerified(source, file, false), {
+          mode: file.mode,
+          flag: "wx",
+        });
+        await NodeFSP.chmod(target, file.mode);
+      }
+      await NodeFSP.writeFile(
+        NodePath.join(temporary, "inventory.json"),
+        canonicalArtifactJson(inventory),
+        {
+          mode: 0o444,
+          flag: "wx",
+        },
+      );
+      await verifyTree(temporary, inventory, true);
+      await NodeFSP.rename(temporary, directory);
+      return { inventory, directory, digest };
+    } finally {
+      await NodeFSP.rm(temporary, { recursive: true, force: true });
+    }
+  }
+
+  async acquire(release: ArtifactRelease): Promise<InstalledArtifact> {
+    return this.#exclusive(async () => {
+      const descriptor = checksum(canonicalArtifactJson(release));
+      const locked = this.#lock.plugins.find((entry) => entry.descriptorSha256 === descriptor);
+      if (!locked || locked.pluginId !== release.pluginId || locked.releaseId !== release.releaseId)
+        throw new Error("Release is not selected by the distribution lock.");
+      const installed = await this.#install(locked.inventorySha256, release);
+      const inventory = installed.inventory;
+      if (release.artifacts.node !== undefined && inventory.targets.node === undefined)
+        throw new Error("Installed release has no Node artifact.");
+      if (
+        release.artifacts.web !== undefined &&
+        release.artifacts.web.entry !==
+          `/federation/installed/${installed.digest}/${inventory.targets.web}`
+      )
+        throw new Error("Browser selection must use the immutable application-origin artifact.");
+      const active = this.#active.get(identity(release));
+      if (active !== undefined && active.digest !== installed.digest)
+        throw new Error("A release identity cannot select different installed artifacts.");
+      const leases = NodePath.join(this.#root, "leases", installed.digest);
+      await NodeFSP.mkdir(leases, { recursive: true });
+      if (
+        !(await NodeFSP.lstat(NodePath.dirname(leases))).isDirectory() ||
+        !(await NodeFSP.lstat(leases)).isDirectory()
+      )
+        throw new Error("Invalid artifact lease directory.");
+      const lease = NodePath.join(leases, this.#nonce);
+      if (!this.#leases.has(lease)) {
+        await NodeFSP.writeFile(lease, JSON.stringify({ pid: process.pid }), {
+          flag: "wx",
+          mode: 0o600,
+        });
+        this.#leases.add(lease);
+      }
+      this.#active.set(identity(release), installed);
+      return installed;
+    });
+  }
+
+  async nodeEntry(release: ArtifactRelease): Promise<string> {
+    const installed = await this.acquire(release);
+    const entry = installed.inventory.targets.node;
+    if (entry === undefined) throw new Error("Installed release has no Node artifact.");
+    return this.#exclusive(async () => {
+      if (this.#origin === undefined) {
+        const server = NodeHttp.createServer((request, response) => {
+          void this.#serve(request, response).catch(() => {
+            if (!response.headersSent) response.writeHead(404);
+            response.end();
+          });
+        });
+        server.requestTimeout = 5_000;
+        server.headersTimeout = 5_000;
+        await new Promise<void>((resolve, reject) => {
+          server.once("error", reject);
+          server.listen(0, "127.0.0.1", () => {
+            server.off("error", reject);
+            resolve();
+          });
+        });
+        const address = server.address();
+        if (!address || typeof address === "string")
+          throw new Error("Artifact server has no address.");
+        this.#server = server;
+        this.#origin = `http://127.0.0.1:${address.port}`;
+      }
+      return `${this.#origin}/${this.#nonce}/${installed.digest}/${entry}`;
+    });
+  }
+
+  async #serve(
+    request: NodeHttp.IncomingMessage,
+    response: NodeHttp.ServerResponse,
+  ): Promise<void> {
+    const prefix = `/${this.#nonce}/`;
+    if (
+      this.#closed ||
+      (request.method !== "GET" && request.method !== "HEAD") ||
+      request.headers.host !== this.#origin?.slice("http://".length) ||
+      !request.url?.startsWith(prefix)
+    )
+      throw new Error("Invalid artifact request.");
+    const [digest, ...parts] = request.url.slice(prefix.length).split("/");
+    const filePath = parts.join("/");
+    assertPluginArtifactPath(filePath);
+    const artifact = [...this.#active.values()].find((value) => value.digest === digest);
+    const file = artifact?.inventory.files.find((value) => value.path === filePath);
+    const node = artifact?.inventory.targets.node;
+    if (
+      !artifact ||
+      !file ||
+      node === undefined ||
+      !file.path.startsWith(`${NodePath.posix.dirname(node)}/`)
+    )
+      throw new Error("Artifact is not leased for Node loading.");
+    const bytes = await readVerified(artifact.directory, file, true);
+    response.writeHead(200, {
+      "content-type": file.path.endsWith(".json") ? "application/json" : "application/javascript",
+      "content-length": bytes.length,
+      "cache-control": "no-store",
+      "x-content-type-options": "nosniff",
+    });
+    response.end(request.method === "HEAD" ? undefined : bytes);
+  }
+
+  resourceRoot(release: {
+    readonly pluginId: string;
+    readonly releaseId: string;
+  }): string | undefined {
+    const installed = this.#active.get(identity(release));
+    const resources = installed?.inventory.targets.resources;
+    return installed && resources
+      ? NodePath.join(installed.directory, "files", resources)
+      : undefined;
+  }
+
+  async stageWeb(release: ArtifactRelease, publicRoot: string): Promise<void> {
+    const installed = await this.acquire(release);
+    if (installed.inventory.targets.web === undefined) return;
+    const parent = NodePath.join(publicRoot, "federation", "installed");
+    await NodeFSP.mkdir(parent, { recursive: true });
+    const destination = NodePath.join(parent, installed.digest);
+    const temporary = await NodeFSP.mkdtemp(NodePath.join(parent, ".stage-"));
+    try {
+      const webRoot = NodePath.posix.dirname(installed.inventory.targets.web);
+      const files = installed.inventory.files.filter((file) =>
+        file.path.startsWith(`${webRoot}/`),
+      ) as [InventoryFile, ...InventoryFile[]];
+      const webInventory: PluginArtifactInventory = {
+        ...installed.inventory,
+        targets: { web: installed.inventory.targets.web },
+        files,
+      };
+      for (const file of files) {
+        const target = NodePath.join(temporary, file.path);
+        await NodeFSP.mkdir(NodePath.dirname(target), { recursive: true });
+        await NodeFSP.writeFile(target, await readVerified(installed.directory, file, true), {
+          mode: file.mode,
+        });
+        await NodeFSP.chmod(target, file.mode);
+      }
+      await verifyTree(temporary, webInventory, true, "");
+      try {
+        await NodeFSP.rename(temporary, destination);
+      } catch (error) {
+        if (!hasCode(error, "EEXIST") && !hasCode(error, "ENOTEMPTY")) throw error;
+        await verifyTree(destination, webInventory, true, "");
+      }
+    } finally {
+      await NodeFSP.rm(temporary, { recursive: true, force: true });
+    }
+  }
+
+  async collect(): Promise<ReadonlyArray<string>> {
+    return this.#exclusive(async () => {
+      const protectedDigests = new Set(this.#lock.plugins.map((entry) => entry.inventorySha256));
+      const parent = NodePath.join(this.#root, "installed");
+      if (!(await existingDirectory(parent))) return [];
+      const entries = await NodeFSP.readdir(parent, { withFileTypes: true });
+      const leasesRoot = NodePath.join(this.#root, "leases");
+      await existingDirectory(leasesRoot);
+      const removed: string[] = [];
+      for (const entry of entries) {
+        if (
+          !entry.isDirectory() ||
+          !/^[a-f0-9]{64}$/.test(entry.name) ||
+          protectedDigests.has(entry.name)
+        )
+          continue;
+        const leases = NodePath.join(this.#root, "leases", entry.name);
+        let live = false;
+        const leaseNames = (await existingDirectory(leases)) ? await NodeFSP.readdir(leases) : [];
+        for (const lease of leaseNames) {
+          const file = NodePath.join(leases, lease);
+          const value = JSON.parse((await readRegular(file, 512)).toString("utf8")) as {
+            pid?: unknown;
+          };
+          if (!Number.isSafeInteger(value.pid) || Number(value.pid) <= 0) {
+            live = true;
+            continue;
+          }
+          try {
+            process.kill(Number(value.pid), 0);
+            live = true;
+          } catch (error) {
+            if (hasCode(error, "ESRCH")) await NodeFSP.unlink(file);
+            else live = true;
+          }
+        }
+        if (live) continue;
+        await NodeFSP.rm(NodePath.join(parent, entry.name), { recursive: true });
+        removed.push(entry.name);
+      }
+      return removed;
+    });
+  }
+
+  async close(): Promise<void> {
+    if (this.#closed) return;
+    this.#closed = true;
+    await this.#tail;
+    this.#active.clear();
+    if (this.#server !== undefined) {
+      this.#server.closeAllConnections();
+      await new Promise<void>((resolve, reject) =>
+        this.#server!.close((error) => (error ? reject(error) : resolve())),
+      );
+    }
+    for (const lease of this.#leases) await NodeFSP.rm(lease, { force: true });
+    this.#leases.clear();
+  }
+}
+
+function hasCode(error: unknown, code: string): boolean {
+  return error !== null && typeof error === "object" && "code" in error && error.code === code;
+}
+const isMissing = (error: unknown) => hasCode(error, "ENOENT");
+
+async function existingDirectory(directory: string): Promise<boolean> {
+  try {
+    if (!(await NodeFSP.lstat(directory)).isDirectory())
+      throw new Error("Artifact directory cannot be a link or special file.");
+    return true;
+  } catch (error) {
+    if (isMissing(error)) return false;
+    throw error;
+  }
+}

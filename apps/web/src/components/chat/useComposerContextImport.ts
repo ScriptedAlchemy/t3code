@@ -11,6 +11,8 @@ import * as Schema from "effect/Schema";
 import type { RefObject } from "react";
 import type { ChatComposerProps } from "./ChatComposer";
 import {
+  ComposerContextId,
+  ExtensionContextRecord,
   type ChatAttachment,
   type ComposerContextClipboardFragment,
   type ComposerContextRecord,
@@ -71,6 +73,8 @@ import type { QueuedAttachmentContextBinding } from "./composerContextUndo";
 import { matchRestorableQueuedAttachment } from "./queuedMessageEdit";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentThreadDetails } from "~/state/threads";
+
+const isExtensionContextRecord = Schema.is(ExtensionContextRecord);
 
 const isUnreachable = Schema.is(
   Schema.Union([ConnectionTransientError, ConnectionBlockedError, EnvironmentRpcUnavailableError]),
@@ -354,6 +358,21 @@ export function useComposerContextImport(input: {
       // Producer ids fold into context ids, so two different excerpts can collide. Only skip
       // when the draft already holds the same payload; a colliding but different record is
       // re-minted under a fresh id so both survive the paste. Threads resolve below.
+      if (isExtensionContextRecord(candidate)) {
+        const store = useComposerDraftStore.getState();
+        const extensions = store.getComposerDraft(attachmentDraftTarget)?.extensionContexts ?? [];
+        const existing = extensions.find((record) => record.contextId === candidate.contextId);
+        if (existing && isSameComposerContextPayload(existing, candidate)) continue;
+        const record =
+          existing || composerContextRecords.has(candidate.contextId)
+            ? { ...candidate, contextId: ComposerContextId.make(randomUUID()) }
+            : candidate;
+        store.setExtensionContexts(attachmentDraftTarget, [...extensions, record], {
+          appendReference: false,
+        });
+        rewritten.set(candidate.contextId, record.contextId);
+        continue;
+      }
       const record = asKnownContextRecord(candidate);
       if (!record) continue;
       // A reminted annotation needs its screenshot under the new annotation id.

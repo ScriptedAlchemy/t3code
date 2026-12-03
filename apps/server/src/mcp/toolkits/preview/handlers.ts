@@ -2,6 +2,7 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Record from "effect/Record";
 import * as Schema from "effect/Schema";
+import * as Option from "effect/Option";
 import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PREVIEW_RECORDING_STOP_TIMEOUT_MS,
@@ -10,6 +11,7 @@ import {
   PreviewAutomationRecordingArtifact,
   PreviewAutomationActInputs,
   OrchestratorMcpFailure,
+  BrowserCredentialError,
   type ToolActivityIcon,
   type ThreadId,
   type PreviewAutomationOperation,
@@ -35,6 +37,9 @@ import * as ServerConfig from "../../../config.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import * as PreviewAutomationBroker from "../../PreviewAutomationBroker.ts";
+import * as BrowserCredentialTargets from "../../../preview/BrowserCredentialTargets.ts";
+import * as SecretRequests from "../../../secrets/SecretRequests.ts";
+import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import { PreviewSnapshotToolkit, PreviewStandardToolkit, PreviewToolkit } from "./tools.ts";
 
 /** Whether a preview the agent
@@ -206,6 +211,63 @@ export const claimPreviewRecording = Effect.fn("PreviewToolkit.claimRecording")(
 });
 
 const handlers = {
+  preview_prepare_credential: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
+      const targets = yield* Effect.serviceOption(
+        BrowserCredentialTargets.BrowserCredentialTargets,
+      );
+      if (Option.isNone(targets))
+        return yield* new BrowserCredentialError({ reason: "unsupported" });
+      return yield* targets.value.prepare(scope, input);
+    }),
+  ),
+  preview_fill_credential: McpToolAccess.actsAsCaller((input) =>
+    Effect.gen(function* () {
+      const scope = yield* McpInvocationContext.requireThreadMcpCapability("preview");
+      const targets = yield* Effect.serviceOption(
+        BrowserCredentialTargets.BrowserCredentialTargets,
+      );
+      const secrets = yield* Effect.serviceOption(SecretRequests.SecretRequests);
+      if (Option.isNone(targets) || Option.isNone(secrets))
+        return yield* new BrowserCredentialError({ reason: "unsupported" });
+      const threads = yield* ThreadManagementService.ThreadManagementService;
+      const records = yield* threads
+        .getThreadRecords(scope.thread.threadId, ["runs"], {
+          runStatuses: ThreadManagementService.ACTIVE_RUN_STATUSES,
+        })
+        .pipe(Effect.mapError(() => new BrowserCredentialError({ reason: "active_run_required" })));
+      const run = ThreadManagementService.latestActiveRun(records);
+      if (
+        run === undefined ||
+        run.rootNodeId === null ||
+        run.providerInstanceId !== scope.thread.providerInstanceId
+      )
+        return yield* new BrowserCredentialError({ reason: "active_run_required" });
+      return yield* targets.value.fill(scope, input, (binding, sink) =>
+        secrets.value
+          .withConsumed(
+            [
+              {
+                ref: input.secretRef,
+                projectId: records.thread.projectId,
+                caller: scope.thread,
+                browserUse: binding,
+                destination: { kind: "browser-field", binding },
+              },
+            ],
+            (values, validate) =>
+              sink(
+                values[0]!,
+                validate.pipe(
+                  Effect.mapError(() => new BrowserCredentialError({ reason: "unavailable" })),
+                ),
+              ),
+          )
+          .pipe(Effect.mapError(() => new BrowserCredentialError({ reason: "unavailable" }))),
+      );
+    }),
+  ),
   preview_dialog: McpToolAccess.actsAsCaller((input) =>
     invokeTargeted<PreviewAutomationStatus>("dialog", input),
   ),

@@ -40,7 +40,13 @@ export function initializeFederatedFeaturePlugins(
     plugins: [
       ...ui.plugins,
       ...features.plugins
-        .filter(({ release }) => release.contributions.length > 0)
+        .filter(
+          ({ release }) =>
+            release.contributions.length > 0 ||
+            release.providedServices?.some(({ token }) => token.target === "web") === true ||
+            release.requiredServices?.some(({ token }) => token.target === "web") === true ||
+            release.optionalServices?.some(({ token }) => token.target === "web") === true,
+        )
         .map(({ enabled, release }) => ({
           enabled,
           release: toFeatureUiRelease(release),

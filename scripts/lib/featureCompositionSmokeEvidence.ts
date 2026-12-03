@@ -48,6 +48,8 @@ export interface FeatureCompositionSmokeEvidenceInput {
     readonly runId: string;
     readonly messageId: string;
     readonly childThreadId: string;
+    readonly completionRunId: string;
+    readonly completionMessageId: string;
   };
 }
 
@@ -126,7 +128,9 @@ export function readFeatureCompositionSmokeEvidence(
         .all(threadId);
     const message = (threadId: string, messageId: string, expected?: string) => {
       const row = database
-        .prepare(`SELECT message_id, run_id, role, json_extract(payload_json, '$.text') AS text
+        .prepare(`SELECT message_id, run_id, role, json_extract(payload_json, '$.text') AS text,
+          json_extract(payload_json, '$.createdBy') AS created_by,
+          json_extract(payload_json, '$.creationSource') AS creation_source
           FROM orchestration_v2_projection_messages WHERE thread_id = ? AND message_id = ?`)
         .get(threadId, messageId);
       NodeAssert.ok(row);
@@ -585,7 +589,8 @@ export function readFeatureCompositionSmokeEvidence(
               .prepare(`SELECT subagent_id, run_id, child_thread_id,
         json_extract(payload_json, '$.policyOwnership.pluginId') AS plugin_id,
         json_extract(payload_json, '$.policyOwnership.bindingRevision') AS binding_revision,
-        json_extract(payload_json, '$.policyOwnership.key') AS work_key
+        json_extract(payload_json, '$.policyOwnership.key') AS work_key,
+        json_extract(payload_json, '$.completionDelivery.state') AS completion_state
         FROM orchestration_v2_projection_subagents WHERE thread_id = ? AND child_thread_id IS NOT NULL`)
               .all(selected.threadId);
             const child = one(children, "Approving routing creates exactly one owned child.");
@@ -594,6 +599,17 @@ export function readFeatureCompositionSmokeEvidence(
             NodeAssert.equal(child.plugin_id, threadRoutingIdentity.pluginId);
             NodeAssert.equal(child.binding_revision, thread(selected.threadId).revision);
             NodeAssert.equal(child.work_key, "review");
+            NodeAssert.equal(child.completion_state, "delivered");
+            const parentRuns = runs(selected.threadId);
+            NodeAssert.deepEqual(
+              parentRuns.map((run) => run.run_id),
+              [selected.runId, selected.completionRunId],
+            );
+            for (const run of parentRuns) NodeAssert.equal(run.status, "completed");
+            const completionMessage = message(selected.threadId, selected.completionMessageId);
+            NodeAssert.equal(completionMessage.run_id, selected.completionRunId);
+            NodeAssert.equal(completionMessage.created_by, "agent");
+            NodeAssert.equal(completionMessage.creation_source, "server");
             NodeAssert.deepEqual(thread(selected.childThreadId), BUILTIN_CHAT_POLICY_BINDING);
             const childRun = one(
               runs(selected.childThreadId),
@@ -628,6 +644,14 @@ export function readFeatureCompositionSmokeEvidence(
               child,
               childRun,
               owned,
+              completionMessage,
+              completion: delivery(
+                selected.threadId,
+                selected.completionRunId,
+                selected.completionMessageId,
+                "start",
+                true,
+              ),
               source: delivery(
                 selected.threadId,
                 selected.runId,

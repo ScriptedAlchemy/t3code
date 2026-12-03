@@ -5829,5 +5829,52 @@
   "972be7e4b4a995a0": "Enter a valid secret reference.",
   "0af59245d6e0f846": "已被智能体使用",
   "113f54fd3c0b47a4": "已过期。请重新请求",
-  "7b979359239c231d": "已撤销。请重新请求"
+  "7b979359239c231d": "已撤销。请重新请求",
+  "7ad7abdc1372a10e": "内置聊天",
+  "73a19bc973ca1953": "发行版默认值",
+  "b713182cc941adbc": "发行版默认值（此服务器未声明）",
+  "1b60aa553743c7ac": "默认线程类型",
+  "4f0cff428969866c": "关闭预览会话",
+  "ee5ed3d2eee30abd": "预览会话",
+  "648545bb8945b547": "此对话中没有预览会话。",
+  "52fc1d74dcbd290e": "当智能体从此对话分享插件预览时，预览会显示在这里。",
+  "dff140d5cd34b810": "会话已结束",
+  "ed539c309e15c5fb": "预览已断开连接",
+  "e337774c658f30b0": "无法显示预览",
+  "ed1bff963af166ae": "当前观测图像",
+  "52bb01c48bbeb05c": "停止",
+  "f0c47536adb7c64e": "点按图片以重试。",
+  "fc144158def7b108": "{count, plural, other {查看 {count} 个预览}}",
+  "7e37e69272532994": "查看插件从此对话分享的预览",
+  "f8fd522d42aaf78e": {
+    "t": "Plural",
+    "i": 1,
+    "d": {
+      "b": {
+        "singular": "已分享一个预览",
+        "other": {
+          "t": "C2",
+          "i": 2,
+          "c": [
+            {
+              "i": 3,
+              "k": "_gt_value_3",
+              "v": "v"
+            },
+            " 个预览已分享"
+          ]
+        }
+      },
+      "t": "p"
+    }
+  },
+  "d8d3cd44d8c4d4d4": "Approves one fill into the selected field without submitting. The website receives the value.",
+  "eeb2a7b41c72694a": "Approved for one browser fill",
+  "4f0173fb66877436": "A context item is unavailable. Restore it on a supported device or remove it before sending.",
+  "3165496165e760d3": "A required context extension is unavailable on this device. Restore it on a supported device or remove its context item before sending.",
+  "f22a848a1331a5e9": "Form destination",
+  "918df96c1d524235": "Field",
+  "f0175c4f7c9057a6": "Browser host",
+  "dc925b41e3b8eb53": "Allow vault prompts on the connected server",
+  "ea6d574c3bf31874": "Approve fill"
 }

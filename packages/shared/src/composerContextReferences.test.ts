@@ -1,6 +1,7 @@
 import {
   ComposerContextId,
   type ComposerContextRecord,
+  type PluginContextRecord,
   EnvironmentId,
   MessageId,
   ThreadId,
@@ -192,6 +193,36 @@ describe("provider projection", () => {
     label: "Future",
     payload: { a: "<b>" },
   };
+
+  it("projects only prepared plugin context and respects required records when preparation is missing", () => {
+    const record: PluginContextRecord = {
+      version: 1,
+      kind: "plugin",
+      contextId: ctx("ctx_plugin"),
+      label: "Build",
+      pluginId: "example/build",
+      codecId: "excerpt",
+      schemaVersion: 1,
+      scope: { environmentId: EnvironmentId.make("env"), projectId: null, threadId: null },
+      scopePolicy: "block",
+      required: true,
+      sources: [],
+      payload: { draft: "unprepared content" },
+    };
+    const project = (record: PluginContextRecord) =>
+      projectComposerContextForProvider({
+        text: formatComposerContextReference(record),
+        records: [record],
+      });
+    const prepared = { releaseId: "v1", text: "Build passed", sources: [] };
+    const projected = project({ ...record, prepared });
+    expect(projected).toContain(JSON.stringify(prepared));
+    expect(projected).not.toContain("unprepared content");
+    expect(() => project(record)).toThrow("Required extension context has no prepared snapshot");
+    const optional = project({ ...record, required: false });
+    expect(optional).toContain('id="ctx_plugin" unavailable="true"');
+    expect(optional).not.toContain("unprepared content");
+  });
 
   it("lists a preview annotation's elements in its payload", () => {
     const annotation: ComposerContextRecord = {

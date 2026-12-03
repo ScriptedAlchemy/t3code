@@ -1,5 +1,10 @@
 import {
   BrowserNavigationTarget,
+  BrowserCredentialBinding,
+  BrowserCredentialError,
+  BrowserCredentialPrepareInput,
+  BrowserCredentialFillInput,
+  BrowserCredentialReceipt,
   OrchestratorMcpFailure,
   ToolActivityIcon,
   PreviewAutomationActInput,
@@ -249,7 +254,31 @@ const PreviewRecordingStopTool = safeBrowserTool(
   }).annotate(Tool.Title, "Stop browser recording"),
 );
 
+const PreviewPrepareCredentialTool = safeBrowserTool(
+  Tool.make("preview_prepare_credential", {
+    description:
+      "Capture an exact input in your browser tab. Pass useId to request_secret as browserUseId, then its secretRef to preview_fill_credential. Unsupported browsers refuse capture.",
+    parameters: BrowserCredentialPrepareInput,
+    success: BrowserCredentialBinding,
+    failure: Schema.Union([PreviewToolFailure, BrowserCredentialError]),
+    dependencies,
+  }).annotate(Tool.Title, "Capture browser credential destination"),
+);
+
+const PreviewFillCredentialTool = browserTool(
+  Tool.make("preview_fill_credential", {
+    description:
+      "Fill the captured field once using its approved secretRef. Never submits. A repeated call returns its receipt without another fill; uncertain means inspect the page without retrying the secret.",
+    parameters: BrowserCredentialFillInput,
+    success: BrowserCredentialReceipt,
+    failure: Schema.Union([PreviewToolFailure, BrowserCredentialError]),
+    dependencies,
+  }).annotate(Tool.Title, "Fill approved browser credential"),
+);
+
 export const PreviewToolkit = Toolkit.make(
+  PreviewPrepareCredentialTool,
+  PreviewFillCredentialTool,
   PreviewDialogTool,
   PreviewStatusTool,
   PreviewOpenTool,
@@ -265,6 +294,8 @@ export const PreviewToolkit = Toolkit.make(
 );
 
 export const PreviewStandardToolkit = Toolkit.make(
+  PreviewPrepareCredentialTool,
+  PreviewFillCredentialTool,
   PreviewDialogTool,
   PreviewStatusTool,
   PreviewOpenTool,

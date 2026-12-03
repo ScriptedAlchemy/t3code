@@ -120,6 +120,7 @@ it("streams the emitted index UI, resumes and resyncs without editing the draft 
     readonly closed: Promise<void>;
     active: boolean;
   }> = [];
+  const initialSubscription = Promise.withResolvers<(typeof observations)[number]>();
   const resumed = Promise.withResolvers<PluginSubscriptionInput>();
   const resynced = Promise.withResolvers<PluginSubscriptionInput>();
   let expirySent = false;
@@ -186,6 +187,7 @@ it("streams the emitted index UI, resumes and resyncs without editing the draft 
           observer.emit({ type: "resync", requestId: input.requestId, reason: "expired" });
         } else {
           observer.emit(frame(input, input.cursor === undefined ? "snapshot" : "resume"));
+          if (input.scope.threadId === first.id) initialSubscription.resolve(observer);
           if (expirySent && input.scope.threadId === first.id) resynced.resolve(input);
         }
       }),
@@ -236,9 +238,8 @@ it("streams the emitted index UI, resumes and resyncs without editing the draft 
     .toBeVisible();
   await expect.element(action).toBeEnabled();
   await expect.element(status).toHaveTextContent("Fixture index ready");
-  const original = observations.find(
-    (observer) => observer.active && observer.input.scope.threadId === first.id,
-  )!;
+  const original = await initialSubscription.promise;
+  expect(original.active).toBe(true);
   expect(original.input).toMatchObject({
     generation: "index-browser-generation",
     subscriptionId: "progress",

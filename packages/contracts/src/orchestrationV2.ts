@@ -1,3 +1,4 @@
+import { BrowserCredentialBinding } from "./browserCredential.ts";
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import * as DateTime from "effect/DateTime";
@@ -1906,6 +1907,7 @@ const OrchestrationV2SecretRequestFields = {
   placeholder: Schema.optional(Schema.String),
   delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
   fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
+  browserUse: Schema.optional(BrowserCredentialBinding),
   secretStatus: OrchestrationV2SecretRequestStatus,
   secretEnd: Schema.optionalKey(OrchestrationV2SecretRequestEnd),
 } as const;
@@ -4157,6 +4159,7 @@ const OrchestrationV2InternalCommand = Schema.Union([
     placeholder: Schema.optional(Schema.String),
     delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
     fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
+    browserUse: Schema.optional(BrowserCredentialBinding),
     secretStatus: OrchestrationV2SecretRequestStatus,
     secretEnd: Schema.optionalKey(OrchestrationV2SecretRequestEnd),
   }),

@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./conformance-faults": {
+      "types": "./src/conformanceFaults.ts",
+      "import": "./src/conformanceFaults.ts"
+    },
     "./client": {
       "types": "./src/client.ts",
       "import": "./src/client.ts"

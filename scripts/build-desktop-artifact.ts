@@ -45,6 +45,7 @@ import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
 import { stageSelectedFeatureResources } from "./lib/feature-resource-staging.ts";
+import { stageInstalledPluginStore } from "./lib/plugin-artifact-staging.ts";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -696,6 +697,15 @@ export class DesktopBuildArtifactCopyError extends Schema.TaggedError<DesktopBui
   }
 }
 
+class DesktopPluginArtifactStagingError extends Schema.TaggedError<
+  DesktopPluginArtifactStagingError,
+  { readonly brand: unique symbol }
+>()("DesktopPluginArtifactStagingError", { cause: Schema.Defect() }) {
+  override get message(): string {
+    return "Failed to stage the verified plugin artifact set.";
+  }
+}
+
 export class DesktopBuildNoArtifactsProducedError extends Schema.TaggedError<DesktopBuildNoArtifactsProducedError>()(
   "DesktopBuildNoArtifactsProducedError",
   {
@@ -994,6 +1004,10 @@ export const DESKTOP_FILE_EXCLUSIONS = [
   "!apps/desktop/resources/plugin-resources/**/*",
   "!apps/desktop/prod-resources/plugin-resources",
   "!apps/desktop/prod-resources/plugin-resources/**/*",
+  "!apps/desktop/resources/plugin-artifacts",
+  "!apps/desktop/resources/plugin-artifacts/**/*",
+  "!apps/desktop/prod-resources/plugin-artifacts",
+  "!apps/desktop/prod-resources/plugin-artifacts/**/*",
   // The installed Claude CLI is supplied explicitly; exclude optional bundled executables, retaining SDK JavaScript.
   "!**/node_modules/@anthropic-ai/claude-agent-sdk-*/**/*",
   "!**/*.map",
@@ -1099,6 +1113,10 @@ export const WSL_RUNTIME_EXTRA_RESOURCES = [
   WSL_RUNTIME_ARCHIVE_HASH_EXTRA_RESOURCE,
 ] as const;
 export const DESKTOP_EXTRA_RESOURCES = [
+  {
+    from: "apps/desktop/prod-resources/plugin-artifacts",
+    to: "plugin-artifacts",
+  },
   {
     from: "apps/desktop/prod-resources/plugin-resources",
     to: "plugin-resources",
@@ -3857,6 +3875,17 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
   yield* Effect.log("[desktop-artifact] Staging release app...");
   yield* fs.copy(distDirs.desktopDist, path.join(stageAppDir, "apps/desktop/dist-electron"));
   yield* fs.copy(distDirs.desktopResources, stageResourcesDir);
+  const artifactEnvironment = yield* HostProcess.Environment;
+  yield* Effect.tryPromise({
+    try: () =>
+      stageInstalledPluginStore(
+        path.join(stageResourcesDir, "plugin-artifacts"),
+        artifactEnvironment,
+        options.platform === "mac" ? "darwin" : options.platform === "win" ? "win32" : "linux",
+        options.arch,
+      ),
+    catch: (cause) => new DesktopPluginArtifactStagingError({ cause }),
+  });
   yield* stageSelectedFeatureResources(
     path.join(stageResourcesDir, "plugin-resources"),
     options.platform === "mac" ? "darwin" : options.platform === "win" ? "win32" : "linux",

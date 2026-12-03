@@ -97,4 +97,14 @@ export const runtimeIdentity = {
   FeatureContextInvocation,
   effectGen: Effect.gen,
   contextService: Context.Service,
+  inspectDeliveryHistory: Effect.fn("ContextPolicyFixture.inspectDeliveryHistory")(function* (
+    sourceId: string,
+  ) {
+    const invocation = yield* FeatureContextInvocation;
+    return {
+      nativeSession: yield* invocation.readNativeSession,
+      page: yield* invocation.queryDeliveries({ source: { sourceId }, limit: 1 }),
+      observations: yield* invocation.readDeliveryObservations({ limit: 100 }),
+    };
+  }),
 };

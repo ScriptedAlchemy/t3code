@@ -16,7 +16,7 @@ import type * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
-import { FeatureStateJson } from "./featureState.ts";
+import { FeatureStateJson, FeatureStateMigrationDeclaration } from "./featureState.ts";
 import type { FeatureGeneration } from "./featureGeneration.ts";
 import type { FeatureResources } from "./featureResources.ts";
 
@@ -46,7 +46,11 @@ export type FeatureDomainEventDeclaration = typeof FeatureDomainEventDeclaration
 export const FeatureTaskDeclaration = Schema.Struct({
   localId: FeatureDomainIdentifier,
   version: Version,
-  lane: Schema.Literal("maintenance"),
+  lane: Schema.Literals(["maintenance", "turn"]),
+  resourceClass: Schema.optionalKey(Schema.Literals(["general", "cpu", "network", "generation"])),
+  coalescing: Schema.optionalKey(Schema.Literals(["none", "latest"])),
+  cancellation: Schema.optionalKey(Schema.Literals(["thread", "root"])),
+  sources: Schema.optionalKey(Schema.Literal("domain-revisions")),
   recovery: Schema.Literals(["replay-safe", "process-bound"]),
   maxAttempts: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 10 })),
   timeoutMs: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 30_000 })),
@@ -60,14 +64,28 @@ export const FeatureDomainDeclaration = Schema.Struct({
   commands: bounded(FeatureDomainCommandDeclaration),
   events: bounded(FeatureDomainEventDeclaration),
   tasks: bounded(FeatureTaskDeclaration),
+  migrations: Schema.optionalKey(bounded(FeatureStateMigrationDeclaration)),
 });
 export type FeatureDomainDeclaration = typeof FeatureDomainDeclaration.Type;
+
+/** Source revisions are always resolved within the installed plugin and the task's host scope. */
+export const FeatureTaskSourceReference = Schema.Struct({
+  domainId: FeatureDomainIdentifier,
+  stateVersion: Version,
+  revision: Version,
+});
+export type FeatureTaskSourceReference = typeof FeatureTaskSourceReference.Type;
 
 export const FeatureTaskRequest = Schema.Struct({
   localId: FeatureDomainIdentifier,
   version: Version,
   key: FeatureDomainIdentifier,
   serializationKey: FeatureDomainIdentifier,
+  coalescingKey: Schema.optionalKey(FeatureDomainIdentifier),
+  cancellationRoot: Schema.optionalKey(FeatureDomainIdentifier),
+  sources: Schema.optionalKey(
+    Schema.NonEmptyArray(FeatureTaskSourceReference).check(Schema.isMaxLength(32)),
+  ),
   payload: PluginOperationJson,
 });
 export type FeatureTaskRequest = typeof FeatureTaskRequest.Type;
@@ -95,6 +113,7 @@ export const FeatureHostIntent = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("work.cancel"),
     key: Schema.optionalKey(FeatureDomainIdentifier),
+    root: Schema.optionalKey(FeatureDomainIdentifier),
   }),
   Schema.Struct({
     type: Schema.Literal("related-work.create"),
@@ -171,6 +190,7 @@ export const FeatureTaskClaim = Schema.Struct({
   domainId: FeatureDomainIdentifier,
   generation: FeatureDomainIdentifier,
   scope: PluginOperationScope,
+  sources: Schema.optionalKey(bounded(FeatureTaskSourceReference)),
 });
 export type FeatureTaskClaim = typeof FeatureTaskClaim.Type;
 
@@ -282,6 +302,12 @@ export interface FeatureDomainImplementation {
   readonly commands: ReadonlyArray<FeatureDomainCommandHandler>;
   readonly events: ReadonlyArray<FeatureDomainEventDefinition>;
   readonly tasks: ReadonlyArray<FeatureTaskHandler>;
+  readonly migrations?: ReadonlyArray<FeatureDomainMigration>;
+}
+
+/** A pure state conversion. The host validates and commits it only if its source revision is current. */
+export interface FeatureDomainMigration extends FeatureStateMigrationDeclaration {
+  readonly migrate: (state: FeatureStateJson) => Result.Result<unknown, unknown>;
 }
 
 const Codec = Schema.declare((value): value is Schema.Codec<unknown, unknown> =>
@@ -313,6 +339,16 @@ const Implementation = Schema.Struct({
       ),
     }),
   ),
+  migrations: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        ...FeatureStateMigrationDeclaration.fields,
+        migrate: Schema.declare((value): value is FeatureDomainMigration["migrate"] =>
+          Predicate.isFunction(value),
+        ),
+      }),
+    ),
+  ),
 });
 const decodeDeclaration = Schema.decodeSync(FeatureDomainDeclaration);
 const decodeImplementation = Schema.decodeUnknownSync(Implementation);
@@ -324,6 +360,22 @@ export function validateFeatureDomainDeclaration(declaration: FeatureDomainDecla
     if (new Set(entries.map((entry) => entry.localId)).size !== entries.length) {
       throw new Error("A feature domain declares a contribution more than once.");
     }
+  }
+  if (declaration.migrations !== undefined) {
+    const ids = new Set<string>();
+    for (const [index, migration] of declaration.migrations.entries()) {
+      if (
+        migration.fromVersion !== index + 1 ||
+        migration.toVersion !== index + 2 ||
+        ids.has(migration.id)
+      )
+        throw new Error(
+          "Mutable domain migrations must be unique and contiguous from state version one.",
+        );
+      ids.add(migration.id);
+    }
+    if (declaration.migrations.length !== declaration.stateVersion - 1)
+      throw new Error("Mutable domain migration history must reach its declared state version.");
   }
 }
 
@@ -359,5 +411,20 @@ export function validateFeatureDomainImplementation(
   }
   const decodeInitialState = Schema.decodeSync(implementation.state);
   decodeInitialState(implementation.initialState);
+  const migrations = implementation.migrations ?? [];
+  const expected = declaration.migrations ?? [];
+  if (
+    migrations.length !== expected.length ||
+    migrations.some((actual, index) => {
+      const planned = expected[index]!;
+      return (
+        actual.id !== planned.id ||
+        actual.checksum !== planned.checksum ||
+        actual.fromVersion !== planned.fromVersion ||
+        actual.toVersion !== planned.toVersion
+      );
+    })
+  )
+    throw new Error("Mutable domain implementation has a different migration history.");
   return implementation;
 }

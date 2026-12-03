@@ -14,6 +14,7 @@ import {
   ProviderTurnId,
   ThreadId,
   type OrchestrationV2Command,
+  type RunId,
   type ThreadPolicySelection,
   type ThreadPolicyRebindRequest,
 } from "@t3tools/contracts";
@@ -28,6 +29,7 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -45,6 +47,7 @@ import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import { planProjectCommand } from "./ProjectCommands.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
+import { makeControlledProvider } from "./testkit/ControlledProvider.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 
 const declaration: FeatureThreadKindDeclaration = {
@@ -185,6 +188,75 @@ const create = (
   worktreePath: null,
   ...(policySelection === undefined ? {} : { policySelection }),
 });
+
+it.effect(
+  "applies distribution defaults only when selected and refuses creation if the policy is unavailable",
+  () =>
+    Effect.gen(function* () {
+      const registry = yield* ThreadPolicyRegistry.ThreadPolicyRegistry;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const distributionSelection = { ...selection, config: { label: "Distribution review" } };
+      yield* registry.configure({
+        format: 2,
+        plugins: [{ enabled: true, release }],
+        defaultThreadPolicySelection: distributionSelection,
+      });
+      const scope = yield* register(declaration);
+      yield* registry.finish;
+      const ordinary = create("distribution-not-selected");
+      yield* orchestrator.dispatch(ordinary);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadPolicy({ threadId: ordinary.threadId })).binding,
+        BUILTIN_CHAT_POLICY_BINDING,
+      );
+
+      yield* settings.updateSettings({ defaultThreadPolicySelection: "distribution" });
+      const inherited = create("distribution-selected");
+      yield* orchestrator.dispatch(inherited);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadPolicy({ threadId: inherited.threadId })).binding,
+        { ...distributionSelection, revision: 1 },
+      );
+      const explicit = create("distribution-explicit", selection);
+      yield* orchestrator.dispatch(explicit);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadPolicy({ threadId: explicit.threadId })).binding,
+        { ...selection, revision: 1 },
+      );
+
+      yield* settings.updateSettings({
+        projectSettingsOverrides: {
+          [inherited.projectId]: { defaultThreadPolicySelection: null },
+        },
+      });
+      const optedOut = create("distribution-project-builtin");
+      yield* orchestrator.dispatch(optedOut);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadPolicy({ threadId: optedOut.threadId })).binding,
+        BUILTIN_CHAT_POLICY_BINDING,
+      );
+      yield* settings.updateSettings({
+        defaultThreadPolicySelection: null,
+        projectSettingsOverrides: {
+          [inherited.projectId]: { defaultThreadPolicySelection: "distribution" },
+        },
+      });
+      const project = create("distribution-project-inherits");
+      yield* orchestrator.dispatch(project);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadPolicy({ threadId: project.threadId })).binding,
+        { ...distributionSelection, revision: 1 },
+      );
+
+      yield* Scope.close(scope, Exit.void);
+      const unavailable = create("distribution-code-missing");
+      const refusal = yield* orchestrator.dispatch(unavailable).pipe(Effect.flip);
+      assert.strictEqual(refusal._tag, "ThreadPolicyRefusal");
+      if (refusal._tag === "ThreadPolicyRefusal") assert.strictEqual(refusal.reason, "unavailable");
+      assert.isNull(yield* orchestrator.getThreadShell(unavailable.threadId));
+    }).pipe(Effect.provide(layerRuntime("thread-policy-distribution-defaults")), Effect.scoped),
+);
 
 it.effect(
   "thread policy defaults preserve precedence, persisted bindings and accepted replay",
@@ -1038,4 +1110,139 @@ it.effect("Stop interrupts a live turn behind a steer its policy refused", () =>
       assert.deepEqual(steers, [MessageId.make("policy-steer-stop:accepted")]);
     }).pipe(Effect.provide(layerRuntime));
   }),
+);
+
+it.effect(
+  "Stop interrupts a live turn behind a policy-blocked steer and replay preserves later work",
+  () =>
+    Effect.gen(function* () {
+      const steers = yield* Ref.make<
+        ReadonlyArray<{ runId: RunId; messageId: MessageId; text: string }>
+      >([]);
+      const provider = yield* makeControlledProvider(providerInstanceId, {
+        onSteer: ({ runId, message }) =>
+          Ref.update(steers, (received) => [
+            ...received,
+            { runId, messageId: message.messageId, text: message.text },
+          ]),
+      });
+      const cwd = yield* checkpointWorkspace("thread-policy-steer-stop");
+      const runtime = ProviderReplayHarness.layerWithRegistry(
+        { name: "thread-policy-steer-stop" },
+        provider.layer,
+        { runEffectWorker: false },
+      ).pipe(Layer.provideMerge(ThreadPolicyRegistry.layer));
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const scope = yield* activate();
+        const thread = create("policy-steer-stop", selection);
+        const { threadId } = thread;
+        yield* orchestrator.dispatch({ ...thread, worktreePath: cwd });
+        const projection = () => orchestrator.getThreadProjection(threadId);
+        const send = (id: string, text: string, targetRunId?: RunId) =>
+          orchestrator.dispatch({
+            type: "message.dispatch",
+            commandId: CommandId.make(`policy-steer-stop:${id}`),
+            threadId,
+            createdBy: "user",
+            creationSource: "web",
+            messageId: MessageId.make(`policy-steer-stop:${id}`),
+            text,
+            attachments: [],
+            dispatchMode:
+              targetRunId === undefined
+                ? { type: "start_immediately" }
+                : { type: "steer_active", targetRunId },
+          });
+        const start = Effect.fnUntraced(function* (id: string, text: string) {
+          const afterSequence = yield* sink.latestSequence({ threadId });
+          yield* send(id, text);
+          yield* worker.drain();
+          yield* sink.stream({ threadId, afterSequence, eventType: "provider-turn.updated" }).pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "provider-turn.updated" && event.payload.status === "running",
+            ),
+            Stream.take(1),
+            Stream.runDrain,
+          );
+          const current = yield* projection();
+          const run = current.runs.find((entry) => entry.status === "running");
+          assert(run !== undefined);
+          const turn = current.providerTurns.find(
+            (entry) => entry.runAttemptId === run.activeAttemptId,
+          );
+          assert(turn !== undefined);
+          return { runId: run.id, turnId: turn.id };
+        });
+
+        const first = yield* start("first", "Start the first turn");
+        yield* send("accepted-steer", "Steer while the policy is available", first.runId);
+        yield* worker.drain();
+        const accepted = {
+          runId: first.runId,
+          messageId: MessageId.make("policy-steer-stop:accepted-steer"),
+          text: "Steer while the policy is available",
+        };
+        assert.deepEqual(yield* Ref.get(steers), [accepted]);
+
+        yield* send("blocked-steer", "Steer the first turn", first.runId);
+        yield* Scope.close(scope, Exit.void);
+        yield* worker.drain();
+        assert.deepEqual(yield* Ref.get(steers), [accepted]);
+        assert.deepEqual(yield* Ref.get(provider.genericCalls), []);
+
+        const stop = {
+          type: "thread.stop",
+          commandId: CommandId.make("policy-steer-stop:stop"),
+          threadId,
+        } satisfies OrchestrationV2Command;
+        yield* orchestrator.dispatch(stop);
+        yield* worker.drain();
+        assert.strictEqual(
+          (yield* projection()).runs.find((run) => run.id === first.runId)?.status,
+          "interrupted",
+        );
+        assert.deepEqual(
+          (yield* Ref.get(provider.genericCalls)).map((call) => call.providerTurnId),
+          [first.turnId],
+        );
+
+        yield* activate();
+        yield* TestClock.adjust("30 seconds");
+        yield* worker.drain();
+        assert.deepEqual(yield* Ref.get(steers), [accepted]);
+        const later = yield* start("later", "Start later user work");
+        yield* send("later-steer", "Steer later user work", later.runId);
+        assert.isTrue((yield* orchestrator.dispatch(stop)).replayed);
+        const stale = yield* orchestrator
+          .dispatch({
+            type: "run.interrupt",
+            commandId: CommandId.make("policy-steer-stop:stale-interrupt"),
+            threadId,
+            runId: first.runId,
+          })
+          .pipe(Effect.flip);
+        assert.strictEqual(stale._tag, "OrchestratorDispatchError");
+        yield* worker.drain();
+        assert.deepEqual(yield* Ref.get(steers), [
+          accepted,
+          {
+            runId: later.runId,
+            messageId: MessageId.make("policy-steer-stop:later-steer"),
+            text: "Steer later user work",
+          },
+        ]);
+        assert.deepEqual(
+          (yield* Ref.get(provider.genericCalls)).map((call) => call.providerTurnId),
+          [first.turnId],
+        );
+        assert.strictEqual(
+          (yield* projection()).runs.find((run) => run.id === later.runId)?.status,
+          "running",
+        );
+      }).pipe(Effect.provide(runtime));
+    }),
 );

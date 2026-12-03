@@ -334,9 +334,18 @@ export function restoreComposerDraft(
   const store = useComposerDraftStore.getState();
   const current = store.getComposerDraft(draftTarget);
   const images = snapshot.images.map(cloneComposerImageForRetry);
-  store.setPrompt(
+  store.setExtensionContexts(
     draftTarget,
-    current?.prompt.trim() ? `${current.prompt}\n\n${snapshot.draftText}` : snapshot.draftText,
+    withRestored(
+      current?.extensionContexts,
+      snapshot.extensionContexts ?? [],
+      (record) => record.contextId,
+    ),
+    {
+      prompt: current?.prompt.trim()
+        ? `${current.prompt}\n\n${snapshot.draftText}`
+        : snapshot.draftText,
+    },
   );
   store.setReplyTo(draftTarget, current?.replyTo ?? snapshot.replyTo);
   store.addImages(draftTarget, images);

@@ -7,8 +7,20 @@ export const FeatureGenerationPolicy = Schema.Struct({
   tools: Schema.Literals(["none", "read-only"]),
   history: Schema.Literals(["isolated", "thread"]),
   workspace: Schema.Literals(["none", "read-only"]),
+  userInstructions: Schema.optionalKey(Schema.Literals(["none", "inherit"])),
 });
 export type FeatureGenerationPolicy = typeof FeatureGenerationPolicy.Type;
+
+export const FeatureGenerationCapabilities = Schema.Struct({
+  tools: Schema.Array(FeatureGenerationPolicy.fields.tools),
+  history: Schema.Array(FeatureGenerationPolicy.fields.history),
+  workspace: Schema.Array(FeatureGenerationPolicy.fields.workspace),
+  userInstructions: Schema.Array(Schema.Literals(["none", "inherit"])),
+  maxOutputTokens: Schema.Int.check(Schema.isGreaterThan(0)),
+  maxTimeoutMs: Schema.Int.check(Schema.isGreaterThan(0)),
+  maxPromptBytes: Schema.Int.check(Schema.isGreaterThan(0)),
+});
+export type FeatureGenerationCapabilities = typeof FeatureGenerationCapabilities.Type;
 
 export class FeatureGenerationError extends Schema.TaggedError<
   FeatureGenerationError,
@@ -32,12 +44,19 @@ export interface FeatureGenerationRequest<Output> {
   readonly prompt: string;
   readonly output: Schema.Codec<Output, unknown>;
   readonly policy: FeatureGenerationPolicy;
+  /** Attribution only; never imported from a thread's coding instructions or history. */
+  readonly purpose?: string;
+  /** Provider-enforced completion budget, including reasoning tokens where the provider counts them. */
+  readonly maxOutputTokens?: number;
   readonly timeoutMs?: number;
 }
 
 export class FeatureGeneration extends Context.Service<
   FeatureGeneration,
   {
+    readonly capabilities: (
+      modelSelection: ModelSelection,
+    ) => Effect.Effect<FeatureGenerationCapabilities, FeatureGenerationError>;
     readonly generate: <Output>(
       request: FeatureGenerationRequest<Output>,
     ) => Effect.Effect<Output, FeatureGenerationError>;

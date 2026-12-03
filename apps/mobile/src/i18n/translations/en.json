@@ -5850,5 +5850,52 @@
   "972be7e4b4a995a0": "Enter a valid secret reference.",
   "0af59245d6e0f846": "Used by the agent",
   "113f54fd3c0b47a4": "Expired. Ask again for a fresh one",
-  "7b979359239c231d": "Revoked. Ask again for a fresh one"
+  "7b979359239c231d": "Revoked. Ask again for a fresh one",
+  "7ad7abdc1372a10e": "Built-in chat",
+  "73a19bc973ca1953": "Distribution default",
+  "b713182cc941adbc": "Distribution default (not declared by this server)",
+  "1b60aa553743c7ac": "Default thread type",
+  "4f0cff428969866c": "Close preview sessions",
+  "ee5ed3d2eee30abd": "Preview sessions",
+  "648545bb8945b547": "No preview sessions in this thread.",
+  "52fc1d74dcbd290e": "A plugin preview appears here while an agent shares one from this thread.",
+  "dff140d5cd34b810": "Session ended",
+  "ed539c309e15c5fb": "Preview disconnected",
+  "e337774c658f30b0": "Unable to display preview",
+  "ed1bff963af166ae": "Current observation",
+  "52bb01c48bbeb05c": "Stop",
+  "f0c47536adb7c64e": "Tap the image to retry.",
+  "fc144158def7b108": "{count, plural, =1 {View preview} other {View {count} previews}}",
+  "7e37e69272532994": "Watch the previews plugins shared from this thread",
+  "f8fd522d42aaf78e": {
+    "t": "Plural",
+    "i": 1,
+    "d": {
+      "b": {
+        "singular": "One preview shared",
+        "other": {
+          "t": "C2",
+          "i": 2,
+          "c": [
+            {
+              "i": 3,
+              "k": "_gt_value_3",
+              "v": "v"
+            },
+            " previews shared"
+          ]
+        }
+      },
+      "t": "p"
+    }
+  },
+  "d8d3cd44d8c4d4d4": "Approves one fill into the selected field without submitting. The website receives the value.",
+  "eeb2a7b41c72694a": "Approved for one browser fill",
+  "4f0173fb66877436": "A context item is unavailable. Restore it on a supported device or remove it before sending.",
+  "3165496165e760d3": "A required context extension is unavailable on this device. Restore it on a supported device or remove its context item before sending.",
+  "f22a848a1331a5e9": "Form destination",
+  "918df96c1d524235": "Field",
+  "f0175c4f7c9057a6": "Browser host",
+  "dc925b41e3b8eb53": "Allow vault prompts on the connected server",
+  "ea6d574c3bf31874": "Approve fill"
 }

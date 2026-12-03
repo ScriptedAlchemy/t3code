@@ -1,14 +1,17 @@
 import * as Contracts from "@t3tools/contracts";
 import * as Feature from "@t3tools/plugin-api/feature";
 import * as FeatureServer from "@t3tools/plugin-api/feature-server";
+import * as FeatureServices from "@t3tools/plugin-api/feature-services";
 import * as FeatureState from "@t3tools/plugin-api/feature-state";
 import * as FeatureDomain from "@t3tools/plugin-api/feature-domain";
 import * as FeatureGeneration from "@t3tools/plugin-api/feature-generation";
 import * as FeatureFinalization from "@t3tools/plugin-api/feature-finalization";
 import * as FeatureContext from "@t3tools/plugin-api/feature-context";
 import * as FeatureThreadPolicy from "@t3tools/plugin-api/feature-thread-policy";
+import * as FeaturePreview from "@t3tools/plugin-api/feature-preview";
 import * as FeatureResources from "@t3tools/plugin-api/feature-resources";
 import { featureNodeShareKeys, makeFeatureHostShares } from "@t3tools/plugin-api/feature-sharing";
+import * as DateTime from "effect/DateTime";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
@@ -19,6 +22,7 @@ const featureNodeModules = {
   "@t3tools/contracts": Contracts,
   "@t3tools/plugin-api/feature": Feature,
   "@t3tools/plugin-api/feature-server": FeatureServer,
+  "@t3tools/plugin-api/feature-services": FeatureServices,
   "@t3tools/plugin-api/feature-state": FeatureState,
   "@t3tools/plugin-api/feature-domain": FeatureDomain,
   "@t3tools/plugin-api/feature-generation": FeatureGeneration,
@@ -26,6 +30,8 @@ const featureNodeModules = {
   "@t3tools/plugin-api/feature-context": FeatureContext,
   "@t3tools/plugin-api/feature-thread-policy": FeatureThreadPolicy,
   "@t3tools/plugin-api/feature-resources": FeatureResources,
+  "@t3tools/plugin-api/feature-preview": FeaturePreview,
+  "effect/DateTime": DateTime,
   "effect/Context": Context,
   "effect/Effect": Effect,
   "effect/Schema": Schema,

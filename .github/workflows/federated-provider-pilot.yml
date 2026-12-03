@@ -3,37 +3,7 @@ name: Federated Plugin Stack
 on:
   pull_request:
     branches:
-      [
-        original-base,
-        codex/federated-provider-pilot,
-        codex/provider-contributions-release-selection,
-        codex/federated-composer-ui,
-        codex/federated-feature-runtime,
-        codex/federated-feature-state,
-        codex/federated-domain-transactions,
-        codex/federated-feature-operations,
-        codex/federated-feature-subscriptions,
-        codex/federated-context-pipeline,
-        codex/federated-thread-policy-bindings,
-        codex/federated-thread-policy-controls,
-        codex/federated-thread-policy-decisions,
-        codex/federated-policy-continuations,
-        codex/federated-owned-child-operations,
-        codex/federated-owned-child-interruption,
-        codex/federated-initial-child-ownership,
-        codex/federated-policy-lifecycle,
-        codex/federated-policy-approvals,
-        codex/federated-continuation-approvals,
-        codex/federated-composition-recovery,
-        codex/federated-policy-defaults,
-        codex/federated-platform-composition,
-        codex/federated-policy-approval-visibility,
-        codex/federated-browser-secret-design,
-        codex/federated-secret-catalog,
-        codex/federated-approved-secret-use,
-        codex/federated-browser-actions,
-        codex/federated-follow-pane,
-      ]
+      [main, original-base, codex/provider-contributions-release-selection, "codex/federated-*"]
     paths:
       - .github/workflows/federated-provider-pilot.yml
       - .github/actions/drop-checkout-credentials/**
@@ -52,11 +22,19 @@ on:
       - apps/server/scripts/check-grok-federation.ts
       - apps/server/scripts/check-provider-federation.ts
       - apps/server/scripts/check-federated-secret-provider.ts
+      - apps/server/scripts/check-federated-onepassword.ts
+      - apps/server/scripts/check-federated-lastpass.ts
+      - apps/server/scripts/check-browser-credential.ts
       - apps/server/scripts/check-feature-federation.ts
+      - apps/server/scripts/check-feature-preview-runtime.ts
       - apps/server/scripts/check-feature-domain-runtime.ts
       - apps/server/scripts/check-feature-scoring-runtime.ts
       - apps/server/scripts/check-feature-index-runtime.ts
       - apps/server/scripts/check-feature-context-runtime.ts
+      - apps/server/scripts/check-feature-services-runtime.ts
+      - apps/web/test/feature-web-services.browser.test.tsx
+      - apps/web/test/feature-web-services.vite.config.ts
+      - apps/server/scripts/feature-provider-delivery-proof.ts
       - apps/server/scripts/check-thread-policy-runtime.ts
       - apps/server/scripts/check-thread-policy-defaults-runtime.ts
       - apps/server/scripts/check-thread-routing-runtime.ts
@@ -139,6 +117,7 @@ on:
       - apps/web/src/components/chat/ProviderInstanceIcon*
       - apps/web/src/components/chat/ChatComposer*
       - apps/web/src/components/chat/ThreadPolicyApprovalCard*
+      - apps/web/src/components/chat/MessagesTimeline.logic*
       - apps/web/src/components/chat/TimelineWorkEntryRow*
       - apps/web/src/state/threadPolicyApprovals.ts
       - apps/mobile/src/features/threads/ThreadPolicyApprovalCard*
@@ -269,7 +248,7 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=@t3tools/oxlint-plugin-t3code... --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-browser-action... --filter=@t3tools/plugin-follow... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/evals...
+          install-args: --frozen-lockfile --filter=@t3tools/oxlint-plugin-t3code... --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/secret-provider-onepassword... --filter=@t3tools/secret-provider-lastpass... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-browser-action... --filter=@t3tools/plugin-follow... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/evals...
 
       - name: Check formatting and lint for changed sources
         shell: bash
@@ -300,7 +279,7 @@ jobs:
 
       - name: Typecheck the affected packages
         id: typecheck
-        run: vp run --concurrency-limit 1 --filter t3 --filter @t3tools/web --filter @t3tools/desktop --filter @t3tools/client-runtime --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/plugin-api --filter @t3tools/scripts --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress --filter @t3tools/contracts --filter @t3tools/evals typecheck --pretty false
+        run: vp run --concurrency-limit 1 --filter t3 --filter @t3tools/web --filter @t3tools/desktop --filter @t3tools/client-runtime --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/secret-provider-lastpass --filter @t3tools/plugin-api --filter @t3tools/scripts --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress --filter @t3tools/contracts --filter @t3tools/evals typecheck --pretty false
 
       - name: Diagnose a failed typecheck with the pinned sibling compiler
         if: failure() && steps.typecheck.outcome == 'failure'
@@ -345,7 +324,7 @@ jobs:
           if-no-files-found: error
 
       - name: Build the Node and browser remotes
-        run: vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
+        run: vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/secret-provider-lastpass --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
 
       - name: Stage the complete browser artifact subtree
         run: vp run --filter @t3tools/provider-grok --filter @t3tools/provider-fixture stage:federation
@@ -367,6 +346,14 @@ jobs:
         working-directory: packages/secret-provider-core
         run: vp test run --config ../../vite.config.ts src/server/SecretResolver.test.ts --maxWorkers=1
 
+      - name: Test the 1Password CLI driver and reference validation
+        working-directory: packages/secret-provider-onepassword
+        run: vp test run --config ../../vite.config.ts --dir . --maxWorkers=1
+
+      - name: Test LastPass provider
+        working-directory: packages/secret-provider-lastpass
+        run: vp test run --config ../../vite.config.ts --dir . --maxWorkers=1
+
       - name: Test project settings and compact tool destinations
         working-directory: packages/shared
         run: vp test run --config ../../vite.config.ts src/serverSettings.test.ts src/projectSettings.test.ts src/toolOutput.test.ts --maxWorkers=2
@@ -381,6 +368,7 @@ jobs:
           src/secrets/SecretProviderCatalog.test.ts
           src/secrets/ApprovedSecretUse.test.ts
           src/secrets/SecretRequests.test.ts
+          src/preview/BrowserCredentialTargets.test.ts
           src/mcp/toolkits/environment/handlers.test.ts
           src/mcp/toolkits/preview/handlers.test.ts
           src/mcp/toolkits/device/handlers.test.ts
@@ -395,11 +383,13 @@ jobs:
           src/orchestration-v2/runtimeLayer.test.ts
           src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts
           src/plugins/FeatureRuntime.test.ts
+          src/plugins/FeatureServices.integration.test.ts
           src/plugins/FeatureStateStore.test.ts
           src/plugins/DomainCommit.test.ts
           src/plugins/DomainStore.test.ts
           src/plugins/FeatureSubscriptions.test.ts
           src/plugins/FeatureResources.test.ts
+          src/plugins/artifactFiles.test.ts
           src/plugins/ContextCoordinator.test.ts
           src/plugins/ContextDeliveryStore.test.ts
           src/plugins/ThreadPolicyRegistry.test.ts
@@ -506,6 +496,7 @@ jobs:
           src/components/plugins/workspaceMediaSources.test.ts
           src/state/workspaceActivityEntries.test.ts
           src/rightPanelStore.test.ts
+          src/components/chat/MessagesTimeline.logic.test.ts
           src/components/settings/providerStatus.test.ts
           src/components/settings/SecretProviderDialog.logic.test.ts
           src/components/settings/SecretsSettings.logic.test.ts
@@ -521,6 +512,9 @@ jobs:
 
       - name: Install Chromium for the real browser artifact check
         run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
+
+      - name: Verify exact native browser credential delivery
+        run: node apps/server/scripts/check-browser-credential.ts
 
       - name: Verify provider settings and discovery against connected environments
         working-directory: apps/web
@@ -564,6 +558,11 @@ jobs:
           vp test run --config test/feature-ui.vite.config.ts test/feature-index.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-thread-policy.browser.test.tsx
 
+      - name: Resolve web services between independent browser artifacts
+        working-directory: apps/web
+        timeout-minutes: 5
+        run: vp test run --config test/feature-web-services.vite.config.ts
+
       - name: Upload federated browser evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -576,9 +575,23 @@ jobs:
         timeout-minutes: 3
         run: node apps/server/scripts/check-federated-secret-provider.ts
 
+      - name: Verify 1Password release selection through T3CODE_SECRET_PROVIDER_PLUGINS
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-federated-onepassword.ts
+
+      - name: Verify independently emitted LastPass provider
+        run: node apps/server/scripts/check-federated-lastpass.ts
+
+      - name: Verify installed artifacts across offline host restart
+        run: vp run plugins:check-installed
+
       - name: Verify real feature artifacts, state upgrades, adoption, and retained data
         timeout-minutes: 3
         run: node apps/server/scripts/check-feature-federation.ts
+
+      - name: Share scoped preview images between an independent feature and authorized viewers
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-feature-preview-runtime.ts
 
       - name: Register an independent provider and retain its account across restarts
         timeout-minutes: 3
@@ -599,6 +612,12 @@ jobs:
       - name: Load independent context contributors and revalidate their scoped sources
         timeout-minutes: 3
         run: node apps/server/scripts/check-feature-context-runtime.ts
+
+      - name: Resolve independently emitted service dependencies in both cold load orders
+        timeout-minutes: 3
+        run: |
+          node apps/server/scripts/check-feature-services-runtime.ts --order forward
+          node apps/server/scripts/check-feature-services-runtime.ts --order reverse
 
       - name: Persist selected thread policies through unavailable and restored remote activations
         timeout-minutes: 3
@@ -800,7 +819,7 @@ jobs:
               --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/fixture-mismatch"
           xvfb-run -a node scripts/smoke-desktop-app.ts \
               --executable "$RUNNER_TEMP/federation-desktop/linux-unpacked/t3code" \
-              --federated-provider-fixture --composer-plugins --feature-index-smoke --feature-composition-smoke \
+              --federated-provider-fixture --composer-plugins --feature-index-smoke --feature-composition-smoke --feature-policy-lifecycle-smoke \
               --artifacts-dir "$RUNNER_TEMP/federation-desktop-check/composition"
 
       - name: Upload packaged federation evidence

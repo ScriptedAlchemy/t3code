@@ -60,6 +60,7 @@
         "src/bin.ts!",
         "src/claude-history-worker.ts!",
         "scripts/cli.ts",
+        "scripts/check-federated-lastpass.ts",
         "scripts/seed-feature-scoring-smoke.ts",
         "scripts/fetch-expo-schema.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",
@@ -117,6 +118,7 @@
         "test/browser-ui.vite.config.ts",
         "test/follow-ui.vite.config.ts",
         "test/feature-ui.vite.config.ts",
+        "test/feature-web-services.vite.config.ts",
       ],
       // UI component modules are copied and adapted as cohesive sets. Keep their
       // named subcomponents even before they have callers; the file audit still
@@ -197,10 +199,10 @@
     "packages/plugin-thread-context": {
       "includeEntryExports": true,
       "entry": [
-        "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer,scoringClient,scoringServer,contextNotesServer,contextPolicyServer,threadPolicyClient}.{ts,tsx}!",
+        "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer,scoringClient,scoringServer,contextNotesServer,contextPolicyServer,threadPolicyClient,contextCodecClient}.{ts,tsx}!",
       ],
       "ignoreIssues": {
-        "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer,scoringClient,scoringServer,contextNotesServer,contextPolicyServer,threadPolicyClient}.{ts,tsx}": [
+        "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer,scoringClient,scoringServer,contextNotesServer,contextPolicyServer,threadPolicyClient,contextCodecClient}.{ts,tsx}": [
           "exports",
         ],
       },
@@ -222,6 +224,16 @@
       "ignoreIssues": { "src/{client,server,server-v2}.ts": ["exports"] },
     },
     "packages/secret-provider-fixture": {
+      "includeEntryExports": true,
+      "entry": ["src/server.ts!"],
+      "ignoreIssues": { "src/server.ts": ["exports"] },
+    },
+    "packages/secret-provider-lastpass": {
+      "includeEntryExports": true,
+      "entry": ["src/server.ts!"],
+      "ignoreIssues": { "src/server.ts": ["exports"] },
+    },
+    "packages/secret-provider-onepassword": {
       "includeEntryExports": true,
       "entry": ["src/server.ts!"],
       "ignoreIssues": { "src/server.ts": ["exports"] },

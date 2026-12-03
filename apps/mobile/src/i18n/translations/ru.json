@@ -5922,5 +5922,52 @@
   "972be7e4b4a995a0": "Enter a valid secret reference.",
   "0af59245d6e0f846": "Использовано агентом",
   "113f54fd3c0b47a4": "Истекло. Запросите заново",
-  "7b979359239c231d": "Отозвано. Запросите заново"
+  "7b979359239c231d": "Отозвано. Запросите заново",
+  "7ad7abdc1372a10e": "Встроенный чат",
+  "73a19bc973ca1953": "По умолчанию из дистрибутива",
+  "b713182cc941adbc": "По умолчанию из дистрибутива (не объявлено этим сервером)",
+  "1b60aa553743c7ac": "Тип потока по умолчанию",
+  "4f0cff428969866c": "Закрыть сеансы предпросмотра",
+  "ee5ed3d2eee30abd": "Сеансы предпросмотра",
+  "648545bb8945b547": "В этом потоке нет сеансов предпросмотра.",
+  "52fc1d74dcbd290e": "Предпросмотр плагина появляется здесь, пока агент делится им из этого потока.",
+  "dff140d5cd34b810": "Сеанс завершён",
+  "ed539c309e15c5fb": "Предпросмотр отключён",
+  "e337774c658f30b0": "Не удалось отобразить предпросмотр",
+  "ed1bff963af166ae": "Текущее изображение",
+  "52bb01c48bbeb05c": "Остановить",
+  "f0c47536adb7c64e": "Нажмите на изображение, чтобы повторить.",
+  "fc144158def7b108": "{count, plural, =1 {Открыть предпросмотр} other {Открыть предпросмотры ({count})}}",
+  "7e37e69272532994": "Смотрите предпросмотры, которыми плагины поделились из этого потока",
+  "f8fd522d42aaf78e": {
+    "t": "Plural",
+    "i": 1,
+    "d": {
+      "b": {
+        "singular": "Один предпросмотр в доступе",
+        "other": {
+          "t": "C2",
+          "i": 2,
+          "c": [
+            {
+              "i": 3,
+              "k": "_gt_value_3",
+              "v": "v"
+            },
+            " предпросмотров в доступе"
+          ]
+        }
+      },
+      "t": "p"
+    }
+  },
+  "d8d3cd44d8c4d4d4": "Approves one fill into the selected field without submitting. The website receives the value.",
+  "eeb2a7b41c72694a": "Approved for one browser fill",
+  "4f0173fb66877436": "A context item is unavailable. Restore it on a supported device or remove it before sending.",
+  "3165496165e760d3": "A required context extension is unavailable on this device. Restore it on a supported device or remove its context item before sending.",
+  "f22a848a1331a5e9": "Form destination",
+  "918df96c1d524235": "Field",
+  "f0175c4f7c9057a6": "Browser host",
+  "dc925b41e3b8eb53": "Allow vault prompts on the connected server",
+  "ea6d574c3bf31874": "Approve fill"
 }

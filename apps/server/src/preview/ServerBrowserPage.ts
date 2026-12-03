@@ -905,7 +905,8 @@ type FocusCandidate = {
 };
 
 // Serialized into the page's main world, so it must not reference module scope.
-const focusTextTarget = (target: FocusCandidate | null) => {
+const focusTextTarget = (candidate: unknown) => {
+  const target = candidate as FocusCandidate | null;
   let element =
     target ??
     (globalThis as unknown as { document: { activeElement: FocusCandidate | null } }).document
@@ -1057,10 +1058,10 @@ export const select = async (
   const locator = targetLocator(page, input)!;
   const timeout = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const options = await locator.evaluate(
-    (element) =>
-      element.tagName === "SELECT"
+    (candidate) =>
+      (candidate as unknown as { tagName: string }).tagName === "SELECT"
         ? Array.from(
-            (element as unknown as { options: ArrayLike<{ value: string; label: string }> })
+            (candidate as unknown as { options: ArrayLike<{ value: string; label: string }> })
               .options,
             ({ value, label }) => ({ value, label: label.trim() }),
           )
@@ -1126,7 +1127,11 @@ export const scroll = async (page: Page, input: PreviewAutomationScrollInput) =>
     await page.evaluate(`scrollBy(${delta[0]}, ${delta[1]})`);
     return;
   }
-  await locator.evaluate((element, [x, y]) => element.scrollBy(x, y), delta);
+  await locator.evaluate(
+    (element, [x, y]) =>
+      (element as unknown as { scrollBy: (x: number, y: number) => void }).scrollBy(x, y),
+    delta,
+  );
 };
 
 const UNRESPONSIVE_SCRIPT_PROBE_MS = 1_000;

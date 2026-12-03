@@ -128,6 +128,13 @@ export const ThreadPolicySelection = Schema.Struct({
 });
 export type ThreadPolicySelection = typeof ThreadPolicySelection.Type;
 
+export const ThreadPolicyDefaultSelection = Schema.Union([
+  ThreadPolicySelection,
+  Schema.Literal("distribution"),
+  Schema.Null,
+]);
+export type ThreadPolicyDefaultSelection = typeof ThreadPolicyDefaultSelection.Type;
+
 export const ThreadPolicyBinding = Schema.Struct({
   ...ThreadPolicySelection.fields,
   revision: PositiveInt,

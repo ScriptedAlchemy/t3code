@@ -7,6 +7,8 @@
   },
   "include": [
     "**/*.ts",
+    "../apps/server/src/plugins/artifactFiles.ts",
+    "../apps/server/src/cloud/serviceSelectionLock.ts",
     "../packages/provider-fixture/scripts/artifacts.ts",
     "../packages/plugin-thread-context/scripts/artifacts.ts",
     "../packages/plugin-index-progress/scripts/artifacts.ts",

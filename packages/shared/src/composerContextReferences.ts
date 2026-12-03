@@ -434,10 +434,22 @@ function formatEnvelopeEntry(
 ): string {
   const open = `<${CONTEXT_ENTRY_TAG} kind="${escapeAttribute(kind)}" id="${escapeAttribute(contextId)}"`;
   if (!record) return `${open} unavailable="true"/>`;
+  if (
+    record.kind === "plugin" &&
+    "required" in record &&
+    record.required &&
+    !("prepared" in record && record.prepared)
+  ) {
+    throw new Error("Required extension context has no prepared snapshot.");
+  }
+  if (record.kind === "plugin" && "payload" in record && !("prepared" in record && record.prepared))
+    return `${open} unavailable="true"/>`;
   const body =
-    "payload" in record
-      ? JSON.stringify(record.payload)
-      : formatComposerContextProviderPayload(record);
+    record.kind === "plugin" && "prepared" in record && record.prepared
+      ? JSON.stringify(record.prepared)
+      : "payload" in record
+        ? JSON.stringify(record.payload)
+        : formatComposerContextProviderPayload(record);
   return `${open}>\n${escapeComposerContextPayloadText(body)}\n</${CONTEXT_ENTRY_TAG}>`;
 }
 
