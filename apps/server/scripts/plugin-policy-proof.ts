@@ -91,6 +91,9 @@ export function runtimeLayer(
   releases: ReadonlyArray<FeaturePluginRelease>,
   loader: FeatureRuntime.FeatureRemoteLoader,
   adapters = providerLayer,
+  wrapContinuation?: (
+    service: ThreadPolicyContinuation.ThreadPolicyContinuation["Service"],
+  ) => ThreadPolicyContinuation.ThreadPolicyContinuation["Service"],
 ) {
   const database = SqlitePersistence.layerFromPath(filename).pipe(
     Layer.provide(NodeServices.layer),
@@ -120,7 +123,14 @@ export function runtimeLayer(
     loader,
   ).pipe(Layer.provideMerge(infrastructure), Layer.provide(SecureRandom.layerWebCrypto));
   const routing = ThreadPolicyRouting.layer.pipe(Layer.provide(infrastructure));
-  const continuation = ThreadPolicyContinuation.layer.pipe(Layer.provide(infrastructure));
+  const baseContinuation = ThreadPolicyContinuation.layer.pipe(Layer.provide(infrastructure));
+  const continuation =
+    wrapContinuation === undefined
+      ? baseContinuation
+      : Layer.effect(
+          ThreadPolicyContinuation.ThreadPolicyContinuation,
+          Effect.map(ThreadPolicyContinuation.ThreadPolicyContinuation, wrapContinuation),
+        ).pipe(Layer.provide(baseContinuation));
   return ProviderReplayHarness.layerWithRegistry(
     { name: "emitted-thread-continuation" },
     adapters,

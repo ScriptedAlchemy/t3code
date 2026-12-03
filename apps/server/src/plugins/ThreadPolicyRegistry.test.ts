@@ -277,6 +277,54 @@ const continuationHarness = Effect.fn("ThreadPolicyRegistry.test.continuationHar
 });
 
 describe("selected thread policy registrations", () => {
+  it.effect.each([14, 15] as const)(
+    "delivers the expected routing authorship to a format %s callback",
+    (format) =>
+      Effect.gen(function* () {
+        const observed: Array<FeatureThreadRoutingInput["source"]> = [];
+        const { pin } = yield* routingHarness(
+          (input) => {
+            observed.push(input.source);
+            return augment();
+          },
+          undefined,
+          format,
+        );
+        const request = {
+          ...routingRequest(),
+          source: { createdBy: "agent", creationSource: "server" },
+          relatedWork: [],
+        } as const satisfies FeatureThreadRoutingRequest;
+        expect(yield* pin.routing!.decide(request)).toEqual(augment());
+        expect(observed).toEqual([
+          format === 15 ? { createdBy: "agent", creationSource: "server" } : undefined,
+        ]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses a fresh source-aware request without authorship before calling its hook", () =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const { pin } = yield* routingHarness(
+        () => {
+          calls++;
+          return augment();
+        },
+        undefined,
+        15,
+      );
+      const result = yield* Effect.result(
+        pin.routing!.decide({ ...routingRequest(), relatedWork: [] }),
+      );
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) {
+        expect(result.failure._tag).toBe("ThreadPolicyDecisionError");
+        expect(result.failure.reason).toBe("invalid-input");
+      }
+      expect(calls).toBe(0);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect(
     "captures distribution defaults without allowing invalid reconfiguration to replace them",
     () =>

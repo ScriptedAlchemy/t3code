@@ -1,17 +1,14 @@
 import * as NodeAssert from "node:assert/strict";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import * as NodeWS from "@effect/platform-node/NodeWS";
 import {
   BUILTIN_CHAT_POLICY_BINDING,
   CommandId,
-  ORCHESTRATION_PROTOCOL_VERSION,
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
   WS_METHODS,
-  WsRpcGroup,
   type OrchestrationV2ThreadProjection,
   type ThreadPolicySelection,
 } from "@t3tools/contracts";
@@ -32,26 +29,16 @@ import {
   FIXTURE_PROVIDER_EVIDENCE_PREFIX,
   FixtureProviderEvidence,
 } from "@t3tools/provider-fixture/conformance-evidence";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import * as FetchHttpClient from "effect/http/FetchHttpClient";
-import * as HttpClient from "effect/http/HttpClient";
-import * as HttpClientRequest from "effect/http/HttpClientRequest";
-import * as HttpClientResponse from "effect/http/HttpClientResponse";
-import * as ChildProcess from "effect/process/ChildProcess";
-import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
-import * as RpcClient from "effect/rpc/RpcClient";
-import * as RpcSerialization from "effect/rpc/RpcSerialization";
-import * as Socket from "effect/socket/Socket";
 import type { Page } from "playwright-core";
 
 import { readFeatureCompositionSmokeEvidence } from "./featureCompositionSmokeEvidence.ts";
 import { readFeatureIndexSmokeEvidence } from "./featureIndexSmokeEvidence.ts";
+import { acquireFeatureSmokeClient } from "./featureSmokeClient.ts";
 
 class FeatureCompositionSmokeError extends Schema.TaggedError<FeatureCompositionSmokeError>()(
   "FeatureCompositionSmokeError",
@@ -63,8 +50,6 @@ class FeatureCompositionSmokeError extends Schema.TaggedError<FeatureComposition
   }
 }
 
-const RuntimeState = Schema.fromJsonString(Schema.Struct({ origin: Schema.String }));
-const decodeRuntimeState = Schema.decodeUnknownEffect(RuntimeState);
 const decodeFixtureEvidence = Schema.decodeUnknownSync(FixtureProviderEvidence);
 const encodeEvidence = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const POLICY_MARKER = "[Plugin context: t3/context-policy-fixture/policy/policy]";
@@ -76,83 +61,6 @@ const providerEvidence = (projection: OrchestrationV2ThreadProjection) =>
       ? [decodeFixtureEvidence(message.text.slice(FIXTURE_PROVIDER_EVIDENCE_PREFIX.length))]
       : [],
   );
-
-const acquireClient = Effect.fn("FeatureCompositionSmoke.acquireClient")(function* (
-  t3Home: string,
-) {
-  const fs = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const root = yield* path.fromFileUrl(new URL("../../", import.meta.url));
-  const { origin } = yield* decodeRuntimeState(
-    yield* fs.readFileString(path.join(t3Home, "userdata/server-runtime.json")),
-  );
-  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-  const environment = yield* HostProcess.Environment;
-  const executable = yield* HostProcess.ExecutablePath;
-  const issued = yield* Effect.gen(function* () {
-    const child = yield* spawner.spawn(
-      ChildProcess.make(
-        executable,
-        [
-          "apps/server/src/bin.ts",
-          "auth",
-          "session",
-          "issue",
-          "--token-only",
-          "--label",
-          "packaged-composition-smoke",
-          "--ttl",
-          "15 minutes",
-          "--base-dir",
-          t3Home,
-        ],
-        {
-          cwd: root,
-          env: { PATH: environment.PATH, HOME: environment.HOME },
-          extendEnv: false,
-          stdin: "ignore",
-          stdout: "pipe",
-          stderr: "pipe",
-        },
-      ),
-    );
-    const [stdout, stderr, exitCode] = yield* Effect.all(
-      [
-        Stream.mkString(Stream.decodeText(child.stdout)),
-        Stream.mkString(Stream.decodeText(child.stderr)),
-        child.exitCode,
-      ],
-      { concurrency: "unbounded" },
-    );
-    if (exitCode !== 0)
-      return yield* new FeatureCompositionSmokeError({
-        stage: "issue temporary session",
-        cause: stderr,
-      });
-    return stdout.trim();
-  }).pipe(Effect.scoped);
-  const { ticket } = yield* HttpClient.execute(
-    HttpClientRequest.post(`${origin}/api/auth/websocket-ticket`).pipe(
-      HttpClientRequest.bearerToken(issued),
-    ),
-  ).pipe(
-    Effect.flatMap(HttpClientResponse.filterStatusOk),
-    Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Struct({ ticket: Schema.String }))),
-    Effect.provide(FetchHttpClient.layer),
-  );
-  const protocol = yield* Layer.build(
-    RpcClient.layerProtocolSocket().pipe(
-      Layer.provide(
-        Socket.layerWebSocket(
-          `${origin.replace(/^http/, "ws")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(ticket)}`,
-        ),
-      ),
-      Layer.provide(RpcSerialization.layerJson),
-      Layer.provide(NodeWS.layerWebSocketConstructor),
-    ),
-  );
-  return yield* RpcClient.make(WsRpcGroup).pipe(Effect.provideContext(protocol));
-});
 
 interface CompositionSmokeOptions {
   readonly page: Page;
@@ -168,7 +76,7 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const client = yield* acquireClient(options.t3Home);
+  const client = yield* acquireFeatureSmokeClient(options.t3Home);
   const config = yield* client[WS_METHODS.serverGetConfig]({});
   const environmentId = config.environment.environmentId;
   const projectId = ProjectId.make("packaged-composition-project");
@@ -243,6 +151,26 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
 
   const projection = (threadId: ThreadId) =>
     client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({ threadId });
+  // A settled wake is rendered as a notification, so bounded history can omit its input message.
+  const readRoutingProjection = Effect.fn("FeatureCompositionSmoke.readRoutingProjection")(() =>
+    client[ORCHESTRATION_V2_WS_METHODS.subscribeThread]({
+      threadId: routingId,
+      acceptBoundedSnapshot: false,
+    }).pipe(
+      Stream.take(1),
+      Stream.runCollect,
+      Effect.flatMap(([snapshot]) =>
+        snapshot?.kind === "snapshot"
+          ? Effect.succeed(snapshot.projection)
+          : Effect.fail(
+              new FeatureCompositionSmokeError({
+                stage: "read routing snapshot",
+                cause: routingId,
+              }),
+            ),
+      ),
+    ),
+  );
   const observedProjections = new Map<ThreadId, OrchestrationV2ThreadProjection>();
   const waitProjection = (
     threadId: ThreadId,
@@ -502,7 +430,8 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
 
       options.onStep("approving routed child work through the host card");
       await open(routingId);
-      await send("test-approval");
+      const routingRequestText = "test-approval";
+      await send(routingRequestText);
       await pendingApproval()
         .filter({ hasText: "Create a review child for this request." })
         .waitFor();
@@ -532,14 +461,10 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
       await screenshot("composition-routing-zen-pending.png");
       await pendingApproval().getByRole("button", { name: "Approve", exact: true }).click();
       const routed = await run(
-        waitProjection(
-          routingId,
-          (value) =>
-            value.subagents.some((item) => item.childThreadId !== null) &&
-            providerEvidence(value).length > 0,
+        waitProjection(routingId, (value) =>
+          value.subagents.some((item) => item.childThreadId !== null),
         ),
       );
-      const routedStart = providerEvidence(routed)[0]!;
       const owned = routed.subagents.filter((item) => item.childThreadId !== null);
       NodeAssert.equal(owned.length, 1);
       const childThreadId = owned[0]!.childThreadId!;
@@ -551,6 +476,86 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
       NodeAssert.equal(child.thread.policyBinding?.kind.pluginId, "t3.chat");
       NodeAssert.equal(child.thread.lineage.parentThreadId, routingId);
       NodeAssert.ok(providerEvidence(child).length > 0);
+      options.onStep("verifying automatic delivery of the delegated result");
+      const ownedTaskId = owned[0]!.id;
+      await run(
+        waitProjection(routingId, (value) =>
+          value.subagents.some(
+            (task) => task.id === ownedTaskId && task.completionDelivery?.state === "delivered",
+          ),
+        ).pipe(
+          Effect.mapError(
+            (cause) =>
+              new FeatureCompositionSmokeError({ stage: "automatic delegated completion", cause }),
+          ),
+        ),
+      );
+      const completedRouting = await run(
+        readRoutingProjection().pipe(Effect.timeout("60 seconds")),
+      );
+      NodeAssert.deepEqual(
+        completedRouting.subagents.map(({ id }) => id),
+        [ownedTaskId],
+        "Receiving an automatic delegated result must leave exactly the original child.",
+      );
+      NodeAssert.equal(completedRouting.runs.length, 2);
+      const routingRequest = completedRouting.messages.find(
+        (item) =>
+          item.role === "user" && item.createdBy === "user" && item.text === routingRequestText,
+      );
+      NodeAssert.ok(routingRequest, "The approved routing request must be in the conversation.");
+      const approvedRun = completedRouting.runs.find(
+        (item) => item.userMessageId === routingRequest.id,
+      );
+      NodeAssert.ok(
+        approvedRun,
+        "Approving the routing request must start a run for that message.",
+      );
+      NodeAssert.equal(
+        owned[0]!.runId,
+        approvedRun.id,
+        "The approved run must own the child task.",
+      );
+      const routedStart = providerEvidence(completedRouting).find(
+        (item) =>
+          item.phase === "start" &&
+          item.runId === approvedRun.id &&
+          item.messageId === routingRequest.id,
+      );
+      NodeAssert.ok(routedStart, "The provider must receive the approved routing request.");
+      const completionMessages = completedRouting.messages.filter(
+        (item) => item.delegatedCompletion !== undefined,
+      );
+      NodeAssert.equal(
+        completionMessages.length,
+        1,
+        "The child result must produce one wake message.",
+      );
+      const completionMessage = completionMessages[0]!;
+      NodeAssert.equal(
+        completionMessage.delegatedCompletion?.parentRunId,
+        approvedRun.id,
+        "The wake message must be attributed to the run created by the routing approval.",
+      );
+      NodeAssert.deepEqual(completionMessage.delegatedCompletion?.taskIds, [ownedTaskId]);
+      NodeAssert.equal(completionMessage.role, "user");
+      NodeAssert.equal(completionMessage.createdBy, "agent");
+      NodeAssert.equal(completionMessage.creationSource, "server");
+      const completionRunId = completionMessage.runId;
+      NodeAssert.ok(completionRunId && completionRunId !== approvedRun.id);
+      const completionRun = completedRouting.runs.find((item) => item.id === completionRunId);
+      NodeAssert.equal(completionRun?.userMessageId, completionMessage.id);
+      NodeAssert.equal(
+        completionRun?.status,
+        "completed",
+        "The automatic delegated result must reach a completed parent run.",
+      );
+      const completionReplies = providerEvidence(completedRouting).filter(
+        (item) => item.runId === completionRunId,
+      );
+      NodeAssert.equal(completionReplies.length, 1);
+      NodeAssert.equal(completionReplies[0]?.messageId, completionMessage.id);
+      NodeAssert.equal((await run(approvals(routingId))).length, 1);
       await screenshot("composition-routing-approved.png");
 
       options.onStep("verifying persisted provider delivery and policy decisions");
@@ -575,9 +580,11 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
           },
           routing: {
             threadId: routingId,
-            runId: routedStart.runId,
-            messageId: routedStart.messageId,
+            runId: approvedRun.id,
+            messageId: routingRequest.id,
             childThreadId,
+            completionRunId,
+            completionMessageId: completionMessage.id,
           },
         },
       );
@@ -602,6 +609,7 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
         draftRetainedAcrossRemount: true,
         mutationsUsedAuthenticatedRpc: true,
         providerActionsUsedHostUi: true,
+        delegatedCompletionDidNotCreateAnotherChild: true,
         policyApprovalVisibility: {
           continuationStatuses: terminalApprovals.map(({ status }) => status),
           routingProposalId: routingApproval.id,
@@ -615,7 +623,9 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
       Effect.gen(function* () {
         const threads = yield* Effect.forEach([ordinaryId, continuationId, routingId], (threadId) =>
           Effect.gen(function* () {
-            const latest = yield* projection(threadId).pipe(
+            const latest = yield* (
+              threadId === routingId ? readRoutingProjection() : projection(threadId)
+            ).pipe(
               Effect.timeout("5 seconds"),
               Effect.catchCause(() => Effect.succeed(observedProjections.get(threadId))),
             );
@@ -625,10 +635,22 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
             );
             return {
               threadId,
-              runs: latest?.runs.map(({ id, status, activeAttemptId }) => ({
+              runs: latest?.runs.map(({ id, status, activeAttemptId, userMessageId }) => ({
                 id,
                 status,
                 activeAttemptId,
+                userMessageId,
+              })),
+              messages: latest?.messages.map(({ id, role, runId, delegatedCompletion }) => ({
+                id,
+                role,
+                runId,
+                delegatedCompletion,
+              })),
+              subagents: latest?.subagents.map(({ id, status, completionDelivery }) => ({
+                id,
+                status,
+                completionDelivery,
               })),
               notices: latest?.turnItems
                 .filter((item) => item.type === "system_notice")
