@@ -1,7 +1,11 @@
 import { ThreadId, type WorktreeSetupSnapshot } from "@t3tools/contracts";
 import {
+  BUILTIN_CHAT_POLICY_BINDING,
   CheckpointRef,
+  CommandId,
+  EnvironmentId,
   NodeId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderTurnId,
@@ -399,27 +403,29 @@ describe("deriveMessagesTimelineRows", () => {
       expect(rows.some((row) => row.kind === "event")).toBe(false);
       expect(workRows[0]).not.toMatchObject({ expanded: true });
       expect(workRows[0]).not.toMatchObject({ isExpandedToolGroup: true });
-      const pendingRows = deriveMessagesTimelineRows({
-        timelineEntries: entries,
-        pendingApprovalRequestIds: new Set([RuntimeRequestId.make("approval-request")]),
-        isWorking: status === "waiting",
-        runningRunId: fixture.runId,
-        activeTurnStartedAt: fixture.time(0),
-        turnDiffSummaries: [],
-        supportsConversationRollback: false,
-      });
-      expect(pendingRows.filter((row) => row.kind === "work")).toContainEqual(
-        expect.objectContaining({
-          groupedEntries: [expect.objectContaining({ itemType: "approval_request" })],
-          isExpandedToolGroup: false,
-        }),
-      );
-      expect(
-        pendingRows
-          .filter((row) => row.kind === "work-live")
-          .flatMap((row) => row.groupedEntries)
-          .some((entry) => entry.itemType === "approval_request"),
-      ).toBe(false);
+      for (const toolCallVisibility of ["showAll", "hideSuccessful", "hideAll", "zen"] as const) {
+        const pendingRows = deriveMessagesTimelineRows({
+          timelineEntries: entries,
+          pendingApprovalRequestIds: new Set([RuntimeRequestId.make("approval-request")]),
+          isWorking: status === "waiting",
+          runningRunId: fixture.runId,
+          activeTurnStartedAt: fixture.time(0),
+          turnDiffSummaries: [],
+          supportsConversationRollback: false,
+          toolCallVisibility,
+        });
+        const shownApprovals = pendingRows.flatMap((row) =>
+          row.kind === "work" || row.kind === "work-live"
+            ? row.groupedEntries
+                .filter((entry) => entry.itemType === "approval_request")
+                .map((entry) => ({
+                  id: entry.id,
+                  visibleWithoutExpanding: row.kind === "work" && !row.isExpandedToolGroup,
+                }))
+            : [],
+        );
+        expect(shownApprovals).toEqual([{ id: "approval", visibleWithoutExpanding: true }]);
+      }
       const approvalOnlyRows = deriveMessagesTimelineRows({
         timelineEntries: entries.slice(1, 2),
         pendingApprovalRequestIds: new Set([RuntimeRequestId.make("approval-request")]),
@@ -3212,6 +3218,101 @@ describe("v2 run and attempt history", () => {
       "live-activity-row",
     ]);
   });
+
+  it("shows only pending policy approvals in Zen and every notice in the other modes", () => {
+    const threadId = ThreadId.make("policy-notices");
+    const timestamp = "2026-01-01T00:00:21Z";
+    const now = DateTime.makeUnsafe(timestamp);
+    const statuses = [
+      undefined,
+      "pending",
+      "approved",
+      "declined",
+      "expired",
+      "cancelled",
+      "stale",
+    ] as const;
+    const visibleTurnItems: OrchestrationV2ProjectedTurnItem[] = statuses.map((status, index) => {
+      const id = TurnItemId.make(status ?? "ordinary");
+      return {
+        visibility: "local",
+        position: index + 1,
+        sourceThreadId: threadId,
+        sourceItemId: id,
+        item: {
+          id,
+          threadId,
+          runId: null,
+          nodeId: null,
+          providerThreadId: null,
+          providerTurnId: null,
+          nativeItemRef: null,
+          parentItemId: null,
+          ordinal: index + 1,
+          startedAt: now,
+          completedAt: now,
+          updatedAt: now,
+          type: "system_notice",
+          title: null,
+          message: status === undefined ? "Ordinary notice" : "Run the proposed review.",
+          status: "completed",
+          ...(status === undefined
+            ? {}
+            : {
+                policyApproval: {
+                  id: `review-approval:${status}`,
+                  scope: {
+                    environmentId: EnvironmentId.make("environment"),
+                    projectId: ProjectId.make("project"),
+                    threadId,
+                  },
+                  sourceCommandId: CommandId.make(`review-command:${status}`),
+                  digest: "review-digest",
+                  binding: BUILTIN_CHAT_POLICY_BINDING,
+                  summary: "Run the proposed review.",
+                  requestedAt: timestamp,
+                  expiresAt: "2026-01-02T00:00:00Z",
+                  status,
+                },
+              }),
+        },
+      };
+    });
+    const timelineEntries = deriveTimelineEntriesFromVisibleTurnItems({
+      visibleTurnItems,
+      optimisticMessages: [],
+    });
+    const allNotices = [
+      "ordinary",
+      "pending",
+      "approved",
+      "declined",
+      "expired",
+      "cancelled",
+      "stale",
+    ];
+
+    for (const [toolCallVisibility, expected] of [
+      ["showAll", allNotices],
+      ["hideSuccessful", allNotices],
+      ["hideAll", allNotices],
+      ["zen", ["pending"]],
+    ] as const) {
+      const rows = deriveMessagesTimelineRows({
+        timelineEntries,
+        isWorking: false,
+        turnDiffSummaries: [],
+        supportsConversationRollback: false,
+        toolCallVisibility,
+      });
+      expect(
+        rows.flatMap((row) =>
+          row.kind === "work" ? row.groupedEntries.map((entry) => entry.id) : [],
+        ),
+      ).toEqual(expected);
+    }
+  });
+
   it("collapses only output from a superseded V2 attempt within the active logical run", () => {
     const runId = "run-steered" as never;
     const supersededAttemptId = "attempt-1" as never;

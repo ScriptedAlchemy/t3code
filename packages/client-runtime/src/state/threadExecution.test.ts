@@ -1,4 +1,8 @@
 import {
+  BUILTIN_CHAT_POLICY_BINDING,
+  CommandId,
+  EnvironmentId,
+  ProjectId,
   TurnItemId,
   NodeId,
   MessageId,
@@ -633,6 +637,75 @@ describe("thread execution presentation", () => {
       activeRunId: null,
     });
     expect(threadRuntimeHasInterruptibleRun(runtime)).toBe(false);
+  });
+
+  it("offers Stop for held policy work with no run of its own", () => {
+    const cancelledRun = run("run-cancelled", 1, "cancelled");
+    const heldRun = { ...run("run-held", 2, "queued"), queueHeld: true };
+    const pendingApproval = {
+      id: "review-approval:held",
+      scope: {
+        environmentId: EnvironmentId.make("environment"),
+        projectId: ProjectId.make("project"),
+        threadId: v2Projection.thread.id,
+      },
+      sourceCommandId: CommandId.make("review-command"),
+      binding: BUILTIN_CHAT_POLICY_BINDING,
+      digest: "review-digest",
+      summary: "Run the proposed review.",
+      requestedAt: "2026-06-20T00:00:00.000Z",
+      expiresAt: "2026-06-21T00:00:00.000Z",
+      status: "pending",
+    } as const;
+    const notice = {
+      id: TurnItemId.make("notice:held"),
+      threadId: v2Projection.thread.id,
+      runId: null,
+      nodeId: null,
+      providerThreadId: null,
+      providerTurnId: null,
+      nativeItemRef: null,
+      parentItemId: null,
+      ordinal: 2,
+      status: "completed" as const,
+      title: "Approval requested",
+      startedAt: now,
+      completedAt: now,
+      updatedAt: now,
+      message: pendingApproval.summary,
+      level: "info" as const,
+    };
+
+    const heldQueue = deriveThreadRuntime({
+      ...v2Projection,
+      runs: [cancelledRun, heldRun],
+      updatedAt: now,
+    });
+    expect(heldQueue).toMatchObject({ status: "cancelled", activeRunId: null });
+    expect(threadRuntimeHasInterruptibleRun(heldQueue)).toBe(true);
+
+    const pendingProposal = deriveThreadRuntime({
+      ...v2Projection,
+      runs: [cancelledRun],
+      turnItems: [{ ...notice, type: "system_notice", policyApproval: pendingApproval }],
+      updatedAt: now,
+    });
+    expect(pendingProposal).toMatchObject({ status: "cancelled", activeRunId: null });
+    expect(threadRuntimeHasInterruptibleRun(pendingProposal)).toBe(true);
+
+    const settled = deriveThreadRuntime({
+      ...v2Projection,
+      runs: [cancelledRun],
+      turnItems: [
+        {
+          ...notice,
+          type: "system_notice",
+          policyApproval: { ...pendingApproval, status: "cancelled" },
+        },
+      ],
+      updatedAt: now,
+    });
+    expect(threadRuntimeHasInterruptibleRun(settled)).toBe(false);
   });
 });
 

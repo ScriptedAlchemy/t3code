@@ -23,6 +23,7 @@ import * as DomainStore from "./DomainStore.ts";
 import * as ThreadPolicyPreparation from "./ThreadPolicyPreparation.ts";
 import {
   prepareRelatedWorkOperations,
+  referencedRelatedWork,
   type PreparedRelatedWorkOperation,
 } from "./ThreadPolicyPlanner.ts";
 import type * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
@@ -192,7 +193,10 @@ export const layer = Layer.effect(
         const allocatedIds = DomainPlanner.allocateIds(input.commandId);
         if (
           approved !== undefined &&
-          (!sameJson(approved.request.relatedWork, relatedWork) ||
+          (!sameJson(
+            referencedRelatedWork(approved.decision.plan.intents, approved.request.relatedWork),
+            referencedRelatedWork(approved.decision.plan.intents, relatedWork),
+          ) ||
             !sameJson(approved.request.allocatedIds, allocatedIds))
         )
           return yield* refusal("stale-decision");
