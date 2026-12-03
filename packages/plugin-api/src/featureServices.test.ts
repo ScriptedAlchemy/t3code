@@ -46,11 +46,15 @@ const release = {
 } satisfies FeaturePluginRelease;
 
 describe("declared feature services", () => {
-  it("requires format 17 and unique owned declarations and dependency aliases", () => {
+  it("accepts services from format 17 onward and requires unique declarations and aliases", () => {
     const decode = (value: unknown) =>
       decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release: value }] });
-    expect(decode(release).plugins[0]?.release.providedServices).toEqual([provided]);
-    expect(() => decode({ ...release, format: 18 })).toThrow(Schema.SchemaError);
+    for (const format of [17, 18, 19, 20]) {
+      expect(decode({ ...release, format }).plugins[0]?.release.providedServices).toEqual([
+        provided,
+      ]);
+    }
+    expect(() => decode({ ...release, format: 999 })).toThrow(Schema.SchemaError);
     for (const invalid of [
       { ...release, format: 16 },
       { ...release, providedServices: [provided, { ...provided, localId: "duplicate" }] },
