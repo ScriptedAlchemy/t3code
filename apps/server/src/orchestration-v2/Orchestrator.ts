@@ -29,6 +29,11 @@ import {
   ThreadPolicyOperationError,
   ThreadPolicyReadInput,
   ThreadPolicyRebindRequest,
+  ThreadPolicyApprovalListInput,
+  ThreadPolicyApprovalRespondRequest,
+  type ThreadPolicyApproval,
+  type ThreadPolicyApprovalRespondResult,
+  type ThreadPolicyApprovalRecoveryResult,
   ThreadPolicyRefusal,
   threadPolicyBindingOf,
   type ThreadPolicyBinding,
@@ -205,9 +210,11 @@ import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as ThreadPolicyRouting from "../plugins/ThreadPolicyRouting.ts";
 import * as ThreadPolicyContinuation from "../plugins/ThreadPolicyContinuation.ts";
 import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
+import * as ThreadPolicyApprovalStore from "../plugins/ThreadPolicyApprovalStore.ts";
+import * as PolicyApproval from "./PolicyApproval.ts";
 import * as ThreadPolicyPlanner from "../plugins/ThreadPolicyPlanner.ts";
 import { FEATURE_THREAD_RELATED_WORK_LIMIT } from "@t3tools/plugin-api/feature-thread-policy";
-import type * as DomainPlanner from "../plugins/DomainPlanner.ts";
+import * as DomainPlanner from "../plugins/DomainPlanner.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import {
@@ -380,6 +387,7 @@ const isOrchestratorDispatchError = Schema.is(OrchestratorDispatchError);
 const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
 const isThreadPolicyOperationError = Schema.is(ThreadPolicyOperationError);
 const isFeatureDomainError = Schema.is(DomainStore.DomainError);
+const isApprovalStoreError = Schema.is(ThreadPolicyApprovalStore.ApprovalStoreError);
 const isPolicyThreadNotFound = Schema.is(ProjectionStoreThreadNotFoundError);
 const hasErrorCause = Schema.is(Schema.Struct({ cause: Schema.Unknown }));
 
@@ -415,6 +423,26 @@ const scopedPolicyRequestCodec = Schema.fromJsonString(ThreadPolicyRebindRequest
 const encodeScopedPolicyRequest = Schema.encodeEffect(scopedPolicyRequestCodec);
 const decodeScopedPolicyRequest = Schema.decodeUnknownEffect(scopedPolicyRequestCodec);
 const decodePolicyRead = Schema.decodeUnknownEffect(ThreadPolicyReadInput);
+const encodeApprovalSource = Schema.encodeEffect(Schema.fromJsonString(OrchestrationV2Command));
+const decodeApprovalSource = Schema.decodeEffect(Schema.fromJsonString(OrchestrationV2Command));
+const validateApprovalRequest = Schema.decodeEffect(ThreadPolicyApprovalRespondRequest, {
+  onExcessProperty: "error",
+});
+const encodeApprovalRequest = Schema.encodeEffect(
+  Schema.fromJsonString(ThreadPolicyApprovalRespondRequest),
+);
+const decodeApprovalRequest = Schema.decodeEffect(
+  Schema.fromJsonString(ThreadPolicyApprovalRespondRequest),
+);
+const validateApprovalList = Schema.decodeEffect(ThreadPolicyApprovalListInput, {
+  onExcessProperty: "error",
+});
+const encodeApprovalList = Schema.encodeEffect(
+  Schema.fromJsonString(ThreadPolicyApprovalListInput),
+);
+const decodeApprovalList = Schema.decodeEffect(
+  Schema.fromJsonString(ThreadPolicyApprovalListInput),
+);
 
 const authorizeThreadPolicy = Effect.fn("OrchestratorV2.authorizeThreadPolicy")(function* (
   scope: ThreadPolicyScope,
@@ -549,6 +577,32 @@ export interface OrchestratorV2Shape {
   readonly getThreadPolicy: (
     input: ThreadPolicyHistoryInput,
   ) => Effect.Effect<ThreadPolicyState, OrchestratorV2Error>;
+  readonly listThreadPolicyApprovals: (
+    input: ThreadPolicyApprovalListInput,
+    scopes: ReadonlyArray<string>,
+  ) => Effect.Effect<
+    ReadonlyArray<ThreadPolicyApproval>,
+    ThreadPolicyOperationError,
+    ServerEnvironment.ServerEnvironmentIdentity
+  >;
+  readonly respondThreadPolicyApproval: (
+    input: ThreadPolicyApprovalRespondRequest,
+    scopes: ReadonlyArray<string>,
+    principal: string,
+  ) => Effect.Effect<
+    ThreadPolicyApprovalRespondResult,
+    ThreadPolicyOperationError,
+    ServerEnvironment.ServerEnvironmentIdentity
+  >;
+  readonly recoverThreadPolicyApproval: (
+    input: ThreadPolicyApprovalRespondRequest,
+    scopes: ReadonlyArray<string>,
+    principal: string,
+  ) => Effect.Effect<
+    ThreadPolicyApprovalRecoveryResult,
+    ThreadPolicyOperationError,
+    ServerEnvironment.ServerEnvironmentIdentity
+  >;
   readonly resumeQueuedRuns: Effect.Effect<number, OrchestratorV2Error>;
   readonly recoverDelegatedTasks: Effect.Effect<void>;
   readonly recoverDelegatedTask: (
@@ -1847,6 +1901,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
   const continuationStore = Option.getOrUndefined(
     yield* Effect.serviceOption(ThreadPolicyContinuationStore.ThreadPolicyContinuationStore),
+  );
+  const approvalStore = Option.getOrUndefined(
+    yield* Effect.serviceOption(ThreadPolicyApprovalStore.ThreadPolicyApprovalStore),
   );
   const resolveThreadPolicy = Effect.fn("Orchestrator.resolveThreadPolicy")(
     (threadId: ThreadId, binding: ThreadPolicyBinding) =>
@@ -16816,6 +16873,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     coreRevisions: ReadonlyArray<DomainStore.CoreRevision>,
     events: Ref.Ref<Array<OrchestrationV2DomainEvent>>,
     effects: Ref.Ref<Array<PendingOrchestrationEffectV2>>,
+    approved?: ThreadPolicyRouting.CapturedRoutingApproval,
   ) {
     const { routing } = pin;
     if (threadRouting === undefined || routing === undefined)
@@ -16851,6 +16909,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       },
       coreRevisions,
       logicalTime: DateTime.formatIso(message.updatedAt),
+      ...(approved === undefined ? {} : { approved }),
     });
     // Count the owned work the way the next snapshot reads it, so a plan cannot open more than
     // the plugin can later be shown. A thread created in this plan holds nothing yet.
@@ -16985,7 +17044,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     {
       readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
       readonly effects: ReadonlyArray<PendingOrchestrationEffectV2>;
-      readonly domainPlan?: DomainPlanner.CompiledDomainPlan;
+      readonly domainPlan?: ThreadPolicyRouting.PreparedRouting;
       readonly cancelUnsettledEffects?: {
         readonly effectTypes: ReadonlyArray<OrchestrationEffectRequestV2["type"]>;
         readonly reason: string;
@@ -17123,13 +17182,30 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                 (cause) => new OrchestratorProjectionError({ threadId: deletion.threadId, cause }),
               ),
             );
+          const attachmentIds = new Set(
+            yield* projectionStore
+              .getThreadAttachmentIds(deletion.threadId)
+              .pipe(mapDispatchError(command)),
+          );
+          const capturedAttachments =
+            approvalStore === undefined
+              ? []
+              : yield* approvalStore
+                  .getThreadAttachmentIds(deletion.threadId)
+                  .pipe(mapDispatchError(command));
+          if (capturedAttachments.length > 0) {
+            const projectedAttachments = yield* projectionStore
+              .getThreadAttachmentIds(deletion.threadId, { includeShownByLiveFork: true })
+              .pipe(mapDispatchError(command));
+            // Proposals can reuse historical files that a live fork still displays.
+            const retained = new Set(projectedAttachments.filter((id) => !attachmentIds.has(id)));
+            for (const id of capturedAttachments) if (!retained.has(id)) attachmentIds.add(id);
+          }
           return yield* mapDispatchError(command)(
             planThreadDeletion({
               command: deletion,
               projection,
-              attachmentIds: yield* projectionStore
-                .getThreadAttachmentIds(deletion.threadId)
-                .pipe(mapDispatchError(command)),
+              attachmentIds: Array.from(attachmentIds),
               now,
               idAllocator,
             }),
@@ -17570,6 +17646,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     sideChatIds: ReadonlyArray<ThreadId> = [],
     cancelledTask?: OrchestrationV2Subagent,
   ): Effect.fn.Return<OrchestratorV2DispatchResult, OrchestratorV2Error> {
+    if (approvalStore !== undefined && command.type === "message.dispatch")
+      command = yield* encodeApprovalSource(command).pipe(
+        Effect.flatMap(decodeApprovalSource),
+        Effect.mapError(() => new ThreadPolicyOperationError({ code: "invalid-input" })),
+      );
     yield* Effect.annotateCurrentSpan({
       "orchestration_v2.command_id": command.commandId,
       "orchestration_v2.command_type": command.type,
@@ -17602,6 +17683,33 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
 
     if (Option.isSome(existingReceipt)) {
+      if (approvalStore !== undefined) {
+        const proposal = yield* approvalStore.getBySourceCommandId(command.commandId).pipe(
+          Effect.mapError(
+            (cause) =>
+              new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause,
+              }),
+          ),
+        );
+        if (proposal !== null) {
+          const principal = yield* PolicyApproval.RequestPrincipal;
+          const fingerprint = yield* PolicyApproval.SourceFingerprint;
+          const sourceMatches = yield* Effect.try({
+            try: () =>
+              PolicyApproval.matchesSource(proposal, {
+                command,
+                principal,
+                ...(fingerprint === undefined ? {} : { sourceFingerprint: fingerprint }),
+              }),
+            catch: () => new ThreadPolicyOperationError({ code: "command-conflict" }),
+          });
+          if (!sourceMatches)
+            return yield* new ThreadPolicyOperationError({ code: "command-conflict" });
+        }
+      }
       return yield* replayCommandReceipt(command, existingReceipt.value);
     }
 
@@ -17824,6 +17932,74 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         }),
       ),
     );
+
+    if (plan.domainPlan?.approval !== undefined) {
+      const domainPlan = plan.domainPlan;
+      const approval = plan.domainPlan.approval;
+      if (
+        approvalStore === undefined ||
+        routingPin === undefined ||
+        !(yield* PolicyApproval.ProposalsAllowed) ||
+        !PolicyApproval.supportsSource(command)
+      )
+        return yield* new ThreadPolicyRefusal({
+          threadId: commandThreadId(command),
+          reason: "invalid-decision",
+        });
+      const witness = yield* PolicyApproval.readWitness(command.threadId).pipe(
+        Effect.provideService(ProjectionStoreV2, projectionStore),
+        Effect.mapError(
+          () => new ThreadPolicyRefusal({ threadId: command.threadId, reason: "invalid-decision" }),
+        ),
+      );
+      const now = yield* DateTime.now;
+      const principal = yield* PolicyApproval.RequestPrincipal;
+      const sourceFingerprint = yield* PolicyApproval.SourceFingerprint;
+      const record = yield* Effect.try({
+        try: () =>
+          PolicyApproval.createProposal({
+            scope: domainPlan.write.scope,
+            command,
+            routing: approval.capture,
+            summary: approval.summary,
+            witness,
+            principal,
+            ...(sourceFingerprint === undefined ? {} : { sourceFingerprint }),
+            now,
+          }),
+        catch: () =>
+          new ThreadPolicyRefusal({ threadId: command.threadId, reason: "invalid-decision" }),
+      });
+      const committed = yield* eventSink
+        .commitCommand({
+          commandId: command.commandId,
+          threadId: command.threadId,
+          commandType: command.type,
+          acceptedAt: now,
+          approvalProposal: { record, plan: domainPlan },
+          threadPolicyPins: [{ threadId: command.threadId, pin: routingPin }],
+          events: [],
+          effects: [],
+        })
+        .pipe(
+          Effect.mapError(
+            (cause) =>
+              threadPolicyOperationCause(cause) ??
+              threadPolicyRefusalCause(cause) ??
+              threadPolicyDomainRefusalCause(cause, command.threadId) ??
+              new OrchestratorDispatchError({
+                commandId: command.commandId,
+                commandType: command.type,
+                cause,
+              }),
+          ),
+        );
+      return {
+        sequence: committed.receipt.resultSequence,
+        storedEvents: committed.storedEvents,
+        ...(!committed.committed ? { replayed: true } : {}),
+      };
+    }
 
     // Inspect the plan too: forks, delegated work, approval continuations and future
     // command forms must select their thread's policy before admitting provider work.
@@ -19008,6 +19184,265 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     );
   });
 
+  const approvalOperationError = (
+    cause: unknown,
+    threadId: ThreadId,
+  ): ThreadPolicyOperationError => {
+    const operation = threadPolicyOperationCause(cause);
+    if (operation !== undefined) return operation;
+    const refusal =
+      threadPolicyRefusalCause(cause) ?? threadPolicyDomainRefusalCause(cause, threadId);
+    if (refusal !== undefined) return new ThreadPolicyOperationError({ code: "refused", refusal });
+    let current = cause;
+    for (let depth = 0; depth < 8 && current !== null && typeof current === "object"; depth++) {
+      if (isApprovalStoreError(current))
+        return new ThreadPolicyOperationError({
+          code:
+            current.reason === "conflict"
+              ? "command-conflict"
+              : current.reason === "invalid-input"
+                ? "invalid-input"
+                : "unavailable",
+        });
+      current = "cause" in current ? current.cause : undefined;
+    }
+    return new ThreadPolicyOperationError({ code: "unavailable" });
+  };
+
+  const copyApprovalRequest = (input: ThreadPolicyApprovalRespondRequest) =>
+    validateApprovalRequest(input).pipe(
+      Effect.flatMap(encodeApprovalRequest),
+      Effect.flatMap(decodeApprovalRequest),
+      Effect.mapError(() => new ThreadPolicyOperationError({ code: "invalid-input" })),
+    );
+
+  const listThreadPolicyApprovals: OrchestratorV2Shape["listThreadPolicyApprovals"] = Effect.fn(
+    "OrchestratorV2.listThreadPolicyApprovals",
+  )(function* (input, scopes) {
+    const request = yield* validateApprovalList(input).pipe(
+      Effect.flatMap(encodeApprovalList),
+      Effect.flatMap(decodeApprovalList),
+      Effect.mapError(() => new ThreadPolicyOperationError({ code: "invalid-input" })),
+    );
+    yield* authorizeThreadPolicy(request.scope, scopes, AuthOrchestrationReadScope);
+    if (approvalStore === undefined)
+      return yield* new ThreadPolicyOperationError({ code: "unavailable" });
+    return yield* threadDispatch
+      .withLock(
+        request.scope.threadId,
+        Effect.gen(function* () {
+          yield* commandReceipts.assertPolicyScope(request.scope);
+          const current = yield* approvalStore.list(request);
+          const now = yield* DateTime.now;
+          if (
+            !current.some(
+              (entry) => entry.status === "pending" && entry.expiresAt <= DateTime.formatIso(now),
+            )
+          )
+            return current;
+          yield* eventSink.commitCommand({
+            commandId: CommandId.make(
+              DomainPlanner.stableId(
+                "thread-policy-approval-expiry",
+                request.scope.threadId,
+                DateTime.formatIso(now),
+              ),
+            ),
+            threadId: request.scope.threadId,
+            commandType: "thread.policy.approvals.expire",
+            acceptedAt: now,
+            approvalExpiryScope: request.scope,
+            events: [],
+            effects: [],
+          });
+          return yield* approvalStore.list(request);
+        }),
+      )
+      .pipe(Effect.mapError((cause) => approvalOperationError(cause, request.scope.threadId)));
+  });
+
+  const recoverThreadPolicyApproval: OrchestratorV2Shape["recoverThreadPolicyApproval"] = Effect.fn(
+    "OrchestratorV2.recoverThreadPolicyApproval",
+  )(function* (input, scopes, principal) {
+    const request = yield* copyApprovalRequest(input);
+    yield* authorizeThreadPolicy(request.scope, scopes, AuthOrchestrationOperateScope);
+    yield* commandReceipts.assertPolicyScope(request.scope);
+    if (approvalStore === undefined)
+      return yield* new ThreadPolicyOperationError({ code: "unavailable" });
+    const result = yield* approvalStore
+      .recoverResponse(request, principal)
+      .pipe(Effect.mapError((cause) => approvalOperationError(cause, request.scope.threadId)));
+    return result === null
+      ? { status: "missing" as const, commandId: request.commandId }
+      : { status: "committed" as const, ...result };
+  });
+
+  const respondThreadPolicyApproval: OrchestratorV2Shape["respondThreadPolicyApproval"] = Effect.fn(
+    "OrchestratorV2.respondThreadPolicyApproval",
+  )(function* (input, scopes, principal) {
+    const request = yield* copyApprovalRequest(input);
+    yield* authorizeThreadPolicy(request.scope, scopes, AuthOrchestrationOperateScope);
+    if (approvalStore === undefined)
+      return yield* new ThreadPolicyOperationError({ code: "unavailable" });
+    const threadId = request.scope.threadId;
+    return yield* messageIntake
+      .withLock(
+        threadId,
+        threadDispatch.withLock(
+          threadId,
+          Effect.gen(function* () {
+            yield* commandReceipts.assertPolicyScope(request.scope);
+            const recovered = yield* approvalStore.recoverResponse(request, principal);
+            if (recovered !== null) return recovered;
+            const record = yield* approvalStore.get(request.proposalId, request.scope);
+            if (record === null || record.digest !== request.digest)
+              return yield* new ThreadPolicyOperationError({ code: "command-conflict" });
+
+            const commit = Effect.fn("OrchestratorV2.commitApprovalResponse")(function* (
+              status: Exclude<ThreadPolicyApproval["status"], "pending">,
+              prepared?: {
+                readonly plan: ThreadPolicyRouting.PreparedRouting;
+                readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
+                readonly effects: ReadonlyArray<PendingOrchestrationEffectV2>;
+                readonly pins: ReadonlyArray<{
+                  readonly threadId: ThreadId;
+                  readonly pin: ThreadPolicyRegistry.ThreadPolicyPin;
+                }>;
+              },
+            ) {
+              yield* eventSink.commitCommand({
+                commandId: request.commandId,
+                threadId,
+                commandType: "thread.policy.approval.respond",
+                acceptedAt: yield* DateTime.now,
+                approvalResolution: {
+                  request,
+                  principal,
+                  sourceCommandId: record.sourceCommandId,
+                  status,
+                },
+                ...(prepared === undefined
+                  ? {}
+                  : { domainPlan: prepared.plan, threadPolicyPins: prepared.pins }),
+                events: prepared?.events ?? [],
+                effects: prepared?.effects ?? [],
+              });
+              const result = yield* approvalStore.recoverResponse(request, principal);
+              if (result === null)
+                return yield* new ThreadPolicyOperationError({ code: "internal" });
+              return result;
+            });
+
+            if (record.status !== "pending") return yield* commit(record.status);
+            if (record.expiresAt <= DateTime.formatIso(yield* DateTime.now))
+              return yield* commit("expired");
+            if (request.decision === "decline") return yield* commit("declined");
+
+            const prepare = Effect.fn("OrchestratorV2.prepareApprovedRouting")(function* () {
+              const refuse = (reason: ThreadPolicyRefusal["reason"]) =>
+                new ThreadPolicyRefusal({ threadId, reason });
+              const payload = yield* Effect.try({
+                try: () => PolicyApproval.readPayload(record),
+                catch: () => refuse("invalid-decision"),
+              });
+              if (!PolicyApproval.supportsSource(payload.command))
+                return yield* refuse("invalid-decision");
+              const command = payload.command;
+              if (threadRouting === undefined) return yield* refuse("unavailable");
+              const revisions = yield* threadRouting.readRevisions(threadId);
+              const witness = yield* PolicyApproval.readWitness(threadId).pipe(
+                Effect.provideService(ProjectionStoreV2, projectionStore),
+              );
+              if (witness !== payload.witness) return yield* refuse("stale-decision");
+              if (yield* worktreeSetupTracker.workspaceIsHeld(threadId))
+                return yield* refuse("busy");
+              const thread = yield* projectionStore.getThread(threadId);
+              yield* refuseAboveDispatchModeLimit(command, threadId, thread);
+              const pin = yield* resolveThreadPolicy(threadId, threadPolicyBindingOf(thread));
+              const core = yield* dispatchOnce(command, []);
+              if (core.cancelUnsettledEffects !== undefined)
+                return yield* refuse("invalid-decision");
+              const events = yield* Ref.make([...core.events]);
+              const effects = yield* Ref.make([...core.effects]);
+              const plan = yield* augmentThreadRouting(
+                command,
+                pin,
+                revisions,
+                events,
+                effects,
+                payload.routing,
+              );
+              if (plan === undefined || plan.approval !== undefined)
+                return yield* refuse("stale-decision");
+              const plannedEvents = yield* Ref.get(events);
+              const plannedEffects = yield* Ref.get(effects);
+              yield* refuseAboveRuntimeModeCeiling(command, plannedEvents);
+              const pins = new Map<ThreadId, ThreadPolicyRegistry.ThreadPolicyPin>([
+                [threadId, pin],
+              ]);
+              for (const event of plannedEvents)
+                if (event.type === "thread.created")
+                  pins.set(
+                    event.threadId,
+                    yield* resolveThreadPolicy(
+                      event.threadId,
+                      threadPolicyBindingOf(event.payload),
+                    ),
+                  );
+              const workThreads = new Set(threadsStartingWork(plannedEvents));
+              for (const effect of plannedEffects)
+                if (
+                  effect.request.type === "provider-turn.start" ||
+                  effect.request.type === "provider-turn.steer" ||
+                  effect.request.type === "provider-turn.restart" ||
+                  effect.request.type === "provider-runtime.continue"
+                )
+                  workThreads.add(effect.threadId);
+              for (const id of workThreads)
+                if (!pins.has(id)) {
+                  const child = yield* projectionStore.getThread(id);
+                  pins.set(id, yield* resolveThreadPolicy(id, threadPolicyBindingOf(child)));
+                }
+              return {
+                plan,
+                events: plannedEvents,
+                effects: plannedEffects,
+                pins: [...pins].map(([threadId, pin]) => ({ threadId, pin })),
+              };
+            });
+            // A stream write can change the fresh commit vector without changing the
+            // saved proposal. Recompile once; only semantic evidence consumes it as stale.
+            for (let attempt = 0; attempt < 2; attempt++) {
+              const current = yield* approvalStore.get(request.proposalId, request.scope);
+              if (current === null)
+                return yield* new ThreadPolicyOperationError({ code: "invalid-scope" });
+              if (current.status !== "pending") return yield* commit(current.status);
+              if (record.expiresAt <= DateTime.formatIso(yield* DateTime.now))
+                return yield* commit("expired");
+              const prepared = yield* prepare().pipe(Effect.result);
+              if (Result.isFailure(prepared)) {
+                const refusal =
+                  threadPolicyRefusalCause(prepared.failure) ??
+                  threadPolicyDomainRefusalCause(prepared.failure, threadId);
+                if (refusal?.reason === "stale-decision" || refusal?.reason === "stale-binding")
+                  return yield* commit("stale");
+                return yield* prepared.failure;
+              }
+              const committed = yield* commit("approved", prepared.success).pipe(Effect.result);
+              if (Result.isSuccess(committed)) return committed.success;
+              const refusal =
+                threadPolicyRefusalCause(committed.failure) ??
+                threadPolicyDomainRefusalCause(committed.failure, threadId);
+              if (refusal?.reason !== "stale-decision" && refusal?.reason !== "stale-binding")
+                return yield* committed.failure;
+            }
+            return yield* new ThreadPolicyRefusal({ threadId, reason: "busy" });
+          }),
+        ),
+      )
+      .pipe(Effect.mapError((cause) => approvalOperationError(cause, threadId)));
+  });
+
   const processThreadContinuation: OrchestratorV2Shape["processThreadContinuation"] = Effect.fn(
     "OrchestratorV2.processThreadContinuation",
   )(
@@ -19145,6 +19580,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
   );
 
   return OrchestratorV2.of({
+    listThreadPolicyApprovals,
+    respondThreadPolicyApproval,
+    recoverThreadPolicyApproval,
     processThreadContinuation,
     getThreadPolicy,
     getScopedThreadPolicy: Effect.fn("OrchestratorV2.getScopedThreadPolicy")(

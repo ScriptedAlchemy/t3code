@@ -1,22 +1,34 @@
 import {
+  IsoDateTime,
+  ProjectId,
+  ThreadId,
   ThreadPolicyRefusal,
   type OrchestrationV2AppThread,
-  type ThreadId,
 } from "@t3tools/contracts";
 import type {
   FeatureDomainImplementation,
   FeatureDomainPlan,
+  FeatureDomainSnapshot,
 } from "@t3tools/plugin-api/feature-domain";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import { canonicalJson } from "./DomainPlanner.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
 import { captureRelatedWork } from "./ThreadPolicyRelatedWork.ts";
 import type * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
+
+export const ApprovalTarget = Schema.Struct({
+  threadId: ThreadId,
+  projectId: ProjectId,
+  createdAt: IsoDateTime,
+  archivedAt: Schema.NullOr(IsoDateTime),
+});
 
 export const mapDomainReason = (error: DomainStore.DomainError): ThreadPolicyRefusal["reason"] => {
   switch (error.reason) {
@@ -60,8 +72,9 @@ export const make = Effect.gen(function* () {
     readonly thread: OrchestrationV2AppThread;
     readonly domainId: string;
     readonly coreRevisions: ReadonlyArray<DomainStore.CoreRevision>;
+    readonly approvedSnapshot?: FeatureDomainSnapshot;
   }) {
-    const { pin, thread, domainId, coreRevisions } = input;
+    const { pin, thread, domainId, coreRevisions, approvedSnapshot } = input;
     const refusal = (reason: ThreadPolicyRefusal["reason"]) =>
       new ThreadPolicyRefusal({ threadId: thread.id, reason });
     const domainFailure = (error: DomainStore.DomainError) => refusal(mapDomainReason(error));
@@ -82,9 +95,16 @@ export const make = Effect.gen(function* () {
       catch: () => refusal("incompatible"),
     });
     if (Result.isFailure(state)) return yield* refusal("incompatible");
+    if (approvedSnapshot !== undefined) {
+      if (approvedSnapshot.stateVersion !== snapshot.stateVersion)
+        return yield* refusal("incompatible");
+      if (canonicalJson(approvedSnapshot) !== canonicalJson(snapshot))
+        return yield* refusal("stale-decision");
+    }
 
     // Revisions precede the corresponding reads; a later write cannot make an old plan look fresh.
     const revisions = new Map(coreRevisions.map((entry) => [entry.threadId, entry]));
+    const targetStates = new Map<ThreadId, typeof ApprovalTarget.Type>();
     const includeTargets = Effect.fn("ThreadPolicyPreparation.includeTargets")(function* (
       targets: ReadonlyArray<ThreadId>,
     ) {
@@ -101,7 +121,15 @@ export const make = Effect.gen(function* () {
           .findThread(id)
           .pipe(Effect.mapError(() => refusal("unavailable")));
         if (target === null || target.deletedAt !== null || target.projectId !== scope.projectId)
-          return yield* refusal("invalid-decision");
+          return yield* refusal(
+            approvedSnapshot === undefined ? "invalid-decision" : "stale-decision",
+          );
+        targetStates.set(id, {
+          threadId: id,
+          projectId: target.projectId,
+          createdAt: DateTime.formatIso(target.createdAt),
+          archivedAt: target.archivedAt === null ? null : DateTime.formatIso(target.archivedAt),
+        });
       }
     });
     yield* includeTargets(snapshot.relations.map((relation) => relation.targetThreadId));
@@ -114,6 +142,11 @@ export const make = Effect.gen(function* () {
           supportsRelatedWorkInterrupts: pin.supportsRelatedWorkInterrupts,
           supportsInitialRelatedWork: pin.supportsInitialRelatedWork,
         }).pipe(
+          Effect.mapError((error) =>
+            approvedSnapshot !== undefined && error.reason === "invalid-decision"
+              ? refusal("stale-decision")
+              : error,
+          ),
           Effect.provideService(DomainStore.DomainStore, store),
           Effect.provideService(ProjectionStore.ProjectionStoreV2, projections),
         )
@@ -126,6 +159,10 @@ export const make = Effect.gen(function* () {
       snapshot,
       isCurrent,
       getCoreRevisions: () => [...revisions.values()],
+      getApprovalTargets: () =>
+        [...targetStates.values()].sort((left, right) =>
+          left.threadId < right.threadId ? -1 : left.threadId > right.threadId ? 1 : 0,
+        ),
       includePlanTargets: (plan: FeatureDomainPlan) =>
         includeTargets(
           plan.intents.flatMap((intent) =>

@@ -2,8 +2,8 @@ import { remapComposerContextAttachments } from "@t3tools/shared/composerContext
 import { appendUserInputAttachmentPaths } from "../provider/userInputAttachments.ts";
 import {
   AuthProvidersManageScope,
+  OrchestrationV2Command,
   type ChatAttachment,
-  type OrchestrationV2Command,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -15,6 +15,7 @@ import * as Orchestrator from "./Orchestrator.ts";
 
 import * as AttachmentClaims from "./AttachmentClaims.ts";
 import { isProviderSignOutPrompt } from "./CommandPolicy.ts";
+import * as PolicyApproval from "./PolicyApproval.ts";
 import * as ThreadLaunch from "./ThreadLaunchService.ts";
 import * as ThreadManagement from "./ThreadManagementService.ts";
 
@@ -23,6 +24,8 @@ function dispatchWasNotAccepted(
   error: Orchestrator.OrchestratorV2Error | ThreadManagement.ThreadManagementError,
 ) {
   switch (error._tag) {
+    case "ThreadPolicyOperationError":
+      return error.code === "command-conflict";
     case "OrchestratorCommandRejectedError":
     case "ThreadPolicyRefusal":
     case "OrchestratorThreadAlreadyExistsError":
@@ -43,6 +46,9 @@ function dispatchWasNotAccepted(
 }
 const isOrchestratorError = Schema.is(Orchestrator.OrchestratorV2Error);
 const isThreadManagementError = Schema.is(ThreadManagement.ThreadManagementError);
+const commandCodec = Schema.fromJsonString(OrchestrationV2Command);
+const encodeCommand = Schema.encodeSync(commandCodec);
+const decodeCommand = Schema.decodeSync(commandCodec);
 
 const releaseUnusedClaims = Effect.fn("ThreadMessageIntake.releaseUnusedClaims")(function* (
   claimedPaths: ReadonlyArray<string>,
@@ -132,13 +138,23 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
   incoming: OrchestrationV2Command,
   sender: { readonly managesProviders: boolean },
 ) {
-  const command =
-    incoming.type === "message.dispatch"
-      ? yield* withGuestAttachments(incoming)
-      : incoming.type === "queued-run.edit" && !sender.managesProviders
-        ? yield* withQueuedAttachmentsOnSignOutText(incoming)
-        : incoming;
+  // Keep the fingerprint and the command stable across receipt and attachment reads.
+  const original =
+    incoming.type === "message.dispatch" ? decodeCommand(encodeCommand(incoming)) : incoming;
+  const fingerprint =
+    original.type === "message.dispatch" ? PolicyApproval.sourceFingerprint(original) : undefined;
   const threads = yield* ThreadManagement.ThreadManagementService;
+  // Recover the original receipt before claiming another copy of a pending upload.
+  if (original.type === "message.dispatch" && (yield* threads.hasReceipt(original.commandId)))
+    return yield* threads
+      .dispatch(original)
+      .pipe(Effect.provideService(PolicyApproval.SourceFingerprint, fingerprint));
+  const command =
+    original.type === "message.dispatch"
+      ? yield* withGuestAttachments(original)
+      : original.type === "queued-run.edit" && !sender.managesProviders
+        ? yield* withQueuedAttachmentsOnSignOutText(original)
+        : original;
   if (command.type === "runtime-request.respond" && command.attachmentsByQuestionId) {
     const config = yield* ServerConfig.ServerConfig;
     const incomingByQuestionId = command.attachmentsByQuestionId;
@@ -264,12 +280,22 @@ export const dispatchCommand = Effect.fn("ThreadMessageIntake.dispatchCommand")(
         : {}),
     })
     .pipe(
+      Effect.provideService(PolicyApproval.SourceFingerprint, fingerprint),
       Effect.tap((result) =>
         releaseUnusedClaims(
           claimed.claimedPaths,
-          result.storedEvents.flatMap(({ event }) =>
-            event.type === "message.updated" ? event.payload.attachments : [],
-          ),
+          result.storedEvents.flatMap(({ event }) => {
+            if (event.type === "message.updated") return event.payload.attachments;
+            // A proposal owns its captured input before it admits a message.
+            if (
+              result.replayed !== true &&
+              event.type === "turn-item.updated" &&
+              event.payload.type === "system_notice" &&
+              event.payload.policyApproval?.sourceCommandId === command.commandId
+            )
+              return claimed.attachments;
+            return [];
+          }),
         ),
       ),
       Effect.tapError((error) =>

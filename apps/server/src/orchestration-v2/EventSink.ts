@@ -2,6 +2,9 @@ import {
   ThreadPolicyRefusal,
   ThreadPolicyBinding,
   ThreadPolicyOperationError,
+  type ThreadPolicyApproval,
+  type ThreadPolicyApprovalRespondRequest,
+  type ThreadPolicyScope,
   type ThreadPolicyRebindRequest,
   threadPolicyBindingOf,
   CommandId,
@@ -53,6 +56,8 @@ import * as DomainStore from "../plugins/DomainStore.ts";
 import * as DomainPlanner from "../plugins/DomainPlanner.ts";
 import * as FinalizationContributions from "../plugins/FinalizationContributions.ts";
 import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
+import * as ThreadPolicyApprovalStore from "../plugins/ThreadPolicyApprovalStore.ts";
+import * as PolicyApproval from "./PolicyApproval.ts";
 import type { ContinuationReadSet } from "../plugins/ThreadPolicyContinuation.ts";
 const isDomainError = Schema.is(DomainStore.DomainError);
 
@@ -238,6 +243,17 @@ export interface EventSinkV2Shape {
   >;
   readonly commitCommand: (input: {
     readonly policyRequest?: ThreadPolicyRebindRequest;
+    readonly approvalProposal?: {
+      readonly record: ThreadPolicyApprovalStore.StoredApproval;
+      readonly plan: DomainPlanner.CompiledDomainPlan;
+    };
+    readonly approvalResolution?: {
+      readonly request: ThreadPolicyApprovalRespondRequest;
+      readonly principal: string;
+      readonly sourceCommandId: CommandId;
+      readonly status: Exclude<ThreadPolicyApproval["status"], "pending">;
+    };
+    readonly approvalExpiryScope?: ThreadPolicyScope;
     readonly domainPlan?: DomainPlanner.CompiledDomainPlan;
     /** The host consumes the observation in the same transaction as its decision. */
     readonly continuation?: {
@@ -345,6 +361,9 @@ const layerBase: Layer.Layer<
     );
     const continuations = Option.getOrUndefined(
       yield* Effect.serviceOption(ThreadPolicyContinuationStore.ThreadPolicyContinuationStore),
+    );
+    const approvals = Option.getOrUndefined(
+      yield* Effect.serviceOption(ThreadPolicyApprovalStore.ThreadPolicyApprovalStore),
     );
     const threadViewers = yield* ThreadViewers.ThreadViewers;
     const commandReceipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
@@ -1276,13 +1295,28 @@ const layerBase: Layer.Layer<
     const commitCommandEffect = Effect.fn("orchestrationV2.EventSink.commitCommand")(function* (
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
     ) {
+      let approvedExpiresAt: string | undefined;
       const result = yield* commitThenPublish(
         [
           input.threadId,
           ...projectedThreadIds(input.events),
           ...(input.domainPlan?.write.coreRevisions.map((entry) => entry.threadId) ?? []),
+          ...(input.approvalProposal?.plan.write.coreRevisions.map((entry) => entry.threadId) ??
+            []),
         ],
         Effect.gen(function* () {
+          const resolution = input.approvalResolution;
+          if (resolution !== undefined) {
+            if (
+              approvals === undefined ||
+              input.commandType !== "thread.policy.approval.respond" ||
+              input.commandId !== resolution.request.commandId ||
+              input.threadId !== resolution.request.scope.threadId
+            )
+              return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
+            yield* commandReceipts.assertPolicyScope(resolution.request.scope);
+            yield* approvals.recoverResponse(resolution.request, resolution.principal);
+          }
           yield* admitPolicyRequest(input);
           const reserved = yield* commandReceipts.insertIfAbsent({
             commandId: input.commandId,
@@ -1294,14 +1328,171 @@ const layerBase: Layer.Layer<
             error: null,
           });
           if (!reserved) {
+            if (
+              resolution !== undefined &&
+              (approvals === undefined ||
+                (yield* approvals.recoverResponse(resolution.request, resolution.principal)) ===
+                  null)
+            )
+              return yield* new ThreadPolicyOperationError({ code: "command-conflict" });
             if (input.policyRequest !== undefined)
               yield* commandReceipts.recoverPolicyCommand(input.policyRequest);
             const existing = yield* existingCommandResult(input.commandId);
+            if (input.approvalProposal !== undefined) {
+              const proposal = input.approvalProposal.record;
+              const stored =
+                approvals === undefined
+                  ? null
+                  : yield* approvals.getBySourceCommandId(input.commandId);
+              const sourceMatches = yield* Effect.try({
+                try: () => {
+                  if (
+                    stored === null ||
+                    existing.receipt.threadId !== input.threadId ||
+                    existing.receipt.commandType !== input.commandType ||
+                    proposal.sourceCommandId !== input.commandId ||
+                    proposal.scope.threadId !== input.threadId
+                  )
+                    return false;
+                  const payload = PolicyApproval.readPayload(proposal);
+                  return PolicyApproval.matchesSource(stored, {
+                    command: payload.command,
+                    principal: proposal.requestingPrincipal,
+                    scope: proposal.scope,
+                    ...(payload.sourceFingerprint === undefined
+                      ? {}
+                      : { sourceFingerprint: payload.sourceFingerprint }),
+                  });
+                },
+                catch: () => new ThreadPolicyOperationError({ code: "command-conflict" }),
+              });
+              if (!sourceMatches)
+                return yield* new ThreadPolicyOperationError({ code: "command-conflict" });
+            }
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
           yield* checkThreadPolicyPins(input);
           const domainPlan = input.domainPlan;
+          const commitNow = yield* DateTime.now;
+          const resolvedAt = DateTime.formatIso(commitNow);
+          let resolvingApproval: ThreadPolicyApprovalStore.StoredApproval | undefined;
+          if (resolution !== undefined && approvals !== undefined) {
+            const record = yield* approvals.get(
+              resolution.request.proposalId,
+              resolution.request.scope,
+            );
+            if (
+              record === null ||
+              record.digest !== resolution.request.digest ||
+              record.sourceCommandId !== resolution.sourceCommandId
+            )
+              return yield* new ThreadPolicyOperationError({ code: "command-conflict" });
+            if (record.status !== "pending") {
+              if (domainPlan !== undefined || input.events.length > 0 || input.effects.length > 0)
+                return yield* new ThreadPolicyRefusal({
+                  threadId: input.threadId,
+                  reason: "stale-decision",
+                });
+              const sequence =
+                record.resultSequence ??
+                (yield* eventStore.latestSequence({ threadId: input.threadId }));
+              const receipt: CommandReceiptStore.CommandReceiptV2 = {
+                commandId: input.commandId,
+                threadId: input.threadId,
+                commandType: input.commandType,
+                acceptedAt: input.acceptedAt,
+                resultSequence: sequence,
+                status: "accepted",
+                error: null,
+              };
+              yield* commandReceipts.upsert(receipt);
+              yield* approvals.recordResponse(resolution.request, resolution.principal, {
+                commandId: input.commandId,
+                sequence,
+                approval: ThreadPolicyApprovalStore.toPublicApproval(record),
+              });
+              return {
+                receipt,
+                storedEvents: [],
+                outcomes: [],
+                committed: true as const,
+                cancelledEffectIds: [],
+              };
+            }
+            if ((resolution.status === "approved") !== (domainPlan !== undefined))
+              return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
+            if (
+              resolution.status !== "approved" &&
+              (input.events.length > 0 || input.effects.length > 0)
+            )
+              return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
+            if (resolution.status === "approved") {
+              if (resolution.request.decision !== "approve" || record.expiresAt <= resolvedAt)
+                return yield* new ThreadPolicyRefusal({
+                  threadId: input.threadId,
+                  reason: "stale-decision",
+                });
+              const payload = yield* Effect.try({
+                try: () => PolicyApproval.readPayload(record),
+                catch: () => new ThreadPolicyOperationError({ code: "invalid-input" }),
+              });
+              const witness = yield* PolicyApproval.readWitness(input.threadId).pipe(
+                Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
+              );
+              if (
+                witness !== payload.witness ||
+                domainPlan === undefined ||
+                domainPlan.write.logicalTime !== payload.routing.request.logicalTime ||
+                DomainPlanner.canonicalJson(domainPlan.write.plan) !==
+                  DomainPlanner.canonicalJson(payload.routing.plan)
+              )
+                return yield* new ThreadPolicyRefusal({
+                  threadId: input.threadId,
+                  reason: "stale-decision",
+                });
+              approvedExpiresAt = record.expiresAt;
+            }
+            resolvingApproval = record;
+          }
+          const proposal = input.approvalProposal;
+          if (proposal !== undefined) {
+            if (
+              approvals === undefined ||
+              featureDomains === undefined ||
+              domainPlan !== undefined ||
+              resolution !== undefined ||
+              input.events.length > 0 ||
+              input.effects.length > 0 ||
+              input.commandType !== "message.dispatch" ||
+              input.commandId !== proposal.record.sourceCommandId ||
+              input.threadId !== proposal.record.scope.threadId ||
+              proposal.plan.write.commandId !== input.commandId ||
+              DomainPlanner.canonicalJson(proposal.plan.write.scope) !==
+                DomainPlanner.canonicalJson(proposal.record.scope) ||
+              !proposal.plan.isCurrent()
+            )
+              return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
+            yield* commandReceipts.assertPolicyScope(proposal.record.scope);
+            const payload = yield* Effect.try({
+              try: () => PolicyApproval.readPayload(proposal.record),
+              catch: () => new ThreadPolicyOperationError({ code: "invalid-input" }),
+            });
+            const witness = yield* PolicyApproval.readWitness(input.threadId).pipe(
+              Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
+            );
+            if (
+              witness !== payload.witness ||
+              DomainPlanner.canonicalJson(payload.routing.plan) !==
+                DomainPlanner.canonicalJson(proposal.plan.write.plan) ||
+              (yield* featureDomains.check(proposal.plan.write)) !== null
+            )
+              return yield* new ThreadPolicyRefusal({
+                threadId: input.threadId,
+                reason: "stale-decision",
+              });
+            yield* approvals.insert(proposal.record);
+          }
           const continuation = input.continuation;
           if (continuation !== undefined) {
             const owner = input.threadPolicyPins?.find(
@@ -1428,7 +1619,7 @@ const layerBase: Layer.Layer<
                 reason: "unavailable",
               });
             if (
-              domainPlan.write.commandId !== input.commandId ||
+              domainPlan.write.commandId !== (resolution?.sourceCommandId ?? input.commandId) ||
               domainPlan.write.scope.threadId !== input.threadId ||
               domainPlan.taskClaim !== undefined ||
               !domainPlan.write.coreRevisions.some((entry) => entry.threadId === input.threadId) ||
@@ -1583,10 +1774,56 @@ const layerBase: Layer.Layer<
               ? { ...effect, request: { ...effect.request, scope: stopScope } }
               : effect,
           );
-          const events =
+          const events: Array<OrchestrationV2DomainEvent> =
             stopCapture === undefined
-              ? input.events
+              ? [...input.events]
               : [...input.events, ...(yield* delegatedStopMarkers(input, stopCapture.stopSources))];
+          if (proposal !== undefined)
+            events.push(
+              PolicyApproval.notice(
+                ThreadPolicyApprovalStore.toPublicApproval(proposal.record),
+                input.commandId,
+                commitNow,
+              ),
+            );
+          if (resolvingApproval !== undefined && resolution !== undefined)
+            events.push(
+              PolicyApproval.notice(
+                {
+                  ...ThreadPolicyApprovalStore.toPublicApproval(resolvingApproval),
+                  status: resolution.status,
+                  resolvedAt,
+                },
+                input.commandId,
+                commitNow,
+              ),
+            );
+          if (approvals !== undefined && input.approvalExpiryScope !== undefined) {
+            if (
+              input.commandType !== "thread.policy.approvals.expire" ||
+              input.approvalExpiryScope.threadId !== input.threadId ||
+              domainPlan !== undefined ||
+              resolution !== undefined ||
+              proposal !== undefined ||
+              input.events.length > 0 ||
+              input.effects.length > 0
+            )
+              return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
+            yield* commandReceipts.assertPolicyScope(input.approvalExpiryScope);
+            for (const expired of yield* approvals.expire(input.approvalExpiryScope, resolvedAt))
+              events.push(PolicyApproval.notice(expired, input.commandId, commitNow));
+          }
+          if (
+            approvals !== undefined &&
+            (input.commandType === "thread.stop" ||
+              input.commandType === "thread.delete" ||
+              stopScope !== undefined)
+          ) {
+            for (const cancelled of yield* approvals.cancelThread(input.threadId, resolvedAt)) {
+              if (input.commandType !== "thread.delete")
+                events.push(PolicyApproval.notice(cancelled, input.commandId, commitNow));
+            }
+          }
           const runId = input.updateDelegatedCompletionOnlyRunId;
           const normalized = yield* normalizeEvents(
             runId === undefined
@@ -1611,6 +1848,7 @@ const layerBase: Layer.Layer<
             storedEvents.at(-1)?.sequence ??
             (input.effects.length === 0 &&
             input.continuation === undefined &&
+            input.approvalExpiryScope === undefined &&
             input.commandType !== "thread.stop" &&
             input.commandType !== "thread.delete"
               ? undefined
@@ -1649,6 +1887,33 @@ const layerBase: Layer.Layer<
             error: null,
           };
           yield* commandReceipts.upsert(receipt);
+          if (
+            resolution !== undefined &&
+            resolvingApproval !== undefined &&
+            approvals !== undefined
+          ) {
+            const approval = yield* approvals.finalize({
+              proposalId: resolution.request.proposalId,
+              scope: resolution.request.scope,
+              digest: resolution.request.digest,
+              status: resolution.status,
+              resolvedAt,
+              resultSequence: sequence,
+            });
+            if (approval === null)
+              return yield* new ThreadPolicyRefusal({
+                threadId: input.threadId,
+                reason: "stale-decision",
+              });
+            yield* approvals.recordResponse(resolution.request, resolution.principal, {
+              commandId: input.commandId,
+              sequence,
+              approval,
+            });
+          }
+          if (approvals !== undefined && input.commandType === "thread.delete")
+            for (const event of input.events)
+              if (event.type === "thread.deleted") yield* approvals.purgeThread(event.threadId);
           if (
             continuation !== undefined &&
             continuations !== undefined &&
@@ -1692,6 +1957,11 @@ const layerBase: Layer.Layer<
           yield* checkThreadPolicyPins(input, true);
           if (domainPlan !== undefined && !domainPlan.isCurrent())
             return yield* new DomainStore.DomainError({ operation: "commit", reason: "stale" });
+          if (proposal !== undefined && !proposal.plan.isCurrent())
+            return yield* new ThreadPolicyRefusal({
+              threadId: input.threadId,
+              reason: "unavailable",
+            });
           return { receipt, storedEvents, outcomes, committed: true as const, cancelledEffectIds };
         }),
         (result) =>
@@ -1706,6 +1976,13 @@ const layerBase: Layer.Layer<
           if (!result.committed) return undefined;
           const policyRefusal = threadPolicyGenerationRefusal(input);
           if (policyRefusal !== undefined) return policyRefusal;
+          if (input.approvalProposal !== undefined && !input.approvalProposal.plan.isCurrent())
+            return new ThreadPolicyRefusal({ threadId: input.threadId, reason: "unavailable" });
+          if (
+            approvedExpiresAt !== undefined &&
+            clock.currentTimeMillisUnsafe() >= Date.parse(approvedExpiresAt)
+          )
+            return new ThreadPolicyRefusal({ threadId: input.threadId, reason: "stale-decision" });
           if (
             input.continuation !== undefined &&
             (!input.continuation.isCurrent() ||

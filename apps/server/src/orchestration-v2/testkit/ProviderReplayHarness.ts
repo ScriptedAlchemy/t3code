@@ -22,6 +22,7 @@ import * as CheckpointStore from "../../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../../config.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as DomainStore from "../../plugins/DomainStore.ts";
+import * as ThreadPolicyApprovalStore from "../../plugins/ThreadPolicyApprovalStore.ts";
 import * as ServerSettings from "../../serverSettings.ts";
 import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
 import * as ThreadManagementService from "../ThreadManagementService.ts";
@@ -283,45 +284,66 @@ export function layerProviderReplay<Transcript extends ProviderReplayTranscript,
   return layerWithRegistry(scenario, layerRegistry, options);
 }
 
-export function layerWithRegistry<Error>(
-  scenario: Pick<OrchestratorV2ProviderReplayScenario, "name" | "runtimePolicyOverride">,
-  registryLayer: Layer.Layer<
-    ProviderAdapterRegistry.ProviderAdapterRegistryV2,
-    Error,
-    McpProviderSessions.McpProviderSessions
-  >,
-  options: {
-    readonly databaseLayer?: Layer.Layer<
-      SqlClient.SqlClient,
-      MigrationError | PlatformError.PlatformError | SqlError
-    >;
-    readonly runEffectWorker?: boolean;
-    readonly runContinuationWorker?: boolean;
-    readonly useRealThreadManagement?: boolean;
-    readonly recoverOnStartup?: boolean;
-    readonly continueThreadsAfterServerUpdate?: boolean;
-    /** Lets a test hold a projection read open to order concurrent dispatches. */
-    readonly wrapProjectionStore?: (
-      store: ProjectionStore.ProjectionStoreV2Shape,
-    ) => ProjectionStore.ProjectionStoreV2Shape;
-    /** Lets a test pause a planned command before the real commit transaction. */
-    readonly wrapEventSink?: (sink: EventSink.EventSinkV2Shape) => EventSink.EventSinkV2Shape;
-    readonly managedPolicy?: ManagedPolicyDocument;
-    /** The instances the ingestor reads snapshots from, such as an endpoint behind a hub. */
-    readonly providerInstances?: Partial<
-      ProviderInstanceRegistry.ProviderInstanceRegistry["Service"]
-    >;
-  } = {},
-): Layer.Layer<
+interface ReplayRuntimeOptions {
+  readonly databaseLayer?: Layer.Layer<
+    SqlClient.SqlClient,
+    MigrationError | PlatformError.PlatformError | SqlError
+  >;
+  readonly runEffectWorker?: boolean;
+  readonly runContinuationWorker?: boolean;
+  readonly useRealThreadManagement?: boolean;
+  readonly recoverOnStartup?: boolean;
+  readonly continueThreadsAfterServerUpdate?: boolean;
+  /** Lets a test hold a projection read open to order concurrent dispatches. */
+  readonly wrapProjectionStore?: (
+    store: ProjectionStore.ProjectionStoreV2Shape,
+  ) => ProjectionStore.ProjectionStoreV2Shape;
+  /** Lets a test pause a planned command before the real commit transaction. */
+  readonly wrapEventSink?: (sink: EventSink.EventSinkV2Shape) => EventSink.EventSinkV2Shape;
+  readonly managedPolicy?: ManagedPolicyDocument;
+  /** The instances the ingestor reads snapshots from, such as an endpoint behind a hub. */
+  readonly providerInstances?: Partial<
+    ProviderInstanceRegistry.ProviderInstanceRegistry["Service"]
+  >;
+}
+
+type ReplayServices =
   | Orchestrator.OrchestratorV2
   | EffectOutbox.EffectOutboxV2
   | EffectWorker.OrchestrationEffectWorkerV2
   | EventSink.EventSinkV2
   | ProviderSessionManager.ProviderSessionManagerV2
   | CommandOutputRecorder.CommandOutputRecorder
-  | ThreadCommandExecutor.ThreadCommandExecutor,
-  Error | MigrationError | PlatformError.PlatformError | SqlError
-> {
+  | ThreadCommandExecutor.ThreadCommandExecutor;
+
+type ReplayScenario = Pick<OrchestratorV2ProviderReplayScenario, "name" | "runtimePolicyOverride">;
+type ReplayRegistryLayer<Error> = Layer.Layer<
+  ProviderAdapterRegistry.ProviderAdapterRegistryV2,
+  Error,
+  McpProviderSessions.McpProviderSessions
+>;
+type ReplayError = MigrationError | PlatformError.PlatformError | SqlError;
+
+export function layerWithRegistry<Error>(
+  scenario: ReplayScenario,
+  registryLayer: ReplayRegistryLayer<Error>,
+  options: ReplayRuntimeOptions & { readonly useRealThreadManagement: true },
+): Layer.Layer<
+  | ReplayServices
+  | ThreadManagementService.ThreadManagementService
+  | ServerSettings.ServerSettingsService,
+  Error | ReplayError
+>;
+export function layerWithRegistry<Error>(
+  scenario: ReplayScenario,
+  registryLayer: ReplayRegistryLayer<Error>,
+  options?: ReplayRuntimeOptions,
+): Layer.Layer<ReplayServices, Error | ReplayError>;
+export function layerWithRegistry<Error>(
+  scenario: ReplayScenario,
+  registryLayer: ReplayRegistryLayer<Error>,
+  options: ReplayRuntimeOptions = {},
+) {
   const layerServerConfig = Layer.effect(
     ServerConfig.ServerConfig,
     makeReplayServerConfig(scenario.name).pipe(Effect.orDie),
@@ -383,6 +405,7 @@ export function layerWithRegistry<Error>(
         ).pipe(Layer.provide(ProjectionStore.layer));
   const layerStores = Layer.mergeAll(
     DomainStore.layer,
+    ThreadPolicyApprovalStore.layer,
     EventStore.layer,
     layerProjectionStore,
     ProjectStore.layer,
@@ -643,6 +666,9 @@ export function layerWithRegistry<Error>(
   const layerReplayRuntime = Layer.mergeAll(
     layerEffectOutboxProvided,
     layerOrchestratorProvided,
+    options.useRealThreadManagement === true
+      ? Layer.merge(layerThreadManagementProvided, layerServerSettings)
+      : Layer.empty,
     layerProviderSessionManagerProvided,
     layerEffectWorkerProvided,
     layerEventSinkProvided,

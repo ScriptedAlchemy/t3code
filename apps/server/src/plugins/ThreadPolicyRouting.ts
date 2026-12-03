@@ -1,10 +1,13 @@
 import {
+  ThreadId,
+  ThreadKindIdentity,
+  ThreadPolicyBinding,
   ThreadPolicyRefusal,
   threadPolicyBindingOf,
   type OrchestrationV2AppThread,
-  type ThreadId,
 } from "@t3tools/contracts";
-import type { FeatureThreadRoutingRequest } from "@t3tools/plugin-api/feature-thread-policy";
+import { FeatureThreadRoutingRequest } from "@t3tools/plugin-api/feature-thread-policy";
+import { FeatureDomainIdentifier, FeatureDomainPlan } from "@t3tools/plugin-api/feature-domain";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -19,8 +22,31 @@ import {
 } from "./ThreadPolicyPlanner.ts";
 import type * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
 
+/** Host-owned proposal evidence. Saved core revisions describe the original callback only. */
+export const CapturedRoutingApproval = Schema.Struct({
+  binding: ThreadPolicyBinding,
+  handler: Schema.Struct({
+    localId: ThreadKindIdentity.fields.localId,
+    contractVersion: Schema.Literal("1"),
+    domainId: FeatureDomainIdentifier,
+  }),
+  request: FeatureThreadRoutingRequest,
+  plan: FeatureDomainPlan,
+  targets: Schema.Array(ThreadPolicyPreparation.ApprovalTarget).check(Schema.isMaxLength(31)),
+}).check(
+  Schema.makeFilter(
+    (value) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= 2_097_152,
+    { message: "Captured thread routing approval exceeds the size limit." },
+  ),
+);
+export type CapturedRoutingApproval = typeof CapturedRoutingApproval.Type;
+
 export type PreparedRouting = DomainPlanner.CompiledDomainPlan & {
   readonly relatedWorkOperations: ReadonlyArray<PreparedRelatedWorkOperation>;
+  readonly approval?: {
+    readonly summary: string;
+    readonly capture: CapturedRoutingApproval;
+  };
 };
 
 interface RoutingPreparation {
@@ -30,6 +56,8 @@ interface RoutingPreparation {
   readonly parent: FeatureThreadRoutingRequest["parent"];
   readonly logicalTime: string;
   readonly coreRevisions: ReadonlyArray<DomainStore.CoreRevision>;
+  /** The caller authorizes approval; this service only revalidates and recompiles its saved plan. */
+  readonly approved?: CapturedRoutingApproval;
 }
 
 export class ThreadPolicyRouting extends Context.Service<
@@ -45,6 +73,14 @@ export class ThreadPolicyRouting extends Context.Service<
 >()("t3/plugins/ThreadPolicyRouting") {}
 
 const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
+const approvalCodec = Schema.fromJsonString(CapturedRoutingApproval);
+const encodeApproval = Schema.encodeSync(approvalCodec);
+const decodeApproval = Schema.decodeSync(approvalCodec);
+const decodeUnknownApproval = Schema.decodeUnknownSync(CapturedRoutingApproval, {
+  onExcessProperty: "error",
+});
+const sameJson = (left: unknown, right: unknown) =>
+  DomainPlanner.canonicalJson(left) === DomainPlanner.canonicalJson(right);
 
 const make = Effect.gen(function* () {
   const prepareDomain = yield* ThreadPolicyPreparation.make;
@@ -68,15 +104,41 @@ const make = Effect.gen(function* () {
       new ThreadPolicyRefusal({ threadId: thread.id, reason });
     const routing = pin.routing;
     if (routing === undefined || !pin.isCurrent()) return yield* refusal("unavailable");
+    const approved =
+      input.approved === undefined
+        ? undefined
+        : yield* Effect.try({
+            try: () =>
+              DomainPlanner.freezeDecodedInput(
+                decodeApproval(encodeApproval(decodeUnknownApproval(input.approved))),
+              ),
+            catch: () => refusal("invalid-decision"),
+          });
+    const handler = {
+      localId: routing.declaration.localId,
+      contractVersion: routing.declaration.contractVersion,
+      domainId: routing.declaration.domainId,
+    };
+    if (approved !== undefined) {
+      if (pin.supportsApprovals !== true || !sameJson(approved.handler, handler))
+        return yield* refusal("incompatible");
+      if (!sameJson(approved.binding, pin.binding)) return yield* refusal("stale-binding");
+      if (
+        !sameJson(approved.request.command, input.command) ||
+        !sameJson(approved.request.parent, parent)
+      )
+        return yield* refusal("stale-decision");
+    }
     if (
       thread.projectId === null ||
       thread.deletedAt !== null ||
       thread.archivedAt !== null ||
-      parent.threadId !== thread.id ||
-      !input.coreRevisions.some((entry) => entry.threadId === thread.id)
+      parent.threadId !== thread.id
     ) {
-      return yield* refusal("invalid-decision");
+      return yield* refusal(approved === undefined ? "invalid-decision" : "stale-decision");
     }
+    if (!input.coreRevisions.some((entry) => entry.threadId === thread.id))
+      return yield* refusal("invalid-decision");
     if (
       DomainPlanner.canonicalJson(threadPolicyBindingOf(thread)) !==
       DomainPlanner.canonicalJson(pin.binding)
@@ -89,6 +151,7 @@ const make = Effect.gen(function* () {
       snapshot,
       isCurrent,
       getCoreRevisions,
+      getApprovalTargets,
       includePlanTargets,
       relatedWork,
     } = yield* prepareDomain({
@@ -96,33 +159,72 @@ const make = Effect.gen(function* () {
       thread,
       domainId: routing.declaration.domainId,
       coreRevisions: input.coreRevisions,
+      ...(approved === undefined ? {} : { approvedSnapshot: approved.request.snapshot }),
     });
     if (!isCurrent()) return yield* refusal("unavailable");
-    const decision = yield* routing
-      .decide({
-        phase: "after-message-plan",
-        command: input.command,
-        parent,
-        snapshot,
-        ...(relatedWork === undefined ? {} : { relatedWork }),
-        revisions: getCoreRevisions(),
-        logicalTime: input.logicalTime,
-        allocatedIds: DomainPlanner.allocateIds(
-          DomainPlanner.stableId(
-            registration.pluginId,
-            routing.declaration.domainId,
-            input.command.commandId,
-            "thread-routing",
-          ),
-        ),
-      })
-      .pipe(
-        Effect.mapError((error) =>
-          refusal(error.reason === "unavailable" ? "unavailable" : "invalid-decision"),
-        ),
-      );
+    const allocatedIds = DomainPlanner.allocateIds(
+      DomainPlanner.stableId(
+        registration.pluginId,
+        routing.declaration.domainId,
+        input.command.commandId,
+        "thread-routing",
+      ),
+    );
+    if (
+      approved !== undefined &&
+      (!sameJson(approved.request.relatedWork, relatedWork) ||
+        !sameJson(approved.request.allocatedIds, allocatedIds))
+    )
+      return yield* refusal("stale-decision");
+    // Broad revisions include streaming events. Only this fresh vector fences the next commit;
+    // the durable approval is checked against the semantic snapshots above instead.
+    const request: FeatureThreadRoutingRequest = {
+      phase: "after-message-plan",
+      command: input.command,
+      parent,
+      snapshot,
+      ...(relatedWork === undefined ? {} : { relatedWork }),
+      revisions: getCoreRevisions(),
+      logicalTime: approved?.request.logicalTime ?? input.logicalTime,
+      allocatedIds: approved?.request.allocatedIds ?? allocatedIds,
+    };
+    const decision =
+      approved === undefined
+        ? yield* routing
+            .decide(request)
+            .pipe(
+              Effect.mapError((error) =>
+                refusal(error.reason === "unavailable" ? "unavailable" : "invalid-decision"),
+              ),
+            )
+        : { type: "augment" as const, plan: approved.plan };
+    if (decision.type === "needs-approval" && pin.supportsApprovals !== true)
+      return yield* refusal("incompatible");
     if (decision.type === "refused") return yield* refusal("refused");
     yield* includePlanTargets(decision.plan);
+    const targetSnapshot = getApprovalTargets();
+    if (approved !== undefined && !sameJson(approved.targets, targetSnapshot))
+      return yield* refusal("stale-decision");
+    const approval =
+      decision.type !== "needs-approval"
+        ? undefined
+        : yield* Effect.try({
+            try: () => ({
+              summary: decision.summary,
+              capture: DomainPlanner.freezeDecodedInput(
+                decodeApproval(
+                  encodeApproval({
+                    binding: pin.binding,
+                    handler,
+                    request,
+                    plan: decision.plan,
+                    targets: targetSnapshot,
+                  }),
+                ),
+              ),
+            }),
+            catch: () => refusal("invalid-decision"),
+          });
     const plan = yield* Effect.try({
       try: () =>
         DomainPlanner.compile({
@@ -140,12 +242,12 @@ const make = Effect.gen(function* () {
             parent,
             scope,
           }),
-          logicalTime: input.logicalTime,
+          logicalTime: request.logicalTime,
           plan: decision.plan,
           allowRelatedWork: true,
           allowRelatedWorkControls: pin.supportsRelatedWork,
         }),
-      catch: () => refusal("invalid-decision"),
+      catch: () => refusal(approved === undefined ? "invalid-decision" : "incompatible"),
     });
     const relatedWorkOperations = yield* Effect.try({
       try: () =>
@@ -163,7 +265,12 @@ const make = Effect.gen(function* () {
       catch: (error) => (isThreadPolicyRefusal(error) ? error : refusal("invalid-decision")),
     });
     if (!isCurrent()) return yield* refusal("unavailable");
-    return { ...plan, isCurrent, relatedWorkOperations };
+    return {
+      ...plan,
+      isCurrent,
+      relatedWorkOperations,
+      ...(approval === undefined ? {} : { approval }),
+    };
   });
 
   return ThreadPolicyRouting.of({ readRevisions, prepare });

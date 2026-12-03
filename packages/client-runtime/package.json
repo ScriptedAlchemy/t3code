@@ -187,6 +187,14 @@
       "types": "./src/rpc/threadPolicies.ts",
       "default": "./src/rpc/threadPolicies.ts"
     },
+    "./rpc/thread-policy-approvals": {
+      "types": "./src/rpc/threadPolicyApprovals.ts",
+      "default": "./src/rpc/threadPolicyApprovals.ts"
+    },
+    "./thread-policy-approval": {
+      "types": "./src/threadPolicyApproval.ts",
+      "default": "./src/threadPolicyApproval.ts"
+    },
     "./rpc/feature-commands": {
       "types": "./src/rpc/featureCommands.ts",
       "import": "./src/rpc/featureCommands.ts"
