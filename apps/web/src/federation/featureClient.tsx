@@ -78,8 +78,7 @@ function createHostFeatureClient(
   canRead: boolean,
   canOperate: boolean,
   lifetime: ReturnType<typeof createFeatureClientLifetime>,
-  services: ScopedWebServices | null,
-  container: WebServiceContainer | null,
+  container: WebServiceContainer,
 ): FeatureClient {
   const ownsScope = (scope: FeatureScope) =>
     scope.environmentId === owner.environmentId &&
@@ -313,8 +312,15 @@ function createHostFeatureClient(
     definition: FeatureServiceDefinition<Input, Output, Error>,
     input: Input,
   ): Promise<FeatureResult<Output, Error>> => {
-    if (services === null || container === null)
+    if (owner.projectId === null || owner.threadId === null)
       return { ok: false, code: "unavailable", retryable: false };
+    const scope = {
+      environmentId: EnvironmentId.make(owner.environmentId),
+      projectId: ProjectId.make(owner.projectId),
+      threadId: ThreadId.make(owner.threadId),
+    };
+    const services = container.forOwner(scope);
+    if (services === undefined) return { ok: false, code: "unavailable", retryable: false };
     const request = resolveFeatureService(localId, definition).pipe(
       Effect.provideService(FeatureServices, container.bind(services, pluginId)),
       Effect.flatMap((binding) =>
@@ -323,9 +329,7 @@ function createHostFeatureClient(
               Effect.provideService(FeatureServiceInvocation, {
                 scope: {
                   type: "thread",
-                  environmentId: EnvironmentId.make(owner.environmentId),
-                  projectId: ProjectId.make(owner.projectId!),
-                  threadId: ThreadId.make(owner.threadId!),
+                  ...scope,
                 },
                 // The browser holds no session identity; authorization stays at the operation RPC.
                 principal: { sessionId: "web-client" },
@@ -379,8 +383,8 @@ export function HostFeatureClientProvider(props: {
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canOperate = useAtomValue(featureCommandTransport.permissionAtom(environmentId));
   const session = connection?.[0].phase === "connected" ? Option.getOrNull(connection[1]) : null;
+  const container = getWebServiceContainer();
   const owner = { environmentId: ownerEnvironmentId, projectId, threadId };
-  const services = useScopedWebServices(owner);
   const client = createHostFeatureClient(
     owner,
     session,
@@ -388,59 +392,43 @@ export function HostFeatureClientProvider(props: {
     canRead,
     canOperate,
     lifetime,
-    services.scoped,
-    services.container,
+    container,
   );
-  return <FeatureClientProvider client={client}>{props.children}</FeatureClientProvider>;
+  return (
+    <FeatureClientProvider client={client}>
+      <WebServiceScope container={container} owner={owner} />
+      {props.children}
+    </FeatureClientProvider>
+  );
 }
 
-type ScopedServicesState =
-  | { readonly phase: "pending" }
-  | { readonly phase: "ready"; readonly scoped: ScopedWebServices | null }
-  | { readonly phase: "failed" };
-
-/**
- * Acquires the web service container for the mounted owner. The owner key already changes on
- * thread or project switch, so the previous owner is released and the next is acquired here.
- */
-function useScopedWebServices(
-  owner: Pick<ComposerSnapshot, "environmentId" | "projectId" | "threadId">,
-): { readonly scoped: ScopedWebServices | null; readonly container: WebServiceContainer | null } {
-  const container = getWebServiceContainer();
-  const unmounted = owner.projectId === null || owner.threadId === null;
-  const [state, setState] = useState<ScopedServicesState>({ phase: "pending" });
+function WebServiceScope({
+  container,
+  owner,
+}: {
+  container: WebServiceContainer;
+  owner: Pick<ComposerSnapshot, "environmentId" | "projectId" | "threadId">;
+}) {
   const { environmentId, projectId, threadId } = owner;
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- acquires and releases scoped web services as the mounted owner changes
   useLayoutEffect(() => {
     if (projectId === null || threadId === null) return;
-    let current = true;
-    let acquired: ScopedWebServices | null = null;
     const scopedOwner = {
       environmentId: EnvironmentId.make(environmentId),
       projectId: ProjectId.make(projectId),
       threadId: ThreadId.make(threadId),
     };
-    void Effect.runPromise(container.acquire(scopedOwner)).then(
-      (scoped) => {
-        if (!current) {
-          void container.release(scoped);
-          return;
-        }
-        acquired = scoped;
-        setState({ phase: "ready", scoped });
-      },
-      () => {
-        if (current) setState({ phase: "failed" });
-      },
-    );
+    let current = true;
+    let acquired: ScopedWebServices | undefined;
+    void Effect.runPromise(container.acquire(scopedOwner).pipe(Effect.option)).then((result) => {
+      if (Option.isNone(result)) return;
+      if (!current) return container.release(result.value);
+      acquired = result.value;
+    });
     return () => {
       current = false;
-      if (acquired !== null) void container.release(acquired);
+      if (acquired !== undefined) void container.release(acquired);
     };
   }, [container, environmentId, projectId, threadId]);
-  // With no thread mounted there is nothing to acquire; derive that instead of syncing state for it.
-  if (unmounted) return { scoped: null, container: null };
-  return state.phase === "ready"
-    ? { scoped: state.scoped, container }
-    : { scoped: null, container: null };
+  return null;
 }
