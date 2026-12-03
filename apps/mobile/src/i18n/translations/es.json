@@ -5842,5 +5842,43 @@
   "972be7e4b4a995a0": "Enter a valid secret reference.",
   "0af59245d6e0f846": "Usado por el agente",
   "113f54fd3c0b47a4": "Caducado. Vuelve a pedirlo",
-  "7b979359239c231d": "Revocado. Vuelve a pedirlo"
+  "7b979359239c231d": "Revocado. Vuelve a pedirlo",
+  "7ad7abdc1372a10e": "Chat integrado",
+  "73a19bc973ca1953": "Predeterminado de la distribución",
+  "b713182cc941adbc": "Predeterminado de la distribución (no declarado por este servidor)",
+  "1b60aa553743c7ac": "Tipo de hilo predeterminado",
+  "4f0cff428969866c": "Cerrar sesiones de vista previa",
+  "ee5ed3d2eee30abd": "Sesiones de vista previa",
+  "648545bb8945b547": "No hay sesiones de vista previa en este hilo.",
+  "52fc1d74dcbd290e": "Una vista previa de plugin aparece aquí mientras un agente comparte una desde este hilo.",
+  "dff140d5cd34b810": "Sesión finalizada",
+  "ed539c309e15c5fb": "Vista previa desconectada",
+  "e337774c658f30b0": "No se puede mostrar la vista previa",
+  "ed1bff963af166ae": "Observación actual",
+  "52bb01c48bbeb05c": "Detener",
+  "f0c47536adb7c64e": "Toca la imagen para reintentar.",
+  "fc144158def7b108": "{count, plural, =1 {Ver vista previa} other {Ver {count} vistas previas}}",
+  "7e37e69272532994": "Ve las vistas previas que los plugins compartieron desde este hilo",
+  "f8fd522d42aaf78e": {
+    "t": "Plural",
+    "i": 1,
+    "d": {
+      "b": {
+        "singular": "Una vista previa compartida",
+        "other": {
+          "t": "C2",
+          "i": 2,
+          "c": [
+            {
+              "i": 3,
+              "k": "_gt_value_3",
+              "v": "v"
+            },
+            " vistas previas compartidas"
+          ]
+        }
+      },
+      "t": "p"
+    }
+  }
 }

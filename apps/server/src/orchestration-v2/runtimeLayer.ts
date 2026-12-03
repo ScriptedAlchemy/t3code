@@ -35,6 +35,7 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import * as FeaturePreviews from "../plugins/FeaturePreviews.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as EventStore from "./EventStore.ts";
@@ -120,6 +121,9 @@ const layerStores = Layer.mergeAll(
 
 // Reuse these layer objects for admission, command execution, and task dispatch.
 export const layerFeatureDomainRegistries = Layer.merge(DomainRegistry.layer, TaskRegistry.layer);
+export const layerFeaturePreviews = FeaturePreviews.layer.pipe(
+  Layer.provide(Layer.merge(ProjectionStore.layer, ProjectStore.layer)),
+);
 export const layerFeatureContextRegistry = ContextRegistry.layer;
 export const layerThreadPolicyRegistry = ThreadPolicyRegistry.layer;
 export const layerFeatureContextDeliveries = ContextDeliveryStore.layer;
@@ -144,8 +148,10 @@ export const layerEventSink = EventSink.layerFromStoresWithFeatures.pipe(
       layerStores,
       ThreadViewers.layer,
       layerFeatureFinalizations,
+      layerFeaturePreviews,
       layerThreadPolicyContinuations,
       layerThreadPolicyApprovals,
+      layerFeatureContextDeliveries,
     ),
   ),
 );

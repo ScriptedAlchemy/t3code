@@ -1,8 +1,10 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { IsoDateTime, TextGenerationError, type ServerProvider } from "@t3tools/contracts";
 import type { ServerProviderPlugin } from "@t3tools/plugin-api/server";
 import {
   ProviderAdapterCapabilitiesError,
   ProviderAdapterOpenSessionError,
+  ProviderAdapterProtocolError,
 } from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
@@ -11,9 +13,13 @@ import {
 } from "@t3tools/provider-core/server/driver";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { makeConformanceAdapter } from "./conformance.ts";
+import { ConformanceDeliveryFault, DELIVERY_FAULT_JOURNAL } from "./conformanceFaults.ts";
 import { fixtureDriverKind, fixtureIdentity, fixtureLocalId } from "./identity.ts";
 import { FixtureSettings } from "./settings.ts";
 
@@ -25,6 +31,8 @@ const unsupportedGeneration = () =>
     }),
   );
 
+const encodeDeliveryFault = Schema.encodeEffect(Schema.fromJsonString(ConformanceDeliveryFault));
+
 export const FixtureDriver: ProviderDriver<FixtureSettings, ProviderHost.ProviderHost> = {
   driverKind: fixtureDriverKind,
   metadata: { displayName: "Federation fixture", hasDefaultInstance: false },
@@ -34,6 +42,28 @@ export const FixtureDriver: ProviderDriver<FixtureSettings, ProviderHost.Provide
     const host = yield* ProviderHost.ProviderHost;
     const checkedAt = IsoDateTime.make(DateTime.formatIso(yield* DateTime.now));
     const conformance = input.config.endpoint === "fixture://conformance";
+    const recordDeliveryFault = yield* Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      return Effect.fn("FixtureDriver.recordDeliveryFault")(
+        function* (value: ConformanceDeliveryFault) {
+          const encoded = yield* encodeDeliveryFault(value);
+          yield* fs.writeFileString(
+            path.join(host.paths.stateDir, DELIVERY_FAULT_JOURNAL),
+            `${encoded}\n`,
+            { flag: "a" },
+          );
+        },
+        Effect.mapError(
+          (cause) =>
+            new ProviderAdapterProtocolError({
+              driver: fixtureDriverKind,
+              detail: "The conformance delivery checkpoint could not be written.",
+              cause,
+            }),
+        ),
+      );
+    }).pipe(Effect.provide(NodeServices.layer));
     const snapshot: ServerProvider = {
       instanceId: input.instanceId,
       driver: fixtureDriverKind,
@@ -85,7 +115,7 @@ export const FixtureDriver: ProviderDriver<FixtureSettings, ProviderHost.Provide
           }),
       },
       orchestrationAdapter: conformance
-        ? makeConformanceAdapter(input.instanceId)
+        ? makeConformanceAdapter(input.instanceId, recordDeliveryFault)
         : {
             instanceId: input.instanceId,
             driver: fixtureDriverKind,

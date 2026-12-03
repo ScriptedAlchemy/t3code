@@ -504,7 +504,16 @@ import {
   PluginSubscriptionFrame,
 } from "./plugins.ts";
 
+import {
+  PluginPreviewWatchInput,
+  PluginPreviewSnapshot,
+  PluginPreviewSessionInput,
+  PluginPreviewError,
+} from "./pluginPreview.ts";
+
 export const WS_METHODS = {
+  pluginsPreviewWatch: "plugins.preview.watch",
+  pluginsPreviewStop: "plugins.preview.stop",
   pluginsInvoke: "plugins.invoke",
   pluginsCommand: "plugins.command",
   pluginsSubscribe: "plugins.subscribe",
@@ -2584,6 +2593,17 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
 ) {}
 
 export const WsRpcGroup = RpcGroup.make(
+  Rpc.make(WS_METHODS.pluginsPreviewWatch, {
+    payload: PluginPreviewWatchInput,
+    success: PluginPreviewSnapshot,
+    error: Schema.Union([PluginPreviewError, EnvironmentAuthorizationError]),
+    stream: true,
+  }),
+  Rpc.make(WS_METHODS.pluginsPreviewStop, {
+    payload: PluginPreviewSessionInput,
+    success: Schema.Void,
+    error: Schema.Union([PluginPreviewError, EnvironmentAuthorizationError]),
+  }),
   Rpc.make(WS_METHODS.pluginsSubscribe, {
     payload: PluginSubscriptionInput,
     success: PluginSubscriptionFrame,

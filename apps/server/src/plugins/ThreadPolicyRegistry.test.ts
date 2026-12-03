@@ -277,6 +277,97 @@ const continuationHarness = Effect.fn("ThreadPolicyRegistry.test.continuationHar
 });
 
 describe("selected thread policy registrations", () => {
+  it.effect.each([14, 15] as const)(
+    "delivers the expected routing authorship to a format %s callback",
+    (format) =>
+      Effect.gen(function* () {
+        const observed: Array<FeatureThreadRoutingInput["source"]> = [];
+        const { pin } = yield* routingHarness(
+          (input) => {
+            observed.push(input.source);
+            return augment();
+          },
+          undefined,
+          format,
+        );
+        const request = {
+          ...routingRequest(),
+          source: { createdBy: "agent", creationSource: "server" },
+          relatedWork: [],
+        } as const satisfies FeatureThreadRoutingRequest;
+        expect(yield* pin.routing!.decide(request)).toEqual(augment());
+        expect(observed).toEqual([
+          format === 15 ? { createdBy: "agent", creationSource: "server" } : undefined,
+        ]);
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses a fresh source-aware request without authorship before calling its hook", () =>
+    Effect.gen(function* () {
+      let calls = 0;
+      const { pin } = yield* routingHarness(
+        () => {
+          calls++;
+          return augment();
+        },
+        undefined,
+        15,
+      );
+      const result = yield* Effect.result(
+        pin.routing!.decide({ ...routingRequest(), relatedWork: [] }),
+      );
+      expect(Result.isFailure(result)).toBe(true);
+      if (Result.isFailure(result)) {
+        expect(result.failure._tag).toBe("ThreadPolicyDecisionError");
+        expect(result.failure.reason).toBe("invalid-input");
+      }
+      expect(calls).toBe(0);
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "captures distribution defaults without allowing invalid reconfiguration to replace them",
+    () =>
+      Effect.gen(function* () {
+        const registry = yield* harness();
+        const selected = {
+          kind: binding.kind,
+          configVersion: 1,
+          config: { label: "Distribution" },
+        };
+        yield* registry.configure({
+          format: 2,
+          plugins: [{ enabled: true, release }],
+          defaultThreadPolicySelection: selected,
+        });
+        const scope = yield* install(registry, "distribution-generation");
+        selected.config.label = "Mutated after selection";
+        const expected = {
+          kind: binding.kind,
+          configVersion: 1,
+          config: { label: "Distribution" },
+          revision: 1,
+        };
+        expect((yield* registry.resolveDistributionDefault).binding).toEqual(expected);
+        const invalid = yield* registry
+          .configure({
+            format: 2,
+            plugins: [{ enabled: false, release }],
+            defaultThreadPolicySelection: selected,
+          })
+          .pipe(Effect.flip);
+        expect(invalid.reason).toBe("incompatible");
+        expect((yield* registry.resolveDistributionDefault).binding).toEqual(expected);
+        yield* Scope.close(scope, Exit.void);
+        yield* registry.configure({ format: 1, plugins: [{ enabled: true, release }] });
+        yield* install(registry, "replacement-generation");
+        expect((yield* registry.resolve(expected)).binding).toEqual(expected);
+        expect((yield* registry.resolveDistributionDefault.pipe(Effect.flip)).reason).toBe(
+          "unavailable",
+        );
+      }).pipe(Effect.scoped),
+  );
+
   it.effect.each([8, 9, 10, 11, 12, 13, 14] as const)(
     "allows host approval requests only from format 13, preserving format %s routing",
     (format) =>

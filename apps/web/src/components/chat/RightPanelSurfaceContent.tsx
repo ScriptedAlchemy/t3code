@@ -32,6 +32,9 @@ import { ThreadPullRequestsPanel } from "../pullRequest/ThreadPullRequestsPanel"
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
 );
+const PluginPreviewPanel = lazy(() =>
+  import("../preview/PluginPreviewView").then((module) => ({ default: module.PluginPreviewPanel })),
+);
 const DiffPanel = lazy(() => import("../DiffPanel"));
 const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
@@ -107,6 +110,17 @@ export function RightPanelSurfaceContent(props: {
           />
         </Suspense>
       ) : null;
+    case "plugin-preview":
+      return (
+        <Suspense fallback={null}>
+          <PluginPreviewPanel
+            threadRef={threadRef}
+            ownerThreadId={surface.ownerThreadId}
+            target={surface.target}
+            visible={visible}
+          />
+        </Suspense>
+      );
     case "preview":
       return (
         <Suspense fallback={null}>

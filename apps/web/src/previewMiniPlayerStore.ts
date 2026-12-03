@@ -1,6 +1,7 @@
 import { scopedThreadKey } from "@t3tools/client-runtime/environment";
-import type { DevicePlatform, ScopedThreadRef } from "@t3tools/contracts";
+import type { DevicePlatform, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
 import { create } from "zustand";
+import type { PluginPreviewHandle } from "@t3tools/contracts";
 
 export interface PreviewMiniPlayerPosition {
   readonly x: number;
@@ -14,6 +15,12 @@ export interface PreviewMiniPlayerSize {
 
 export type PreviewMiniPlayerSource =
   | { readonly kind: "browser"; readonly tabId: string }
+  | {
+      readonly kind: "plugin";
+      readonly target: PluginPreviewHandle;
+      readonly title: string;
+      readonly ownerThreadId?: ThreadId;
+    }
   | {
       readonly kind: "device";
       readonly hostId: string;
@@ -51,7 +58,9 @@ interface PreviewMiniPlayerStoreState {
 export function previewMiniPlayerSourceKey(source: PreviewMiniPlayerSource): string {
   return source.kind === "browser"
     ? `browser:${source.tabId}`
-    : `device:${encodeURIComponent(source.hostId)}:${encodeURIComponent(source.deviceId)}`;
+    : source.kind === "plugin"
+      ? `plugin:${encodeURIComponent(source.target.sessionId)}:${encodeURIComponent(source.target.incarnation)}`
+      : `device:${encodeURIComponent(source.hostId)}:${encodeURIComponent(source.deviceId)}`;
 }
 
 export const browserMiniPlayerSource = (tabId: string): PreviewMiniPlayerSource => ({
@@ -75,7 +84,20 @@ export const usePreviewMiniPlayerStore = create<PreviewMiniPlayerStoreState>()((
         byThreadKey: {
           ...state.byThreadKey,
           [threadKey]: {
-            source,
+            source:
+              source.kind === "plugin"
+                ? {
+                    kind: "plugin",
+                    target: {
+                      sessionId: source.target.sessionId,
+                      incarnation: source.target.incarnation,
+                    },
+                    title: source.title,
+                    ...(source.ownerThreadId === undefined
+                      ? {}
+                      : { ownerThreadId: source.ownerThreadId }),
+                  }
+                : source,
             position: current?.position ?? null,
             width: current?.width ?? null,
             lastInteraction: current?.lastInteraction ?? "drag",

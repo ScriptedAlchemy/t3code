@@ -420,6 +420,17 @@ describe("ServerSettings thread policy defaults", () => {
     });
   });
 
+  it("preserves distribution opt-in in stored settings and client patches", () => {
+    const input = {
+      defaultThreadPolicySelection: "distribution",
+      projectSettingsOverrides: { custom: { defaultThreadPolicySelection: "distribution" } },
+    };
+    const decoded = decodeServerSettings(input);
+    expect(decoded).toMatchObject(input);
+    expect(encodeServerSettings(decoded)).toMatchObject(input);
+    expect(decodeClientServerSettingsPatch(input)).toEqual(input);
+  });
+
   it("refuses malformed or oversized defaults instead of decoding them as ordinary chat", () => {
     for (const invalid of [
       { ...selection, configVersion: 0 },
@@ -438,7 +449,7 @@ describe("ServerSettings thread policy defaults", () => {
   });
 
   it("requires execution authority for environment defaults without blocking project entry replacements", () => {
-    for (const value of [selection, null]) {
+    for (const value of [selection, null, "distribution"] as const) {
       expect(requiredScopesForServerSettingsPatch({ defaultThreadPolicySelection: value })).toEqual(
         ["settings:write", "orchestration:operate"],
       );

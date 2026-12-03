@@ -60,6 +60,7 @@ import * as FeatureStateStore from "../src/plugins/FeatureStateStore.ts";
 import * as TaskRegistry from "../src/plugins/TaskRegistry.ts";
 import { featureNodeShares } from "../src/plugins/featureShares.ts";
 import { loadNodePluginArtifact } from "../src/plugins/nodeArtifact.ts";
+import { checkConsumedProviderContext } from "./feature-provider-delivery-proof.ts";
 
 class ContextProofError extends Schema.TaggedError<
   ContextProofError,
@@ -277,6 +278,8 @@ const checkFeatureContextRuntime = Effect.gen(function* () {
       NodeAssert.equal(bounded.includes("Project note:"), false);
     });
 
+    yield* checkConsumedProviderContext(scope);
+
     const notes = contexts.get(contextNotesIdentity.pluginId, "notes")!;
     const request = { ...orderedInput.turn, scope };
     // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- Remote errors are translated at this CLI proof boundary.
@@ -352,6 +355,22 @@ const checkFeatureContextRuntime = Effect.gen(function* () {
     const receipts = yield* journal.read(scope);
     const noteReceipts = yield* notes.invocation(request).readDeliveries;
     const policy = contexts.get(contextPolicyIdentity.pluginId, "policy")!;
+    const history = yield* modules
+      .get(contextPolicyIdentity.pluginId)!
+      .runtimeIdentity.inspectDeliveryHistory("project-policy")
+      .pipe(Effect.provideService(FeatureContextInvocation, policy.invocation(request)));
+    yield* assert("emitted-owner-history-and-observations", () => {
+      NodeAssert.equal(history.page.items.length, 1);
+      NodeAssert.notEqual(history.page.nextCursor, null);
+      NodeAssert.ok(history.observations.items.length > history.page.items.length);
+      NodeAssert.ok(
+        history.observations.items.every((item) => item.receipt.contributorId === "policy"),
+      );
+      NodeAssert.ok(history.observations.items.some((item) => item.receipt.status === "uncertain"));
+      NodeAssert.equal(history.page.items[0]?.nativeSession.retention, "unknown");
+      NodeAssert.equal(history.nativeSession.id, history.page.items[0]?.nativeSession.id);
+      NodeAssert.equal(JSON.stringify(history).includes("Project policy:"), false);
+    });
     const policyReceipts = yield* policy.invocation(request).readDeliveries;
     const otherThreadReceipts = yield* notes.invocation({
       ...request,
@@ -507,7 +526,7 @@ const checkFeatureContextRuntime = Effect.gen(function* () {
   );
 
   yield* Console.log(
-    "Two independent context artifacts: exact host bindings, Node-only activation, deterministic shared budgeting, source-deletion revalidation, required-source and missing-code blocking, accepted/uncertain receipts, scoped opaque receipt reads, replay prevention, steering, reopened SQLite and environment isolation passed.",
+    "Two independent context artifacts and a controlled provider: exact host bindings, Node-only activation, shared budgeting, source-deletion revalidation, required-source and missing-code blocking, consumed native input with lost acknowledgement, accepted/uncertain receipts, scoped receipt reads, paginated source history, native-session identity, durable observation catch-up, replay prevention, steering, reopened SQLite and environment isolation passed.",
   );
 });
 

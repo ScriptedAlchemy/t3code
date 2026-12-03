@@ -313,7 +313,11 @@ Configure the environment default through the existing authenticated settings up
 
 For a project, put the same field inside its `projectSettingsOverrides` entry. Remove that key from the project's replacement override entry to inherit the environment again; use `null` to choose built-in chat instead. Each selector replaces its kind, configuration version and configuration together. Changing a default through authenticated settings updates requires both `settings:write` and `orchestration:operate`, including removal or reset of an existing project default.
 
-Defaults apply once when an ordinary thread is created, including ordinary scratch and remote-linked creation. Existing threads keep their saved bindings when settings change or another feature is installed. Native imports, adopted delegated children and workflow-owned creation retain their own explicit or built-in selection rules. A fork retains its source's kind and configuration and starts its own binding history at revision 1. Distribution manifests and automatic defaults supplied by an installed distribution remain separate work.
+Defaults apply once when an ordinary thread is created, including ordinary scratch and remote-linked creation. Existing threads keep their saved bindings when settings change or another feature is installed. Native imports, adopted delegated children and workflow-owned creation retain their own explicit or built-in selection rules. A fork retains its source's kind and configuration and starts its own binding history at revision 1.
+
+A feature-selection manifest with `format: 2` can declare `defaultThreadPolicySelection` using the same kind and configuration shape. The selected release must enable that compatible thread kind. An environment or project must explicitly set its own `defaultThreadPolicySelection` to `"distribution"` to inherit it. Older settings with no field and existing `null` values still select built-in chat; installing a distribution cannot silently reroute ordinary creations. Project settings retain precedence, and an explicit creation selection still wins. Changing inheritance requires the same settings and orchestration permissions as choosing a particular kind.
+
+Distribution inheritance resolves through the retained runtime before a new thread is admitted. A missing default, missing artifact or invalid configuration refuses new inherited work; it does not fall back to built-in chat. The resolved binding is saved at revision 1, so a later distribution change affects only new threads. Accepted creation retries and host Stop remain available when the selected code is missing. Changing the selected distribution uses the existing server and browser restart procedure.
 
 Saving a selector does not require its plugin to be available, but creating a thread from it requires the current kind and configuration to validate. An unavailable or incompatible kind, invalid configuration, or malformed saved settings refuses creation that consults defaults. A custom default is never silently replaced with chat. Choose built-in chat explicitly or reset the relevant default to `null` to create ordinary chat without changing any existing custom-kind thread.
 
@@ -323,7 +327,7 @@ Use `thread.policy.rebind` with `selection` and `expectedBindingRevision` to cha
 
 Send and queue admission resolve the selected kind, then fence its binding and activation at commit. Provider start, steering and native resume paths recheck before dispatch. Unavailable code leaves read/history and Stop usable; it does not turn a custom-kind thread into ordinary chat. Automatic queue promotion keeps the queue intact. Policy-blocked provider effects are deferred for 30 seconds without consuming an execution attempt and remain cancellable by Stop. Existing process-loss recovery still retires process-bound provider effects; this does not add automatic replay of uncertain native I/O across a server restart. A refusal after a run has entered execution can still use the existing run-failure path; durable suspension and recovery of active runs remains a later capability.
 
-The binding checker loads an independently emitted Module Federation artifact with the host's actual SDK and Effect identities, commits creation and rebinding through EventSink, checks receipts and stale activation fences, closes the runtime, and reopens SQLite with the remote unavailable and then restored. The defaults checker uses the same emitted kind with the real persisted settings service and Orchestrator creation. It checks the no-plugin baseline, environment/project/explicit precedence, reset and inheritance, unchanged existing bindings, malformed saved settings, missing-code refusal and restored configuration validation across fresh settings scopes and reopened SQLite. Neither checker calls a provider or model. Orchestrator and provider-boundary regressions cover the remaining admission paths.
+The binding checker loads an independently emitted Module Federation artifact with the host's actual SDK and Effect identities, commits creation and rebinding through EventSink, checks receipts and stale activation fences, closes the runtime, and reopens SQLite with the remote unavailable and then restored. The defaults checker uses the same emitted kind with the real persisted settings service and Orchestrator creation. It checks the no-plugin baseline, environment/project/explicit precedence, reset and inheritance, unchanged existing bindings, malformed saved settings, missing-code refusal and restored configuration validation across fresh settings scopes and reopened SQLite. It also opts into a distribution default, changes the distribution across restart, and checks preserved bindings and exact creation replay with the distribution missing. Neither checker calls a provider or model. Orchestrator and provider-boundary regressions cover the remaining admission paths.
 
 Federated composer contributions use `useFeatureClient().threadPolicy` to read the mounted thread's policy/history, rebind it, and recover a previous request. The host pins the environment, project and persisted thread before waiting for its connection; the server independently verifies membership and authorization. Policy reads require `orchestration:read`; rebinding and receipt recovery require `orchestration:operate`. Reads and recovery remain usable when the selected kind's Node code is missing. Creating a thread or choosing project defaults is outside this persisted-thread capability.
 
@@ -447,9 +451,7 @@ node apps/server/scripts/check-plugin-process-recovery.ts
 
 The composition check loads both independently emitted policies into one host alongside ordinary chat. Separate fresh Node processes exercise forward and reversed artifact selection, then compare durable work identities and outcomes. It checks inert routing and continuation approvals, exactly one approved child or follow-up, decline without proposed work, receipt recovery without callback replay, and independent domain state. Removing the routing artifact preserves its binding and history while the continuation policy and host Stop remain usable. Restoring it cannot revive stopped work; a late terminal event remains cancelled and unclaimable. An additional baseline dispatches ordinary chat with no selected artifacts.
 
-The recovery check serves the actual continuation artifact to four successive Node processes sharing one SQLite database. The parent sends `SIGKILL` only to its own child after each of three observed milestones: committed terminal observations before worker consumption, the committed inert approval handoff, and approval committed before a simulated client receives its result. It verifies that the killed processes did not run scope finalizers. Fresh processes recover the same observation, proposal, command, follow-up and outbox identities; an approved decision creates one follow-up and one unsent provider-start obligation. Response recovery and replay retain the original receipt without invoking the policy again.
-
-These are host persistence and policy composition checks. Provider workers remain disabled and terminal source events are controlled. They do not establish power-loss durability, recovery of an expired in-flight worker lease, live provider delivery or exactly-once external I/O. The packaged application scenario below exercises the production provider delivery path with a controlled fixture; the broader target matrix retains separate gates.
+The recovery check serves the continuation artifact to five successive Node processes sharing one SQLite database. A fixture provider completes the two source runs. The parent sends `SIGKILL` to its child at four milestones: committed terminal observations, validated decisions awaiting commit under worker leases, a committed inert approval proposal, and an approval committed before the simulated client receives its response. A controlled clock checks that a fresh worker leaves both leases alone just before expiry and reclaims both observations at expiry. Fresh processes retain the original follow-up messages, queued provider starts, and response receipts. Approval recovery returns the original receipt without invoking the policy again.
 
 ### Packaged application composition
 
@@ -464,7 +466,7 @@ xvfb-run -a node scripts/smoke-desktop-app.ts \
 
 The runner owns a fresh test home and the artifact servers. It uses the fixture provider's explicit `fixture://conformance` endpoint, which supports deterministic start, steering, completion and interruption through the public provider adapter. Other fixture endpoints remain registration-only. Provider output records the input actually received by the adapter, including prepared inline context; the user's persisted message remains unchanged.
 
-The scenario configures ordinary, routing and continuation threads through authenticated public APIs and drives the actual composer and host approval controls. It exercises context delivery and source changes, policy approvals, and the index helper's committed subscription updates while a provider turn is active. Read-only SQLite evidence correlates delivery plans and settlement with the actual threads, runs, messages, approval decisions and follow-up work. Navigation restores committed state without restarting the helper or losing the retained draft.
+The scenario configures ordinary, routing and continuation threads through authenticated public APIs and drives the actual composer and host approval controls. It exercises context delivery and source changes, policy approvals, and the index helper's committed subscription updates while a provider turn is active. Pending continuation approvals remain visible while the real Chat settings cycle through every activity mode; continuation approve/decline and routing approval run in Zen mode. Navigation preserves the pending proposal without creating work, then restores committed helper state without restarting it or losing the retained draft. Read-only SQLite evidence correlates delivery plans and settlement with the actual threads, runs, messages, approval decisions and follow-up work.
 
 Policy approval notices append after the current transcript when first created, including approvals requested after earlier runs. Responding to a proposal preserves its existing notice identity and position. This lets the live client receive the new decision without weakening its protection against obsolete history outside the retained window. The notices remain thread-scoped; they do not acquire execution ownership.
 
@@ -530,9 +532,8 @@ vp test run --config test/browser-ui.vite.config.ts
 
 This loads emitted manifests and chunks in Chromium, verifies shared module identities and uses the
 real host toolbar with controlled native and stream transports. It exercises stale target/control,
-disconnect, hidden surface, contribution removal and render failure. Federated 1Password loading
-and approved browser credential filling require separate proofs. The read-only catalog leaves
-writable credential stores and existing credentials in place.
+disconnect, hidden surface, contribution removal and render failure. The read-only catalog
+leaves writable credential stores and existing credentials in place.
 
 Prove browser fill with an independently built vault artifact and the actual desktop and server
 browser paths. Cover preview behavior, target changes during approval, one-use consumption, lost
@@ -540,6 +541,114 @@ replies, reference preservation and redaction. Prove write and refresh flows sep
 extension compatibility requires a run with the exact packaged browser and extension. See the
 [extension design](https://chatgpt.com/space/page_924153ab19408191a044e9794562c481).
 
+### Packaged policy lifecycle across restarts
+
+Add `--feature-policy-lifecycle-smoke` to the combined command above to keep the same isolated home across three application and backend processes. The runner records each process identity and changes only the selected routing artifact's Node entry: available, missing, then restored. The release descriptor and persisted policy bindings remain present. Automatic continuation after server updates is disabled because the controlled provider does not support native-session resume.
+
+The first process creates a held parent and owned child, queues one exact child execution, and leaves routing approval proposals pending. The missing-code process proves that the queued execution remains unstarted before host Stop cancels it and the owner's pending proposal. Separate empty threads establish code-independent decline and an approval refusal that preserves the untouched proposal. The restored process approves that proposal into exactly one built-in child and verifies that stopped and declined work remains inert. Host approval cards are driven in the packaged renderer. When only held queued work and proposals remain, Stop uses the authenticated public host command if the composer does not expose a Stop control; the evidence records which path ran.
+
+Each phase records public thread projections, approval records, and screenshots under `policy-lifecycle`. The runner checks the same owned run and message IDs after each restart and uses the fixture provider's replies to verify which runs received a provider turn. The snapshot before Stop shows the accepted turns already cancelled by recovery and the original queued run still held. The snapshot after Stop shows that exact run and proposal cancelled.
+
+### 1Password Node artifact
+
+Build with `vp run --filter @t3tools/secret-provider-onepassword build:federation` and serve the
+contents of `packages/secret-provider-onepassword/dist/federation/node` from a trusted artifact
+host. Use the manifest URL to generate the release selection before starting the server.
+
+```sh
+export T3CODE_SECRET_PROVIDER_PLUGINS="$(node --input-type=module - 'https://artifacts.example.com/mf-manifest.json' <<'JS'
+import { onePasswordRelease } from './packages/secret-provider-onepassword/src/release.ts';
+console.log(JSON.stringify({
+  format: 1,
+  plugins: [{ enabled: true, release: onePasswordRelease(process.argv[2]) }],
+}));
+JS
+)"
+```
+
+The `t3/builtin` owner can select a replacement for `one_password` using the same local ID.
+Selections from third-party owners cannot claim that slot. Add the release to the existing `plugins`
+array if the server already selects other secret plugins. The artifact runs code on the server.
+
+The existing [1Password setup](../user/secrets.md#connect-1password) applies. The slot keeps its
+Settings form, saved provider IDs, and references. If the selection omits `one_password`, the
+bundled driver runs. If the selected release is disabled or its artifact is missing or incompatible,
+the slot is unavailable and retains its saved settings. Remove the release and restart to use the
+bundled driver again.
+
+The federation workflow runs `node apps/server/scripts/check-federated-onepassword.ts` against the
+emitted artifact using a synthetic `op` on PATH. Build the secret provider fixture too to exercise
+release mismatch.
+
 ## Remaining limits
 
-The existing stack proofs cover Node, HTTP Chromium, and packaged Linux Electron. The context, routing and continuation fixtures have emitted Node and SQLite proofs, plus the packaged composition scenario above. The combined policy checks add cold load-order comparison and abrupt host-process recovery at the boundaries described above. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The provider contribution supplies metadata and settings schemas, with opt-in controlled execution for conformance checks; the UI fixtures prove a bounded composer footer and client draft hook; the paired features prove scoped activation, a read-only unary query, environment-owned state with migration and adoption, thread-scoped transactional commands with durable maintenance work, checkpoint-triggered HTTP generation, read-only MCP adapters, resumable committed domain feeds and declared Node helper resources. The context slice adds coordinated provider context preparation and delivery receipts. Persisted thread kinds add explicit and environment/project default selection, configuration, binding history and admission fences. Format-8 routing augments the host message plan and can create owned delegated work; format-9 continuation durably decides one same-thread follow-up or completion; format 10 enqueues and exactly cancels policy-owned queued child executions; format 11 requests interruption of one captured active execution on a precise adapter; format 12 explicitly owns an opted-in original child execution. Formats 13 and 14 retain inert routing and continuation approvals with host-owned response recovery, expiry and Stop. Full editor replacement and draft codecs, broader streaming APIs, broader generation policies, mutating tool adapters, distribution defaults, replacement routing, policy-owned restart, child-source continuation and native UI composition remain separate increments. This pilot does not add plugin installation or updates, signatures, offline artifact management, code isolation, or a marketplace.
+The existing stack proofs cover Node, HTTP Chromium, and packaged Linux Electron. The context, routing and continuation fixtures have emitted Node and SQLite proofs, plus the packaged composition scenario above. The combined policy checks add cold load-order comparison and abrupt host-process recovery at the boundaries described above. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The provider contribution supplies metadata and settings schemas, with opt-in controlled execution for conformance checks; the UI fixtures prove a bounded composer footer and client draft hook; the paired features prove scoped activation, a read-only unary query, environment-owned state with migration and adoption, thread-scoped transactional commands with durable maintenance work, checkpoint-triggered HTTP generation, read-only MCP adapters, resumable committed domain feeds and declared Node helper resources. The context slice adds coordinated provider context preparation and delivery receipts. Persisted thread kinds add explicit and environment/project default selection, opt-in distribution inheritance, configuration, binding history and admission fences. Format-8 routing augments the host message plan and can create owned delegated work; format-9 continuation durably decides one same-thread follow-up or completion; format 10 enqueues and exactly cancels policy-owned queued child executions; format 11 requests interruption of one captured active execution on a precise adapter; format 12 explicitly owns an opted-in original child execution. Formats 13 and 14 retain inert routing and continuation approvals with host-owned response recovery, expiry and Stop. Full editor replacement and draft codecs, broader streaming APIs, broader generation policies, mutating tool adapters, replacement routing, policy-owned restart, child-source continuation and native UI composition remain separate increments. Selected distributions can install verified immutable artifact sets as described below. Live updates, publisher signatures, code isolation, and a marketplace remain outside this pilot.
+
+## Declared feature service dependencies
+
+Feature release format `17` adds `providedServices`, `requiredServices`, and `optionalServices` to the existing feature runtime. Each declaration names a local alias and an exact token `{ id, version, scope, target }`. Dependencies also name the permitted provider plugin IDs. The host admits exactly one matching provider; it does not choose a winner by selection order. Missing or incompatible required services, ambiguous bindings, cycles (including present optional edges), and failed provider acquisition make the dependent feature unavailable. Optional dependencies whose provider is unavailable resolve to `{ status: "absent" }`.
+
+Authors define codecs with `defineFeatureService`, export factories with `implementFeatureService`, and capture declared dependencies with `resolveFeatureService` during activation or service acquisition. Factories own their resources in the plugin's activation scope. Each call receives a host-created `FeatureServiceInvocation`: `environment`, `project`, or `thread` limits which scope identifiers the handler receives. A nested call can narrow that context further, but cannot widen it. Service tokens use exact version matching; the host does not infer codec compatibility or negotiate semantic-version ranges.
+
+Node extensions execute as trusted code in the host process and can deliberately replace public Effect contexts. Scoped service calls follow that cooperation contract. Remote request authorization remains at the generic operation transport.
+
+The runtime loads and validates definitions before freezing the dependency plan. Providers activate before consumers, workers remain parked until all registry finalization completes, and captured service bindings refuse calls before readiness or after shutdown. Teardown closes consumers before providers. A consumer never imports another plugin's private remote exports. Calls within the Node host use the resolved binding; a web service that needs server data continues through the generic authorized operation and stream transport.
+
+The pure planner lives in `@t3tools/plugin-api/feature-dependency-plan` so the Node host and the web client plan with the same ordering, cycle detection, missing-provider and duplicate rules. Each host validates exported factories against its own target, so a `web` dependency is satisfied only by a `web` provider and a `node` factory is never admitted in the browser. A provided service must ship an artifact for its own target.
+
+`native`-target services are refused at admission. This is platform policy, not missing code: React Native has no Module Federation loader, and App Store guideline 2.5.2 and Google Play policy forbid downloading code that changes app behavior. The mobile app does not load web plugins, so it runs neither web nor native service factories.
+
+The independently built fixture containers in `@t3tools/plugin-thread-context` demonstrate the boundary. Build the package with its existing `build:federation` task, then run the following commands in separate processes so each order starts with a cold federation cache:
+
+```sh
+node apps/server/scripts/check-feature-services-runtime.ts --order forward
+node apps/server/scripts/check-feature-services-runtime.ts --order reverse
+```
+
+These checks serve two distinct emitted artifact directories, verify shared SDK and Effect identity, refuse activation-time calls, resolve an explicitly absent optional service, and invoke the required service through the normal operation authorization path against a temporary SQLite database. They check project scope narrowing, caller identity, required-service absence and version mismatch, retained canonical project/thread reads, and dependent-before-provider cleanup. Focused planner and runtime tests also cover ambiguous providers, cycles, failed acquisition cleanup, nested typed service composition, and a blocked registry-finalization window.
+
+### Web services
+
+A feature release's `web` artifact exports its `web` service implementations next to its UI contributions, and a service-only release needs no contribution. The web client plans with the shared planner and acquires each provider inside an Effect scope owned by the mounted owner: `environment` maps to the connected environment, `project` to the active project route, and `thread` to the mounted thread. Provider finalizers run in reverse when the owner changes, on disconnect, and on plugin unload. A contribution reaches its resolved services through `useFeatureClient().service(pluginId, localId, definition, input)`, where `localId` is the alias the plugin declared.
+
+If a provider is missing, the graph has a cycle, or acquisition fails, the consuming contribution is withheld and the composer names it with a translated reason while the rest of the app keeps working. Web and the desktop Electron renderer share this runtime. Build the fixtures with `build:federation`, stage them with `node scripts/stage-feature-federation.ts`, then run the browser proof from `apps/web`:
+
+```sh
+vp test run --config test/feature-web-services.vite.config.ts
+```
+
+It proves the consumer calls its provider through the scoped service, that the thread-scoped service is finalized and re-acquired on thread switch, and that a missing provider withholds the consumer with a visible reason. This fixture does not exercise native service execution or a live provider conversation.
+
+## Installed distributions
+
+A distribution can select complete local artifact sets instead of requiring a producer HTTP
+server. Build the producer independently, place its Node and browser output in separate `node/`
+and `web/` directories, and prepare the immutable inventory and release selection:
+
+```sh
+node scripts/install-plugin-artifacts.ts \
+  --release release.json --files artifact-files --store plugin-artifacts \
+  --platform linux --arch x64 \
+  --node node/mf-manifest.json --web web/mf-manifest.json > prepared.json
+```
+
+The output contains the release descriptor, with its immutable application-origin browser path,
+and the corresponding distribution lock. Select that descriptor through the existing provider,
+feature, UI, or secret-provider selection. Set `T3CODE_PLUGIN_ARTIFACT_STORE` to the prepared store
+and `T3CODE_PLUGIN_ARTIFACT_LOCK` to the output's `lock` JSON. A `lock.json` in the store can supply
+the same lock when the environment value is absent. Combine lock entries when selecting several
+releases. The distribution owns this trusted selection; a content hash alone does not identify a
+trusted publisher.
+
+The server verifies the entire set before loading and serves leased Node bytes from a scoped
+loopback origin established before application routes. The web build stages the verified browser
+subtree under its existing application origin. Desktop packaging includes selected sets outside
+ASAR; startup copies verified bytes to the server's writable cache so leases never modify the
+signed resource tree. Helper resources resolve from the same leased set. Collection removes only
+unselected, unleased immutable assets; credentials, provider homes and plugin data are untouched.
+Code changes still restart the affected runtime, and persisted reader floors govern rollback.
+
+`node apps/server/scripts/check-installed-artifacts.ts` checks the actual emitted provider in two
+fresh hosts, including a restart after removal of every producer/staging file. It requires the
+provider fixture's independently built Node and browser artifacts. Packaged and native targets
+still require their own runtime evidence.

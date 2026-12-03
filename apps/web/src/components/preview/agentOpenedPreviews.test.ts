@@ -3,6 +3,8 @@ import {
   type DeviceServiceState,
   type EnvironmentId,
   type PreviewSessionSnapshot,
+  type PluginPreviewSession,
+  ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -22,6 +24,7 @@ import {
 import { useRightPanelStore } from "../../rightPanelStore";
 import {
   applyDeviceSnapshot,
+  applyPluginPreviewSnapshot,
   floatBrowserSurface,
   floatDeviceSurface,
   floatPanelSurfaceOnClose,
@@ -489,5 +492,92 @@ describe("startAgentOpenedPreviews", () => {
       revision: 3,
     });
     expect(floatingTabId()).toBeNull();
+  });
+});
+
+describe("applyPluginPreviewSnapshot", () => {
+  const preview: PluginPreviewSession = {
+    sessionId: "session",
+    incarnation: "first",
+    scope: {
+      environmentId: ref.environmentId,
+      projectId: ProjectId.make("project"),
+      threadId: ref.threadId,
+    },
+    pluginId: "fixture",
+    releaseId: "release",
+    generation: "generation",
+    previewId: "screen",
+    previewTitle: "Screen",
+    status: "active",
+    observation: null,
+    target: {
+      executionHostId: "host",
+      sourceSessionId: "source",
+      targetId: "screen",
+      title: "Screen",
+    },
+  };
+  it("uses the first snapshot as a baseline and never reopens a dismissed view for new frames", () => {
+    setup();
+    applyPluginPreviewSnapshot(ref.environmentId, { sessions: [preview] }, floating);
+    expect(miniPlayerSource()).toBeUndefined();
+    const next = { ...preview, incarnation: "next" };
+    applyPluginPreviewSnapshot(ref.environmentId, { sessions: [next] }, floating);
+    expect(miniPlayerSource()).toMatchObject({ kind: "plugin", target: { incarnation: "next" } });
+    usePreviewMiniPlayerStore.getState().close(ref);
+    applyPluginPreviewSnapshot(
+      ref.environmentId,
+      {
+        sessions: [
+          {
+            ...next,
+            observation: {
+              mediaId: "image",
+              sequence: 2,
+              width: 640,
+              height: 360,
+              capturedAt: "2026-12-01T00:00:00.000Z",
+              purpose: "viewer",
+            },
+          },
+        ],
+      },
+      floating,
+    );
+    expect(miniPlayerSource()).toBeUndefined();
+    applyPluginPreviewSnapshot(
+      ref.environmentId,
+      { sessions: [{ ...next, incarnation: "new-source" }] },
+      floating,
+    );
+    expect(miniPlayerSource()).toMatchObject({
+      kind: "plugin",
+      target: { incarnation: "new-source" },
+    });
+  });
+  it("offers the existing panel when floating is disabled and retains ended metadata until deletion", () => {
+    setup();
+    applyPluginPreviewSnapshot(ref.environmentId, { sessions: [] }, floating);
+    applyPluginPreviewSnapshot(
+      ref.environmentId,
+      { sessions: [preview] },
+      { ...floating, autoShowFloatingPreview: false },
+    );
+    expect(useRightPanelStore.getState().byThreadKey[threadKey]?.surfaces[0]).toMatchObject({
+      kind: "plugin-preview",
+      target: { sessionId: preview.sessionId, incarnation: preview.incarnation },
+    });
+    usePreviewMiniPlayerStore
+      .getState()
+      .open(ref, { kind: "plugin", target: preview, title: preview.target.title });
+    applyPluginPreviewSnapshot(
+      ref.environmentId,
+      { sessions: [{ ...preview, status: "ended" }] },
+      floating,
+    );
+    expect(miniPlayerSource()?.kind).toBe("plugin");
+    applyPluginPreviewSnapshot(ref.environmentId, { sessions: [] }, floating);
+    expect(miniPlayerSource()).toBeUndefined();
   });
 });

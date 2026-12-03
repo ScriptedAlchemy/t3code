@@ -20,6 +20,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
 
 import * as ProcessRunner from "../processRunner.ts";
+import * as ArtifactStore from "./ArtifactStore.ts";
 
 interface ResourceSelection extends FeaturePluginIdentity {
   readonly resources?: ReadonlyArray<FeatureResourceDeclaration>;
@@ -50,6 +51,7 @@ const make = Effect.gen(function* () {
   const architecture = yield* HostProcess.Architecture;
   const environment = yield* HostProcess.Environment;
   const root = yield* ResourceRoot;
+  const artifacts = yield* Effect.serviceOption(ArtifactStore.ArtifactStore);
   const nodeExecutable = resolveNodeExecutable("Plugin helpers", environment).pipe(
     Effect.provideService(FileSystem.FileSystem, fs),
     Effect.provideService(Path.Path, path),
@@ -65,13 +67,22 @@ const make = Effect.gen(function* () {
     release: ResourceSelection,
     declaration: FeatureResourceDeclaration,
   ) {
-    if (!root) return yield* new FeatureResourceError({ code: "unavailable" });
+    const selectedRoot = Option.isSome(artifacts)
+      ? yield* artifacts.value
+          .resourceRoot(release)
+          .pipe(Effect.mapError(() => new FeatureResourceError({ code: "unavailable" })))
+      : root;
+    if (!selectedRoot) return yield* new FeatureResourceError({ code: "unavailable" });
     const directory = yield* fs
-      .realPath(root)
+      .realPath(selectedRoot)
       .pipe(Effect.mapError(() => new FeatureResourceError({ code: "unavailable" })));
-    const releaseRoot = yield* fs
-      .realPath(path.join(directory, featureResourceDirectory(release.pluginId, release.releaseId)))
-      .pipe(Effect.mapError(() => new FeatureResourceError({ code: "unavailable" })));
+    const releaseRoot = Option.isSome(artifacts)
+      ? directory
+      : yield* fs
+          .realPath(
+            path.join(directory, featureResourceDirectory(release.pluginId, release.releaseId)),
+          )
+          .pipe(Effect.mapError(() => new FeatureResourceError({ code: "unavailable" })));
     const resource = yield* fs
       .realPath(path.join(releaseRoot, declaration.path))
       .pipe(Effect.mapError(() => new FeatureResourceError({ code: "unavailable" })));

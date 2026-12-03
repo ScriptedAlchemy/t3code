@@ -166,6 +166,12 @@ export function shouldRenderPreviewMiniPlayer(
       renderedRightPanelSurface.resourceId === source.tabId
     );
   }
+  if (source.kind === "plugin")
+    return !(
+      renderedRightPanelSurface?.kind === "plugin-preview" &&
+      renderedRightPanelSurface.target?.sessionId === source.target.sessionId &&
+      renderedRightPanelSurface.target.incarnation === source.target.incarnation
+    );
   return !(
     renderedRightPanelSurface?.kind === "device" &&
     renderedRightPanelSurface.target?.hostId === source.hostId &&

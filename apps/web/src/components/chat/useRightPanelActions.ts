@@ -158,6 +158,9 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     useRightPanelStore.getState().open(activeThreadRef, "pull-requests");
   };
   const addPullRequestsSurfaceStable = useStableCallback(addPullRequestsSurface);
+  const addPluginPreviewsSurfaceStable = useStableCallback(() => {
+    if (activeThreadRef) useRightPanelStore.getState().open(activeThreadRef, "plugin-preview");
+  });
   const addDeviceSurface = () => {
     if (!activeThreadRef) return;
     if (!deviceState.onboardingCompleted || deviceState.hostStatus === "disabled") {
@@ -179,7 +182,14 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
           ? browserMiniPlayerSource(activeRightPanelSurface.resourceId)
           : activeRightPanelSurface?.kind === "device" && activeRightPanelSurface.target
             ? ({ kind: "device", ...activeRightPanelSurface.target } as const)
-            : null;
+            : activeRightPanelSurface?.kind === "plugin-preview" && activeRightPanelSurface.target
+              ? ({
+                  kind: "plugin",
+                  target: activeRightPanelSurface.target,
+                  title: activeRightPanelSurface.title,
+                  ownerThreadId: activeRightPanelSurface.ownerThreadId ?? activeThreadRef.threadId,
+                } as const)
+              : null;
       if (source) {
         floatPanelSurfaceOnClose(activeThreadRef, source, {
           autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
@@ -343,6 +353,7 @@ export function useRightPanelActions(input: RightPanelActionsInput) {
     shortcuts,
     activateRightPanelSurfaceStable,
     addDeviceSurfaceStable,
+    addPluginPreviewsSurfaceStable,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
     addPullRequestSurfaceStable,

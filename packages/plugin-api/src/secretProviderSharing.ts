@@ -11,6 +11,7 @@ export const secretProviderHostCompatibility = {
 export const secretProviderNodeShareKeys = [
   "@t3tools/contracts",
   "@t3tools/plugin-api/secret-provider-release",
+  "@t3tools/provider-core/server/snapshotProbe",
   "@t3tools/secret-provider-core/shared/definition",
   "@t3tools/secret-provider-core/server/driver",
   "effect/Context",

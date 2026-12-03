@@ -47,6 +47,7 @@ export {
   type BrowserTarget,
 } from "./browser.ts";
 
+import type { FeatureServiceImplementation } from "./featureServices.ts";
 import type {
   ComposerUiRegistry,
   ComposerUiRegistrySnapshot,
@@ -131,6 +132,7 @@ export interface UiPlugin {
   readonly hostApiVersion: string;
   readonly target: "web";
   readonly contributions: ReadonlyArray<UiContribution>;
+  readonly providedServices?: ReadonlyArray<FeatureServiceImplementation>;
   readonly activate?: (onCleanup: (cleanup: () => void) => void) => void;
 }
 

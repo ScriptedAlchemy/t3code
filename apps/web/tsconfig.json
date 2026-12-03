@@ -39,6 +39,9 @@
     "scripts/warm-dep-cache.ts",
     "../../scripts/lib/public-config.ts",
     "../../scripts/lib/tagged-source-version.ts",
-    "../../scripts/lib/third-party-licenses.ts"
+    "../../scripts/lib/third-party-licenses.ts",
+    "../../scripts/lib/plugin-artifact-staging.ts",
+    "../server/src/plugins/artifactFiles.ts",
+    "../server/src/cloud/serviceSelectionLock.ts"
   ]
 }

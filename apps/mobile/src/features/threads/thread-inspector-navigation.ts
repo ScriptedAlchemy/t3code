@@ -9,7 +9,7 @@ export type ThreadInspectorMode = "route" | "git" | "files" | "preview";
 
 export type ThreadInspectorTarget = {
   /** "linkedThread" is a thread on a linked environment, read through `linked.viaEnvironmentId`. */
-  readonly type: "thread" | "linkedThread" | "device" | "localPreview";
+  readonly type: "thread" | "linkedThread" | "device" | "localPreview" | "pluginPreview";
   readonly environmentId: string;
   readonly threadId: string;
   readonly linked?: {

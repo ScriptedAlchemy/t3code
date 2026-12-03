@@ -3,8 +3,15 @@ import {
   scopedThreadKey,
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
-import { EnvironmentId, RunId, ThreadId, type ScopedThreadRef } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  PluginPreviewHandle,
+  RunId,
+  ThreadId,
+  type ScopedThreadRef,
+} from "@t3tools/contracts";
 import { msg } from "gt-react";
+import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { createJSONStorage, persist } from "zustand/middleware";
 
@@ -20,12 +27,16 @@ import {
 import type { ThreadPanelPresentation } from "./rightPanelLayout";
 import type { ChatFileAttachment } from "./types";
 
+const isThreadId = Schema.is(ThreadId);
+const isPluginPreviewHandle = Schema.is(PluginPreviewHandle);
+
 const RIGHT_PANEL_KINDS = [
   "diff",
   "files",
   "file",
   "preview",
   "device",
+  "plugin-preview",
   "terminal",
   "pull-request",
   "pull-requests",
@@ -51,6 +62,13 @@ export type RightPanelSurface =
       kind: "plugin-panel";
       contributionId: string;
       title: string;
+    }
+  | {
+      id: "plugin-preview" | `plugin-preview:${string}`;
+      kind: "plugin-preview";
+      target: PluginPreviewHandle | null;
+      title: string;
+      ownerThreadId?: ThreadId;
     }
   | { id: `browser:${string}`; kind: "preview"; resourceId: string }
   | { id: "browser:new"; kind: "preview"; resourceId: null }
@@ -228,6 +246,13 @@ interface RightPanelStoreState {
   openLinkedThread: (ref: ScopedThreadRef, target: LinkedThreadTarget) => void;
   /** Records the title the linked environment gave, so the tab and a reopened one show it. */
   setLinkedThreadTitle: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
+  openPluginPreview: (
+    ref: ScopedThreadRef,
+    target: PluginPreviewHandle | null,
+    title: string,
+    automatic?: boolean,
+    ownerThreadId?: ThreadId,
+  ) => void;
   openDevice: (ref: ScopedThreadRef, target: DeviceTabTarget, automatic?: boolean) => void;
   renameDevice: (ref: ScopedThreadRef, surfaceId: string, title: string) => void;
   openBrowser: (ref: ScopedThreadRef, tabId: string | null) => void;
@@ -341,8 +366,22 @@ const singletonSurface = (
       return { id: "pull-requests", kind };
     case "device":
       return { id: "device", kind };
+    case "plugin-preview":
+      return { id: "plugin-preview", kind, target: null, title: m(msg("Preview sessions")) };
   }
 };
+
+export const pluginPreviewSurface = (
+  target: PluginPreviewHandle,
+  title: string,
+  ownerThreadId?: ThreadId,
+): Extract<RightPanelSurface, { kind: "plugin-preview" }> => ({
+  id: `plugin-preview:${encodeURIComponent(target.sessionId)}:${encodeURIComponent(target.incarnation)}`,
+  kind: "plugin-preview",
+  target: { sessionId: target.sessionId, incarnation: target.incarnation },
+  title,
+  ...(ownerThreadId === undefined ? {} : { ownerThreadId }),
+});
 
 const browserSurface = (tabId: string | null): RightPanelSurface =>
   tabId
@@ -662,6 +701,34 @@ export function migratePersistedRightPanelState(persistedState: unknown): {
                       const decoded = decodePluginPanelSurface(surface);
                       return decoded === null ? [] : [decoded];
                     }
+                    if (surface.kind === "plugin-preview") {
+                      if (
+                        typeof surface.title !== "string" ||
+                        (surface.ownerThreadId !== undefined && !isThreadId(surface.ownerThreadId))
+                      )
+                        return [];
+                      if (surface.target === null)
+                        return [
+                          {
+                            id: "plugin-preview",
+                            kind: "plugin-preview",
+                            target: null,
+                            title: surface.title,
+                            ...(surface.ownerThreadId === undefined
+                              ? {}
+                              : { ownerThreadId: surface.ownerThreadId }),
+                          },
+                        ];
+                      return isPluginPreviewHandle(surface.target)
+                        ? [
+                            pluginPreviewSurface(
+                              surface.target,
+                              surface.title,
+                              surface.ownerThreadId,
+                            ),
+                          ]
+                        : [];
+                    }
                     if (surface.kind === "linked-thread") {
                       const decoded = decodeLinkedThreadSurface(surface);
                       return decoded === null ? [] : [decoded];
@@ -891,6 +958,14 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
       open: (ref, kind) =>
         set((state) =>
           userAction(state, scopedThreadKey(ref), (current) => {
+            if (kind === "plugin-preview")
+              return upsertSurface(current, {
+                id: "plugin-preview",
+                kind,
+                target: null,
+                title: m(msg("Preview sessions")),
+                ownerThreadId: ref.threadId,
+              });
             if (kind === "preview") {
               const existing = current.surfaces.find((surface) => surface.kind === "preview");
               return upsertSurface(current, existing ?? browserSurface(null));
@@ -910,6 +985,23 @@ export const useRightPanelStore = create<RightPanelStoreState>()(
             };
           });
         }),
+      openPluginPreview: (ref, target, title, automatic = false, ownerThreadId = ref.threadId) =>
+        set((state) =>
+          (automatic ? automaticUpdate : userAction)(state, scopedThreadKey(ref), (current) =>
+            upsertSurface(
+              current,
+              target === null
+                ? {
+                    id: "plugin-preview",
+                    kind: "plugin-preview",
+                    target: null,
+                    title,
+                    ownerThreadId,
+                  }
+                : pluginPreviewSurface(target, title, ownerThreadId),
+            ),
+          ),
+        ),
       openDevice: (ref, target, automatic = false) =>
         set((state) =>
           (automatic ? automaticUpdate : userAction)(state, scopedThreadKey(ref), (current) => {

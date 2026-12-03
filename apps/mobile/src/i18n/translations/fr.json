@@ -5842,5 +5842,43 @@
   "972be7e4b4a995a0": "Enter a valid secret reference.",
   "0af59245d6e0f846": "Utilisé par l'agent",
   "113f54fd3c0b47a4": "Expiré. Demandez-en un nouveau",
-  "7b979359239c231d": "Révoqué. Demandez-en un nouveau"
+  "7b979359239c231d": "Révoqué. Demandez-en un nouveau",
+  "7ad7abdc1372a10e": "Chat intégré",
+  "73a19bc973ca1953": "Valeur par défaut de la distribution",
+  "b713182cc941adbc": "Valeur par défaut de la distribution (non déclarée par ce serveur)",
+  "1b60aa553743c7ac": "Type de fil par défaut",
+  "4f0cff428969866c": "Fermer les sessions d’aperçu",
+  "ee5ed3d2eee30abd": "Sessions d’aperçu",
+  "648545bb8945b547": "Aucune session d’aperçu dans ce fil.",
+  "52fc1d74dcbd290e": "Un aperçu de plugin apparaît ici lorsqu’un agent en partage un depuis ce fil.",
+  "dff140d5cd34b810": "Session terminée",
+  "ed539c309e15c5fb": "Aperçu déconnecté",
+  "e337774c658f30b0": "Impossible d’afficher l’aperçu",
+  "ed1bff963af166ae": "Observation actuelle",
+  "52bb01c48bbeb05c": "Arrêter",
+  "f0c47536adb7c64e": "Touchez l’image pour réessayer.",
+  "fc144158def7b108": "{count, plural, =1 {Voir l’aperçu} other {Voir {count} aperçus}}",
+  "7e37e69272532994": "Regardez les aperçus que les plugins ont partagés depuis ce fil",
+  "f8fd522d42aaf78e": {
+    "t": "Plural",
+    "i": 1,
+    "d": {
+      "b": {
+        "singular": "Un aperçu partagé",
+        "other": {
+          "t": "C2",
+          "i": 2,
+          "c": [
+            {
+              "i": 3,
+              "k": "_gt_value_3",
+              "v": "v"
+            },
+            " aperçus partagés"
+          ]
+        }
+      },
+      "t": "p"
+    }
+  }
 }

@@ -1,5 +1,6 @@
 import * as Schema from "effect/Schema";
 
+import { FeatureProvidedService, FeatureServiceDependency } from "./featureServices.ts";
 import { ProviderPluginRelease } from "./release.ts";
 
 // Additive declarations keep v1; older hosts reject unknown kinds before loading remote code.
@@ -48,8 +49,17 @@ export const UiPluginRelease = Schema.Struct({
   releaseId: ProviderPluginRelease.fields.releaseId,
   hostApiVersion: ProviderPluginRelease.fields.hostApiVersion,
   reactVersion: ProviderPluginRelease.fields.effectVersion,
-  contributions: Schema.NonEmptyArray(UiContributionDeclaration),
+  contributions: Schema.Array(UiContributionDeclaration),
   artifacts: Schema.Struct({ web: ProviderPluginRelease.fields.artifacts.fields.web }),
+  providedServices: Schema.optionalKey(
+    Schema.NonEmptyArray(FeatureProvidedService).check(Schema.isMaxLength(32)),
+  ),
+  requiredServices: Schema.optionalKey(
+    Schema.NonEmptyArray(FeatureServiceDependency).check(Schema.isMaxLength(32)),
+  ),
+  optionalServices: Schema.optionalKey(
+    Schema.NonEmptyArray(FeatureServiceDependency).check(Schema.isMaxLength(32)),
+  ),
 });
 export type UiPluginRelease = typeof UiPluginRelease.Type;
 
@@ -70,6 +80,13 @@ export function decodeUiPluginSelection(input: unknown): UiPluginSelection {
     if (plugins.has(release.pluginId))
       throw new Error(`UI plugin '${release.pluginId}' has more than one selected release.`);
     plugins.add(release.pluginId);
+    if (
+      release.contributions.length === 0 &&
+      release.providedServices === undefined &&
+      release.requiredServices === undefined &&
+      release.optionalServices === undefined
+    )
+      throw new Error(`UI plugin '${release.pluginId}' declares no contribution or service.`);
     const localIds = new Set<string>();
     for (const contribution of release.contributions) {
       if (localIds.has(contribution.localId))

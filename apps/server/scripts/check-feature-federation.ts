@@ -4,7 +4,8 @@ import * as NodeAssert from "node:assert/strict";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, PluginPreviewError, ProjectId, ThreadId } from "@t3tools/contracts";
+import { FeaturePreviews } from "@t3tools/plugin-api/feature-preview";
 import {
   FeatureDomainReadError,
   FeatureInvocation,
@@ -16,6 +17,11 @@ import {
   type FeaturePluginRelease,
 } from "@t3tools/plugin-api/feature-release";
 import { FeatureState, type FeatureStateJson } from "@t3tools/plugin-api/feature-state";
+import {
+  FeatureServiceError,
+  FeatureServiceInvocation,
+  FeatureServices,
+} from "@t3tools/plugin-api/feature-services";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import {
   threadContextRelease,
@@ -132,6 +138,9 @@ const verifyRelease = Effect.fn("FeatureFederationCheck.verifyRelease")(function
     // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The external ABI erases plugin errors; the checker translates them at its boundary.
     const active = yield* plugin.activate.pipe(
       Effect.provideService(FeatureState, { snapshot }),
+      Effect.provideService(FeatureServices, {
+        resolve: () => Effect.fail(new FeatureServiceError({ reason: "undeclared" })),
+      }),
       Effect.mapError((cause) => new FeatureFederationCheckError({ stage: "activation", cause })),
     );
     const handlers = yield* Effect.try({
@@ -146,6 +155,23 @@ const verifyRelease = Effect.fn("FeatureFederationCheck.verifyRelease")(function
     );
     // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- External operation errors are translated to the checker's typed failure.
     const result = yield* handlers[0]!.handle({}).pipe(
+      Effect.provideService(FeatureServiceInvocation, {
+        scope: { type: "thread", ...scope },
+        principal: { sessionId: "feature-proof-session" },
+        pluginId: release.pluginId,
+        consumerPluginId: release.pluginId,
+      }),
+      Effect.provideService(FeaturePreviews, {
+        open: Effect.fn("checkFeatureFederation.previewOpen")(() =>
+          Effect.fail(new PluginPreviewError({ code: "unavailable" })),
+        ),
+        observe: Effect.fn("checkFeatureFederation.previewObserve")(() =>
+          Effect.fail(new PluginPreviewError({ code: "unavailable" })),
+        ),
+        end: Effect.fn("checkFeatureFederation.previewEnd")(() =>
+          Effect.fail(new PluginPreviewError({ code: "unavailable" })),
+        ),
+      }),
       Effect.provideService(FeatureInvocation, {
         scope,
         principal: { sessionId: "feature-proof-session" },

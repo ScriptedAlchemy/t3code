@@ -1,4 +1,6 @@
 import * as NodeZlib from "node:zlib";
+import * as NodeOS from "node:os";
+import * as NodeURL from "node:url";
 
 import react from "@vitejs/plugin-react";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
@@ -16,6 +18,7 @@ import { DEV_PROXIED_PATH_PREFIXES } from "@t3tools/shared/devProxy";
 import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
+import { stageInstalledPluginWebArtifacts } from "../../scripts/lib/plugin-artifact-staging";
 import { tailwindPlugins } from "./vite/tailwind";
 import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
@@ -303,6 +306,19 @@ export default defineConfig(({ command }) => {
     },
     assetsInclude: ["**/*.wasm"],
     plugins: [
+      {
+        name: "installed-plugin-artifacts",
+        async buildStart() {
+          await stageInstalledPluginWebArtifacts(
+            NodeURL.fileURLToPath(new URL("./public", import.meta.url)),
+            process.env,
+            // oxlint-disable-next-line t3code/no-global-process-runtime -- Vite build hooks have no Effect runtime.
+            NodeOS.platform(),
+            // oxlint-disable-next-line t3code/no-global-process-runtime -- Vite build hooks have no Effect runtime.
+            NodeOS.arch(),
+          );
+        },
+      },
       bootstrapTitlePlugin(),
       devCompressionPlugin(),
       chunkCycleGuardPlugin(),

@@ -27,6 +27,7 @@ import {
   type BuiltInUsageReadersEnv,
 } from "../provider/builtInDrivers.ts";
 import { loadNodePluginArtifact, validateNodePluginArtifact } from "./nodeArtifact.ts";
+import * as ArtifactStore from "./ArtifactStore.ts";
 import { ProviderPluginError } from "./ProviderPluginError.ts";
 
 const Callable = Schema.declare(Predicate.isFunction);
@@ -78,15 +79,18 @@ const loadRelease = Effect.fn("ProviderPlugins.loadRelease")(function* (
   release: ProviderPluginRelease,
   loader: ProviderRemoteLoader,
 ) {
+  const installedRelease = yield* ArtifactStore.resolveNodeEntry(release).pipe(
+    Effect.mapError((cause) => new ProviderPluginError({ stage: "load", cause })),
+  );
   yield* Effect.try({
     try: () => {
       validateProviderReleaseCompatibility(release, providerHostCompatibility);
-      validateNodePluginArtifact(release.artifacts.node);
+      validateNodePluginArtifact(installedRelease.artifacts.node);
     },
     catch: (cause) => new ProviderPluginError({ stage: "compatibility", cause }),
   });
   const remote = yield* Effect.tryPromise({
-    try: () => loader(release),
+    try: () => loader(installedRelease),
     catch: (cause) => new ProviderPluginError({ stage: "load", cause }),
   });
   const contribution = yield* Effect.try({
