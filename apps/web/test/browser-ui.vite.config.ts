@@ -24,8 +24,10 @@ export default defineConfig(async (environment) => {
         "@pierre/trees",
         "effect/Hash",
         "effect/RcMap",
-        "get-east-asian-width",
       ],
+      // This ESM-only dependency belongs to shared, not web. Serve it directly instead of
+      // discovering it during test collection and reloading the browser.
+      exclude: [...(host.optimizeDeps?.exclude ?? []), "get-east-asian-width"],
     },
     test: {
       name: "browser-federation",
