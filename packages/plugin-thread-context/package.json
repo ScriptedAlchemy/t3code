@@ -74,11 +74,19 @@
     "./context-policy-server": {
       "types": "./src/contextPolicyServer.ts",
       "import": "./src/contextPolicyServer.ts"
+    },
+    "./preview-metadata": {
+      "types": "./src/previewMetadata.ts",
+      "import": "./src/previewMetadata.ts"
+    },
+    "./preview-server": {
+      "types": "./src/previewServer.ts",
+      "import": "./src/previewServer.ts"
     }
   },
   "scripts": {
     "typecheck": "effect-tsgo tsrs --noEmit",
-    "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts && rslib build --config rslib.transaction-node.config.ts && rslib build --config rslib.transaction-web.config.ts && rslib build --config rslib.scoring-node.config.ts && rslib build --config rslib.scoring-web.config.ts && rslib build --config rslib.context-notes-node.config.ts && rslib build --config rslib.context-policy-node.config.ts && rslib build --config rslib.thread-policy-node.config.ts && rslib build --config rslib.thread-policy-web.config.ts && rslib build --config rslib.thread-routing-node.config.ts && rslib build --config rslib.thread-continuation-node.config.ts",
+    "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts && rslib build --config rslib.transaction-node.config.ts && rslib build --config rslib.transaction-web.config.ts && rslib build --config rslib.scoring-node.config.ts && rslib build --config rslib.scoring-web.config.ts && rslib build --config rslib.context-notes-node.config.ts && rslib build --config rslib.context-policy-node.config.ts && rslib build --config rslib.thread-policy-node.config.ts && rslib build --config rslib.thread-policy-web.config.ts && rslib build --config rslib.thread-routing-node.config.ts && rslib build --config rslib.thread-continuation-node.config.ts && rslib build --config rslib.preview-node.config.ts",
     "serve:federation": "node scripts/serve-federation.ts"
   },
   "dependencies": {

@@ -5839,6 +5839,40 @@
   "14d32d0496a2f21e": "This thread's policy is unavailable. Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
   "9cf2d437a1a5dbbd": "The policy change was refused.",
   "a64efb376227230b": "Réinitialisation de la politique en attente de confirmation",
+  "4f0cff428969866c": "Fermer les sessions d’aperçu",
+  "ee5ed3d2eee30abd": "Sessions d’aperçu",
+  "648545bb8945b547": "Aucune session d’aperçu dans ce fil.",
+  "52fc1d74dcbd290e": "Un aperçu de plugin apparaît ici lorsqu’un agent en partage un depuis ce fil.",
+  "dff140d5cd34b810": "Session terminée",
+  "ed539c309e15c5fb": "Aperçu déconnecté",
+  "e337774c658f30b0": "Impossible d’afficher l’aperçu",
+  "ed1bff963af166ae": "Observation actuelle",
+  "52bb01c48bbeb05c": "Arrêter",
+  "f0c47536adb7c64e": "Touchez l’image pour réessayer.",
+  "fc144158def7b108": "{count, plural, =1 {Voir l’aperçu} other {Voir {count} aperçus}}",
+  "7e37e69272532994": "Regardez les aperçus que les plugins ont partagés depuis ce fil",
+  "f8fd522d42aaf78e": {
+    "t": "Plural",
+    "i": 1,
+    "d": {
+      "b": {
+        "singular": "Un aperçu partagé",
+        "other": {
+          "t": "C2",
+          "i": 2,
+          "c": [
+            {
+              "i": 3,
+              "k": "_gt_value_3",
+              "v": "v"
+            },
+            " aperçus partagés"
+          ]
+        }
+      },
+      "t": "p"
+    }
+  },
   "7ad7abdc1372a10e": "Chat intégré",
   "73a19bc973ca1953": "Valeur par défaut de la distribution",
   "b713182cc941adbc": "Valeur par défaut de la distribution (non déclarée par ce serveur)",

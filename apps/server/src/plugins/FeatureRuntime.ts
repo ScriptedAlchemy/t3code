@@ -2,6 +2,7 @@ import {
   AuthOrchestrationReadScope,
   PLUGIN_OPERATION_DEFAULT_DEADLINE_MS,
   PluginOperationError,
+  PluginPreviewError,
   PluginOperationInput,
   PluginOperationJson,
   PluginSubscriptionError,
@@ -15,6 +16,8 @@ import {
   type ThreadId,
   type ThreadPolicySelection,
 } from "@t3tools/contracts";
+import { FeaturePreviews as PublicFeaturePreviews } from "@t3tools/plugin-api/feature-preview";
+import * as FeaturePreviews from "./FeaturePreviews.ts";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import {
   FEATURE_PLUGIN_API_VERSION,
@@ -142,6 +145,7 @@ const isRequestId = Schema.is(PluginOperationInput.fields.requestId);
 const decodeSelectionJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const isPluginOperationError = Schema.is(PluginOperationError);
 const isFeatureDomainReadError = Schema.is(FeatureDomainReadError);
+const isPluginPreviewError = Schema.is(PluginPreviewError);
 const decodeSubscription = Schema.decodeUnknownEffect(PluginSubscriptionInput);
 const isSubscriptionError = Schema.is(PluginSubscriptionError);
 
@@ -199,6 +203,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       .reconcile(selected)
       .pipe(Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })));
   }
+  const previews = Option.getOrUndefined(
+    yield* Effect.serviceOption(FeaturePreviews.FeaturePreviews),
+  );
   const stateStore = yield* FeatureStateStore.FeatureStateStore;
   yield* stateStore.reserve(selected);
   const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
@@ -309,6 +316,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         try: () => validateServerFeaturePluginIdentity(module, release),
         catch: (cause) => new FeatureActivationError({ cause }),
       });
+      if (release.previews !== undefined && previews === undefined)
+        return yield* new FeatureActivationError({ cause: "Feature previews are unavailable." });
       if (plugin.domains !== undefined && domainServices === undefined) {
         return yield* new FeatureActivationError({ cause: "Feature domains are unavailable." });
       }
@@ -385,6 +394,17 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         catch: (cause) => new FeatureActivationError({ cause }),
       });
       const generation = yield* random.uuidV4();
+      for (const implementation of plugin.previews ?? []) {
+        yield* previews!
+          .register({
+            pluginId: release.pluginId,
+            releaseId: release.releaseId,
+            generation,
+            implementation,
+            isCurrent: () => admitted && live && !closed,
+          })
+          .pipe(Scope.provide(scope));
+      }
       for (const implementation of plugin.threadKinds ?? []) {
         yield* domainServices!
           .threadPolicies!.register({
@@ -662,6 +682,28 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The admitted remote's error is validated with its declared codec below.
       const value = yield* Effect.suspend(() => operation.handle(decoded)).pipe(
         Effect.mapError((cause) => new FeatureHandlerError({ cause })),
+        Effect.provideService(
+          PublicFeaturePreviews,
+          (yield* previews === undefined
+            ? Effect.succeed(null)
+            : previews.bind({
+                pluginId: request.pluginId,
+                generation: activation.generation,
+                scope,
+                operationId: request.requestId,
+              })) ??
+            PublicFeaturePreviews.of({
+              open: Effect.fn("PublicFeaturePreviews.open")(() =>
+                Effect.fail(new PluginPreviewError({ code: "unavailable" })),
+              ),
+              observe: Effect.fn("PublicFeaturePreviews.observe")(() =>
+                Effect.fail(new PluginPreviewError({ code: "unavailable" })),
+              ),
+              end: Effect.fn("PublicFeaturePreviews.end")(() =>
+                Effect.fail(new PluginPreviewError({ code: "unavailable" })),
+              ),
+            }),
+        ),
         Effect.provideService(FeatureInvocation, {
           scope,
           principal: Object.freeze({ sessionId: principal.sessionId }),
@@ -672,20 +714,31 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           FeatureHandlerError: (error) =>
             isFeatureDomainReadError(error.cause)
               ? Effect.fail(failure(error.cause.reason))
-              : operation.encodeError(error.cause).pipe(
-                  Effect.flatMap(decodeJson),
-                  Effect.mapError(() => failure("internal")),
-                  Effect.flatMap((pluginError) =>
-                    Effect.fail(
-                      new PluginOperationError({
-                        requestId: request.requestId,
-                        code: "plugin-error",
-                        retryable: false,
-                        pluginError,
-                      }),
+              : isPluginPreviewError(error.cause)
+                ? Effect.fail(
+                    failure(
+                      error.cause.code === "ended"
+                        ? "cancelled"
+                        : error.cause.code === "capture" || error.cause.code === "limit"
+                          ? "unavailable"
+                          : error.cause.code,
+                      error.cause.code === "capture",
+                    ),
+                  )
+                : operation.encodeError(error.cause).pipe(
+                    Effect.flatMap(decodeJson),
+                    Effect.mapError(() => failure("internal")),
+                    Effect.flatMap((pluginError) =>
+                      Effect.fail(
+                        new PluginOperationError({
+                          requestId: request.requestId,
+                          code: "plugin-error",
+                          retryable: false,
+                          pluginError,
+                        }),
+                      ),
                     ),
                   ),
-                ),
         }),
       );
       const encoded = yield* operation.encode(value).pipe(

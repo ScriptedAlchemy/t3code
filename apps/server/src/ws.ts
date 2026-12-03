@@ -258,6 +258,8 @@ import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
+import { PluginPreviewError } from "@t3tools/contracts";
+import * as FeaturePreviews from "./plugins/FeaturePreviews.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
 import * as DomainCommit from "./plugins/DomainCommit.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
@@ -1481,6 +1483,9 @@ export const layerWsRpc = (
       const sql = yield* SqlClient.SqlClient;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
       const featureRuntime = yield* FeatureRuntime.FeatureRuntime;
+      const featurePreviews = Option.getOrUndefined(
+        yield* Effect.serviceOption(FeaturePreviews.FeaturePreviews),
+      );
       const domainCommit = yield* DomainCommit.DomainCommit;
       const intakeContext = yield* Effect.context<
         | ThreadManagementService.ThreadManagementService
@@ -1940,6 +1945,7 @@ export const layerWsRpc = (
           providers,
           ...(providerPlugins === undefined ? {} : { providerPlugins }),
           featurePlugins: featureRuntime.catalog,
+          pluginPreviews: featurePreviews !== undefined,
           ...(featureRuntime.distributionThreadPolicyDefault === undefined
             ? {}
             : { distributionThreadPolicyDefault: featureRuntime.distributionThreadPolicyDefault }),
@@ -2064,6 +2070,12 @@ export const layerWsRpc = (
 
       const handlers = ServerWsRpcGroup.of({
         [WS_METHODS.pluginsInvoke]: (input) => featureRuntime.invoke(input, currentSession),
+        [WS_METHODS.pluginsPreviewWatch]: (input) =>
+          featurePreviews?.watch(input.environmentId, currentSession) ??
+          Stream.fail(new PluginPreviewError({ code: "unavailable" })),
+        [WS_METHODS.pluginsPreviewStop]: (input) =>
+          featurePreviews?.stop(input, currentSession) ??
+          Effect.fail(new PluginPreviewError({ code: "unavailable" })),
         [WS_METHODS.pluginsSubscribe]: (input) => featureRuntime.subscribe(input, currentSession),
         [WS_METHODS.pluginsCommand]: (input) => domainCommit.execute(input, currentSession),
         [WS_METHODS.issuesList]: (input) => issues.list(input),

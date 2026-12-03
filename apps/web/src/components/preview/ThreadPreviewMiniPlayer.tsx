@@ -15,7 +15,7 @@ import {
 import { T, useGT } from "gt-react";
 import { create } from "zustand";
 import { useAtomValue } from "@effect/atom-react";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 
 import { useChatCanvas } from "../chat/ChatCanvasContext";
 import type { ChatCanvasPreview } from "../chat/chatCanvasLayout";
@@ -50,7 +50,10 @@ import {
   previewMiniPlayerSourceKey,
   usePreviewMiniPlayerStore,
 } from "~/previewMiniPlayerStore";
-import { useRightPanelStore } from "~/rightPanelStore";
+import { pluginPreviewSurface, useRightPanelStore } from "~/rightPanelStore";
+import { useClosedViewStore } from "~/closedViewStore";
+import { usePluginPreviewSession } from "~/state/pluginPreviews";
+import { PluginPreviewView } from "./PluginPreviewView";
 import { useDeviceState } from "~/state/device";
 
 import { DeviceStreamView } from "../device/DeviceStreamView";
@@ -175,6 +178,12 @@ export function useThreadPreviewCanvasSource(
     threadRef,
     source?.kind === "browser" ? source.tabId : null,
   );
+  const plugin = usePluginPreviewSession(
+    source?.kind === "plugin" && threadRef
+      ? scopeThreadRef(threadRef.environmentId, source.ownerThreadId ?? threadRef.threadId)
+      : null,
+    source?.kind === "plugin" ? source.target : null,
+  );
   const sourceKey = source ? previewMiniPlayerSourceKey(source) : null;
   const screen = useAtomValue(
     threadRef && source?.kind === "device"
@@ -197,7 +206,12 @@ export function useThreadPreviewCanvasSource(
       heldSource ??
       (source.kind === "browser"
         ? browser.sourceSize
-        : resolveDeviceMiniPlayerSourceSize(source.platform, screen)),
+        : source.kind === "plugin"
+          ? {
+              width: plugin?.observation?.width ?? 1280,
+              height: plugin?.observation?.height ?? 720,
+            }
+          : resolveDeviceMiniPlayerSourceSize(source.platform, screen)),
   };
 }
 
@@ -209,6 +223,13 @@ export function ThreadPreviewMiniPlayer({ threadRef, miniPlayer }: Props) {
       threadRef={threadRef}
       tabId={source.tabId}
       miniPlayer={miniPlayer}
+    />
+  ) : source.kind === "plugin" ? (
+    <PluginMiniPlayer
+      key={previewMiniPlayerSourceKey(source)}
+      threadRef={threadRef}
+      miniPlayer={miniPlayer}
+      source={source}
     />
   ) : (
     <DeviceMiniPlayer
@@ -375,6 +396,47 @@ function BrowserMiniPlayer({ threadRef, tabId, miniPlayer }: Props & { readonly 
   );
 }
 
+function PluginMiniPlayer({
+  threadRef,
+  source,
+  miniPlayer,
+}: Props & { readonly source: Extract<PreviewMiniPlayerSource, { kind: "plugin" }> }) {
+  const gt = useGT();
+  const ownerRef = scopeThreadRef(
+    threadRef.environmentId,
+    source.ownerThreadId ?? threadRef.threadId,
+  );
+  const session = usePluginPreviewSession(ownerRef, source.target);
+  const sourceSize = {
+    width: session?.observation?.width ?? 1280,
+    height: session?.observation?.height ?? 720,
+  };
+  const openInPanel = () => {
+    usePreviewMiniPlayerStore.getState().close(threadRef);
+    useRightPanelStore
+      .getState()
+      .openPluginPreview(threadRef, source.target, source.title, false, ownerRef.threadId);
+  };
+  return (
+    <MiniPlayerShell
+      threadRef={threadRef}
+      miniPlayer={miniPlayer}
+      sourceSize={sourceSize}
+      label={gt("Floating preview")}
+      onOpenInPanel={openInPanel}
+    >
+      {() => (
+        <div
+          className="pointer-events-auto absolute inset-0 overflow-hidden rounded-[inherit]"
+          style={{ zIndex: PREVIEW_MINI_PLAYER_WEBVIEW_Z_INDEX }}
+        >
+          <PluginPreviewView threadRef={ownerRef} target={source.target} visible />
+        </div>
+      )}
+    </MiniPlayerShell>
+  );
+}
+
 function DeviceMiniPlayer({
   threadRef,
   source,
@@ -483,6 +545,16 @@ function MiniPlayerShell({
   const pillInset = Math.max(8, Math.round(radius * 0.55));
 
   const close = () => {
+    if (miniPlayer.source.kind === "plugin")
+      useClosedViewStore.getState().remember({
+        kind: "panel-tab",
+        threadRef,
+        surface: pluginPreviewSurface(
+          miniPlayer.source.target,
+          miniPlayer.source.title,
+          miniPlayer.source.ownerThreadId ?? threadRef.threadId,
+        ),
+      });
     usePreviewMiniPlayerStore.getState().close(threadRef);
   };
 

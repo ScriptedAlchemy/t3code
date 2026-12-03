@@ -7,6 +7,7 @@ import type {
   DeviceServiceState,
   EnvironmentId,
   PreviewSessionSnapshot,
+  PluginPreviewSnapshot,
   ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
@@ -28,6 +29,7 @@ import { useRightPanelStore } from "../../rightPanelStore";
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../../rightPanelLayout";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { deviceEnvironment } from "../../state/device";
+import { pluginPreviewSnapshotAtom } from "../../state/pluginPreviews";
 import { readEnvironmentSupportsServerBrowser } from "../../state/entities";
 import { environmentSummaries } from "../../state/presentation";
 
@@ -200,6 +202,56 @@ export function applyDeviceSnapshot(
   }
 }
 
+const pluginSessionBaselines = new Map<EnvironmentId, ReadonlySet<string>>();
+const pluginSessionKey = (session: { readonly sessionId: string; readonly incarnation: string }) =>
+  JSON.stringify([session.sessionId, session.incarnation]);
+
+export function applyPluginPreviewSnapshot(
+  environmentId: EnvironmentId,
+  state: PluginPreviewSnapshot,
+  options: { readonly sheetLayout: boolean; readonly autoShowFloatingPreview: boolean },
+): void {
+  const sessions = state.sessions.filter(
+    (session) => session.scope.environmentId === environmentId,
+  );
+  const keys = new Set(sessions.map(pluginSessionKey));
+  const miniPlayer = usePreviewMiniPlayerStore.getState();
+  for (const [threadKey, entry] of Object.entries(miniPlayer.byThreadKey)) {
+    if (entry.source.kind !== "plugin") continue;
+    const ref = parseScopedThreadKey(threadKey);
+    const target = entry.source.target;
+    const ownerThreadId = entry.source.ownerThreadId ?? ref?.threadId;
+    if (
+      ref?.environmentId === environmentId &&
+      !sessions.some(
+        (session) =>
+          session.scope.threadId === ownerThreadId &&
+          pluginSessionKey(session) === pluginSessionKey(target),
+      )
+    )
+      miniPlayer.close(ref);
+  }
+  const previous = pluginSessionBaselines.get(environmentId);
+  pluginSessionBaselines.set(environmentId, keys);
+  if (previous === undefined || options.sheetLayout) return;
+  for (const session of sessions) {
+    if (session.status !== "active" || previous.has(pluginSessionKey(session))) continue;
+    const threadRef = scopeThreadRef(environmentId, session.scope.threadId);
+    const target = { sessionId: session.sessionId, incarnation: session.incarnation };
+    if (options.autoShowFloatingPreview)
+      miniPlayer.open(threadRef, {
+        kind: "plugin",
+        target,
+        title: session.target.title,
+        ownerThreadId: threadRef.threadId,
+      });
+    else
+      useRightPanelStore
+        .getState()
+        .openPluginPreview(threadRef, target, session.target.title, true);
+  }
+}
+
 /**
  * Floats a device panel tab over chat. A tab whose device session already
  * ended has nothing to stream, so it only closes the panel. Before the first
@@ -238,13 +290,16 @@ export function floatPanelSurfaceOnClose(
   if (!options.autoShowFloatingPreview) return;
   if (source.kind === "browser") {
     floatBrowserSurface(threadRef, source.tabId, options.previewState);
-  } else {
+  } else if (source.kind === "device") {
     floatDeviceSurface(threadRef, source, options.deviceState);
+  } else {
+    usePreviewMiniPlayerStore.getState().open(threadRef, source);
   }
 }
 
 export function resetDeviceSessionBaselinesForTests(): void {
   deviceSessionBaselines.clear();
+  pluginSessionBaselines.clear();
 }
 
 function watchEnvironmentDevices(environmentId: EnvironmentId): () => void {
@@ -286,7 +341,23 @@ export function startAgentOpenedPreviews(): () => void {
     }
     for (const environmentId of environmentIds) {
       if (!watchedEnvironments.has(environmentId)) {
-        watchedEnvironments.set(environmentId, watchEnvironmentDevices(environmentId));
+        const stopDevices = watchEnvironmentDevices(environmentId);
+        const stopPlugins = appAtomRegistry.subscribe(
+          pluginPreviewSnapshotAtom(environmentId),
+          (result) => {
+            const state = AsyncResult.getOrElse(result, () => null);
+            if (state !== null)
+              applyPluginPreviewSnapshot(environmentId, state, {
+                sheetLayout: window.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches,
+                autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
+              });
+          },
+          { immediate: true },
+        );
+        watchedEnvironments.set(environmentId, () => {
+          stopDevices();
+          stopPlugins();
+        });
       }
     }
   };

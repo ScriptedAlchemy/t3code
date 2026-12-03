@@ -5847,6 +5847,40 @@
   "14d32d0496a2f21e": "This thread's policy is unavailable. Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
   "9cf2d437a1a5dbbd": "The policy change was refused.",
   "a64efb376227230b": "Policy reset awaiting confirmation",
+  "4f0cff428969866c": "Close preview sessions",
+  "ee5ed3d2eee30abd": "Preview sessions",
+  "648545bb8945b547": "No preview sessions in this thread.",
+  "52fc1d74dcbd290e": "A plugin preview appears here while an agent shares one from this thread.",
+  "dff140d5cd34b810": "Session ended",
+  "ed539c309e15c5fb": "Preview disconnected",
+  "e337774c658f30b0": "Unable to display preview",
+  "ed1bff963af166ae": "Current observation",
+  "52bb01c48bbeb05c": "Stop",
+  "f0c47536adb7c64e": "Tap the image to retry.",
+  "fc144158def7b108": "{count, plural, =1 {View preview} other {View {count} previews}}",
+  "7e37e69272532994": "Watch the previews plugins shared from this thread",
+  "f8fd522d42aaf78e": {
+    "t": "Plural",
+    "i": 1,
+    "d": {
+      "b": {
+        "singular": "One preview shared",
+        "other": {
+          "t": "C2",
+          "i": 2,
+          "c": [
+            {
+              "i": 3,
+              "k": "_gt_value_3",
+              "v": "v"
+            },
+            " previews shared"
+          ]
+        }
+      },
+      "t": "p"
+    }
+  },
   "7ad7abdc1372a10e": "Built-in chat",
   "73a19bc973ca1953": "Distribution default",
   "b713182cc941adbc": "Distribution default (not declared by this server)",
