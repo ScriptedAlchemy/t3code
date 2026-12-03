@@ -13265,5 +13265,8 @@
   "9c3cadd160139f46": "The provider was not saved. Check the settings and try again.",
   "a4a2e0534e01bf2c": "This secret provider is unavailable. The saved reference is retained.",
   "e001044a680a0f91": "Add an available secret provider, then pick it as the source of a provider variable.",
-  "5afab7c9258a168d": "{label} is unavailable. Saved configuration and references are retained."
+  "5afab7c9258a168d": "{label} is unavailable. Saved configuration and references are retained.",
+  "0af59245d6e0f846": "Använt av agenten",
+  "113f54fd3c0b47a4": "Utgått. Be om en ny",
+  "7b979359239c231d": "Återkallad. Be om en ny"
 }

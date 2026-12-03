@@ -1,0 +1,51 @@
+import type { SecretRequestItem } from "@t3tools/client-runtime/secret-request";
+import { EnvironmentId, ThreadId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
+import { expect, it } from "vite-plus/test";
+
+import { render } from "../../../test/render";
+
+import { SecretRequestCard } from "./SecretRequestCard";
+
+const environmentId = EnvironmentId.make("env");
+const threadId = ThreadId.make("thread");
+
+const at = (iso: string) => DateTime.makeUnsafe(iso);
+
+function savedCard(secretEnd: "used" | "expired" | "revoked"): SecretRequestItem {
+  return {
+    id: "turn-item:secret-request:thread:1",
+    threadId,
+    runId: "run",
+    nodeId: "node",
+    providerThreadId: null,
+    providerTurnId: null,
+    nativeItemRef: null,
+    parentItemId: null,
+    ordinal: 1,
+    status: "cancelled",
+    title: "API token",
+    startedAt: at("2026-11-01T00:00:00.000Z"),
+    completedAt: at("2026-11-01T00:00:01.000Z"),
+    updatedAt: at("2026-11-01T00:00:02.000Z"),
+    type: "secret_request",
+    label: "API token",
+    reason: "Configure an integration.",
+    secretStatus: "cancelled",
+    secretEnd,
+  } as unknown as SecretRequestItem;
+}
+
+it.each([
+  ["expired", "API token · Expired. Ask again for a fresh one"],
+  ["revoked", "API token · Revoked. Ask again for a fresh one"],
+  ["used", "API token · Used by the agent"],
+] as const)(
+  "tells the user a saved request was %s, so they know to ask again",
+  async (end, text) => {
+    await using screen = await render(
+      <SecretRequestCard environmentId={environmentId} item={savedCard(end)} visibility="local" />,
+    );
+    await expect.element(screen.getByText(text, { exact: true })).toBeInTheDocument();
+  },
+);

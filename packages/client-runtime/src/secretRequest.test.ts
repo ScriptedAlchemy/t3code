@@ -30,6 +30,24 @@ describe("secretRequestDisplay", () => {
       outcome: "saved",
     });
   });
+
+  it("says why a saved request can no longer be used, so the user knows to ask again", () => {
+    expect(secretRequestDisplay({ secretStatus: "cancelled", secretEnd: "used" }, "local")).toEqual(
+      { kind: "ended", end: "used", label: "Used by the agent" },
+    );
+    expect(
+      secretRequestDisplay({ secretStatus: "cancelled", secretEnd: "expired" }, "local"),
+    ).toEqual({ kind: "ended", end: "expired", label: "Expired. Ask again for a fresh one" });
+    expect(
+      secretRequestDisplay({ secretStatus: "cancelled", secretEnd: "revoked" }, "local"),
+    ).toEqual({ kind: "ended", end: "revoked", label: "Revoked. Ask again for a fresh one" });
+    // A card closed before it was answered keeps the plain "ended" copy.
+    expect(secretRequestDisplay({ secretStatus: "cancelled" }, "local")).toEqual({
+      kind: "answered",
+      outcome: "ended",
+      label: "Request ended",
+    });
+  });
 });
 
 describe("secretRequestAnswerInput", () => {

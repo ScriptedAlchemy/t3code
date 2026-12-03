@@ -22,6 +22,7 @@ import {
   globalIdleCompaction,
   isSecretReference,
   type SecretReference,
+  type SecretProviderId,
   type ThreadPolicySelection,
   withIdleCompaction,
 } from "@t3tools/contracts";
@@ -260,6 +261,86 @@ function ensureProviderInstanceMutationAllowed(
   return Effect.void;
 }
 
+interface SecretUseSelection {
+  readonly secretProviderId: SecretProviderId;
+  readonly providerInstanceId: ProviderInstanceId;
+  readonly projectId: ProjectId;
+}
+
+interface SecretUseWriteIntent {
+  readonly patch: ServerSettingsPatch;
+  readonly mutation?: ProviderInstanceMutation | undefined;
+}
+
+// Revisions belong to committed configuration, not decoded object identity. Equal reloads and
+// unrelated MCP writes preserve approvals; a relevant replacement can never restore an old fence.
+const makeSecretUseRevisions = () => {
+  let generation = 0;
+  type Entry = { readonly value: unknown; readonly revision: number };
+  const providers = new Map<string, Entry>();
+  const requesters = new Map<string, Entry>();
+  const projects = new Map<string, Entry>();
+  const observeMap = (
+    entries: Map<string, Entry>,
+    next: Readonly<Record<string, unknown>>,
+    replaced: ReadonlySet<string>,
+  ) => {
+    for (const key of new Set([...entries.keys(), ...Object.keys(next), ...replaced])) {
+      const value = Object.hasOwn(next, key) ? next[key] : undefined;
+      if (replaced.has(key) || !Equal.equals(entries.get(key)?.value, value)) {
+        entries.set(key, { value, revision: ++generation });
+      }
+    }
+  };
+  return {
+    observe(settings: ServerSettings, intent?: SecretUseWriteIntent) {
+      observeMap(
+        providers,
+        Object.fromEntries(
+          Object.entries(settings.secretProviders).map(([id, entry]) => [
+            id,
+            { kind: entry.kind, config: entry.config },
+          ]),
+        ),
+        new Set(
+          Object.entries(intent?.patch.secretProviders ?? {}).flatMap(([id, entry]) =>
+            entry === null || Object.hasOwn(entry, "config") ? [id] : [],
+          ),
+        ),
+      );
+      observeMap(
+        requesters,
+        settings.providerInstances,
+        new Set([
+          ...Object.keys(intent?.patch.providerInstances ?? {}),
+          ...(intent?.mutation === undefined ? [] : [intent.mutation.instanceId]),
+        ]),
+      );
+      observeMap(
+        projects,
+        Object.fromEntries(
+          Object.entries(settings.projectSettingsOverrides).map(([id, entry]) => [
+            id,
+            entry.providerInstances,
+          ]),
+        ),
+        new Set(
+          Object.entries(intent?.patch.projectSettingsOverrides ?? {}).flatMap(([id, entry]) =>
+            entry === null || Object.hasOwn(entry, "providerInstances") ? [id] : [],
+          ),
+        ),
+      );
+    },
+    revision(selection: SecretUseSelection) {
+      return [
+        providers.get(selection.secretProviderId)?.revision ?? 0,
+        requesters.get(selection.providerInstanceId)?.revision ?? 0,
+        projects.get(selection.projectId)?.revision ?? 0,
+      ].join(":");
+    },
+  };
+};
+
 export class ServerSettingsService extends Context.Service<
   ServerSettingsService,
   {
@@ -271,6 +352,14 @@ export class ServerSettingsService extends Context.Service<
     readonly managedPolicy?: ManagedPolicySummary | undefined;
 
     readonly getSettings: Effect.Effect<ServerSettings, ServerSettingsError>;
+
+    /** Host-only approval fence, read with the corresponding committed settings under the write lock. */
+    readonly getSecretUseSnapshot: (
+      selection: SecretUseSelection,
+    ) => Effect.Effect<
+      { readonly settings: ServerSettings; readonly revision: string },
+      ServerSettingsError
+    >;
 
     readonly getDefaultThreadPolicySelection: (
       projectId: ProjectId | null,
@@ -326,6 +415,9 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
       ? { providerHealthRefreshInterval: providerHealthRefreshInterval as Duration.Duration }
       : {}),
   });
+  const secretUseRevisions = makeSecretUseRevisions();
+  secretUseRevisions.observe(resolveTextGenerationProvider(initialSettings));
+  const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
   const currentSettingsRef = yield* Ref.make<ServerSettings>(initialSettings);
   const writeSemaphore = yield* Semaphore.make(1);
   const getSettings = Ref.get(currentSettingsRef).pipe(Effect.map(resolveTextGenerationProvider));
@@ -333,6 +425,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
   const updateTestSettings = (
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
     options?: { readonly allowThreadPolicyDefaultChanges?: boolean },
+    intent?: SecretUseWriteIntent,
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
@@ -347,7 +440,10 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
             operation: "write-thread-policy-default",
           });
         yield* Ref.set(currentSettingsRef, next);
-        return resolveTextGenerationProvider(next);
+        const resolved = resolveTextGenerationProvider(next);
+        secretUseRevisions.observe(resolved, intent);
+        yield* PubSub.publish(changesPubSub, resolved);
+        return resolved;
       }),
     );
 
@@ -356,6 +452,15 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
     start: Effect.void,
     ready: Effect.void,
     getSettings,
+    getSecretUseSnapshot: (selection) =>
+      writeSemaphore.withPermits(1)(
+        getSettings.pipe(
+          Effect.map((settings) => ({
+            settings,
+            revision: secretUseRevisions.revision(selection),
+          })),
+        ),
+      ),
     getDefaultThreadPolicySelection: (projectId) =>
       writeSemaphore.withPermits(1)(
         Ref.get(currentSettingsRef).pipe(
@@ -369,6 +474,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
       updateTestSettings(
         (currentSettings) => Effect.succeed(applyServerSettingsPatch(currentSettings, patch)),
         options,
+        { patch },
       ),
     updateProviderInstance: (mutation, patch = {}, options) =>
       updateTestSettings(
@@ -383,6 +489,7 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
             return applyProviderInstanceMutation(patched, mutation);
           }),
         options,
+        { patch, mutation },
       ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateTestSettings((currentSettings) =>
@@ -390,8 +497,10 @@ const makeTest = Effect.fn("serverSettings.makeTest")(function* (
       ),
     withSettingsSnapshot: (use) =>
       writeSemaphore.withPermits(1)(getSettings.pipe(Effect.flatMap(use))),
-    streamChanges: Stream.empty,
-    subscribeChanges: Effect.succeed(Stream.empty),
+    streamChanges: Stream.fromPubSub(changesPubSub),
+    subscribeChanges: PubSub.subscribe(changesPubSub).pipe(
+      Effect.map((subscription) => Stream.fromSubscription(subscription)),
+    ),
   } satisfies ServerSettingsService["Service"];
 });
 
@@ -830,6 +939,7 @@ const make = Effect.gen(function* () {
   const writeSemaphore = yield* Semaphore.make(1);
   const cacheKey = "settings" as const;
   const changesPubSub = yield* PubSub.unbounded<ServerSettings>();
+  const secretUseRevisions = makeSecretUseRevisions();
   const startedRef = yield* Ref.make(false);
   const startedDeferred = yield* Deferred.make<void, ServerSettingsError>();
   const watcherScope = yield* Scope.make("sequential");
@@ -1165,6 +1275,7 @@ const make = Effect.gen(function* () {
             Effect.flatMap((settings) => {
               if (generation % 2 === 0 && generation === secretWriteGeneration) {
                 materialized = { source, value: toEffective(settings) };
+                secretUseRevisions.observe(materialized.value);
                 return Effect.succeed(materialized.value);
               }
               return materialized === null
@@ -1387,6 +1498,7 @@ const make = Effect.gen(function* () {
     patch: ServerSettingsPatch,
     update: (current: ServerSettings) => Effect.Effect<ServerSettings, ServerSettingsError>,
     options?: { readonly allowThreadPolicyDefaultChanges?: boolean },
+    mutation?: ProviderInstanceMutation,
   ): Effect.Effect<ServerSettings, ServerSettingsError> =>
     writeSemaphore.withPermits(1)(
       Effect.gen(function* () {
@@ -1465,6 +1577,7 @@ const make = Effect.gen(function* () {
               parseFailure: Option.none(),
             });
             materialized = { source: next, value: toEffective(materializedExit.value) };
+            secretUseRevisions.observe(materialized.value, { patch, mutation });
             return materialized.value;
           }).pipe(Effect.ensuring(bumpSecretWriteGeneration)),
         );
@@ -1630,6 +1743,15 @@ const make = Effect.gen(function* () {
     start,
     ready: Deferred.await(startedDeferred),
     getSettings: getMaterializedSettings,
+    getSecretUseSnapshot: (selection) =>
+      writeSemaphore.withPermits(1)(
+        getMaterializedSettings.pipe(
+          Effect.map((settings) => ({
+            settings,
+            revision: secretUseRevisions.revision(selection),
+          })),
+        ),
+      ),
     getDefaultThreadPolicySelection,
     updateSettings: (patch, options) =>
       updateAndPersistSettings(
@@ -1665,6 +1787,7 @@ const make = Effect.gen(function* () {
             return applyProviderInstanceMutation(patched, mutation);
           }),
         options,
+        mutation,
       ),
     updateProjectMcpServer: (projectId, name, server) =>
       updateAndPersistSettings({}, (current) =>

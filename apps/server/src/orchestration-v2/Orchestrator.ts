@@ -11768,8 +11768,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       }
       const nodeId = existing?.nodeId ?? command.nodeId;
       const now = yield* DateTime.now;
+      // A saved card closes once more, when the server records why its value can no
+      // longer be used. Nothing else may reopen or overwrite an answered card.
+      const ending =
+        existing?.secretStatus === "saved" &&
+        command.secretStatus === "cancelled" &&
+        command.secretEnd !== undefined;
       const unchanged =
         existing !== undefined &&
+        !ending &&
         (existing.secretStatus !== "pending" || command.secretStatus === "pending");
       const pending = command.secretStatus === "pending";
       const turnItem: OrchestrationV2TurnItem = unchanged
@@ -11809,6 +11816,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             ...(command.delivery === undefined ? {} : { delivery: command.delivery }),
             ...(command.fields === undefined ? {} : { fields: command.fields }),
             secretStatus: command.secretStatus,
+            ...(command.secretEnd === undefined ? {} : { secretEnd: command.secretEnd }),
           };
       if (
         !unchanged &&
