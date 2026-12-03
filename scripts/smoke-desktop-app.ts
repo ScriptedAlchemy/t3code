@@ -31,9 +31,11 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Scope from "effect/Scope";
+import * as Schema from "effect/Schema";
 import { serveIndexArtifacts } from "../packages/plugin-index-progress/scripts/artifacts.ts";
 import { readFeatureIndexSmokeEvidence } from "./lib/featureIndexSmokeEvidence.ts";
 import { runFeatureCompositionSmoke } from "./lib/featureCompositionSmoke.ts";
+import { runFeaturePolicyLifecycleSmoke } from "./lib/featurePolicyLifecycleSmoke.ts";
 
 import {
   acquireContextNotesArtifacts,
@@ -113,18 +115,21 @@ const { values } = NodeUtil.parseArgs({
     "feature-scoring-smoke": { type: "boolean", default: false },
     "feature-index-smoke": { type: "boolean", default: false },
     "feature-composition-smoke": { type: "boolean", default: false },
+    "feature-policy-lifecycle-smoke": { type: "boolean", default: false },
     "feature-server-unavailable": { type: "boolean", default: false },
     "feature-release-mismatch": { type: "boolean", default: false },
   },
 });
-const executable = values.executable;
-if (!executable)
+const executableOption = values.executable;
+if (!executableOption)
   throw new Error(
     "Usage: smoke-desktop-app.ts --executable <app> [--app <dir>] [--artifacts-dir <dir>] [--federated-grok [--grok-server-unavailable] | --federated-provider-fixture [--provider-release-mismatch]]",
   );
+const executable = executableOption;
 const checksFixture = values["federated-provider-fixture"];
 const checksFederation = values["federated-grok"] || checksFixture;
-const checksComposition = values["feature-composition-smoke"];
+const checksPolicyLifecycle = values["feature-policy-lifecycle-smoke"];
+const checksComposition = values["feature-composition-smoke"] || checksPolicyLifecycle;
 const checksComposer = values["composer-plugins"] || checksComposition;
 const checksTransaction = values["feature-transaction-smoke"];
 const checksScoring = values["feature-scoring-smoke"];
@@ -245,7 +250,10 @@ const seededAccounts = {
 if (checksFederation) {
   NodeFS.writeFileSync(
     NodePath.join(t3Home, "userdata/settings.json"),
-    JSON.stringify({ providerInstances: seededAccounts }),
+    JSON.stringify({
+      providerInstances: seededAccounts,
+      ...(checksPolicyLifecycle ? { continueThreadsAfterServerUpdate: false } : {}),
+    }),
   );
 }
 
@@ -254,26 +262,36 @@ if (checksFederation) {
 const waitForDevToolsEndpoint = (child: NodeChildProcess.ChildProcess) =>
   new Promise<string>((resolve, reject) => {
     let output = "";
+    const cleanup = () => {
+      clearTimeout(timer);
+      child.stderr?.off("data", onData);
+      child.off("exit", onExit);
+      child.off("error", onError);
+    };
     const onData = (chunk: Buffer) => {
-      process.stderr.write(chunk);
       output += chunk.toString();
       const match = /DevTools listening on (ws:\/\/\S+)/.exec(output);
       if (match?.[1]) {
-        clearTimeout(timer);
-        child.off("exit", onExit);
+        cleanup();
         resolve(match[1]);
       }
     };
     const onExit = (code: number | null, signal: NodeJS.Signals | null) => {
-      clearTimeout(timer);
+      cleanup();
       reject(new Error(`The app exited (code ${code}, signal ${signal}) before DevTools opened.`));
     };
+    const onError = (cause: Error) => {
+      cleanup();
+      reject(cause);
+    };
     const timer = setTimeout(() => {
-      child.off("exit", onExit);
+      cleanup();
       reject(new Error(`DevTools did not open within ${STEP_TIMEOUT_MS}ms.`));
     }, STEP_TIMEOUT_MS);
+    child.stderr?.pipe(process.stderr, { end: false });
     child.stderr?.on("data", onData);
     child.once("exit", onExit);
+    child.once("error", onError);
   });
 
 let step = "launching the app";
@@ -291,6 +309,162 @@ let indexResource:
   | { readonly root: string; readonly file: string; readonly sha256: string }
   | undefined;
 const rendererErrors: string[] = [];
+async function launchPackagedApp(routingAvailable = true) {
+  const launched = NodeChildProcess.spawn(
+    executable,
+    [
+      ...(values.app ? [NodePath.resolve(values.app)] : []),
+      // Linux CI runners do not allow the Chromium sandbox's user namespaces.
+      "--no-sandbox",
+      "--remote-debugging-port=0",
+    ],
+    {
+      stdio: ["ignore", "inherit", "pipe"],
+      // HOME stays real: on macOS a fake HOME has no login keychain, and safeStorage blocks the
+      // main process on a keychain dialog. macOS keeps its Electron profile in the runner's HOME.
+      env: {
+        ...process.env,
+        XDG_CONFIG_HOME: NodePath.join(home, ".config"),
+        XDG_DATA_HOME: NodePath.join(home, ".local/share"),
+        T3CODE_HOME: t3Home,
+        T3CODE_TELEMETRY_ENABLED: "false",
+        T3CODE_DISABLE_AUTO_UPDATE: "true",
+        ...(checksIndex
+          ? { T3CODE_PLUGIN_RESOURCE_ROOT: NodePath.join(home, "unavailable-resource-root") }
+          : {}),
+        T3CODE_FEATURE_PLUGINS: JSON.stringify(
+          checksFeature
+            ? featurePluginSmokeSelection(
+                values["feature-server-unavailable"]
+                  ? "http://127.0.0.1:3103/missing.json"
+                  : featureArtifacts?.entry,
+                {
+                  mismatch: values["feature-release-mismatch"],
+                  transaction: checksTransaction,
+                  scoring: checksScoring,
+                  index: checksIndex,
+                  composition: checksComposition,
+                  ...(transactionArtifacts === undefined
+                    ? {}
+                    : { transactionNodeEntry: transactionArtifacts.entry }),
+                  ...(scoringArtifacts === undefined
+                    ? {}
+                    : { scoringNodeEntry: scoringArtifacts.entry }),
+                  ...(indexArtifacts === undefined ? {} : { indexNodeEntry: indexArtifacts.entry }),
+                  ...(compositionArtifacts === undefined
+                    ? {}
+                    : {
+                        contextNotesNodeEntry: compositionArtifacts.contextNotesNodeEntry,
+                        contextPolicyNodeEntry: compositionArtifacts.contextPolicyNodeEntry,
+                        threadRoutingNodeEntry: routingAvailable
+                          ? compositionArtifacts.threadRoutingNodeEntry
+                          : new URL(
+                              "missing-lifecycle.json",
+                              compositionArtifacts.threadRoutingNodeEntry,
+                            ).href,
+                        threadContinuationNodeEntry:
+                          compositionArtifacts.threadContinuationNodeEntry,
+                      }),
+                },
+              )
+            : { format: 1, plugins: [] },
+        ),
+        ...(checksFederation
+          ? {
+              T3CODE_PROVIDER_PLUGINS: JSON.stringify(
+                packagedProviderSelection({
+                  grokUnavailable: values["grok-server-unavailable"],
+                  fixtureMismatch: values["provider-release-mismatch"],
+                }),
+              ),
+            }
+          : {}),
+      },
+    },
+  );
+  child = launched;
+  const endpoint = await waitForDevToolsEndpoint(launched);
+  browser = await chromium.connectOverCDP(endpoint, { timeout: STEP_TIMEOUT_MS });
+  // A backend that never starts leaves no window, or only the "could not start" window, so the
+  // thread wait below fails either way and its screenshot shows the startup error.
+  step = "waiting for the first window";
+  const context = browser.contexts()[0];
+  if (!context) throw new Error("The app exposed no browser context over DevTools.");
+  const page =
+    context.pages()[0] ?? (await context.waitForEvent("page", { timeout: STEP_TIMEOUT_MS }));
+  if (checksFederation) {
+    page.setDefaultTimeout(STEP_TIMEOUT_MS);
+    page.on("pageerror", (error) => rendererErrors.push(error.stack ?? error.message));
+    page.on("console", (message) => {
+      if (message.type() === "error") rendererErrors.push(message.text());
+    });
+  }
+  return page;
+}
+
+async function closePackagedApp() {
+  await browser?.close().catch(() => {});
+  browser = undefined;
+  const running = child;
+  child = undefined;
+  if (running?.pid !== undefined && running.exitCode === null && running.signalCode === null) {
+    const exited = new Promise<void>((resolve) => running.once("exit", () => resolve()));
+    running.kill("SIGTERM");
+    await Promise.race([exited, NodeTimersPromises.setTimeout(10_000, undefined, { ref: false })]);
+    if (running.exitCode === null && running.signalCode === null) {
+      running.kill("SIGKILL");
+      await exited;
+    }
+  }
+}
+
+const decodeLifecycleRuntime = Schema.decodeUnknownSync(
+  Schema.fromJsonString(Schema.Struct({ pid: Schema.Int, startedAt: Schema.String })),
+);
+
+const waitForLifecycleRuntime = (previous?: { readonly pid: number; readonly startedAt: string }) =>
+  new Promise<ReturnType<typeof decodeLifecycleRuntime>>((resolve, reject) => {
+    const directory = NodePath.join(t3Home, "userdata");
+    let watcher: NodeFS.FSWatcher | undefined;
+    const cleanup = () => {
+      clearTimeout(timer);
+      watcher?.close();
+    };
+    const timer = setTimeout(() => {
+      cleanup();
+      reject(new Error("The relaunched backend did not publish a fresh runtime record."));
+    }, STEP_TIMEOUT_MS);
+    const inspect = () => {
+      try {
+        const runtime = decodeLifecycleRuntime(
+          NodeFS.readFileSync(NodePath.join(directory, "server-runtime.json"), "utf8"),
+        );
+        if (
+          previous !== undefined &&
+          runtime.pid === previous.pid &&
+          runtime.startedAt === previous.startedAt
+        )
+          return;
+        cleanup();
+        resolve(runtime);
+      } catch (cause) {
+        if (cause instanceof Error && "code" in cause && cause.code === "ENOENT") return;
+        cleanup();
+        reject(cause);
+      }
+    };
+    // The renderer may expose cached threads before its new backend is ready. Install the
+    // watch before reading so an atomic runtime-record replacement cannot be missed.
+    watcher = NodeFS.watch(directory, (_event, filename) => {
+      if (filename === null || filename.toString() === "server-runtime.json") inspect();
+    });
+    watcher.once("error", (cause) => {
+      cleanup();
+      reject(cause);
+    });
+    inspect();
+  });
+
 try {
   if (checksFederation) fixtureArtifacts = await serveFixtureArtifacts(3102);
   if (checksFeature) featureArtifacts = await serveThreadContextArtifacts(3103);
@@ -345,89 +519,7 @@ try {
     );
     scoringSeed = JSON.parse(NodeFS.readFileSync(seedOutput, "utf8")) as FeatureScoringSmokeSeed;
   }
-  child = NodeChildProcess.spawn(
-    executable,
-    [
-      ...(values.app ? [NodePath.resolve(values.app)] : []),
-      // Linux CI runners do not allow the Chromium sandbox's user namespaces.
-      "--no-sandbox",
-      "--remote-debugging-port=0",
-    ],
-    {
-      stdio: ["ignore", "inherit", "pipe"],
-      // HOME stays real: on macOS a fake HOME has no login keychain, and safeStorage blocks the
-      // main process on a keychain dialog. macOS keeps its Electron profile in the runner's HOME.
-      env: {
-        ...process.env,
-        XDG_CONFIG_HOME: NodePath.join(home, ".config"),
-        XDG_DATA_HOME: NodePath.join(home, ".local/share"),
-        T3CODE_HOME: t3Home,
-        T3CODE_TELEMETRY_ENABLED: "false",
-        T3CODE_DISABLE_AUTO_UPDATE: "true",
-        ...(checksIndex
-          ? { T3CODE_PLUGIN_RESOURCE_ROOT: NodePath.join(home, "unavailable-resource-root") }
-          : {}),
-        T3CODE_FEATURE_PLUGINS: JSON.stringify(
-          checksFeature
-            ? featurePluginSmokeSelection(
-                values["feature-server-unavailable"]
-                  ? "http://127.0.0.1:3103/missing.json"
-                  : featureArtifacts?.entry,
-                {
-                  mismatch: values["feature-release-mismatch"],
-                  transaction: checksTransaction,
-                  scoring: checksScoring,
-                  index: checksIndex,
-                  composition: checksComposition,
-                  ...(transactionArtifacts === undefined
-                    ? {}
-                    : { transactionNodeEntry: transactionArtifacts.entry }),
-                  ...(scoringArtifacts === undefined
-                    ? {}
-                    : { scoringNodeEntry: scoringArtifacts.entry }),
-                  ...(indexArtifacts === undefined ? {} : { indexNodeEntry: indexArtifacts.entry }),
-                  ...(compositionArtifacts === undefined
-                    ? {}
-                    : {
-                        contextNotesNodeEntry: compositionArtifacts.contextNotesNodeEntry,
-                        contextPolicyNodeEntry: compositionArtifacts.contextPolicyNodeEntry,
-                        threadRoutingNodeEntry: compositionArtifacts.threadRoutingNodeEntry,
-                        threadContinuationNodeEntry:
-                          compositionArtifacts.threadContinuationNodeEntry,
-                      }),
-                },
-              )
-            : { format: 1, plugins: [] },
-        ),
-        ...(checksFederation
-          ? {
-              T3CODE_PROVIDER_PLUGINS: JSON.stringify(
-                packagedProviderSelection({
-                  grokUnavailable: values["grok-server-unavailable"],
-                  fixtureMismatch: values["provider-release-mismatch"],
-                }),
-              ),
-            }
-          : {}),
-      },
-    },
-  );
-  const endpoint = await waitForDevToolsEndpoint(child);
-  browser = await chromium.connectOverCDP(endpoint, { timeout: STEP_TIMEOUT_MS });
-  // A backend that never starts leaves no window, or only the "could not start" window, so the
-  // thread wait below fails either way and its screenshot shows the startup error.
-  step = "waiting for the first window";
-  const context = browser.contexts()[0];
-  if (!context) throw new Error("The app exposed no browser context over DevTools.");
-  const page =
-    context.pages()[0] ?? (await context.waitForEvent("page", { timeout: STEP_TIMEOUT_MS }));
-  if (checksFederation) {
-    page.setDefaultTimeout(STEP_TIMEOUT_MS);
-    page.on("pageerror", (error) => rendererErrors.push(error.stack ?? error.message));
-    page.on("console", (message) => {
-      if (message.type() === "error") rendererErrors.push(message.text());
-    });
-  }
+  let page = await launchPackagedApp();
   try {
     step = `finding "${THREAD_TITLE}" in the sidebar`;
     const thread = page.locator("li[data-thread-item]", { hasText: THREAD_TITLE });
@@ -1202,6 +1294,85 @@ try {
       .catch(() => {});
     throw error;
   }
+  if (checksPolicyLifecycle) {
+    const lifecycleArtifacts = NodePath.join(artifactsDir, "policy-lifecycle");
+    NodeFS.mkdirSync(lifecycleArtifacts, { recursive: true });
+    const launches: Array<{
+      phase: "available" | "missing" | "restored";
+      desktopPid: number;
+      serverPid: number;
+      serverStartedAt: string;
+    }> = [];
+    let lifecycleState: Awaited<ReturnType<typeof runFeaturePolicyLifecycleSmoke>> | undefined;
+    for (const phase of ["available", "missing", "restored"] as const) {
+      if (phase !== "available") {
+        step = `relaunching with routing code ${phase}`;
+        await closePackagedApp();
+        page = await launchPackagedApp(phase !== "missing");
+        await page.locator("li[data-thread-item]", { hasText: THREAD_TITLE }).waitFor();
+      }
+      const previousLaunch = launches.at(-1);
+      const runtime = await waitForLifecycleRuntime(
+        previousLaunch === undefined
+          ? undefined
+          : { pid: previousLaunch.serverPid, startedAt: previousLaunch.serverStartedAt },
+      );
+      const desktopPid = child?.pid;
+      NodeAssert.ok(desktopPid, `${phase}: The desktop launch has a process ID.`);
+      NodeAssert.ok(
+        launches.every((launch) => launch.desktopPid !== desktopPid),
+        `${phase}: The desktop process is fresh.`,
+      );
+      NodeAssert.ok(
+        launches.every((launch) => launch.serverPid !== runtime.pid),
+        `${phase}: The backend process is fresh.`,
+      );
+      NodeAssert.ok(
+        launches.every((launch) => launch.serverStartedAt !== runtime.startedAt),
+        `${phase}: The backend has a fresh startup time.`,
+      );
+      launches.push({
+        phase,
+        desktopPid,
+        serverPid: runtime.pid,
+        serverStartedAt: runtime.startedAt,
+      });
+      NodeFS.writeFileSync(
+        NodePath.join(lifecycleArtifacts, "launches.json"),
+        JSON.stringify({ launches }, null, 2),
+      );
+      const phaseArtifacts = NodePath.join(lifecycleArtifacts, phase);
+      NodeFS.mkdirSync(phaseArtifacts, { recursive: true });
+      const phaseOptions = {
+        page,
+        t3Home,
+        artifactsDir: phaseArtifacts,
+        onStep: (current: string) => {
+          step = current;
+        },
+      };
+      try {
+        if (phase === "available") {
+          lifecycleState = await runFeaturePolicyLifecycleSmoke({ ...phaseOptions, phase });
+        } else {
+          NodeAssert.ok(lifecycleState, `${phase}: The earlier launch captured lifecycle state.`);
+          lifecycleState = await runFeaturePolicyLifecycleSmoke({
+            ...phaseOptions,
+            phase,
+            state: lifecycleState,
+          });
+        }
+      } catch (error) {
+        await page
+          .screenshot({ path: NodePath.join(phaseArtifacts, "failure.png"), timeout: 10_000 })
+          .catch(() => {});
+        throw error;
+      }
+    }
+    console.log(
+      "Packaged policy lifecycle passed: one isolated home retained exact work and approvals across available, missing, and restored routing code.",
+    );
+  }
   console.log("Desktop launch check passed: the app opened and showed the seeded thread.");
 } catch (error) {
   console.error(`Desktop launch check failed while ${step}.`);
@@ -1225,14 +1396,7 @@ try {
   }
   process.exitCode = 1;
 } finally {
-  await browser?.close().catch(() => {});
-  if (child && child.exitCode === null && child.signalCode === null) {
-    // Let the app quit cleanly, but a hung app never does; kill it so the job does not wait.
-    const exited = new Promise((resolve) => child?.once("exit", resolve));
-    child.kill("SIGTERM");
-    await Promise.race([exited, NodeTimersPromises.setTimeout(10_000, undefined, { ref: false })]);
-    child.kill("SIGKILL");
-  }
+  await closePackagedApp();
   NodeFS.rmSync(home, { recursive: true, force: true, maxRetries: 5 });
   await fixtureArtifacts?.close();
   await featureArtifacts?.close();
