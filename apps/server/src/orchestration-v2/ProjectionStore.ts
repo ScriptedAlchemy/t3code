@@ -6486,6 +6486,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               actualRevision: binding.revision,
             });
           }
+          const now = DateTime.formatIso(yield* DateTime.now);
           const busy = yield* sql`
           SELECT 1 WHERE EXISTS (
             SELECT 1 FROM orchestration_v2_projection_runs
@@ -6520,6 +6521,18 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
           ) OR EXISTS (
             SELECT 1 FROM plugin_thread_policy_observations
             WHERE thread_id = ${threadId} AND status IN ('pending', 'running')
+          ) OR EXISTS (
+            SELECT 1 FROM plugin_thread_policy_observations AS observation
+            JOIN plugin_thread_policy_approvals AS approval
+              ON approval.proposal_id = json_extract(observation.receipt_json, '$.proposalId')
+              AND approval.source_command_id = observation.command_id
+              AND approval.thread_id = observation.thread_id
+              AND approval.environment_id = json_extract(observation.payload_json, '$.scope.environmentId')
+              AND approval.project_id = json_extract(observation.payload_json, '$.scope.projectId')
+            WHERE observation.thread_id = ${threadId} AND observation.status = 'processed'
+              AND json_extract(observation.receipt_json, '$.outcome') = 'approval'
+              AND json_extract(observation.receipt_json, '$.commandId') = observation.command_id
+              AND approval.status = 'pending' AND approval.expires_at > ${now}
           )
         `.pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
           if (busy.length > 0) return yield* new ThreadPolicyRefusal({ threadId, reason: "busy" });

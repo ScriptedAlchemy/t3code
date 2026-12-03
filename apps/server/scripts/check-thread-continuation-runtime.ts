@@ -15,6 +15,7 @@ import {
   ThreadId,
   type OrchestrationV2Command,
   type RunId,
+  type ThreadPolicyApprovalRespondRequest,
   type ThreadPolicyBinding,
 } from "@t3tools/contracts";
 import { FeatureDomainPlan } from "@t3tools/plugin-api/feature-domain";
@@ -76,6 +77,8 @@ const threadId = ThreadId.make("thread-continuation-proof-thread");
 const stoppedThreadId = ThreadId.make("thread-continuation-proof-stopped");
 const providerInstanceId = ProviderInstanceId.make("thread-continuation-proof-provider");
 const modelSelection = { instanceId: providerInstanceId, model: "fixture" };
+const policyScopes = ["orchestration:read", "orchestration:operate"];
+const approvalPrincipal = "continuation-proof-user";
 const binding: ThreadPolicyBinding = {
   kind: {
     pluginId: threadContinuationIdentity.pluginId,
@@ -163,7 +166,10 @@ const seedProject = Effect.gen(function* () {
   });
 });
 
-const seedThread = Effect.fn("ThreadContinuationProof.seedThread")(function* (id: ThreadId) {
+const seedThread = Effect.fn("ThreadContinuationProof.seedThread")(function* (
+  id: ThreadId,
+  requireApproval = false,
+) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
   yield* orchestrator.dispatch({
     type: "thread.create",
@@ -178,7 +184,9 @@ const seedThread = Effect.fn("ThreadContinuationProof.seedThread")(function* (id
     interactionMode: "default",
     branch: null,
     worktreePath: null,
-    policySelection: binding,
+    policySelection: requireApproval
+      ? { ...binding, config: { followups: 1, requireApproval: true } }
+      : binding,
   });
   yield* orchestrator.dispatch({
     type: "message.dispatch",
@@ -209,6 +217,131 @@ const settleRun = Effect.fn("ThreadContinuationProof.settleRun")(function* (
   );
   yield* assert("provider-finished-the-expected-run", () => NodeAssert.equal(settledRunId, runId));
   yield* worker.drain();
+});
+
+type PolicyInvocations = () => { readonly routing: number; readonly continuation: number };
+
+const proposeContinuation = Effect.fn("ThreadContinuationProof.proposeContinuation")(function* (
+  id: ThreadId,
+  runId: RunId,
+  invocations: PolicyInvocations,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const ledger = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
+  const domains = yield* DomainStore.DomainStore;
+  const source = yield* ledger.findByRun(id, runId);
+  if (source === null)
+    return yield* new ThreadContinuationProofError({
+      stage: "approval-source",
+      cause: "Missing observation.",
+    });
+  const claim = yield* ledger.claim({
+    observationId: source.observation.observationId,
+    workerId: "emitted-continuation-approval",
+  });
+  if (claim === null)
+    return yield* new ThreadContinuationProofError({
+      stage: "approval-claim",
+      cause: "Missing claim.",
+    });
+  const scope = { environmentId, projectId, threadId: id };
+  const identity = { ...domainIdentity, scope };
+  const before = invocations();
+  const beforeState = yield* domains.inspect(identity);
+  const beforeProjection = yield* orchestrator.getThreadProjection(id);
+  yield* orchestrator.processThreadContinuation(claim);
+  const proposals = yield* orchestrator.listThreadPolicyApprovals({ scope }, policyScopes);
+  const proposal = proposals.find((entry) => entry.sourceCommandId === source.commandId);
+  if (proposal === undefined)
+    return yield* new ThreadContinuationProofError({
+      stage: "approval-capture",
+      cause: "Missing proposal.",
+    });
+  const captured = yield* ledger.get(source.observation.observationId);
+  const state = yield* domains.inspect(identity);
+  const projection = yield* orchestrator.getThreadProjection(id);
+  const replay = yield* orchestrator.processThreadContinuation(claim).pipe(Effect.exit);
+  const scanned = yield* ThreadPolicyContinuationWorker.processOnce("emitted-waiting-approval");
+  const retained = yield* ledger.get(source.observation.observationId);
+  yield* assert("pending-proposal-stays-inert-and-cannot-be-processed-again", () => {
+    NodeAssert.equal(proposal.status, "pending");
+    NodeAssert.equal(Date.parse(proposal.expiresAt) - Date.parse(proposal.requestedAt), 86_400_000);
+    NodeAssert.equal(captured?.status, "processed");
+    NodeAssert.equal(captured?.receipt?.outcome, "approval");
+    if (captured?.receipt?.outcome === "approval")
+      NodeAssert.equal(captured.receipt.proposalId, proposal.id);
+    NodeAssert.deepStrictEqual(state, beforeState);
+    NodeAssert.equal(projection.messages.length, beforeProjection.messages.length);
+    NodeAssert.equal(projection.runs.length, beforeProjection.runs.length);
+    NodeAssert.equal(projection.subagents.length, 0);
+    NodeAssert.equal(Exit.isFailure(replay), true);
+    NodeAssert.equal(scanned, 0);
+    NodeAssert.deepStrictEqual(retained, captured);
+    NodeAssert.deepStrictEqual(invocations(), {
+      routing: before.routing,
+      continuation: before.continuation + 1,
+    });
+  });
+  const response = {
+    scope,
+    proposalId: proposal.id,
+    commandId: CommandId.make(`${source.commandId}:respond`),
+    digest: proposal.digest,
+    decision: "approve",
+  } as const satisfies ThreadPolicyApprovalRespondRequest;
+  return { scope, source, proposal, response };
+});
+
+const approveContinuation = Effect.fn("ThreadContinuationProof.approveContinuation")(function* (
+  review: Effect.Success<ReturnType<typeof proposeContinuation>>,
+  action: "complete" | "continue",
+  invocations: PolicyInvocations,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const ledger = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
+  const domains = yield* DomainStore.DomainStore;
+  const before = invocations();
+  const accepted = yield* orchestrator.respondThreadPolicyApproval(
+    review.response,
+    policyScopes,
+    approvalPrincipal,
+  );
+  const source = yield* ledger.get(review.source.observation.observationId);
+  const projection = yield* orchestrator.getThreadProjection(review.scope.threadId);
+  const identity = { ...domainIdentity, scope: review.scope };
+  const state = yield* domains.inspect(identity);
+  const events = yield* domains.readCommitted(identity);
+  const committed = events.find((entry) => entry.commandId === review.source.commandId);
+  const replay = yield* orchestrator.respondThreadPolicyApproval(
+    review.response,
+    policyScopes,
+    approvalPrincipal,
+  );
+  const recovered = yield* orchestrator.recoverThreadPolicyApproval(
+    review.response,
+    policyScopes,
+    approvalPrincipal,
+  );
+  const unchanged = yield* domains.inspect(identity);
+  yield* assert("approval-commits-the-captured-decision-and-lineage-without-callbacks", () => {
+    NodeAssert.equal(accepted.approval.status, "approved");
+    NodeAssert.equal(source?.receipt?.outcome, action);
+    NodeAssert.equal(source?.receipt?.commandId, review.source.commandId);
+    NodeAssert.equal(source?.receipt?.resultSequence, accepted.sequence);
+    NodeAssert.equal(projection.runs.length, 2);
+    NodeAssert.equal(projection.messages.length, 2);
+    NodeAssert.deepStrictEqual(state?.state, {
+      routed: 1,
+      continued: 1,
+      completed: action === "complete" ? 1 : 0,
+    });
+    NodeAssert.equal(committed?.coreSequence, accepted.sequence);
+    NodeAssert.deepStrictEqual(replay, accepted);
+    NodeAssert.deepStrictEqual(recovered, { status: "committed", ...accepted });
+    NodeAssert.deepStrictEqual(unchanged, state);
+    NodeAssert.deepStrictEqual(invocations(), before);
+  });
+  return source?.receipt?.followupRunId;
 });
 
 const checkThreadContinuationRuntime = Effect.gen(function* () {
@@ -369,8 +502,147 @@ const checkThreadContinuationRuntime = Effect.gen(function* () {
     });
   }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, release, loader))), Effect.scoped);
 
+  const invocations: PolicyInvocations = () =>
+    remote?.policyInvocations() ?? { routing: -1, continuation: -1 };
+  const pending = yield* Effect.gen(function* () {
+    const restoredId = ThreadId.make("thread-continuation-proof:approval-restore");
+    const declinedId = ThreadId.make("thread-continuation-proof:approval-decline");
+    const stoppedId = ThreadId.make("thread-continuation-proof:approval-stop");
+    const propose = Effect.fn("ThreadContinuationProof.seedApproval")(function* (id: ThreadId) {
+      const runId = yield* seedThread(id, true);
+      yield* settleRun(id, runId);
+      return yield* proposeContinuation(id, runId, invocations);
+    });
+    return {
+      restored: yield* propose(restoredId),
+      declined: yield* propose(declinedId),
+      stopped: yield* propose(stoppedId),
+    };
+  }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, release, loader))), Effect.scoped);
+
+  yield* Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const before = invocations();
+    const missing = yield* orchestrator
+      .respondThreadPolicyApproval(pending.restored.response, policyScopes, approvalPrincipal)
+      .pipe(Effect.flip);
+    const retained = yield* orchestrator.listThreadPolicyApprovals(
+      { scope: pending.restored.scope },
+      policyScopes,
+    );
+    const declined = yield* orchestrator.respondThreadPolicyApproval(
+      {
+        ...pending.declined.response,
+        commandId: CommandId.make(`${pending.declined.source.commandId}:decline`),
+        decision: "decline",
+      },
+      policyScopes,
+      approvalPrincipal,
+    );
+    yield* orchestrator.dispatch({
+      type: "thread.stop",
+      commandId: CommandId.make("thread-continuation-proof:approval-stop"),
+      threadId: pending.stopped.scope.threadId,
+    });
+    const stopped = yield* orchestrator.respondThreadPolicyApproval(
+      pending.stopped.response,
+      policyScopes,
+      approvalPrincipal,
+    );
+    const declinedProjection = yield* orchestrator.getThreadProjection(
+      pending.declined.scope.threadId,
+    );
+    const stoppedProjection = yield* orchestrator.getThreadProjection(
+      pending.stopped.scope.threadId,
+    );
+    const scanned = yield* ThreadPolicyContinuationWorker.processOnce(
+      "emitted-approval-code-unavailable",
+    );
+    yield* assert(
+      "pending-continuation-approval-survives-missing-code-with-decline-and-stop",
+      () => {
+        NodeAssert.equal(missing.code, "refused");
+        NodeAssert.equal(missing.refusal?.reason, "unavailable");
+        NodeAssert.equal(retained[0]?.status, "pending");
+        NodeAssert.equal(declined.approval.status, "declined");
+        NodeAssert.equal(stopped.approval.status, "cancelled");
+        NodeAssert.equal(declinedProjection.runs.length, 1);
+        NodeAssert.equal(declinedProjection.messages.length, 1);
+        NodeAssert.equal(stoppedProjection.runs.length, 1);
+        NodeAssert.equal(stoppedProjection.messages.length, 1);
+        NodeAssert.equal(scanned, 0);
+        NodeAssert.deepStrictEqual(invocations(), before);
+      },
+    );
+  }).pipe(
+    Effect.provide(
+      Layer.fresh(
+        runtimeLayer(filename, release, async () => {
+          throw new Error("The proof intentionally removes code while approval is pending.");
+        }),
+      ),
+    ),
+    Effect.scoped,
+  );
+
+  yield* Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const ledger = yield* ThreadPolicyContinuationStore.ThreadPolicyContinuationStore;
+    yield* orchestrator.dispatch({
+      type: "thread.metadata.update",
+      commandId: CommandId.make("thread-continuation-proof:approval-title"),
+      threadId: pending.restored.scope.threadId,
+      title: "A renamed pending continuation review",
+    });
+    const followupRunId = yield* approveContinuation(pending.restored, "continue", invocations);
+    if (followupRunId === undefined)
+      return yield* new ThreadContinuationProofError({
+        stage: "approved-followup",
+        cause: "Missing followup.",
+      });
+    yield* settleRun(pending.restored.scope.threadId, followupRunId);
+    const next = yield* ledger.findByRun(pending.restored.scope.threadId, followupRunId);
+    yield* assert("approved-followup-retains-the-original-continuation-budget", () => {
+      NodeAssert.equal(
+        next?.observation.lineage.originRunId,
+        pending.restored.source.observation.runId,
+      );
+      NodeAssert.equal(next?.observation.lineage.depth, 1);
+      NodeAssert.equal(next?.observation.lineage.maxContinuations, 2);
+    });
+    const completion = yield* proposeContinuation(
+      pending.restored.scope.threadId,
+      followupRunId,
+      invocations,
+    );
+    yield* approveContinuation(completion, "complete", invocations);
+  }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, release, loader))), Effect.scoped);
+
+  yield* Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const domains = yield* DomainStore.DomainStore;
+    const before = invocations();
+    const recovered = yield* orchestrator.recoverThreadPolicyApproval(
+      pending.restored.response,
+      policyScopes,
+      approvalPrincipal,
+    );
+    const scanned = yield* ThreadPolicyContinuationWorker.processOnce("emitted-approved-reopen");
+    const projection = yield* orchestrator.getThreadProjection(pending.restored.scope.threadId);
+    const state = yield* domains.inspect({ ...domainIdentity, scope: pending.restored.scope });
+    yield* assert("reopened-approval-receipts-never-reexecute-policy-work", () => {
+      NodeAssert.equal(recovered.status, "committed");
+      if (recovered.status === "committed") NodeAssert.equal(recovered.approval.status, "approved");
+      NodeAssert.equal(scanned, 0);
+      NodeAssert.equal(projection.messages.length, 2);
+      NodeAssert.equal(projection.runs.length, 2);
+      NodeAssert.deepStrictEqual(state?.state, { routed: 1, continued: 1, completed: 1 });
+      NodeAssert.deepStrictEqual(invocations(), before);
+    });
+  }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, release, loader))), Effect.scoped);
+
   yield* Console.log(
-    "Emitted continuation artifact: actual SDK/Effect identity, durable terminal evidence, missing-code parking and Stop, restored same-thread followup, atomic domain and processed receipts, stable chain lineage, no recursive inbound routing, complete without another message, and no duplicate work after SQLite reopen passed. A fixture provider drove terminal events through orchestration without network or model calls.",
+    "Emitted format 14 continuation artifact passed ordinary continuation, approval capture and recovery, missing-code decline and Stop, restored lineage, and SQLite reopen checks. A fixture provider drove terminal events through orchestration without network or model calls.",
   );
 });
 

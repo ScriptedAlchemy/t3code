@@ -2,6 +2,7 @@ import {
   CommandId,
   PluginOperationScope,
   RunId,
+  ThreadPolicyApproval,
   ThreadPolicyBinding,
   threadPolicyBindingOf,
   threadPolicySummaryOf,
@@ -50,13 +51,35 @@ export interface ContinuationClaim extends ContinuationObservation {
   readonly expiresAt: string;
 }
 
-const ContinuationReceiptSchema = Schema.Struct({
+const ContinuationReadyReceiptSchema = Schema.Struct({
   outcome: Schema.Literals(["complete", "continue", "refused"]),
   commandId: CommandId,
   resultSequence: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
   followupRunId: Schema.optionalKey(RunId),
 });
+const ContinuationApprovalReceiptSchema = Schema.Struct({
+  outcome: Schema.Literal("approval"),
+  commandId: CommandId,
+  resultSequence: ContinuationReadyReceiptSchema.fields.resultSequence,
+  proposalId: ThreadPolicyApproval.fields.id,
+  followupRunId: Schema.optionalKey(Schema.Never),
+});
+const ContinuationReceiptSchema = Schema.Union([
+  ContinuationReadyReceiptSchema,
+  ContinuationApprovalReceiptSchema,
+]);
 export type ContinuationReceipt = typeof ContinuationReceiptSchema.Type;
+type ContinuationReadyReceipt = typeof ContinuationReadyReceiptSchema.Type;
+
+const ContinuationApprovalIdentitySchema = Schema.Struct({
+  observationId: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128)),
+  commandId: CommandId,
+  proposalId: ThreadPolicyApproval.fields.id,
+});
+export type ContinuationApprovalIdentity = typeof ContinuationApprovalIdentitySchema.Type;
+type ApprovedContinuationReceipt = Omit<ContinuationReadyReceipt, "outcome"> & {
+  readonly outcome: "complete" | "continue";
+};
 
 interface ContinuationRecord extends ContinuationObservation {
   readonly status: "pending" | "running" | "processed" | "cancelled" | "failed";
@@ -130,7 +153,18 @@ export class ThreadPolicyContinuationStore extends Context.Service<
     ) => Effect.Effect<boolean, ContinuationStoreError>;
     readonly complete: (
       claim: ContinuationClaim,
-      receipt: ContinuationReceipt,
+      receipt: ContinuationReadyReceipt,
+    ) => Effect.Effect<boolean, ContinuationStoreError>;
+    readonly transferApproval: (
+      claim: ContinuationClaim,
+      input: { readonly proposalId: string; readonly resultSequence: number },
+    ) => Effect.Effect<boolean, ContinuationStoreError>;
+    readonly checkApproval: (
+      input: ContinuationApprovalIdentity,
+    ) => Effect.Effect<"ready" | "blocked" | "stale", ContinuationStoreError>;
+    readonly completeApproval: (
+      input: ContinuationApprovalIdentity,
+      receipt: ApprovedContinuationReceipt,
     ) => Effect.Effect<boolean, ContinuationStoreError>;
     readonly cancelThread: (
       threadId: ThreadId,
@@ -160,6 +194,9 @@ const decodeObservation = Schema.decodeUnknownEffect(
 const encodeObservation = Schema.encodeEffect(Schema.fromJsonString(ContinuationObservationSchema));
 const decodeReceipt = Schema.decodeUnknownEffect(Schema.fromJsonString(ContinuationReceiptSchema));
 const encodeReceipt = Schema.encodeEffect(Schema.fromJsonString(ContinuationReceiptSchema));
+const approvalIdentityCodec = Schema.fromJsonString(ContinuationApprovalIdentitySchema);
+const encodeApprovalIdentity = Schema.encodeEffect(approvalIdentityCodec);
+const decodeApprovalIdentity = Schema.decodeUnknownEffect(approvalIdentityCodec);
 const decodeDeclaration = Schema.decodeUnknownEffect(
   Schema.fromJsonString(FeatureThreadKindDeclaration),
 );
@@ -208,36 +245,37 @@ const make = Effect.gen(function* () {
     WHERE thread_id = candidate.thread_id
   ), 0)`;
   const sourceRun = sql`
-  SELECT 1 FROM orchestration_v2_projection_threads AS thread
-  JOIN projection_projects AS project ON project.project_id = thread.project_id
-  JOIN orchestration_v2_projection_runs AS run
-    ON run.thread_id = thread.thread_id AND run.run_id = candidate.run_id
-  WHERE thread.thread_id = candidate.thread_id
-    AND thread.project_id = json_extract(candidate.payload_json, '$.scope.projectId')
-    AND thread.deleted_at IS NULL AND project.deleted_at IS NULL
-    AND json_extract(thread.payload_json, '$.policyBinding.revision') = candidate.binding_revision
-    AND json_extract(thread.payload_json, '$.policyBinding.kind.pluginId') = json_extract(candidate.payload_json, '$.binding.kind.pluginId')
-    AND json_extract(thread.payload_json, '$.policyBinding.kind.localId') = json_extract(candidate.payload_json, '$.binding.kind.localId')
-    AND json_extract(thread.payload_json, '$.policyBinding.kind.contractVersion') = json_extract(candidate.payload_json, '$.binding.kind.contractVersion')
-    AND json_extract(thread.payload_json, '$.policyBinding.configVersion') = json_extract(candidate.payload_json, '$.binding.configVersion')
-    AND run.ordinal = candidate.run_ordinal
-    AND run.status = json_extract(candidate.payload_json, '$.observation.status')
-    AND json_extract(run.payload_json, '$.activeAttemptId') IS json_extract(candidate.payload_json, '$.observation.attemptId')
-    AND NOT EXISTS (
-      SELECT 1 FROM orchestration_v2_projection_runs AS newer
-      WHERE newer.thread_id = thread.thread_id AND newer.ordinal > run.ordinal
-        AND NOT (newer.status = 'cancelled' AND json_extract(newer.payload_json, '$.startedAt') IS NULL)
-    )
+    SELECT 1 FROM orchestration_v2_projection_threads AS thread
+    JOIN projection_projects AS project ON project.project_id = thread.project_id
+    JOIN orchestration_v2_projection_runs AS run
+      ON run.thread_id = thread.thread_id AND run.run_id = candidate.run_id
+    WHERE thread.thread_id = candidate.thread_id
+      AND thread.project_id = json_extract(candidate.payload_json, '$.scope.projectId')
+      AND json_extract(candidate.payload_json, '$.scope.environmentId') = ${environmentId}
+      AND thread.deleted_at IS NULL AND project.deleted_at IS NULL
+      AND COALESCE(json_extract(thread.payload_json, '$.lineage.relationshipToParent'), '') != 'subagent'
+      AND json_extract(thread.payload_json, '$.policyBinding.revision') = candidate.binding_revision
+      AND json_extract(thread.payload_json, '$.policyBinding.kind.pluginId') = json_extract(candidate.payload_json, '$.binding.kind.pluginId')
+      AND json_extract(thread.payload_json, '$.policyBinding.kind.localId') = json_extract(candidate.payload_json, '$.binding.kind.localId')
+      AND json_extract(thread.payload_json, '$.policyBinding.kind.contractVersion') = json_extract(candidate.payload_json, '$.binding.kind.contractVersion')
+      AND json_extract(thread.payload_json, '$.policyBinding.configVersion') = json_extract(candidate.payload_json, '$.binding.configVersion')
+      AND run.ordinal = candidate.run_ordinal
+      AND run.status = json_extract(candidate.payload_json, '$.observation.status')
+      AND json_extract(run.payload_json, '$.activeAttemptId') IS json_extract(candidate.payload_json, '$.observation.attemptId')
+      AND NOT EXISTS (
+        SELECT 1 FROM orchestration_v2_projection_runs AS newer
+        WHERE newer.thread_id = thread.thread_id AND newer.ordinal > run.ordinal
+          -- A queued turn the user retracted never ran, so it does not supersede the turn before it.
+          AND NOT (newer.status = 'cancelled' AND json_extract(newer.payload_json, '$.startedAt') IS NULL)
+      )
   `;
-  // A queued turn the user retracted never ran, so it does not supersede the turn before it.
+  const sourceIsCurrent = sql`${stopAllowed} AND EXISTS (${sourceRun})`;
   const readiness = (now: string) => sql`
     ${stopAllowed}
     AND EXISTS (
       ${sourceRun}
-        AND json_extract(candidate.payload_json, '$.scope.environmentId') = ${environmentId}
         AND thread.archived_at IS NULL AND project.archived_at IS NULL
         AND COALESCE(json_extract(thread.payload_json, '$.settledOverride'), '') != 'settled'
-        AND COALESCE(json_extract(thread.payload_json, '$.lineage.relationshipToParent'), '') != 'subagent'
         AND (json_extract(thread.payload_json, '$.snoozedUntil') IS NULL
           OR json_extract(thread.payload_json, '$.snoozedUntil') <= ${now})
         AND NOT EXISTS (
@@ -246,7 +284,7 @@ const make = Effect.gen(function* () {
         )
         AND NOT EXISTS (
           SELECT 1 FROM orchestration_v2_projection_turn_items AS item
-          WHERE item.thread_id = thread.thread_id AND item.run_id = run.run_id
+          WHERE item.thread_id = thread.thread_id AND item.run_id = candidate.run_id
             AND item.type = 'run_interrupt_request'
         )
         AND NOT EXISTS (
@@ -261,7 +299,7 @@ const make = Effect.gen(function* () {
           WHERE effect.thread_id = thread.thread_id AND effect.status IN ('pending', 'running')
             AND (effect.effect_type = 'provider-thread.rollback'
               OR (effect.effect_type = 'checkpoint.capture'
-                AND json_extract(effect.payload_json, '$.runId') = run.run_id))
+                AND json_extract(effect.payload_json, '$.runId') = candidate.run_id))
         )
     )
   `;
@@ -271,6 +309,20 @@ const make = Effect.gen(function* () {
     AND candidate.lease_token = ${claim.token} AND candidate.attempt_count = ${claim.attempt}
     AND candidate.lease_expires_at > ${now}
   `;
+  const approvalFence = (input: ContinuationApprovalIdentity) => sql`
+    candidate.observation_id = ${input.observationId}
+    AND candidate.command_id = ${input.commandId} AND candidate.status = 'processed'
+    AND json_extract(candidate.receipt_json, '$.outcome') = 'approval'
+    AND json_extract(candidate.receipt_json, '$.commandId') = ${input.commandId}
+    AND json_extract(candidate.receipt_json, '$.proposalId') = ${input.proposalId}
+  `;
+  const copyApprovalIdentity = (input: ContinuationApprovalIdentity, operation: string) =>
+    encodeApprovalIdentity(input).pipe(
+      Effect.flatMap(decodeApprovalIdentity),
+      Effect.mapError(
+        (cause) => new ContinuationStoreError({ operation, reason: "invalid-input", cause }),
+      ),
+    );
   const readOne = Effect.fn("ThreadPolicyContinuationStore.readOne")(function* (
     rows: ReadonlyArray<ObservationRow>,
   ) {
@@ -282,9 +334,7 @@ const make = Effect.gen(function* () {
         UPDATE plugin_thread_policy_observations AS candidate
         SET status = 'cancelled', lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL,
           completed_at = ${now}, updated_at = ${now}, last_reason = 'stale-source'
-        WHERE candidate.status IN ('pending', 'running') AND (
-          NOT (${stopAllowed}) OR NOT EXISTS (${sourceRun})
-        )
+        WHERE candidate.status IN ('pending', 'running') AND NOT (${sourceIsCurrent})
       `;
   }).pipe(
     Effect.mapError(storageError("reconcile")),
@@ -636,6 +686,102 @@ const make = Effect.gen(function* () {
         return rows.length > 0;
       },
       Effect.mapError(storageError("complete")),
+    ),
+    transferApproval: Effect.fn("ThreadPolicyContinuationStore.transferApproval")(
+      function* (claim, input) {
+        const commandId = claim.commandId;
+        const json = yield* encodeReceipt({
+          outcome: "approval",
+          commandId,
+          proposalId: input.proposalId,
+          resultSequence: input.resultSequence,
+        }).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ContinuationStoreError({
+                operation: "transfer-approval",
+                reason: "invalid-input",
+                cause,
+              }),
+          ),
+        );
+        const now = DateTime.formatIso(yield* DateTime.now);
+        const rows = yield* sql`
+          UPDATE plugin_thread_policy_observations AS candidate SET status = 'processed',
+            lease_owner = NULL, lease_token = NULL, lease_expires_at = NULL, receipt_json = ${json},
+            followup_run_id = NULL, updated_at = ${now}, completed_at = ${now}, last_reason = NULL
+          WHERE ${fence(claim, now)} AND candidate.command_id = ${commandId} AND ${readiness(now)}
+          RETURNING observation_id
+        `;
+        return rows.length > 0;
+      },
+      Effect.mapError(storageError("transfer-approval")),
+    ),
+    checkApproval: Effect.fn("ThreadPolicyContinuationStore.checkApproval")(
+      function* (input) {
+        const request = yield* copyApprovalIdentity(input, "check-approval");
+        const now = DateTime.formatIso(yield* DateTime.now);
+        const rows = yield* sql<{ readonly source_current: number; readonly ready: number }>`
+          SELECT CASE WHEN ${sourceIsCurrent} THEN 1 ELSE 0 END AS source_current,
+            CASE WHEN ${readiness(now)} THEN 1 ELSE 0 END AS ready
+          FROM plugin_thread_policy_observations AS candidate WHERE ${approvalFence(request)}
+        `;
+        const row = rows[0];
+        if (row === undefined || row.source_current === 0) return "stale" as const;
+        return row.ready === 1 ? ("ready" as const) : ("blocked" as const);
+      },
+      Effect.mapError(storageError("check-approval")),
+    ),
+    completeApproval: Effect.fn("ThreadPolicyContinuationStore.completeApproval")(
+      function* (input, receipt) {
+        const request = yield* copyApprovalIdentity(input, "complete-approval");
+        const json = yield* encodeReceipt(receipt).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ContinuationStoreError({
+                operation: "complete-approval",
+                reason: "invalid-input",
+                cause,
+              }),
+          ),
+        );
+        const captured = yield* decodeReceipt(json);
+        if (
+          captured.commandId !== request.commandId ||
+          (captured.outcome !== "complete" && captured.outcome !== "continue") ||
+          (captured.outcome === "continue") !== (captured.followupRunId !== undefined)
+        )
+          return yield* new ContinuationStoreError({
+            operation: "complete-approval",
+            reason: "invalid-input",
+          });
+        const record = yield* readOne(
+          yield* sql<ObservationRow>`
+            SELECT candidate.* FROM plugin_thread_policy_observations AS candidate
+            WHERE ${approvalFence(request)}
+          `,
+        );
+        if (record === null) return false;
+        if (
+          captured.outcome === "continue" &&
+          (record.observation.lineage.depth >= record.observation.lineage.maxContinuations ||
+            captured.followupRunId === record.observation.runId)
+        )
+          return yield* new ContinuationStoreError({
+            operation: "complete-approval",
+            reason: "invalid-input",
+          });
+        const now = DateTime.formatIso(yield* DateTime.now);
+        // EventSink checks readiness before applying the approved run. That run can
+        // itself make the source no longer latest, so finalization keeps only its fence.
+        const rows = yield* sql`
+          UPDATE plugin_thread_policy_observations AS candidate SET receipt_json = ${json},
+            followup_run_id = ${captured.followupRunId ?? null}, updated_at = ${now}, completed_at = ${now}, last_reason = NULL
+          WHERE ${approvalFence(request)} AND ${stopAllowed} RETURNING observation_id
+        `;
+        return rows.length > 0;
+      },
+      Effect.mapError(storageError("complete-approval")),
     ),
     cancelThread: Effect.fn("ThreadPolicyContinuationStore.cancelThread")(
       function* (threadId, reason) {

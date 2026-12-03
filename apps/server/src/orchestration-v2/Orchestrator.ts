@@ -19277,6 +19277,68 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       : { status: "committed" as const, ...result };
   });
 
+  const planThreadContinuation = Effect.fn("OrchestratorV2.planThreadContinuation")(
+    function* (input: {
+      readonly commandId: CommandId;
+      readonly threadId: ThreadId;
+      readonly observation: ThreadPolicyContinuationStore.ContinuationClaim["observation"];
+      readonly prepared: Exclude<
+        ThreadPolicyContinuation.PreparedContinuation,
+        { type: "refused" }
+      >;
+      readonly pin: ThreadPolicyRegistry.ThreadPolicyPin;
+    }) {
+      const { commandId, threadId, observation, prepared, pin } = input;
+      const events = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
+      const effects = yield* Ref.make<Array<PendingOrchestrationEffectV2>>([]);
+      let followupRunId: RunId | undefined;
+      if (prepared.type === "continue") {
+        const current = yield* projectionStore.getThread(threadId);
+        const command: Extract<OrchestrationV2Command, { readonly type: "message.dispatch" }> = {
+          type: "message.dispatch",
+          commandId,
+          threadId,
+          messageId: MessageId.make(`thread-policy-continuation:${observation.observationId}`),
+          text: prepared.text,
+          attachments: [],
+          modelSelection: current.modelSelection,
+          dispatchMode: { type: "queue_after_active" },
+          createdBy: "agent",
+          creationSource: "server",
+        };
+        // The captured continuation owns this follow-up; inbound routing is never invoked.
+        yield* refuseAboveDispatchModeLimit(command, threadId, current);
+        yield* dispatchMessage(command, events, effects);
+        const plannedEvents = yield* Ref.get(events);
+        yield* refuseAboveRuntimeModeCeiling(command, plannedEvents);
+        followupRunId = plannedEvents
+          .flatMap((event) =>
+            event.type === "run.created" && event.threadId === threadId ? [event.payload.id] : [],
+          )
+          .at(0);
+        if (followupRunId === undefined)
+          return yield* new ThreadPolicyRefusal({ threadId, reason: "invalid-decision" });
+      }
+      const plan = prepared.plan;
+      yield* compilePolicyChildOperations({
+        threadId,
+        operations: plan.relatedWorkOperations,
+        supportsInitialRelatedWork: pin.supportsInitialRelatedWork,
+        events,
+        effects,
+      });
+      return {
+        plan,
+        events: [...(yield* Ref.get(events)), ...plan.events],
+        effects: [
+          ...(yield* Ref.get(effects)).map((effect) => ({ ...effect, commandId })),
+          ...plan.effects,
+        ],
+        ...(followupRunId === undefined ? {} : { followupRunId }),
+      };
+    },
+  );
+
   const respondThreadPolicyApproval: OrchestratorV2Shape["respondThreadPolicyApproval"] = Effect.fn(
     "OrchestratorV2.respondThreadPolicyApproval",
   )(function* (input, scopes, principal) {
@@ -19301,13 +19363,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             const commit = Effect.fn("OrchestratorV2.commitApprovalResponse")(function* (
               status: Exclude<ThreadPolicyApproval["status"], "pending">,
               prepared?: {
-                readonly plan: ThreadPolicyRouting.PreparedRouting;
+                readonly plan: DomainPlanner.CompiledDomainPlan;
                 readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
                 readonly effects: ReadonlyArray<PendingOrchestrationEffectV2>;
                 readonly pins: ReadonlyArray<{
                   readonly threadId: ThreadId;
                   readonly pin: ThreadPolicyRegistry.ThreadPolicyPin;
                 }>;
+                readonly continuation?: {
+                  readonly outcome: "complete" | "continue";
+                  readonly followupRunId?: RunId;
+                };
               },
             ) {
               yield* eventSink.commitCommand({
@@ -19320,6 +19386,9 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
                   principal,
                   sourceCommandId: record.sourceCommandId,
                   status,
+                  ...(prepared?.continuation === undefined
+                    ? {}
+                    : { continuation: prepared.continuation }),
                 },
                 ...(prepared === undefined
                   ? {}
@@ -19338,13 +19407,58 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
               return yield* commit("expired");
             if (request.decision === "decline") return yield* commit("declined");
 
-            const prepare = Effect.fn("OrchestratorV2.prepareApprovedRouting")(function* () {
+            const prepare = Effect.fn("OrchestratorV2.prepareApprovedPolicy")(function* () {
               const refuse = (reason: ThreadPolicyRefusal["reason"]) =>
                 new ThreadPolicyRefusal({ threadId, reason });
               const payload = yield* Effect.try({
                 try: () => PolicyApproval.readPayload(record),
                 catch: () => refuse("invalid-decision"),
               });
+              if ("continuation" in payload) {
+                if (threadContinuation === undefined || continuationStore === undefined)
+                  return yield* refuse("unavailable");
+                const revisions = yield* threadContinuation.readRevisions(threadId);
+                const admission = yield* continuationStore.checkApproval(
+                  PolicyApproval.continuationIdentity(record, payload.continuation),
+                );
+                if (admission !== "ready")
+                  return yield* refuse(admission === "blocked" ? "busy" : "stale-decision");
+                const witness = yield* PolicyApproval.readWitness(threadId).pipe(
+                  Effect.provideService(ProjectionStoreV2, projectionStore),
+                );
+                if (witness !== payload.witness) return yield* refuse("stale-decision");
+                if (yield* worktreeSetupTracker.workspaceIsHeld(threadId))
+                  return yield* refuse("busy");
+                const thread = yield* projectionStore.getThread(threadId);
+                const pin = yield* resolveThreadPolicy(threadId, threadPolicyBindingOf(thread));
+                const prepared = yield* threadContinuation.prepare({
+                  pin,
+                  thread,
+                  observation: payload.continuation.request.observation,
+                  commandId: record.sourceCommandId,
+                  coreRevisions: revisions,
+                  approved: payload.continuation,
+                });
+                if (prepared.type === "refused" || prepared.plan.approval !== undefined)
+                  return yield* refuse("invalid-decision");
+                const work = yield* planThreadContinuation({
+                  commandId: record.sourceCommandId,
+                  threadId,
+                  observation: payload.continuation.request.observation,
+                  prepared,
+                  pin,
+                });
+                return {
+                  ...work,
+                  pins: [{ threadId, pin }],
+                  continuation: {
+                    outcome: prepared.type,
+                    ...(work.followupRunId === undefined
+                      ? {}
+                      : { followupRunId: work.followupRunId }),
+                  },
+                };
+              }
               if (!PolicyApproval.supportsSource(payload.command))
                 return yield* refuse("invalid-decision");
               const command = payload.command;
@@ -19483,76 +19597,64 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             if (!pin.isCurrent() || !isCurrent()) return yield* refuse("unavailable");
             if (!(yield* continuationStore.isClaimCurrent(claim)))
               return yield* refuse("stale-decision");
-            const events = yield* Ref.make<Array<OrchestrationV2DomainEvent>>([]);
-            const effects = yield* Ref.make<Array<PendingOrchestrationEffectV2>>([]);
-            let followupRunId: RunId | undefined;
-            if (prepared.type === "continue") {
-              const current = yield* projectionStore.getThread(threadId);
-              const messageId = MessageId.make(
-                `thread-policy-continuation:${claim.observation.observationId}`,
-              );
-              const command: Extract<
-                OrchestrationV2Command,
-                { readonly type: "message.dispatch" }
-              > = {
-                type: "message.dispatch",
-                commandId: claim.commandId,
-                threadId,
-                messageId,
-                text: prepared.text,
-                attachments: [],
-                modelSelection: current.modelSelection,
-                dispatchMode: { type: "queue_after_active" },
-                createdBy: "agent",
-                creationSource: "server",
-              };
-              // Calling the core planner directly intentionally skips inbound routing. There is
-              // one domain decision and one transaction for this source observation.
-              yield* refuseAboveDispatchModeLimit(command, threadId, current);
-              yield* dispatchMessage(command, events, effects);
-              const plannedEvents = yield* Ref.get(events);
-              yield* refuseAboveRuntimeModeCeiling(command, plannedEvents);
-              followupRunId = plannedEvents
-                .flatMap((event) =>
-                  event.type === "run.created" && event.threadId === threadId
-                    ? [event.payload.id]
-                    : [],
-                )
-                .at(0);
-              if (followupRunId === undefined) return yield* refuse("invalid-decision");
-            }
-            const plan = prepared.type === "refused" ? undefined : prepared.plan;
-            if (plan !== undefined) {
-              yield* compilePolicyChildOperations({
-                threadId,
-                operations: plan.relatedWorkOperations,
-                supportsInitialRelatedWork: pin.supportsInitialRelatedWork,
-                events,
-                effects,
-              });
-            }
+            const work =
+              prepared.type === "refused"
+                ? undefined
+                : yield* planThreadContinuation({
+                    commandId: claim.commandId,
+                    threadId,
+                    observation: claim.observation,
+                    prepared,
+                    pin,
+                  });
+            const plan = work?.plan;
+            const proposed = plan?.approval;
+            const approvalProposal =
+              plan === undefined || proposed === undefined
+                ? undefined
+                : yield* Effect.gen(function* () {
+                    if (approvalStore === undefined || !pin.supportsContinuationApprovals)
+                      return yield* refuse("unavailable");
+                    const witness = yield* PolicyApproval.readWitness(threadId).pipe(
+                      Effect.provideService(ProjectionStoreV2, projectionStore),
+                    );
+                    const now = yield* DateTime.now;
+                    const record = yield* Effect.try({
+                      try: () =>
+                        PolicyApproval.createContinuationProposal({
+                          scope: plan.write.scope,
+                          commandId: claim.commandId,
+                          continuation: proposed.capture,
+                          summary: proposed.summary,
+                          witness,
+                          now,
+                        }),
+                      catch: () => refuse("invalid-decision"),
+                    });
+                    return { record, plan, continuationClaim: claim };
+                  });
             const committed = yield* eventSink.commitCommand({
               commandId: claim.commandId,
               threadId,
               commandType: "thread.policy.continue",
               acceptedAt: yield* DateTime.now,
-              ...(plan === undefined ? {} : { domainPlan: plan }),
-              continuation: {
-                claim,
-                outcome: prepared.type,
-                isCurrent,
-                ...(prepared.type === "refused" ? { readSet: prepared.readSet } : {}),
-                ...(followupRunId === undefined ? {} : { followupRunId }),
-              },
               threadPolicyPins: [{ threadId, pin }],
-              events: [...(yield* Ref.get(events)), ...(plan?.events ?? [])],
-              effects: [
-                ...(yield* Ref.get(effects)).map((effect) => ({
-                  ...effect,
-                  commandId: claim.commandId,
-                })),
-                ...(plan?.effects ?? []),
-              ],
+              ...(approvalProposal === undefined
+                ? {
+                    ...(plan === undefined ? {} : { domainPlan: plan }),
+                    continuation: {
+                      claim,
+                      outcome: prepared.type,
+                      isCurrent,
+                      ...(prepared.type === "refused" ? { readSet: prepared.readSet } : {}),
+                      ...(work?.followupRunId === undefined
+                        ? {}
+                        : { followupRunId: work.followupRunId }),
+                    },
+                    events: work?.events ?? [],
+                    effects: work?.effects ?? [],
+                  }
+                : { approvalProposal, events: [], effects: [] }),
             });
             if (
               !committed.committed ||
