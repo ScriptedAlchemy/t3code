@@ -22,7 +22,7 @@ import {
   globalIdleCompaction,
   isSecretReference,
   type SecretReference,
-  type ThreadPolicySelection,
+  type ThreadPolicyDefaultSelection,
   withIdleCompaction,
 } from "@t3tools/contracts";
 import * as Cache from "effect/Cache";
@@ -316,7 +316,7 @@ export class ServerSettingsService extends Context.Service<
 
     readonly getDefaultThreadPolicySelection: (
       projectId: ProjectId | null,
-    ) => Effect.Effect<ThreadPolicySelection | null, ServerSettingsError>;
+    ) => Effect.Effect<ThreadPolicyDefaultSelection, ServerSettingsError>;
 
     readonly updateSettings: (
       patch: ServerSettingsPatch,

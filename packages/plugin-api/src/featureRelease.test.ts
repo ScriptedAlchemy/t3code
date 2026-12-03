@@ -44,6 +44,64 @@ const release: FeaturePluginRelease = {
 };
 
 describe("paired feature release admission", () => {
+  it("requires an explicit selection version and an enabled compatible distribution default", () => {
+    const kind = {
+      localId: "review",
+      contractVersion: "1",
+      configVersion: 1,
+      routing: { type: "builtin", localId: "chat", contractVersion: "1" },
+      continuation: { type: "builtin", localId: "chat", contractVersion: "1" },
+    } as const;
+    const policy = { ...release, format: 7, threadKinds: [kind] };
+    const selected = {
+      kind: { pluginId: policy.pluginId, localId: kind.localId, contractVersion: "1" },
+      configVersion: 1,
+      config: { label: "Distribution review" },
+    };
+    const selection = {
+      format: 2,
+      plugins: [{ enabled: true, release: policy }],
+      defaultThreadPolicySelection: selected,
+    };
+    expect(decodeFeaturePluginSelection(selection)).toEqual(selection);
+    for (const invalid of [
+      { ...selection, format: 1 },
+      { ...selection, plugins: [] },
+      { ...selection, plugins: [{ enabled: false, release: policy }] },
+      { ...selection, defaultThreadPolicySelection: { ...selected, configVersion: 2 } },
+      {
+        ...selection,
+        defaultThreadPolicySelection: {
+          ...selected,
+          kind: { ...selected.kind, contractVersion: "2" },
+        },
+      },
+    ])
+      expect(() => decodeFeaturePluginSelection(invalid)).toThrow();
+  });
+
+  it("accepts the built-in distribution default without a plugin release", () => {
+    const input = {
+      format: 2,
+      plugins: [],
+      defaultThreadPolicySelection: {
+        kind: { pluginId: "t3.chat", localId: "chat", contractVersion: "1" },
+        configVersion: 1,
+        config: {},
+      },
+    };
+    expect(decodeFeaturePluginSelection(input)).toEqual(input);
+    expect(() =>
+      decodeFeaturePluginSelection({
+        ...input,
+        defaultThreadPolicySelection: {
+          ...input.defaultThreadPolicySelection,
+          config: { label: "Unsupported" },
+        },
+      }),
+    ).toThrow();
+  });
+
   it("binds resumable feeds and packaged resources to a format-5 release", () => {
     const domain = {
       localId: "index",

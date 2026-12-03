@@ -28,6 +28,7 @@ on:
         codex/federated-policy-defaults,
         codex/federated-platform-composition,
         codex/federated-policy-approval-visibility,
+        codex/federated-distribution-defaults,
       ]
     paths:
       - .github/workflows/federated-provider-pilot.yml

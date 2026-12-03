@@ -190,6 +190,75 @@ const create = (
 });
 
 it.effect(
+  "applies distribution defaults only when selected and refuses creation if the policy is unavailable",
+  () =>
+    Effect.gen(function* () {
+      const registry = yield* ThreadPolicyRegistry.ThreadPolicyRegistry;
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const distributionSelection = { ...selection, config: { label: "Distribution review" } };
+      yield* registry.configure({
+        format: 2,
+        plugins: [{ enabled: true, release }],
+        defaultThreadPolicySelection: distributionSelection,
+      });
+      const scope = yield* register(declaration);
+      yield* registry.finish;
+      const ordinary = create("distribution-not-selected");
+      yield* orchestrator.dispatch(ordinary);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadPolicy({ threadId: ordinary.threadId })).binding,
+        BUILTIN_CHAT_POLICY_BINDING,
+      );
+
+      yield* settings.updateSettings({ defaultThreadPolicySelection: "distribution" });
+      const inherited = create("distribution-selected");
+      yield* orchestrator.dispatch(inherited);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadPolicy({ threadId: inherited.threadId })).binding,
+        { ...distributionSelection, revision: 1 },
+      );
+      const explicit = create("distribution-explicit", selection);
+      yield* orchestrator.dispatch(explicit);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadPolicy({ threadId: explicit.threadId })).binding,
+        { ...selection, revision: 1 },
+      );
+
+      yield* settings.updateSettings({
+        projectSettingsOverrides: {
+          [inherited.projectId]: { defaultThreadPolicySelection: null },
+        },
+      });
+      const optedOut = create("distribution-project-builtin");
+      yield* orchestrator.dispatch(optedOut);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadPolicy({ threadId: optedOut.threadId })).binding,
+        BUILTIN_CHAT_POLICY_BINDING,
+      );
+      yield* settings.updateSettings({
+        defaultThreadPolicySelection: null,
+        projectSettingsOverrides: {
+          [inherited.projectId]: { defaultThreadPolicySelection: "distribution" },
+        },
+      });
+      const project = create("distribution-project-inherits");
+      yield* orchestrator.dispatch(project);
+      assert.deepEqual(
+        (yield* orchestrator.getThreadPolicy({ threadId: project.threadId })).binding,
+        { ...distributionSelection, revision: 1 },
+      );
+
+      yield* Scope.close(scope, Exit.void);
+      const unavailable = create("distribution-code-missing");
+      const refusal = yield* orchestrator.dispatch(unavailable).pipe(Effect.flip);
+      assert.strictEqual(refusal._tag, "ThreadPolicyRefusal");
+      if (refusal._tag === "ThreadPolicyRefusal") assert.strictEqual(refusal.reason, "unavailable");
+      assert.isNull(yield* orchestrator.getThreadShell(unavailable.threadId));
+    }).pipe(Effect.provide(layerRuntime("thread-policy-distribution-defaults")), Effect.scoped),
+);
+
+it.effect(
   "thread policy defaults preserve precedence, persisted bindings and accepted replay",
   () =>
     Effect.gen(function* () {

@@ -1964,10 +1964,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
       }),
       Effect.flatMap((selection) =>
-        resolveThreadPolicy(command.threadId, {
-          ...(selection ?? BUILTIN_CHAT_POLICY_BINDING),
-          revision: 1,
-        }),
+        ThreadPolicyRegistry.resolveThreadPolicyDefault(selection, threadPolicies).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ThreadPolicyRefusal({
+                threadId: command.threadId,
+                reason: cause.reason === "stale" ? "unavailable" : cause.reason,
+              }),
+          ),
+        ),
       ),
     );
   });
