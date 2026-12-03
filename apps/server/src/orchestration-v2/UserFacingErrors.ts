@@ -16,8 +16,13 @@ const THREAD_POLICY_REFUSAL_MESSAGES: Readonly<Record<ThreadPolicyRefusal["reaso
     "The selected thread policy requires a compatible plugin version. Thread history and Stop remain available.",
   "invalid-config":
     "The selected thread policy configuration is invalid. Correct it before sending another message. Thread history and Stop remain available.",
+  "invalid-decision":
+    "The selected thread policy returned an invalid decision. Update or correct its plugin before sending another message. Thread history and Stop remain available.",
+  refused:
+    "The selected thread policy refused this message. Review its configuration or use a compatible thread kind. Thread history and Stop remain available.",
   "stale-binding":
     "The thread policy changed before this command committed. Refresh the thread and retry with its current selection.",
+  "stale-decision": "The state used by the thread policy changed. Retry the message.",
   busy: "The thread policy cannot change while this thread has unfinished work. Finish or cancel queued and active work, and resolve pending approvals before trying again.",
 };
 

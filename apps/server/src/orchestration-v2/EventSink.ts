@@ -230,6 +230,7 @@ export interface EventSinkV2Shape {
   >;
   readonly commitCommand: (input: {
     readonly policyRequest?: ThreadPolicyRebindRequest;
+    readonly domainPlan?: DomainPlanner.CompiledDomainPlan;
     /** Host-owned registration fences; no plugin callback executes in the transaction. */
     readonly threadPolicyPins?: ReadonlyArray<{
       readonly threadId: ThreadId;
@@ -940,7 +941,11 @@ const layerBase: Layer.Layer<
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
     ) {
       const result = yield* commitThenPublish(
-        [input.threadId, ...projectedThreadIds(input.events)],
+        [
+          input.threadId,
+          ...projectedThreadIds(input.events),
+          ...(input.domainPlan?.write.coreRevisions.map((entry) => entry.threadId) ?? []),
+        ],
         Effect.gen(function* () {
           yield* admitPolicyRequest(input);
           const reserved = yield* commandReceipts.insertIfAbsent({
@@ -960,6 +965,109 @@ const layerBase: Layer.Layer<
           }
 
           yield* checkThreadPolicyPins(input);
+          const domainPlan = input.domainPlan;
+          if (domainPlan !== undefined) {
+            if (featureDomains === undefined)
+              return yield* new DomainStore.DomainError({
+                operation: "commit",
+                reason: "unavailable",
+              });
+            if (
+              domainPlan.write.commandId !== input.commandId ||
+              domainPlan.write.scope.threadId !== input.threadId ||
+              domainPlan.taskClaim !== undefined ||
+              !domainPlan.write.coreRevisions.some((entry) => entry.threadId === input.threadId) ||
+              domainPlan.events.some(
+                (event) => !input.events.some((entry) => entry.id === event.id),
+              ) ||
+              domainPlan.effects.some(
+                (effect) =>
+                  !input.effects.some(
+                    (entry) =>
+                      entry.id === effect.id &&
+                      DomainPlanner.canonicalJson(entry) === DomainPlanner.canonicalJson(effect),
+                  ),
+              )
+            )
+              return yield* new DomainStore.DomainError({
+                operation: "commit",
+                reason: "invalid-input",
+              });
+            if (!domainPlan.isCurrent())
+              return yield* new DomainStore.DomainError({ operation: "commit", reason: "stale" });
+            const createdThreadIds = new Set<ThreadId>();
+            for (const event of input.events) {
+              if (event.type !== "thread.created") continue;
+              if (event.payload.id !== event.threadId || createdThreadIds.has(event.threadId))
+                return yield* new DomainStore.DomainError({
+                  operation: "commit",
+                  reason: "invalid-input",
+                });
+              createdThreadIds.add(event.threadId);
+              const existing = yield* sql`
+                SELECT 1 FROM orchestration_v2_projection_threads
+                WHERE thread_id = ${event.threadId} LIMIT 1
+              `;
+              if (existing.length > 0)
+                return yield* new DomainStore.DomainError({
+                  operation: "commit",
+                  reason: "conflict",
+                });
+            }
+            const previous = yield* featureDomains.check(domainPlan.write);
+            if (previous !== null)
+              return yield* new DomainStore.DomainError({
+                operation: "commit",
+                reason: "command-conflict",
+              });
+            const project = yield* projectStore.get(domainPlan.write.scope.projectId);
+            if (Option.isNone(project))
+              return yield* new DomainStore.DomainError({
+                operation: "commit",
+                reason: "invalid-scope",
+              });
+            for (const { threadId } of domainPlan.write.coreRevisions) {
+              const thread = yield* projectionStore.findThread(threadId);
+              const creation =
+                threadId === input.threadId
+                  ? input.events.find(
+                      (event) => event.type === "thread.created" && event.threadId === threadId,
+                    )
+                  : undefined;
+              const scopedThread =
+                thread ?? (creation?.type === "thread.created" ? creation.payload : null);
+              if (
+                scopedThread === null ||
+                scopedThread.deletedAt !== null ||
+                scopedThread.projectId !== domainPlan.write.scope.projectId
+              )
+                return yield* new DomainStore.DomainError({
+                  operation: "commit",
+                  reason: "invalid-scope",
+                });
+            }
+            for (const effect of domainPlan.effects) {
+              const existing = yield* effectOutbox.get(effect.id);
+              if (Option.isNone(existing)) continue;
+              if (
+                existing.value.request.type !== "plugin.task" ||
+                effect.request.type !== "plugin.task"
+              )
+                return yield* new DomainStore.DomainError({
+                  operation: "task-key",
+                  reason: "command-conflict",
+                });
+              const { releaseId: _oldRelease, ...oldRequest } = existing.value.request;
+              const { releaseId: _newRelease, ...newRequest } = effect.request;
+              if (
+                DomainPlanner.canonicalJson(oldRequest) !== DomainPlanner.canonicalJson(newRequest)
+              )
+                return yield* new DomainStore.DomainError({
+                  operation: "task-key",
+                  reason: "command-conflict",
+                });
+            }
+          }
           // Domain task commits do not hold the orchestrator's thread lock. Recheck
           // owned work in this transaction before a binding change can commit.
           for (const event of input.events) {
@@ -1033,6 +1141,12 @@ const layerBase: Layer.Layer<
             );
           }
           const outcomes = yield* applyStoredEvents(storedEvents);
+          const domainCancelled =
+            domainPlan === undefined || featureDomains === undefined
+              ? []
+              : yield* featureDomains.cancelOwnedWork(domainPlan.write);
+          if (domainPlan !== undefined && featureDomains !== undefined)
+            yield* featureDomains.persist(domainPlan.write, sequence);
           yield* effectOutbox.enqueue(input.effects);
           const receipt: CommandReceiptStore.CommandReceiptV2 = {
             commandId: input.commandId,
@@ -1060,6 +1174,7 @@ const layerBase: Layer.Layer<
           }
           const cancelledEffectIds = [
             ...featureCancelled,
+            ...domainCancelled,
             ...(input.cancelUnsettledEffects === undefined
               ? []
               : yield* effectOutbox.cancelUnsettled({
@@ -1068,6 +1183,8 @@ const layerBase: Layer.Layer<
                 })),
           ];
           yield* checkThreadPolicyPins(input, true);
+          if (domainPlan !== undefined && !domainPlan.isCurrent())
+            return yield* new DomainStore.DomainError({ operation: "commit", reason: "stale" });
           return { receipt, storedEvents, outcomes, committed: true as const, cancelledEffectIds };
         }),
         (result) =>
@@ -1078,9 +1195,14 @@ const layerBase: Layer.Layer<
             }
             if (result.committed) yield* publishStoredEvents(result.storedEvents, result.outcomes);
           }),
-        input.threadPolicyPins === undefined
-          ? undefined
-          : (result) => (result.committed ? threadPolicyGenerationRefusal(input) : undefined),
+        (result) => {
+          if (!result.committed) return undefined;
+          const policyRefusal = threadPolicyGenerationRefusal(input);
+          if (policyRefusal !== undefined) return policyRefusal;
+          return input.domainPlan !== undefined && !input.domainPlan.isCurrent()
+            ? new DomainStore.DomainError({ operation: "commit", reason: "stale" })
+            : undefined;
+        },
       );
       return {
         receipt: result.receipt,

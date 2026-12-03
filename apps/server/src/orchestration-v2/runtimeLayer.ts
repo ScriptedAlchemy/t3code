@@ -4,6 +4,7 @@ import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Layer from "effect/Layer";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
+import * as ThreadPolicyRouting from "../plugins/ThreadPolicyRouting.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -133,6 +134,9 @@ export const layerEventSink = EventSink.layerFromStoresWithFeatures.pipe(
 );
 export const layerDomainCommit = DomainCommit.layer.pipe(
   Layer.provide(Layer.mergeAll(layerFeatureDomainRegistries, layerStores, layerEventSink)),
+);
+const layerThreadPolicyRouting = ThreadPolicyRouting.layer.pipe(
+  Layer.provide(Layer.merge(layerFeatureDomainRegistries, layerStores)),
 );
 const layerProjectionMaintenanceProvided = ProjectionMaintenance.layer.pipe(
   Layer.provide(layerStores),
@@ -281,6 +285,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
       layerThreadPolicyRegistry,
+      layerThreadPolicyRouting,
       layerCheckpointServiceProvided,
       CommandPolicy.layer,
       layerStores,

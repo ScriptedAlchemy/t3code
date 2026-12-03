@@ -30,7 +30,7 @@ export const FeatureToolDeclaration = Schema.Struct({
 export type FeatureToolDeclaration = typeof FeatureToolDeclaration.Type;
 
 export const FeaturePluginRelease = Schema.Struct({
-  format: Schema.Literals([1, 2, 3, 4, 5, 6, 7]),
+  format: Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8]),
   pluginId: ProviderPluginRelease.fields.pluginId,
   releaseId: ProviderPluginRelease.fields.releaseId,
   hostApiVersion: ProviderPluginRelease.fields.hostApiVersion,
@@ -158,6 +158,13 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
       if (ids.has(kind.localId))
         throw new Error("A feature declares a thread kind more than once.");
       ids.add(kind.localId);
+      const routing = kind.routing;
+      if (routing.type === "plugin") {
+        if (release.format < 8)
+          throw new Error("Feature routing hooks require manifest format 8 or later.");
+        if (!release.domains?.some((domain) => domain.localId === routing.domainId))
+          throw new Error("A feature routing hook requires its declared domain.");
+      }
     }
   }
   if (release.contexts !== undefined) {
@@ -230,6 +237,14 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
       validateFeatureDomainDeclaration(domain);
       if (ids.has(domain.localId)) throw new Error("A feature release declares a domain twice.");
       ids.add(domain.localId);
+      if (
+        domain.commands.length === 0 &&
+        (release.format < 8 ||
+          !release.threadKinds?.some(
+            (kind) => kind.routing.type === "plugin" && kind.routing.domainId === domain.localId,
+          ))
+      )
+        throw new Error("A commandless feature domain requires a format 8 routing hook.");
     }
     if (release.state !== undefined) validateFeatureStateDeclaration(release.state);
     return;

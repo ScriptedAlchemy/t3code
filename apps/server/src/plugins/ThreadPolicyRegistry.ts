@@ -5,7 +5,10 @@ import {
 } from "@t3tools/contracts";
 import type { FeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
 import {
+  FeatureThreadRoutingDecision,
+  FeatureThreadRoutingInput,
   validateFeatureThreadKindImplementation,
+  type FeatureThreadRoutingRequest,
   type FeatureThreadKindDeclaration,
   type FeatureThreadKindImplementation,
 } from "@t3tools/plugin-api/feature-thread-policy";
@@ -14,6 +17,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Predicate from "effect/Predicate";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
@@ -23,6 +27,15 @@ export interface ThreadPolicyPin {
   readonly releaseId: string;
   readonly generation: string;
   readonly isCurrent: () => boolean;
+  readonly routing?: {
+    readonly declaration: Extract<
+      FeatureThreadKindDeclaration["routing"],
+      { readonly type: "plugin" }
+    >;
+    readonly decide: (
+      request: FeatureThreadRoutingRequest,
+    ) => Effect.Effect<FeatureThreadRoutingDecision, ThreadPolicyDecisionError>;
+  };
 }
 
 interface ThreadKindRegistration {
@@ -65,6 +78,24 @@ export class ThreadPolicyRegistryError extends Schema.TaggedError<
   reason: Schema.Literals(["duplicate", "closed", "undeclared", "incompatible"]),
 }) {}
 
+class ThreadPolicyDecisionError extends Schema.TaggedError<
+  ThreadPolicyDecisionError,
+  { readonly brand: unique symbol }
+>()("ThreadPolicyDecisionError", {
+  reason: Schema.Literals(["unavailable", "invalid-input", "invalid-decision"]),
+}) {
+  override get message(): string {
+    switch (this.reason) {
+      case "unavailable":
+        return "The selected thread policy is unavailable.";
+      case "invalid-input":
+        return "The thread policy input is invalid.";
+      case "invalid-decision":
+        return "The selected thread policy returned an invalid decision.";
+    }
+  }
+}
+
 export class ThreadPolicyRegistry extends Context.Service<
   ThreadPolicyRegistry,
   {
@@ -88,12 +119,31 @@ const encodeBinding = Schema.encodeSync(bindingCodec);
 const decodeBinding = Schema.decodeSync(bindingCodec);
 const decodeJson = Schema.decodeUnknownResult(PluginOperationJson);
 const sameJson = Schema.toEquivalence(PluginOperationJson);
+const routingInputCodec = Schema.fromJsonString(FeatureThreadRoutingInput);
+const decodeRoutingInput = Schema.decodeUnknownResult(FeatureThreadRoutingInput, {
+  onExcessProperty: "error",
+});
+const encodeRoutingInput = Schema.encodeResult(routingInputCodec);
+const decodeRoutingInputJson = Schema.decodeResult(routingInputCodec);
+const routingDecisionCodec = Schema.fromJsonString(FeatureThreadRoutingDecision);
+const decodeRoutingDecision = Schema.decodeUnknownResult(FeatureThreadRoutingDecision, {
+  onExcessProperty: "error",
+});
+const encodeRoutingDecision = Schema.encodeResult(routingDecisionCodec);
+const decodeRoutingDecisionJson = Schema.decodeResult(routingDecisionCodec);
 
 function freezeJson(value: unknown): void {
   if (value === null || typeof value !== "object") return;
   for (const nested of Object.values(value)) freezeJson(nested);
   Object.freeze(value);
 }
+
+const copyDeclaration = (declaration: FeatureThreadKindDeclaration): FeatureThreadKindDeclaration =>
+  Object.freeze({
+    ...declaration,
+    routing: Object.freeze({ ...declaration.routing }),
+    continuation: Object.freeze({ ...declaration.continuation }),
+  });
 
 const copyBinding = Effect.fn("ThreadPolicyRegistry.copyBinding")((binding: ThreadPolicyBinding) =>
   Effect.try({
@@ -171,11 +221,69 @@ const make = Effect.gen(function* () {
       return yield* new ThreadPolicyResolutionError({ reason: "invalid-config" });
     if (!registration.isCurrent())
       return yield* new ThreadPolicyResolutionError({ reason: "unavailable" });
+    const routingDeclaration = registration.implementation.declaration.routing;
+    const routing =
+      routingDeclaration.type === "builtin"
+        ? undefined
+        : Object.freeze({
+            declaration: Object.freeze({ ...routingDeclaration }),
+            decide: Effect.fn("ThreadPolicyRegistry.decideRouting")(function* (
+              request: FeatureThreadRoutingRequest,
+            ) {
+              if (!registration.isCurrent())
+                return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
+              const input = yield* Effect.try({
+                try: () =>
+                  decodeRoutingInput({ ...request, binding }).pipe(
+                    Result.flatMap(encodeRoutingInput),
+                    Result.flatMap(decodeRoutingInputJson),
+                  ),
+                catch: () => new ThreadPolicyDecisionError({ reason: "invalid-input" }),
+              }).pipe(
+                Effect.flatMap(Effect.fromResult),
+                Effect.mapError(() => new ThreadPolicyDecisionError({ reason: "invalid-input" })),
+              );
+              if (
+                input.parent.threadId !== input.snapshot.scope.threadId ||
+                input.snapshot.pluginId !== binding.kind.pluginId ||
+                input.snapshot.domainId !== routingDeclaration.domainId ||
+                new Set(input.revisions.map((entry) => entry.threadId)).size !==
+                  input.revisions.length ||
+                !input.revisions.some((entry) => entry.threadId === input.parent.threadId)
+              )
+                return yield* new ThreadPolicyDecisionError({ reason: "invalid-input" });
+              freezeJson(input);
+              const decision = yield* Effect.try({
+                try: () => {
+                  const output: unknown = registration.implementation.routing!(input);
+                  if (Predicate.isPromise(output)) {
+                    void output.catch(() => undefined);
+                    throw new Error("Thread routing decisions must be synchronous.");
+                  }
+                  return decodeRoutingDecision(output).pipe(
+                    Result.flatMap(encodeRoutingDecision),
+                    Result.flatMap(decodeRoutingDecisionJson),
+                  );
+                },
+                catch: () => new ThreadPolicyDecisionError({ reason: "invalid-decision" }),
+              }).pipe(
+                Effect.flatMap(Effect.fromResult),
+                Effect.mapError(
+                  () => new ThreadPolicyDecisionError({ reason: "invalid-decision" }),
+                ),
+              );
+              if (!registration.isCurrent())
+                return yield* new ThreadPolicyDecisionError({ reason: "unavailable" });
+              freezeJson(decision);
+              return decision;
+            }),
+          });
     return Object.freeze({
       binding,
       releaseId: registration.releaseId,
       generation: registration.generation,
       isCurrent: registration.isCurrent,
+      ...(routing === undefined ? {} : { routing }),
     });
   });
 
@@ -192,7 +300,7 @@ const make = Effect.gen(function* () {
             key,
             Object.freeze({
               releaseId: release.releaseId,
-              declaration,
+              declaration: copyDeclaration(declaration),
             }),
           );
         }
@@ -208,7 +316,7 @@ const make = Effect.gen(function* () {
       const declared = declarations.get(key);
       if (declared === undefined || declared.releaseId !== input.releaseId)
         return yield* new ThreadPolicyRegistryError({ reason: "undeclared" });
-      yield* Effect.try({
+      const implementation = yield* Effect.try({
         try: () =>
           validateFeatureThreadKindImplementation(input.implementation, declared.declaration),
         catch: () => new ThreadPolicyRegistryError({ reason: "incompatible" }),
@@ -216,6 +324,7 @@ const make = Effect.gen(function* () {
       let live = true;
       const registration: ThreadKindRegistration = Object.freeze({
         ...input,
+        implementation: Object.freeze({ ...implementation, declaration: declared.declaration }),
         isCurrent: () =>
           live &&
           input.isCurrent() &&
@@ -233,8 +342,8 @@ const make = Effect.gen(function* () {
       if (registrations.has(key))
         return yield* new ThreadPolicyRegistryError({ reason: "duplicate" });
       validators.set(registration, {
-        decode: Schema.decodeUnknownResult(input.implementation.config),
-        encode: Schema.encodeResult(input.implementation.config),
+        decode: Schema.decodeUnknownResult(implementation.config),
+        encode: Schema.encodeResult(implementation.config),
       });
       registrations.set(key, registration);
     }),
