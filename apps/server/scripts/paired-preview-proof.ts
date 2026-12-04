@@ -52,7 +52,7 @@ export const checkPairedViewer = Effect.fn("checkPairedViewer")(function* (
 ) {
   const registry = yield* FeaturePreviews.FeaturePreviews;
   const database = yield* SqlClient.SqlClient;
-  const config = ServerConfig.layerTest(directory, { prefix: "preview-pairing-" });
+  const config = ServerConfig.layerTest(directory, directory);
   const authLayer = Auth.layer.pipe(
     Layer.provideMerge(ManagedPolicy.layerTest()),
     Layer.provideMerge(Layer.succeed(SqlClient.SqlClient, database)),
