@@ -51,7 +51,13 @@ function GraphPanel({
   readRevisionFile,
   revealLocation,
   onGraphReady,
-}: ReviewLayoutProps & { onGraphReady: (ready: boolean) => void }) {
+  expanded,
+  toggleCanvas,
+}: ReviewLayoutProps & {
+  onGraphReady: (ready: boolean) => void;
+  expanded: boolean;
+  toggleCanvas: () => void;
+}) {
   const titleId = useId();
   const picker = useRef<HTMLInputElement>(null);
   const request = useRef<AbortController | null>(null);
@@ -141,41 +147,58 @@ function GraphPanel({
   }
 
   return (
-    <section className={styles.panel} aria-labelledby={titleId}>
+    <section className={styles.panel} aria-label="PR Lens">
       <header className={styles.header}>
-        <h2 id={titleId}>PR Lens</h2>
+        <div>
+          <small className={styles.eyebrow}>PR Lens</small>
+          <h2 id={titleId}>{state.status === "ready" ? state.graph.doc.title : "Review map"}</h2>
+        </div>
         <div className={styles.actions}>
-          {prepareAgentRequest && baseBranch && headOid && !commitOid && (
-            <button
-              type="button"
-              onClick={() =>
-                prepareAgentRequest(
-                  [
-                    `Generate a PR Lens map for this review: ${JSON.stringify({ url, baseBranch, headOid })}.`,
-                    "Use the upstream PR Lens agent workflow: read `npx @coldtea/pr-lens-cli@0.15.3 skill` and `skill references`. Analyze the real diff between the PR merge base and the specified head, including renames. If the revision is unavailable, report that rather than mapping the current checkout.",
-                    "Write a GraphDoc with the actual revisions, source citations, scoped views, and a walkthrough explaining the important changes. Validate it with `npx @coldtea/pr-lens-cli@0.15.3 validate <file>` and correct any errors. Return the validated JSON as a downloadable file for Open graph. Do not change the reviewed branch, publish a canvas, or post to the forge.",
-                  ].join("\n\n"),
-                )
-              }
-            >
-              Generate map with agent…
+          {state.status === "ready" && (
+            <button type="button" onClick={toggleCanvas}>
+              {expanded ? "Return to sidebar" : "Expand canvas"}
             </button>
           )}
-          {canReadRevision && (
-            <button type="button" onClick={loadFromRevision}>
-              Load from revision
-            </button>
-          )}
-          <button type="button" onClick={() => picker.current?.click()}>
-            Open graph…
-          </button>
-          <input
-            ref={picker}
-            type="file"
-            accept=".json,application/json"
-            hidden
-            onChange={openLocalGraph}
-          />
+          <details
+            className={styles.sources}
+            key={state.status === "ready" ? "map" : "setup"}
+            open={state.status !== "ready"}
+          >
+            <summary>Graph options</summary>
+            <div className={styles.actions}>
+              {prepareAgentRequest && baseBranch && headOid && !commitOid && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    prepareAgentRequest(
+                      [
+                        `Generate a PR Lens map for this review: ${JSON.stringify({ url, baseBranch, headOid })}.`,
+                        "Use the upstream PR Lens agent workflow: read `npx @coldtea/pr-lens-cli@0.15.3 skill` and `skill references`. Analyze the real diff between the PR merge base and the specified head, including renames. If the revision is unavailable, report that rather than mapping the current checkout.",
+                        "Write a GraphDoc with the actual revisions, source citations, scoped views, and a walkthrough explaining the important changes. Validate it with `npx @coldtea/pr-lens-cli@0.15.3 validate <file>` and correct any errors. Return the validated JSON as a downloadable file for Open graph. Do not change the reviewed branch, publish a canvas, or post to the forge.",
+                      ].join("\n\n"),
+                    )
+                  }
+                >
+                  Generate map with agent…
+                </button>
+              )}
+              {canReadRevision && (
+                <button type="button" onClick={loadFromRevision}>
+                  Load from revision
+                </button>
+              )}
+              <button type="button" onClick={() => picker.current?.click()}>
+                Open graph…
+              </button>
+              <input
+                ref={picker}
+                type="file"
+                accept=".json,application/json"
+                hidden
+                onChange={openLocalGraph}
+              />
+            </div>
+          </details>
         </div>
       </header>
       {state.status === "idle" && (
@@ -251,65 +274,35 @@ function ReviewDiagrams({
           This graph names another source revision. File jumps are available without line positions.
         </p>
       )}
-      {graph.lenses.length > 1 && (
-        <div className={styles.actions} role="group" aria-label="Diagrams">
-          {graph.lenses.map((entry) => (
-            <button
-              key={entry}
-              type="button"
-              aria-pressed={entry === lens}
-              onClick={() => {
-                setStepIndex(null);
-                setSelected(entry);
-              }}
-            >
-              {lensLabels[entry]}
+      <div className={styles.tools}>
+        {graph.lenses.length > 1 && (
+          <div className={styles.actions} role="group" aria-label="Diagrams">
+            {graph.lenses.map((entry) => (
+              <button
+                key={entry}
+                type="button"
+                aria-pressed={entry === lens}
+                onClick={() => {
+                  setStepIndex(null);
+                  setSelected(entry);
+                }}
+              >
+                {lensLabels[entry]}
+              </button>
+            ))}
+          </div>
+        )}
+        {diagram && (
+          <div className={styles.actions} role="group" aria-label="Diagram size">
+            <button type="button" aria-pressed={!actualSize} onClick={() => setActualSize(false)}>
+              Fit to width
             </button>
-          ))}
-        </div>
-      )}
-      {steps.length > 0 && (
-        <nav
-          className={styles.tour}
-          aria-label="Walkthrough"
-          onScroll={(event) => {
-            const nav = event.currentTarget;
-            const first = nav.firstElementChild;
-            const second = first?.nextElementSibling;
-            if (!first || !second) return;
-            const stride = second.getBoundingClientRect().left - first.getBoundingClientRect().left;
-            if (stride)
-              setStepIndex(
-                Math.min(steps.length - 1, Math.max(0, Math.round(nav.scrollLeft / stride))),
-              );
-          }}
-        >
-          {steps.map((entry, index) => (
-            <button
-              type="button"
-              key={entry.id}
-              aria-current={index === stepIndex ? "step" : undefined}
-              onClick={(event) => {
-                setStepIndex(index);
-                event.currentTarget.scrollIntoView({ block: "nearest", inline: "start" });
-              }}
-            >
-              {index + 1}. {entry.heading}
+            <button type="button" aria-pressed={actualSize} onClick={() => setActualSize(true)}>
+              Actual size
             </button>
-          ))}
-        </nav>
-      )}
-      {step && <p className={styles.note}>{step.body}</p>}
-      {diagram && (
-        <div className={styles.actions} role="group" aria-label="Diagram size">
-          <button type="button" aria-pressed={!actualSize} onClick={() => setActualSize(false)}>
-            Fit to width
-          </button>
-          <button type="button" aria-pressed={actualSize} onClick={() => setActualSize(true)}>
-            Actual size
-          </button>
-        </div>
-      )}
+          </div>
+        )}
+      </div>
       {diagram && lens ? (
         <div
           className={styles.diagram}
@@ -348,22 +341,62 @@ function ReviewDiagrams({
           This diagram could not be drawn.
         </p>
       )}
-      {graph.doc.summary && <p className={styles.note}>{graph.doc.summary}</p>}
-      {anchors.length > 0 &&
-        (revealLocation ? (
-          <SourceLocations
-            key={lens}
-            anchors={anchors}
-            tools={tools}
-            trust={trust}
-            reveal={jumps.reveal}
-          />
-        ) : (
-          <p className={styles.note}>Source jumps require a newer T3 Code host.</p>
-        ))}
-      <p className={styles.note} role="status">
-        {jumps.notice}
-      </p>
+      <footer className={styles.legend}>
+        {steps.length > 0 && (
+          <small className={styles.eyebrow}>
+            Walkthrough · {stepIndex === null ? "Overview" : `${stepIndex + 1} / ${steps.length}`}
+          </small>
+        )}
+        {steps.length > 0 && (
+          <nav
+            className={styles.tour}
+            aria-label="Walkthrough"
+            onScroll={(event) => {
+              const nav = event.currentTarget;
+              const first = nav.firstElementChild;
+              const second = first?.nextElementSibling;
+              if (!first || !second) return;
+              const stride =
+                second.getBoundingClientRect().left - first.getBoundingClientRect().left;
+              if (stride)
+                setStepIndex(
+                  Math.min(steps.length - 1, Math.max(0, Math.round(nav.scrollLeft / stride))),
+                );
+            }}
+          >
+            {steps.map((entry, index) => (
+              <button
+                type="button"
+                key={entry.id}
+                aria-current={index === stepIndex ? "step" : undefined}
+                onClick={(event) => {
+                  setStepIndex(index);
+                  event.currentTarget.scrollIntoView({ block: "nearest", inline: "start" });
+                }}
+              >
+                {index + 1}. {entry.heading}
+              </button>
+            ))}
+          </nav>
+        )}
+
+        <p className={styles.note}>{step?.body ?? graph.doc.summary}</p>
+        {anchors.length > 0 &&
+          (revealLocation ? (
+            <SourceLocations
+              key={lens}
+              anchors={anchors}
+              tools={tools}
+              trust={trust}
+              reveal={jumps.reveal}
+            />
+          ) : (
+            <p className={styles.note}>Source jumps require a newer T3 Code host.</p>
+          ))}
+        <p className={styles.note} role="status">
+          {jumps.notice}
+        </p>
+      </footer>
     </>
   );
 }
@@ -481,12 +514,53 @@ function ReviewWorkspace(props: ReviewLayoutProps) {
     setOpened(null);
     origin.current?.focus({ preventScroll: true });
   }
+  const canvas = useRef<HTMLDialogElement>(null);
+  const [expanded, setExpanded] = useState(false);
+  function setCanvas(full: boolean) {
+    const el = canvas.current;
+    if (!el || full === el.matches(":modal")) return;
+    // Promote the same mounted workspace: remounting the host diff would lose its selection and scroll.
+    el.close();
+    if (full) el.showModal();
+    else el.show();
+    setExpanded(full);
+  }
   const inspecting = ready && opened !== null;
   return (
-    <div className={styles.layout} data-map={ready || undefined}>
+    <dialog
+      ref={canvas}
+      open
+      aria-label="PR Lens workspace"
+      className={styles.layout}
+      data-map={ready || undefined}
+      onKeyDown={(event) => {
+        if (event.key === "Escape" && expanded && !event.defaultPrevented) {
+          event.stopPropagation();
+          event.preventDefault();
+          if (inspecting) dismiss();
+          else setCanvas(false);
+        }
+      }}
+      onCancel={(event) => {
+        event.preventDefault();
+        if (inspecting) dismiss();
+        else setCanvas(false);
+      }}
+    >
       <GraphPanel
         {...props}
+        prepareAgentRequest={
+          props.prepareAgentRequest
+            ? (prompt) => {
+                setCanvas(false);
+                props.prepareAgentRequest?.(prompt);
+              }
+            : undefined
+        }
+        expanded={expanded}
+        toggleCanvas={() => setCanvas(!expanded)}
         onGraphReady={(value) => {
+          if (value) setCanvas(true);
           setReady(value);
           setOpened(null);
         }}
@@ -510,6 +584,7 @@ function ReviewWorkspace(props: ReviewLayoutProps) {
         inert={ready && !inspecting}
         onKeyDown={(event) => {
           if (inspecting && event.key === "Escape") {
+            event.preventDefault();
             event.stopPropagation();
             dismiss();
           }
@@ -525,7 +600,7 @@ function ReviewWorkspace(props: ReviewLayoutProps) {
         )}
         {props.children}
       </div>
-    </div>
+    </dialog>
   );
 }
 
