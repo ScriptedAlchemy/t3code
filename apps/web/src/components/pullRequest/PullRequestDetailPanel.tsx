@@ -87,6 +87,7 @@ import { RelativeTime } from "~/components/RelativeTime";
 import { useUiStateStore } from "~/uiStateStore";
 
 import { BackgroundThreadContext } from "../chat/backgroundThread";
+import { useHideTestFiles } from "../diffs/useHideTestFiles";
 import { Alert, AlertAction, AlertDescription } from "../ui/alert";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -410,6 +411,7 @@ export function PullRequestDetailPanel({
 }) {
   const gt = useGT();
   const resolve = useMessages();
+  const [hideTestFiles] = useHideTestFiles();
   const environmentConfigs = useServerConfigs();
   const projects = useProjects();
   const project = projects.find(
@@ -1820,6 +1822,7 @@ export function PullRequestDetailPanel({
                       reference={reference}
                       additions={detail.additions}
                       deletions={detail.deletions}
+                      excludeTestFiles={hideTestFiles}
                       className="shrink-0 font-mono text-2xs"
                       eager
                     />
@@ -1938,6 +1941,7 @@ export function PullRequestDetailPanel({
                     reference={reference}
                     additions={detail.additions}
                     deletions={detail.deletions}
+                    excludeTestFiles={hideTestFiles}
                     className="shrink-0 font-mono text-xs"
                     eager
                   />

@@ -13909,5 +13909,8 @@
   "27d76249d09eb69f": "Review guide ready",
   "faa3bb26abb39c93": "Review guide failed",
   "b7df38b7d8792d78": "Open guide",
-  "9e91e9a77b664e4e": "Could not start a review guide"
+  "9e91e9a77b664e4e": "Could not start a review guide",
+  "3b62dae7c0598175": "Total without test files",
+  "cf05c731ad94d2d0": "Test files excluded",
+  "c344cb5479025485": "Test line counts unavailable. Showing full totals."
 }

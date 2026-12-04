@@ -13901,5 +13901,8 @@
   "27d76249d09eb69f": "Guide de revue prêt",
   "faa3bb26abb39c93": "Échec du guide de revue",
   "b7df38b7d8792d78": "Ouvrir le guide",
-  "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue"
+  "9e91e9a77b664e4e": "Impossible de démarrer un guide de revue",
+  "3b62dae7c0598175": "Total sans les fichiers de test",
+  "cf05c731ad94d2d0": "Fichiers de test exclus",
+  "c344cb5479025485": "Le nombre de lignes de test est indisponible. Le total complet est affiché."
 }

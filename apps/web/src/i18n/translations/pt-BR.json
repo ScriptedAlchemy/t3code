@@ -13901,5 +13901,8 @@
   "27d76249d09eb69f": "Guia de revisão pronto",
   "faa3bb26abb39c93": "O guia de revisão falhou",
   "b7df38b7d8792d78": "Abrir guia",
-  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão"
+  "9e91e9a77b664e4e": "Não foi possível iniciar um guia de revisão",
+  "3b62dae7c0598175": "Total sem arquivos de teste",
+  "cf05c731ad94d2d0": "Arquivos de teste excluídos",
+  "c344cb5479025485": "A contagem de linhas de teste está indisponível. Exibindo o total completo."
 }
