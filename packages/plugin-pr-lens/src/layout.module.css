@@ -82,9 +82,30 @@
   border-radius: 0.375rem;
 }
 
+.stage {
+  position: relative;
+  width: fit-content;
+}
+
 .diagram img {
   display: block;
   max-width: none;
+}
+
+/* Transparent hit areas over the inert picture; the ring is the only thing they paint. */
+.target {
+  position: absolute;
+  padding: 0;
+  border: 0;
+  border-radius: 0.5rem;
+  background: transparent;
+  cursor: pointer;
+}
+
+.target:hover,
+.target:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
 }
 
 .panel summary {

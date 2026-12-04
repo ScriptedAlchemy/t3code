@@ -21,7 +21,7 @@ export default defineConfig(async (environment) => {
     },
     test: {
       name: "host-context-federation",
-      include: ["test/host-context-ui.browser.test.tsx"],
+      include: ["test/host-context-ui.browser.test.tsx", "test/pr-lens-ui.browser.test.tsx"],
       setupFiles: ["./test/browserSetup.ts"],
       hookTimeout: 15_000,
       testTimeout: 15_000,

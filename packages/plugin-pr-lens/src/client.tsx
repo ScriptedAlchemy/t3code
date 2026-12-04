@@ -2,12 +2,14 @@ import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent } from "r
 import type { Lens } from "@coldtea/pr-lens-schema";
 import type { PullRequestCodeViewProps, UiPlugin } from "@t3tools/plugin-api/ui";
 
-import type { Anchor, ReviewGraph } from "./graph.ts";
+import type { Anchor, AnchorTrust, ReviewGraph } from "./graph.ts";
 import { prLensIdentity } from "./identity.ts";
 import styles from "./layout.module.css";
 
 type ReviewLayoutProps = PullRequestCodeViewProps;
-type DiagramTools = Pick<typeof import("./graph.ts"), "renderDiagram" | "sourceAnchors">;
+type RevealLocation = NonNullable<ReviewLayoutProps["revealLocation"]>;
+type DiagramTools = Pick<typeof import("./graph.ts"), "reviewAnchorPosition" | "sourceAnchors"> &
+  Pick<typeof import("./diagram.ts"), "diagramBands" | "renderDiagramTargets">;
 
 const graphPath = ".github/pr-lens.graph.json";
 const lensLabels = {
@@ -36,7 +38,7 @@ type GraphState =
   | {
       readonly status: "ready";
       readonly graph: ReviewGraph;
-      readonly linesMatch: boolean;
+      readonly trust: AnchorTrust;
       readonly tools: DiagramTools;
     };
 
@@ -66,9 +68,9 @@ function GraphPanel({
   }
 
   async function showGraph(text: string, signal: AbortSignal, readRevision?: string) {
-    const tools = await import("./graph.ts");
+    const [graph, diagram] = await Promise.all([import("./graph.ts"), import("./diagram.ts")]);
     if (signal.aborted) return;
-    const { decodeReviewGraph, graphProvenance } = tools;
+    const { anchorTrust, decodeReviewGraph, graphProvenance } = graph;
     const decoded = decodeReviewGraph(text);
     if (decoded.status !== "ready") {
       setState(decoded);
@@ -83,7 +85,11 @@ function GraphPanel({
     setState(
       provenance === "different-review"
         ? { status: "differentReview" }
-        : { ...decoded, linesMatch: provenance === "matched", tools },
+        : {
+            ...decoded,
+            trust: anchorTrust(decoded.graph.doc, revision ?? readRevision ?? null),
+            tools: { ...graph, ...diagram },
+          },
     );
   }
 
@@ -171,7 +177,7 @@ function GraphPanel({
         <ReviewDiagrams
           graph={state.graph}
           tools={state.tools}
-          linesMatch={state.linesMatch}
+          trust={state.trust}
           revealLocation={canRevealLocation ? revealLocation : undefined}
         />
       )}
@@ -182,20 +188,20 @@ function GraphPanel({
 function ReviewDiagrams({
   graph,
   tools,
-  linesMatch,
+  trust,
   revealLocation,
 }: {
   readonly graph: ReviewGraph;
   readonly tools: DiagramTools;
-  readonly linesMatch: boolean;
-  readonly revealLocation: ReviewLayoutProps["revealLocation"] | undefined;
+  readonly trust: AnchorTrust;
+  readonly revealLocation: RevealLocation | undefined;
 }) {
   const [selected, setSelected] = useState<Lens | undefined>();
   const lens = selected ?? graph.lenses[0];
   const diagram = useMemo(() => {
     if (!lens) return null;
     try {
-      return tools.renderDiagram(graph.doc, lens);
+      return tools.renderDiagramTargets(graph.doc, lens);
     } catch {
       return null;
     }
@@ -204,6 +210,8 @@ function ReviewDiagrams({
     () => (lens ? tools.sourceAnchors(graph.doc, lens) : []),
     [graph, lens, tools],
   );
+  const jumps = useRevealLocation(revealLocation, tools, trust);
+  const linesMatch = trust.headMatches;
 
   return (
     <>
@@ -233,7 +241,28 @@ function ReviewDiagrams({
           aria-label={`${lensLabels[lens]} diagram`}
           tabIndex={0}
         >
-          <img {...diagram} alt={`${graph.doc.title} (${lensLabels[lens]})`} draggable={false} />
+          <div className={styles.stage}>
+            <img
+              src={diagram.src}
+              width={diagram.width}
+              height={diagram.height}
+              alt={`${graph.doc.title} (${lensLabels[lens]})`}
+              draggable={false}
+            />
+            {revealLocation &&
+              diagram.targets
+                .flatMap((target) => tools.diagramBands(target, diagram))
+                .map((band) => (
+                  <button
+                    key={band.key}
+                    type="button"
+                    className={styles.target}
+                    style={band.rect}
+                    aria-label={band.label}
+                    onClick={() => void jumps.reveal(band.anchor)}
+                  />
+                ))}
+          </div>
         </div>
       ) : (
         <p className={styles.note} role="status">
@@ -246,42 +275,44 @@ function ReviewDiagrams({
           <SourceLocations
             key={lens}
             anchors={anchors}
-            linesMatch={linesMatch}
-            revealLocation={revealLocation}
+            tools={tools}
+            trust={trust}
+            reveal={jumps.reveal}
           />
         ) : (
           <p className={styles.note}>Source jumps require a newer T3 Code host.</p>
         ))}
+      <p className={styles.note} role="status">
+        {jumps.notice}
+      </p>
     </>
   );
 }
 
-function SourceLocations({
-  anchors,
-  linesMatch,
-  revealLocation,
-}: {
-  readonly anchors: readonly Anchor[];
-  readonly linesMatch: boolean;
-  readonly revealLocation: NonNullable<ReviewLayoutProps["revealLocation"]>;
-}) {
-  const [expanded, setExpanded] = useState(false);
+/**
+ * One reveal request at a time, with the host's answer shown as a status line.
+ * Every jump goes through `reviewAnchorPosition`, so a line is only sent for a
+ * revision the host has proven it is showing.
+ */
+function useRevealLocation(
+  revealLocation: RevealLocation | undefined,
+  tools: Pick<DiagramTools, "reviewAnchorPosition">,
+  trust: AnchorTrust,
+) {
   const [notice, setNotice] = useState("");
   const request = useRef<AbortController | null>(null);
-  const references = linesMatch
-    ? anchors
-    : [...new Map(anchors.map((anchor) => [anchor.path, anchor])).values()];
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Aborts the in-flight location reveal when this list unmounts.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Aborts the in-flight location reveal when this diagram unmounts.
   useEffect(() => () => request.current?.abort(), []);
 
   async function reveal(anchor: Anchor) {
+    if (!revealLocation) return;
     request.current?.abort();
     const controller = new AbortController();
     request.current = controller;
     setNotice("");
     try {
-      const result = await revealLocation(anchor.path, linesMatch ? anchor.position : undefined);
+      const result = await revealLocation(anchor.path, tools.reviewAnchorPosition(anchor, trust));
       if (controller.signal.aborted) return;
       switch (result.status) {
         case "accepted":
@@ -301,6 +332,33 @@ function SourceLocations({
     }
   }
 
+  return { notice, reveal };
+}
+
+function SourceLocations({
+  anchors,
+  tools,
+  trust,
+  reveal,
+}: {
+  readonly anchors: readonly Anchor[];
+  readonly tools: Pick<DiagramTools, "reviewAnchorPosition">;
+  readonly trust: AnchorTrust;
+  readonly reveal: (anchor: Anchor) => Promise<void>;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  const references = [
+    ...new Map(
+      anchors.map((anchor) => [
+        JSON.stringify([anchor.path, tools.reviewAnchorPosition(anchor, trust)]),
+        anchor,
+      ]),
+    ).values(),
+  ];
+  // The list shows the line it will actually open, so a base line the host cannot
+  // prove reads as the file-only jump it is.
+  const shownLine = (anchor: Anchor) => tools.reviewAnchorPosition(anchor, trust)?.line;
+
   return (
     <details onToggle={(event) => setExpanded(event.currentTarget.open)}>
       <summary>Source locations</summary>
@@ -312,17 +370,16 @@ function SourceLocations({
                 <span>{anchor.label}</span>
                 <code>
                   {anchor.path}
-                  {linesMatch && anchor.position && `:${anchor.position.line}`}
+                  {shownLine(anchor) !== undefined && `:${shownLine(anchor)}`}
                 </code>
-                {linesMatch && anchor.position?.side === "left" && <span>Base</span>}
+                {shownLine(anchor) !== undefined && anchor.position?.side === "left" && (
+                  <span>Base</span>
+                )}
               </button>
             </li>
           ))}
         </ul>
       )}
-      <p className={styles.note} role="status">
-        {notice}
-      </p>
     </details>
   );
 }

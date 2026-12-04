@@ -440,6 +440,22 @@ function buildFileDiffFoldKey(fileDiff: FileDiffMetadata): string {
   return buildFileDiffIdentityKey(fileDiff);
 }
 
+/**
+ * Finds the loaded file a review layout names by path. A renamed file answers to its current
+ * path or, failing that, its old one; the current path always wins, so a path that is one
+ * file's old name and another's current name resolves to the file it names now. Two files
+ * sharing an old path are ambiguous, so nothing is guessed.
+ */
+function findRevealedFile(
+  files: ReadonlyArray<FileDiffMetadata>,
+  path: string,
+): { readonly file: FileDiffMetadata; readonly byOldPath: boolean } | undefined {
+  const current = files.find((file) => resolveFileDiffPath(file) === path);
+  if (current !== undefined) return { file: current, byOldPath: false };
+  const renamed = files.filter((file) => resolveFileDiffPreviousPath(file) === path);
+  return renamed.length === 1 ? { file: renamed[0]!, byOldPath: true } : undefined;
+}
+
 function isRemovedLine(fileDiff: FileDiffMetadata, oldLine: number): boolean {
   return fileDiff.hunks.some((hunk) => {
     let next = hunk.deletionStart;
@@ -1205,8 +1221,8 @@ function PullRequestCodeTab({
     codeViewReveal.request(id, range, signal);
   };
   const revealFile = (path: string, range?: SelectedLineRange) => {
-    const file = files.find((candidate) => resolveFileDiffPath(candidate) === path);
-    if (file !== undefined) revealDiff(file, range);
+    const found = findRevealedFile(files, path);
+    if (found !== undefined) revealDiff(found.file, range);
   };
 
   const startLayoutReveal = (
@@ -2077,8 +2093,8 @@ function PullRequestCodeTab({
     };
     if (signal.aborted || scope !== layoutScope) return finish("stale");
 
-    const file = loadedFiles.find((candidate) => resolveFileDiffPath(candidate) === path);
-    if (file === undefined) {
+    const found = findRevealedFile(loadedFiles, path);
+    if (found === undefined) {
       if (diffQuery.isPending) return;
       if (
         diffQuery.error !== null ||
@@ -2093,14 +2109,19 @@ function PullRequestCodeTab({
       }
       return;
     }
+    const { file, byOldPath } = found;
+    // The host reads a withheld file, and the filters keep it shown, by its current path.
+    const currentPath = resolveFileDiffPath(file);
 
     if (position !== undefined) {
-      const withheld = withheldResults[withheldPaths.indexOf(path)];
+      // An old path has no right side: the file it named no longer exists at the head.
+      if (byOldPath && position.side === "right") return finish("invalid-line");
+      const withheld = withheldResults[withheldPaths.indexOf(currentPath)];
       if (withheld?.waiting) return;
       if (file.hunks.length === 0) {
-        if (withheldFilesReadable && omittedFileStats.has(path)) {
+        if (withheldFilesReadable && omittedFileStats.has(currentPath)) {
           if (withheld === undefined) {
-            loadWithheldFile(path);
+            loadWithheldFile(currentPath);
             return;
           }
           if (withheld._tag === "Failure") return finish("error");
@@ -2110,7 +2131,7 @@ function PullRequestCodeTab({
       if (!isLineInFileDiff(file, position.side, position.line)) return finish("invalid-line");
     }
 
-    setRevealedByLayout({ scope, path });
+    setRevealedByLayout({ scope, path: currentPath });
     revealDiff(
       file,
       position && {
@@ -2171,14 +2192,15 @@ function PullRequestCodeTab({
             })}
             onRevealFile={(path, position) => {
               if (position === undefined) return revealFile(path);
-              const file = files.find((candidate) => resolveFileDiffPath(candidate) === path);
+              const found = findRevealedFile(files, path);
               if (
-                file &&
+                found &&
+                !(found.byOldPath && position.side === "right") &&
                 Number.isSafeInteger(position.line) &&
                 position.line > 0 &&
-                isLineInFileDiff(file, position.side, position.line)
+                isLineInFileDiff(found.file, position.side, position.line)
               ) {
-                revealDiff(file, {
+                revealDiff(found.file, {
                   start: position.line,
                   end: position.line,
                   side: toViewerSide(position.side),

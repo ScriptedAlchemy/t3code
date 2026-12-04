@@ -155,6 +155,8 @@ on:
       - apps/web/test/federation.*
       - apps/web/test/provider-plugin*
       - apps/web/test/composer-ui*
+      - apps/web/test/host-context-ui*
+      - apps/web/test/pr-lens-ui*
       - apps/web/test/browser-ui*
       - apps/web/test/feature-*
       - apps/desktop/**
@@ -333,8 +335,10 @@ jobs:
       - name: Stage the complete browser artifact subtree
         run: vp run --filter @t3tools/provider-grok --filter @t3tools/provider-fixture stage:federation
 
-      - name: Stage composer UI artifacts
-        run: node scripts/stage-composer-federation.ts
+      - name: Stage UI artifacts
+        run: |
+          node scripts/stage-composer-federation.ts
+          node scripts/stage-composer-federation.ts --pr-lens
 
       - name: Test the PR Lens plugin and verify its third-party notices
         shell: bash

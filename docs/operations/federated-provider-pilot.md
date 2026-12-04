@@ -211,7 +211,7 @@ vp run --filter @t3tools/plugin-pr-lens build:federation
 node scripts/stage-composer-federation.ts --pr-lens
 ```
 
-Select the release in [the example selection](../../packages/plugin-pr-lens/examples/selection.json) through the deployment descriptor above. For HTTPS hosting, serve the entire emitted directory and set the manifest URL in that selection. In the Code tab, choose **Review layout → PR Lens**. **Open graph…** accepts a local PR Lens graph. **Load from revision** reads a changed `.github/pr-lens.graph.json` from the selected GitHub revision. A matching head SHA enables exact line jumps. Choose **Default** to return to the built-in layout.
+Select the release in [the example selection](../../packages/plugin-pr-lens/examples/selection.json) through the deployment descriptor above. For HTTPS hosting, serve the entire emitted directory and set the manifest URL in that selection. In the Code tab, choose **Review layout → PR Lens**. **Open graph…** accepts a local PR Lens graph. **Load from revision** reads a changed `.github/pr-lens.graph.json` from the selected GitHub revision. Activate an anchored diagram node to open its source in the live diff. The Source locations list provides the same navigation. Exact head-side line jumps require a matching head SHA. Base-side references and graphs from an older revision open the file. Choose **Default** to return to the built-in layout.
 
 ## Scoped feature queries
 
