@@ -44,6 +44,11 @@ export interface FeatureGenerationRequest<Output> {
   readonly prompt: string;
   readonly output: Schema.Codec<Output, unknown>;
   readonly policy: FeatureGenerationPolicy;
+  /** With read-only workspace access, request up to four UTF-8 text files at the
+   * task checkout's current Git commit. Each relative path must identify an ordinary
+   * file of at most 16 KiB. Untracked files and working-tree edits are excluded.
+   */
+  readonly workspaceFiles?: ReadonlyArray<string>;
   /** Attribution only; never imported from a thread's coding instructions or history. */
   readonly purpose?: string;
   /** Provider-enforced completion budget, including reasoning tokens where the provider counts them. */
