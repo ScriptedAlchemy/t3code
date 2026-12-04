@@ -154,6 +154,7 @@ function PreviewFixture(props: {
   const state = useThreadPreviewState(threadRef);
   const session = state.activeTabId ? state.sessions[state.activeTabId] : undefined;
   const input = useRef<HTMLInputElement | null>(null);
+  const [panelContainer, setPanelContainer] = useState<HTMLDivElement | null>(null);
   const stream = useRef<ServerBrowserHandle | null>({
     navigate: mocks.streamNavigate,
     reload: mocks.streamReload,
@@ -184,6 +185,7 @@ function PreviewFixture(props: {
         extensionActions={
           session ? (
             <BrowserExtensionSurface
+              panelContainer={panelContainer}
               threadRef={threadRef}
               session={session}
               serverEpoch={state.serverEpoch}
@@ -199,6 +201,7 @@ function PreviewFixture(props: {
           ) : null
         }
       />
+      <div ref={setPanelContainer} />
       <div className="grid min-h-48 place-items-center p-8">Browser contribution fixture</div>
     </div>
   );
@@ -257,7 +260,11 @@ it("loads an independent browser action into the real preview chrome and revokes
     previewRuntimeTabId(threadRef, "epoch-a", initialSession.tabId),
     "https://example.com/federated-browser",
   );
-  await userEvent.click(screen.getByRole("button", { name: "Reload", exact: true }));
+  await userEvent.click(screen.getByRole("button", { name: "Browser extensions" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Show extension panels" }));
+  await expect.element(screen.getByTestId("browser-panel-title")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Browser extensions" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Reload", exact: true }));
   expect(mocks.reload).toHaveBeenCalledTimes(1);
   await expect.element(screen.getByRole("button", { name: "Refresh", exact: true })).toBeVisible();
   await expect
@@ -317,7 +324,10 @@ it("loads an independent browser action into the real preview chrome and revokes
 });
 
 it("follows a replacement controller on the same public browser surface", async () => {
-  const release = browserActionRelease();
+  const release: UiPluginRelease = {
+    ...browserActionRelease(),
+    contributions: [{ localId: "navigate", kind: "browser.toolbar", order: 10 }],
+  };
   const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
   registry.register(release, {
     uiPlugin: {
