@@ -1,5 +1,5 @@
 import { Component, Suspense, useSyncExternalStore, type ReactNode } from "react";
-import { useNavigate, useRouter } from "@tanstack/react-router";
+import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import type { PluginPageScope } from "@t3tools/plugin-api/ui";
 import { PluginSettingsPage } from "./PluginSettingsPage";
 import { pluginPageLink } from "./pluginPageNavigation";
@@ -40,7 +40,7 @@ export function PluginPageSurface({
   const registry = getUiComposition();
   const navigate = useNavigate();
   const router = useRouter();
-  const location = router.latestLocation;
+  const href = useLocation({ select: (location) => location.href });
   const page = usePluginPages().find((entry) => entry.id === id && entry.kind === kind);
   if (!page)
     return (
@@ -51,7 +51,7 @@ export function PluginPageSurface({
   const openPluginView = async (qualifiedPageId: string) => {
     const activePages = registry.getSnapshot().pages;
     if (
-      router.latestLocation !== location ||
+      router.latestLocation.href !== href ||
       getUiComposition() !== registry ||
       !activePages.some((entry) => entry.id === page.id && entry.instanceId === page.instanceId)
     )

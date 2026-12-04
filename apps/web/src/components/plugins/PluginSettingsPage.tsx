@@ -2,7 +2,7 @@ import type { PluginPageProps, PluginPageSettings } from "@t3tools/plugin-api/ui
 import type { RegisteredPluginPage } from "@t3tools/plugin-api/ui-registry";
 import type { ExtensionSettingValue } from "@t3tools/contracts";
 import { requiredScopesForServerSettingsPatch } from "@t3tools/contracts";
-import { useRouter } from "@tanstack/react-router";
+import { useLocation, useRouter } from "@tanstack/react-router";
 import { getUiComposition } from "../../federation/uiComposition";
 import { readProject, useProject } from "../../state/entities";
 import { readEnvironmentScope } from "../../state/session";
@@ -23,7 +23,7 @@ export function PluginSettingsPage({
   const context = useSettingsScope();
   const persist = useAtomCommand(serverEnvironment.updateSettings, { reportFailure: false });
   const router = useRouter();
-  const location = router.latestLocation;
+  const href = useLocation({ select: (location) => location.href });
   const target =
     context.scope.kind === "unavailable" || context.targets.length !== 1
       ? null
@@ -47,7 +47,7 @@ export function PluginSettingsPage({
     if (
       !validTarget ||
       (projectRef && readProject(projectRef) === null) ||
-      router.latestLocation !== location ||
+      router.latestLocation.href !== href ||
       !field ||
       !field.scopes.includes(projectId ? "project" : "environment") ||
       (value !== null && !acceptsPluginSetting(field, value))
