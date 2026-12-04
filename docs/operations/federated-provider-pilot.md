@@ -510,11 +510,11 @@ process and server each read their own distribution selection. Configure the exe
 host when a client previews a remote environment. The host evaluates the origin locally
 and can refuse a request before its ordinary authorization and control checks complete.
 
-| Execution site | Enforced behavior |
-| --- | --- |
-| Preview renderer | Refuses address-bar submissions, discovered server URLs and extension navigation before dispatch. |
-| Desktop Electron guest | Refuses direct navigation, page or frame navigation events, server redirects and popup destinations. Permission checks use the requesting origin. Managed download sessions cancel items whose redirect chain includes a denied origin. |
-| Server-owned headless browser | Routes intercepted document requests through the origin check before navigation. Refuses adoption of popups at denied origins. Cancels and deletes denied downloads before the host retains or publishes them. |
+| Execution site                | Enforced behavior                                                                                                                                                                                                                       |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Preview renderer              | Refuses address-bar submissions, discovered server URLs and extension navigation before dispatch.                                                                                                                                       |
+| Desktop Electron guest        | Refuses direct navigation, page or frame navigation events, server redirects and popup destinations. Permission checks use the requesting origin. Managed download sessions cancel items whose redirect chain includes a denied origin. |
+| Server-owned headless browser | Routes intercepted document requests through the origin check before navigation. Refuses adoption of popups at denied origins. Cancels and deletes denied downloads before the host retains or publishes them.                          |
 
 Playwright routing covers the initial request in a redirect chain. Service-worker-handled
 requests and engine permission decisions require separate interception mechanisms on headless
