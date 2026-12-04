@@ -43,6 +43,8 @@ export {
   BrowserExtensionSurface,
   BrowserParts,
   createBrowserController,
+  observeBrowserTarget,
+  type BrowserTargetObservation,
   useBrowserController,
   type BrowserActionButtonProps,
   type BrowserActionRefusal,

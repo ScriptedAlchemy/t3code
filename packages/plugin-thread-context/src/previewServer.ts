@@ -28,6 +28,7 @@ class PeekabooCaptureError extends Schema.TaggedError<PeekabooCaptureError>()(
 ) {}
 
 let captures = 0;
+let clicks = 0;
 let peekabooWindow: PeekabooWindow | undefined;
 
 // The isolated proof host supplies a fixed window before activation.
@@ -43,8 +44,17 @@ const preview = {
     input: Parameters<NonNullable<FeaturePreviewImplementation["click"]>>[0],
   ) {
     const window = peekabooWindow;
+    if (!window) {
+      if (
+        input.target.executionHostId !== "fixture-host" ||
+        input.target.targetId !== "fixture-screen" ||
+        input.receipt !== "fixture-observation:" + captures
+      )
+        return yield* new PeekabooCaptureError({ cause: "Unavailable fixture observation" });
+      clicks++;
+      return;
+    }
     if (
-      !window ||
       input.target.targetId !== window.windowId ||
       input.target.executionHostId !== "peekaboo-proof-host"
     )
@@ -54,6 +64,7 @@ const preview = {
         clickPeekabooSnapshot(window, input.receipt, input.x + "," + input.y, signal),
       catch: (cause) => new PeekabooCaptureError({ cause }),
     });
+    clicks++;
   }),
   capture: Effect.fn("previewFixture.capture")(function* (
     input: Parameters<FeaturePreviewImplementation["capture"]>[0],
@@ -113,4 +124,5 @@ export const runtimeIdentity = {
   FeaturePreviews,
   effectGen: Effect.gen,
   captures: () => captures,
+  clicks: () => clicks,
 };

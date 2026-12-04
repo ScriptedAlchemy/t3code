@@ -28,6 +28,8 @@ import { vi } from "vite-plus/test";
 
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
@@ -518,5 +520,80 @@ it.effect(
       assert.equal(reads, 1);
       assert.equal(prompts.length, 2);
     }).pipe(Effect.provide(mockLayer(runner).pipe(Layer.provide(projection))), Effect.scoped);
+  },
+);
+
+it.effect(
+  "resolves the workspace from the task's project and worktree and passes only file text to the model",
+  () => {
+    const prompts: string[] = [];
+    const runner: TextGenerationOperations.Runner = (input) => {
+      prompts.push(input.prompt);
+      assert.equal(input.cwd, "");
+      return TextGenerationOperations.decodeJsonReply(input, "fixture", '{"score":1}');
+    };
+    const worktree = "/claimed-worktree";
+    const id = "a".repeat(40);
+    const services = Layer.mergeAll(
+      Layer.mock(ProjectionStore.ProjectionStoreV2)({
+        getThreadShell: (id) => {
+          assert.equal(id, scope.threadId);
+          return Effect.succeed({
+            projectId: scope.projectId,
+            deletedAt: null,
+            worktreePath: worktree,
+          } as OrchestrationV2ThreadShell);
+        },
+      }),
+      Layer.mock(ProjectStore.ProjectStoreV2)({
+        get: (id) => {
+          assert.equal(id, scope.projectId);
+          return Effect.succeed(
+            Option.some({ workspaceRoot: "/project" } as ProjectStore.ProjectRow),
+          );
+        },
+      }),
+      Layer.mock(VcsProcess.VcsProcess)({
+        run: (input) => {
+          assert.equal(input.cwd, worktree);
+          const stdout = input.args.includes("rev-parse")
+            ? id
+            : input.args.includes("ls-tree")
+              ? "100644 blob " + id
+              : "host-supplied";
+          return Effect.succeed({
+            stdout,
+            stderr: "",
+            exitCode: 0 as VcsProcess.VcsProcessOutput["exitCode"],
+            stderrTruncated: false,
+            stdoutTruncated: false,
+          });
+        },
+      }),
+    );
+    return Effect.gen(function* () {
+      const port = yield* GenerationPort.GenerationPort;
+      const claim = yield* claimTask();
+      const capability = yield* port.forTask({ claim, isCurrent: () => true });
+      assert.deepEqual((yield* capability.capabilities(request.modelSelection)).workspace, [
+        "none",
+        "read-only",
+      ]);
+      const policy = { ...request.policy, workspace: "read-only" as const };
+      const withFile = { ...request, policy, workspaceFiles: ["README.md"] };
+      assert.equal(
+        (yield* capability.generate({ ...withFile, policy: request.policy }).pipe(Effect.flip))
+          .code,
+        "invalid-input",
+      );
+      assert.equal(
+        (yield* capability.generate({ ...request, policy }).pipe(Effect.flip)).code,
+        "invalid-input",
+      );
+      yield* capability.generate(withFile);
+      assert.equal(prompts.length, 1);
+      assert.include(prompts[0]!, "host-supplied");
+      assert.notInclude(prompts[0]!, worktree);
+    }).pipe(Effect.provide(mockLayer(runner).pipe(Layer.provide(services))), Effect.scoped);
   },
 );
