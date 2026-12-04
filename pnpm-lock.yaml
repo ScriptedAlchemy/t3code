@@ -490,6 +490,9 @@ importers:
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../../packages/contracts
+      '@t3tools/plugin-api':
+        specifier: workspace:*
+        version: link:../../packages/plugin-api
       '@t3tools/shared':
         specifier: workspace:*
         version: link:../../packages/shared

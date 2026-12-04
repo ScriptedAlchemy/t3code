@@ -501,6 +501,27 @@ dispatches navigation and reload through the current native or streamed preview 
 live target selection, connection, visibility, operate permission and control ownership. A successful
 receipt means the action was dispatched; it does not claim that navigation completed.
 
+The browser remote can also contribute ordered menu actions and auxiliary panels. The host
+keeps the address bar, navigation controls and preview surface mounted when panels open.
+
+A selected release can declare `browser.navigation.deny` with up to 64 canonical HTTP(S)
+origins per rule and 1,024 distinct origins per distribution. The renderer, desktop main
+process and server each read their own distribution selection. Configure the executing
+host when a client previews a remote environment. The host evaluates the origin locally
+and can refuse a request before its ordinary authorization and control checks complete.
+
+| Execution site | Enforced behavior |
+| --- | --- |
+| Preview renderer | Refuses address-bar submissions, discovered server URLs and extension navigation before dispatch. |
+| Desktop Electron guest | Refuses direct navigation, page or frame navigation events, server redirects and popup destinations. Permission checks use the requesting origin. Managed download sessions cancel items whose redirect chain includes a denied origin. |
+| Server-owned headless browser | Routes intercepted document requests through the origin check before navigation. Refuses adoption of popups at denied origins. Cancels and deletes denied downloads before the host retains or publishes them. |
+
+Playwright routing covers the initial request in a redirect chain. Service-worker-handled
+requests and engine permission decisions require separate interception mechanisms on headless
+Chromium. Popup adoption and download retention occur after the browser signals the event.
+A renderer connected to a remote server advertises only the navigation and reload actions
+already supported by the selected target.
+
 Build and stage the three UI fixtures using the composer commands above. Select the browser fixture
 before starting or rebuilding the web app:
 

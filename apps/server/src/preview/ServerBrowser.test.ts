@@ -296,6 +296,12 @@ function makeContext(onClose?: (context: BrowserContext) => void, initialUrl = "
     cssViewport,
     newPage: async () => page as unknown as Page,
     grantPermissions: vi.fn(async () => {}),
+    route: vi.fn(
+      async (
+        _pattern: string,
+        _handler: (route: import("playwright-core").Route) => Promise<void>,
+      ) => {},
+    ),
     newCDPSession: async (target: unknown) => {
       const session = makeSession(
         target === page ? undefined : (target as ReturnType<typeof makeFrame>),
@@ -627,6 +633,71 @@ beforeEach(() => {
   releasedDesktopTabs.length = 0;
   desktopConnections.length = 0;
 });
+
+it.effect(
+  "applies the server distribution to navigation requests, popup adoption and download retention",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        yield* ready;
+        const ctx = contexts[0]!;
+        const handler = ctx.route.mock.calls[0]![1];
+        const abort = vi.fn(async () => {});
+        const fallback = vi.fn(async () => {});
+        const request = (navigation: boolean, url: string) =>
+          ({
+            request: () => ({ isNavigationRequest: () => navigation, url: () => url }),
+            abort,
+            fallback,
+          }) as unknown as import("playwright-core").Route;
+        yield* Effect.promise(() => handler(request(true, "https://blocked.example/a")));
+        yield* Effect.promise(() => handler(request(false, "https://blocked.example/a")));
+        yield* Effect.promise(() => handler(request(true, "https://allowed.example/a")));
+        expect(abort).toHaveBeenCalledExactlyOnceWith("blockedbyclient");
+        expect(fallback).toHaveBeenCalledTimes(2);
+        const close = vi.fn(async () => {});
+        ctx.page.emit("popup", { url: () => "https://blocked.example/", close });
+        expect(close).toHaveBeenCalledOnce();
+        const cancel = vi.fn(async () => {});
+        const remove = vi.fn(async () => {});
+        ctx.page.emit("download", {
+          url: () => "https://blocked.example/file",
+          cancel,
+          delete: remove,
+        });
+        expect(cancel).toHaveBeenCalledOnce();
+        yield* Effect.promise(() => vi.waitFor(() => expect(remove).toHaveBeenCalledOnce()));
+      }),
+    ).pipe(
+      Effect.provide(layer),
+      Effect.provideService(HostProcess.Environment, {
+        T3CODE_UI_PLUGINS: JSON.stringify({
+          format: 1,
+          plugins: [
+            {
+              enabled: true,
+              release: {
+                format: 1,
+                pluginId: "example/policy",
+                releaseId: "v1",
+                hostApiVersion: "1",
+                reactVersion: "19.3.0",
+                contributions: [
+                  {
+                    localId: "deny",
+                    order: 0,
+                    kind: "browser.navigation.deny",
+                    origins: ["https://blocked.example"],
+                  },
+                ],
+                artifacts: { web: { entry: "/policy/mf-manifest.json", expose: "./ui" } },
+              },
+            },
+          ],
+        }),
+      }),
+    ),
+);
 
 it.effect("tells the desktop once per thread when its agent turns start and end", () =>
   Effect.gen(function* () {
