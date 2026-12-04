@@ -11,6 +11,7 @@ export function composerLayoutRelease(
     ...composerLayoutIdentity,
     reactVersion: reactPackageJson.version,
     contributions: [
+      { localId: "plain-editor", kind: "composer.editor", order: 0 },
       { localId: "frame", kind: "decorator", order: 10 },
       {
         localId: "compact",

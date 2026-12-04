@@ -165,6 +165,7 @@ function UnavailableExtensionsNotice() {
 }
 
 export function ComposerExtensionSurface({
+  surface = "footer",
   snapshot,
   onEdit,
   onSubmit,
@@ -172,6 +173,7 @@ export function ComposerExtensionSurface({
   children,
 }: {
   readonly snapshot: ComposerSnapshot;
+  readonly surface?: "editor" | "footer";
   readonly onEdit: ComposerExtensionEdit;
   readonly onSubmit: ComposerExtensionSubmit;
   readonly onContextEdit?: ComposerExtensionContextEdit;
@@ -201,13 +203,14 @@ export function ComposerExtensionSurface({
       snapshot={snapshot}
     >
       <PublicComposerExtensionSurface
+        surface={surface}
         registry={getUiComposition()}
         controller={owner.controller}
         ActionButton={ComposerExtensionActionButton}
         onError={reportComposerExtensionError}
       >
         {children}
-        <UnavailableExtensionsNotice />
+        {surface === "footer" ? <UnavailableExtensionsNotice /> : null}
       </PublicComposerExtensionSurface>
     </HostFeatureClientProvider>
   );
