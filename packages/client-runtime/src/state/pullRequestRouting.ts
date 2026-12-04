@@ -42,6 +42,7 @@ const reads = new Set<string>([
   WS_METHODS.pullRequestsActivity,
   WS_METHODS.pullRequestsThreadComments,
   WS_METHODS.pullRequestsDiffFileContents,
+  WS_METHODS.pullRequestsReadRevisionFile,
   WS_METHODS.pullRequestsFilesViewed,
   WS_METHODS.pullRequestsChangeBreakdown,
   WS_METHODS.pullRequestsReviewerCandidates,

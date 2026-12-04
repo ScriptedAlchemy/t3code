@@ -61,6 +61,13 @@ describe("createCodeViewFileReveal", () => {
     view.items.add("a");
     reveal.flush();
     expect(view.scrolls).toEqual([{ type: "item", id: "a", align: "start" }]);
+
+    const controller = new AbortController();
+    reveal.request("b", undefined, controller.signal);
+    controller.abort();
+    view.items.add("b");
+    reveal.flush();
+    expect(view.scrolls).toHaveLength(1);
   });
 
   it("renders the destination file and expands context before positioning its range", () => {

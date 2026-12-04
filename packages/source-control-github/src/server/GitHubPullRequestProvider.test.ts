@@ -31,6 +31,109 @@ const coreFields = {
   },
 };
 
+it.effect.each([
+  {
+    name: "text",
+    answer: Effect.succeed("report at the selected revision"),
+    expected: { text: "report at the selected revision" },
+  },
+  {
+    name: "a file the comparison does not list",
+    answer: Effect.succeed(null),
+    expected: { status: "unavailable" },
+  },
+  {
+    name: "an oversized blob",
+    answer: Effect.fail(
+      new GitHubPullRequestApi.GitHubRevisionFileUnavailableError({ reason: "oversized" }),
+    ),
+    expected: { status: "too-large" },
+  },
+  {
+    name: "a binary blob",
+    answer: Effect.fail(
+      new GitHubPullRequestApi.GitHubRevisionFileUnavailableError({ reason: "binary" }),
+    ),
+    expected: { status: "unavailable" },
+  },
+  {
+    name: "a comparison GitHub could not provide",
+    answer: Effect.fail(
+      new GitHubPullRequestApi.GitHubRevisionFileUnavailableError({
+        reason: "comparison-unavailable",
+      }),
+    ),
+    expected: { status: "unavailable" },
+  },
+])("reports $name as a revision file result rather than a failure", ({ answer, expected }) =>
+  Effect.gen(function* () {
+    const reads: Array<string | undefined> = [];
+    const provider = yield* make.pipe(
+      Effect.provide(
+        Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+          revalidateChecks: (_input, read) => read,
+          getPullRequestRevisionFile: (input) =>
+            Effect.sync(() => {
+              reads.push(input.path);
+            }).pipe(Effect.andThen(answer)),
+        }),
+      ),
+    );
+    const read = provider.getRevisionFile;
+    if (read === undefined) return yield* Effect.die("revision file reads are not implemented");
+
+    expect(
+      yield* read({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+        commit: "b".repeat(40),
+        path: ".t3/report.json",
+      }),
+    ).toEqual(expected);
+    expect(reads).toEqual([".t3/report.json"]);
+  }),
+);
+
+it.effect("still fails a revision file read for a host refusal", () =>
+  Effect.gen(function* () {
+    const provider = yield* make.pipe(
+      Effect.provide(
+        Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+          revalidateChecks: (_input, read) => read,
+          getPullRequestRevisionFile: () =>
+            Effect.fail(
+              new GitHubRequestPolicy.GitHubApiResponseError({
+                host: "github.com",
+                operation: "getPullRequestRevisionFile",
+                status: 403,
+                githubErrorTypes: [],
+              }),
+            ),
+        }),
+      ),
+    );
+    const read = provider.getRevisionFile;
+    if (read === undefined) return yield* Effect.die("revision file reads are not implemented");
+
+    expect(
+      yield* read({
+        cwd: "/w",
+        repository: "acme/web",
+        host: "github.com",
+        number: 7,
+        commit: "b".repeat(40),
+        path: ".t3/report.json",
+      }).pipe(Effect.flip),
+    ).toMatchObject({
+      _tag: "PullRequestProviderError",
+      operation: "getRevisionFile",
+      reason: "forbidden",
+    });
+  }),
+);
+
 it.effect("maps credential verification failures without relabeling operation failures", () =>
   Effect.gen(function* () {
     let verificationFails = true;

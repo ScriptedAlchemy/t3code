@@ -118,7 +118,27 @@ This selects the layout's `compact` replacement and `frame` decorator together w
 
 Only the auxiliary footer is replaceable in this slice. Send, Stop, pending-question behavior, editor state, and authorization remain in the host. The public parts carry existing auxiliary controls and a toolbar slot; replacement declarations must include both. This is a contract for trusted React code, not inspection or isolation of arbitrary output. The exact React version and UI API version are checked before loading; the producers consume the host's actual React, JSX runtime, and public controller context without a bundled fallback. Build host and artifacts from the same revision.
 
-`composer.intent.validate` is a synchronous admission hook for a new client draft, including a queued draft or captured dictation completion after navigation. Missing required validators, thrown errors, and asynchronous results reject that draft without clearing it. It does not govern empty-draft Resume, already queued work, pending-question answers, or server authorization. UI selection changes require a browser rebuild or development-server restart; runtime hot replacement is not supported.
+A plugin mounted under T3’s router can import `Link` or `useRouter` from `@tanstack/react-router`. An external producer can configure the Federation share directly, using the exact version of its router dependency:
+
+```js
+const key = "@tanstack/react-router";
+const routerShare = {
+  singleton: true,
+  strictVersion: true,
+  requiredVersion: routerVersion,
+  import: false,
+  shareKey: key,
+};
+const shared = {
+  ...reactShares,
+  [key]: routerShare,
+  [fileURLToPath(import.meta.resolve(key))]: routerShare,
+};
+```
+
+A plugin that uses T3’s translation provider can declare a separate share for `gt-react` at its exact version. The workspace fixtures can use the [producer helper](../../packages/plugin-api/src/uiSharing.ts) to build these entries.
+
+`composer.intent.validate` is a synchronous admission hook for a new client draft, including a queued draft or captured dictation completion after navigation. Missing required validators, thrown errors, and asynchronous results reject that draft without clearing it. It does not govern empty-draft Resume, already queued work, pending-question answers, or server authorization. A baked UI selection changes only with a browser rebuild or development-server restart; a deployment-owned selection (below) changes with a document edit and a reload. Neither path replaces a plugin in a running page.
 
 After staging, run the real-artifact browser proof separately from ordinary tests:
 
@@ -128,6 +148,44 @@ vp test run --config test/composer-ui.vite.config.ts
 ```
 
 The packaged Linux job additionally checks the real composer with `--composer-plugins` in its available-provider launch. Its evidence includes independently requested JS/CSS, the desktop CSP, button and keyboard rejection, and draft/attachment retention after a view failure. The browser check uses the normal loader and verifies that each artifact can use the host composer context and that corrected text dispatches once through the host send path.
+
+### Deployment-owned selection without a rebuild
+
+A deployment that serves the web build but cannot rebuild it can select UI plugins by editing the served `index.html`. Add one link to the document `<head>` whose `href` is a same-origin JSON document holding the same selection that `T3CODE_UI_PLUGINS` would otherwise bake in:
+
+```html
+<head>
+  <link rel="t3-ui-plugins" href="/t3-ui-plugins.json" />
+</head>
+```
+
+```json
+{
+  "format": 1,
+  "plugins": [
+    {
+      "enabled": true,
+      "release": {
+        "format": 1,
+        "pluginId": "example/draft",
+        "releaseId": "v1",
+        "hostApiVersion": "1",
+        "reactVersion": "<host React version>",
+        "contributions": [{ "localId": "action", "kind": "toolbar", "order": 0 }],
+        "artifacts": { "web": { "entry": "/federation/draft/mf-manifest.json", "expose": "./ui" } }
+      }
+    }
+  ]
+}
+```
+
+The link is the whole contract. Without it the application makes no descriptor request and never loads the descriptor code, so an unmodified deployment behaves exactly as before. The descriptor takes the place of the `T3CODE_UI_PLUGINS` input wherever that input is empty: on its own, or merged with a baked `T3CODE_FEATURE_PLUGINS` selection exactly as a baked UI selection would be, so a descriptor `selectedReplacement` may name a replacement that a feature plugin contributes. A baked `T3CODE_UI_PLUGINS` selection stays authoritative and the link is ignored, which keeps existing build-time behavior unchanged. The descriptor is validated by that same selection merge before any remote artifact is requested, and a descriptor that is missing, unreadable, redirected, or invalid stops startup with a boot error rather than silently starting without the plugins the deployment asked for. Changing the descriptor takes effect on the next page load.
+
+Each release's `artifacts.web.entry` may point at a build hosted on another origin over HTTPS. The manifest and chunks still load through the normal Module Federation runtime, with the same identity, React version, and UI API version checks as a same-origin build. Plain HTTP is accepted only on loopback. The descriptor itself must be same-origin because it chooses executable code: it is requested with redirects refused, and its protocol and host must match the page over `http`, `https`, or the desktop's own `t3code`/`t3code-dev` scheme. A page loaded from any other protocol, such as `file:`, ignores the link with a boot error rather than trusting an origin the browser reports as opaque. The remote builds the descriptor names are trusted for the same reason the baked selection is.
+
+This path adds no archive downloader and relaxes no Content Security Policy. A remote build is a static tree of manifest and chunks that the host requests directly, which is also what the packaged checks stage and serve; a ZIP or other archive is not an accepted input, so a build distributed that way must be unpacked onto a static host first. The deployment serves the descriptor and either hosts the build's subtree itself or points at an HTTPS host that serves it with CORS headers. The packaged desktop application is a separate case: its document policy allows scripts only from `'self'` and a fixed set of hosts, so a desktop package that should load a cross-origin build needs that origin added to its own policy by the packager. The packaged Linux evidence below covers only same-origin subtrees served through `t3code://app`.
+
+The host runtime hooks are unchanged. A selected plugin's `activate` callback runs once its module is registered, and a contribution that fails to load, misses its deadline, or fails a check is reported as unavailable without preventing the rest of the application from starting. The descriptor only decides which releases are selected; it does not add lifecycle, isolation, or a way to load a plugin the host has not been built to accept.
 
 ## Pull request review queue
 
@@ -531,4 +589,4 @@ extension compatibility requires a run with the exact packaged browser and exten
 
 ## Remaining limits
 
-The existing stack proofs cover Node, HTTP Chromium, and packaged Linux Electron. The context, routing and continuation fixtures have emitted Node and SQLite proofs, plus the packaged composition scenario above. The combined policy checks add cold load-order comparison and abrupt host-process recovery at the boundaries described above. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The provider contribution supplies metadata and settings schemas, with opt-in controlled execution for conformance checks; the UI fixtures prove a bounded composer footer and client draft hook; the paired features prove scoped activation, a read-only unary query, environment-owned state with migration and adoption, thread-scoped transactional commands with durable maintenance work, checkpoint-triggered HTTP generation, read-only MCP adapters, resumable committed domain feeds and declared Node helper resources. The context slice adds coordinated provider context preparation and delivery receipts. Persisted thread kinds add explicit and environment/project default selection, configuration, binding history and admission fences. Format-8 routing augments the host message plan and can create owned delegated work; format-9 continuation durably decides one same-thread follow-up or completion; format 10 enqueues and exactly cancels policy-owned queued child executions; format 11 requests interruption of one captured active execution on a precise adapter; format 12 explicitly owns an opted-in original child execution. Formats 13 and 14 retain inert routing and continuation approvals with host-owned response recovery, expiry and Stop. Full editor replacement and draft codecs, broader streaming APIs, broader generation policies, mutating tool adapters, distribution defaults, replacement routing, policy-owned restart, child-source continuation and native UI composition remain separate increments. This pilot does not add plugin installation or updates, signatures, offline artifact management, code isolation, or a marketplace.
+The existing stack proofs cover Node, HTTP Chromium, and packaged Linux Electron. The context, routing and continuation fixtures have emitted Node and SQLite proofs, plus the packaged composition scenario above. The combined policy checks add cold load-order comparison and abrupt host-process recovery at the boundaries described above. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The provider contribution supplies metadata and settings schemas, with opt-in controlled execution for conformance checks; the UI fixtures prove a bounded composer footer and client draft hook; the paired features prove scoped activation, a read-only unary query, environment-owned state with migration and adoption, thread-scoped transactional commands with durable maintenance work, checkpoint-triggered HTTP generation, read-only MCP adapters, resumable committed domain feeds and declared Node helper resources. The context slice adds coordinated provider context preparation and delivery receipts. Persisted thread kinds add explicit and environment/project default selection, configuration, binding history and admission fences. Format-8 routing augments the host message plan and can create owned delegated work; format-9 continuation durably decides one same-thread follow-up or completion; format 10 enqueues and exactly cancels policy-owned queued child executions; format 11 requests interruption of one captured active execution on a precise adapter; format 12 explicitly owns an opted-in original child execution. Formats 13 and 14 retain inert routing and continuation approvals with host-owned response recovery, expiry and Stop. Full editor replacement and draft codecs, broader streaming APIs, broader generation policies, mutating tool adapters, distribution defaults, replacement routing, policy-owned restart, child-source continuation and native UI composition remain separate increments. The deployment-owned descriptor selects UI releases only; feature and provider releases still need their server-side selection and a rebuild, although a baked feature selection does merge with a descriptor's UI releases. This pilot does not add plugin installation or updates, signatures, offline artifact management, code isolation, or a marketplace.

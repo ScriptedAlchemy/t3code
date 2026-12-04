@@ -1,4 +1,10 @@
-import type { PullRequestCheck, PullRequestDiffSide } from "@t3tools/contracts";
+import type { PullRequestCodeViewPlugin } from "@t3tools/pr-review-plugin-api";
+export type {
+  PullRequestCodePosition,
+  PullRequestCodeRevealResult,
+  PullRequestCodeViewProps,
+  PullRequestRevisionFile,
+} from "@t3tools/pr-review-plugin-api";
 import {
   Component,
   Fragment,
@@ -82,38 +88,8 @@ export interface ComposerSurfaceProps {
   readonly parts: typeof ComposerParts;
 }
 
-export interface PullRequestCodeViewProps {
-  readonly environmentId: string;
-  readonly url: string;
-  readonly headOid: string | null;
-  readonly commitOid: string | null;
-  /** Pull request checks, even when viewing one commit. Null while the host's report is stale. */
-  readonly headChecks: ReadonlyArray<PullRequestCheck> | null;
-  readonly locale: string;
-  /** Files visible in the loaded diff, after applying the reviewer's filters. */
-  readonly files: ReadonlyArray<{
-    readonly path: string;
-    readonly additions: number;
-    readonly deletions: number;
-    readonly viewed: boolean | null;
-    readonly unresolvedThreads: number;
-  }>;
-  readonly hasMoreFiles: boolean;
-  readonly reviewThreadsTruncated: boolean;
-  readonly onRevealFile: (
-    path: string,
-    position?: { readonly side: PullRequestDiffSide; readonly line: number },
-  ) => void;
-  /** The live host diff, including comments, file navigation, and pagination. */
-  readonly children?: ReactNode;
-}
-
 export type UiContribution =
-  | {
-      readonly localId: string;
-      readonly kind: "pull-request.code-view";
-      readonly Component: ComponentType<PullRequestCodeViewProps>;
-    }
+  | PullRequestCodeViewPlugin["contributions"][number]
   | {
       readonly localId: string;
       readonly kind: "browser.toolbar";

@@ -272,4 +272,38 @@ describe("feature composer replacement startup", () => {
     }
     expect(loader).not.toHaveBeenCalled();
   });
+
+  it("merges a parsed descriptor document exactly like the same baked UI input", async () => {
+    const input = {
+      format: 1,
+      plugins: [{ enabled: true, release: ui }],
+      selectedReplacement: "example/layout/compact",
+    };
+    const compose = async (uiInput: unknown) => {
+      const loader = vi.fn(async (release: UiPluginRelease) =>
+        release.pluginId === layout.pluginId ? layoutModule : moduleFor(release),
+      );
+      const loaded = await initializeFederatedFeaturePlugins(uiInput, select(layout), loader);
+      try {
+        const snapshot = getUiComposition().getSnapshot();
+        return {
+          toolbar: snapshot.toolbar.map((entry) => entry.id),
+          replacement: snapshot.replacement?.id,
+          diagnostics: snapshot.diagnostics,
+          loaded: loader.mock.calls.map(([release]) => release.pluginId),
+        };
+      } finally {
+        loaded.dispose();
+      }
+    };
+    expect(await compose(JSON.parse(JSON.stringify(input)))).toEqual(
+      await compose(JSON.stringify(input)),
+    );
+    expect(await compose(input)).toEqual({
+      toolbar: ["example/ui/action"],
+      replacement: "example/layout/compact",
+      diagnostics: [],
+      loaded: ["example/ui", "example/layout"],
+    });
+  });
 });

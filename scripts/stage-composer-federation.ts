@@ -23,7 +23,7 @@ export const stageComposerFederation = Effect.fn("stageComposerFederation")(func
   });
   const names = reviewQueue
     ? ["review-queue"]
-    : ["composer-layout", "draft-action", "browser-action"];
+    : ["composer-layout", "draft-action", "browser-action", "host-context"];
   for (const name of names) {
     const source = path.join(root, `packages/plugin-${name}/dist/federation/web`);
     yield* fs.stat(path.join(source, "mf-manifest.json"));

@@ -113,6 +113,7 @@
         "test/fixtures/**/*.mjs",
         "test/federation.vite.config.ts",
         "test/composer-ui.vite.config.ts",
+        "test/host-context-ui.vite.config.ts",
         "test/browser-ui.vite.config.ts",
         "test/feature-ui.vite.config.ts",
       ],

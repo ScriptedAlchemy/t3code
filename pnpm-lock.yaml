@@ -1341,9 +1341,6 @@ importers:
         specifier: ^5.0.11
         version: 5.0.14(@types/react@19.3.0)(react@19.3.0)(use-sync-external-store@1.7.0(react@19.3.0))
     devDependencies:
-      '@t3tools/secret-provider-fixture':
-        specifier: workspace:*
-        version: link:../../packages/secret-provider-fixture
       '@effect/platform-node':
         specifier: 4.1.6
         version: 4.1.6(bufferutil@4.1.0)(effect@4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1))(redis@6.2.1)(utf-8-validate@6.0.6)
@@ -1359,12 +1356,18 @@ importers:
       '@t3tools/plugin-draft-action':
         specifier: workspace:*
         version: link:../../packages/plugin-draft-action
+      '@t3tools/plugin-host-context':
+        specifier: workspace:*
+        version: link:../../packages/plugin-host-context
       '@t3tools/plugin-index-progress':
         specifier: workspace:*
         version: link:../../packages/plugin-index-progress
       '@t3tools/plugin-thread-context':
         specifier: workspace:*
         version: link:../../packages/plugin-thread-context
+      '@t3tools/secret-provider-fixture':
+        specifier: workspace:*
+        version: link:../../packages/secret-provider-fixture
       '@tailwindcss/vite':
         specifier: 4.3.3
         version: 4.3.3(@voidzero-dev/vite-plus-core@8.3.8001(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(yaml@2.9.0))
@@ -1795,15 +1798,18 @@ importers:
 
   packages/plugin-api:
     dependencies:
-      '@t3tools/secret-provider-core':
-        specifier: workspace:*
-        version: link:../secret-provider-core
       '@t3tools/contracts':
         specifier: workspace:*
         version: link:../contracts
+      '@t3tools/pr-review-plugin-api':
+        specifier: workspace:*
+        version: link:../pr-review-plugin-api
       '@t3tools/provider-core':
         specifier: workspace:*
         version: link:../provider-core
+      '@t3tools/secret-provider-core':
+        specifier: workspace:*
+        version: link:../secret-provider-core
       effect:
         specifier: 4.1.6
         version: 4.1.6(patch_hash=c13237f64561426c002130285a9832acc5bb6ab42fd81e020b306429757ddda1)
@@ -1870,6 +1876,34 @@ importers:
       '@t3tools/plugin-api':
         specifier: workspace:*
         version: link:../plugin-api
+      react:
+        specifier: 'catalog:'
+        version: 19.3.0
+    devDependencies:
+      '@module-federation/rsbuild-plugin':
+        specifier: 2.9.4
+        version: 2.9.4(@rsbuild/core@2.3.5(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0))(@rspack/core@2.3.4(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24))(bufferutil@4.1.0)(typescript@6.0.3)(utf-8-validate@6.0.6)
+      '@rslib/core':
+        specifier: 1.1.0
+        version: 1.1.0(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0)(typescript@6.0.3)
+      '@types/node':
+        specifier: 24.12.4
+        version: 24.12.4
+      '@types/react':
+        specifier: 'catalog:'
+        version: 19.3.0
+
+  packages/plugin-host-context:
+    dependencies:
+      '@t3tools/plugin-api':
+        specifier: workspace:*
+        version: link:../plugin-api
+      '@tanstack/react-router':
+        specifier: ^1.160.2
+        version: 1.170.10(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
+      gt-react:
+        specifier: 11.4.18
+        version: 11.4.18(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
       react:
         specifier: 'catalog:'
         version: 19.3.0
@@ -1973,6 +2007,12 @@ importers:
       vite-plus:
         specifier: 1.8.0
         version: 1.8.0(@astrojs/compiler-rs@0.5.1)(@types/node@24.12.4)(@vitest/browser-playwright@5.1.1)(@vitest/ui@5.1.1)(@volar/typescript@2.4.28(typescript@6.0.3))(bufferutil@4.1.0)(esbuild@0.28.2)(jiti@2.7.0)(jsdom@30.1.0(@noble/hashes@1.8.0))(playwright@1.64.1)(terser@5.48.0)(typescript@6.0.3)(unrun@0.2.39)(utf-8-validate@6.0.6)(yaml@2.9.0)
+
+  packages/pr-review-plugin-api:
+    dependencies:
+      '@types/react':
+        specifier: ^19.0.0
+        version: 19.3.0
 
   packages/provider-acp:
     dependencies:
@@ -2455,7 +2495,6 @@ importers:
       '@types/node':
         specifier: 24.12.4
         version: 24.12.4
-
 
   packages/secret-provider-onepassword:
     dependencies:
