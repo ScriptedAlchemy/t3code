@@ -61,7 +61,7 @@ it("loads, upgrades and restores an independently built provider through the bro
         model: "saved-model",
         note: "Keep across rollback",
       };
-      expect(Schema.decodeUnknownSync(settings)(saved)).toEqual(saved);
+      expect(Schema.decodeSync(settings)(saved)).toEqual(saved);
       expect(Object.keys(settings.fields)).toEqual(["endpoint", "model", "note"]);
       expect(getProviderPluginClients()).toMatchObject([
         {
