@@ -1334,6 +1334,12 @@ export function createPullRequestEnvironmentAtoms<R, E>(
           ]),
       },
     }),
+    readRevisionFile: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:pull-requests:read-revision-file",
+      tag: WS_METHODS.pullRequestsReadRevisionFile,
+      execute: (input) => routedRequest(WS_METHODS.pullRequestsReadRevisionFile, input),
+      scheduler: commandScheduler,
+    }),
     filesViewed: createEnvironmentRpcQueryAtomFamily(runtime, {
       label: "environment-data:pull-requests:files-viewed",
       ...(onAnswer.filesViewed === undefined ? {} : { onAnswer: onAnswer.filesViewed }),

@@ -6731,6 +6731,7 @@
   "f00ddf6408754b94": "Ten licznik obejmuje tylko część zmiany",
   "a35be3a33a60ada9": "Część tych różnic nie została pokazana",
   "74c7bae34db3147e": "Komentarze do wierszy są zapisywane z całej zmiany",
+  "0f207e1194cddcb6": "Układ przeglądu",
   "4050f873dc790f8f": "Opcje różnic",
   "a92edf8d81354772": "Pokaż pliki testowe",
   "48be78e4550011d3": "Wczytywanie różnic {term, select, mr {merge request} cr {change request} other {pull request}}...",

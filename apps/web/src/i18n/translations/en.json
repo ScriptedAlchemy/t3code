@@ -6731,6 +6731,7 @@
   "f00ddf6408754b94": "This count covers only part of the change",
   "a35be3a33a60ada9": "Some of this diff was not shown",
   "74c7bae34db3147e": "Line comments are written from the whole change",
+  "0f207e1194cddcb6": "Review layout",
   "4050f873dc790f8f": "Diff options",
   "a92edf8d81354772": "Show test files",
   "48be78e4550011d3": "Loading {term, select, mr {merge request} cr {change request} other {pull request}} diff...",
