@@ -1,4 +1,4 @@
-import { render, type Box, type RenderAtlas } from "@coldtea/pr-lens-renderer";
+import { render, renderFlow, type Box, type RenderAtlas } from "@coldtea/pr-lens-renderer";
 import type { GraphDoc, Lens } from "@coldtea/pr-lens-schema";
 
 import { sourceAnchors, type Anchor } from "./graph.ts";
@@ -18,6 +18,8 @@ export interface Diagram {
   /** Shapes the renderer placed that cite at least one file, in document order. */
   readonly targets: readonly DiagramTarget[];
 }
+
+export { findView } from "@coldtea/pr-lens-renderer";
 
 interface Placed {
   readonly key: string;
@@ -82,7 +84,11 @@ function onCanvas(box: Box, width: number, height: number): boolean {
 }
 
 /** Draws a lens with the upstream renderer and reports where its citable shapes landed. */
-export function renderDiagramTargets(doc: GraphDoc, lens: Lens): Diagram {
+export function renderDiagramTargets(
+  doc: GraphDoc,
+  lens: Lens,
+  stage?: import("@coldtea/pr-lens-schema").StepStage,
+): Diagram {
   const staticDoc = {
     ...doc,
     edges: doc.edges.map((edge) => ({ ...edge, animated: false })),
@@ -91,7 +97,15 @@ export function renderDiagramTargets(doc: GraphDoc, lens: Lens): Diagram {
       messages: flow.messages.map((message) => ({ ...message, animated: false })),
     })),
   };
-  const { svg, width, height, atlas } = render(staticDoc, { lens, theme: "neutral" });
+  const flow =
+    stage?.kind === "flow" ? staticDoc.flows.find((entry) => entry.id === stage.flow) : undefined;
+  const { svg, width, height, atlas } = flow
+    ? renderFlow(staticDoc, flow, "neutral")
+    : render(staticDoc, {
+        lens,
+        theme: "neutral",
+        ...(stage?.kind === "view" ? { view: stage.view } : {}),
+      });
   const targets: DiagramTarget[] = [];
   for (const placed of placedSources(staticDoc, lens, atlas)) {
     if (placed.box === undefined || !onCanvas(placed.box, width, height)) continue;

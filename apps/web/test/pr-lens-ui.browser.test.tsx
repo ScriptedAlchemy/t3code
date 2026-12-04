@@ -34,6 +34,7 @@ it("opens a head line and a base file directly from an independently built diagr
   const diagram = screen.getByRole("region", { name: "Architecture diagram" });
   await diagram.getByRole("button", { name: /Invoice handler/i }).click();
   expect(revealLocation).toHaveBeenLastCalledWith("src/invoice.ts", { side: "right", line: 12 });
+  await screen.getByRole("button", { name: "Back to map" }).click();
   const removed = diagram.getByRole("button", { name: /Inline mailer/i });
   (removed.element() as HTMLElement).focus();
   await userEvent.keyboard("{Enter}");
@@ -95,11 +96,12 @@ it("sends file-only jumps for every side when the graph names another revision",
   );
   const diagram = screen.getByRole("region", { name: "Architecture diagram" });
   await diagram.getByRole("button", { name: "Invoice handler" }).click();
-  await userEvent.keyboard("{Tab}{Space}");
+  await userEvent.keyboard("{Escape}{Tab}{Space}");
   expect(revealLocation.mock.calls).toEqual([
     ["src/invoice.ts", undefined],
     ["src/worker.ts", undefined],
   ]);
+  await screen.getByRole("button", { name: "Back to map" }).click();
   await screen.getByText("Source locations").click();
   // The list names a file-only jump by its path alone; a trusted line would read `:7`.
   await expect
@@ -131,6 +133,7 @@ it("anchors the overlay to the renderer's atlas and follows each lens", async ()
     .element(flow.getByRole("button", { name: "Invoice handler" }))
     .not.toBeInTheDocument();
 
+  await screen.getByRole("button", { name: "Back to map" }).click();
   await screen.getByRole("button", { name: "Data model" }).click();
   await screen
     .getByRole("region", { name: "Data model diagram" })

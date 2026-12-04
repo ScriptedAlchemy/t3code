@@ -9,7 +9,7 @@ import styles from "./layout.module.css";
 type ReviewLayoutProps = PullRequestCodeViewProps;
 type RevealLocation = NonNullable<ReviewLayoutProps["revealLocation"]>;
 type DiagramTools = Pick<typeof import("./graph.ts"), "reviewAnchorPosition" | "sourceAnchors"> &
-  Pick<typeof import("./diagram.ts"), "diagramBands" | "renderDiagramTargets">;
+  Pick<typeof import("./diagram.ts"), "diagramBands" | "renderDiagramTargets" | "findView">;
 
 const graphPath = ".github/pr-lens.graph.json";
 const lensLabels = {
@@ -44,11 +44,14 @@ type GraphState =
 
 function GraphPanel({
   url,
+  prepareAgentRequest,
+  baseBranch,
   headOid,
   commitOid,
   readRevisionFile,
   revealLocation,
-}: ReviewLayoutProps) {
+  onGraphReady,
+}: ReviewLayoutProps & { onGraphReady: (ready: boolean) => void }) {
   const titleId = useId();
   const picker = useRef<HTMLInputElement>(null);
   const request = useRef<AbortController | null>(null);
@@ -63,6 +66,7 @@ function GraphPanel({
     request.current?.abort();
     const next = new AbortController();
     request.current = next;
+    onGraphReady(false);
     setState({ status: "loading" });
     return next.signal;
   }
@@ -82,6 +86,7 @@ function GraphPanel({
       return;
     }
     const provenance = graphProvenance(decoded.graph.doc, url, revision ?? readRevision ?? null);
+    onGraphReady(provenance !== "different-review");
     setState(
       provenance === "different-review"
         ? { status: "differentReview" }
@@ -140,6 +145,22 @@ function GraphPanel({
       <header className={styles.header}>
         <h2 id={titleId}>PR Lens</h2>
         <div className={styles.actions}>
+          {prepareAgentRequest && baseBranch && headOid && !commitOid && (
+            <button
+              type="button"
+              onClick={() =>
+                prepareAgentRequest(
+                  [
+                    `Generate a PR Lens map for this review: ${JSON.stringify({ url, baseBranch, headOid })}.`,
+                    "Use the upstream PR Lens agent workflow: read `npx @coldtea/pr-lens-cli@0.15.3 skill` and `skill references`. Analyze the real diff between the PR merge base and the specified head, including renames. If the revision is unavailable, report that rather than mapping the current checkout.",
+                    "Write a GraphDoc with the actual revisions, source citations, scoped views, and a walkthrough explaining the important changes. Validate it with `npx @coldtea/pr-lens-cli@0.15.3 validate <file>` and correct any errors. Return the validated JSON as a downloadable file for Open graph. Do not change the reviewed branch, publish a canvas, or post to the forge.",
+                  ].join("\n\n"),
+                )
+              }
+            >
+              Generate map with agent…
+            </button>
+          )}
           {canReadRevision && (
             <button type="button" onClick={loadFromRevision}>
               Load from revision
@@ -198,15 +219,24 @@ function ReviewDiagrams({
 }) {
   const [selected, setSelected] = useState<Lens | undefined>();
   const [actualSize, setActualSize] = useState(false);
-  const lens = selected ?? graph.lenses[0];
+  const [stepIndex, setStepIndex] = useState<number | null>(null);
+  const steps = graph.doc.walkthrough?.steps ?? [];
+  const step = stepIndex === null ? undefined : steps[stepIndex];
+  const stage = step?.stage;
+  const lens =
+    stage?.kind === "flow"
+      ? "data-flow"
+      : stage?.kind === "view"
+        ? tools.findView(graph.doc.views, stage.view)?.lens
+        : (selected ?? graph.lenses[0]);
   const diagram = useMemo(() => {
     if (!lens) return null;
     try {
-      return tools.renderDiagramTargets(graph.doc, lens);
+      return tools.renderDiagramTargets(graph.doc, lens, stage);
     } catch {
       return null;
     }
-  }, [graph, lens, tools]);
+  }, [graph, lens, tools, stage]);
   const anchors = useMemo(
     () => (lens ? tools.sourceAnchors(graph.doc, lens) : []),
     [graph, lens, tools],
@@ -228,13 +258,48 @@ function ReviewDiagrams({
               key={entry}
               type="button"
               aria-pressed={entry === lens}
-              onClick={() => setSelected(entry)}
+              onClick={() => {
+                setStepIndex(null);
+                setSelected(entry);
+              }}
             >
               {lensLabels[entry]}
             </button>
           ))}
         </div>
       )}
+      {steps.length > 0 && (
+        <nav
+          className={styles.tour}
+          aria-label="Walkthrough"
+          onScroll={(event) => {
+            const nav = event.currentTarget;
+            const first = nav.firstElementChild;
+            const second = first?.nextElementSibling;
+            if (!first || !second) return;
+            const stride = second.getBoundingClientRect().left - first.getBoundingClientRect().left;
+            if (stride)
+              setStepIndex(
+                Math.min(steps.length - 1, Math.max(0, Math.round(nav.scrollLeft / stride))),
+              );
+          }}
+        >
+          {steps.map((entry, index) => (
+            <button
+              type="button"
+              key={entry.id}
+              aria-current={index === stepIndex ? "step" : undefined}
+              onClick={(event) => {
+                setStepIndex(index);
+                event.currentTarget.scrollIntoView({ block: "nearest", inline: "start" });
+              }}
+            >
+              {index + 1}. {entry.heading}
+            </button>
+          ))}
+        </nav>
+      )}
+      {step && <p className={styles.note}>{step.body}</p>}
       {diagram && (
         <div className={styles.actions} role="group" aria-label="Diagram size">
           <button type="button" aria-pressed={!actualSize} onClick={() => setActualSize(false)}>
@@ -400,10 +465,66 @@ function SourceLocations({
 
 function ReviewLayout(props: ReviewLayoutProps) {
   const scope = JSON.stringify([props.environmentId, props.url, props.headOid, props.commitOid]);
+  return <ReviewWorkspace key={scope} {...props} />;
+}
+
+function focusCloseButton(node: HTMLButtonElement | null) {
+  node?.focus({ preventScroll: true });
+}
+
+function ReviewWorkspace(props: ReviewLayoutProps) {
+  const [ready, setReady] = useState(false);
+  const [opened, setOpened] = useState<string | null>(null);
+  const origin = useRef<HTMLElement | null>(null);
+
+  function dismiss() {
+    setOpened(null);
+    origin.current?.focus({ preventScroll: true });
+  }
+  const inspecting = ready && opened !== null;
   return (
-    <div className={styles.layout}>
-      <GraphPanel key={scope} {...props} />
-      <div className={styles.diff}>{props.children}</div>
+    <div className={styles.layout} data-map={ready || undefined}>
+      <GraphPanel
+        {...props}
+        onGraphReady={(value) => {
+          setReady(value);
+          setOpened(null);
+        }}
+        revealLocation={
+          typeof props.revealLocation !== "function"
+            ? props.revealLocation
+            : async (path, position) => {
+                const trigger = document.activeElement;
+                const result = await props.revealLocation(path, position);
+                if (result.status === "accepted") {
+                  if (trigger instanceof HTMLElement) origin.current = trigger;
+                  setOpened(path);
+                }
+                return result;
+              }
+        }
+      />
+      <div
+        className={styles.diff}
+        data-inspecting={inspecting || undefined}
+        inert={ready && !inspecting}
+        onKeyDown={(event) => {
+          if (inspecting && event.key === "Escape") {
+            event.stopPropagation();
+            dismiss();
+          }
+        }}
+      >
+        {inspecting && (
+          <header className={styles.inspector}>
+            <strong>{opened}</strong>
+            <button type="button" ref={focusCloseButton} onClick={dismiss}>
+              Back to map
+            </button>
+          </header>
+        )}
+        {props.children}
+      </div>
     </div>
   );
 }

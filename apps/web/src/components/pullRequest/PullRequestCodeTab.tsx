@@ -505,6 +505,9 @@ function ActiveReviewLayout({
   const reveal = useStableCallback<PullRequestCodeViewArgs, void>((path, position) => {
     if (active.current) onRevealFile(path, position);
   });
+  const prepareAgentRequest = useStableCallback((prompt: string) => {
+    if (active.current) props.prepareAgentRequest?.(prompt);
+  });
   const revealLocation = useStableCallback<
     PullRequestCodeViewArgs,
     Promise<PullRequestCodeRevealResult>
@@ -518,6 +521,7 @@ function ActiveReviewLayout({
   return (
     <layout.Component
       {...props}
+      prepareAgentRequest={props.prepareAgentRequest ? prepareAgentRequest : undefined}
       readRevisionFile={readRevisionFile}
       onRevealFile={reveal}
       revealLocation={revealLocation}
@@ -549,6 +553,7 @@ function PullRequestCodeTab({
   onFixFinding,
   onAddToChat,
   onAddToAgentSelection,
+  prepareAgentRequest,
   onRefresh,
   refreshToken = 0,
   backgroundRefreshToken = 0,
@@ -569,6 +574,7 @@ function PullRequestCodeTab({
   onFixFinding?: (finding: PullRequestFinding) => void;
   /** Absent where there is no composer beside the panel to add a conversation to. */
   onAddToChat?: (subject: PullRequestChatSubject) => void;
+  prepareAgentRequest?: PullRequestCodeViewProps["prepareAgentRequest"];
   onAddToAgentSelection?: (input: PullRequestAgentSelectionInput) => void;
   onRefresh: () => void;
   refreshToken?: number;
@@ -2169,6 +2175,8 @@ function PullRequestCodeTab({
         <Suspense fallback={hostDiff}>
           <ActiveReviewLayout
             reference={reference}
+            prepareAgentRequest={commit === null ? prepareAgentRequest : undefined}
+            baseBranch={detail.baseBranch}
             canReadRevisionFile={detail.capabilities.revisionFileRead === true}
             layout={layout}
             headChecks={checksStale ? null : detail.checks}

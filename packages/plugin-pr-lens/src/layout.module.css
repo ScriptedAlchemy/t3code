@@ -28,6 +28,30 @@
   font-size: 0.8125rem;
 }
 
+.tour {
+  scroll-snap-type: x mandatory;
+  display: flex;
+  gap: 0.5rem;
+  overflow-x: auto;
+  padding-bottom: 0.25rem;
+}
+.tour::after {
+  content: "";
+  flex: 0 0 56%;
+}
+.tour button {
+  scroll-snap-align: start;
+  flex: 0 0 44%;
+  text-align: start;
+  padding: 0.35rem 0.5rem;
+  border: 1px solid var(--border);
+  border-radius: 0.375rem;
+  cursor: pointer;
+}
+.tour button[aria-current="step"] {
+  border-color: var(--ring);
+}
+
 .header,
 .actions {
   display: flex;
@@ -136,4 +160,44 @@
 .references code {
   color: var(--muted-foreground);
   overflow-wrap: anywhere;
+}
+
+.layout {
+  position: relative;
+  isolation: isolate;
+}
+.layout[data-map] .panel {
+  flex: 1;
+  max-height: none;
+  align-content: start;
+}
+.layout[data-map] .diff {
+  position: absolute;
+  inset: 0 0 0 auto;
+  width: min(42rem, 92%);
+  visibility: hidden;
+  flex-direction: column;
+  background: var(--background);
+}
+.layout[data-map] .diff[data-inspecting] {
+  visibility: visible;
+  border-inline-start: 1px solid var(--border);
+  box-shadow: -6px 0 20px #0002;
+}
+.inspector {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  padding: 0.75rem;
+  border-bottom: 1px solid var(--border);
+}
+.inspector strong {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  font-size: 0.8rem;
+}
+.inspector button {
+  flex: none;
+  cursor: pointer;
 }
