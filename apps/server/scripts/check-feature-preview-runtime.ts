@@ -15,6 +15,7 @@ import {
 } from "@t3tools/contracts";
 import { FeaturePreviews as PublicFeaturePreviews } from "@t3tools/plugin-api/feature-preview";
 import { openPreview, previewRelease } from "@t3tools/plugin-thread-context/preview-metadata";
+import * as Config from "effect/Config";
 import * as Console from "effect/Console";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -56,6 +57,22 @@ const assert = (stage: string, check: () => void) =>
   Effect.try({ try: check, catch: (cause) => new PreviewProofError({ stage, cause }) });
 
 const checkFeaturePreviewRuntime = Effect.gen(function* () {
+  const [executable, pid, windowId] = yield* Config.all([
+    Config.option(Config.String("T3_PEEKABOO_PROOF_EXECUTABLE")),
+    Config.option(Config.String("T3_PEEKABOO_PROOF_PID")),
+    Config.option(Config.String("T3_PEEKABOO_PROOF_WINDOW_ID")),
+  ]);
+  let peekabooWindow: { executable: string; pid: string; windowId: string } | undefined;
+  if (Option.isSome(executable) && Option.isSome(pid) && Option.isSome(windowId)) {
+    peekabooWindow = { executable: executable.value, pid: pid.value, windowId: windowId.value };
+  } else if (Option.isSome(executable) || Option.isSome(pid) || Option.isSome(windowId)) {
+    return yield* Effect.fail(
+      new PreviewProofError({
+        stage: "peekaboo-config",
+        cause: "Set the executable, PID and window ID together.",
+      }),
+    );
+  }
   const artifact = yield* acquirePreviewArtifacts(0);
   const release = previewRelease(artifact.entry);
   const fs = yield* FileSystem.FileSystem;
@@ -90,6 +107,7 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
         featureNodeShares,
       );
       remote = loaded as typeof import("@t3tools/plugin-thread-context/preview-server");
+      if (peekabooWindow !== undefined) remote.configurePeekabooProof(peekabooWindow);
       return loaded;
     },
   ).pipe(Layer.provideMerge(previews));
@@ -180,10 +198,17 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
     yield* assert("same-image-and-metadata-boundary", () => {
       NodeAssert.deepStrictEqual(frame.observation, opened.observation);
       NodeAssert.equal(frame.bytes[0], 137);
-      NodeAssert.equal(frame.observation.width, 640);
+      if (peekabooWindow === undefined) {
+        NodeAssert.equal(frame.observation.width, 640);
+      } else {
+        NodeAssert.equal(snapshot.sessions[0]?.target.targetId, peekabooWindow.windowId);
+      }
       NodeAssert.equal(remote?.runtimeIdentity.captures(), 1);
       NodeAssert.deepStrictEqual(snapshot.sessions[0]?.scope, scope);
-      NodeAssert.equal(snapshot.sessions[0]?.target.executionHostId, "fixture-host");
+      NodeAssert.equal(
+        snapshot.sessions[0]?.target.executionHostId,
+        peekabooWindow === undefined ? "fixture-host" : "peekaboo-proof-host",
+      );
       NodeAssert.equal(JSON.stringify(snapshot).includes("receipt"), false);
       NodeAssert.equal(JSON.stringify(snapshot).includes("bytes"), false);
       NodeAssert.equal(events[0]?.count, 0);

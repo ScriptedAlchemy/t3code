@@ -8,6 +8,8 @@ import {
 } from "@t3tools/plugin-api/feature-server";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import { capturePeekabooWindow, type PeekabooWindow } from "./peekabooWindow.ts";
 import { openPreview, previewDeclaration, previewIdentity } from "./previewMetadata.ts";
 
 const image = Uint8Array.from(
@@ -16,11 +18,33 @@ const image = Uint8Array.from(
     "base64",
   ),
 );
+class PeekabooCaptureError extends Schema.TaggedError<PeekabooCaptureError>()(
+  "PeekabooCaptureError",
+  { cause: Schema.Defect() },
+) {}
+
 let captures = 0;
+let peekabooWindow: PeekabooWindow | undefined;
+
+// The isolated proof host supplies a fixed window before activation.
+export function configurePeekabooProof(window: PeekabooWindow) {
+  if (peekabooWindow !== undefined || captures !== 0)
+    throw new Error("Configure the proof window once, before capture.");
+  peekabooWindow = { ...window };
+}
+
 const preview = {
   declaration: previewDeclaration,
   capture: Effect.fn("previewFixture.capture")(function* () {
     captures++;
+    const window = peekabooWindow;
+    if (window !== undefined) {
+      const capture = yield* Effect.tryPromise({
+        try: (signal) => capturePeekabooWindow(window, signal),
+        catch: (cause) => new PeekabooCaptureError({ cause }),
+      });
+      return { ...capture, capturedAt: DateTime.formatIso(yield* DateTime.now) };
+    }
     return {
       bytes: image.slice(),
       contentType: "image/png" as const,
@@ -47,10 +71,10 @@ export const featurePlugin = {
       Effect.gen(function* () {
         const previews = yield* FeaturePreviews;
         const handle = yield* previews.open(previewDeclaration.localId, {
-          executionHostId: "fixture-host",
+          executionHostId: peekabooWindow === undefined ? "fixture-host" : "peekaboo-proof-host",
           sourceSessionId: input.sourceSessionId,
-          targetId: "fixture-screen",
-          title: "Shared preview fixture",
+          targetId: peekabooWindow?.windowId ?? "fixture-screen",
+          title: peekabooWindow === undefined ? "Shared preview fixture" : "Peekaboo proof window",
         });
         const { observation } = yield* previews.observe(handle);
         return { handle, observation };
