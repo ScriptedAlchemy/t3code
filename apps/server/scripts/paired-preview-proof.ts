@@ -32,7 +32,7 @@ import * as SecretStore from "../src/auth/ServerSecretStore.ts";
 import * as SessionStore from "../src/auth/SessionStore.ts";
 import * as ServerConfig from "../src/config.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
-import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
 import * as PreviewHttp from "../src/plugins/FeaturePreviewHttp.ts";
 import * as FeaturePreviews from "../src/plugins/FeaturePreviews.ts";
@@ -51,10 +51,11 @@ export const checkPairedViewer = Effect.fn("checkPairedViewer")(function* (
   directory: string,
 ) {
   const registry = yield* FeaturePreviews.FeaturePreviews;
+  const database = yield* SqlClient.SqlClient;
   const config = ServerConfig.layerTest(directory, { prefix: "preview-pairing-" });
   const authLayer = Auth.layer.pipe(
     Layer.provideMerge(ManagedPolicy.layerTest()),
-    Layer.provideMerge(SqlitePersistence.layerMemory),
+    Layer.provideMerge(Layer.succeed(SqlClient.SqlClient, database)),
     Layer.provideMerge(SecretStore.layer),
     Layer.provideMerge(
       Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
