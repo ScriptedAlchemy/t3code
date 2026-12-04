@@ -1,6 +1,7 @@
 import { Component, Suspense, useSyncExternalStore, type ReactNode } from "react";
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import type { PluginPageScope } from "@t3tools/plugin-api/ui";
+import { PluginSettingsPage } from "./PluginSettingsPage";
 import { pluginPageLink } from "./pluginPageNavigation";
 import { T } from "gt-react";
 import type { RegisteredPluginPage } from "@t3tools/plugin-api/ui-registry";
@@ -66,7 +67,11 @@ export function PluginPageSurface({
       onError={(error) => registry.reportRenderFailure(page.id, error)}
     >
       <Suspense>
-        <page.Component scope={scope} openPluginView={openPluginView} />
+        {page.kind === "settings.page" ? (
+          <PluginSettingsPage page={page} scope={scope} openPluginView={openPluginView} />
+        ) : (
+          <page.Component scope={scope} openPluginView={openPluginView} />
+        )}
       </Suspense>
     </PageBoundary>
   );

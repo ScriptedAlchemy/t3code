@@ -28,6 +28,7 @@ import {
   decodeUiPluginSelection,
   uiContributionId,
   validateUiPluginIdentity,
+  type PluginSettingField,
   type UiContributionDeclaration,
   type UiPluginRelease,
   type UiPluginSelection,
@@ -71,6 +72,7 @@ export interface RegisteredPluginPage {
   readonly kind: "navigation.page" | "settings.page";
   readonly title: string;
   readonly searchTerms: ReadonlyArray<string>;
+  readonly fields: ReadonlyArray<PluginSettingField>;
   readonly Component: ComponentType<PluginPageProps>;
 }
 
@@ -297,7 +299,20 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
             instanceId: registration.instanceId,
             kind: contribution.kind,
             title: declaration.title,
-            searchTerms: Object.freeze([...(declaration.searchTerms ?? [])]),
+            fields: freezeContextData(
+              structuredClone(
+                declaration.kind === "settings.page" ? (declaration.fields ?? []) : [],
+              ),
+            ),
+            searchTerms: Object.freeze([
+              ...(declaration.searchTerms ?? []),
+              ...(declaration.kind === "settings.page"
+                ? (declaration.fields ?? []).flatMap((field) => [
+                    field.label,
+                    ...(field.searchTerms ?? []),
+                  ])
+                : []),
+            ]),
             Component: contribution.Component,
           }),
         );
