@@ -357,17 +357,31 @@ it("opens independent draft pages, searches their source, and retains thread sco
   });
   expect(result.results[0]?.pageId).toBe("t3/draft-pages-fixture/guide");
   const router = getRouter(
-    createMemoryHistory({
-      initialEntries: [
-        `/extensions/${result.results[0]!.pageId}?environmentId=${ENVIRONMENT_ID}&threadId=${thread.id}`,
-      ],
-    }),
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  await act(() =>
+    router.navigate({
+      to: "/extensions/$",
+      params: { _splat: result.results[0]!.pageId },
+      search: { environmentId: ENVIRONMENT_ID, threadId: thread.id },
+    }),
+  );
   await expect.element(page.getByRole("heading", { name: "Draft validation guide" })).toBeVisible();
   await expect.element(page.getByText("Thread " + thread.id)).toBeVisible();
   await page.getByRole("button", { name: "Draft guide preferences", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toBe(
+      "/settings/extensions/t3/draft-pages-fixture/preferences",
+    ),
+  );
+  expect(router.state.location.search).toMatchObject({
+    environmentId: ENVIRONMENT_ID,
+    threadId: thread.id,
+  });
+  await vi.waitFor(() => expect(document.body.innerText).toContain("Show draft example"));
   await expect
     .element(page.getByRole("heading", { name: "Draft guide preferences" }))
     .toBeVisible();
