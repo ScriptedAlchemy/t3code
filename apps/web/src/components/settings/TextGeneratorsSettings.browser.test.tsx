@@ -101,8 +101,17 @@ it("submits step 1 of the text generator wizard on Enter when Connect is enabled
   await userEvent.keyboard("{Enter}");
   expect(checkTextGeneratorConfig).not.toHaveBeenCalled();
 
+  await userEvent.fill(
+    page.getByLabelText("Instructions for plugins that request them (optional)"),
+    "Keep replies brief.",
+  );
   await userEvent.type(baseUrl, "http://localhost:11434/v1{Enter}");
   expect(checkTextGeneratorConfig).toHaveBeenCalledOnce();
+  expect(checkTextGeneratorConfig.mock.calls[0]).toEqual(
+    expect.arrayContaining([
+      expect.objectContaining({ featureInstructions: "Keep replies brief." }),
+    ]),
+  );
   await expect
     .element(page.getByText(/localhost:11434 is connected and lists 1 model\./))
     .toBeVisible();

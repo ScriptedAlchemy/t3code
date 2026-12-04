@@ -424,6 +424,8 @@ jobs:
           src/orchestration-v2/ContextHandoffDelivery.test.ts
           src/processRunner.test.ts
           src/plugins/GenerationPort.test.ts
+          src/plugins/GenerationWorkspace.test.ts
+          src/textGeneration/TextGenerators.test.ts
           src/plugins/FinalizationContributions.test.ts
           src/orchestration-v2/PluginTaskWorker.test.ts
           src/orchestration-v2/FoundationPersistence.test.ts
@@ -524,6 +526,7 @@ jobs:
           src/components/settings/AddProviderInstanceDialog.environment.browser.test.tsx
           src/components/settings/ProviderSettingsPanel.environment.browser.test.tsx
           src/components/settings/SecretProviderDialog.browser.test.tsx
+          src/components/settings/TextGeneratorsSettings.browser.test.tsx
           src/components/plugins/WorkspaceResourceView.browser.test.tsx
           src/components/plugins/WorkspaceMediaView.browser.test.tsx
 
