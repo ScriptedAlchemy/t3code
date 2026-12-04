@@ -116,6 +116,7 @@ it.effect(
   "uses the exact configured HTTP model with only supplied evidence and structured output",
   () =>
     Effect.gen(function* () {
+      let inherits = false;
       const upstream = vi.fn<typeof fetch>(async (url, init) => {
         assert.equal(String(url), "https://generation.test/v1/chat/completions");
         assert.equal(init?.redirect, "error");
@@ -129,7 +130,13 @@ it.effect(
         assert.equal(body.messages[0].role, "user");
         assert.match(
           body.messages[0].content,
-          /^Score only the checkpoint evidence supplied here\./,
+          inherits
+            ? /^User instructions for this generator:\nUse the saved scoring convention/
+            : /^Score only the checkpoint evidence supplied here\./,
+        );
+        assert.equal(
+          body.messages[0].content.includes("Use the saved scoring convention"),
+          inherits,
         );
         assert.match(body.messages[0].content, /"score"/);
         return Response.json({
@@ -143,6 +150,7 @@ it.effect(
               [account]: {
                 kind: "openaiCompatible",
                 baseUrl: "https://generation.test/v1",
+                featureInstructions: "Use the saved scoring convention",
                 apiKey: "",
                 enabled: true,
               },
@@ -164,7 +172,7 @@ it.effect(
           tools: ["none"],
           history: ["isolated"],
           workspace: ["none"],
-          userInstructions: ["none"],
+          userInstructions: ["none", "inherit"],
           maxOutputTokens: 16_384,
           maxTimeoutMs: 30_000,
           maxPromptBytes: 65_536,
@@ -184,6 +192,13 @@ it.effect(
           .pipe(Effect.flip);
         assert.equal(unsupported.code, "unsupported");
         assert.equal(upstream.mock.calls.length, 1);
+        inherits = true;
+        yield* capability.generate({
+          ...request,
+          maxOutputTokens: 512,
+          policy: { ...request.policy, userInstructions: "inherit" },
+        });
+        assert.equal(upstream.mock.calls.length, 2);
         upstream.mockResolvedValueOnce(
           Response.json({ choices: [{ message: { content: "private invalid output" } }] }),
         );
@@ -527,10 +542,19 @@ it.effect(
   "resolves the workspace from the task's project and worktree and passes only file text to the model",
   () => {
     const prompts: string[] = [];
+    const budgets: Array<number | undefined> = [];
+    let selectedFiles = "[0]";
     const runner: TextGenerationOperations.Runner = (input) => {
       prompts.push(input.prompt);
+      budgets.push(input.maxOutputTokens);
       assert.equal(input.cwd, "");
-      return TextGenerationOperations.decodeJsonReply(input, "fixture", '{"score":1}');
+      return TextGenerationOperations.decodeJsonReply(
+        input,
+        "fixture",
+        input.prompt.includes("Select workspace files")
+          ? '{"readWorkspaceFiles":' + selectedFiles + "}"
+          : '{"score":1}',
+      );
     };
     const worktree = "/claimed-worktree";
     const id = "a".repeat(40);
@@ -548,9 +572,7 @@ it.effect(
       Layer.mock(ProjectStore.ProjectStoreV2)({
         get: (id) => {
           assert.equal(id, scope.projectId);
-          return Effect.succeed(
-            Option.some({ workspaceRoot: "/project" } as ProjectStore.ProjectRow),
-          );
+          return Effect.succeedSome({ workspaceRoot: "/project" } as ProjectStore.ProjectRow);
         },
       }),
       Layer.mock(VcsProcess.VcsProcess)({
@@ -594,6 +616,24 @@ it.effect(
       assert.equal(prompts.length, 1);
       assert.include(prompts[0]!, "host-supplied");
       assert.notInclude(prompts[0]!, worktree);
+      const toolRequest = {
+        ...withFile,
+        policy: { ...policy, tools: "read-only" as const },
+        maxOutputTokens: 64,
+      };
+      yield* capability.generate(toolRequest);
+      assert.deepEqual(budgets.slice(-2), [32, 32]);
+      assert.notInclude(prompts.at(-2)!, "host-supplied");
+      assert.include(prompts.at(-1)!, "host-supplied");
+      selectedFiles = "[]";
+      yield* capability.generate(toolRequest);
+      assert.notInclude(prompts.at(-1)!, "host-supplied");
+      selectedFiles = "[3]";
+      assert.equal(
+        (yield* capability.generate(toolRequest).pipe(Effect.flip)).code,
+        "invalid-output",
+      );
+      assert.equal(prompts.length, 6);
     }).pipe(Effect.provide(mockLayer(runner).pipe(Layer.provide(services))), Effect.scoped);
   },
 );

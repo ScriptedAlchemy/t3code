@@ -4,9 +4,14 @@ import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 export const FeatureGenerationPolicy = Schema.Struct({
+  /** Read-only tools can request a subset of workspaceFiles by index. Requires read-only
+   * workspace access. The host executes at most one selection and splits the token budget
+   * across selection and output. No provider shell or MCP access is granted.
+   */
   tools: Schema.Literals(["none", "read-only"]),
   history: Schema.Literals(["isolated", "thread"]),
   workspace: Schema.Literals(["none", "read-only"]),
+  /** Inherit only instructions the user saved on this exact configured text generator. */
   userInstructions: Schema.optionalKey(Schema.Literals(["none", "inherit"])),
 });
 export type FeatureGenerationPolicy = typeof FeatureGenerationPolicy.Type;

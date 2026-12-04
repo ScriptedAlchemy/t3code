@@ -55,6 +55,7 @@ import {
 } from "../ui/dialog";
 import { Input } from "../ui/input";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
+import { Textarea } from "../ui/textarea";
 import { Label } from "../ui/label";
 import { Spinner } from "../ui/spinner";
 import { Switch } from "../ui/switch";
@@ -285,6 +286,9 @@ function TextGeneratorWizard({
   const [step, setStep] = useState(0);
   const [preset, setPreset] = useState(TEXT_GENERATOR_PRESETS[0]!);
   const [baseUrl, setBaseUrl] = useState(existing?.baseUrl ?? preset.baseUrl);
+  const [featureInstructions, setFeatureInstructions] = useState(
+    existing?.featureInstructions ?? "",
+  );
   const [label, setLabel] = useState(existing?.label ?? "");
   const secretSources = useSecretSources(environmentId);
   const [keyDraft, setKeyDraft] = useState<string | SecretReference>(
@@ -306,6 +310,7 @@ function TextGeneratorWizard({
   const config = decodeTextGenerator({
     kind,
     ...(label.trim() ? { label: label.trim() } : {}),
+    ...(featureInstructions.trim() ? { featureInstructions: featureInstructions.trim() } : {}),
     baseUrl: baseUrl.trim(),
     apiKey,
     enabled: existing?.enabled ?? true,
@@ -472,6 +477,17 @@ function TextGeneratorWizard({
                     }
                     value={label}
                     onChange={(event) => setLabel(event.target.value)}
+                  />
+                </div>
+                <div className="grid gap-1.5">
+                  <Label htmlFor="text-generator-feature-instructions">
+                    <T>Instructions for plugins that request them (optional)</T>
+                  </Label>
+                  <Textarea
+                    id="text-generator-feature-instructions"
+                    value={featureInstructions}
+                    maxLength={4096}
+                    onChange={(event) => setFeatureInstructions(event.target.value)}
                   />
                 </div>
                 {checkError ? (

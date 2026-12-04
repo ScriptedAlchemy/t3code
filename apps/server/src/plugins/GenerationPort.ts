@@ -1,4 +1,4 @@
-import { ModelSelection, PluginOperationJson } from "@t3tools/contracts";
+import { ModelSelection, PluginOperationJson, type TextGenerationError } from "@t3tools/contracts";
 import type { FeatureTaskClaim } from "@t3tools/plugin-api/feature-domain";
 import {
   FeatureGeneration,
@@ -60,6 +60,17 @@ const decodeRequest = Schema.decodeUnknownEffect(Request);
 const decodeModelSelection = Schema.decodeUnknownEffect(ModelSelection);
 const decodeJson = Schema.decodeUnknownEffect(PluginOperationJson);
 const encodeJsonSchema = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Json));
+const ToolCall = Schema.Struct({
+  readWorkspaceFiles: Schema.Array(
+    Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 3 })),
+  ).check(Schema.isMaxLength(4)),
+});
+const encodeFileNames = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
+const providerError = (error: TextGenerationError) =>
+  new FeatureGenerationError({
+    code: Schema.isSchemaError(error.cause) ? "invalid-output" : "provider",
+    retryable: !Schema.isSchemaError(error.cause),
+  });
 const encodeMessage = Schema.encodeEffect(
   Schema.fromJsonString(Schema.Struct({ role: Schema.String, text: Schema.String })),
 );
@@ -86,7 +97,12 @@ const make = Effect.gen(function* () {
     ...(Option.isSome(projections)
       ? { history: Object.freeze(["isolated", "thread"] as const) }
       : {}),
-    ...(hasWorkspace ? { workspace: Object.freeze(["none", "read-only"] as const) } : {}),
+    ...(hasWorkspace
+      ? {
+          workspace: Object.freeze(["none", "read-only"] as const),
+          tools: Object.freeze(["none", "read-only"] as const),
+        }
+      : {}),
   });
 
   return GenerationPort.of({
@@ -131,14 +147,16 @@ const make = Effect.gen(function* () {
           ),
         );
         if (
-          input.policy.tools !== "none" ||
+          (input.policy.tools === "read-only" &&
+            (!hasWorkspace || input.policy.workspace !== "read-only")) ||
           (input.policy.history === "thread" && Option.isNone(projections)) ||
           (input.policy.workspace === "read-only" && !hasWorkspace) ||
-          (input.policy.userInstructions ?? "none") !== "none" ||
           Object.keys(input.modelSelection.options ?? {}).length !== 0
         )
           return yield* new FeatureGenerationError({ code: "unsupported", retryable: false });
         if ((input.policy.workspace === "read-only") !== (input.workspaceFiles !== undefined))
+          return yield* new FeatureGenerationError({ code: "invalid-input", retryable: false });
+        if (input.policy.tools === "read-only" && (input.maxOutputTokens ?? 4096) < 2)
           return yield* new FeatureGenerationError({ code: "invalid-input", retryable: false });
         if (!Schema.isSchema(request.output))
           return yield* new FeatureGenerationError({ code: "invalid-input", retryable: false });
@@ -160,9 +178,7 @@ const make = Effect.gen(function* () {
             () => new FeatureGenerationError({ code: "invalid-input", retryable: false }),
           ),
         );
-        const basePrompt = `${input.prompt}\n\nReturn only JSON matching this schema:\n${schema}`;
-        if (new TextEncoder().encode(basePrompt).byteLength > 65_536)
-          return yield* new FeatureGenerationError({ code: "invalid-input", retryable: false });
+
         const selection = Object.freeze({
           instanceId: input.modelSelection.instanceId,
           model: input.modelSelection.model,
@@ -173,7 +189,19 @@ const make = Effect.gen(function* () {
           if (runner === undefined)
             return yield* new FeatureGenerationError({ code: "unsupported", retryable: false });
           yield* assertCurrent();
-          let prompt = basePrompt;
+          const inherit = input.policy.userInstructions === "inherit";
+          if (inherit && !runner.featureInstructions)
+            return yield* new FeatureGenerationError({ code: "unsupported", retryable: false });
+          const taskPrompt = inherit
+            ? "User instructions for this generator:\n" +
+              runner.featureInstructions +
+              "\n\n" +
+              input.prompt
+            : input.prompt;
+          let prompt = taskPrompt + "\n\nReturn only JSON matching this schema:\n" + schema;
+          if (new TextEncoder().encode(prompt).byteLength > 65_536)
+            return yield* new FeatureGenerationError({ code: "invalid-input", retryable: false });
+          let outputBudget = input.maxOutputTokens ?? 4096;
           if (
             (input.policy.history === "thread" || input.workspaceFiles) &&
             Option.isSome(projections)
@@ -189,12 +217,45 @@ const make = Effect.gen(function* () {
               if (Option.isNone(project))
                 return yield* new FeatureGenerationError({ code: "stale", retryable: false });
               const cwd = thread.worktreePath ?? project.value.workspaceRoot;
-              prompt += yield* GenerationWorkspace.readFiles(
-                vcs.value,
-                cwd,
-                input.workspaceFiles,
-                assertCurrent,
-              );
+              let files = input.workspaceFiles;
+              if (input.policy.tools === "read-only") {
+                // This tool uses a bounded structured reply. The host verifies every selected
+                // index before it reads content, and retains the original total token ceiling.
+                const names = yield* encodeFileNames(files).pipe(Effect.mapError(readError));
+                const toolPrompt =
+                  taskPrompt +
+                  '\n\nSelect workspace files needed for this task. Return only JSON of the form {"readWorkspaceFiles":[0]}. Use zero-based indices from this list, or [] to skip reading. File paths (JSON):\n' +
+                  names;
+                if (new TextEncoder().encode(toolPrompt).byteLength > 65_536)
+                  return yield* new FeatureGenerationError({
+                    code: "invalid-input",
+                    retryable: false,
+                  });
+                const toolBudget = Math.min(96, Math.floor(outputBudget / 2));
+                outputBudget -= toolBudget;
+                yield* assertCurrent();
+                const call = yield* runner({
+                  operation: "generateFeature",
+                  cwd: "",
+                  modelSelection: selection,
+                  prompt: toolPrompt,
+                  outputSchema: ToolCall,
+                  maxOutputTokens: toolBudget,
+                }).pipe(Effect.mapError(providerError));
+                if (call.readWorkspaceFiles.some((index) => index >= files.length))
+                  return yield* new FeatureGenerationError({
+                    code: "invalid-output",
+                    retryable: false,
+                  });
+                files = Array.from(new Set(call.readWorkspaceFiles), (index) => files[index]!);
+              }
+              if (files.length > 0)
+                prompt += yield* GenerationWorkspace.readFiles(
+                  vcs.value,
+                  cwd,
+                  files,
+                  assertCurrent,
+                );
               if (new TextEncoder().encode(prompt).byteLength > 65_536)
                 return yield* new FeatureGenerationError({
                   code: "invalid-input",
@@ -245,16 +306,8 @@ const make = Effect.gen(function* () {
             modelSelection: selection,
             prompt,
             outputSchema: PluginOperationJson,
-            maxOutputTokens: input.maxOutputTokens ?? 4096,
-          }).pipe(
-            Effect.mapError(
-              (error) =>
-                new FeatureGenerationError({
-                  code: Schema.isSchemaError(error.cause) ? "invalid-output" : "provider",
-                  retryable: !Schema.isSchemaError(error.cause),
-                }),
-            ),
-          );
+            maxOutputTokens: outputBudget,
+          }).pipe(Effect.mapError(providerError));
           yield* assertCurrent();
           const json = yield* decodeJson(result).pipe(
             Effect.mapError(
@@ -299,13 +352,16 @@ const make = Effect.gen(function* () {
             ),
           );
           yield* assertCurrent();
-          if (
-            Object.keys(decoded.options ?? {}).length !== 0 ||
-            (yield* generators.runner(decoded.instanceId)) === undefined
-          )
+          const runner = yield* generators.runner(decoded.instanceId);
+          if (Object.keys(decoded.options ?? {}).length !== 0 || runner === undefined)
             return yield* new FeatureGenerationError({ code: "unsupported", retryable: false });
           yield* assertCurrent();
-          return supported;
+          return runner.featureInstructions
+            ? Object.freeze({
+                ...supported,
+                userInstructions: Object.freeze(["none", "inherit"] as const),
+              })
+            : supported;
         }),
       });
     }),

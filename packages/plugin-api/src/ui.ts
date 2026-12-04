@@ -191,10 +191,12 @@ export type UiContribution =
       readonly Component: ComponentType<WorkspacePanelProps>;
     }
   | {
-      readonly localId: string;
-      readonly kind: "browser.toolbar";
-      readonly Component: ComponentType<BrowserSurfaceProps>;
-    }
+      [K in "browser.toolbar" | "browser.menu" | "browser.panel"]: {
+        readonly localId: string;
+        readonly kind: K;
+        readonly Component: ComponentType<BrowserSurfaceProps>;
+      };
+    }["browser.toolbar" | "browser.menu" | "browser.panel"]
   | {
       readonly localId: string;
       readonly kind: "toolbar" | "decorator" | "replacement" | "composer.editor";

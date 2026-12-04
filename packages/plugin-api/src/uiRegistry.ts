@@ -93,6 +93,8 @@ export interface ComposerUiRegistrySnapshot {
   readonly pages: ReadonlyArray<RegisteredPluginPage>;
   readonly workspacePanels: ReadonlyArray<RegisteredWorkspacePanel>;
   readonly pullRequestCodeViews: ReadonlyArray<RegisteredPullRequestCodeView>;
+  readonly browserMenu: ReadonlyArray<RegisteredBrowserComponent>;
+  readonly browserPanels: ReadonlyArray<RegisteredBrowserComponent>;
   readonly browserToolbar: ReadonlyArray<RegisteredBrowserComponent>;
   readonly toolbar: ReadonlyArray<RegisteredUiComponent>;
   readonly decorators: ReadonlyArray<RegisteredUiComponent>;
@@ -275,6 +277,8 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
     const toolbar: RegisteredUiComponent[] = [];
     const workspacePanels: RegisteredWorkspacePanel[] = [];
     const pullRequestCodeViews: RegisteredPullRequestCodeView[] = [];
+    const browserMenu: RegisteredBrowserComponent[] = [];
+    const browserPanels: RegisteredBrowserComponent[] = [];
     const browserToolbar: RegisteredBrowserComponent[] = [];
     const decorators: RegisteredUiComponent[] = [];
     let replacement: RegisteredUiComponent | null = null;
@@ -328,8 +332,17 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
         );
         continue;
       }
-      if (contribution.kind === "browser.toolbar") {
-        browserToolbar.push(
+      if (
+        contribution.kind === "browser.toolbar" ||
+        contribution.kind === "browser.menu" ||
+        contribution.kind === "browser.panel"
+      ) {
+        const surface = {
+          "browser.toolbar": browserToolbar,
+          "browser.menu": browserMenu,
+          "browser.panel": browserPanels,
+        }[contribution.kind];
+        surface.push(
           Object.freeze({
             id: entry.id,
             pluginId: entry.release.pluginId,
@@ -382,6 +395,8 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       toolbar: Object.freeze(toolbar),
       browserToolbar: Object.freeze(browserToolbar),
       pullRequestCodeViews: Object.freeze(pullRequestCodeViews),
+      browserMenu: Object.freeze(browserMenu),
+      browserPanels: Object.freeze(browserPanels),
       decorators: Object.freeze(decorators),
       replacement,
       editor,
