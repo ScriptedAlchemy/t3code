@@ -798,7 +798,7 @@ if (import.meta.main && process.argv[2] === "--prepare-release") {
               detail: "Expected account directory, descriptor and create/reopen.",
             });
           const fs = yield* FileSystem.FileSystem;
-          const { release, lock } = yield* Schema.decodeUnknownEffect(
+          const { release, lock } = yield* Schema.decodeEffect(
             Schema.fromJsonString(
               Schema.Struct({ release: ProviderPluginRelease, lock: PluginArtifactLock }),
             ),
