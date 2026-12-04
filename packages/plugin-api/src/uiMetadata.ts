@@ -225,3 +225,25 @@ export function validateUiReleaseCompatibility(
   if (release.reactVersion !== host.reactVersion)
     throw new Error(`UI plugin '${release.pluginId}' requires a different React version.`);
 }
+
+/** Compiles selected declarations once. A host evaluates the destination locally without calling a remote. */
+export function compileBrowserOriginPolicy(plugins: UiPluginSelection["plugins"]) {
+  const origins = new Set<string>();
+  for (const { enabled, release } of plugins) {
+    if (!enabled) continue;
+    for (const contribution of release.contributions) {
+      if (contribution.kind !== "browser.navigation.deny") continue;
+      for (const origin of contribution.origins) origins.add(origin);
+      if (origins.size > 1024)
+        throw new Error("The distribution exceeds the browser navigation origin limit.");
+    }
+  }
+  return Object.freeze({
+    active: origins.size !== 0,
+    denies: (url: string | undefined) => {
+      if (origins.size === 0 || !url) return false;
+      const origin = URL.parse(url)?.origin;
+      return origin !== undefined && origins.has(origin);
+    },
+  });
+}
