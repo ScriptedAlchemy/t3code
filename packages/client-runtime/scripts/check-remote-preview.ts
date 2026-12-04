@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off globalConsole:off globalTimers:off -- Standalone acceptance CLI for a separately connected viewer.
 import * as NodeCrypto from "node:crypto";
 import { AuthWebSocketTicketResult, PluginPreviewSessionInput } from "@t3tools/contracts";
+import * as Option from "effect/Option";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import {
@@ -10,7 +11,7 @@ import {
 
 const decodeSession = Schema.decodeUnknownSync(PluginPreviewSessionInput);
 
-const decodeTicket = Schema.decodeUnknownSync(AuthWebSocketTicketResult);
+const decodeTicket = Schema.decodeUnknownOption(Schema.toCodecJson(AuthWebSocketTicketResult));
 
 async function pair(base: URL, credential: string) {
   const root = base.href.slice(0, -"/api/plugin-preview".length);
@@ -21,7 +22,7 @@ async function pair(base: URL, credential: string) {
     body: JSON.stringify({ credential }),
     signal: AbortSignal.timeout(10_000),
   });
-  if (!session.ok) throw new Error("The host refused the pairing credential.");
+  if (!session.ok) throw new Error("Pairing response HTTP " + session.status + ".");
   const cookies = session.headers
     .getSetCookie()
     .map((cookie) => cookie.split(";", 1)[0])
@@ -33,8 +34,10 @@ async function pair(base: URL, credential: string) {
     headers: { cookie: cookies },
     signal: AbortSignal.timeout(10_000),
   });
-  if (!response.ok) throw new Error("The host refused to issue a media ticket.");
-  return Redacted.value(decodeTicket(await response.json()).ticket);
+  if (!response.ok) throw new Error("Ticket response HTTP " + response.status + ".");
+  const decoded = decodeTicket(await response.json());
+  if (Option.isNone(decoded)) throw new Error("Invalid media ticket response.");
+  return Redacted.value(decoded.value.ticket);
 }
 
 async function check() {

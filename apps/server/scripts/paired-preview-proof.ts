@@ -32,7 +32,7 @@ import * as SecretStore from "../src/auth/ServerSecretStore.ts";
 import * as SessionStore from "../src/auth/SessionStore.ts";
 import * as ServerConfig from "../src/config.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
-import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
 import * as PreviewHttp from "../src/plugins/FeaturePreviewHttp.ts";
 import * as FeaturePreviews from "../src/plugins/FeaturePreviews.ts";
@@ -43,7 +43,11 @@ class PairingProofError extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("PairingProofError", {
   stage: Schema.String,
-}) {}
+}) {
+  override get message() {
+    return this.stage;
+  }
+}
 
 export const checkPairedViewer = Effect.fn("checkPairedViewer")(function* (
   input: PluginPreviewSessionInput,
@@ -51,10 +55,11 @@ export const checkPairedViewer = Effect.fn("checkPairedViewer")(function* (
   directory: string,
 ) {
   const registry = yield* FeaturePreviews.FeaturePreviews;
-  const config = ServerConfig.layerTest(directory, { prefix: "preview-pairing-" });
+  const database = yield* SqlClient.SqlClient;
+  const config = ServerConfig.layerTest(directory, directory);
   const authLayer = Auth.layer.pipe(
     Layer.provideMerge(ManagedPolicy.layerTest()),
-    Layer.provideMerge(SqlitePersistence.layerMemory),
+    Layer.provideMerge(Layer.succeed(SqlClient.SqlClient, database)),
     Layer.provideMerge(SecretStore.layer),
     Layer.provideMerge(
       Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
@@ -129,7 +134,16 @@ export const checkPairedViewer = Effect.fn("checkPairedViewer")(function* (
             NodeAssert.ok(stderr.includes("Preview access " + expected + "."));
           }
         },
-        catch: () => new PairingProofError({ stage: "viewer-" + expected }),
+        catch: () => {
+          // Surface only known diagnostics. Child output may include session or ticket details.
+          const diagnostic =
+            stderr.match(
+              /^(?:(?:Pairing|Ticket) response HTTP [0-9]{3}|Preview access (?:ended|forbidden)|Invalid media ticket response|The host did not issue a paired browser session|The received image differs from the execution host's expected image|The remote preview did not return a frame within 20 seconds)\.$/m,
+            )?.[0] ?? "Unexpected viewer output.";
+          return new PairingProofError({
+            stage: "viewer-" + expected + " exit=" + code + " " + diagnostic,
+          });
+        },
       });
     }, Effect.scoped);
     const paired = Effect.fnUntraced(function* () {
