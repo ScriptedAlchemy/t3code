@@ -16,51 +16,62 @@ const FixtureSettings = Schema.Struct({
   note: Schema.String,
 });
 
-it("loads an independently built unknown provider through the generic browser adapter", async () => {
+it("loads, upgrades and restores an independently built provider through the browser adapter", async () => {
   const original = providerClients;
   const plugins = getProviderPluginClients();
   const driver = ProviderDriverKind.make("federationFixture");
   expect(original.get(driver)).toBeUndefined();
   try {
-    await initializeFederatedProviderClients({
-      format: 1,
-      plugins: [
-        {
-          enabled: true,
-          release: {
-            format: 1,
-            pluginId: "t3/reference-provider",
-            releaseId: "fixture-v1",
-            ...providerHostCompatibility,
-            providers: [{ localId: "fixture", driverKind: driver, driverOrder: 100 }],
-            artifacts: {
-              node: { entry: "http://127.0.0.1:3102/mf-manifest.json", expose: "./provider" },
-              web: { entry: "/federation/fixture/mf-manifest.json", expose: "./provider" },
+    // Each phase starts with the built-in client catalog, just as a restarted browser does.
+    for (const releaseId of ["fixture-v1", "fixture-v2", "fixture-v1"]) {
+      initializeProviderClients(original.definitions, plugins);
+      const expose = releaseId === "fixture-v1" ? "./provider" : "./provider-v2";
+      await initializeFederatedProviderClients({
+        format: 1,
+        plugins: [
+          {
+            enabled: true,
+            release: {
+              format: 1,
+              pluginId: "t3/reference-provider",
+              releaseId,
+              ...providerHostCompatibility,
+              providers: [{ localId: "fixture", driverKind: driver, driverOrder: 100 }],
+              artifacts: {
+                node: { entry: "http://127.0.0.1:3102/mf-manifest.json", expose },
+                web: { entry: "/federation/fixture/mf-manifest.json", expose },
+              },
             },
           },
+        ],
+      });
+      const remote = providerClients.get(driver);
+      expect(remote?.label).toBe("Federation fixture");
+      expect(providerClients.definitions.slice(0, original.definitions.length)).toEqual(
+        original.definitions,
+      );
+      const settings = remote!.settingsSchema as typeof FixtureSettings;
+      expect(Schema.decodeUnknownSync(settings)({})).toEqual({
+        endpoint: "fixture://reference",
+        model: "fixture-model",
+        note: "",
+      });
+      const saved = {
+        endpoint: "fixture://saved-endpoint",
+        model: "saved-model",
+        note: "Keep across rollback",
+      };
+      expect(Schema.decodeUnknownSync(settings)(saved)).toEqual(saved);
+      expect(Object.keys(settings.fields)).toEqual(["endpoint", "model", "note"]);
+      expect(getProviderPluginClients()).toMatchObject([
+        {
+          pluginId: "t3/reference-provider",
+          releaseId,
+          driverKinds: ["federationFixture"],
+          available: true,
         },
-      ],
-    });
-    const remote = providerClients.get(driver);
-    expect(remote?.label).toBe("Federation fixture");
-    expect(providerClients.definitions.slice(0, original.definitions.length)).toEqual(
-      original.definitions,
-    );
-    const settings = remote!.settingsSchema as typeof FixtureSettings;
-    expect(Schema.decodeUnknownSync(settings)({})).toEqual({
-      endpoint: "fixture://reference",
-      model: "fixture-model",
-      note: "",
-    });
-    expect(Object.keys(settings.fields)).toEqual(["endpoint", "model", "note"]);
-    expect(getProviderPluginClients()).toMatchObject([
-      {
-        pluginId: "t3/reference-provider",
-        releaseId: "fixture-v1",
-        driverKinds: ["federationFixture"],
-        available: true,
-      },
-    ]);
+      ]);
+    }
   } finally {
     initializeProviderClients(original.definitions, plugins);
   }

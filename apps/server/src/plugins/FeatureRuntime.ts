@@ -855,7 +855,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
                     failure(
                       error.cause.code === "ended"
                         ? "cancelled"
-                        : error.cause.code === "capture" || error.cause.code === "limit"
+                        : error.cause.code === "capture" ||
+                            error.cause.code === "limit" ||
+                            error.cause.code === "input-uncertain"
                           ? "unavailable"
                           : error.cause.code,
                       error.cause.code === "capture",

@@ -160,6 +160,37 @@ it("contains a suspended contribution and resumes it against the retained compos
   await expect.element(screen.getByTestId("retained-host-controls")).toBeVisible();
 });
 
+it("retains the live draft when a federated editor is unloaded", async () => {
+  const installed = await initializeFederatedUiPlugins({
+    format: 1,
+    selectedEditor: "t3/composer-layout/plain-editor",
+    plugins: [{ enabled: true, release: composerLayoutRelease() }],
+  });
+  using _plugins = { [Symbol.dispose]: () => installed.dispose() };
+  const thread = threadWithHistory("composer-editor-replacement", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot owns the real router.
+    router: false,
+  });
+  const editor = page.getByTestId("federated-plain-editor");
+  await expect.element(editor).toBeVisible();
+  await expect.element(page.getByTestId("composer-editor")).not.toBeInTheDocument();
+  await editor.fill("Keep this draft");
+  await expect.element(editor).toHaveValue("Keep this draft");
+  await act(() => installed.dispose());
+  await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Keep this draft");
+  await expect.element(editor).not.toBeInTheDocument();
+});
+
 it("composes independent UI artifacts around the real composer without replacing its draft or send owner", async () => {
   const installed = await initializeFederatedUiPlugins({
     format: 1,

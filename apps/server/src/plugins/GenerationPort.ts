@@ -11,10 +11,12 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 
 interface GenerationTaskBinding {
@@ -63,6 +65,11 @@ const make = Effect.gen(function* () {
   const generators = yield* TextGenerators.TextGenerators;
   const outbox = yield* EffectOutbox.EffectOutboxV2;
 
+  const projections = yield* Effect.serviceOption(ProjectionStore.ProjectionStoreV2);
+  const supported = Option.isSome(projections)
+    ? Object.freeze({ ...capabilities, history: Object.freeze(["isolated", "thread"] as const) })
+    : capabilities;
+
   return GenerationPort.of({
     forTask: Effect.fn("GenerationPort.forTask")(function* (binding) {
       const scope = yield* Effect.scope;
@@ -71,6 +78,7 @@ const make = Effect.gen(function* () {
         workerId: binding.claim.workerId,
         attemptCount: binding.claim.attempt,
       });
+      const { threadId, projectId } = binding.claim.scope;
       const isCurrent = binding.isCurrent;
       let active = true;
       yield* Scope.addFinalizer(
@@ -105,7 +113,7 @@ const make = Effect.gen(function* () {
         );
         if (
           input.policy.tools !== "none" ||
-          input.policy.history !== "isolated" ||
+          (input.policy.history === "thread" && Option.isNone(projections)) ||
           input.policy.workspace !== "none" ||
           (input.policy.userInstructions ?? "none") !== "none" ||
           Object.keys(input.modelSelection.options ?? {}).length !== 0
@@ -131,8 +139,8 @@ const make = Effect.gen(function* () {
             () => new FeatureGenerationError({ code: "invalid-input", retryable: false }),
           ),
         );
-        const prompt = `${input.prompt}\n\nReturn only JSON matching this schema:\n${schema}`;
-        if (new TextEncoder().encode(prompt).byteLength > 65_536)
+        const basePrompt = `${input.prompt}\n\nReturn only JSON matching this schema:\n${schema}`;
+        if (new TextEncoder().encode(basePrompt).byteLength > 65_536)
           return yield* new FeatureGenerationError({ code: "invalid-input", retryable: false });
         const selection = Object.freeze({
           instanceId: input.modelSelection.instanceId,
@@ -144,7 +152,50 @@ const make = Effect.gen(function* () {
           if (runner === undefined)
             return yield* new FeatureGenerationError({ code: "unsupported", retryable: false });
           yield* assertCurrent();
-          // Only API text generators can promise no tools, history or workspace access.
+          let prompt = basePrompt;
+          if (input.policy.history === "thread" && Option.isSome(projections)) {
+            const store = projections.value;
+            const readError = () =>
+              new FeatureGenerationError({ code: "internal", retryable: true });
+            const thread = yield* store.getThreadShell(threadId).pipe(Effect.mapError(readError));
+            if (!thread || thread.projectId !== projectId || thread.deletedAt !== null)
+              return yield* new FeatureGenerationError({ code: "stale", retryable: false });
+            const page = yield* store
+              .getTimelinePage(threadId, {
+                view: "messages",
+                beforePosition: Number.MAX_SAFE_INTEGER,
+                limit: 24,
+              })
+              .pipe(Effect.mapError(readError));
+            const history = page.items.flatMap(({ item }) => {
+              if (item.type !== "user_message" && item.type !== "assistant_message") return [];
+              if (item.textOmitted || (item.type === "assistant_message" && item.streaming))
+                return [];
+              return [
+                {
+                  role: item.type === "user_message" ? "user" : "assistant",
+                  text: item.text.slice(-4096),
+                },
+              ];
+            });
+            const encoder = new TextEncoder();
+            const remaining = 65_536 - encoder.encode(basePrompt).byteLength;
+            const selected: string[] = [];
+            let size = encoder.encode("\n\nRecent thread messages (JSON lines):\n").byteLength;
+            for (const message of history.reverse()) {
+              const line = JSON.stringify(message);
+              size += encoder.encode(line).byteLength + 1;
+              if (size > remaining) break;
+              selected.push(line);
+            }
+            if (selected.length > 0)
+              prompt =
+                basePrompt +
+                "\n\nRecent thread messages (JSON lines):\n" +
+                selected.reverse().join("\n");
+            yield* assertCurrent();
+          }
+          // Context is supplied by the host. The selected API runner has no tools or filesystem.
           const result = yield* runner({
             operation: "generateFeature",
             cwd: "",
@@ -211,7 +262,7 @@ const make = Effect.gen(function* () {
           )
             return yield* new FeatureGenerationError({ code: "unsupported", retryable: false });
           yield* assertCurrent();
-          return capabilities;
+          return supported;
         }),
       });
     }),

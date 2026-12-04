@@ -71,13 +71,24 @@ export interface RegisteredPullRequestCodeView {
   readonly Component: ComponentType<PullRequestCodeViewProps>;
 }
 
+export interface RegisteredPluginPage {
+  readonly id: string;
+  readonly instanceId: number;
+  readonly kind: "navigation.page" | "settings.page";
+  readonly title: string;
+  readonly searchTerms: ReadonlyArray<string>;
+  readonly Component: ComponentType;
+}
+
 export interface ComposerUiRegistrySnapshot {
+  readonly pages: ReadonlyArray<RegisteredPluginPage>;
   readonly workspacePanels: ReadonlyArray<RegisteredWorkspacePanel>;
   readonly pullRequestCodeViews: ReadonlyArray<RegisteredPullRequestCodeView>;
   readonly browserToolbar: ReadonlyArray<RegisteredBrowserComponent>;
   readonly toolbar: ReadonlyArray<RegisteredUiComponent>;
   readonly decorators: ReadonlyArray<RegisteredUiComponent>;
   readonly replacement: RegisteredUiComponent | null;
+  readonly editor: RegisteredUiComponent | null;
   readonly missingRequiredValidators: ReadonlyArray<string>;
   readonly diagnostics: ReadonlyArray<UiDiagnostic>;
   readonly disposed: boolean;
@@ -250,12 +261,14 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       )
       .map((entry) => entry.id);
   const buildSnapshot = (): ComposerUiRegistrySnapshot => {
+    const pages: RegisteredPluginPage[] = [];
     const toolbar: RegisteredUiComponent[] = [];
     const workspacePanels: RegisteredWorkspacePanel[] = [];
     const pullRequestCodeViews: RegisteredPullRequestCodeView[] = [];
     const browserToolbar: RegisteredBrowserComponent[] = [];
     const decorators: RegisteredUiComponent[] = [];
     let replacement: RegisteredUiComponent | null = null;
+    let editor: RegisteredUiComponent | null = null;
     for (const entry of planned) {
       const registration = registrations.get(entry.release.pluginId);
       const contribution = registration?.contributions.get(entry.declaration.localId);
@@ -278,6 +291,21 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
             }),
           );
         }
+        continue;
+      }
+      if (contribution.kind === "navigation.page" || contribution.kind === "settings.page") {
+        const declaration = entry.declaration;
+        if (declaration.kind !== contribution.kind) continue;
+        pages.push(
+          Object.freeze({
+            id: entry.id,
+            instanceId: registration.instanceId,
+            kind: contribution.kind,
+            title: declaration.title,
+            searchTerms: Object.freeze([...(declaration.searchTerms ?? [])]),
+            Component: contribution.Component,
+          }),
+        );
         continue;
       }
       if (contribution.kind === "browser.toolbar") {
@@ -319,18 +347,23 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
         case "decorator":
           decorators.push(component);
           break;
+        case "composer.editor":
+          if (selection.selectedEditor === entry.id) editor = component;
+          break;
         case "replacement":
           if (selection.selectedReplacement === entry.id) replacement = component;
           break;
       }
     }
     return Object.freeze({
+      pages: Object.freeze(pages),
       workspacePanels: Object.freeze(workspacePanels),
       toolbar: Object.freeze(toolbar),
       browserToolbar: Object.freeze(browserToolbar),
       pullRequestCodeViews: Object.freeze(pullRequestCodeViews),
       decorators: Object.freeze(decorators),
       replacement,
+      editor,
       missingRequiredValidators: Object.freeze(missingValidators()),
       diagnostics: Object.freeze([...diagnostics.values()]),
       disposed,

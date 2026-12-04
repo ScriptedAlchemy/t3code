@@ -23,6 +23,16 @@ const orderFields = {
 export const UiContributionDeclaration = Schema.Union([
   Schema.Struct({
     ...orderFields,
+    kind: Schema.Literals(["navigation.page", "settings.page"]),
+    title: Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(120)),
+    searchTerms: Schema.optionalKey(
+      Schema.Array(
+        Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(100)),
+      ).check(Schema.isMaxLength(24)),
+    ),
+  }),
+  Schema.Struct({
+    ...orderFields,
     kind: Schema.Literal("composer.context.codec"),
     schemaVersion: Schema.Int.check(Schema.isGreaterThan(0)),
   }),
@@ -38,7 +48,7 @@ export const UiContributionDeclaration = Schema.Union([
   }),
   Schema.Struct({
     ...orderFields,
-    kind: Schema.Literals(["toolbar", "decorator", "browser.toolbar"]),
+    kind: Schema.Literals(["toolbar", "decorator", "browser.toolbar", "composer.editor"]),
   }),
   Schema.Struct({
     ...orderFields,
@@ -77,6 +87,7 @@ export const UiPluginSelection = Schema.Struct({
   format: Schema.Literal(1),
   plugins: Schema.Array(Schema.Struct({ enabled: Schema.Boolean, release: UiPluginRelease })),
   selectedReplacement: Schema.optionalKey(ContributionId),
+  selectedEditor: Schema.optionalKey(ContributionId),
 });
 export type UiPluginSelection = typeof UiPluginSelection.Type;
 

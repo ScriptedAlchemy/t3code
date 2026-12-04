@@ -2,6 +2,8 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2ProjectedTurnItem,
   ProjectId,
   ProviderInstanceId,
   TextGenerationError,
@@ -25,6 +27,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
@@ -460,3 +463,60 @@ it.effect("accepts a top-level JSON array of objects as structured output", () =
     ]);
   }).pipe(Effect.provide(mockLayer(run)), Effect.scoped);
 });
+
+it.effect(
+  "includes only completed message text from the claimed thread in chronological order",
+  () => {
+    let projectId = scope.projectId;
+    let reads = 0;
+    const prompts: string[] = [];
+    const runner: TextGenerationOperations.Runner = (input) => {
+      prompts.push(input.prompt);
+      return TextGenerationOperations.decodeJsonReply(input, "fixture", '{"score":1}');
+    };
+    const projection = Layer.mock(ProjectionStore.ProjectionStoreV2)({
+      getThreadShell: (id) => {
+        assert.equal(id, scope.threadId);
+        return Effect.succeed({ projectId, deletedAt: null } as OrchestrationV2ThreadShell);
+      },
+      getTimelinePage: (id, options) => {
+        reads++;
+        assert.equal(id, scope.threadId);
+        assert.equal(options.view, "messages");
+        assert.equal(options.limit, 24);
+        const items = [
+          { type: "user_message", text: "first", context: "private metadata" },
+          { type: "assistant_message", text: "draft", streaming: true },
+          { type: "reasoning", text: "private reasoning" },
+          { type: "assistant_message", text: "last", streaming: false },
+        ].map((item) => ({ item }) as OrchestrationV2ProjectedTurnItem);
+        return Effect.succeed({
+          items,
+          totalItems: items.length,
+          hasMore: false,
+          hasEarlier: false,
+        });
+      },
+    });
+    return Effect.gen(function* () {
+      const port = yield* GenerationPort.GenerationPort;
+      const claim = yield* claimTask();
+      const capability = yield* port.forTask({ claim, isCurrent: () => true });
+      assert.deepEqual((yield* capability.capabilities(request.modelSelection)).history, [
+        "isolated",
+        "thread",
+      ]);
+      yield* capability.generate(request);
+      assert.equal(reads, 0);
+      const withHistory = { ...request, policy: { ...request.policy, history: "thread" as const } };
+      yield* capability.generate(withHistory);
+      assert.equal(reads, 1);
+      assert.match(prompts[1]!, /"text":"first"[^]*"text":"last"/);
+      assert.notMatch(prompts[1]!, /draft|private/);
+      projectId = ProjectId.make("other-project");
+      assert.equal((yield* capability.generate(withHistory).pipe(Effect.flip)).code, "stale");
+      assert.equal(reads, 1);
+      assert.equal(prompts.length, 2);
+    }).pipe(Effect.provide(mockLayer(runner).pipe(Layer.provide(projection))), Effect.scoped);
+  },
+);

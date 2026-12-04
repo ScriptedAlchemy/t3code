@@ -24,6 +24,7 @@ on:
       - apps/server/scripts/check-federated-secret-provider.ts
       - apps/server/scripts/check-federated-onepassword.ts
       - apps/server/scripts/check-federated-lastpass.ts
+      - apps/server/scripts/check-live-vault.ts
       - apps/server/scripts/check-browser-credential.ts
       - apps/server/scripts/check-feature-federation.ts
       - apps/server/scripts/check-feature-preview-runtime.ts
@@ -603,6 +604,30 @@ jobs:
         timeout-minutes: 3
         run: node apps/server/scripts/check-federated-onepassword.ts
 
+      - name: Verify the live vault checker with a disposable CLI
+        shell: bash
+        env:
+          T3_TEST_VAULT_PROVIDER: onepassword
+          T3_TEST_VAULT_ACCOUNT: proof
+          T3_TEST_VAULT_REFERENCE: op://test/item/canary
+        run: |
+          set -euo pipefail
+          proof_bin="$(mktemp -d)"
+          trap 'rm -rf "$proof_bin"' EXIT
+          cat > "$proof_bin/op" <<'EOF'
+          #!/bin/sh
+          [ "$#" = 5 ] && [ "$1" = --cache=false ] && [ "$2" = read ] && [ "$3" = --account=proof ] && [ "$4" = --no-newline ] && [ "$5" = op://test/item/canary ] || exit 1
+          printf '%s' "${T3_TEST_CLI_CANARY:-t3-federated-vault-canary-v1}"
+          EOF
+          chmod +x "$proof_bin/op"
+          export PATH="$proof_bin:$PATH"
+          node apps/server/scripts/check-live-vault.ts
+          if T3_TEST_CLI_CANARY=unexpected-marker node apps/server/scripts/check-live-vault.ts > "$proof_bin/mismatch.log" 2>&1; then
+            exit 1
+          fi
+          grep -Fq 'The vault did not return the designated public canary' "$proof_bin/mismatch.log"
+          if grep -Fq 'unexpected-marker' "$proof_bin/mismatch.log"; then exit 1; fi
+
       - name: Verify independently emitted LastPass provider
         run: node apps/server/scripts/check-federated-lastpass.ts
 
@@ -620,6 +645,37 @@ jobs:
       - name: Register an independent provider and retain its account across restarts
         timeout-minutes: 3
         run: node apps/server/scripts/check-provider-federation.ts
+
+      - name: Check out the previous installed-artifact host
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: 31d6050fce1305822c860194b7802d2494820704
+          path: .repos/provider-host-baseline
+          persist-credentials: false
+
+      - name: Verify installed provider upgrade and rollback on both hosts
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline="$PWD/.repos/provider-host-baseline"
+          account="$(mktemp -d "$RUNNER_TEMP/provider-account.XXXXXX")"
+          trap 'rm -rf "$account"' EXIT
+          checker=apps/server/scripts/check-provider-federation.ts
+          (
+            cd "$baseline"
+            vp install --frozen-lockfile --filter=t3... --filter=@t3tools/provider-fixture... --filter=@t3tools/scripts...
+            vp run --filter @t3tools/provider-fixture build:federation
+          )
+          # Use identical assertions in both processes; host source and dependencies stay at their pins.
+          cp "$checker" "$baseline/$checker"
+          node "$baseline/$checker" --prepare-release "$account/store" "$baseline/packages/provider-fixture/dist/federation" v1 "$account/old.json"
+          node "$checker" --prepare-release "$account/store" "$PWD/packages/provider-fixture/dist/federation" v2 "$account/new.json"
+          node "$baseline/$checker" --installed-account "$account" "$account/old.json" create
+          node "$checker" --installed-account "$account" "$account/old.json" reopen
+          node "$checker" --installed-account "$account" "$account/new.json" reopen
+          node "$baseline/$checker" --installed-account "$account" "$account/new.json" reopen
+          rm -rf "$account/store/staged"
+          node "$baseline/$checker" --installed-account "$account" "$account/old.json" reopen
 
       - name: Commit a real feature transaction and recover its durable task
         timeout-minutes: 3

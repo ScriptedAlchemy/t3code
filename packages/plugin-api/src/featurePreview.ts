@@ -49,6 +49,13 @@ export type FeaturePreviewAgentObservation = typeof FeaturePreviewAgentObservati
 
 export interface FeaturePreviewImplementation {
   readonly declaration: PluginPreviewDeclaration;
+  /** Window-local logical points bound to one private agent-observation receipt. */
+  readonly click?: (input: {
+    readonly target: PluginPreviewTarget;
+    readonly receipt: string;
+    readonly x: number;
+    readonly y: number;
+  }) => Effect.Effect<void, unknown, Scope.Scope>;
   readonly capture: (input: {
     readonly scope: PluginOperationScope;
     readonly target: PluginPreviewTarget;
@@ -72,6 +79,11 @@ export class FeaturePreviews extends Context.Service<
 
 const Implementation = Schema.Struct({
   declaration: PluginPreviewDeclaration,
+  click: Schema.optionalKey(
+    Schema.declare((value): value is NonNullable<FeaturePreviewImplementation["click"]> =>
+      Predicate.isFunction(value),
+    ),
+  ),
   capture: Schema.declare((value): value is FeaturePreviewImplementation["capture"] =>
     Predicate.isFunction(value),
   ),

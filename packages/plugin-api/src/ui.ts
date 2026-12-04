@@ -127,6 +127,16 @@ export type UiContribution =
   | PullRequestCodeViewPlugin["contributions"][number]
   | {
       readonly localId: string;
+      readonly kind: "navigation.page";
+      readonly Component: ComponentType;
+    }
+  | {
+      readonly localId: string;
+      readonly kind: "settings.page";
+      readonly Component: ComponentType;
+    }
+  | {
+      readonly localId: string;
       readonly kind: "composer.context.codec";
       readonly codec: ComposerContextCodec;
     }
@@ -142,7 +152,7 @@ export type UiContribution =
     }
   | {
       readonly localId: string;
-      readonly kind: "toolbar" | "decorator" | "replacement";
+      readonly kind: "toolbar" | "decorator" | "replacement" | "composer.editor";
       /** Export a function or class; wrap memo, lazy, or forwardRef exports in a function. */
       readonly Component: ComponentType<ComposerSurfaceProps>;
     }
@@ -251,6 +261,7 @@ interface ComposerFrame {
   readonly steps: ReadonlyArray<RegisteredUiComponent>;
   readonly index: number;
   readonly controls: ReactNode;
+  readonly editor: boolean;
   readonly ActionButton: ComponentType<ComposerActionButtonProps>;
   readonly onError: ((error: unknown, contributionId: string) => void) | undefined;
 }
@@ -351,12 +362,13 @@ function ComposerStep({ frame }: { readonly frame: ComposerFrame }): ReactNode {
         Fragment,
         null,
         createElement(ComposerParts.Controls),
-        createElement(ComposerParts.Toolbar),
+        frame.editor ? null : createElement(ComposerParts.Toolbar),
       );
   return createElement(ComposerFrameContext, { value: frame }, contents);
 }
 
 export function ComposerExtensionSurface(props: {
+  readonly surface?: "footer" | "editor";
   readonly registry: ComposerUiRegistry;
   readonly controller: ComposerController;
   readonly children?: ReactNode;
@@ -368,18 +380,24 @@ export function ComposerExtensionSurface(props: {
     props.registry.getSnapshot,
     props.registry.getSnapshot,
   );
+  const editor = props.surface === "editor";
   const steps = Object.freeze(
-    snapshot.replacement
-      ? [...snapshot.decorators, snapshot.replacement]
-      : [...snapshot.decorators],
+    editor
+      ? snapshot.editor
+        ? [snapshot.editor]
+        : []
+      : snapshot.replacement
+        ? [...snapshot.decorators, snapshot.replacement]
+        : [...snapshot.decorators],
   );
-  if (steps.length === 0 && snapshot.toolbar.length === 0) return props.children;
+  if (steps.length === 0 && (editor || snapshot.toolbar.length === 0)) return props.children;
   const frame: ComposerFrame = Object.freeze({
     registry: props.registry,
     snapshot,
     steps,
     index: 0,
     controls: props.children,
+    editor,
     ActionButton: props.ActionButton,
     onError: props.onError,
   });
