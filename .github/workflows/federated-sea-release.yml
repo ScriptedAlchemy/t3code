@@ -1,0 +1,88 @@
+name: Verify released Linux arm64 SEA federation
+on:
+  workflow_dispatch:
+    inputs:
+      release_run:
+        description: Successful release.yml run containing cli-linux-arm64
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: read
+jobs:
+  verify:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
+    steps:
+      - name: Check out the proof
+        run: |
+          git init .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
+          git checkout --detach FETCH_HEAD
+      - name: Fetch the shipped CLI archive from the specified release build
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_RUN: ${{ inputs.release_run }}
+        run: |
+          [[ "$RELEASE_RUN" =~ ^[0-9]+$ ]]
+          meta=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$RELEASE_RUN")
+          jq -e '.path == ".github/workflows/release.yml" and .conclusion == "success"' <<< "$meta"
+          jq -r '"Release run " + .html_url + " at " + .head_sha' <<< "$meta" >> "$GITHUB_STEP_SUMMARY"
+          gh run download "$RELEASE_RUN" --repo "$GITHUB_REPOSITORY" -n cli-linux-arm64 -D "$RUNNER_TEMP/archive"
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --frozen-lockfile --filter=@t3tools/provider-fixture...
+      - name: Emit the independent provider
+        run: vp run --filter @t3tools/provider-fixture build:federation
+      - name: Check provider activation inside the extracted SEA
+        timeout-minutes: 4
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=("$RUNNER_TEMP"/archive/*.tar.gz)
+          [[ ${#archives[@]} == 1 ]]
+          root=$(mktemp -d)
+          mkdir "$root/app" "$root/home" "$root/tmp"
+          tar -xf "${archives[0]}" -C "$root/app" --strip-components=1
+          exe="$root/app/t3"
+          [[ -x "$exe" ]]
+          file "$exe" | grep -E 'ELF 64-bit.*(aarch64|ARM aarch64)'
+          selection=$(node --input-type=module -e '
+            import { fixtureRelease } from "./packages/provider-fixture/src/release.ts";
+            const release = fixtureRelease("http://127.0.0.1:3102/mf-manifest.json", "/federation/fixture/mf-manifest.json");
+            process.stdout.write(JSON.stringify({format: 1, plugins: [{enabled: true, release}]}));
+          ')
+          mkdir -p "$root/home/userdata"
+          cat > "$root/home/userdata/settings.json" <<'JSON'
+          {"providerInstances":{"sea_fixture":{"driver":"federationFixture","displayName":"SEA fixture","enabled":true,"config":{"endpoint":"fixture://conformance","model":"fixture-model","note":""}}}}
+          JSON
+          server_pid=
+          python3 -m http.server 3102 --bind 127.0.0.1 --directory packages/provider-fixture/dist/federation/node > "$root/remote.log" 2>&1 &
+          remote_pid=$!
+          cleanup() {
+            if [[ -n "$server_pid" ]]; then kill "$server_pid" 2>/dev/null || true; fi
+            kill "$remote_pid" 2>/dev/null || true
+          }
+          trap cleanup EXIT
+          curl --fail --silent --retry-connrefused --retry 5 http://127.0.0.1:3102/mf-manifest.json > /dev/null
+          cd "$root/app"
+          env -i PATH='' HOME="$root/home" TMPDIR="$root/tmp" T3CODE_HOME="$root/home" \
+            T3CODE_PROVIDER_PLUGINS="$selection" T3CODE_TELEMETRY_ENABLED=false \
+            "$exe" serve --host 127.0.0.1 --port 47700 --no-browser > "$root/sea.log" 2>&1 &
+          server_pid=$!
+          trace="$root/home/userdata/logs/server.trace.ndjson"
+          for _ in {1..90}; do
+            kill -0 "$server_pid" || { cat "$root/sea.log"; exit 1; }
+            if curl --silent --fail --max-time 2 http://127.0.0.1:47700/ > /dev/null && [[ -s "$trace" ]]; then
+              if jq -se '[.[] | select(.type=="effect-span" and .exit._tag=="Success") | .name] |
+                index("ProviderPlugins.loadRelease") != null and index("FixtureDriver.create") != null' "$trace" > /dev/null; then
+                echo "The released SEA loaded the selected remote and created its driver." >> "$GITHUB_STEP_SUMMARY"
+                exit 0
+              fi
+            fi
+            sleep 1
+          done
+          cat "$root/sea.log" "$root/remote.log"
+          exit 1
