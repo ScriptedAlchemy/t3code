@@ -6,7 +6,10 @@ import {
   threadPolicyBindingOf,
   type OrchestrationV2AppThread,
 } from "@t3tools/contracts";
-import { FeatureThreadRoutingRequest } from "@t3tools/plugin-api/feature-thread-policy";
+import {
+  FeatureThreadRoutingRequest,
+  isThreadRoutingReplacementPlan,
+} from "@t3tools/plugin-api/feature-thread-policy";
 import { FeatureDomainIdentifier, FeatureDomainPlan } from "@t3tools/plugin-api/feature-domain";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -33,8 +36,12 @@ export const CapturedRoutingApproval = Schema.Struct({
   }),
   request: FeatureThreadRoutingRequest,
   plan: FeatureDomainPlan,
+  replacement: Schema.optionalKey(Schema.Literal(true)),
   targets: Schema.Array(ThreadPolicyPreparation.ApprovalTarget).check(Schema.isMaxLength(31)),
 }).check(
+  Schema.makeFilter(
+    (capture) => !capture.replacement || isThreadRoutingReplacementPlan(capture.plan),
+  ),
   Schema.makeFilter(
     (value) => new TextEncoder().encode(JSON.stringify(value)).byteLength <= 2_097_152,
     { message: "Captured thread routing approval exceeds the size limit." },
@@ -43,6 +50,7 @@ export const CapturedRoutingApproval = Schema.Struct({
 export type CapturedRoutingApproval = typeof CapturedRoutingApproval.Type;
 
 export type PreparedRouting = DomainPlanner.CompiledDomainPlan & {
+  readonly replacement?: true;
   readonly relatedWorkOperations: ReadonlyArray<PreparedRelatedWorkOperation>;
   readonly approval?: {
     readonly summary: string;
@@ -122,7 +130,11 @@ const make = Effect.gen(function* () {
       domainId: routing.declaration.domainId,
     };
     if (approved !== undefined) {
-      if (pin.supportsApprovals !== true || !sameJson(approved.handler, handler))
+      if (
+        pin.supportsApprovals !== true ||
+        (approved.replacement && !pin.supportsReplacementRouting) ||
+        !sameJson(approved.handler, handler)
+      )
         return yield* refusal("incompatible");
       if (!sameJson(approved.binding, pin.binding)) return yield* refusal("stale-binding");
       if (
@@ -206,10 +218,18 @@ const make = Effect.gen(function* () {
                 refusal(error.reason === "unavailable" ? "unavailable" : "invalid-decision"),
               ),
             )
-        : { type: "augment" as const, plan: approved.plan };
+        : approved.replacement
+          ? { type: "replace" as const, plan: approved.plan }
+          : { type: "augment" as const, plan: approved.plan };
     if (decision.type === "needs-approval" && pin.supportsApprovals !== true)
       return yield* refusal("incompatible");
     if (decision.type === "refused") return yield* refusal("refused");
+    const replacement =
+      decision.type === "replace" ||
+      (decision.type === "needs-approval" && decision.replacement === true);
+    if (replacement && !pin.supportsReplacementRouting) return yield* refusal("incompatible");
+    if (replacement && !isThreadRoutingReplacementPlan(decision.plan))
+      return yield* refusal("invalid-decision");
     yield* includePlanTargets(decision.plan);
     const targetSnapshot = getApprovalTargets();
     if (approved !== undefined && !sameJson(approved.targets, targetSnapshot))
@@ -226,6 +246,7 @@ const make = Effect.gen(function* () {
                     binding: pin.binding,
                     handler,
                     request,
+                    ...(replacement ? { replacement: true as const } : {}),
                     plan: decision.plan,
                     targets: targetSnapshot,
                   }),
@@ -247,6 +268,7 @@ const make = Effect.gen(function* () {
           fingerprint: DomainPlanner.canonicalJson({
             phase: "after-message-plan",
             binding: pin.binding,
+            ...(replacement ? { replacement: true } : {}),
             command: input.command,
             ...(source === undefined ? {} : { source }),
             parent,
@@ -279,6 +301,7 @@ const make = Effect.gen(function* () {
       ...plan,
       isCurrent,
       relatedWorkOperations,
+      ...(replacement ? { replacement: true as const } : {}),
       ...(approval === undefined ? {} : { approval }),
     };
   });

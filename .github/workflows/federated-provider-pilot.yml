@@ -462,6 +462,7 @@ jobs:
           src/orchestration-v2/ThreadMessageIntake.test.ts
           src/orchestration-v2/ThreadRouting.integration.test.ts
           src/orchestration-v2/ThreadPolicyChildWork.integration.test.ts
+          src/orchestration-v2/ThreadPolicyReplacement.integration.test.ts
           src/orchestration-v2/PolicyAdmissionRecovery.test.ts
           src/orchestration-v2/PolicyWorkStop.integration.test.ts
           src/orchestration-v2/PolicyWorkStopDescendants.integration.test.ts

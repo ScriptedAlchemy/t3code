@@ -108,17 +108,37 @@ export const FeatureThreadRoutingInput = Schema.Struct({
 );
 export type FeatureThreadRoutingInput = typeof FeatureThreadRoutingInput.Type;
 
+/** A replacement routes the message into one owned child execution and cannot control another child. */
+export function isThreadRoutingReplacementPlan(plan: FeatureDomainPlan): boolean {
+  const children = plan.intents.filter((intent) => intent.type.startsWith("related-work."));
+  return (
+    children.length === 1 &&
+    children[0]?.type === "related-work.create" &&
+    children[0].initialExecutionKey !== undefined
+  );
+}
+
 /**
+ * Format 21 can replace the ordinary run with one owned child. Older routing adds work to the ordinary run.
  * Format 13 adds a host-owned approval proposal for ordinary existing-thread messages.
  * The host supplies expiry and approval authority.
  */
 export const FeatureThreadRoutingDecision = Schema.Union([
   Schema.Struct({ type: Schema.Literal("augment"), plan: FeatureDomainPlan }),
   Schema.Struct({
+    type: Schema.Literal("replace"),
+    plan: FeatureDomainPlan.check(Schema.makeFilter(isThreadRoutingReplacementPlan)),
+  }),
+  Schema.Struct({
     type: Schema.Literal("needs-approval"),
     summary: Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxLength(1000)),
     plan: FeatureDomainPlan,
-  }),
+    replacement: Schema.optionalKey(Schema.Literal(true)),
+  }).check(
+    Schema.makeFilter(
+      (proposal) => !proposal.replacement || isThreadRoutingReplacementPlan(proposal.plan),
+    ),
+  ),
   Schema.Struct({
     type: Schema.Literal("refused"),
     reason: Schema.Literals(["unsupported", "invalid-request"]),

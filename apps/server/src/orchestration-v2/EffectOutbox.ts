@@ -494,9 +494,19 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
         AND ${isBeforeProviderStart(sql, { runningAttemptsAreEvidence: false })}
         AND ${
           requireWait
-            ? sql`json_extract(${effectPayload}, '$.admissionWait.reason') = 'thread-policy'
+            ? sql`((json_extract(${effectPayload}, '$.admissionWait.reason') = 'thread-policy'
                 AND json_extract(${effectPayload}, '$.admissionWait.attemptId') = attempt.attempt_id
-                AND json_extract(${effectPayload}, '$.admissionWait.policyWork') = json_extract(run.payload_json, '$.policyWork')`
+                AND json_extract(${effectPayload}, '$.admissionWait.policyWork') = json_extract(run.payload_json, '$.policyWork'))
+                OR (orchestration_v2_effect_outbox.status = 'pending'
+                  AND orchestration_v2_effect_outbox.attempt_count = 0
+                  AND EXISTS (
+                    SELECT 1 FROM orchestration_v2_projection_runs AS parent
+                    WHERE json_type(parent.payload_json, '$.routingCoordinator') = 'object'
+                      AND json_extract(parent.payload_json, '$.routingCoordinator.childRunId') = run.run_id
+                      AND json_extract(parent.payload_json, '$.routingCoordinator.childThreadId') = run.thread_id
+                      AND parent.run_id = json_extract(run.payload_json, '$.policyWork.parentRunId')
+                      AND parent.status = 'running'
+                  )))`
             : sql`1 = 1`
         }
       LIMIT 1
