@@ -1,0 +1,134 @@
+name: Federated desktop targets
+on:
+  workflow_dispatch:
+  pull_request:
+    branches: [main, original-base, "codex/federated-*"]
+    paths:
+      - .github/workflows/federated-desktop-targets.yml
+      - scripts/build-desktop-artifact.ts
+      - scripts/smoke-desktop-app.ts
+      - scripts/provider-plugin-smoke-selection.ts
+      - packages/provider-fixture/**
+      - apps/desktop/**
+permissions:
+  contents: read
+concurrency:
+  group: federated-desktop-targets-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  packaged:
+    name: Packaged provider on ${{ matrix.platform }} ${{ matrix.arch }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: macos-15
+            platform: mac
+            arch: arm64
+            rust: aarch64-apple-darwin
+          - runner: windows-2025
+            platform: win
+            arch: x64
+            rust: x86_64-pc-windows-msvc
+    defaults:
+      run:
+        shell: bash
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+    steps:
+      - name: Check out the exact workflow commit
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          git init .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
+          git -c checkout.workers=0 checkout --detach FETCH_HEAD
+      - name: Select Xcode 26 for the Apple Speech helper
+        if: runner.os == 'macOS'
+        run: |
+          export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
+          xcodebuild -version
+          sdk=$(xcrun --sdk macosx --show-sdk-version)
+          printf 'Selected macOS SDK %s\n' "$sdk"
+          [[ ${sdk%%.*} -ge 26 ]]
+          printf 'DEVELOPER_DIR=%s\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8
+        with:
+          toolchain: stable
+          targets: ${{ matrix.rust }}
+      - name: Prepare Electron and independent provider artifacts
+        run: |
+          vp run --filter @t3tools/desktop ensure:electron
+          vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture build:federation
+          vp run --filter @t3tools/provider-grok --filter @t3tools/provider-fixture stage:federation
+          selection=$(node scripts/provider-plugin-smoke-selection.ts)
+          printf 'T3CODE_PROVIDER_PLUGINS=%s\n' "$selection" >> "$GITHUB_ENV"
+      - name: Expose the pinned Vite+ CLI to Windows child processes
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $workspaceBin = Join-Path $env:GITHUB_WORKSPACE 'node_modules/.bin'
+          $shim = Join-Path $workspaceBin 'vp.cmd'
+          if (!(Test-Path -LiteralPath $shim)) { throw "Missing workspace Vite+ command shim" }
+          & $shim --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $workspaceBin
+      - name: Build the unsigned desktop application
+        run: >-
+          node scripts/build-desktop-artifact.ts --platform ${{ matrix.platform }}
+          --arch ${{ matrix.arch }} --target dir --output-dir "$RUNNER_TEMP/federation-desktop"
+      - name: Launch the packaged provider with matching and mismatched releases
+        timeout-minutes: 15
+        run: |
+          artifact_root="$RUNNER_TEMP/federation-desktop"
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            artifact_root=$(cygpath -u "$artifact_root")
+            shopt -s nullglob
+            candidates=("$artifact_root"/win*-unpacked/"T3 Code"*.exe)
+          else
+            shopt -s nullglob
+            apps=("$artifact_root"/mac*/*.app)
+            [[ ${#apps[@]} == 1 ]]
+            app="${apps[0]}"
+            name=$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$app/Contents/Info.plist")
+            candidates=("$app/Contents/MacOS/$name")
+          fi
+          [[ ${#candidates[@]} == 1 && -f "${candidates[0]}" ]]
+          node packages/provider-grok/scripts/serve-federation.ts 3101 &
+          grok_pid=$!
+          trap 'kill "$grok_pid" 2>/dev/null || true; wait "$grok_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry-all-errors --retry 15 --retry-delay 1 --max-time 3 \
+            http://127.0.0.1:3101/mf-manifest.json > /dev/null
+          node scripts/smoke-desktop-app.ts --executable "${candidates[0]}" --federated-provider-fixture --artifacts-dir "$RUNNER_TEMP/federation-check/matched"
+          node scripts/smoke-desktop-app.ts --executable "${candidates[0]}" --federated-provider-fixture --provider-release-mismatch --artifacts-dir "$RUNNER_TEMP/federation-check/mismatched"
+      - name: Report provider trace outcomes
+        if: failure()
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          import path from "node:path";
+          const root = path.join(process.env.RUNNER_TEMP, "federation-check");
+          for (const name of ["matched", "mismatched"]) {
+            const file = path.join(root, name, "federated-fixture.json");
+            if (!fs.existsSync(file)) continue;
+            const { expectedOutcome, serverTrace } = JSON.parse(fs.readFileSync(file, "utf8"));
+            for (const { name: span, exit } of serverTrace) {
+              console.log(name, span, exit._tag);
+            }
+            console.log(name, "expectedOutcome", expectedOutcome);
+          }
+          NODE
+      - name: Retain desktop launch evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: federated-provider-${{ matrix.platform }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/federation-check
+          if-no-files-found: ignore

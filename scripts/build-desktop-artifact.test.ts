@@ -135,6 +135,7 @@ function mockProcess(exitCode: number, stdout = "") {
   });
 }
 
+const encodeFixtureCacheManifest = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const WINDOWS_PAYLOAD_FIXTURE_VERSION = "1.2.3";
 
 const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(function* (input: {
@@ -1445,8 +1446,79 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         assert.instanceOf(error, WindowsPackagedPayloadValidationError);
         assert.equal(error.reason, "file-limit-exceeded");
         assert.isAbove(error.fileCount ?? 0, 2);
+        assert.lengthOf(error.payloadPaths ?? [], error.fileCount!);
+        assert.include(error.message, "resources/resource-monitor/t3-resource-monitor.exe");
+        assert.include(error.message, "resources/server.asar");
       }),
     ),
+  );
+
+  it.effect.each([
+    "valid",
+    "unlisted",
+    "missing",
+    "unsafe-module",
+    "unsafe-blob",
+    "absent-module",
+    "over-budget",
+  ] as const)(
+    "checks the %s native Windows compile cache before applying the ordinary file budget",
+    (scenario) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
+        const input = {
+          stageDistDir: fixture.stageDistDir,
+          appExecutableName: fixture.appExecutableName,
+          targetArch: "x64" as const,
+          appVersion: WINDOWS_PAYLOAD_FIXTURE_VERSION,
+        };
+        const validate = (fileLimit?: number) =>
+          validateWindowsPackagedPayload({
+            ...input,
+            ...(fileLimit === undefined ? {} : { fileLimit }),
+          }).pipe(Effect.provideService(HostProcess.Platform, "linux"));
+        const baseline = yield* validate();
+        const cache = path.join(fixture.packagedAppDir, "resources", "server-compile-cache");
+        yield* fs.makeDirectory(cache);
+        const entry = { module: "server.asar/apps/server/dist/bin.mjs", file: "12345678" };
+        if (scenario === "unsafe-module") entry.module = "server.asar/apps/server/dist/../bin.mjs";
+        if (scenario === "unsafe-blob") entry.file = "../12345678";
+        if (scenario === "absent-module") entry.module = "server.asar/apps/server/dist/missing.mjs";
+        yield* fs.writeFileString(
+          path.join(cache, "manifest.json"),
+          yield* encodeFixtureCacheManifest({
+            format: 1,
+            runtime: "44.0.0-v24.0.0-win32-x64-1",
+            entries: [entry],
+          }),
+        );
+        if (scenario !== "missing")
+          yield* fs.writeFileString(path.join(cache, "12345678"), "fixture bytecode");
+        if (scenario === "unlisted")
+          yield* fs.writeFileString(path.join(cache, "12345679"), "undeclared");
+        if (scenario === "over-budget")
+          for (let i = 0; i < 64; i++)
+            yield* fs.writeFileString(
+              path.join(cache, i.toString(16).padStart(8, "0")),
+              "overflow",
+            );
+        if (scenario === "valid") {
+          const result = yield* validate(baseline.fileCount);
+          assert.equal(result.fileCount, baseline.fileCount + 2);
+          yield* fs.writeFileString(path.join(fixture.packagedAppDir, "extra.dat"), "ordinary");
+          const failure = yield* validate(baseline.fileCount).pipe(Effect.flip);
+          assert.instanceOf(failure, WindowsPackagedPayloadValidationError);
+          assert.equal(failure.reason, "file-limit-exceeded");
+        } else {
+          const failure = yield* validate().pipe(Effect.flip);
+          assert.instanceOf(failure, WindowsPackagedPayloadValidationError);
+          assert.equal(failure.reason, "compile-cache-invalid");
+          if (scenario === "over-budget")
+            assert.include(failure.message, "at most 64 bytecode files");
+        }
+      }).pipe(Effect.scoped),
   );
 
   it.effect("rejects a sidecar whose extracted server bundle cannot resolve", () =>
