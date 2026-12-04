@@ -628,7 +628,6 @@ jobs:
           rm -rf "$account/store/staged"
           node "$baseline/$checker" --installed-account "$account" "$account/old.json" reopen
 
-
       - name: Commit a real feature transaction and recover its durable task
         timeout-minutes: 3
         run: node apps/server/scripts/check-feature-domain-runtime.ts
