@@ -201,7 +201,23 @@ export const make = Effect.gen(function* () {
    * one of its attempts proves the prompt arrived. Recovery treats the others as never started.
    */
   const rewindUnacceptedRuns = Effect.fn("ProviderRuntimeRecoveryService.rewindUnacceptedRuns")(
-    function* (projection: ProjectionStore.ProjectionRuntimeRecoveryState) {
+    function* (stored: ProjectionStore.ProjectionRuntimeRecoveryState) {
+      // Recovery only rewinds provider-owned runs. The child has its own thread and goes
+      // through ordinary provider recovery; its terminal transaction settles this coordinator.
+      const coordinated = new Set(
+        stored.runs.filter((run) => run.routingCoordinator !== undefined).map((run) => run.id),
+      );
+      const projection =
+        coordinated.size === 0
+          ? stored
+          : {
+              ...stored,
+              runs: stored.runs.filter((run) => !coordinated.has(run.id)),
+              nodes: stored.nodes.filter(
+                (node) => node.runId === null || !coordinated.has(node.runId),
+              ),
+              attempts: stored.attempts.filter((attempt) => !coordinated.has(attempt.runId)),
+            };
       const runIdByAttempt = new Map(
         projection.runs.flatMap((run) =>
           (run.status === "running" || (run.status === "starting" && run.startedAt !== null)) &&
@@ -277,23 +293,7 @@ export const make = Effect.gen(function* () {
           effect.request.type === "provider-turn.start" ? [effect.request.runId] : [],
         ),
       );
-      // Recovery only rewinds provider-owned runs. The child has its own thread and goes
-      // through ordinary provider recovery; its terminal transaction settles this coordinator.
-      const coordinated = new Set(
-        stored.runs.filter((run) => run.routingCoordinator !== undefined).map((run) => run.id),
-      );
-      const projection = yield* rewindUnacceptedRuns(
-        coordinated.size === 0
-          ? stored
-          : {
-              ...stored,
-              runs: stored.runs.filter((run) => !coordinated.has(run.id)),
-              nodes: stored.nodes.filter(
-                (node) => node.runId === null || !coordinated.has(node.runId),
-              ),
-              attempts: stored.attempts.filter((attempt) => !coordinated.has(attempt.runId)),
-            },
-      );
+      const projection = yield* rewindUnacceptedRuns(stored);
       let runs = [] as Array<OrchestrationV2ThreadProjection["runs"][number]>;
       for (const run of nonterminalRuns(projection)) {
         if (awaitingPolicy.has(run.id)) continue;

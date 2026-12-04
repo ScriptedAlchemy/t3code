@@ -9,6 +9,8 @@ import {
   type ThreadId,
 } from "@t3tools/contracts";
 import type { FeatureThreadRoutingInput } from "@t3tools/plugin-api/feature-thread-policy";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as Layer from "effect/Layer";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -22,6 +24,8 @@ import * as Scope from "effect/Scope";
 import * as TestClock from "effect/testing/TestClock";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import * as ServerSettings from "../serverSettings.ts";
+import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 import * as CommandReceiptStore from "./CommandReceiptStore.ts";
@@ -154,6 +158,16 @@ it.effect.each(["completed", "failed"] as const)(
         const registry = yield* ThreadPolicyRegistry.ThreadPolicyRegistry;
         yield* registry.configure({ format: 1, plugins: [] });
         yield* registry.finish;
+        yield* ProviderRuntimeRecovery.ProviderRuntimeRecoveryService.use((service) =>
+          service.reconcile("startup"),
+        ).pipe(
+          Effect.provide(
+            ProviderRuntimeRecovery.layer.pipe(
+              Layer.provide(Layer.merge(IdAllocator.layer, ServerSettings.layerTest())),
+            ),
+          ),
+        );
+        assert.strictEqual((yield* getOwnedExecution(parent.threadId)).run.status, "running");
         const replay = yield* orchestrator.dispatch(source);
         assert.isTrue(replay.replayed);
         assert.strictEqual(replay.sequence, accepted.sequence);
