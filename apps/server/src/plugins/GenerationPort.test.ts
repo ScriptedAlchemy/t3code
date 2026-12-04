@@ -485,6 +485,7 @@ it.effect(
   "includes only completed message text from the claimed thread in chronological order",
   () => {
     let projectId = scope.projectId;
+    let moveDuringRead = false;
     let reads = 0;
     const prompts: string[] = [];
     const runner: TextGenerationOperations.Runner = (input) => {
@@ -498,6 +499,7 @@ it.effect(
       },
       getTimelinePage: (id, options) => {
         reads++;
+        if (moveDuringRead) projectId = ProjectId.make("other-project");
         assert.equal(id, scope.threadId);
         assert.equal(options.view, "messages");
         assert.equal(options.limit, 24);
@@ -533,6 +535,11 @@ it.effect(
       projectId = ProjectId.make("other-project");
       assert.equal((yield* capability.generate(withHistory).pipe(Effect.flip)).code, "stale");
       assert.equal(reads, 1);
+      assert.equal(prompts.length, 2);
+      projectId = scope.projectId;
+      moveDuringRead = true;
+      assert.equal((yield* capability.generate(withHistory).pipe(Effect.flip)).code, "stale");
+      assert.equal(reads, 2);
       assert.equal(prompts.length, 2);
     }).pipe(Effect.provide(mockLayer(runner).pipe(Layer.provide(projection))), Effect.scoped);
   },
