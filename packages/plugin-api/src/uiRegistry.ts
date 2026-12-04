@@ -19,6 +19,7 @@ import type { WorkspacePanelProps } from "./workspace.ts";
 import type {
   ComposerIntent,
   ComposerSurfaceProps,
+  PullRequestCodeViewProps,
   ComposerValidationResult,
   UiContribution,
 } from "./ui.ts";
@@ -63,8 +64,16 @@ export interface RegisteredBrowserComponent {
   readonly Component: ComponentType<BrowserSurfaceProps>;
 }
 
+export interface RegisteredPullRequestCodeView {
+  readonly id: string;
+  readonly label: string;
+  readonly instanceId: number;
+  readonly Component: ComponentType<PullRequestCodeViewProps>;
+}
+
 export interface ComposerUiRegistrySnapshot {
   readonly workspacePanels: ReadonlyArray<RegisteredWorkspacePanel>;
+  readonly pullRequestCodeViews: ReadonlyArray<RegisteredPullRequestCodeView>;
   readonly browserToolbar: ReadonlyArray<RegisteredBrowserComponent>;
   readonly toolbar: ReadonlyArray<RegisteredUiComponent>;
   readonly decorators: ReadonlyArray<RegisteredUiComponent>;
@@ -243,6 +252,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
   const buildSnapshot = (): ComposerUiRegistrySnapshot => {
     const toolbar: RegisteredUiComponent[] = [];
     const workspacePanels: RegisteredWorkspacePanel[] = [];
+    const pullRequestCodeViews: RegisteredPullRequestCodeView[] = [];
     const browserToolbar: RegisteredBrowserComponent[] = [];
     const decorators: RegisteredUiComponent[] = [];
     let replacement: RegisteredUiComponent | null = null;
@@ -257,6 +267,19 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
         failedRenders.has(entry.id)
       )
         continue;
+      if (contribution.kind === "pull-request.code-view") {
+        if (entry.declaration.kind === contribution.kind) {
+          pullRequestCodeViews.push(
+            Object.freeze({
+              id: entry.id,
+              label: entry.declaration.label,
+              instanceId: registration.instanceId,
+              Component: contribution.Component,
+            }),
+          );
+        }
+        continue;
+      }
       if (contribution.kind === "browser.toolbar") {
         browserToolbar.push(
           Object.freeze({
@@ -305,6 +328,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       workspacePanels: Object.freeze(workspacePanels),
       toolbar: Object.freeze(toolbar),
       browserToolbar: Object.freeze(browserToolbar),
+      pullRequestCodeViews: Object.freeze(pullRequestCodeViews),
       decorators: Object.freeze(decorators),
       replacement,
       missingRequiredValidators: Object.freeze(missingValidators()),

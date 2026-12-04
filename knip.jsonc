@@ -41,6 +41,7 @@
         // e2e loads its config and the scenarios by path, and starts the app script.
         "e2e.config.ts",
         "prove-scenario.ts",
+        "review-queue-selection.ts",
         "scenarios/*.ts",
         "setup-worktree.ts",
         "sign-macos.ts",
@@ -115,6 +116,7 @@
         "test/fixtures/**/*.mjs",
         "test/federation.vite.config.ts",
         "test/composer-ui.vite.config.ts",
+        "test/host-context-ui.vite.config.ts",
         "test/browser-ui.vite.config.ts",
         "test/follow-ui.vite.config.ts",
         "test/feature-ui.vite.config.ts",
@@ -216,6 +218,16 @@
       "includeEntryExports": true,
       "entry": ["src/{client,server}.{ts,tsx}!"],
       "ignoreIssues": { "src/{client,server}.{ts,tsx}": ["exports"] },
+    },
+    "packages/plugin-review-queue": {
+      "includeEntryExports": true,
+      "entry": ["src/client.tsx!"],
+      "ignoreIssues": { "src/client.tsx": ["exports"] },
+    },
+    "packages/plugin-pr-lens": {
+      "includeEntryExports": true,
+      "entry": ["src/client.tsx!"],
+      "ignoreIssues": { "src/client.tsx": ["exports"] },
     },
     "packages/provider-fixture": {
       "includeEntryExports": true,

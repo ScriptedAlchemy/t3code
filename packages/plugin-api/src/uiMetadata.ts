@@ -33,6 +33,11 @@ export const UiContributionDeclaration = Schema.Union([
   }),
   Schema.Struct({
     ...orderFields,
+    kind: Schema.Literal("pull-request.code-view"),
+    label: Schema.NonEmptyString.check(Schema.isTrimmed(), Schema.isMaxLength(128)),
+  }),
+  Schema.Struct({
+    ...orderFields,
     kind: Schema.Literals(["toolbar", "decorator", "browser.toolbar"]),
   }),
   Schema.Struct({

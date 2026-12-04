@@ -6724,6 +6724,7 @@
   "f00ddf6408754b94": "Este recuento solo cubre parte del cambio",
   "a35be3a33a60ada9": "Parte de este diff no se mostró",
   "74c7bae34db3147e": "Los comentarios de línea se escriben sobre el cambio completo",
+  "0f207e1194cddcb6": "Diseño de la revisión",
   "4050f873dc790f8f": "Opciones del diff",
   "a92edf8d81354772": "Mostrar archivos de prueba",
   "48be78e4550011d3": "Cargando el diff de la {term, select, mr {merge request} cr {solicitud de cambios} other {pull request}}...",

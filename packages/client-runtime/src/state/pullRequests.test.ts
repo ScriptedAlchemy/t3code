@@ -959,6 +959,55 @@ it.effect(
     }),
 );
 
+it.effect("routes an exact revision file read only through a matching forge account", () =>
+  Effect.gen(function* () {
+    const commit = "a".repeat(40);
+    const path = ".t3/report.json";
+    let accountId = "other";
+    const clientFor = (local: boolean) =>
+      ({
+        [local ? WS_METHODS.pullRequestsRoutingIdentity : WS_METHODS.pullRequestsRouting]: () =>
+          Effect.sync(() => ({
+            host: "github.com",
+            provider: "github",
+            viewer: "reviewer",
+            accountId: local ? accountId : "123",
+          })),
+        [WS_METHODS.pullRequestsReadRevisionFile]: (input: {
+          readonly commit: string;
+          readonly path: string;
+          readonly expectedAccountId?: string;
+        }) =>
+          Effect.sync(() => {
+            expect(input).toMatchObject({ commit, path });
+            if (local) expect(input.expectedAccountId).toBe("123");
+            return { text: local ? "local report" : "origin report" };
+          }),
+      }) as unknown as WsRpcProtocolClient;
+    const { environmentRegistry, supervisor } = yield* makeTestRuntime(
+      clientFor(false),
+      clientFor(true),
+    );
+    const input = {
+      projectId: ProjectId.make("project-1"),
+      repository: "acme/web",
+      number: 7,
+      commit,
+      path,
+    };
+    const read = () =>
+      createPullRequestRouter()(WS_METHODS.pullRequestsReadRevisionFile, input).pipe(
+        Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+        Effect.provideService(PullRequestRoutingPermissions, trustedRouting),
+        Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      );
+    expect(yield* read()).toEqual({ text: "origin report" });
+    accountId = "123";
+    expect(yield* read()).toEqual({ text: "local report" });
+  }),
+);
+
 it.effect("keeps concurrent diff file reads on different hosts separate", () =>
   Effect.gen(function* () {
     const release = yield* Latch.make();

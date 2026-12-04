@@ -325,6 +325,7 @@ export const PullRequestCapabilities = Schema.Struct({
   checksAlwaysReport: Schema.optional(Schema.Boolean),
   /** The diff can read one file the paged diff withheld as too large (`PullRequestDiffInput.path`). */
   withheldFileDiff: Schema.optional(Schema.Boolean),
+  revisionFileRead: Schema.optional(Schema.Boolean),
 });
 export type PullRequestCapabilities = typeof PullRequestCapabilities.Type;
 
@@ -785,6 +786,33 @@ export type PullRequestDiffFileContentsResult = typeof PullRequestDiffFileConten
 const MAX_FILE_PATH_LENGTH = 4096;
 // Preserve filename whitespace so viewed marks match host paths.
 const FilePath = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(MAX_FILE_PATH_LENGTH));
+
+export const PULL_REQUEST_REVISION_FILE_MAX_BYTES = 256 * 1024;
+
+export const PullRequestRevisionFileInput = Schema.Struct({
+  ...PullRequestRef.fields,
+  commit: Schema.String.check(Schema.isPattern(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/i)),
+  path: FilePath.check(
+    Schema.makeFilter(
+      (path) =>
+        !/[\\\p{Cc}]/u.test(path) &&
+        !/^[a-z][a-z0-9+.-]*:/i.test(path) &&
+        path.split("/").every((part) => part !== "" && part !== "." && part !== ".."),
+      { message: "Expected a repository-relative file path." },
+    ),
+  ),
+});
+export type PullRequestRevisionFileInput = typeof PullRequestRevisionFileInput.Type;
+
+export const PullRequestRevisionFileResult = Schema.Union([
+  Schema.Struct({
+    text: Schema.String.check(Schema.isMaxLength(PULL_REQUEST_REVISION_FILE_MAX_BYTES)),
+  }),
+  Schema.Struct({
+    status: Schema.Literals(["unavailable", "too-large"]),
+  }),
+]);
+export type PullRequestRevisionFileResult = typeof PullRequestRevisionFileResult.Type;
 
 export const PullRequestFileViewedState = Schema.Literals(["unviewed", "viewed", "dismissed"]);
 export type PullRequestFileViewedState = typeof PullRequestFileViewedState.Type;

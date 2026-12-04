@@ -6724,6 +6724,7 @@
   "f00ddf6408754b94": "Diese Zahl umfasst nur einen Teil der Änderung",
   "a35be3a33a60ada9": "Ein Teil dieses Diffs wurde nicht angezeigt",
   "74c7bae34db3147e": "Zeilenkommentare werden zur gesamten Änderung geschrieben",
+  "0f207e1194cddcb6": "Review-Layout",
   "4050f873dc790f8f": "Diff-Optionen",
   "a92edf8d81354772": "Testdateien anzeigen",
   "48be78e4550011d3": "{term, select, mr {Diff des Merge Requests wird geladen...} cr {Diff der Änderungsanfrage wird geladen...} other {Diff des Pull Requests wird geladen...}}",

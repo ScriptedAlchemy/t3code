@@ -6730,6 +6730,7 @@
   "f00ddf6408754b94": "Det här antalet täcker bara en del av ändringen",
   "a35be3a33a60ada9": "En del av den här diffen visades inte",
   "74c7bae34db3147e": "Radkommentarer skrivs utifrån hela ändringen",
+  "0f207e1194cddcb6": "Granskningslayout",
   "4050f873dc790f8f": "Diff-alternativ",
   "a92edf8d81354772": "Visa testfiler",
   "48be78e4550011d3": "Läser in diff för {term, select, mr {merge request} cr {ändringsbegäran} other {pull request}}...",

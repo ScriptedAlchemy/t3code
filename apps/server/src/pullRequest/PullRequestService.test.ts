@@ -1,4 +1,7 @@
-import { SourceControlProviderKind } from "@t3tools/contracts";
+import {
+  PULL_REQUEST_REVISION_FILE_MAX_BYTES,
+  SourceControlProviderKind,
+} from "@t3tools/contracts";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as KeyValueStore from "effect/persistence/KeyValueStore";
@@ -5412,6 +5415,149 @@ const activityListing = (...oids: ReadonlyArray<string>) => ({
       })),
     }),
 });
+
+it.effect("reads revision files only for full commits on the selected pull request", () =>
+  Effect.gen(function* () {
+    const commit = "a".repeat(40);
+    const listed = "b".repeat(40);
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          ...activityListing(listed),
+          getChangeRequestSummary: () =>
+            Effect.succeed({ ...changeRequest(1, "2026-01-01T00:00:00Z"), headSha: commit }),
+          getRevisionFile: ({ commit, path }) => Effect.succeed({ text: `${commit}:${path}` }),
+        }),
+      ],
+    });
+    const input = {
+      projectId: "p1" as ProjectId,
+      repository: "acme/web",
+      number: 1,
+      commit,
+      path: ".t3/report.json",
+    };
+
+    expect(yield* service.readRevisionFile(input)).toEqual({ text: `${commit}:.t3/report.json` });
+    expect(
+      yield* service.readRevisionFile({ ...input, commit: listed, path: "listed.txt" }),
+    ).toEqual({ text: `${listed}:listed.txt` });
+    expect(
+      yield* Effect.flip(service.readRevisionFile({ ...input, commit: "c".repeat(40) })),
+    ).toMatchObject({ operation: "readRevisionFile", reason: "not-found" });
+    for (const invalid of [
+      { commit: commit.slice(0, 7) },
+      { path: "../.t3/report.json" },
+      { path: "https://github.com/acme/web" },
+      { path: "C:\\report.json" },
+    ]) {
+      expect(yield* Effect.flip(service.readRevisionFile({ ...input, ...invalid }))).toMatchObject({
+        operation: "readRevisionFile",
+      });
+    }
+  }),
+);
+
+it.effect("reads the current head revision file when the commit list is truncated", () =>
+  Effect.gen(function* () {
+    const head = "d".repeat(40);
+    const reads: Array<string | undefined> = [];
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          // The head commit is absent from the listed commits, as happens once GitHub truncates.
+          ...activityListing("e".repeat(40)),
+          getChangeRequestSummary: () =>
+            Effect.succeed({ ...changeRequest(1, "2026-01-01T00:00:00Z"), headSha: head }),
+          getRevisionFile: ({ commit }) =>
+            Effect.sync(() => {
+              reads.push(commit);
+              return { text: "head report" };
+            }),
+        }),
+      ],
+    });
+
+    expect(
+      yield* service.readRevisionFile({
+        projectId: "p1" as ProjectId,
+        repository: "acme/web",
+        number: 1,
+        commit: head,
+        path: ".t3/report.json",
+      }),
+    ).toEqual({ text: "head report" });
+    expect(reads).toEqual([head]);
+  }),
+);
+
+it.effect.each([
+  {
+    name: "an unavailable file",
+    answer: { status: "unavailable" as const },
+    expected: { status: "unavailable" as const },
+  },
+  {
+    name: "a too-large file",
+    answer: { status: "too-large" as const },
+    expected: { status: "too-large" as const },
+  },
+  {
+    name: "text a provider reported above the limit",
+    answer: { text: "x".repeat(PULL_REQUEST_REVISION_FILE_MAX_BYTES + 1) },
+    expected: { status: "too-large" as const },
+  },
+  {
+    name: "text exactly at the limit",
+    answer: { text: "x".repeat(PULL_REQUEST_REVISION_FILE_MAX_BYTES) },
+    expected: { text: "x".repeat(PULL_REQUEST_REVISION_FILE_MAX_BYTES) },
+  },
+])("passes $name through the public revision file result", ({ answer, expected }) =>
+  Effect.gen(function* () {
+    const commit = "a".repeat(40);
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequestSummary: () =>
+            Effect.succeed({ ...changeRequest(1, "2026-01-01T00:00:00Z"), headSha: commit }),
+          getRevisionFile: () => Effect.succeed(answer),
+        }),
+      ],
+    });
+
+    expect(
+      yield* service.readRevisionFile({
+        projectId: "p1" as ProjectId,
+        repository: "acme/web",
+        number: 1,
+        commit,
+        path: ".t3/report.json",
+      }),
+    ).toEqual(expected);
+  }),
+);
+
+it.effect("reports revision file reads as unavailable for a provider without the capability", () =>
+  Effect.gen(function* () {
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [fakePullRequestProvider(SourceControlProviderKind.make("github"), {})],
+    });
+
+    expect(
+      yield* service.readRevisionFile({
+        projectId: "p1" as ProjectId,
+        repository: "acme/web",
+        number: 1,
+        commit: "a".repeat(40),
+        path: ".t3/report.json",
+      }),
+    ).toEqual({ status: "unavailable" });
+  }),
+);
 
 it.effect("reads a commit's diff only for a commit the change request lists", () =>
   Effect.gen(function* () {
