@@ -43,7 +43,11 @@ class PairingProofError extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("PairingProofError", {
   stage: Schema.String,
-}) {}
+}) {
+  override get message() {
+    return this.stage;
+  }
+}
 
 export const checkPairedViewer = Effect.fn("checkPairedViewer")(function* (
   input: PluginPreviewSessionInput,
@@ -130,7 +134,16 @@ export const checkPairedViewer = Effect.fn("checkPairedViewer")(function* (
             NodeAssert.ok(stderr.includes("Preview access " + expected + "."));
           }
         },
-        catch: () => new PairingProofError({ stage: "viewer-" + expected }),
+        catch: () => {
+          // Surface only known diagnostics. Child output may include session or ticket details.
+          const diagnostic =
+            stderr.match(
+              /^(?:(?:Pairing|Ticket) response HTTP [0-9]{3}|Preview access (?:ended|forbidden)|Invalid media ticket response|The host did not issue a paired browser session|The received image differs from the execution host's expected image|The remote preview did not return a frame within 20 seconds)\.$/m,
+            )?.[0] ?? "Unexpected viewer output.";
+          return new PairingProofError({
+            stage: "viewer-" + expected + " exit=" + code + " " + diagnostic,
+          });
+        },
       });
     }, Effect.scoped);
     const paired = Effect.fnUntraced(function* () {
