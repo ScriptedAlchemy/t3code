@@ -119,6 +119,7 @@ export interface ComposerSurfaceProps {
 }
 
 export type UiContribution =
+  | { readonly localId: string; readonly kind: "browser.navigation.deny" }
   | {
       readonly localId: string;
       readonly kind: "composer.context.codec";
