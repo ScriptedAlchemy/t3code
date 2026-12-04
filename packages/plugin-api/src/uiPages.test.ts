@@ -12,6 +12,7 @@ describe("plugin pages", () => {
       reactVersion: "19.3.0",
       artifacts: { web: { entry: "/plugins/pages/mf-manifest.json", expose: "./ui" } },
       contributions: [
+        { kind: "search.source", localId: "search", order: 2 },
         { kind: "navigation.page", localId: "history", title: "History", order: 1 },
         {
           kind: "settings.page",
@@ -30,11 +31,16 @@ describe("plugin pages", () => {
         contributions: release.contributions.map(({ kind, localId }) => ({
           kind,
           localId,
-          Component: () => null,
+          ...(kind === "search.source"
+            ? { search: async () => ({ results: [] }) }
+            : { Component: () => null }),
         })),
       },
     };
     const unregister = registry.register(release, remote);
+    expect(registry.getSnapshot().searchSources.map((s) => s.id)).toEqual([
+      "example/navigation/search",
+    ]);
     const pages = registry.getSnapshot().pages;
     expect(pages.map((page) => page.id)).toEqual([
       "example/navigation/limits",
@@ -45,6 +51,7 @@ describe("plugin pages", () => {
     expect(registry.getSnapshot().pages.map((page) => page.id)).toEqual([pages[1]!.id]);
     unregister();
     expect(registry.getSnapshot().pages).toEqual([]);
+    expect(registry.getSnapshot().searchSources).toEqual([]);
     registry.register(release, remote);
     expect(registry.getSnapshot().pages[0]?.instanceId).not.toBe(pages[0]?.instanceId);
   });

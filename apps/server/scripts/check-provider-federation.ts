@@ -814,8 +814,12 @@ if (import.meta.main && process.argv[2] === "--prepare-release") {
             save: mode === "create",
             owners: [],
           }).pipe(
-            Effect.provide(settingsLayer(baseDir)),
-            Effect.provide(ArtifactStore.layerFromLock(NodePath.join(baseDir, "store"), lock)),
+            Effect.provide(
+              Layer.merge(
+                settingsLayer(baseDir),
+                ArtifactStore.layerFromLock(NodePath.join(baseDir, "store"), lock),
+              ),
+            ),
             Effect.scoped,
           );
           yield* Console.log(`Verified saved account on installed release ${release.releaseId}.`);
