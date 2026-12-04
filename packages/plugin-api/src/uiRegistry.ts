@@ -17,6 +17,7 @@ import type { BrowserSurfaceProps } from "./browser.ts";
 import type { WorkspacePanelProps } from "./workspace.ts";
 
 import type {
+  PluginPageProps,
   ComposerIntent,
   ComposerSurfaceProps,
   ComposerValidationResult,
@@ -69,7 +70,7 @@ export interface RegisteredPluginPage {
   readonly kind: "navigation.page" | "settings.page";
   readonly title: string;
   readonly searchTerms: ReadonlyArray<string>;
-  readonly Component: ComponentType;
+  readonly Component: ComponentType<PluginPageProps>;
 }
 
 export interface ComposerUiRegistrySnapshot {

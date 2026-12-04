@@ -68,7 +68,8 @@ import {
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
 
-import { usePluginPages, pluginPageLink } from "../plugins/PluginPageSurface";
+import { usePluginPages } from "../plugins/PluginPageSurface";
+import { pluginPageLink } from "../plugins/pluginPageNavigation";
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
   [
