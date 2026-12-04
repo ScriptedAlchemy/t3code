@@ -69,6 +69,44 @@ const policyRelease = () =>
   });
 
 describe("composer UI composition registry", () => {
+  it("keeps the editor, PR layout and settings usable after a browser panel unloads", () => {
+    const editor = release({
+      pluginId: "example/editor",
+      contributions: [{ localId: "text", kind: "composer.editor", order: 0 }],
+    });
+    const review = release({
+      pluginId: "example/review",
+      contributions: [{ localId: "diff", kind: "pull-request.code-view", label: "Diff", order: 0 }],
+    });
+    const settings = release({
+      pluginId: "example/settings",
+      contributions: [{ localId: "page", kind: "settings.page", title: "Options", order: 0 }],
+    });
+    const browser = release({
+      pluginId: "example/browser",
+      contributions: [{ localId: "panel", kind: "browser.panel", order: 0 }],
+    });
+    const releases = [editor, review, settings, browser];
+    for (const order of [releases, [...releases].reverse()]) {
+      const registry = createComposerUiRegistry({
+        ...selection(releases),
+        selectedEditor: "example/editor/text",
+      });
+      const cleanups = new Map(
+        order.map((item) => [item, registry.register(item, moduleFor(item))]),
+      );
+      expect(registry.getSnapshot().browserPanels.map((panel) => panel.id)).toEqual([
+        "example/browser/panel",
+      ]);
+      cleanups.get(browser)!();
+      const snapshot = registry.getSnapshot();
+      expect(snapshot.browserPanels).toEqual([]);
+      expect(snapshot.editor?.id).toBe("example/editor/text");
+      expect(snapshot.pullRequestCodeViews.map((view) => view.id)).toEqual(["example/review/diff"]);
+      expect(snapshot.pages.map((page) => page.id)).toEqual(["example/settings/page"]);
+    }
+  });
+
   it("mounts only the selected editor and restores the original after failure or removal", () => {
     const first = release({
       contributions: [{ localId: "text", kind: "composer.editor", order: 0 }],
