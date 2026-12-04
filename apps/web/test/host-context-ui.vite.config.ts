@@ -13,6 +13,8 @@ export default defineConfig(async (environment) => {
     root: NodeURL.fileURLToPath(new URL("..", import.meta.url)),
     optimizeDeps: {
       ...host.optimizeDeps,
+      // Scan both suites before Chromium starts, rather than reloading during collection.
+      entries: ["test/host-context-ui.browser.test.tsx", "test/pr-lens-ui.browser.test.tsx"],
       include: [
         ...(host.optimizeDeps?.include ?? []),
         "vite-plus/test/browser",

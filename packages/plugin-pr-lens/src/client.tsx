@@ -197,6 +197,7 @@ function ReviewDiagrams({
   readonly revealLocation: RevealLocation | undefined;
 }) {
   const [selected, setSelected] = useState<Lens | undefined>();
+  const [actualSize, setActualSize] = useState(false);
   const lens = selected ?? graph.lenses[0];
   const diagram = useMemo(() => {
     if (!lens) return null;
@@ -234,6 +235,16 @@ function ReviewDiagrams({
           ))}
         </div>
       )}
+      {diagram && (
+        <div className={styles.actions} role="group" aria-label="Diagram size">
+          <button type="button" aria-pressed={!actualSize} onClick={() => setActualSize(false)}>
+            Fit to width
+          </button>
+          <button type="button" aria-pressed={actualSize} onClick={() => setActualSize(true)}>
+            Actual size
+          </button>
+        </div>
+      )}
       {diagram && lens ? (
         <div
           className={styles.diagram}
@@ -241,7 +252,10 @@ function ReviewDiagrams({
           aria-label={`${lensLabels[lens]} diagram`}
           tabIndex={0}
         >
-          <div className={styles.stage}>
+          <div
+            className={styles.stage}
+            style={{ width: diagram.width, maxWidth: actualSize ? "none" : "100%" }}
+          >
             <img
               src={diagram.src}
               width={diagram.width}
