@@ -634,6 +634,33 @@ beforeEach(() => {
   desktopConnections.length = 0;
 });
 
+const originPolicyEnvironment = {
+  T3CODE_UI_PLUGINS: JSON.stringify({
+    format: 1,
+    plugins: [
+      {
+        enabled: true,
+        release: {
+          format: 1,
+          pluginId: "example/policy",
+          releaseId: "v1",
+          hostApiVersion: "1",
+          reactVersion: "19.3.0",
+          contributions: [
+            {
+              localId: "deny",
+              order: 0,
+              kind: "browser.navigation.deny",
+              origins: ["https://blocked.example"],
+            },
+          ],
+          artifacts: { web: { entry: "/policy/mf-manifest.json", expose: "./ui" } },
+        },
+      },
+    ],
+  }),
+};
+
 it.effect(
   "applies the server distribution to navigation requests, popup adoption and download retention",
   () =>
@@ -670,33 +697,43 @@ it.effect(
       }),
     ).pipe(
       Effect.provide(layer),
-      Effect.provideService(HostProcess.Environment, {
-        T3CODE_UI_PLUGINS: JSON.stringify({
-          format: 1,
-          plugins: [
-            {
-              enabled: true,
-              release: {
-                format: 1,
-                pluginId: "example/policy",
-                releaseId: "v1",
-                hostApiVersion: "1",
-                reactVersion: "19.3.0",
-                contributions: [
-                  {
-                    localId: "deny",
-                    order: 0,
-                    kind: "browser.navigation.deny",
-                    origins: ["https://blocked.example"],
-                  },
-                ],
-                artifacts: { web: { entry: "/policy/mf-manifest.json", expose: "./ui" } },
-              },
-            },
-          ],
-        }),
-      }),
+      Effect.provideService(HostProcess.Environment, originPolicyEnvironment),
     ),
+);
+
+it.live("rejects a denied document in an actual server-owned Chromium context", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const native = yield* Effect.acquireRelease(
+        Effect.promise(() => chromium.launch({ headless: true })),
+        (browser) => Effect.promise(() => browser.close()),
+      );
+      const context = yield* Effect.promise(() => native.newContext());
+      const delivered: string[] = [];
+      yield* Effect.promise(() =>
+        context.route("**/*", (route) => {
+          delivered.push(route.request().url());
+          return route.fulfill({ contentType: "text/html", body: "<title>Origin fixture</title>" });
+        }),
+      );
+      realContextOverride = context;
+      yield* Effect.gen(function* () {
+        yield* ready;
+        const page = context.pages()[0]!;
+        yield* Effect.promise(() => page.goto("https://allowed.example/"));
+        yield* Effect.promise(() =>
+          expect(page.goto("https://blocked.example/private")).rejects.toThrow(
+            /ERR_BLOCKED_BY_CLIENT/,
+          ),
+        );
+        expect(delivered).toContain("https://allowed.example/");
+        expect(delivered).not.toContain("https://blocked.example/private");
+      }).pipe(
+        Effect.provide(layer),
+        Effect.provideService(HostProcess.Environment, originPolicyEnvironment),
+      );
+    }),
+  ),
 );
 
 it.effect("tells the desktop once per thread when its agent turns start and end", () =>

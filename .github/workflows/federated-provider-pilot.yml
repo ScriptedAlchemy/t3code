@@ -567,6 +567,11 @@ jobs:
       - name: Install Chromium for the real browser artifact check
         run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
 
+      - name: Verify execution-host browser origin policy
+        run: |
+          (cd apps/server && vp test run src/preview/ServerBrowser.test.ts --maxWorkers=1 -t 'applies the server distribution|rejects a denied document')
+          (cd apps/desktop && vp test run --config ../../vite.config.ts src/preview/Manager.test.ts src/preview/BrowserSession.test.ts --maxWorkers=1 -t 'origin policy|denies a selected origin')
+
       - name: Verify exact native browser credential delivery
         run: node apps/server/scripts/check-browser-credential.ts
 
