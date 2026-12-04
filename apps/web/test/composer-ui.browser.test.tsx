@@ -22,7 +22,7 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { composerLayoutRelease } from "@t3tools/plugin-composer-layout/release";
 import { contextCodecRelease } from "@t3tools/plugin-thread-context/release";
-import { draftActionRelease } from "@t3tools/plugin-draft-action/release";
+import { draftActionRelease, draftPagesRelease } from "@t3tools/plugin-draft-action/release";
 import { AppRoot } from "~/AppRoot";
 // Transform the real composer before the test's timeout starts.
 import "~/components/ChatView";
@@ -333,4 +333,47 @@ it("prepares independently emitted context and retains it while its required cod
       ],
     },
   });
+});
+
+it("opens independent draft pages, searches their source, and retains thread scope in settings", async () => {
+  const installed = await initializeFederatedUiPlugins({
+    format: 1,
+    plugins: [{ enabled: true, release: draftPagesRelease() }],
+  });
+  using _plugins = { [Symbol.dispose]: () => installed.dispose() };
+  const thread = threadWithHistory("draft-guide", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const source = installed.registry.getSnapshot().searchSources[0];
+  expect(source).toBeDefined();
+  const result = await source!.search({
+    query: "blocked",
+    scope: { environmentId: ENVIRONMENT_ID, threadId: thread.id },
+    signal: new AbortController().signal,
+    limit: 10,
+  });
+  expect(result.results[0]?.pageId).toBe("t3/draft-pages-fixture/guide");
+  const router = getRouter(
+    createMemoryHistory({
+      initialEntries: [
+        `/extensions/${result.results[0]!.pageId}?environmentId=${ENVIRONMENT_ID}&threadId=${thread.id}`,
+      ],
+    }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByRole("heading", { name: "Draft validation guide" })).toBeVisible();
+  await expect.element(page.getByText("Thread " + thread.id)).toBeVisible();
+  await page.getByRole("button", { name: "Draft guide preferences", exact: true }).click();
+  await expect
+    .element(page.getByRole("heading", { name: "Draft guide preferences" }))
+    .toBeVisible();
+  expect(router.state.location.search.threadId).toBe(thread.id);
+  await act(() =>
+    installed.registry.markUnavailable("t3/draft-pages-fixture", new Error("fixture unloaded")),
+  );
+  await expect.element(page.getByText("This extension page is unavailable.")).toBeVisible();
 });
