@@ -233,6 +233,32 @@ describe("shared feature preview sessions", () => {
     }).pipe(Effect.provide(layer()), Effect.scoped),
   );
 
+  it.effect("requires a fresh agent frame after the preview host restarts", () =>
+    Effect.gen(function* () {
+      const stale = yield* Effect.gen(function* () {
+        const f = yield* start();
+        const { observation } = yield* f.bound.observe(f.handle);
+        return { ...f.input, mediaId: observation.mediaId, x: 0, y: 0 };
+      }).pipe(Effect.provide(layer()), Effect.scoped);
+      yield* Effect.gen(function* () {
+        let attempts = 0;
+        const f = yield* start(undefined, scope, () =>
+          Effect.sync(() => {
+            attempts++;
+          }),
+        );
+        const principal = { scopes: [AuthNativeInputScope] };
+        expect((yield* Effect.flip(f.registry.click(stale, principal))).code).toBe("invalid-scope");
+        const { observation } = yield* f.bound.observe(f.handle);
+        yield* f.registry.click(
+          { ...f.input, mediaId: observation.mediaId, x: 0, y: 0 },
+          principal,
+        );
+        expect(attempts).toBe(1);
+      }).pipe(Effect.provide(layer()), Effect.scoped);
+    }),
+  );
+
   it.effect("holds cancellation state only while an invocation is bound", () =>
     Effect.gen(function* () {
       const registry = yield* FeaturePreviews.FeaturePreviews;
