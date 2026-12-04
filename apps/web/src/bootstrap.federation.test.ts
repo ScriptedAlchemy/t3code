@@ -426,6 +426,26 @@ describe("runtime UI plugin selection descriptor with a baked feature selection"
       contributions,
     },
   });
+  function serveSelectedRemotes(
+    featureRelease: typeof feature | typeof layout,
+    contributions: unknown[],
+  ) {
+    const responses = new Map([
+      [
+        uiRelease.artifacts.web.entry,
+        remoteFor(uiRelease, [{ localId: "action", kind: "toolbar", Component: () => null }]),
+      ],
+      [featureRelease.artifacts.web.entry, remoteFor(featureRelease, contributions)],
+    ]);
+    mocks.createInstance.mockImplementation(({ remotes }: { remotes: [{ entry: string }] }) => ({
+      loadRemote: () => mocks.loadRemote(remotes[0].entry),
+    }));
+    mocks.loadRemote.mockImplementation(async (entry) => {
+      const module = responses.get(new URL(entry).pathname);
+      if (!module) throw new Error("Unexpected fixture artifact: " + entry);
+      return module;
+    });
+  }
   const descriptorResponse = (body: unknown) =>
     ({ ok: true, status: 200, json: async () => body }) as Response;
 
@@ -439,11 +459,7 @@ describe("runtime UI plugin selection descriptor with a baked feature selection"
       "VITE_T3CODE_FEATURE_PLUGINS",
       JSON.stringify({ format: 1, plugins: [{ enabled: true, release: feature }] }),
     );
-    mocks.loadRemote.mockImplementation(async (name: string) =>
-      name.startsWith("t3_ui_0/")
-        ? remoteFor(uiRelease, [{ localId: "action", kind: "toolbar", Component: () => null }])
-        : remoteFor(feature, [{ localId: "action", kind: "toolbar", Component: () => null }]),
-    );
+    serveSelectedRemotes(feature, [{ localId: "action", kind: "toolbar", Component: () => null }]);
 
     const { boot } = await import("./bootstrap");
     await boot;
@@ -471,11 +487,9 @@ describe("runtime UI plugin selection descriptor with a baked feature selection"
       "VITE_T3CODE_FEATURE_PLUGINS",
       JSON.stringify({ format: 1, plugins: [{ enabled: true, release: layout }] }),
     );
-    mocks.loadRemote.mockImplementation(async (name: string) =>
-      name.startsWith("t3_ui_0/")
-        ? remoteFor(uiRelease, [{ localId: "action", kind: "toolbar", Component: () => null }])
-        : remoteFor(layout, [{ localId: "compact", kind: "replacement", Component: () => null }]),
-    );
+    serveSelectedRemotes(layout, [
+      { localId: "compact", kind: "replacement", Component: () => null },
+    ]);
     const { getUiComposition } = await import("./federation/uiComposition");
 
     const { boot } = await import("./bootstrap");
@@ -498,11 +512,7 @@ describe("runtime UI plugin selection descriptor with a baked feature selection"
       "VITE_T3CODE_FEATURE_PLUGINS",
       JSON.stringify({ format: 1, plugins: [{ enabled: true, release: feature }] }),
     );
-    mocks.loadRemote.mockImplementation(async (name: string) =>
-      name.startsWith("t3_ui_0/")
-        ? remoteFor(uiRelease, [{ localId: "action", kind: "toolbar", Component: () => null }])
-        : remoteFor(feature, [{ localId: "action", kind: "toolbar", Component: () => null }]),
-    );
+    serveSelectedRemotes(feature, [{ localId: "action", kind: "toolbar", Component: () => null }]);
 
     const { boot } = await import("./bootstrap");
     await boot;
