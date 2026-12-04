@@ -253,13 +253,11 @@ const awaitActiveTurn = Effect.fn("ThreadRoutingProof.awaitActiveTurn")(function
   return { run, turn: event.value.event.payload };
 });
 
-const proposeReview = Effect.fn("ThreadRoutingProof.proposeReview")(function* (
-  name: string,
-  invocations: () => number,
+const createBoundThread = Effect.fn("ThreadRoutingProof.createBoundThread")(function* (
+  id: ThreadId,
+  title: string,
 ) {
   const orchestrator = yield* Orchestrator.OrchestratorV2;
-  const domains = yield* DomainStore.DomainStore;
-  const id = ThreadId.make(`thread-routing-proof:approval-${name}`);
   yield* orchestrator.dispatch({
     type: "thread.create",
     commandId: CommandId.make(`${id}:create`),
@@ -267,7 +265,7 @@ const proposeReview = Effect.fn("ThreadRoutingProof.proposeReview")(function* (
     projectId,
     createdBy: "user",
     creationSource: "web",
-    title: `Approval ${name}`,
+    title,
     modelSelection,
     runtimeMode: "full-access",
     interactionMode: "default",
@@ -275,6 +273,16 @@ const proposeReview = Effect.fn("ThreadRoutingProof.proposeReview")(function* (
     worktreePath: null,
     policySelection: binding,
   });
+});
+
+const proposeReview = Effect.fn("ThreadRoutingProof.proposeReview")(function* (
+  name: string,
+  invocations: () => number,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const domains = yield* DomainStore.DomainStore;
+  const id = ThreadId.make(`thread-routing-proof:approval-${name}`);
+  yield* createBoundThread(id, `Approval ${name}`);
   const source = {
     ...message,
     commandId: CommandId.make(`${id}:propose`),
@@ -461,7 +469,12 @@ export const checkThreadRoutingRuntime = Effect.gen(function* () {
   const filename = path.join(directory, "state.sqlite");
   const stopReached = yield* Deferred.make<void>();
   const deliverStop = yield* Deferred.make<void>();
+  const starts: Array<{ threadId: ThreadId; runId: RunId }> = [];
   const provider = yield* makeControlledProvider(providerInstanceId, {
+    beforeStart: ({ threadId, runId }) =>
+      Effect.sync(() => {
+        starts.push({ threadId, runId });
+      }),
     beforeGeneric: Deferred.succeed(stopReached, undefined).pipe(
       Effect.andThen(Deferred.await(deliverStop)),
     ),
@@ -501,6 +514,50 @@ export const checkThreadRoutingRuntime = Effect.gen(function* () {
       NodeAssert.equal(remote?.runtimeIdentity.effectGen, Effect.gen);
     });
     yield* seed(directory);
+    yield* Effect.gen(function* () {
+      const parentId = ThreadId.make("thread-routing-proof:replacement");
+      yield* createBoundThread(parentId, "Federated replacement");
+      const source = {
+        ...message,
+        threadId: parentId,
+        commandId: CommandId.make("thread-routing-proof:replace"),
+        messageId: MessageId.make("thread-routing-proof:replace-message"),
+        text: "test-replace",
+      };
+      const before = remote?.routingInvocations();
+      const receipt = yield* orchestrator.dispatch(source);
+      const accepted = yield* orchestrator.getThreadProjection(parentId);
+      const parent = accepted.runs[0];
+      const coord = parent?.routingCoordinator;
+      if (!parent || !coord)
+        return yield* new ThreadRoutingProofError({
+          stage: "replacement-ownership",
+          cause: "The emitted artifact did not create a coordinator.",
+        });
+      yield* worker.drain();
+      yield* awaitActiveTurn(coord.childThreadId, coord.childRunId);
+      yield* provider.finish(coord.childRunId, "completed");
+      yield* awaitRunStatus(parentId, parent.id, "completed");
+      const replay = yield* orchestrator.dispatch(source);
+      yield* worker.drain();
+      const settled = yield* orchestrator.getThreadProjection(parentId);
+      yield* assert("emitted-replacement-settles-with-only-one-child-provider-start", () => {
+        NodeAssert.equal(
+          settled.messages.find((m) => m.id === source.messageId)?.text,
+          source.text,
+        );
+        NodeAssert.equal(settled.subagents.length, 1);
+        NodeAssert.equal(settled.subagents[0]?.childThreadId, coord.childThreadId);
+        NodeAssert.equal(settled.providerTurns.length, 0);
+        NodeAssert.equal(replay.replayed, true);
+        NodeAssert.equal(replay.sequence, receipt.sequence);
+        NodeAssert.equal(remote?.routingInvocations(), (before ?? -1) + 1);
+        NodeAssert.deepStrictEqual(
+          starts.filter((s) => s.threadId === parentId || s.threadId === coord.childThreadId),
+          [{ threadId: coord.childThreadId, runId: coord.childRunId }],
+        );
+      });
+    });
     const accepted = yield* orchestrator.dispatch(message);
     const parent = yield* orchestrator.getThreadProjection(threadId);
     const state = yield* domains.inspect(domainIdentity);
@@ -932,7 +989,7 @@ export const checkThreadRoutingRuntime = Effect.gen(function* () {
   );
 
   yield* Console.log(
-    "Emitted format 15 routing artifact: shared public SDK/Effect identity; inert pending approval with 24-hour host expiry; atomic captured-plan approval and receipt recovery without rerunning its callback; irrelevant title changes; run-requiring send surfaces refusing proposals before commit while preserving ordinary routing; pending approval, decline and Stop with missing code; restored-code approval across reopened SQLite; and existing original execution ownership, exact enqueue/cancel/interruption, and delayed parent Stop isolation passed. Effect delivery used explicit drains and persisted events; the continuation daemon stayed disabled. No live provider or model call was made.",
+    "Emitted format 21 routing artifact: replacement with one child start, parent settlement and replay; shared public SDK/Effect identity; inert pending approval with 24-hour host expiry; atomic captured-plan approval and receipt recovery without rerunning its callback; irrelevant title changes; run-requiring send surfaces refusing proposals before commit while preserving ordinary routing; pending approval, decline and Stop with missing code; restored-code approval across reopened SQLite; and existing original execution ownership, exact enqueue/cancel/interruption, and delayed parent Stop isolation passed. Effect delivery used explicit drains and persisted events; the continuation daemon stayed disabled. No live provider or model call was made.",
   );
 });
 
