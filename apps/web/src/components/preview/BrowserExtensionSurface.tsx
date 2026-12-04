@@ -13,11 +13,16 @@ import {
   type BrowserActionResult,
   type BrowserActions,
   type BrowserSnapshot,
+  type BrowserController,
 } from "@t3tools/plugin-api/ui";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
-import { T, useLocale } from "gt-react";
-import { useLayoutEffect, useState, type RefObject } from "react";
+import { T, useGT, useLocale } from "gt-react";
+import { useId, useLayoutEffect, useState, useSyncExternalStore, type RefObject } from "react";
+
+import { createPortal } from "react-dom";
+import { Ellipsis } from "lucide-react";
+import { Menu, MenuItem, MenuPopup, MenuTrigger } from "~/components/ui/menu";
 
 import { rendersServerTabNatively } from "~/browser/previewRuntime";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
@@ -91,32 +96,82 @@ function browserResultMessage(result: BrowserActionResult) {
   }
 }
 
-function ExtensionOwner(props: {
-  readonly snapshot: BrowserSnapshot;
-  readonly actions: BrowserActions;
+function ExtensionMenuItem(props: BrowserActionButtonProps) {
+  return <MenuItem {...props} />;
+}
+
+export function PreviewExtensionSlots(props: {
+  readonly controller: BrowserController;
+  readonly panelContainer?: HTMLDivElement | null | undefined;
 }) {
-  const locale = useLocale() ?? DEFAULT_LOCALE;
-  const [owner] = useState(() => createBrowserController(props.snapshot, props.actions));
+  const registry = getUiComposition();
+  const { browserMenu, browserPanels } = useSyncExternalStore(
+    registry.subscribe,
+    registry.getSnapshot,
+    registry.getSnapshot,
+  );
+  const [panelOpen, setPanelOpen] = useState(false);
   const [result, setResult] = useState<BrowserActionResult | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the external controller lifetime, including Strict Mode reconnects
-  useLayoutEffect(() => {
-    owner.resume();
-    return owner.dispose;
-  }, [owner]);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed preview observations to federated consumers
-  useLayoutEffect(() => owner.publish(props.snapshot), [owner, props.snapshot]);
+  const panelId = useId();
+  const locale = useLocale() ?? DEFAULT_LOCALE;
+  const gt = useGT();
+  const shared = {
+    registry,
+    controller: props.controller,
+    locale,
+    onError: (error: unknown, contributionId: string) => {
+      console.error("A browser extension failed to render.", { contributionId, error });
+    },
+    onResult: setResult,
+  };
+  const hasPanels = props.panelContainer != null && browserPanels.length > 0;
   return (
     <>
-      <PublicBrowserExtensionSurface
-        registry={getUiComposition()}
-        controller={owner.controller}
-        ActionButton={ExtensionActionButton}
-        locale={locale}
-        onError={(error, contributionId) => {
-          console.error("A browser extension failed to render.", { contributionId, error });
-        }}
-        onResult={(next) => setResult(next)}
-      />
+      <PublicBrowserExtensionSurface {...shared} ActionButton={ExtensionActionButton} />
+      {browserMenu.length > 0 || hasPanels ? (
+        <Menu>
+          <MenuTrigger
+            render={
+              <Button
+                type="button"
+                size="icon-xs"
+                variant="ghost"
+                aria-label={gt("Browser extensions")}
+              />
+            }
+          >
+            <Ellipsis />
+          </MenuTrigger>
+          <MenuPopup align="end">
+            <PublicBrowserExtensionSurface
+              {...shared}
+              surface="browserMenu"
+              ActionButton={ExtensionMenuItem}
+            />
+            {hasPanels ? (
+              <MenuItem aria-controls={panelId} onClick={() => setPanelOpen(!panelOpen)}>
+                {panelOpen ? gt("Hide extension panels") : gt("Show extension panels")}
+              </MenuItem>
+            ) : null}
+          </MenuPopup>
+        </Menu>
+      ) : null}
+      {panelOpen && hasPanels && props.panelContainer
+        ? createPortal(
+            <section
+              id={panelId}
+              aria-label={gt("Browser extension panels")}
+              className="max-h-48 overflow-auto border-b border-border"
+            >
+              <PublicBrowserExtensionSurface
+                {...shared}
+                surface="browserPanels"
+                ActionButton={ExtensionActionButton}
+              />
+            </section>,
+            props.panelContainer,
+          )
+        : null}
       {result !== null ? (
         <span role="status" className="text-xs text-muted-foreground">
           {browserResultMessage(result)}
@@ -126,7 +181,26 @@ function ExtensionOwner(props: {
   );
 }
 
+function ExtensionOwner(props: {
+  readonly snapshot: BrowserSnapshot;
+  readonly actions: BrowserActions;
+  readonly panelContainer?: HTMLDivElement | null | undefined;
+}) {
+  const [owner] = useState(() => createBrowserController(props.snapshot, props.actions));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns the external controller lifetime, including Strict Mode reconnects
+  useLayoutEffect(() => {
+    owner.resume();
+    return owner.dispose;
+  }, [owner]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed preview observations to federated consumers
+  useLayoutEffect(() => owner.publish(props.snapshot), [owner, props.snapshot]);
+  return (
+    <PreviewExtensionSlots controller={owner.controller} panelContainer={props.panelContainer} />
+  );
+}
+
 export function BrowserExtensionSurface(props: {
+  readonly panelContainer?: HTMLDivElement | null;
   readonly threadRef: ScopedThreadRef;
   readonly session: PreviewSessionSnapshot;
   readonly serverEpoch: string | null;
@@ -230,5 +304,12 @@ export function BrowserExtensionSurface(props: {
         recordVisitForThread(threadRef, url);
     },
   });
-  return <ExtensionOwner key={snapshot.target.generation} snapshot={snapshot} actions={actions} />;
+  return (
+    <ExtensionOwner
+      key={snapshot.target.generation}
+      snapshot={snapshot}
+      actions={actions}
+      panelContainer={props.panelContainer}
+    />
+  );
 }
