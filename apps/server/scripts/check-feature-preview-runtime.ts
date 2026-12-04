@@ -5,6 +5,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  AuthNativeInputScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
   EnvironmentId,
@@ -57,10 +58,11 @@ const assert = (stage: string, check: () => void) =>
   Effect.try({ try: check, catch: (cause) => new PreviewProofError({ stage, cause }) });
 
 const checkFeaturePreviewRuntime = Effect.gen(function* () {
-  const [executable, pid, windowId] = yield* Config.all([
+  const [executable, pid, windowId, clickPoint] = yield* Config.all([
     Config.option(Config.String("T3_PEEKABOO_PROOF_EXECUTABLE")),
     Config.option(Config.String("T3_PEEKABOO_PROOF_PID")),
     Config.option(Config.String("T3_PEEKABOO_PROOF_WINDOW_ID")),
+    Config.option(Config.String("T3_PEEKABOO_PROOF_CLICK_AT")),
   ]);
   let peekabooWindow: { executable: string; pid: string; windowId: string } | undefined;
   if (Option.isSome(executable) && Option.isSome(pid) && Option.isSome(windowId)) {
@@ -71,6 +73,17 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       cause: "Set the executable, PID and window ID together.",
     });
   }
+  const point = Option.isSome(clickPoint) ? clickPoint.value.split(",") : undefined;
+  if (
+    point &&
+    (!peekabooWindow ||
+      point.length !== 2 ||
+      !point.every((v) => /^(0|[1-9][0-9]{0,3})$/.test(v) && Number(v) <= 8191))
+  )
+    return yield* new PreviewProofError({
+      stage: "click-config",
+      cause: "Set the exact test window and provide bounded window-local x,y coordinates.",
+    });
   const artifact = yield* acquirePreviewArtifacts(0);
   const release = previewRelease(artifact.entry);
   const fs = yield* FileSystem.FileSystem;
@@ -211,6 +224,29 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       NodeAssert.equal(JSON.stringify(snapshot).includes("bytes"), false);
       NodeAssert.equal(events[0]?.count, 0);
     });
+    // Native execution needs an explicitly chosen point. The ordinary CI fixture has no OS action.
+    const coords = point ?? (peekabooWindow === undefined ? ["0", "0"] : undefined);
+    if (coords) {
+      const request = {
+        ...input,
+        mediaId: opened.observation.mediaId,
+        x: Number(coords[0]),
+        y: Number(coords[1]),
+      };
+      const operator = { scopes: [AuthNativeInputScope] };
+      const denied = yield* Effect.flip(registry.click(request, principal));
+      yield* registry.click(request, operator);
+      const replay = yield* Effect.flip(registry.click(request, operator));
+      const after = yield* registry.frame(input, principal);
+      yield* assert("one-click-and-reobservation", () => {
+        NodeAssert.equal(denied.code, "forbidden");
+        NodeAssert.equal(replay.code, "unavailable");
+        NodeAssert.notEqual(after.observation.mediaId, opened.observation.mediaId);
+        NodeAssert.equal(after.observation.purpose, "viewer");
+        NodeAssert.equal(after.bytes[0], 137);
+        NodeAssert.equal(remote?.runtimeIdentity.clicks(), 1);
+      });
+    }
     const wrongThread = yield* Effect.flip(
       registry.frame({ ...input, threadId: ThreadId.make("other-thread") }, principal),
     );
@@ -221,7 +257,7 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       NodeAssert.equal(wrongThread.code, "invalid-scope");
       NodeAssert.equal(readOnlyStop.code, "forbidden");
       NodeAssert.equal(ended.code, "ended");
-      NodeAssert.equal(remote?.runtimeIdentity.captures(), 1);
+      NodeAssert.equal(remote?.runtimeIdentity.captures(), coords ? 2 : 1);
     });
   }).pipe(Effect.provide(runtime), Effect.scoped);
   yield* Console.log(
