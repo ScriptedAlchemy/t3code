@@ -91,7 +91,12 @@ export async function capturePeekabooWindow(
       ) {
         throw new Error("Captured PNG fails T3’s preview image validation.");
       }
-      const capture = { bytes: Uint8Array.from(bytes), width, height, contentType: "image/png" as const };
+      const capture = {
+        bytes: Uint8Array.from(bytes),
+        width,
+        height,
+        contentType: "image/png" as const,
+      };
       return { capture, snapshotId: snapshot ? exactSnapshot(stdout) : undefined };
     } finally {
       await file.close();
