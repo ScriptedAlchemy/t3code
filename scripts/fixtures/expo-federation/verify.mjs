@@ -50,15 +50,14 @@ async function waitForMetro(port, process) {
   throw Error("Metro failed to start on port " + port);
 }
 
-async function bundle(port, file) {
-  const response = await fetch(
-    "http://127.0.0.1:" +
-      port +
-      "/" +
-      file +
-      "?platform=ios&dev=false&minify=false&hot=false&lazy=true",
-    { signal: AbortSignal.timeout(300_000) },
-  );
+async function bundle(
+  port,
+  file,
+  query = "?platform=ios&dev=false&minify=false&hot=false&lazy=true",
+) {
+  const response = await fetch("http://127.0.0.1:" + port + "/" + file + query, {
+    signal: AbortSignal.timeout(300_000),
+  });
   if (!response.ok) throw Error("Metro bundle failed: " + (await response.text()).slice(0, 2400));
   return response.text();
 }
@@ -101,7 +100,7 @@ try {
   const manifest = JSON.parse(await bundle(8082, "mf-manifest.json"));
   NodeAssert.equal(manifest.name, "t3_mobile_panel");
   NodeAssert.ok(manifest.exposes.some((item) => item.name === "Panel" || item.path === "./Panel"));
-  const entry = await bundle(8082, manifest.metaData.remoteEntry.name);
+  const entry = await bundle(8082, manifest.metaData.remoteEntry.name, "");
   NodeAssert.ok(entry.includes("t3_mobile_panel"));
   const host = start("host", 8081);
   await waitForMetro(8081, host);
