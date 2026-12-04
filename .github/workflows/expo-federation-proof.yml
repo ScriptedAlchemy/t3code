@@ -16,20 +16,25 @@ on:
 permissions:
   contents: read
 
+concurrency:
+  group: expo-federation-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   verify:
     name: Verify independent Expo host and remote
     runs-on: ${{ (inputs.simulator || contains(github.event.pull_request.body, '[x] Run the Expo iOS simulator proof')) && 'macos-15' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
-        with:
-          sparse-checkout: |
-            /.github/actions/drop-checkout-credentials/
-            /scripts/fixtures/expo-federation/
-          sparse-checkout-cone-mode: false
-      - name: Drop checkout credentials
-        uses: ./.github/actions/drop-checkout-credentials
+      - name: Check out the exact fixture without credentials
+        env:
+          GIT_TERMINAL_PROMPT: "0"
+        run: |
+          git init .
+          git remote add origin "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
+          git sparse-checkout set --no-cone '/scripts/fixtures/expo-federation/'
+          git checkout --detach FETCH_HEAD
       - uses: actions/setup-node@v4
         with:
           node-version: "26.13.1"
