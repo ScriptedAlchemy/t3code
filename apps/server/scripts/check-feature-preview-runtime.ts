@@ -42,6 +42,7 @@ import * as FeatureStateStore from "../src/plugins/FeatureStateStore.ts";
 import * as TaskRegistry from "../src/plugins/TaskRegistry.ts";
 import { featureNodeShares } from "../src/plugins/featureShares.ts";
 import { loadNodePluginArtifact } from "../src/plugins/nodeArtifact.ts";
+import { checkPairedViewer } from "./paired-preview-proof.ts";
 
 const environmentId = EnvironmentId.make("preview-proof-environment");
 const projectId = ProjectId.make("preview-proof-project");
@@ -259,6 +260,23 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       NodeAssert.equal(ended.code, "ended");
       NodeAssert.equal(remote?.runtimeIdentity.captures(), coords ? 2 : 1);
     });
+    if (peekabooWindow === undefined) {
+      const paired = yield* features.invokeTool(
+        {
+          name: features.tools[0]!.name,
+          environmentId,
+          threadId,
+          requestId: "open-paired-proof",
+          input: { sourceSessionId: "paired-source" },
+        },
+        principal,
+      );
+      const { handle } = yield* decodeOpenedPreview(paired.value);
+      const selected = { ...handle, environmentId, threadId };
+      const source = yield* registry.frame(selected, principal);
+      yield* checkPairedViewer(selected, source.bytes, directory);
+      yield* registry.stop(selected, { scopes: [AuthPreviewOperateScope] });
+    }
   }).pipe(Effect.provide(runtime), Effect.scoped);
   yield* Console.log(
     "Independent preview artifact: exact host bindings, checked agent tool, real SQLite scope, shared agent/viewer image, bounded private media, metadata-only subscription and journal, authorization and code-independent Stop passed.",
