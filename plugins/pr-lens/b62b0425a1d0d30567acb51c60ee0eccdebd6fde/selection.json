@@ -1,0 +1,29 @@
+{
+  "format": 1,
+  "plugins": [
+    {
+      "enabled": true,
+      "release": {
+        "format": 1,
+        "pluginId": "community/pr-lens",
+        "releaseId": "pr-lens-v1",
+        "hostApiVersion": "1",
+        "reactVersion": "19.3.0",
+        "contributions": [
+          {
+            "localId": "diagrams",
+            "kind": "pull-request.code-view",
+            "label": "PR Lens",
+            "order": 10
+          }
+        ],
+        "artifacts": {
+          "web": {
+            "entry": "https://scriptedalchemy.github.io/t3code/plugins/pr-lens/b62b0425a1d0d30567acb51c60ee0eccdebd6fde/mf-manifest.json",
+            "expose": "./ui"
+          }
+        }
+      }
+    }
+  ]
+}

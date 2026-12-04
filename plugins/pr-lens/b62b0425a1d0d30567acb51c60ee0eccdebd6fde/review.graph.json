@@ -1,0 +1,77 @@
+{
+  "schemaVersion": "0.3.1",
+  "kind": "graph",
+  "title": "PR Lens in the T3 Code workspace",
+  "summary": "The Code tab mounts the selected federated layout. PR Lens reads a review graph and sends source jumps back to the live diff.",
+  "lenses": [
+    "architecture"
+  ],
+  "provenance": {
+    "base": {
+      "sha": "77417a96215a2b024b1376304cb50a6c9a52776b"
+    },
+    "head": {
+      "sha": "b62b0425a1d0d30567acb51c60ee0eccdebd6fde"
+    },
+    "repo": {
+      "owner": "ScriptedAlchemy",
+      "name": "t3code"
+    },
+    "pullRequest": {
+      "number": 231,
+      "url": "https://github.com/ScriptedAlchemy/t3code/pull/231"
+    }
+  },
+  "lanes": [
+    {
+      "id": "host",
+      "label": "T3 web host"
+    },
+    {
+      "id": "plugin",
+      "label": "Review plugin"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "layout",
+      "label": "Code tab layout",
+      "lane": "host",
+      "kind": "module",
+      "delta": "modified",
+      "files": [
+        {
+          "path": "apps/web/src/components/pullRequest/PullRequestCodeTab.tsx",
+          "startLine": 455
+        }
+      ]
+    },
+    {
+      "id": "read",
+      "label": "Revision file reader",
+      "lane": "host",
+      "kind": "module",
+      "delta": "added",
+      "files": [
+        {
+          "path": "apps/web/src/components/pullRequest/useReviewRevisionFile.ts",
+          "startLine": 27
+        }
+      ]
+    },
+    {
+      "id": "graph",
+      "label": "PR Lens graph panel",
+      "lane": "plugin",
+      "kind": "module",
+      "delta": "added",
+      "files": [
+        {
+          "path": "packages/plugin-pr-lens/src/client.tsx",
+          "startLine": 43
+        }
+      ]
+    }
+  ],
+  "edges": []
+}
