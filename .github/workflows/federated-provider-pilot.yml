@@ -367,6 +367,10 @@ jobs:
           rm -rf "$account/store/staged"
           node "$baseline/$checker" --installed-account "$account" "$account/old.json" reopen
 
+      - name: Share scoped preview images between an independent feature and authorized viewers
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-feature-preview-runtime.ts
+
       - name: Stage the complete browser artifact subtree
         run: vp run --filter @t3tools/provider-grok --filter @t3tools/provider-fixture stage:federation
 
@@ -684,10 +688,6 @@ jobs:
       - name: Verify real feature artifacts, state upgrades, adoption, and retained data
         timeout-minutes: 3
         run: node apps/server/scripts/check-feature-federation.ts
-
-      - name: Share scoped preview images between an independent feature and authorized viewers
-        timeout-minutes: 3
-        run: node apps/server/scripts/check-feature-preview-runtime.ts
 
       - name: Register an independent provider and retain its account across restarts
         timeout-minutes: 3
