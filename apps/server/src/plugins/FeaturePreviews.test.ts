@@ -1,5 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import {
+  AuthNativeInputScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
   CommandId,
@@ -137,6 +138,7 @@ function layer(
 const start = (
   capture: FeaturePreviewImplementation["capture"] = () => Effect.succeed(captured),
   selectedScope = scope,
+  click?: FeaturePreviewImplementation["click"],
 ) =>
   Effect.gen(function* () {
     const registry = yield* FeaturePreviews.FeaturePreviews;
@@ -151,6 +153,7 @@ const start = (
         implementation: {
           declaration: { localId: "screen", title: "Screen", version: "1" },
           capture,
+          ...(click && { click }),
         },
       })
       .pipe(Scope.provide(activation));
@@ -177,6 +180,59 @@ const snapshot = (registry: FeaturePreviews.FeaturePreviews["Service"]) =>
   registry.watch(environmentId, reader).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
 
 describe("shared feature preview sessions", () => {
+  it.effect(
+    "requires native input permission and consumes the exact agent frame before dispatch",
+    () =>
+      Effect.gen(function* () {
+        let attempts = 0;
+        const authorized = { scopes: [AuthNativeInputScope] };
+        const f = yield* start(undefined, scope, ({ receipt, x, y }) =>
+          Effect.sync(() => {
+            expect(receipt).toBe(captured.receipt);
+            expect([x, y]).toEqual([0, 0]);
+            attempts++;
+          }),
+        );
+        const viewer = yield* f.registry.frame(f.input, reader);
+        const click = (mediaId: string) => ({ ...f.input, mediaId, x: 0, y: 0 });
+        expect(
+          (yield* Effect.flip(f.registry.click(click(viewer.observation.mediaId), authorized)))
+            .code,
+        ).toBe("unavailable");
+        const { observation } = yield* f.bound.observe(f.handle);
+        const request = click(observation.mediaId);
+        expect((yield* Effect.flip(f.registry.click(request, operator))).code).toBe("forbidden");
+        yield* f.registry.click(request, authorized);
+        expect((yield* Effect.flip(f.registry.click(request, authorized))).code).toBe(
+          "unavailable",
+        );
+        expect(attempts).toBe(1);
+      }).pipe(Effect.provide(layer()), Effect.scoped),
+  );
+
+  it.effect("returns uncertainty after Stop interrupts a dispatched click and fences replay", () =>
+    Effect.gen(function* () {
+      const dispatched = yield* Deferred.make<void>();
+      let attempts = 0;
+      const f = yield* start(undefined, scope, () =>
+        Effect.gen(function* () {
+          attempts++;
+          yield* Deferred.succeed(dispatched, undefined);
+          return yield* Effect.never;
+        }),
+      );
+      const { observation } = yield* f.bound.observe(f.handle);
+      const request = { ...f.input, mediaId: observation.mediaId, x: 0, y: 0 };
+      const principal = { scopes: [AuthNativeInputScope] };
+      const fiber = yield* f.registry.click(request, principal).pipe(Effect.flip, Effect.forkChild);
+      yield* Deferred.await(dispatched);
+      yield* f.registry.stopThread(threadId);
+      expect((yield* Fiber.join(fiber)).code).toBe("input-uncertain");
+      expect((yield* Effect.flip(f.registry.click(request, principal))).code).toBe("unavailable");
+      expect(attempts).toBe(1);
+    }).pipe(Effect.provide(layer()), Effect.scoped),
+  );
+
   it.effect("holds cancellation state only while an invocation is bound", () =>
     Effect.gen(function* () {
       const registry = yield* FeaturePreviews.FeaturePreviews;

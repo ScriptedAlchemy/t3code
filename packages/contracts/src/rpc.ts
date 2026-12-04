@@ -507,12 +507,14 @@ import {
 import {
   PluginPreviewWatchInput,
   PluginPreviewSnapshot,
+  PluginPreviewClickInput,
   PluginPreviewSessionInput,
   PluginPreviewError,
 } from "./pluginPreview.ts";
 
 export const WS_METHODS = {
   pluginsPreviewWatch: "plugins.preview.watch",
+  pluginsPreviewClick: "plugins.preview.click",
   pluginsPreviewStop: "plugins.preview.stop",
   pluginsInvoke: "plugins.invoke",
   pluginsCommand: "plugins.command",
@@ -2598,6 +2600,11 @@ export const WsRpcGroup = RpcGroup.make(
     success: PluginPreviewSnapshot,
     error: Schema.Union([PluginPreviewError, EnvironmentAuthorizationError]),
     stream: true,
+  }),
+  Rpc.make(WS_METHODS.pluginsPreviewClick, {
+    payload: PluginPreviewClickInput,
+    success: Schema.Void,
+    error: Schema.Union([PluginPreviewError, EnvironmentAuthorizationError]),
   }),
   Rpc.make(WS_METHODS.pluginsPreviewStop, {
     payload: PluginPreviewSessionInput,

@@ -34,6 +34,7 @@ export const AuthSettingsWriteScope = "settings:write" as const;
 // Also decides where credentials go: secret providers, references, and key-bearing endpoints.
 export const AuthProvidersManageScope = "providers:manage" as const;
 export const AuthEnvironmentMaintainScope = "environment:maintain" as const;
+export const AuthNativeInputScope = "native:input" as const;
 export const AuthPreviewOperateScope = "preview:operate" as const;
 export const AuthDiagnosticsReadScope = "diagnostics:read" as const;
 export const AuthTerminalReadScope = "terminal:read" as const;
@@ -54,6 +55,7 @@ export const AuthEnvironmentScope = Schema.Literals([
   AuthSettingsWriteScope,
   AuthProvidersManageScope,
   AuthEnvironmentMaintainScope,
+  AuthNativeInputScope,
   AuthPreviewOperateScope,
   AuthDiagnosticsReadScope,
   AuthTerminalReadScope,
