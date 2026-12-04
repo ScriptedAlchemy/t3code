@@ -2,6 +2,7 @@ name: Expo federation proof
 
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
     paths:
       - "scripts/fixtures/expo-federation/**"
       - ".github/workflows/expo-federation-proof.yml"
@@ -18,7 +19,7 @@ permissions:
 jobs:
   verify:
     name: Verify independent Expo host and remote
-    runs-on: ${{ inputs.simulator && 'macos-15' || 'ubuntu-latest' }}
+    runs-on: ${{ (inputs.simulator || contains(github.event.pull_request.body, '[x] Run the Expo iOS simulator proof')) && 'macos-15' || 'ubuntu-latest' }}
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
@@ -28,7 +29,7 @@ jobs:
         with:
           node-version: "26.13.1"
       - name: Boot an available iPhone
-        if: inputs.simulator
+        if: (inputs.simulator || contains(github.event.pull_request.body, '[x] Run the Expo iOS simulator proof'))
         run: |
           udid=$(xcrun simctl list devices available -j | python3 -c 'import json,sys; print(next(d["udid"] for key, devices in json.load(sys.stdin)["devices"].items() if "iOS" in key for d in devices if "iPhone" in d["name"]))')
           xcrun simctl boot "$udid"
@@ -36,7 +37,7 @@ jobs:
       - name: Verify iOS bundles and requested render
         working-directory: scripts/fixtures/expo-federation
         env:
-          NATIVE_RENDER: ${{ inputs.simulator }}
+          NATIVE_RENDER: ${{ (inputs.simulator || contains(github.event.pull_request.body, '[x] Run the Expo iOS simulator proof')) }}
         run: |
           cp -R . "$RUNNER_TEMP/t3-expo-proof"
           cd "$RUNNER_TEMP/t3-expo-proof"
