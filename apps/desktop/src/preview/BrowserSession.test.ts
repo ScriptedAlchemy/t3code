@@ -8,7 +8,7 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as NodeEvents from "node:events";
-import { beforeEach, vi } from "vite-plus/test";
+import { beforeEach, expect, vi } from "vite-plus/test";
 
 const { fromPartition, sessions } = vi.hoisted(() => ({
   fromPartition: vi.fn(),
@@ -418,6 +418,49 @@ describe("BrowserSession", () => {
     );
   });
 
+  it.effect("denies a selected origin before existing permission grants or prompts", () =>
+    Effect.gen(function* () {
+      const owner = yield* BrowserSession.BrowserSession;
+      const key = yield* owner.getPartition("policy");
+      yield* owner.getSession("policy");
+      const session = sessions.get(key)!;
+      const check = session.setPermissionCheckHandler.mock.calls[0]![0];
+      const request = session.setPermissionRequestHandler.mock.calls[0]![0];
+      expect(check(null, "fullscreen", "https://blocked.example", {})).toBe(false);
+      expect(check(null, "fullscreen", "https://allowed.example", {})).toBe(true);
+      const settled = vi.fn();
+      request(null, "fullscreen", settled, { requestingUrl: "https://blocked.example/" });
+      expect(settled).toHaveBeenCalledWith(false);
+    }).pipe(
+      Effect.provide(layer),
+      Effect.provideService(HostProcess.Environment, {
+        T3CODE_UI_PLUGINS: JSON.stringify({
+          format: 1,
+          plugins: [
+            {
+              enabled: true,
+              release: {
+                format: 1,
+                pluginId: "example/policy",
+                releaseId: "v1",
+                hostApiVersion: "1",
+                reactVersion: "19.3.0",
+                contributions: [
+                  {
+                    localId: "deny",
+                    order: 0,
+                    kind: "browser.navigation.deny",
+                    origins: ["https://blocked.example"],
+                  },
+                ],
+                artifacts: { web: { entry: "/policy/mf-manifest.json", expose: "./ui" } },
+              },
+            },
+          ],
+        }),
+      }),
+    ),
+  );
   it.effect("grants preview permissions through both the request and check handlers", () =>
     Effect.gen(function* () {
       const browserSessions = yield* BrowserSession.BrowserSession;
