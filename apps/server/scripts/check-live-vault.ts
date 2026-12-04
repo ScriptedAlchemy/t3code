@@ -3,12 +3,14 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { lastPassRelease } from "../../../packages/secret-provider-lastpass/src/release.ts";
 import { onePasswordRelease } from "../../../packages/secret-provider-onepassword/src/release.ts";
 import { acquireSecretFixtureArtifacts } from "../../../packages/secret-provider-fixture/scripts/artifacts.ts";
+import * as ServerConfig from "../src/config.ts";
 import * as Catalog from "../src/secrets/SecretProviderCatalog.ts";
 
 class LiveVaultCheckError extends Schema.TaggedError<LiveVaultCheckError>()("LiveVaultCheckError", {
@@ -72,8 +74,11 @@ const check = Effect.gen(function* () {
 if (import.meta.main) {
   check.pipe(
     Effect.scoped,
-    Effect.provide(SecureRandom.layerWebCrypto),
-    Effect.provide(NodeServices.layer),
+    Effect.provide(
+      ServerConfig.layerTest(HostProcess.WorkingDirectory.defaultValue(), {
+        prefix: "t3-live-vault-",
+      }).pipe(Layer.provideMerge(Layer.merge(NodeServices.layer, SecureRandom.layerWebCrypto))),
+    ),
     NodeRuntime.runMain,
   );
 }

@@ -63,6 +63,13 @@ export const UiContributionDeclaration = Schema.Union([
   }),
   Schema.Struct({
     ...orderFields,
+    kind: Schema.Literal("browser.navigation.deny"),
+    origins: Schema.NonEmptyArray(Schema.String.check(Schema.isMaxLength(512))).check(
+      Schema.isMaxLength(64),
+    ),
+  }),
+  Schema.Struct({
+    ...orderFields,
     kind: Schema.Literal("composer.context.codec"),
     schemaVersion: Schema.Int.check(Schema.isGreaterThan(0)),
   }),
@@ -162,6 +169,18 @@ export function decodeUiPluginSelection(input: unknown): UiPluginSelection {
           `UI contribution '${uiContributionId(release.pluginId, contribution.localId)}' is duplicated.`,
         );
       localIds.add(contribution.localId);
+      if (contribution.kind === "browser.navigation.deny") {
+        for (const origin of contribution.origins) {
+          const parsed = URL.parse(origin);
+          if (
+            !parsed ||
+            !["http:", "https:"].includes(parsed.protocol) ||
+            parsed.origin !== origin
+          ) {
+            throw new Error("A browser navigation rule needs a canonical HTTP(S) origin.");
+          }
+        }
+      }
       if (
         contribution.kind === "replacement" &&
         (contribution.slots.length !== 2 ||

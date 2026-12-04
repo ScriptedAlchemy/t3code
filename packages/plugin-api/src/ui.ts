@@ -193,6 +193,7 @@ export type UiContribution =
       readonly kind: "settings.page";
       readonly Component: ComponentType<PluginPageProps>;
     }
+  | { readonly localId: string; readonly kind: "browser.navigation.deny" }
   | {
       readonly localId: string;
       readonly kind: "composer.context.codec";

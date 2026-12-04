@@ -79,6 +79,7 @@ import { closePreviewSession } from "./closePreviewSession";
 import { openPreviewSession } from "./openPreviewSession";
 import { showPreviewPopup } from "./showPreviewPopup";
 import { PreviewChromeRow } from "./PreviewChromeRow";
+import { getUiComposition } from "~/federation/uiComposition";
 import { BrowserExtensionSurface } from "./BrowserExtensionSurface";
 import { PreviewEmptyState } from "./PreviewEmptyState";
 import { PreviewMoreMenu, type PreviewMoreMenuActions } from "./PreviewMoreMenu";
@@ -288,6 +289,10 @@ export function PreviewView({
 
   /** Resolves to the profile of the tab that loaded the URL, or null when nothing opened. */
   const navigateToResolvedUrl = async (resolvedUrl: string) => {
+    if (getUiComposition().deniesPreviewNavigation(resolvedUrl)) {
+      toastManager.add({ type: "error", title: gt("A browser extension blocked this address") });
+      return null;
+    }
     if (isServerTab && serverSurfaceRef.current) {
       if (serverInputDisabled) return null;
       serverSurfaceRef.current.navigate(resolvedUrl);
