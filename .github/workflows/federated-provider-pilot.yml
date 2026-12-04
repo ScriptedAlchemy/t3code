@@ -326,6 +326,44 @@ jobs:
       - name: Build the Node and browser remotes
         run: vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/secret-provider-lastpass --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
 
+      - name: Check out the previous installed-artifact host
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: 31d6050fce1305822c860194b7802d2494820704
+          path: .trusted
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Drop historical checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      - name: Verify installed provider upgrade and rollback on both hosts
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline="$PWD/.trusted"
+          account="$(mktemp -d "$RUNNER_TEMP/provider-account.XXXXXX")"
+          trap 'rm -rf "$account"' EXIT
+          checker=apps/server/scripts/check-provider-federation.ts
+          (
+            cd "$baseline"
+            vp install --frozen-lockfile --filter=t3... --filter=@t3tools/provider-fixture... --filter=@t3tools/scripts...
+            vp run --filter @t3tools/provider-fixture build:federation
+          )
+          # Use identical assertions in both processes; host source and dependencies stay at their pins.
+          cp "$checker" "$baseline/$checker"
+          node "$baseline/$checker" --prepare-release "$account/store" "$baseline/packages/provider-fixture/dist/federation" v1 "$account/old.json"
+          node "$checker" --prepare-release "$account/store" "$PWD/packages/provider-fixture/dist/federation" v2 "$account/new.json"
+          node "$baseline/$checker" --installed-account "$account" "$account/old.json" create
+          node "$checker" --installed-account "$account" "$account/old.json" reopen
+          node "$checker" --installed-account "$account" "$account/new.json" reopen
+          node "$baseline/$checker" --installed-account "$account" "$account/new.json" reopen
+          rm -rf "$account/store/staged"
+          node "$baseline/$checker" --installed-account "$account" "$account/old.json" reopen
+
       - name: Stage the complete browser artifact subtree
         run: vp run --filter @t3tools/provider-grok --filter @t3tools/provider-fixture stage:federation
 
