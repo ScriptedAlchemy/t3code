@@ -10,7 +10,7 @@ import * as Command from "effect/cli/Command";
 import * as Flag from "effect/cli/Flag";
 
 export const stageComposerFederation = Effect.fn("stageComposerFederation")(function* (
-  reviewQueue: boolean,
+  names: ReadonlyArray<string>,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -21,9 +21,6 @@ export const stageComposerFederation = Effect.fn("stageComposerFederation")(func
     directory: destinationRoot,
     prefix: ".composer-stage-",
   });
-  const names = reviewQueue
-    ? ["review-queue"]
-    : ["composer-layout", "draft-action", "browser-action", "host-context"];
   for (const name of names) {
     const source = path.join(root, `packages/plugin-${name}/dist/federation/web`);
     yield* fs.stat(path.join(source, "mf-manifest.json"));
@@ -40,12 +37,21 @@ export const stageComposerFederation = Effect.fn("stageComposerFederation")(func
 const command = Command.make(
   "stage-composer-federation",
   {
+    prLens: Flag.Boolean("pr-lens").pipe(
+      Flag.withDescription("Stage the PR Lens plugin."),
+      Flag.withDefault(false),
+    ),
     reviewQueue: Flag.Boolean("review-queue").pipe(
       Flag.withDescription("Stage only the review queue fixture."),
       Flag.withDefault(false),
     ),
   },
-  ({ reviewQueue }) => stageComposerFederation(reviewQueue),
+  ({ reviewQueue, prLens }) =>
+    stageComposerFederation(
+      reviewQueue || prLens
+        ? [...(reviewQueue ? ["review-queue"] : []), ...(prLens ? ["pr-lens"] : [])]
+        : ["composer-layout", "draft-action", "browser-action", "host-context"],
+    ),
 ).pipe(Command.withDescription("Stage the independently built web UI integration fixtures."));
 
 if (import.meta.main) {

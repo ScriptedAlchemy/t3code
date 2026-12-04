@@ -62,6 +62,7 @@ node_modules/
 /apps/web/public/federation/browser-action/
 /apps/web/public/federation/host-context/
 /apps/web/public/federation/review-queue/
+/apps/web/public/federation/pr-lens/
 /apps/web/public/federation/.composer-stage-*/
 /apps/web/public/federation/thread-context/
 /apps/web/public/federation/transaction-fixture/

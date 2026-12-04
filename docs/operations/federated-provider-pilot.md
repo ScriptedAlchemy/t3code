@@ -202,6 +202,17 @@ Open a pull request's Code tab and choose **Review queue** from **Review layout*
 
 To author a layout, declare `pull-request.code-view` with a menu label and render `children` to keep the live diff in the layout. Use `onRevealFile` with a path and optionally `{ side, line }` to jump to a line. `commitOid` identifies the selected commit when the reviewer narrows the diff. `headOid` identifies the PR head, and `headChecks` is `null` while the report is stale. Web and Electron share the renderer. [Example](../../packages/plugin-review-queue/src/client.tsx) · [Public types](../../packages/plugin-api/src/ui.ts)
 
+## PR Lens
+
+PR Lens lives in this workspace beside the other UI plugins. Build its remote and stage it for a same-origin deployment:
+
+```sh
+vp run --filter @t3tools/plugin-pr-lens build:federation
+node scripts/stage-composer-federation.ts --pr-lens
+```
+
+Select the release in [the example selection](../../packages/plugin-pr-lens/examples/selection.json) through the deployment descriptor above. For HTTPS hosting, serve the entire emitted directory and set the manifest URL in that selection. In the Code tab, choose **Review layout → PR Lens**. **Open graph…** accepts a local PR Lens graph. **Load from revision** reads a changed `.github/pr-lens.graph.json` from the selected GitHub revision. A matching head SHA enables exact line jumps. Choose **Default** to return to the built-in layout.
+
 ## Scoped feature queries
 
 The paired thread-context fixture adds a server operation and a composer action without claiming a provider ID. Build both target containers and stage the browser subtree:

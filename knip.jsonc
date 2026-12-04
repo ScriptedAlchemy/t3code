@@ -214,6 +214,11 @@
       "entry": ["src/client.tsx!"],
       "ignoreIssues": { "src/client.tsx": ["exports"] },
     },
+    "packages/plugin-pr-lens": {
+      "includeEntryExports": true,
+      "entry": ["src/client.tsx!"],
+      "ignoreIssues": { "src/client.tsx": ["exports"] },
+    },
     "packages/provider-fixture": {
       "includeEntryExports": true,
       // These module envelopes are consumed from independently built federation artifacts.
