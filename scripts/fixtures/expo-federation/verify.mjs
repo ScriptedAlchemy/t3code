@@ -2,7 +2,7 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
-import * as NodeTimers from "node:timers/promises";
+import * as NodeTimersPromises from "node:timers/promises";
 
 const ios = process.argv.includes("--ios");
 const nonce = NodeCrypto.randomUUID();
@@ -11,33 +11,54 @@ let witness;
 const children = [];
 
 function start(role, port) {
-  const child = NodeChildProcess.spawn("./node_modules/.bin/expo", [
-    "start", "--go", "--localhost", "--port", String(port), "--no-dev", "--max-workers", "2",
-    ...(ios && role === "host" ? ["--ios"] : []),
-  ], {
-    cwd: new URL(role + "/", import.meta.url),
-    env: { ...process.env, CI: "1", EXPO_NO_TELEMETRY: "1", EXPO_PUBLIC_T3_PROOF_NONCE: nonce },
-    stdio: "inherit",
-    detached: true,
-  });
+  const child = NodeChildProcess.spawn(
+    "./node_modules/.bin/expo",
+    [
+      "start",
+      "--go",
+      "--localhost",
+      "--port",
+      String(port),
+      "--no-dev",
+      "--max-workers",
+      "2",
+      ...(ios && role === "host" ? ["--ios"] : []),
+    ],
+    {
+      cwd: new URL(role + "/", import.meta.url),
+      env: { ...process.env, CI: "1", EXPO_NO_TELEMETRY: "1", EXPO_PUBLIC_T3_PROOF_NONCE: nonce },
+      stdio: "inherit",
+      detached: true,
+    },
+  );
   children.push(child);
   return child;
 }
 
 async function waitForMetro(port, process) {
   for (let n = 0; n < 120; n++) {
-    if (process.exitCode !== null || process.signalCode !== null) throw Error("Expo exited during startup on port " + port);
+    if (process.exitCode !== null || process.signalCode !== null)
+      throw Error("Expo exited during startup on port " + port);
     try {
-      const response = await fetch("http://127.0.0.1:" + port + "/status", {signal: AbortSignal.timeout(2000)});
+      const response = await fetch("http://127.0.0.1:" + port + "/status", {
+        signal: AbortSignal.timeout(2000),
+      });
       if ((await response.text()).includes("packager-status:running")) return;
     } catch {}
-    await NodeTimers.setTimeout(1000);
+    await NodeTimersPromises.setTimeout(1000);
   }
   throw Error("Metro failed to start on port " + port);
 }
 
 async function bundle(port, file) {
-  const response = await fetch("http://127.0.0.1:" + port + "/" + file + "?platform=ios&dev=false&minify=false&hot=false&lazy=true", {signal: AbortSignal.timeout(300_000)});
+  const response = await fetch(
+    "http://127.0.0.1:" +
+      port +
+      "/" +
+      file +
+      "?platform=ios&dev=false&minify=false&hot=false&lazy=true",
+    { signal: AbortSignal.timeout(300_000) },
+  );
   if (!response.ok) throw Error("Metro bundle failed: " + (await response.text()).slice(0, 2400));
   return response.text();
 }
@@ -45,19 +66,35 @@ async function bundle(port, file) {
 try {
   if (ios) {
     witness = NodeHttp.createServer(async (request, response) => {
-      if (request.method !== "POST" || request.url !== "/rendered") { response.writeHead(404).end(); return; }
+      if (request.method !== "POST" || request.url !== "/rendered") {
+        response.writeHead(404).end();
+        return;
+      }
       let body = "";
       for await (const bytes of request) {
         body += bytes;
-        if (body.length > 1024) { response.writeHead(413).end(); return; }
+        if (body.length > 1024) {
+          response.writeHead(413).end();
+          return;
+        }
       }
       let message;
-      try { message = JSON.parse(body); } catch { response.writeHead(400).end(); return; }
-      if (message.nonce !== nonce || message.label !== "Federated preview panel") { response.writeHead(403).end(); return; }
+      try {
+        message = JSON.parse(body);
+      } catch {
+        response.writeHead(400).end();
+        return;
+      }
+      if (message.nonce !== nonce || message.label !== "Federated preview panel") {
+        response.writeHead(403).end();
+        return;
+      }
       response.writeHead(204).end();
       nativeResult.resolve();
     });
-    await new Promise((resolve, reject) => witness.once("error", reject).listen(8084, "127.0.0.1", resolve));
+    await new Promise((resolve, reject) =>
+      witness.once("error", reject).listen(8084, "127.0.0.1", resolve),
+    );
   }
   const remote = start("remote", 8082);
   await waitForMetro(8082, remote);
@@ -73,13 +110,25 @@ try {
   NodeAssert.ok(!shell.includes("Federated preview panel"));
   console.log("Expo built an iOS host bundle and an independent Metro remote.");
   if (ios) {
-    const timeout = setTimeout(() => nativeResult.reject(Error("No remote React Native layout arrived from the simulator.")), 240_000);
-    try { await nativeResult.promise; } finally { clearTimeout(timeout); }
-    console.log("The iOS simulator rendered the remote with shared React and loaded its nested import.");
+    const timeout = setTimeout(
+      () => nativeResult.reject(Error("No remote React Native layout arrived from the simulator.")),
+      240_000,
+    );
+    try {
+      await nativeResult.promise;
+    } finally {
+      clearTimeout(timeout);
+    }
+    console.log(
+      "The iOS simulator rendered the remote with shared React and loaded its nested import.",
+    );
   }
 } finally {
   witness?.close();
   for (const child of children) {
-    if (child.pid) try { process.kill(-child.pid, "SIGTERM"); } catch {}
+    if (child.pid)
+      try {
+        process.kill(-child.pid, "SIGTERM");
+      } catch {}
   }
 }
