@@ -119,6 +119,16 @@ export interface ComposerSurfaceProps {
 export type UiContribution =
   | {
       readonly localId: string;
+      readonly kind: "navigation.page";
+      readonly Component: ComponentType;
+    }
+  | {
+      readonly localId: string;
+      readonly kind: "settings.page";
+      readonly Component: ComponentType;
+    }
+  | {
+      readonly localId: string;
       readonly kind: "composer.context.codec";
       readonly codec: ComposerContextCodec;
     }

@@ -1,0 +1,11 @@
+import { createFileRoute } from "@tanstack/react-router";
+import { PluginPageSurface } from "../components/plugins/PluginPageSurface";
+
+export const Route = createFileRoute("/_chat/extensions/$")({
+  component: PluginRoute,
+});
+
+function PluginRoute() {
+  const { _splat } = Route.useParams();
+  return <PluginPageSurface id={_splat} kind="navigation.page" />;
+}

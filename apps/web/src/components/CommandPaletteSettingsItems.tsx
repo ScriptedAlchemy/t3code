@@ -10,6 +10,8 @@ import {
 } from "./settings/settingsSearch";
 import { useAvailableSettingsSearchItems } from "./settings/useAvailableSettingsSearchItems";
 
+import { pluginPageLink, usePluginPages } from "./plugins/PluginPageSurface";
+
 const NO_SETTINGS_ITEMS: ReadonlyArray<CommandPaletteActionItem> = [];
 
 /**
@@ -25,8 +27,11 @@ export function useCommandPaletteSettingsItems(
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const availableSettingsSearchItems = useAvailableSettingsSearchItems();
+  const pages = usePluginPages();
   if (!searching) return NO_SETTINGS_ITEMS;
-  return settingsForThisPlatform(availableSettingsSearchItems).map((item) => ({
+  const settings = settingsForThisPlatform(
+    availableSettingsSearchItems,
+  ).map<CommandPaletteActionItem>((item) => ({
     kind: "action",
     value: `setting:${item.id}`,
     // Matches the English and the displayed language, like the settings search.
@@ -51,4 +56,17 @@ export function useCommandPaletteSettingsItems(
       });
     },
   }));
+  return [
+    ...settings,
+    ...pages.map<CommandPaletteActionItem>((page) => ({
+      kind: "action",
+      value: `plugin-page:${page.id}`,
+      title: page.title,
+      searchTerms: [page.title, ...page.searchTerms],
+      icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate(pluginPageLink(page));
+      },
+    })),
+  ];
 }

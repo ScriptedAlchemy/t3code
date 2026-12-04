@@ -23,6 +23,16 @@ const orderFields = {
 export const UiContributionDeclaration = Schema.Union([
   Schema.Struct({
     ...orderFields,
+    kind: Schema.Literals(["navigation.page", "settings.page"]),
+    title: Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(120)),
+    searchTerms: Schema.optionalKey(
+      Schema.Array(
+        Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(100)),
+      ).check(Schema.isMaxLength(24)),
+    ),
+  }),
+  Schema.Struct({
+    ...orderFields,
     kind: Schema.Literal("composer.context.codec"),
     schemaVersion: Schema.Int.check(Schema.isGreaterThan(0)),
   }),

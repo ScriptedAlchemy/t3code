@@ -63,7 +63,17 @@ export interface RegisteredBrowserComponent {
   readonly Component: ComponentType<BrowserSurfaceProps>;
 }
 
+export interface RegisteredPluginPage {
+  readonly id: string;
+  readonly instanceId: number;
+  readonly kind: "navigation.page" | "settings.page";
+  readonly title: string;
+  readonly searchTerms: ReadonlyArray<string>;
+  readonly Component: ComponentType;
+}
+
 export interface ComposerUiRegistrySnapshot {
+  readonly pages: ReadonlyArray<RegisteredPluginPage>;
   readonly workspacePanels: ReadonlyArray<RegisteredWorkspacePanel>;
   readonly browserToolbar: ReadonlyArray<RegisteredBrowserComponent>;
   readonly toolbar: ReadonlyArray<RegisteredUiComponent>;
@@ -241,6 +251,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       )
       .map((entry) => entry.id);
   const buildSnapshot = (): ComposerUiRegistrySnapshot => {
+    const pages: RegisteredPluginPage[] = [];
     const toolbar: RegisteredUiComponent[] = [];
     const workspacePanels: RegisteredWorkspacePanel[] = [];
     const browserToolbar: RegisteredBrowserComponent[] = [];
@@ -257,6 +268,21 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
         failedRenders.has(entry.id)
       )
         continue;
+      if (contribution.kind === "navigation.page" || contribution.kind === "settings.page") {
+        const declaration = entry.declaration;
+        if (declaration.kind !== contribution.kind) continue;
+        pages.push(
+          Object.freeze({
+            id: entry.id,
+            instanceId: registration.instanceId,
+            kind: contribution.kind,
+            title: declaration.title,
+            searchTerms: Object.freeze([...(declaration.searchTerms ?? [])]),
+            Component: contribution.Component,
+          }),
+        );
+        continue;
+      }
       if (contribution.kind === "browser.toolbar") {
         browserToolbar.push(
           Object.freeze({
@@ -302,6 +328,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       }
     }
     return Object.freeze({
+      pages: Object.freeze(pages),
       workspacePanels: Object.freeze(workspacePanels),
       toolbar: Object.freeze(toolbar),
       browserToolbar: Object.freeze(browserToolbar),
