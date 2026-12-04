@@ -61,6 +61,16 @@ jobs:
           vp run --filter @t3tools/provider-grok --filter @t3tools/provider-fixture stage:federation
           selection=$(node scripts/provider-plugin-smoke-selection.ts)
           printf 'T3CODE_PROVIDER_PLUGINS=%s\n' "$selection" >> "$GITHUB_ENV"
+      - name: Expose the pinned Vite+ CLI to Windows child processes
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $workspaceBin = Join-Path $env:GITHUB_WORKSPACE 'node_modules/.bin'
+          $shim = Join-Path $workspaceBin 'vp.cmd'
+          if (!(Test-Path -LiteralPath $shim)) { throw "Missing workspace Vite+ command shim" }
+          & $shim --version
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          Add-Content -LiteralPath $env:GITHUB_PATH -Value $workspaceBin
       - name: Build the unsigned desktop application
         run: >-
           node scripts/build-desktop-artifact.ts --platform ${{ matrix.platform }}
