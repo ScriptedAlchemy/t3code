@@ -1,0 +1,90 @@
+{
+  "id": "community_pr_lens_web",
+  "name": "community_pr_lens_web",
+  "metaData": {
+    "name": "community_pr_lens_web",
+    "type": "app",
+    "buildInfo": {
+      "buildVersion": "local",
+      "buildName": "@t3tools/plugin-pr-lens"
+    },
+    "remoteEntry": {
+      "name": "remoteEntry.js",
+      "path": "",
+      "type": "global"
+    },
+    "types": {
+      "path": "",
+      "name": "",
+      "zip": "",
+      "api": ""
+    },
+    "globalName": "community_pr_lens_web",
+    "pluginVersion": "2.9.4",
+    "publicPath": "auto"
+  },
+  "shared": [
+    {
+      "id": "community_pr_lens_web:react/jsx-runtime",
+      "name": "react/jsx-runtime",
+      "version": "19.3.0",
+      "singleton": true,
+      "requiredVersion": "19.3.0",
+      "assets": {
+        "js": {
+          "async": [],
+          "sync": []
+        },
+        "css": {
+          "async": [],
+          "sync": []
+        }
+      },
+      "fallback": ""
+    },
+    {
+      "id": "community_pr_lens_web:react",
+      "name": "react",
+      "version": "19.3.0",
+      "singleton": true,
+      "requiredVersion": "19.3.0",
+      "assets": {
+        "js": {
+          "async": [],
+          "sync": []
+        },
+        "css": {
+          "async": [],
+          "sync": []
+        }
+      },
+      "fallback": ""
+    }
+  ],
+  "remotes": [],
+  "exposes": [
+    {
+      "id": "community_pr_lens_web:ui",
+      "name": "ui",
+      "assets": {
+        "js": {
+          "sync": [
+            "__federation_expose_ui.d44df64452.js"
+          ],
+          "async": [
+            "p.536b16ee46.js",
+            "4.1ddcbb1f7c.js",
+            "w.3eb15bb294.js"
+          ]
+        },
+        "css": {
+          "sync": [
+            "__federation_expose_ui.c5531b009c.css"
+          ],
+          "async": []
+        }
+      },
+      "path": "./ui"
+    }
+  ]
+}
