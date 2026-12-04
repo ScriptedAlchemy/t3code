@@ -24,11 +24,8 @@ import {
   type OrchestrationV2ProviderThread,
   type ProviderInstanceConfig,
 } from "@t3tools/contracts";
-import {
-  decodeProviderPluginSelection,
-  type ProviderOwnership,
-  type ProviderPluginRelease,
-} from "@t3tools/plugin-api/release";
+import { PluginArtifactLock } from "@t3tools/plugin-api/artifacts";
+import { ProviderPluginRelease, type ProviderOwnership } from "@t3tools/plugin-api/release";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
@@ -801,12 +798,11 @@ if (import.meta.main && process.argv[2] === "--prepare-release") {
               detail: "Expected account directory, descriptor and create/reopen.",
             });
           const fs = yield* FileSystem.FileSystem;
-          const selected = JSON.parse(yield* fs.readFileString(descriptor));
-          const selection = decodeProviderPluginSelection({
-            format: 1,
-            plugins: [{ enabled: true, release: selected.release }],
-          });
-          const release = selection.plugins[0]!.release;
+          const { release, lock } = yield* Schema.decodeUnknownEffect(
+            Schema.fromJsonString(
+              Schema.Struct({ release: ProviderPluginRelease, lock: PluginArtifactLock }),
+            ),
+          )(yield* fs.readFileString(descriptor));
           yield* checkRestart({
             release,
             enabled: true,
@@ -815,9 +811,7 @@ if (import.meta.main && process.argv[2] === "--prepare-release") {
             owners: [],
           }).pipe(
             Effect.provide(settingsLayer(baseDir)),
-            Effect.provide(
-              ArtifactStore.layerFromLock(NodePath.join(baseDir, "store"), selected.lock),
-            ),
+            Effect.provide(ArtifactStore.layerFromLock(NodePath.join(baseDir, "store"), lock)),
             Effect.scoped,
           );
           yield* Console.log(`Verified saved account on installed release ${release.releaseId}.`);
