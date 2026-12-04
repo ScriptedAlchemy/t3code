@@ -55,7 +55,12 @@ export {
 } from "./browser.ts";
 
 import type { FeatureServiceImplementation } from "./featureServices.ts";
-import type { ExtensionContextRecord } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  ExtensionContextRecord,
+} from "@t3tools/contracts";
 import { freezeContextData } from "./composerContext.ts";
 import type { ComposerContextCodec } from "./composerContext.ts";
 export {
@@ -123,17 +128,29 @@ export interface ComposerSurfaceProps {
   readonly parts: typeof ComposerParts;
 }
 
+export interface PluginPageScope {
+  readonly environmentId?: EnvironmentId;
+  readonly projectId?: ProjectId;
+  readonly threadId?: ThreadId;
+}
+
+export interface PluginPageProps {
+  readonly scope: PluginPageScope;
+  /** Opens another active view in this scope. Returns false after revocation or for unknown IDs. */
+  readonly openPluginView: (qualifiedPageId: string) => Promise<boolean>;
+}
+
 export type UiContribution =
   | PullRequestCodeViewPlugin["contributions"][number]
   | {
       readonly localId: string;
       readonly kind: "navigation.page";
-      readonly Component: ComponentType;
+      readonly Component: ComponentType<PluginPageProps>;
     }
   | {
       readonly localId: string;
       readonly kind: "settings.page";
-      readonly Component: ComponentType;
+      readonly Component: ComponentType<PluginPageProps>;
     }
   | {
       readonly localId: string;

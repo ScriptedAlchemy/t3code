@@ -1,3 +1,4 @@
+import type { PluginPageScope } from "@t3tools/plugin-api/ui";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { decodeMsg, useGT, useMessages } from "gt-react";
 import { SettingsIcon } from "lucide-react";
@@ -10,7 +11,8 @@ import {
 } from "./settings/settingsSearch";
 import { useAvailableSettingsSearchItems } from "./settings/useAvailableSettingsSearchItems";
 
-import { pluginPageLink, usePluginPages } from "./plugins/PluginPageSurface";
+import { usePluginPages } from "./plugins/PluginPageSurface";
+import { pluginPageLink } from "./plugins/pluginPageNavigation";
 
 const NO_SETTINGS_ITEMS: ReadonlyArray<CommandPaletteActionItem> = [];
 
@@ -21,6 +23,7 @@ const NO_SETTINGS_ITEMS: ReadonlyArray<CommandPaletteActionItem> = [];
  */
 export function useCommandPaletteSettingsItems(
   searching: boolean,
+  scope?: PluginPageScope,
 ): ReadonlyArray<CommandPaletteActionItem> {
   const gt = useGT();
   const messages = useMessages();
@@ -65,7 +68,7 @@ export function useCommandPaletteSettingsItems(
       searchTerms: [page.title, ...page.searchTerms],
       icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
       run: async () => {
-        await navigate(pluginPageLink(page));
+        await navigate(pluginPageLink(page, scope));
       },
     })),
   ];

@@ -760,6 +760,12 @@ export const checkProviderFederation = Effect.gen(function* () {
   }
 });
 
+const decodeInstalledRelease = Schema.decodeEffect(
+  Schema.fromJsonString(
+    Schema.Struct({ release: ProviderPluginRelease, lock: PluginArtifactLock }),
+  ),
+);
+
 // CI invokes each matrix cell in a fresh process from the selected host checkout.
 if (import.meta.main && process.argv[2] === "--prepare-release") {
   const [, , , store, producer, version, descriptor] = process.argv;
@@ -798,11 +804,9 @@ if (import.meta.main && process.argv[2] === "--prepare-release") {
               detail: "Expected account directory, descriptor and create/reopen.",
             });
           const fs = yield* FileSystem.FileSystem;
-          const { release, lock } = yield* Schema.decodeEffect(
-            Schema.fromJsonString(
-              Schema.Struct({ release: ProviderPluginRelease, lock: PluginArtifactLock }),
-            ),
-          )(yield* fs.readFileString(descriptor));
+          const { release, lock } = yield* decodeInstalledRelease(
+            yield* fs.readFileString(descriptor),
+          );
           yield* checkRestart({
             release,
             enabled: true,
