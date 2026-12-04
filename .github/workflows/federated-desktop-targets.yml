@@ -92,8 +92,30 @@ jobs:
             candidates=("$app/Contents/MacOS/$name")
           fi
           [[ ${#candidates[@]} == 1 && -f "${candidates[0]}" ]]
+          node packages/provider-grok/scripts/serve-federation.ts 3101 &
+          grok_pid=$!
+          trap 'kill "$grok_pid" 2>/dev/null || true; wait "$grok_pid" 2>/dev/null || true' EXIT
+          curl --fail --silent --show-error --retry-all-errors --retry 15 --retry-delay 1 --max-time 3 \
+            http://127.0.0.1:3101/mf-manifest.json > /dev/null
           node scripts/smoke-desktop-app.ts --executable "${candidates[0]}" --federated-provider-fixture --artifacts-dir "$RUNNER_TEMP/federation-check/matched"
           node scripts/smoke-desktop-app.ts --executable "${candidates[0]}" --federated-provider-fixture --provider-release-mismatch --artifacts-dir "$RUNNER_TEMP/federation-check/mismatched"
+      - name: Report provider trace outcomes
+        if: failure()
+        run: |
+          node --input-type=module <<'NODE'
+          import fs from "node:fs";
+          import path from "node:path";
+          const root = path.join(process.env.RUNNER_TEMP, "federation-check");
+          for (const name of ["matched", "mismatched"]) {
+            const file = path.join(root, name, "federated-fixture.json");
+            if (!fs.existsSync(file)) continue;
+            const { expectedOutcome, serverTrace } = JSON.parse(fs.readFileSync(file, "utf8"));
+            for (const { name: span, exit } of serverTrace) {
+              console.log(name, span, exit._tag);
+            }
+            console.log(name, "expectedOutcome", expectedOutcome);
+          }
+          NODE
       - name: Retain desktop launch evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
