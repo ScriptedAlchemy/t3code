@@ -133,7 +133,33 @@ export interface PluginPageProps {
   readonly openPluginView: (qualifiedPageId: string) => Promise<boolean>;
 }
 
+export interface PluginSearchResult {
+  readonly id: string;
+  readonly title: string;
+  readonly pageId: string;
+}
+
+export interface PluginSearchRequest {
+  readonly query: string;
+  readonly scope: PluginPageScope;
+  readonly cursor?: string;
+  readonly limit: number;
+  readonly signal: AbortSignal;
+}
+
+export interface PluginSearchPage {
+  readonly results: ReadonlyArray<PluginSearchResult>;
+  readonly nextCursor?: string;
+}
+
+export type PluginSearch = (request: PluginSearchRequest) => Promise<PluginSearchPage>;
+
 export type UiContribution =
+  | {
+      readonly localId: string;
+      readonly kind: "search.source";
+      readonly search: PluginSearch;
+    }
   | {
       readonly localId: string;
       readonly kind: "navigation.page";

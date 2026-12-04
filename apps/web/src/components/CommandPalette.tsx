@@ -519,7 +519,7 @@ function OpenCommandPaletteDialog(props: {
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
   const settingsSearchItems = useCommandPaletteSettingsItems(
-    deferredQuery.trim().length > 0,
+    deferredQuery,
     activeThread
       ? {
           environmentId: activeThread.environmentId,

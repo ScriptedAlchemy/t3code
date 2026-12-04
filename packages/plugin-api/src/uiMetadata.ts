@@ -43,7 +43,7 @@ export const UiContributionDeclaration = Schema.Union([
   }),
   Schema.Struct({
     ...orderFields,
-    kind: Schema.Literals(["toolbar", "decorator", "browser.toolbar"]),
+    kind: Schema.Literals(["toolbar", "decorator", "browser.toolbar", "search.source"]),
   }),
   Schema.Struct({
     ...orderFields,
