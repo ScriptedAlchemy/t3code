@@ -66,12 +66,10 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
   if (Option.isSome(executable) && Option.isSome(pid) && Option.isSome(windowId)) {
     peekabooWindow = { executable: executable.value, pid: pid.value, windowId: windowId.value };
   } else if (Option.isSome(executable) || Option.isSome(pid) || Option.isSome(windowId)) {
-    return yield* Effect.fail(
-      new PreviewProofError({
-        stage: "peekaboo-config",
-        cause: "Set the executable, PID and window ID together.",
-      }),
-    );
+    return yield* new PreviewProofError({
+      stage: "peekaboo-config",
+      cause: "Set the executable, PID and window ID together.",
+    });
   }
   const artifact = yield* acquirePreviewArtifacts(0);
   const release = previewRelease(artifact.entry);

@@ -39,7 +39,7 @@ const preview = {
     captures++;
     const window = peekabooWindow;
     if (window !== undefined) {
-      const capture = yield* Effect.tryPromise({
+      const { capture } = yield* Effect.tryPromise({
         try: (signal) => capturePeekabooWindow(window, signal),
         catch: (cause) => new PeekabooCaptureError({ cause }),
       });

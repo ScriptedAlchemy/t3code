@@ -13,9 +13,13 @@ export interface PeekabooWindow {
   readonly windowId: string;
 }
 
+const runPeekaboo = NodeUtil.promisify(NodeChildProcess.execFile);
+const processLimits = { timeout: 15_000, maxBuffer: 64 * 1024, killSignal: "SIGKILL" } as const;
+
 export async function capturePeekabooWindow(
   { executable, pid, windowId }: PeekabooWindow,
   signal?: AbortSignal,
+  snapshot = false,
 ) {
   if (
     !executable ||
@@ -34,11 +38,10 @@ export async function capturePeekabooWindow(
     throw new Error("Peekaboo window capture requires a macOS execution host.");
   }
 
-  const runPeekaboo = NodeUtil.promisify(NodeChildProcess.execFile);
   const directory = await NodeFSP.mkdtemp(NodePath.join(NodeOS.tmpdir(), "t3-peekaboo-"));
   try {
     const path = NodePath.join(directory, "window.png");
-    await runPeekaboo(
+    const { stdout } = await runPeekaboo(
       executable,
       [
         "see",
@@ -51,8 +54,9 @@ export async function capturePeekabooWindow(
         "png",
         "--path",
         path,
+        ...(snapshot ? ["--json"] : []),
       ],
-      { timeout: 15_000, maxBuffer: 64 * 1024, killSignal: "SIGKILL", ...(signal && { signal }) },
+      { ...processLimits, ...(signal && { signal }) },
     ).catch(() => {
       throw new Error(
         "Peekaboo could not capture the selected window. Check window ownership and Screen Recording permission.",
@@ -80,17 +84,80 @@ export async function capturePeekabooWindow(
         width > 8192 ||
         height === 0 ||
         height > 8192 ||
+        width * height > 33_554_432 ||
         ![137, 80, 78, 71, 13, 10, 26, 10].every((value, index) => bytes[index] === value) ||
         bytes.readUInt32BE(8) !== 13 ||
         bytes.toString("ascii", 12, 16) !== "IHDR"
       ) {
         throw new Error("Captured PNG fails T3’s preview image validation.");
       }
-      return { bytes: Uint8Array.from(bytes), width, height, contentType: "image/png" as const };
+      const capture = { bytes: Uint8Array.from(bytes), width, height, contentType: "image/png" as const };
+      return { capture, snapshotId: snapshot ? exactSnapshot(stdout) : undefined };
     } finally {
       await file.close();
     }
   } finally {
     await NodeFSP.rm(directory, { recursive: true, force: true });
+  }
+}
+
+function exactSnapshot(stdout: string): string {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(stdout);
+  } catch {
+    throw new Error("Peekaboo did not return a valid snapshot response.");
+  }
+  if (typeof payload !== "object" || payload === null)
+    throw new Error("Peekaboo did not return a valid snapshot response.");
+  const data = "data" in payload ? payload.data : payload;
+  if (
+    ("success" in payload && payload.success !== true) ||
+    typeof data !== "object" ||
+    data === null ||
+    !("snapshot_id" in data) ||
+    typeof data.snapshot_id !== "string" ||
+    !/^ps1_[0-9a-f]{32}$/.test(data.snapshot_id)
+  ) {
+    throw new Error("Peekaboo did not return an exact-window snapshot.");
+  }
+  return data.snapshot_id;
+}
+
+// The operator authorizes one click in a disposable test window by supplying a window-local point.
+export async function provePeekabooClick(window: PeekabooWindow, point: string) {
+  if (!/^(0|[1-9][0-9]{0,4}),(0|[1-9][0-9]{0,4})$/.test(point))
+    throw new Error("Provide the click point as nonnegative window-local x,y coordinates.");
+
+  const { capture: before, snapshotId } = await capturePeekabooWindow(window, undefined, true);
+  if (snapshotId === undefined) throw new Error("No exact-window snapshot was captured.");
+  try {
+    await runPeekaboo(
+      window.executable,
+      [
+        "click",
+        "--pid",
+        window.pid,
+        "--window-id",
+        window.windowId,
+        "--snapshot",
+        snapshotId,
+        "--at",
+        point,
+      ],
+      processLimits,
+    );
+  } catch {
+    throw new Error(
+      "Peekaboo click outcome is uncertain. Inspect the test window before another action.",
+    );
+  }
+  try {
+    const { capture: after } = await capturePeekabooWindow(window);
+    return { before, after };
+  } catch {
+    throw new Error(
+      "Peekaboo reported click success but re-observation failed. Inspect the test window.",
+    );
   }
 }
