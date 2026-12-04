@@ -114,13 +114,18 @@ const legacyParents: Partial<Record<AuthEnvironmentScope, AuthEnvironmentScope>>
   [AuthTerminalReadScope]: AuthTerminalOperateScope,
 };
 
+const compatibilityErrorScopes: Partial<Record<AuthEnvironmentScope, AuthEnvironmentScope>> = {
+  [AuthRelayConfigureScope]: AuthRelayWriteScope,
+  [AuthNativeInputScope]: AuthOrchestrationOperateScope,
+};
+
 /** Keep permission denials decodable by clients with the original scope enum. */
 export function authScopeRequiredResponse(requiredPermission: AuthEnvironmentScope) {
   return {
     requiredScope:
-      requiredPermission === AuthRelayConfigureScope
-        ? AuthRelayWriteScope
-        : (legacyParents[requiredPermission] ?? requiredPermission),
+      compatibilityErrorScopes[requiredPermission] ??
+      legacyParents[requiredPermission] ??
+      requiredPermission,
     requiredPermission,
   };
 }
