@@ -326,6 +326,10 @@ jobs:
       - name: Build the Node and browser remotes
         run: vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/secret-provider-lastpass --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
 
+      - name: Share scoped preview images between an independent feature and authorized viewers
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-feature-preview-runtime.ts
+
       - name: Stage the complete browser artifact subtree
         run: vp run --filter @t3tools/provider-grok --filter @t3tools/provider-fixture stage:federation
 
@@ -588,10 +592,6 @@ jobs:
       - name: Verify real feature artifacts, state upgrades, adoption, and retained data
         timeout-minutes: 3
         run: node apps/server/scripts/check-feature-federation.ts
-
-      - name: Share scoped preview images between an independent feature and authorized viewers
-        timeout-minutes: 3
-        run: node apps/server/scripts/check-feature-preview-runtime.ts
 
       - name: Register an independent provider and retain its account across restarts
         timeout-minutes: 3
