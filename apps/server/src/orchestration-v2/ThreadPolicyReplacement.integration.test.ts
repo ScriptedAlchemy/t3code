@@ -12,7 +12,9 @@ import type { FeatureThreadRoutingInput } from "@t3tools/plugin-api/feature-thre
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Layer from "effect/Layer";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -351,4 +353,130 @@ it.effect("Stop interrupts only the captured child after its routing plugin disa
       assert.isEmpty(finalParent.providerTurns);
     }).pipe(Effect.provide(layerRuntime("replacement-stop", undefined, provider.layer)));
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect.each(["child-first", "stop-first"] as const)(
+  "preserves the first coordinator terminal when a planned Stop overlaps child completion (%s)",
+  (order) =>
+    Effect.gen(function* () {
+      const stopPlanned = yield* Deferred.make<void>();
+      const commitStop = yield* Deferred.make<void>();
+      const stopId = CommandId.make("overlapping-stop:" + order);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const { parent, source } = makeSource("coordinator-overlap-" + order);
+        yield* activate(routeReplacement, undefined, 21);
+        yield* createProject();
+        yield* orchestrator.dispatch(parent);
+        yield* orchestrator.dispatch(source);
+        const { run, childId, childRunId } = yield* getOwnedExecution(parent.threadId);
+        const child = yield* orchestrator.getThreadProjection(childId);
+        const started = child.runs.find((r) => r.id === childRunId)!;
+        const completedAt = yield* DateTime.now;
+        const childCompletion = sink.write({
+          events: [
+            {
+              type: "run.updated",
+              id: EventId.make("overlapping-child:" + order),
+              occurredAt: completedAt,
+              threadId: childId,
+              runId: childRunId,
+              payload: { ...started, status: "completed", completedAt },
+            },
+          ],
+        });
+        const stop = { type: "thread.stop" as const, threadId: parent.threadId, commandId: stopId };
+        const stopping = yield* orchestrator.dispatch(stop).pipe(Effect.forkScoped);
+        yield* Deferred.await(stopPlanned);
+        if (order === "child-first") yield* childCompletion;
+        yield* Deferred.succeed(commitStop, undefined);
+        yield* Fiber.join(stopping);
+        if (order === "stop-first") yield* childCompletion;
+        assert.isTrue((yield* orchestrator.dispatch(stop)).replayed);
+        const after = yield* orchestrator.getThreadProjection(parent.threadId);
+        const retained = after.runs.find((r) => r.id === run.id)!;
+        assert.strictEqual(retained.status, order === "child-first" ? "completed" : "interrupted");
+        assert.deepEqual(retained.routingCoordinator, run.routingCoordinator);
+        assert.strictEqual(
+          after.nodes.find((n) => n.id === run.rootNodeId)?.status,
+          retained.status,
+        );
+        assert.strictEqual(
+          after.attempts.find((a) => a.id === run.activeAttemptId)?.status,
+          retained.status,
+        );
+        assert.isEmpty(after.providerTurns);
+      }).pipe(
+        Effect.provide(
+          layerRuntime("race-" + order, undefined, undefined, (sink) => ({
+            ...sink,
+            commitCommand: (input) =>
+              input.commandId === stopId
+                ? Deferred.succeed(stopPlanned, undefined).pipe(
+                    Effect.andThen(Deferred.await(commitStop)),
+                    Effect.andThen(sink.commitCommand(input)),
+                  )
+                : sink.commitCommand(input),
+          })),
+        ),
+      );
+    }).pipe(Effect.scoped),
+);
+
+it.effect(
+  "expires an unconsumed replacement approval without creating work or recalling its plugin",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const domains = yield* DomainStore.DomainStore;
+      const { parent, source } = makeSource("replacement-expiry", "Review before starting");
+      const principal = "coordinator-expiry-session";
+      const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+      const scope = identity(parent.threadId).scope;
+      let calls = 0;
+      const registration = yield* activate(
+        (input) => {
+          calls++;
+          return routeReplacement(input);
+        },
+        undefined,
+        21,
+      );
+      yield* createProject();
+      yield* orchestrator.dispatch(parent);
+      yield* orchestrator
+        .dispatch(source)
+        .pipe(Effect.provideService(PolicyApproval.RequestPrincipal, principal));
+      const [proposal] = yield* orchestrator.listThreadPolicyApprovals({ scope }, scopes);
+      assert.strictEqual(proposal?.status, "pending");
+      yield* Scope.close(registration, Exit.void);
+      yield* TestClock.adjust("24 hours");
+      const [expired] = yield* orchestrator.listThreadPolicyApprovals({ scope }, scopes);
+      assert.strictEqual(expired?.status, "expired");
+      const response = {
+        scope,
+        proposalId: proposal!.id,
+        digest: proposal!.digest,
+        decision: "approve" as const,
+        commandId: CommandId.make("late-replacement-approval"),
+      };
+      const outcome = yield* orchestrator.respondThreadPolicyApproval(response, scopes, principal);
+      assert.strictEqual(outcome.approval.status, "expired");
+      assert.deepEqual(
+        yield* orchestrator.respondThreadPolicyApproval(response, scopes, principal),
+        outcome,
+      );
+      assert.deepEqual(
+        yield* orchestrator.recoverThreadPolicyApproval(response, scopes, principal),
+        { status: "committed", ...outcome },
+      );
+      assert.strictEqual(calls, 1);
+      const projection = yield* orchestrator.getThreadProjection(parent.threadId);
+      assert.isEmpty(projection.runs);
+      assert.isEmpty(projection.messages);
+      assert.isEmpty(projection.subagents);
+      assert.isEmpty(projection.providerTurns);
+      assert.isNull(yield* domains.inspect(identity(parent.threadId)));
+    }).pipe(Effect.provide(layerRuntime("replacement-expiry")), Effect.scoped),
 );
