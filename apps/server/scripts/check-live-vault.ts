@@ -47,6 +47,7 @@ const check = Effect.gen(function* () {
     if (
       !driver ||
       !catalog.isAvailable(driver.kind) ||
+      // oxlint-disable-next-line t3code/no-inline-schema-compile -- The selected remote supplies its schema at runtime.
       !Schema.is(driver.definition.configSchema)(config) ||
       !driver.definition.isReference(reference)
     ) {
