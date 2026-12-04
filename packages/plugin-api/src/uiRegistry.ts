@@ -86,6 +86,8 @@ export interface RegisteredWorkspacePanel {
 }
 
 export interface ComposerUiRegistry {
+  /** Narrows host-initiated preview requests using the distribution's selected release declarations. */
+  readonly deniesPreviewNavigation: (url: string) => boolean;
   readonly register: (release: UiPluginRelease, module: unknown) => () => void;
   readonly markUnavailable: (
     pluginId: string,
@@ -181,6 +183,13 @@ let nextUiInstanceId = 0;
 export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRegistry {
   const selection = decodeUiPluginSelection(input);
   const planned = orderContributions(selection);
+  const deniedOrigins = new Set<string>();
+  for (const { declaration } of planned) {
+    if (declaration.kind !== "browser.navigation.deny") continue;
+    for (const origin of declaration.origins) deniedOrigins.add(origin);
+    if (deniedOrigins.size > 1024)
+      throw new Error("The distribution exceeds the browser navigation origin limit.");
+  }
   const selected = new Map(
     selection.plugins
       .filter((entry) => entry.enabled)
@@ -256,6 +265,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       if (
         !registration ||
         !contribution ||
+        contribution.kind === "browser.navigation.deny" ||
         contribution.kind === "composer.context.codec" ||
         contribution.kind === "composer.intent.validate" ||
         failedRenders.has(entry.id)
@@ -346,6 +356,12 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
   };
 
   return Object.freeze({
+    deniesPreviewNavigation: (url: string) => {
+      if (disposed) return true;
+      if (deniedOrigins.size === 0) return false;
+      const origin = URL.parse(url)?.origin;
+      return origin !== undefined && deniedOrigins.has(origin);
+    },
     inspectContext,
     prepareContext: async (
       records: ReadonlyArray<ExtensionContextRecord>,
@@ -496,6 +512,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       const entry = planned.find((candidate) => candidate.id === contributionId);
       if (
         !entry ||
+        entry.declaration.kind === "browser.navigation.deny" ||
         entry.declaration.kind === "composer.context.codec" ||
         entry.declaration.kind === "composer.intent.validate" ||
         failedRenders.has(contributionId)

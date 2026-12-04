@@ -16,6 +16,7 @@ import type { ComposerUiRegistry, RegisteredBrowserComponent } from "./uiRegistr
 export type BrowserActionRefusal =
   | "inactive"
   | "stale-target"
+  | "navigation-policy"
   | "permission-denied"
   | "not-controlling"
   | "unavailable"
