@@ -1,3 +1,10 @@
+import type { PullRequestCodeViewPlugin } from "@t3tools/pr-review-plugin-api";
+export type {
+  PullRequestCodePosition,
+  PullRequestCodeRevealResult,
+  PullRequestCodeViewProps,
+  PullRequestRevisionFile,
+} from "@t3tools/pr-review-plugin-api";
 import {
   Component,
   Fragment,
@@ -11,6 +18,7 @@ import {
 } from "react";
 
 import type { BrowserSurfaceProps } from "./browser.ts";
+import type { PluginSettingField } from "./uiMetadata.ts";
 import type { WorkspacePanelProps } from "./workspace.ts";
 export {
   WorkspacePanelSurface,
@@ -36,6 +44,8 @@ export {
   BrowserExtensionSurface,
   BrowserParts,
   createBrowserController,
+  observeBrowserTarget,
+  type BrowserTargetObservation,
   useBrowserController,
   type BrowserActionButtonProps,
   type BrowserActionRefusal,
@@ -48,7 +58,13 @@ export {
 } from "./browser.ts";
 
 import type { FeatureServiceImplementation } from "./featureServices.ts";
-import type { ExtensionContextRecord } from "@t3tools/contracts";
+import type {
+  EnvironmentId,
+  ExtensionSettingValue,
+  ProjectId,
+  ThreadId,
+  ExtensionContextRecord,
+} from "@t3tools/contracts";
 import { freezeContextData } from "./composerContext.ts";
 import type { ComposerContextCodec } from "./composerContext.ts";
 export {
@@ -116,7 +132,68 @@ export interface ComposerSurfaceProps {
   readonly parts: typeof ComposerParts;
 }
 
+export interface PluginPageScope {
+  readonly environmentId?: EnvironmentId;
+  readonly projectId?: ProjectId;
+  readonly threadId?: ThreadId;
+}
+
+export interface PluginPageSettings {
+  readonly fields: ReadonlyArray<PluginSettingField>;
+  readonly get: (fieldId: string) => {
+    readonly value: ExtensionSettingValue | null;
+    readonly source: "project" | "environment" | "default";
+  } | null;
+  readonly set: (fieldId: string, value: ExtensionSettingValue) => Promise<boolean>;
+  readonly reset: (fieldId: string) => Promise<boolean>;
+}
+
+export interface PluginPageProps {
+  readonly settings?: PluginPageSettings;
+  readonly scope: PluginPageScope;
+  /** Opens another active view in this scope. Returns false after revocation or for unknown IDs. */
+  readonly openPluginView: (qualifiedPageId: string) => Promise<boolean>;
+}
+
+export interface PluginSearchResult {
+  readonly id: string;
+  readonly title: string;
+  readonly pageId: string;
+}
+
+export interface PluginSearchRequest {
+  readonly query: string;
+  readonly scope: PluginPageScope;
+  readonly cursor?: string;
+  readonly limit: number;
+  readonly signal: AbortSignal;
+}
+
+export interface PluginSearchPage {
+  readonly results: ReadonlyArray<PluginSearchResult>;
+  readonly nextCursor?: string;
+}
+
+export type PluginSearch = (request: PluginSearchRequest) => Promise<PluginSearchPage>;
+
 export type UiContribution =
+  | PullRequestCodeViewPlugin["contributions"][number]
+  | {
+      readonly localId: string;
+      readonly kind: "search.source";
+      readonly search: PluginSearch;
+    }
+  | {
+      readonly localId: string;
+      readonly kind: "navigation.page";
+      readonly Component: ComponentType<PluginPageProps>;
+    }
+  | {
+      readonly localId: string;
+      readonly kind: "settings.page";
+      readonly Component: ComponentType<PluginPageProps>;
+    }
+  | { readonly localId: string; readonly kind: "browser.navigation.deny" }
   | {
       readonly localId: string;
       readonly kind: "composer.context.codec";
@@ -128,13 +205,15 @@ export type UiContribution =
       readonly Component: ComponentType<WorkspacePanelProps>;
     }
   | {
-      readonly localId: string;
-      readonly kind: "browser.toolbar";
-      readonly Component: ComponentType<BrowserSurfaceProps>;
-    }
+      [K in "browser.toolbar" | "browser.menu" | "browser.panel"]: {
+        readonly localId: string;
+        readonly kind: K;
+        readonly Component: ComponentType<BrowserSurfaceProps>;
+      };
+    }["browser.toolbar" | "browser.menu" | "browser.panel"]
   | {
       readonly localId: string;
-      readonly kind: "toolbar" | "decorator" | "replacement";
+      readonly kind: "toolbar" | "decorator" | "replacement" | "composer.editor";
       /** Export a function or class; wrap memo, lazy, or forwardRef exports in a function. */
       readonly Component: ComponentType<ComposerSurfaceProps>;
     }
@@ -243,6 +322,7 @@ interface ComposerFrame {
   readonly steps: ReadonlyArray<RegisteredUiComponent>;
   readonly index: number;
   readonly controls: ReactNode;
+  readonly editor: boolean;
   readonly ActionButton: ComponentType<ComposerActionButtonProps>;
   readonly onError: ((error: unknown, contributionId: string) => void) | undefined;
 }
@@ -343,12 +423,13 @@ function ComposerStep({ frame }: { readonly frame: ComposerFrame }): ReactNode {
         Fragment,
         null,
         createElement(ComposerParts.Controls),
-        createElement(ComposerParts.Toolbar),
+        frame.editor ? null : createElement(ComposerParts.Toolbar),
       );
   return createElement(ComposerFrameContext, { value: frame }, contents);
 }
 
 export function ComposerExtensionSurface(props: {
+  readonly surface?: "footer" | "editor";
   readonly registry: ComposerUiRegistry;
   readonly controller: ComposerController;
   readonly children?: ReactNode;
@@ -360,18 +441,24 @@ export function ComposerExtensionSurface(props: {
     props.registry.getSnapshot,
     props.registry.getSnapshot,
   );
+  const editor = props.surface === "editor";
   const steps = Object.freeze(
-    snapshot.replacement
-      ? [...snapshot.decorators, snapshot.replacement]
-      : [...snapshot.decorators],
+    editor
+      ? snapshot.editor
+        ? [snapshot.editor]
+        : []
+      : snapshot.replacement
+        ? [...snapshot.decorators, snapshot.replacement]
+        : [...snapshot.decorators],
   );
-  if (steps.length === 0 && snapshot.toolbar.length === 0) return props.children;
+  if (steps.length === 0 && (editor || snapshot.toolbar.length === 0)) return props.children;
   const frame: ComposerFrame = Object.freeze({
     registry: props.registry,
     snapshot,
     steps,
     index: 0,
     controls: props.children,
+    editor,
     ActionButton: props.ActionButton,
     onError: props.onError,
   });

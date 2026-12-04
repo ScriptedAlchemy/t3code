@@ -118,7 +118,27 @@ This selects the layout's `compact` replacement and `frame` decorator together w
 
 Only the auxiliary footer is replaceable in this slice. Send, Stop, pending-question behavior, editor state, and authorization remain in the host. The public parts carry existing auxiliary controls and a toolbar slot; replacement declarations must include both. This is a contract for trusted React code, not inspection or isolation of arbitrary output. The exact React version and UI API version are checked before loading; the producers consume the host's actual React, JSX runtime, and public controller context without a bundled fallback. Build host and artifacts from the same revision.
 
-`composer.intent.validate` is a synchronous admission hook for a new client draft, including a queued draft or captured dictation completion after navigation. Missing required validators, thrown errors, and asynchronous results reject that draft without clearing it. It does not govern empty-draft Resume, already queued work, pending-question answers, or server authorization. UI selection changes require a browser rebuild or development-server restart; runtime hot replacement is not supported.
+A plugin mounted under T3’s router can import `Link` or `useRouter` from `@tanstack/react-router`. An external producer can configure the Federation share directly, using the exact version of its router dependency:
+
+```js
+const key = "@tanstack/react-router";
+const routerShare = {
+  singleton: true,
+  strictVersion: true,
+  requiredVersion: routerVersion,
+  import: false,
+  shareKey: key,
+};
+const shared = {
+  ...reactShares,
+  [key]: routerShare,
+  [fileURLToPath(import.meta.resolve(key))]: routerShare,
+};
+```
+
+A plugin that uses T3’s translation provider can declare a separate share for `gt-react` at its exact version. The workspace fixtures can use the [producer helper](../../packages/plugin-api/src/uiSharing.ts) to build these entries.
+
+`composer.intent.validate` is a synchronous admission hook for a new client draft, including a queued draft or captured dictation completion after navigation. Missing required validators, thrown errors, and asynchronous results reject that draft without clearing it. It does not govern empty-draft Resume, already queued work, pending-question answers, or server authorization. A baked UI selection changes only with a browser rebuild or development-server restart; a deployment-owned selection (below) changes with a document edit and a reload. Neither path replaces a plugin in a running page.
 
 After staging, run the real-artifact browser proof separately from ordinary tests:
 
@@ -154,6 +174,70 @@ vp test run --config test/follow-ui.vite.config.ts
 ```
 
 The packaged Linux workflow selects Follow alongside the composer fixtures with `composer-plugin-smoke-selection.ts --follow` and runs `smoke-desktop-app.ts --federated-provider-fixture --follow-plugin`. Its isolated conformance provider emits real file, diff, and command events into orchestration. The packaged client must load Follow's emitted JavaScript and CSS, retain inspected content while newer work arrives, hydrate an omitted diff, resume to the latest command, and attach context without sending or replacing the draft. Screenshots and `follow-workspace.json` are retained in the packaged federation artifact. This proof uses synthetic workspace data and no model account.
+
+### Deployment-owned selection without a rebuild
+
+A deployment that serves the web build but cannot rebuild it can select UI plugins by editing the served `index.html`. Add one link to the document `<head>` whose `href` is a same-origin JSON document holding the same selection that `T3CODE_UI_PLUGINS` would otherwise bake in:
+
+```html
+<head>
+  <link rel="t3-ui-plugins" href="/t3-ui-plugins.json" />
+</head>
+```
+
+```json
+{
+  "format": 1,
+  "plugins": [
+    {
+      "enabled": true,
+      "release": {
+        "format": 1,
+        "pluginId": "example/draft",
+        "releaseId": "v1",
+        "hostApiVersion": "1",
+        "reactVersion": "<host React version>",
+        "contributions": [{ "localId": "action", "kind": "toolbar", "order": 0 }],
+        "artifacts": { "web": { "entry": "/federation/draft/mf-manifest.json", "expose": "./ui" } }
+      }
+    }
+  ]
+}
+```
+
+The link is the whole contract. Without it the application makes no descriptor request and never loads the descriptor code, so an unmodified deployment behaves exactly as before. The descriptor takes the place of the `T3CODE_UI_PLUGINS` input wherever that input is empty: on its own, or merged with a baked `T3CODE_FEATURE_PLUGINS` selection exactly as a baked UI selection would be, so a descriptor `selectedReplacement` may name a replacement that a feature plugin contributes. A baked `T3CODE_UI_PLUGINS` selection stays authoritative and the link is ignored, which keeps existing build-time behavior unchanged. The descriptor is validated by that same selection merge before any remote artifact is requested, and a descriptor that is missing, unreadable, redirected, or invalid stops startup with a boot error rather than silently starting without the plugins the deployment asked for. Changing the descriptor takes effect on the next page load.
+
+Each release's `artifacts.web.entry` may point at a build hosted on another origin over HTTPS. The manifest and chunks still load through the normal Module Federation runtime, with the same identity, React version, and UI API version checks as a same-origin build. Plain HTTP is accepted only on loopback. The descriptor itself must be same-origin because it chooses executable code: it is requested with redirects refused, and its protocol and host must match the page over `http`, `https`, or the desktop's own `t3code`/`t3code-dev` scheme. A page loaded from any other protocol, such as `file:`, ignores the link with a boot error rather than trusting an origin the browser reports as opaque. The remote builds the descriptor names are trusted for the same reason the baked selection is.
+
+This path adds no archive downloader and relaxes no Content Security Policy. A remote build is a static tree of manifest and chunks that the host requests directly, which is also what the packaged checks stage and serve; a ZIP or other archive is not an accepted input, so a build distributed that way must be unpacked onto a static host first. The deployment serves the descriptor and either hosts the build's subtree itself or points at an HTTPS host that serves it with CORS headers. The packaged desktop application is a separate case: its document policy allows scripts only from `'self'` and a fixed set of hosts, so a desktop package that should load a cross-origin build needs that origin added to its own policy by the packager. The packaged Linux evidence below covers only same-origin subtrees served through `t3code://app`.
+
+The host runtime hooks are unchanged. A selected plugin's `activate` callback runs once its module is registered, and a contribution that fails to load, misses its deadline, or fails a check is reported as unavailable without preventing the rest of the application from starting. The descriptor only decides which releases are selected; it does not add lifecycle, isolation, or a way to load a plugin the host has not been built to accept.
+
+## Pull request review queue
+
+Build and stage the Review queue UI fixture before starting the web app.
+
+```sh
+vp run --filter @t3tools/plugin-review-queue build:federation
+node scripts/stage-composer-federation.ts --review-queue
+export T3CODE_UI_PLUGINS="$(node scripts/review-queue-selection.ts)"
+vp run dev --home-dir /tmp/t3-review-queue-pilot
+```
+
+Open a pull request's Code tab and choose **Review queue** from **Review layout**. The first group lists loaded files with unresolved conversations so you can address feedback first. The next group orders unviewed files by total additions and deletions so the largest changes are easy to find. Choose a file to jump to it in the live diff. Choose **Default** to return to the built-in layout.
+
+To author a layout, declare `pull-request.code-view` with a menu label and render `children` to keep the live diff in the layout. Use `onRevealFile` with a path and optionally `{ side, line }` to jump to a line. `commitOid` identifies the selected commit when the reviewer narrows the diff. `headOid` identifies the PR head, and `headChecks` is `null` while the report is stale. Web and Electron share the renderer. [Example](../../packages/plugin-review-queue/src/client.tsx) · [Public types](../../packages/plugin-api/src/ui.ts)
+
+## PR Lens
+
+PR Lens lives in this workspace beside the other UI plugins. Build its remote and stage it for a same-origin deployment:
+
+```sh
+vp run --filter @t3tools/plugin-pr-lens build:federation
+node scripts/stage-composer-federation.ts --pr-lens
+```
+
+Select the release in [the example selection](../../packages/plugin-pr-lens/examples/selection.json) through the deployment descriptor above. For HTTPS hosting, serve the entire emitted directory and set the manifest URL in that selection. In the Code tab, choose **Review layout → PR Lens**. **Open graph…** accepts a local PR Lens graph. **Load from revision** reads a changed `.github/pr-lens.graph.json` from the selected GitHub revision. A matching head SHA enables exact line jumps. Choose **Default** to return to the built-in layout.
 
 ## Scoped feature queries
 
@@ -501,6 +585,27 @@ dispatches navigation and reload through the current native or streamed preview 
 live target selection, connection, visibility, operate permission and control ownership. A successful
 receipt means the action was dispatched; it does not claim that navigation completed.
 
+The browser remote can also contribute ordered menu actions and auxiliary panels. The host
+keeps the address bar, navigation controls and preview surface mounted when panels open.
+
+A selected release can declare `browser.navigation.deny` with up to 64 canonical HTTP(S)
+origins per rule and 1,024 distinct origins per distribution. The renderer, desktop main
+process and server each read their own distribution selection. Configure the executing
+host when a client previews a remote environment. The host evaluates the origin locally
+and can refuse a request before its ordinary authorization and control checks complete.
+
+| Execution site                | Enforced behavior                                                                                                                                                                                                                       |
+| ----------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Preview renderer              | Refuses address-bar submissions, discovered server URLs and extension navigation before dispatch.                                                                                                                                       |
+| Desktop Electron guest        | Refuses direct navigation, page or frame navigation events, server redirects and popup destinations. Permission checks use the requesting origin. Managed download sessions cancel items whose redirect chain includes a denied origin. |
+| Server-owned headless browser | Routes intercepted document requests through the origin check before navigation. Refuses adoption of popups at denied origins. Cancels and deletes denied downloads before the host retains or publishes them.                          |
+
+Playwright routing covers the initial request in a redirect chain. Service-worker-handled
+requests and engine permission decisions require separate interception mechanisms on headless
+Chromium. Popup adoption and download retention occur after the browser signals the event.
+A renderer connected to a remote server advertises only the navigation and reload actions
+already supported by the selected target.
+
 Build and stage the three UI fixtures using the composer commands above. Select the browser fixture
 before starting or rebuilding the web app:
 
@@ -545,9 +650,9 @@ extension compatibility requires a run with the exact packaged browser and exten
 
 Add `--feature-policy-lifecycle-smoke` to the combined command above to keep the same isolated home across three application and backend processes. The runner records each process identity and changes only the selected routing artifact's Node entry: available, missing, then restored. The release descriptor and persisted policy bindings remain present. Automatic continuation after server updates is disabled because the controlled provider does not support native-session resume.
 
-The first process creates a held parent and owned child, queues one exact child execution, and leaves routing approval proposals pending. The missing-code process proves that the queued execution remains unstarted before host Stop cancels it and the owner's pending proposal. Separate empty threads establish code-independent decline and an approval refusal that preserves the untouched proposal. The restored process approves that proposal into exactly one built-in child and verifies that stopped and declined work remains inert. Host approval cards are driven in the packaged renderer. When only held queued work and proposals remain, Stop uses the authenticated public host command if the composer does not expose a Stop control; the evidence records which path ran.
+The first process creates a held parent and owned child, queues one exact child execution, and leaves routing approval proposals pending. The missing-code process proves that the queued execution remains unstarted before host Stop cancels it and the owner's pending proposal. Separate empty threads establish code-independent decline and an approval refusal that preserves the untouched proposal. The restored process approves that proposal into exactly one built-in child and verifies that stopped and declined work remains inert. Host approval cards and the composer's Stop control are driven in the packaged renderer. The composer must offer Stop when only held queued work and proposals remain, with no live run of the thread's own.
 
-Each phase records public thread projections, approval records, and screenshots under `policy-lifecycle`. The runner checks the same owned run and message IDs after each restart and uses the fixture provider's replies to verify which runs received a provider turn. The snapshot before Stop shows the accepted turns already cancelled by recovery and the original queued run still held. The snapshot after Stop shows that exact run and proposal cancelled.
+Each phase records public thread projections, approval records, and screenshots under `policy-lifecycle`. The snapshot before Stop shows the accepted turns cancelled by recovery and the original queued run still held with its prompt intact. After Stop and after restoration, the runner checks that the same run and proposal remain cancelled and that the undelivered prompt is absent from the transcript. The fixture provider's replies identify which runs received a provider turn.
 
 ### 1Password Node artifact
 
@@ -652,3 +757,5 @@ Code changes still restart the affected runtime, and persisted reader floors gov
 fresh hosts, including a restart after removal of every producer/staging file. It requires the
 provider fixture's independently built Node and browser artifacts. Packaged and native targets
 still require their own runtime evidence.
+
+The deployment-owned descriptor selects UI releases only; feature and provider releases still need their server-side selection and a rebuild, although a baked feature selection does merge with a descriptor's UI releases.

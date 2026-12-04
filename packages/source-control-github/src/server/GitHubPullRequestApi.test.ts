@@ -3787,6 +3787,118 @@ layer("GitHubPullRequestApi.layer", (it) => {
     }),
   );
 
+  it.effect.each([
+    {
+      status: "modified",
+      body: "report at the selected revision",
+      expected: "report at the selected revision",
+    },
+    { status: "removed", body: "old report", expected: null },
+    { status: "modified", filename: "elsewhere.json", body: "unrelated file", expected: null },
+  ])(
+    "reads only the requested new-side blob ($status $filename)",
+    ({ status, filename, body, expected }) =>
+      Effect.gen(function* () {
+        const base = "a".repeat(40);
+        const commit = "b".repeat(40);
+        const head = "c".repeat(40);
+        const blob = "d".repeat(40);
+        const path = ".t3/report.json";
+        const root = "repos/acme/web";
+        const answers = {
+          [`${root}/pulls/7`]: output(encodeJson({ base: { sha: base }, head: { sha: head } })),
+          [`${root}/compare/${base}...${commit}?per_page=1&page=1`]: output(
+            encodeJson({ files: [{ filename: filename ?? path, status, sha: blob }] }),
+          ),
+          [`${root}/git/blobs/${blob}`]: output(body),
+        };
+        mockedExecute.mockImplementation((call) => {
+          const answer = call.kind === "rest" ? answers[call.path] : undefined;
+          return answer === undefined
+            ? Effect.die("Unexpected GitHub request.")
+            : Effect.succeed(answer);
+        });
+        const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+        expect(yield* cli.getPullRequestRevisionFile({ ...pullRequestInput, commit, path })).toBe(
+          expected,
+        );
+        expect(mockedExecute.mock.calls.map(([_call], index) => pathAt(index))).toEqual([
+          `${root}/pulls/7`,
+          `${root}/compare/${base}...${commit}?per_page=1&page=1`,
+          ...(expected === null ? [] : [`${root}/git/blobs/${blob}`]),
+        ]);
+      }),
+  );
+
+  it.effect.each([
+    { response: output("cut off", true), reason: "oversized" },
+    { response: output("invalid UTF-8", false, true), reason: "binary" },
+    { response: output("binary\0blob"), reason: "binary" },
+  ])("rejects a revision blob marked $reason", ({ response, reason }) =>
+    Effect.gen(function* () {
+      const base = "a".repeat(40);
+      const commit = "b".repeat(40);
+      const path = ".t3/report.json";
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(output(encodeJson({ base: { sha: base }, head: { sha: commit } }))),
+      );
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(encodeJson({ files: [{ filename: path, status: "added", sha: "c".repeat(40) }] })),
+        ),
+      );
+      mockedExecute.mockReturnValueOnce(Effect.succeed(response));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      expect(
+        yield* Effect.flip(cli.getPullRequestRevisionFile({ ...pullRequestInput, commit, path })),
+      ).toMatchObject({ _tag: "GitHubRevisionFileUnavailableError", reason });
+    }),
+  );
+
+  it.effect.each([
+    {
+      name: "a truncated pull request ref response",
+      refs: output("cut off", true),
+      comparison: null,
+    },
+    {
+      name: "a pull request without a base SHA",
+      refs: output(encodeJson({ head: { sha: "c".repeat(40) } })),
+      comparison: null,
+    },
+    {
+      name: "a truncated comparison response",
+      refs: output(encodeJson({ base: { sha: "a".repeat(40) }, head: { sha: "c".repeat(40) } })),
+      comparison: output("cut off", true),
+    },
+    {
+      name: "a comparison whose listed blob is not an object ID",
+      refs: output(encodeJson({ base: { sha: "a".repeat(40) }, head: { sha: "c".repeat(40) } })),
+      comparison: output(
+        encodeJson({ files: [{ filename: ".t3/report.json", status: "added", sha: "not-a-sha" }] }),
+      ),
+    },
+  ])("reports $name as a comparison it cannot use", ({ refs, comparison }) =>
+    Effect.gen(function* () {
+      const commit = "b".repeat(40);
+      mockedExecute.mockReturnValueOnce(Effect.succeed(refs));
+      if (comparison !== null) mockedExecute.mockReturnValueOnce(Effect.succeed(comparison));
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+
+      expect(
+        yield* Effect.flip(
+          cli.getPullRequestRevisionFile({ ...pullRequestInput, commit, path: ".t3/report.json" }),
+        ),
+      ).toMatchObject({
+        _tag: "GitHubRevisionFileUnavailableError",
+        reason: "comparison-unavailable",
+      });
+      expect(mockedExecute.mock.calls).toHaveLength(comparison === null ? 1 : 2);
+    }),
+  );
+
   it.effect("ends the diff on a page with no files rather than asking for it again", () =>
     Effect.gen(function* () {
       mockedExecute.mockReturnValue(Effect.succeed(output("[]")));

@@ -74,6 +74,14 @@ export const PluginPreviewSessionInput = Schema.Struct({
 });
 export type PluginPreviewSessionInput = typeof PluginPreviewSessionInput.Type;
 
+export const PluginPreviewClickInput = Schema.Struct({
+  ...PluginPreviewSessionInput.fields,
+  mediaId: Identifier,
+  x: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 8191 })),
+  y: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 8191 })),
+});
+export type PluginPreviewClickInput = typeof PluginPreviewClickInput.Type;
+
 export class PluginPreviewError extends Schema.TaggedError<PluginPreviewError>()(
   "PluginPreviewError",
   {
@@ -85,6 +93,7 @@ export class PluginPreviewError extends Schema.TaggedError<PluginPreviewError>()
       "ended",
       "limit",
       "capture",
+      "input-uncertain",
       "internal",
     ]),
   },

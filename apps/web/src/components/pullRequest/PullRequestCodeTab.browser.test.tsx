@@ -1,3 +1,4 @@
+import { RegistryContext, RegistryProvider } from "@effect/atom-react";
 import { sha256 } from "@noble/hashes/sha2";
 import { bytesToHex } from "@noble/hashes/utils";
 import {
@@ -7,14 +8,20 @@ import {
   type PullRequestDetailView,
   type PullRequestDiffResult,
 } from "@t3tools/contracts";
-import { RegistryProvider } from "@effect/atom-react";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import type { PullRequestCodeViewProps, UiPlugin } from "@t3tools/plugin-api/ui";
+import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
+import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
+import * as Cause from "effect/Cause";
+import { AsyncResult, AtomRegistry } from "effect/reactivity";
+import type { ComponentType } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
+import { installUiComposition } from "~/federation/uiComposition";
 import "~/index.css";
 import { __setClientSettingsForTests, persistClientSettingsPatch } from "../../hooks/useSettings";
 import { setAppearanceMode } from "../../hooks/useTheme";
-import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 
 const diffAtoms = await vi.hoisted(async () => {
   const { AsyncResult, Atom } = await import("effect/reactivity");
@@ -77,6 +84,9 @@ const diffAtoms = await vi.hoisted(async () => {
         nextCursor: null,
       }),
     ),
+    deferredDiffPage: Atom.make<AsyncResult.AsyncResult<PullRequestDiffResult, Error>>(
+      AsyncResult.initial(true),
+    ),
     pagedDiffAtom,
   };
 });
@@ -86,6 +96,7 @@ const { diffAtom, whitespaceOnlyDiffAtom, onlyTestFilesDiffAtom, testFileDiffAto
 const mocks = vi.hoisted(() => ({
   paged: false,
   shortPages: false,
+  deferPage: false,
   withTestFile: false,
   onlyTestFiles: false,
   whitespaceOnly: false,
@@ -117,6 +128,7 @@ vi.mock(import("./usePullRequestFilesViewed"), async () => {
         enabled: viewedPaths !== null,
         viewedCount: viewedPaths?.size ?? 0,
         isViewed: (path: string) => viewedPaths?.has(path) === true,
+        knownViewed: (path: string) => (viewedPaths === null ? null : viewedPaths.has(path)),
         isStale: () => false,
         setViewed: (path: string, viewed: boolean) => {
           const next = new Set(mocks.viewedPaths);
@@ -139,6 +151,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
       ...actual.pullRequestEnvironment,
       diff: (({ input }: { input: { cursor?: string; commit?: string } }) => {
         mocks.diffCommits.push(input.commit);
+        if (mocks.deferPage && input.cursor === "page-2") return diffAtoms.deferredDiffPage;
         if (mocks.paged) return pagedDiffAtom(mocks.shortPages)(input.cursor ?? "first");
         if (mocks.onlyTestFiles) return onlyTestFilesDiffAtom;
         if (mocks.whitespaceOnly) return whitespaceOnlyDiffAtom;
@@ -179,7 +192,7 @@ const detail: PullRequestDetailView = {
   closedAt: null,
   reviewers: [],
   labels: [],
-  checks: [],
+  checks: [{ name: "Build", status: "success", description: null, url: null }],
   comments: [],
   commentCount: 0,
   commentsTruncated: false,
@@ -210,6 +223,7 @@ function setup({ paged }: { paged: boolean }) {
   __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
   mocks.paged = paged;
   mocks.shortPages = false;
+  mocks.deferPage = false;
   mocks.withTestFile = false;
   mocks.onlyTestFiles = false;
   mocks.whitespaceOnly = false;
@@ -219,11 +233,85 @@ function setup({ paged }: { paged: boolean }) {
   mocks.viewedListeners.clear();
 }
 
+function setupCodeViewPreference(selectedView?: string): Disposable {
+  const key = "t3code.pullRequestCodeView";
+  const previous = window.localStorage.getItem(key);
+  if (selectedView === undefined) window.localStorage.removeItem(key);
+  else window.localStorage.setItem(key, JSON.stringify(selectedView));
+  return {
+    [Symbol.dispose]() {
+      if (previous === null) window.localStorage.removeItem(key);
+      else window.localStorage.setItem(key, previous);
+    },
+  };
+}
+
+const codeViewRelease: UiPluginRelease = {
+  format: 1,
+  pluginId: "reviewer/layouts",
+  releaseId: "v1",
+  hostApiVersion: "1",
+  reactVersion: "19.3.0",
+  contributions: [
+    { localId: "compact", kind: "pull-request.code-view", label: "Compact review", order: 0 },
+  ],
+  artifacts: { web: { entry: "/plugins/reviewer/layouts/mf-manifest.json", expose: "./ui" } },
+};
+
+function CompactReviewView({
+  headChecks,
+  files,
+  onRevealFile,
+  children,
+}: PullRequestCodeViewProps) {
+  return (
+    <section aria-label="Compact review layout" className="flex min-h-0 flex-1 flex-col">
+      {headChecks?.map((check) => (
+        <div key={check.name}>{`${check.name}: ${check.status}`}</div>
+      ))}
+      {files.map((file) => (
+        <button
+          key={file.path}
+          type="button"
+          onClick={() => onRevealFile(file.path, { side: "right", line: 1 })}
+        >
+          {`Reviewing ${file.path} +${file.additions} -${file.deletions}`}
+        </button>
+      ))}
+      {children}
+    </section>
+  );
+}
+
+function registerCodeView(
+  registry: ReturnType<typeof createComposerUiRegistry>,
+  Component: ComponentType<PullRequestCodeViewProps> = CompactReviewView,
+) {
+  registry.register(codeViewRelease, {
+    uiPlugin: {
+      pluginId: codeViewRelease.pluginId,
+      releaseId: codeViewRelease.releaseId,
+      hostApiVersion: codeViewRelease.hostApiVersion,
+      target: "web",
+      contributions: [{ localId: "compact", kind: "pull-request.code-view", Component }],
+    } satisfies UiPlugin,
+  });
+}
+
+function setupCodeViewRegistry() {
+  const registry = createComposerUiRegistry({
+    format: 1,
+    plugins: [{ enabled: true, release: codeViewRelease }],
+  });
+  return { registry, [Symbol.dispose]: installUiComposition(registry) };
+}
+
 const tab = (
   refreshToken: number,
   revealRequest: { readonly path: string; readonly nonce: number } | null = null,
   revealUrl?: string,
   onRevealSettled?: (url: string) => void,
+  headSha?: string,
 ) => (
   <PullRequestCodeTab
     scrollerRef={() => {}}
@@ -231,6 +319,7 @@ const tab = (
     reference={detail}
     detail={{
       ...detail,
+      ...(headSha === undefined ? {} : { headSha }),
       changedFiles: mocks.paged ? (mocks.shortPages ? 4 : 41) : 1,
       capabilities: { ...detail.capabilities, viewedFiles: "host" },
     }}
@@ -257,6 +346,91 @@ it("keeps the diff after a refresh that brings back the same page", async () => 
     .element(screen.getByText("This pull request has no file changes."))
     .not.toBeInTheDocument();
   await expect.element(screen.getByText("1 file", { exact: true })).toBeVisible();
+});
+
+it("opts into a review layout, restores the choice, and switches back to Default", async () => {
+  setup({ paged: false });
+  using _preference = setupCodeViewPreference();
+  using composition = setupCodeViewRegistry();
+  registerCodeView(composition.registry);
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(tab(0), { container });
+  const layoutButton = screen.getByRole("button", { name: "Review layout" });
+  const compactLayout = screen.getByRole("region", { name: "Compact review layout" });
+  const defaultOption = page.getByRole("menuitemradio", { name: "Default" });
+  const compactOption = page.getByRole("menuitemradio", { name: "Compact review" });
+
+  await expect.element(screen.getByRole("button", { name: "Expand diff" })).toBeVisible();
+  await expect.element(compactLayout).not.toBeInTheDocument();
+  await layoutButton.click();
+  await expect.element(defaultOption).toHaveAttribute("aria-checked", "true");
+  await compactOption.click();
+
+  await expect.element(compactLayout.getByText("Build: success")).toBeVisible();
+  await compactLayout.getByRole("button", { name: "Reviewing a.ts +1 -1" }).click();
+  await expect.element(compactLayout.getByRole("button", { name: "Collapse diff" })).toBeVisible();
+  await vi.waitFor(() =>
+    expect(
+      compactLayout
+        .element()
+        .querySelector("diffs-container")
+        ?.shadowRoot?.querySelector(
+          '[data-column-number="1"][data-line-type="change-addition"][data-selected-line]',
+        ),
+    ).toBeInstanceOf(HTMLElement),
+  );
+
+  await screen.rerender(null);
+  await screen.rerender(tab(1));
+  await expect.element(compactLayout).toBeVisible();
+  await layoutButton.click();
+  await expect.element(compactOption).toHaveAttribute("aria-checked", "true");
+  await defaultOption.click();
+
+  await expect.element(compactLayout).not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Expand diff" }).click();
+  await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
+});
+
+it("falls back to the live diff when a selected review view throws", async () => {
+  setup({ paged: false });
+  using _preference = setupCodeViewPreference();
+  using composition = setupCodeViewRegistry();
+  registerCodeView(composition.registry, () => {
+    throw new Error("broken review view");
+  });
+  using _consoleError = vi.spyOn(console, "error").mockImplementation(() => {});
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(tab(0), { container });
+  await screen.getByRole("button", { name: "Review layout" }).click();
+  await page.getByRole("menuitemradio", { name: "Compact review" }).click();
+
+  await expect
+    .element(screen.getByRole("button", { name: "Review layout" }))
+    .not.toBeInTheDocument();
+  await screen.getByRole("button", { name: "Expand diff" }).click();
+  await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
+});
+
+it("uses the default diff while a saved review view is unavailable, then restores it", async () => {
+  setup({ paged: false });
+  using _preference = setupCodeViewPreference("reviewer/layouts/compact");
+  using composition = setupCodeViewRegistry();
+  composition.registry.markUnavailable(codeViewRelease.pluginId, new Error("plugin did not load"));
+  const container = document.createElement("div");
+  container.className = "flex h-[700px] w-[900px]";
+  await using screen = await render(tab(0), { container });
+  await screen.getByRole("button", { name: "Expand diff" }).click();
+  await expect.element(screen.getByText("three()", { exact: true })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: "Review layout" }))
+    .not.toBeInTheDocument();
+
+  await act(() => registerCodeView(composition.registry));
+  const compactLayout = screen.getByRole("region", { name: "Compact review layout" });
+  await expect.element(compactLayout.getByText("three()", { exact: true })).toBeVisible();
 });
 
 it("can show test files again from the narrow Code tab empty state", async () => {
@@ -362,6 +536,129 @@ async function expectFileHeaderShown(
     expect(bottom).toBeLessThanOrEqual(bounds.bottom);
   });
 }
+
+function disableAutomaticPaging() {
+  return stubGlobal(
+    "IntersectionObserver",
+    class extends IntersectionObserver {
+      constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
+        super(options?.rootMargin === "240px" ? () => {} : callback, options);
+      }
+    },
+  );
+}
+
+type RevealLocation = PullRequestCodeViewProps["revealLocation"];
+
+function registerRevealView(
+  registry: ReturnType<typeof createComposerUiRegistry>,
+  captureReveal: (reveal: RevealLocation) => void,
+) {
+  registerCodeView(registry, ({ revealLocation, children }) => (
+    <section className="flex min-h-0 flex-1 flex-col">
+      <button type="button" onClick={() => captureReveal(revealLocation)}>
+        Review map
+      </button>
+      {children}
+    </section>
+  ));
+}
+
+it("reveals a filtered deletion on a later page and reports unresolved targets", async () => {
+  setup({ paged: true });
+  using _filter = {
+    [Symbol.dispose]() {
+      window.localStorage.removeItem("t3code.diffHideTestFiles");
+    },
+  };
+  using _paging = disableAutomaticPaging();
+  using _preference = setupCodeViewPreference("reviewer/layouts/compact");
+  using composition = setupCodeViewRegistry();
+  const captureReveal = vi.fn<(reveal: RevealLocation) => void>();
+  registerRevealView(composition.registry, captureReveal);
+  const container = pagedContainer();
+  await using screen = await render(tab(0), { container });
+  await screen.getByRole("button", { name: "Hide test files", exact: true }).click();
+  await screen.getByRole("button", { name: "Review map" }).click();
+  const [reveal] = captureReveal.mock.calls[0]!;
+  let result!: ReturnType<RevealLocation>;
+
+  await act(() => {
+    result = reveal("late.test.ts", { side: "left", line: 1 });
+  });
+
+  await expect(result).resolves.toEqual({ status: "accepted" });
+  await expectFileHeaderShown(screen, container, "late.test.ts");
+  await expect
+    .element(screen.getByRole("button", { name: "Hide test files", exact: true }))
+    .toHaveAttribute("aria-pressed", "true");
+  const header = screen.getByText("late.test.ts", { exact: true }).first();
+  await vi.waitFor(() => {
+    const root = header.element().getRootNode() as ShadowRoot;
+    expect(
+      root.querySelector(
+        '[data-column-number="1"][data-line-type="change-deletion"][data-selected-line]',
+      ),
+    ).toBeInstanceOf(HTMLElement);
+  });
+  await expect
+    .element(screen.getByText("early-1.test.ts", { exact: true }))
+    .not.toBeInTheDocument();
+
+  await act(() => {
+    result = reveal("late.test.ts", { side: "right", line: 100 });
+  });
+  await expect(result).resolves.toEqual({ status: "invalid-line" });
+  await act(() => {
+    result = reveal("missing.ts");
+  });
+  await expect(result).resolves.toEqual({ status: "unavailable" });
+});
+
+it.each(["page failure", "head change", "plugin removal"] as const)(
+  "settles an in-flight plugin reveal after %s",
+  async (interruption) => {
+    setup({ paged: true });
+    mocks.deferPage = true;
+    using _paging = disableAutomaticPaging();
+    using _preference = setupCodeViewPreference("reviewer/layouts/compact");
+    using composition = setupCodeViewRegistry();
+    const captureReveal = vi.fn<(reveal: RevealLocation) => void>();
+    registerRevealView(composition.registry, captureReveal);
+    const registry = AtomRegistry.make();
+    using _registry = { [Symbol.dispose]: () => registry.dispose() };
+    const view = (headSha?: string) => (
+      <RegistryContext value={registry}>
+        {tab(0, null, undefined, undefined, headSha)}
+      </RegistryContext>
+    );
+    await using screen = await render(view(), { container: pagedContainer() });
+    await screen.getByRole("button", { name: "Review map" }).click();
+    const [reveal] = captureReveal.mock.calls[0]!;
+    let result!: ReturnType<RevealLocation>;
+    await act(() => {
+      result = reveal("late.test.ts");
+    });
+
+    if (interruption === "page failure") {
+      await act(() =>
+        registry.set(
+          diffAtoms.deferredDiffPage,
+          AsyncResult.failure(Cause.fail(new Error("Page failed"))),
+        ),
+      );
+      await expect(result).resolves.toEqual({ status: "error" });
+    } else {
+      if (interruption === "head change") await screen.rerender(view("new-head"));
+      else
+        await act(() =>
+          composition.registry.markUnavailable(codeViewRelease.pluginId, new Error("Disabled")),
+        );
+      await expect(result).resolves.toEqual({ status: "stale" });
+      await expect(reveal("early-0.ts")).resolves.toEqual({ status: "stale" });
+    }
+  },
+);
 
 it("scrolls to a file asked for as the tab opens", async () => {
   setup({ paged: true });
@@ -528,16 +825,7 @@ async function renderShortPages(stack: AsyncDisposableStack) {
     window.localStorage.removeItem("t3code.pullRequestFileTreeOpen");
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
   });
-  stack.use(
-    stubGlobal(
-      "IntersectionObserver",
-      class extends IntersectionObserver {
-        constructor(callback: IntersectionObserverCallback, options?: IntersectionObserverInit) {
-          super(options?.rootMargin === "240px" ? () => {} : callback, options);
-        }
-      },
-    ),
-  );
+  stack.use(disableAutomaticPaging());
   const container = document.createElement("div");
   container.className = "h-[1000px] w-[900px]";
   const screen = stack.use(await render(tab(0), { container }));

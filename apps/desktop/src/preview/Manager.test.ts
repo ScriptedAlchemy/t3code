@@ -1271,6 +1271,84 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.effect(
+    "applies the executing desktop's origin policy to redirects, frames, direct navigation and new windows",
+    () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const preview = makeFaviconWebContents();
+          const windowOpen = vi.fn<Electron.WebContents["setWindowOpenHandler"]>();
+          Object.assign(preview.webContents, { setWindowOpenHandler: windowOpen });
+          fromId.mockReturnValue(preview.webContents);
+          yield* manager.createTab("policy-tab");
+          yield* manager.registerWebview("policy-tab", 42);
+          for (const event of ["will-redirect", "will-frame-navigate"]) {
+            const preventDefault = vi.fn();
+            preview.listeners.get(event)!({
+              url: "https://blocked.example/path",
+              preventDefault,
+            } as never);
+            preview.listeners.get(event)!({
+              url: "https://allowed.example/",
+              preventDefault,
+            } as never);
+            expect(preventDefault).toHaveBeenCalledTimes(1);
+          }
+          yield* manager.getBrowserSession("policy-download");
+          const listener = previewSession.on.mock.calls.find(
+            ([event]) => event === "will-download",
+          )![1] as (event: object, item: object, source: object) => void;
+          const preventDownload = vi.fn();
+          listener(
+            { preventDefault: preventDownload },
+            { getURLChain: () => ["https://blocked.example/a", "https://allowed.example/file"] },
+            {},
+          );
+          expect(preventDownload).toHaveBeenCalledOnce();
+          const blocked = yield* Effect.exit(
+            manager.navigate("policy-tab", "https://blocked.example"),
+          );
+          expect(Exit.isFailure(blocked)).toBe(true);
+          expect(
+            windowOpen.mock.calls[0]![0]({
+              url: "https://blocked.example/popup",
+              frameName: "",
+              features: "",
+              disposition: "new-window",
+              referrer: { url: "", policy: "default" },
+            }),
+          ).toEqual({ action: "deny" });
+        }),
+      ).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          T3CODE_UI_PLUGINS: JSON.stringify({
+            format: 1,
+            plugins: [
+              {
+                enabled: true,
+                release: {
+                  format: 1,
+                  pluginId: "example/policy",
+                  releaseId: "v1",
+                  hostApiVersion: "1",
+                  reactVersion: "19.3.0",
+                  contributions: [
+                    {
+                      localId: "deny",
+                      order: 0,
+                      kind: "browser.navigation.deny",
+                      origins: ["https://blocked.example"],
+                    },
+                  ],
+                  artifacts: { web: { entry: "/policy/mf-manifest.json", expose: "./ui" } },
+                },
+              },
+            ],
+          }),
+        }),
+      ),
+  );
+
   effectIt.effect("preserves postBody on in-place window-open navigations", () =>
     withManager((manager) =>
       Effect.gen(function* () {

@@ -516,9 +516,18 @@ function OpenCommandPaletteDialog(props: {
   const { environments } = useEnvironments();
   const desktopLocalBootstraps = useDesktopLocalBootstraps();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const settingsSearchItems = useCommandPaletteSettingsItems(deferredQuery.trim().length > 0);
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
+  const settingsSearchItems = useCommandPaletteSettingsItems(
+    deferredQuery,
+    activeThread
+      ? {
+          environmentId: activeThread.environmentId,
+          projectId: activeThread.projectId,
+          threadId: activeThread.id,
+        }
+      : undefined,
+  );
   const paletteRouteTarget = useThreadRouteTarget();
   const projects = useProjects();
   const referenceThreadRef =

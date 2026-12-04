@@ -9,7 +9,11 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { capturePeekabooWindow, type PeekabooWindow } from "./peekabooWindow.ts";
+import {
+  capturePeekabooWindow,
+  clickPeekabooSnapshot,
+  type PeekabooWindow,
+} from "./peekabooWindow.ts";
 import { openPreview, previewDeclaration, previewIdentity } from "./previewMetadata.ts";
 
 const image = Uint8Array.from(
@@ -24,6 +28,7 @@ class PeekabooCaptureError extends Schema.TaggedError<PeekabooCaptureError>()(
 ) {}
 
 let captures = 0;
+let clicks = 0;
 let peekabooWindow: PeekabooWindow | undefined;
 
 // The isolated proof host supplies a fixed window before activation.
@@ -35,15 +40,47 @@ export function configurePeekabooProof(window: PeekabooWindow) {
 
 const preview = {
   declaration: previewDeclaration,
-  capture: Effect.fn("previewFixture.capture")(function* () {
+  click: Effect.fn("previewFixture.click")(function* (
+    input: Parameters<NonNullable<FeaturePreviewImplementation["click"]>>[0],
+  ) {
+    const window = peekabooWindow;
+    if (!window) {
+      if (
+        input.target.executionHostId !== "fixture-host" ||
+        input.target.targetId !== "fixture-screen" ||
+        input.receipt !== "fixture-observation:" + captures
+      )
+        return yield* new PeekabooCaptureError({ cause: "Unavailable fixture observation" });
+      clicks++;
+      return;
+    }
+    if (
+      input.target.targetId !== window.windowId ||
+      input.target.executionHostId !== "peekaboo-proof-host"
+    )
+      return yield* new PeekabooCaptureError({ cause: "Unavailable target" });
+    yield* Effect.tryPromise({
+      try: (signal) =>
+        clickPeekabooSnapshot(window, input.receipt, input.x + "," + input.y, signal),
+      catch: (cause) => new PeekabooCaptureError({ cause }),
+    });
+    clicks++;
+  }),
+  capture: Effect.fn("previewFixture.capture")(function* (
+    input: Parameters<FeaturePreviewImplementation["capture"]>[0],
+  ) {
     captures++;
     const window = peekabooWindow;
     if (window !== undefined) {
-      const { capture } = yield* Effect.tryPromise({
-        try: (signal) => capturePeekabooWindow(window, signal),
+      const { capture, snapshotId } = yield* Effect.tryPromise({
+        try: (signal) => capturePeekabooWindow(window, signal, input.purpose === "agent"),
         catch: (cause) => new PeekabooCaptureError({ cause }),
       });
-      return { ...capture, capturedAt: DateTime.formatIso(yield* DateTime.now) };
+      return {
+        ...capture,
+        ...(snapshotId && { receipt: snapshotId }),
+        capturedAt: DateTime.formatIso(yield* DateTime.now),
+      };
     }
     return {
       bytes: image.slice(),
@@ -87,4 +124,5 @@ export const runtimeIdentity = {
   FeaturePreviews,
   effectGen: Effect.gen,
   captures: () => captures,
+  clicks: () => clicks,
 };

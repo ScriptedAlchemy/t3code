@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
   createBrowserController,
+  observeBrowserTarget,
   reportBrowserActions,
   scopeBrowserController,
   type BrowserActionResult,
@@ -118,6 +119,176 @@ describe("browser controller ownership", () => {
     expect(reload).toHaveBeenCalledTimes(2);
     registry.dispose();
     owner.dispose();
+  });
+
+  it("coalesces redacted lifecycle changes and drops queued events after revocation", async () => {
+    const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
+    const unregister = registry.register(release, module);
+    const action = vi.fn(async () => ({ status: "dispatched" }) as const);
+    const owner = createBrowserController(snapshot, { reload: action, navigate: action });
+    const target = scopeBrowserController(
+      owner.controller,
+      registry,
+      registry.getSnapshot().browserToolbar[0]!,
+    );
+    const listener = vi.fn();
+    const stop = observeBrowserTarget(target, listener);
+    owner.publish({ ...snapshot, title: "Private title", displayUrl: "https://private.example/" });
+    await Promise.resolve();
+    expect(listener).not.toHaveBeenCalled();
+    owner.publish({ ...snapshot, loading: true });
+    owner.publish({ ...snapshot, loading: true, control: "other", canNavigate: false });
+    await Promise.resolve();
+    expect(listener.mock.calls).toEqual([
+      [
+        {
+          renderer: "native",
+          loading: true,
+          control: "other",
+          canNavigate: false,
+          canReload: true,
+        },
+      ],
+    ]);
+    owner.publish(snapshot);
+    unregister();
+    owner.publish({ ...snapshot, title: "Later document" });
+    await Promise.resolve();
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(target.getSnapshot().title).not.toBe("Later document");
+    stop();
+    registry.dispose();
+    owner.dispose();
+  });
+
+  it("keeps one pending delivery for a slow observer", async () => {
+    const action = vi.fn(async () => ({ status: "dispatched" }) as const);
+    const owner = createBrowserController(snapshot, { reload: action, navigate: action });
+    const pending = Promise.withResolvers<void>();
+    const listener = vi.fn(() => pending.promise);
+    const stop = observeBrowserTarget(owner.controller, listener);
+    owner.publish({ ...snapshot, loading: true });
+    await Promise.resolve();
+    owner.publish({ ...snapshot, control: "agent" });
+    owner.publish({ ...snapshot, control: "other" });
+    await Promise.resolve();
+    expect(listener).toHaveBeenCalledTimes(1);
+    pending.resolve();
+    await pending.promise;
+    await Promise.resolve();
+    expect(listener).toHaveBeenCalledTimes(2);
+    expect(listener).toHaveBeenLastCalledWith(expect.objectContaining({ control: "other" }));
+    stop();
+    owner.dispose();
+  });
+
+  it("bounds listener registrations and isolates failing observers", async () => {
+    const action = vi.fn(async () => ({ status: "dispatched" }) as const);
+    const owner = createBrowserController(snapshot, { reload: action, navigate: action });
+    const failure = vi.fn(() => {
+      throw new Error("observer failed");
+    });
+    const observe = (listener: () => void) => observeBrowserTarget(owner.controller, listener);
+    const stopFailed = observe(failure);
+    const healthy = vi.fn();
+    const stops = Array.from({ length: 7 }, () => observe(healthy));
+    expect(() => observe(healthy)).toThrow(RangeError);
+    owner.publish({ ...snapshot, loading: true });
+    await Promise.resolve();
+    expect(healthy).toHaveBeenCalledTimes(7);
+    const last = observe(healthy);
+    owner.publish(snapshot);
+    await Promise.resolve();
+    expect(failure).toHaveBeenCalledTimes(1);
+    expect(healthy).toHaveBeenCalledTimes(15);
+    last();
+    stopFailed();
+    stops.forEach((stop) => stop());
+    owner.dispose();
+  });
+
+  it("keeps menu and panel registrations scoped and isolates a failed panel", async () => {
+    const surfaces: UiPluginRelease = {
+      ...release,
+      contributions: [
+        { localId: "menu", kind: "browser.menu", order: 1 },
+        { localId: "panel", kind: "browser.panel", order: 1 },
+      ],
+    };
+    const registry = createComposerUiRegistry({
+      format: 1,
+      plugins: [{ enabled: true, release: surfaces }],
+    });
+    const dispose = registry.register(surfaces, {
+      uiPlugin: {
+        ...module.uiPlugin,
+        contributions: [
+          { localId: "menu", kind: "browser.menu", Component: () => null },
+          { localId: "panel", kind: "browser.panel", Component: () => null },
+        ],
+      },
+    });
+    const { browserMenu, browserPanels, browserToolbar } = registry.getSnapshot();
+    expect(browserToolbar).toEqual([]);
+    expect(browserMenu.map((item) => item.id)).toEqual(["example/browser/menu"]);
+    expect(browserPanels.map((item) => item.id)).toEqual(["example/browser/panel"]);
+    const run = vi.fn(async () => ({ status: "dispatched" }) as const);
+    const owner = createBrowserController(snapshot, { navigate: run, reload: run });
+    const menu = scopeBrowserController(owner.controller, registry, browserMenu[0]!);
+    const panel = scopeBrowserController(owner.controller, registry, browserPanels[0]!);
+    registry.reportRenderFailure(browserPanels[0]!.id, new Error("Panel unavailable"));
+    expect(await panel.actions.reload()).toEqual({ status: "refused", reason: "inactive" });
+    expect(await menu.actions.reload()).toEqual({ status: "dispatched" });
+    dispose();
+    expect(await menu.actions.reload()).toEqual({ status: "refused", reason: "inactive" });
+    registry.dispose();
+    owner.dispose();
+  });
+
+  it("uses exact selected origins for preview navigation even before a remote loads", () => {
+    const policy: UiPluginRelease = {
+      ...release,
+      contributions: [
+        {
+          localId: "gate",
+          kind: "browser.navigation.deny",
+          order: 0,
+          origins: ["https://blocked.example"],
+        },
+      ],
+    };
+    const select = (enabled: boolean, item = policy) =>
+      createComposerUiRegistry({ format: 1, plugins: [{ enabled, release: item }] });
+    const registry = select(true);
+    expect(
+      registry.deniesPreviewNavigation("https://BLOCKED.example:443/private?token=redacted"),
+    ).toBe(true);
+    for (const url of [
+      "http://blocked.example/",
+      "https://blocked.example:444/",
+      "https://blocked.example.other/",
+    ]) {
+      expect(registry.deniesPreviewNavigation(url)).toBe(false);
+    }
+    registry.markUnavailable(policy.pluginId, new Error("remote unavailable"));
+    expect(registry.deniesPreviewNavigation("https://blocked.example/")).toBe(true);
+    const disabled = select(false);
+    expect(disabled.deniesPreviewNavigation("https://blocked.example/")).toBe(false);
+    expect(() =>
+      select(true, {
+        ...policy,
+        contributions: [
+          {
+            localId: "bad",
+            kind: "browser.navigation.deny",
+            order: 0,
+            origins: ["https://blocked.example/a"],
+          },
+        ],
+      }),
+    ).toThrow("canonical");
+    registry.dispose();
+    disabled.dispose();
   });
 
   it("does not activate disabled browser plugins and rejects cross-surface ordering", () => {

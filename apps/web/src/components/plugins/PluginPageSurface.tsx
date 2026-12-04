@@ -1,0 +1,78 @@
+import { Component, Suspense, useSyncExternalStore, type ReactNode } from "react";
+import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
+import type { PluginPageScope } from "@t3tools/plugin-api/ui";
+import { PluginSettingsPage } from "./PluginSettingsPage";
+import { pluginPageLink } from "./pluginPageNavigation";
+import { T } from "gt-react";
+import type { RegisteredPluginPage } from "@t3tools/plugin-api/ui-registry";
+import { getUiComposition } from "../../federation/uiComposition";
+
+export function usePluginPages() {
+  const registry = getUiComposition();
+  return useSyncExternalStore(registry.subscribe, registry.getSnapshot, registry.getSnapshot).pages;
+}
+
+class PageBoundary extends Component<
+  { children: ReactNode; onError: (error: unknown) => void },
+  { failed: boolean }
+> {
+  override state = { failed: false };
+  static getDerivedStateFromError() {
+    return { failed: true };
+  }
+  override componentDidCatch(error: unknown) {
+    this.props.onError(error);
+  }
+  override render() {
+    return this.state.failed ? null : this.props.children;
+  }
+}
+
+export function PluginPageSurface({
+  id,
+  kind,
+  scope,
+}: {
+  id: string | undefined;
+  scope: PluginPageScope;
+  kind: RegisteredPluginPage["kind"];
+}) {
+  const registry = getUiComposition();
+  const navigate = useNavigate();
+  const router = useRouter();
+  const href = useLocation({ select: (location) => location.href });
+  const page = usePluginPages().find((entry) => entry.id === id && entry.kind === kind);
+  if (!page)
+    return (
+      <p role="status">
+        <T>This extension page is unavailable.</T>
+      </p>
+    );
+  const openPluginView = async (qualifiedPageId: string) => {
+    const activePages = registry.getSnapshot().pages;
+    if (
+      router.latestLocation.href !== href ||
+      getUiComposition() !== registry ||
+      !activePages.some((entry) => entry.id === page.id && entry.instanceId === page.instanceId)
+    )
+      return false;
+    const target = activePages.find((entry) => entry.id === qualifiedPageId);
+    if (!target) return false;
+    await navigate(pluginPageLink(target, scope));
+    return true;
+  };
+  return (
+    <PageBoundary
+      key={page.instanceId + ":" + page.id}
+      onError={(error) => registry.reportRenderFailure(page.id, error)}
+    >
+      <Suspense>
+        {page.kind === "settings.page" ? (
+          <PluginSettingsPage page={page} scope={scope} openPluginView={openPluginView} />
+        ) : (
+          <page.Component scope={scope} openPluginView={openPluginView} />
+        )}
+      </Suspense>
+    </PageBoundary>
+  );
+}

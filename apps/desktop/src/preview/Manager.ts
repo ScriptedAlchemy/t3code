@@ -1,3 +1,4 @@
+import { browserHostPolicy } from "@t3tools/plugin-api/browser-host-policy";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- FileSystem.copyFile cannot request an exclusive copy.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeZlib from "node:zlib";
@@ -562,6 +563,7 @@ const isPreviewInputSignal = (value: unknown): value is PreviewInputSignal => {
 const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function* (
   artifactDirectory: string,
   pictureInPicturePreloadPath: string,
+  originPolicy: ReturnType<typeof browserHostPolicy>,
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const rendererHistory = yield* DesktopRendererHistory.DesktopRendererHistory;
@@ -1558,8 +1560,15 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         !isPreviewEditingShortcut(input, hostPlatform) || !holdsKeyboardFocus(contents),
       );
     };
+    const guardFrameNavigation = (event: { url: string; preventDefault(): void }) => {
+      if (originPolicy.denies(event.url)) event.preventDefault();
+    };
     // Popups inherit Electron's unrestricted window handler; block nested popups to bound the chain.
     const windowCreated = (window: Electron.BrowserWindow): void => {
+      if (originPolicy.active) {
+        window.webContents.on("will-frame-navigate", guardFrameNavigation);
+        window.webContents.on("will-redirect", guardFrameNavigation);
+      }
       window.webContents.setIgnoreMenuShortcuts(true);
       window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
       window.webContents.on("before-input-event", (_event, input) => {
@@ -1638,6 +1647,8 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
       scope,
       attempt({ operation: "detachListeners", tabId, webContentsId: wc.id }, () => {
         cancelFaviconCapture();
+        wc.off("will-frame-navigate", guardFrameNavigation);
+        wc.off("will-redirect", guardFrameNavigation);
         wc.off("did-start-navigation", navigationStarted);
         wc.off("did-navigate", syncNavigation);
         wc.off("did-navigate-in-page", syncInPageNavigation);
@@ -1661,6 +1672,10 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const install = Effect.fn("PreviewManager.installWebContentsListeners")(function* () {
       yield* attempt({ operation: "attachListeners", tabId, webContentsId: wc.id }, () => {
         wc.setIgnoreMenuShortcuts(true);
+        if (originPolicy.active) {
+          wc.on("will-frame-navigate", guardFrameNavigation);
+          wc.on("will-redirect", guardFrameNavigation);
+        }
         wc.on("did-start-navigation", navigationStarted);
         wc.on("did-navigate", syncNavigation);
         wc.on("did-navigate-in-page", syncInPageNavigation);
@@ -1677,6 +1692,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
         wc.ipc.on(PAGE_UNHANDLED_SHORTCUT_CHANNEL, pageUnhandledShortcut);
         detachPasskeys = passkeys.attachGuest(wc);
         wc.setWindowOpenHandler((details) => {
+          if (originPolicy.denies(details.url)) return { action: "deny" };
           const action = previewWindowOpenAction(details);
           if (action === "popup") {
             return { action: "allow", overrideBrowserWindowOptions: POPUP_WINDOW_OPTIONS };
@@ -2025,6 +2041,7 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const latestNavStatus = (yield* SynchronizedRef.get(tabsRef)).get(tabId)?.navStatus;
     if (
       pendingUrl &&
+      !originPolicy.denies(pendingUrl) &&
       latestNavStatus?.kind === "Loading" &&
       latestNavStatus.url === pendingUrl &&
       wc.getURL() !== pendingUrl
@@ -2157,6 +2174,12 @@ const makeNativeOperations = Effect.fn("PreviewManager.makeOperations")(function
     const url = yield* attempt({ operation: "navigate.normalizeUrl", tabId }, () =>
       normalizePreviewUrl(rawUrl),
     );
+    if (originPolicy.denies(url))
+      return yield* new PreviewOperationError({
+        operation: "navigate",
+        tabId,
+        cause: new Error("The distribution blocked this address."),
+      });
     const updatedAt = yield* currentIso;
     const pending = yield* SynchronizedRef.modify(tabsRef, (tabs) => {
       const current = tabs.get(tabId);
@@ -4057,6 +4080,7 @@ export class PreviewManager extends Context.Service<
 
 /** @public */
 export const make = Effect.gen(function* PreviewManagerMake() {
+  const originPolicy = browserHostPolicy(yield* HostProcess.Environment);
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const browserSession = yield* BrowserSession.BrowserSession;
   const browserHost = yield* DesktopBrowserHost.DesktopBrowserHost;
@@ -4097,7 +4121,11 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   const placeServerDownloads = (session: Electron.Session) => {
     if (downloadSessions.has(session)) return;
     downloadSessions.add(session);
-    session.on("will-download", (_event, item, source) => {
+    session.on("will-download", (event, item, source) => {
+      if (originPolicy.active && item.getURLChain().some(originPolicy.denies)) {
+        event.preventDefault();
+        return;
+      }
       // Decided before the server's path is set: placing it consumes the guid.
       const human = browserHost.humanStartedDownload(source);
       if (!browserHost.placeDownload(source, item) || !human) return;
@@ -4117,6 +4145,7 @@ export const make = Effect.gen(function* PreviewManagerMake() {
   const operations = yield* makeNativeOperations(
     environment.browserArtifactsDir,
     environment.path.join(environment.dirname, "preview-pip-preload.cjs"),
+    originPolicy,
   );
 
   return PreviewManager.of({

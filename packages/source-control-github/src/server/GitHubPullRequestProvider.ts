@@ -11,6 +11,7 @@ import type {
   PullRequestCapabilities,
   PullRequestCheck,
   PullRequestReaction,
+  PullRequestRevisionFileResult,
   PullRequestViewerPermissions,
 } from "@t3tools/contracts";
 
@@ -77,6 +78,7 @@ const CAPABILITIES: PullRequestCapabilities = {
   // after a push is CI that never started rather than a read that saw nothing.
   checksAlwaysReport: true,
   withheldFileDiff: true,
+  revisionFileRead: true,
 };
 
 const UNAVAILABLE_REQUIREMENT = {
@@ -698,6 +700,20 @@ export const make = Effect.gen(function* () {
 
     getDiffFileContents: (input) =>
       cli.getPullRequestDiffFileContents(input).pipe(Effect.mapError(fail("getDiffFileContents"))),
+
+    getRevisionFile: (input) =>
+      cli.getPullRequestRevisionFile(input).pipe(
+        Effect.map((text): PullRequestRevisionFileResult =>
+          text === null ? { status: "unavailable" } : { text },
+        ),
+        Effect.catchTags({
+          GitHubRevisionFileUnavailableError: (error) =>
+            Effect.succeed<PullRequestRevisionFileResult>({
+              status: error.reason === "oversized" ? "too-large" : "unavailable",
+            }),
+        }),
+        Effect.mapError(fail("getRevisionFile")),
+      ),
 
     getFilesViewed: (input) =>
       cli.getPullRequestFilesViewed(input).pipe(Effect.mapError(fail("getFilesViewed"))),

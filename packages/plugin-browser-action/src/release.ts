@@ -10,7 +10,17 @@ export function browserActionRelease(
     format: 1,
     ...browserActionIdentity,
     reactVersion: reactPackageJson.version,
-    contributions: [{ localId: "navigate", kind: "browser.toolbar", order: 10 }],
+    contributions: [
+      {
+        localId: "example-policy",
+        kind: "browser.navigation.deny",
+        origins: ["https://blocked.example"],
+        order: 0,
+      },
+      { localId: "navigate", kind: "browser.toolbar", order: 10 },
+      { localId: "menu-reload", kind: "browser.menu", order: 10 },
+      { localId: "page-title", kind: "browser.panel", order: 10 },
+    ],
     artifacts: { web: { entry, expose: "./ui" } },
   };
 }

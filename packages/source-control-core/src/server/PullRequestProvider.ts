@@ -16,6 +16,7 @@ import type {
   PullRequestComment,
   PullRequestFileViewed,
   PullRequestCommit,
+  PullRequestRevisionFileResult,
   PullRequestInvolvement,
   PullRequestLabel,
   PullRequestListFilters,
@@ -538,6 +539,15 @@ export interface PullRequestProviderApi {
       readonly newPath: string;
     },
   ) => Effect.Effect<ProviderDiffFileContents, PullRequestProviderError>;
+
+  /** Read a changed new-side file at a verified PR commit. */
+  readonly getRevisionFile?: (
+    input: ProviderRepositoryRef & {
+      readonly number: number;
+      readonly commit: string;
+      readonly path: string;
+    },
+  ) => Effect.Effect<PullRequestRevisionFileResult, PullRequestProviderError>;
 
   readonly getFilesViewed?: (
     input: ProviderRepositoryRef & { readonly number: number },

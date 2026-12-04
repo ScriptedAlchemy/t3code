@@ -79,6 +79,7 @@ import { closePreviewSession } from "./closePreviewSession";
 import { openPreviewSession } from "./openPreviewSession";
 import { showPreviewPopup } from "./showPreviewPopup";
 import { PreviewChromeRow } from "./PreviewChromeRow";
+import { getUiComposition } from "~/federation/uiComposition";
 import { BrowserExtensionSurface } from "./BrowserExtensionSurface";
 import { PreviewEmptyState } from "./PreviewEmptyState";
 import { PreviewMoreMenu, type PreviewMoreMenuActions } from "./PreviewMoreMenu";
@@ -193,6 +194,7 @@ export function PreviewView({
   const messages = useMessages();
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   const [find, setFind] = useState<{ tabId: string; requestId: number } | null>(null);
+  const [extensionPanels, setExtensionPanels] = useState<HTMLDivElement | null>(null);
   const [pickActive, setPickActive] = useState(false);
   const canSendAnnotation =
     useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope) &&
@@ -287,6 +289,10 @@ export function PreviewView({
 
   /** Resolves to the profile of the tab that loaded the URL, or null when nothing opened. */
   const navigateToResolvedUrl = async (resolvedUrl: string) => {
+    if (getUiComposition().deniesPreviewNavigation(resolvedUrl)) {
+      toastManager.add({ type: "error", title: gt("A browser extension blocked this address") });
+      return null;
+    }
     if (isServerTab && serverSurfaceRef.current) {
       if (serverInputDisabled) return null;
       serverSurfaceRef.current.navigate(resolvedUrl);
@@ -1086,6 +1092,7 @@ export function PreviewView({
         extensionActions={
           snapshot && runtimeTabId ? (
             <BrowserExtensionSurface
+              panelContainer={extensionPanels}
               threadRef={threadRef}
               session={snapshot}
               serverEpoch={previewState.serverEpoch}
@@ -1133,6 +1140,7 @@ export function PreviewView({
         }
       />
 
+      <div ref={setExtensionPanels} className="shrink-0" />
       <div ref={serverBodyRef} className="relative min-h-0 flex-1 overflow-hidden">
         {runtimeTabId && snapshot && isServerTab ? (
           <>

@@ -98,6 +98,7 @@
     "@t3tools/plugin-composer-layout": "workspace:*",
     "@t3tools/plugin-draft-action": "workspace:*",
     "@t3tools/plugin-follow": "workspace:*",
+    "@t3tools/plugin-host-context": "workspace:*",
     "@t3tools/plugin-index-progress": "workspace:*",
     "@t3tools/plugin-thread-context": "workspace:*",
     "@t3tools/secret-provider-fixture": "workspace:*",

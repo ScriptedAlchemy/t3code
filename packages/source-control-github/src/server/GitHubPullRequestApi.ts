@@ -23,6 +23,7 @@ import * as Semaphore from "effect/Semaphore";
 import * as Stream from "effect/Stream";
 import {
   resolvePullRequestAuthorFilter,
+  PULL_REQUEST_REVISION_FILE_MAX_BYTES,
   PositiveInt,
   TrimmedNonEmptyString,
   type PullRequestAction,
@@ -216,6 +217,22 @@ export class GitHubDiffFileContentsUnavailableError extends Schema.TaggedError<G
   }
 }
 
+export class GitHubRevisionFileUnavailableError extends Schema.TaggedError<GitHubRevisionFileUnavailableError>()(
+  "GitHubRevisionFileUnavailableError",
+  { reason: Schema.Literals(["oversized", "binary", "comparison-unavailable"]) },
+) {
+  override get message(): string {
+    switch (this.reason) {
+      case "oversized":
+        return "The revision file exceeds the 256 KiB limit.";
+      case "binary":
+        return "The revision file is not UTF-8 text.";
+      case "comparison-unavailable":
+        return "GitHub did not return a usable comparison for the selected revision.";
+    }
+  }
+}
+
 export class GitHubRepositorySelectorError extends Schema.TaggedError<GitHubRepositorySelectorError>()(
   "GitHubRepositorySelectorError",
   {
@@ -323,6 +340,7 @@ export type GitHubPullRequestApiError =
   | GitHubDiffCommitError
   | GitHubDiffRevisionsUnavailableError
   | GitHubDiffFileContentsUnavailableError
+  | GitHubRevisionFileUnavailableError
   | GitHubRepositorySelectorError
   | GitHubSubjectScopeError
   | GitHubWorkflowApprovalRefusedError
@@ -650,6 +668,15 @@ export class GitHubPullRequestApi extends Context.Service<
       { readonly oldContents: string; readonly newContents: string },
       GitHubPullRequestApiError
     >;
+
+    readonly getPullRequestRevisionFile: (input: {
+      readonly cwd: string;
+      readonly repository: string;
+      readonly host: string;
+      readonly number: number;
+      readonly commit: string;
+      readonly path: string;
+    }) => Effect.Effect<string | null, GitHubPullRequestApiError>;
 
     readonly getPullRequestFilesViewed: (input: {
       readonly cwd: string;
@@ -1051,6 +1078,23 @@ const decodeMergeBase = Schema.decodeUnknownOption(
     Schema.Struct({ merge_base_commit: Schema.Struct({ sha: Schema.String }) }),
   ),
 );
+
+const GitHubObjectId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{40}$/i));
+const isGitHubObjectId = Schema.is(GitHubObjectId);
+const decodeRevisionComparison = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      files: Schema.Array(
+        Schema.Struct({
+          filename: Schema.String,
+          status: Schema.String,
+          sha: Schema.String,
+        }),
+      ),
+    }),
+  ),
+);
+const revisionBlobStatuses = new Set(["added", "modified", "renamed", "copied", "changed"]);
 
 // GitHub has no fast-forward-only merge; the service refuses methods a host does not advertise.
 const GRAPHQL_MERGE_METHODS: Partial<
@@ -1564,6 +1608,60 @@ export const make = Effect.gen(function* () {
         { concurrency: 2 },
       );
       return { oldContents, newContents };
+    });
+
+  const getPullRequestRevisionFile: GitHubPullRequestApi["Service"]["getPullRequestRevisionFile"] =
+    Effect.fn("GitHubPullRequestApi.getPullRequestRevisionFile")(function* (input) {
+      if (!isGitHubObjectId(input.commit)) {
+        return yield* new GitHubDiffCommitError({ cwd: input.cwd });
+      }
+
+      const { owner, name } = parseRepositorySelector(input.repository);
+      const request = {
+        host: input.host,
+        operation: "getPullRequestRevisionFile",
+      };
+      const root = `repos/${owner}/${name}`;
+      const refsResponse = yield* api.rest({ ...request, path: `${root}/pulls/${input.number}` });
+      const refs = refsResponse.truncated ? Option.none() : decodeRevisionRefs(refsResponse.body);
+      const base = Option.getOrUndefined(Option.map(refs, (value) => value.base?.sha));
+      if (base === undefined || !isGitHubObjectId(base)) {
+        return yield* new GitHubRevisionFileUnavailableError({ reason: "comparison-unavailable" });
+      }
+
+      // GitHub returns changed files only on the first page of a comparison.
+      const comparison = yield* api.rest({
+        ...request,
+        path: `${root}/compare/${base}...${input.commit}?per_page=1&page=1`,
+        maxResponseBytes: DIFF_MAX_OUTPUT_BYTES,
+      });
+      const decoded = comparison.truncated
+        ? Option.none()
+        : decodeRevisionComparison(comparison.body);
+      if (Option.isNone(decoded)) {
+        return yield* new GitHubRevisionFileUnavailableError({ reason: "comparison-unavailable" });
+      }
+      const file = decoded.value.files.find(
+        (file) => file.filename === input.path && revisionBlobStatuses.has(file.status),
+      );
+      if (file === undefined) return null;
+      if (!isGitHubObjectId(file.sha)) {
+        return yield* new GitHubRevisionFileUnavailableError({ reason: "comparison-unavailable" });
+      }
+
+      // The contents API can follow symlinks. Read the changed object's bytes directly.
+      const contents = yield* api.rest({
+        ...request,
+        accept: "application/vnd.github.raw+json",
+        path: `${root}/git/blobs/${file.sha}`,
+        maxResponseBytes: PULL_REQUEST_REVISION_FILE_MAX_BYTES,
+      });
+      if (contents.truncated || contents.invalidUtf8 || contents.body.includes("\0")) {
+        return yield* new GitHubRevisionFileUnavailableError({
+          reason: contents.truncated ? "oversized" : "binary",
+        });
+      }
+      return contents.body;
     });
 
   /** Older Enterprise servers may lack `isRequired`. */
@@ -2441,6 +2539,7 @@ export const make = Effect.gen(function* () {
     }),
 
     getPullRequestDiffFileContents,
+    getPullRequestRevisionFile,
 
     getReviewThreadComments: Effect.fn("GitHubPullRequestApi.getReviewThreadComments")(
       function (input) {

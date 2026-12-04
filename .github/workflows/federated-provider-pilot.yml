@@ -24,6 +24,7 @@ on:
       - apps/server/scripts/check-federated-secret-provider.ts
       - apps/server/scripts/check-federated-onepassword.ts
       - apps/server/scripts/check-federated-lastpass.ts
+      - apps/server/scripts/check-live-vault.ts
       - apps/server/scripts/check-browser-credential.ts
       - apps/server/scripts/check-feature-federation.ts
       - apps/server/scripts/check-feature-preview-runtime.ts
@@ -183,8 +184,10 @@ on:
       - packages/plugin-draft-action/**
       - packages/plugin-browser-action/**
       - packages/plugin-follow/**
+      - packages/plugin-host-context/**
       - packages/plugin-thread-context/**
       - packages/plugin-index-progress/**
+      - packages/plugin-pr-lens/**
       - packages/provider-core/**
       - packages/provider-acp/**
       - packages/provider-testing/**
@@ -248,7 +251,7 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=@t3tools/oxlint-plugin-t3code... --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/secret-provider-onepassword... --filter=@t3tools/secret-provider-lastpass... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-browser-action... --filter=@t3tools/plugin-follow... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/evals...
+          install-args: --frozen-lockfile --filter=@t3tools/oxlint-plugin-t3code... --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/secret-provider-onepassword... --filter=@t3tools/secret-provider-lastpass... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-browser-action... --filter=@t3tools/plugin-follow... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/evals... --filter=@t3tools/plugin-pr-lens...
 
       - name: Check formatting and lint for changed sources
         shell: bash
@@ -279,7 +282,7 @@ jobs:
 
       - name: Typecheck the affected packages
         id: typecheck
-        run: vp run --concurrency-limit 1 --filter t3 --filter @t3tools/web --filter @t3tools/desktop --filter @t3tools/client-runtime --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/secret-provider-lastpass --filter @t3tools/plugin-api --filter @t3tools/scripts --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress --filter @t3tools/contracts --filter @t3tools/evals typecheck --pretty false
+        run: vp run --concurrency-limit 1 --filter t3 --filter @t3tools/web --filter @t3tools/desktop --filter @t3tools/client-runtime --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/secret-provider-lastpass --filter @t3tools/plugin-api --filter @t3tools/scripts --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress --filter @t3tools/contracts --filter @t3tools/evals --filter @t3tools/plugin-host-context --filter @t3tools/plugin-pr-lens typecheck --pretty false
 
       - name: Diagnose a failed typecheck with the pinned sibling compiler
         if: failure() && steps.typecheck.outcome == 'failure'
@@ -324,13 +327,66 @@ jobs:
           if-no-files-found: error
 
       - name: Build the Node and browser remotes
-        run: vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/secret-provider-lastpass --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
+        run: vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/secret-provider-lastpass --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress --filter @t3tools/plugin-host-context --filter @t3tools/plugin-pr-lens build:federation
+
+      - name: Check out the previous installed-artifact host
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          ref: 31d6050fce1305822c860194b7802d2494820704
+          path: .trusted
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+
+      - name: Drop historical checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+
+      - name: Verify installed provider upgrade and rollback on both hosts
+        shell: bash
+        run: |
+          set -euo pipefail
+          baseline="$PWD/.trusted"
+          account="$(mktemp -d "$RUNNER_TEMP/provider-account.XXXXXX")"
+          trap 'rm -rf "$account"' EXIT
+          checker=apps/server/scripts/check-provider-federation.ts
+          (
+            cd "$baseline"
+            vp install --frozen-lockfile --filter=t3... --filter=@t3tools/provider-fixture... --filter=@t3tools/scripts...
+            vp run --filter @t3tools/provider-fixture build:federation
+          )
+          # Use identical assertions in both processes; host source and dependencies stay at their pins.
+          cp "$checker" "$baseline/$checker"
+          node "$baseline/$checker" --prepare-release "$account/store" "$baseline/packages/provider-fixture/dist/federation" v1 "$account/old.json"
+          node "$checker" --prepare-release "$account/store" "$PWD/packages/provider-fixture/dist/federation" v2 "$account/new.json"
+          node "$baseline/$checker" --installed-account "$account" "$account/old.json" create
+          node "$checker" --installed-account "$account" "$account/old.json" reopen
+          node "$checker" --installed-account "$account" "$account/new.json" reopen
+          node "$baseline/$checker" --installed-account "$account" "$account/new.json" reopen
+          rm -rf "$account/store/staged"
+          node "$baseline/$checker" --installed-account "$account" "$account/old.json" reopen
+
+      - name: Share scoped preview images between an independent feature and authorized viewers
+        timeout-minutes: 3
+        run: node apps/server/scripts/check-feature-preview-runtime.ts
 
       - name: Stage the complete browser artifact subtree
         run: vp run --filter @t3tools/provider-grok --filter @t3tools/provider-fixture stage:federation
 
       - name: Stage composer UI artifacts
         run: node scripts/stage-composer-federation.ts
+
+      - name: Test the PR Lens plugin and verify its third-party notices
+        shell: bash
+        run: |
+          vp run --filter @t3tools/plugin-pr-lens test
+          notices=packages/plugin-pr-lens/dist/federation/web/THIRD-PARTY-LICENSES.txt
+          test -s "$notices"
+          for pkg in @coldtea/pr-lens-renderer @coldtea/pr-lens-schema zod; do
+            grep -q "^${pkg}@" "$notices"
+          done
+          grep -q "Copyright (c) 2026 Coldtea AI" "$notices"
 
       - name: Stage feature UI artifacts
         run: node scripts/stage-feature-federation.ts
@@ -424,6 +480,8 @@ jobs:
           src/orchestration-v2/ContextHandoffDelivery.test.ts
           src/processRunner.test.ts
           src/plugins/GenerationPort.test.ts
+          src/plugins/GenerationWorkspace.test.ts
+          src/textGeneration/TextGenerators.test.ts
           src/plugins/FinalizationContributions.test.ts
           src/orchestration-v2/PluginTaskWorker.test.ts
           src/orchestration-v2/FoundationPersistence.test.ts
@@ -513,6 +571,11 @@ jobs:
       - name: Install Chromium for the real browser artifact check
         run: node apps/web/node_modules/playwright/cli.js install --with-deps --only-shell chromium
 
+      - name: Verify execution-host browser origin policy
+        run: |
+          (cd apps/server && vp test run src/preview/ServerBrowser.test.ts --maxWorkers=1 -t 'applies the server distribution|rejects a denied document')
+          (cd apps/desktop && vp test run --config ../../vite.config.ts src/preview/Manager.test.ts src/preview/BrowserSession.test.ts --maxWorkers=1 -t 'origin policy|denies a selected origin')
+
       - name: Verify exact native browser credential delivery
         run: node apps/server/scripts/check-browser-credential.ts
 
@@ -524,6 +587,7 @@ jobs:
           src/components/settings/AddProviderInstanceDialog.environment.browser.test.tsx
           src/components/settings/ProviderSettingsPanel.environment.browser.test.tsx
           src/components/settings/SecretProviderDialog.browser.test.tsx
+          src/components/settings/TextGeneratorsSettings.browser.test.tsx
           src/components/plugins/WorkspaceResourceView.browser.test.tsx
           src/components/plugins/WorkspaceMediaView.browser.test.tsx
 
@@ -546,6 +610,10 @@ jobs:
         working-directory: apps/web
         timeout-minutes: 5
         run: vp test run --config test/follow-ui.vite.config.ts
+      - name: Let an independent UI artifact use the host router and locale
+        working-directory: apps/web
+        timeout-minutes: 5
+        run: vp test run --config test/host-context-ui.vite.config.ts
 
       - name: Call a scoped feature from an independent browser artifact
         working-directory: apps/web
@@ -571,6 +639,13 @@ jobs:
           path: apps/web/**/__screenshots__/*.png
           if-no-files-found: ignore
 
+      - name: Upload the PR Lens federated remote
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pr-lens-dist
+          path: packages/plugin-pr-lens/dist/federation/web
+          if-no-files-found: error
+
       - name: Verify the emitted vault, settings, and real credential consumer
         timeout-minutes: 3
         run: node apps/server/scripts/check-federated-secret-provider.ts
@@ -578,6 +653,30 @@ jobs:
       - name: Verify 1Password release selection through T3CODE_SECRET_PROVIDER_PLUGINS
         timeout-minutes: 3
         run: node apps/server/scripts/check-federated-onepassword.ts
+
+      - name: Verify the live vault checker with a disposable CLI
+        shell: bash
+        env:
+          T3_TEST_VAULT_PROVIDER: onepassword
+          T3_TEST_VAULT_ACCOUNT: proof
+          T3_TEST_VAULT_REFERENCE: op://test/item/canary
+        run: |
+          set -euo pipefail
+          proof_bin="$(mktemp -d)"
+          trap 'rm -rf "$proof_bin"' EXIT
+          cat > "$proof_bin/op" <<'EOF'
+          #!/bin/sh
+          [ "$#" = 5 ] && [ "$1" = --cache=false ] && [ "$2" = read ] && [ "$3" = --account=proof ] && [ "$4" = --no-newline ] && [ "$5" = op://test/item/canary ] || exit 1
+          printf '%s' "${T3_TEST_CLI_CANARY:-t3-federated-vault-canary-v1}"
+          EOF
+          chmod +x "$proof_bin/op"
+          export PATH="$proof_bin:$PATH"
+          node apps/server/scripts/check-live-vault.ts
+          if T3_TEST_CLI_CANARY=unexpected-marker node apps/server/scripts/check-live-vault.ts > "$proof_bin/mismatch.log" 2>&1; then
+            exit 1
+          fi
+          grep -Fq 'The vault did not return the designated public canary' "$proof_bin/mismatch.log"
+          if grep -Fq 'unexpected-marker' "$proof_bin/mismatch.log"; then exit 1; fi
 
       - name: Verify independently emitted LastPass provider
         run: node apps/server/scripts/check-federated-lastpass.ts
@@ -588,10 +687,6 @@ jobs:
       - name: Verify real feature artifacts, state upgrades, adoption, and retained data
         timeout-minutes: 3
         run: node apps/server/scripts/check-feature-federation.ts
-
-      - name: Share scoped preview images between an independent feature and authorized viewers
-        timeout-minutes: 3
-        run: node apps/server/scripts/check-feature-preview-runtime.ts
 
       - name: Register an independent provider and retain its account across restarts
         timeout-minutes: 3
@@ -715,7 +810,7 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-browser-action... --filter=@t3tools/plugin-follow... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-browser-action... --filter=@t3tools/plugin-follow... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/plugin-pr-lens...
 
       - name: Set up Rust for packaged native helpers
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
@@ -734,7 +829,7 @@ jobs:
 
       - name: Build and stage the federation artifacts
         run: |
-          vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
+          vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress --filter @t3tools/plugin-host-context --filter @t3tools/plugin-pr-lens build:federation
           vp run --filter @t3tools/provider-grok --filter @t3tools/provider-fixture stage:federation
           node scripts/stage-composer-federation.ts
           node scripts/stage-feature-federation.ts

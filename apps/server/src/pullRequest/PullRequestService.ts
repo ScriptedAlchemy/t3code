@@ -17,6 +17,9 @@ import * as Stream from "effect/Stream";
 import * as SubscriptionRef from "effect/SubscriptionRef";
 import {
   PullRequestOperationError,
+  PULL_REQUEST_REVISION_FILE_MAX_BYTES,
+  PullRequestRevisionFileInput,
+  type PullRequestRevisionFileResult,
   PullRequestUnavailableError,
   resolvePullRequestAuthorFilter,
   type OrchestrationProjectShell,
@@ -271,6 +274,9 @@ export class PullRequestService extends Context.Service<
     readonly diffFileContents: (
       input: PullRequestDiffFileContentsInput,
     ) => Effect.Effect<PullRequestDiffFileContentsResult, PullRequestError>;
+    readonly readRevisionFile: (
+      input: PullRequestRevisionFileInput,
+    ) => Effect.Effect<PullRequestRevisionFileResult, PullRequestError>;
     readonly filesViewed: (
       input: PullRequestRef,
     ) => Effect.Effect<PullRequestFilesViewedResult, PullRequestError>;
@@ -632,6 +638,9 @@ function withRateLimitBackoff(
     ...(api.getDiffFileContents === undefined
       ? {}
       : { getDiffFileContents: wrap("getDiffFileContents", api.getDiffFileContents) }),
+    ...(api.getRevisionFile === undefined
+      ? {}
+      : { getRevisionFile: wrap("getRevisionFile", api.getRevisionFile) }),
     ...(api.getFilesViewed === undefined
       ? {}
       : { getFilesViewed: wrap("getFilesViewed", api.getFilesViewed) }),
@@ -4285,6 +4294,49 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const isRevisionFileInput = Schema.is(PullRequestRevisionFileInput);
+  const readRevisionFile: PullRequestService["Service"]["readRevisionFile"] = Effect.fn(
+    "PullRequestService.readRevisionFile",
+  )(function* (input) {
+    if (!isRevisionFileInput(input)) {
+      return yield* new PullRequestOperationError({
+        operation: "readRevisionFile",
+        detail: "Expected a full commit ID and repository-relative file path.",
+      });
+    }
+    const project = yield* requireProject(input);
+    const read = project.api.getRevisionFile;
+    if (read === undefined) return { status: "unavailable" };
+
+    const ref = {
+      cwd: project.project.workspaceRoot,
+      repository: project.repository,
+      host: project.host,
+      number: input.number,
+    };
+    const commit = input.commit.toLowerCase();
+    const readSummary: Effect.Effect<
+      ProviderChangeRequestSummary | ProviderChangeRequestDetail,
+      PullRequestProviderError
+    > =
+      project.api.getChangeRequestSummary === undefined
+        ? project.api.getChangeRequest(ref)
+        : project.api.getChangeRequestSummary(ref);
+    const { headSha } = yield* readSummary.pipe(
+      Effect.mapError(toPullRequestError("readRevisionFile")),
+    );
+    if (headSha?.toLowerCase() !== commit) {
+      yield* withListedCommit("readRevisionFile", input, listedActivity);
+    }
+
+    const result = yield* read({ ...ref, commit, path: input.path }).pipe(
+      Effect.mapError(toPullRequestError("readRevisionFile")),
+    );
+    return "text" in result && Buffer.byteLength(result.text) > PULL_REQUEST_REVISION_FILE_MAX_BYTES
+      ? { status: "too-large" }
+      : result;
+  });
+
   return PullRequestService.of({
     withSharedProjectReads,
     routing,
@@ -4330,6 +4382,7 @@ export const make = Effect.gen(function* () {
     threadComments,
     diff: credentialCached(diff),
     diffFileContents,
+    readRevisionFile,
     filesViewed: credentialCached(filesViewed),
     setFilesViewed,
     changeBreakdown: credentialCached((input) =>

@@ -1,3 +1,4 @@
+import { compileBrowserOriginPolicy } from "./uiMetadata.ts";
 import type { ComponentType } from "react";
 import {
   PluginContextRecord,
@@ -17,8 +18,11 @@ import type { BrowserSurfaceProps } from "./browser.ts";
 import type { WorkspacePanelProps } from "./workspace.ts";
 
 import type {
+  PluginPageProps,
+  PluginSearch,
   ComposerIntent,
   ComposerSurfaceProps,
+  PullRequestCodeViewProps,
   ComposerValidationResult,
   UiContribution,
 } from "./ui.ts";
@@ -26,6 +30,7 @@ import {
   decodeUiPluginSelection,
   uiContributionId,
   validateUiPluginIdentity,
+  type PluginSettingField,
   type UiContributionDeclaration,
   type UiPluginRelease,
   type UiPluginSelection,
@@ -63,12 +68,41 @@ export interface RegisteredBrowserComponent {
   readonly Component: ComponentType<BrowserSurfaceProps>;
 }
 
+export interface RegisteredPullRequestCodeView {
+  readonly id: string;
+  readonly label: string;
+  readonly instanceId: number;
+  readonly Component: ComponentType<PullRequestCodeViewProps>;
+}
+
+export interface RegisteredPluginPage {
+  readonly id: string;
+  readonly instanceId: number;
+  readonly kind: "navigation.page" | "settings.page";
+  readonly title: string;
+  readonly searchTerms: ReadonlyArray<string>;
+  readonly fields: ReadonlyArray<PluginSettingField>;
+  readonly Component: ComponentType<PluginPageProps>;
+}
+
+export interface RegisteredPluginSearch {
+  readonly id: string;
+  readonly instanceId: number;
+  readonly search: PluginSearch;
+}
+
 export interface ComposerUiRegistrySnapshot {
+  readonly searchSources: ReadonlyArray<RegisteredPluginSearch>;
+  readonly pages: ReadonlyArray<RegisteredPluginPage>;
   readonly workspacePanels: ReadonlyArray<RegisteredWorkspacePanel>;
+  readonly pullRequestCodeViews: ReadonlyArray<RegisteredPullRequestCodeView>;
+  readonly browserMenu: ReadonlyArray<RegisteredBrowserComponent>;
+  readonly browserPanels: ReadonlyArray<RegisteredBrowserComponent>;
   readonly browserToolbar: ReadonlyArray<RegisteredBrowserComponent>;
   readonly toolbar: ReadonlyArray<RegisteredUiComponent>;
   readonly decorators: ReadonlyArray<RegisteredUiComponent>;
   readonly replacement: RegisteredUiComponent | null;
+  readonly editor: RegisteredUiComponent | null;
   readonly missingRequiredValidators: ReadonlyArray<string>;
   readonly diagnostics: ReadonlyArray<UiDiagnostic>;
   readonly disposed: boolean;
@@ -84,6 +118,8 @@ export interface RegisteredWorkspacePanel {
 }
 
 export interface ComposerUiRegistry {
+  /** Narrows host-initiated preview requests using the distribution's selected release declarations. */
+  readonly deniesPreviewNavigation: (url: string) => boolean;
   readonly register: (release: UiPluginRelease, module: unknown) => () => void;
   readonly markUnavailable: (
     pluginId: string,
@@ -179,6 +215,7 @@ let nextUiInstanceId = 0;
 export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRegistry {
   const selection = decodeUiPluginSelection(input);
   const planned = orderContributions(selection);
+  const originPolicy = compileBrowserOriginPolicy(selection.plugins);
   const selected = new Map(
     selection.plugins
       .filter((entry) => entry.enabled)
@@ -241,24 +278,91 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       )
       .map((entry) => entry.id);
   const buildSnapshot = (): ComposerUiRegistrySnapshot => {
+    const searchSources: RegisteredPluginSearch[] = [];
+    const pages: RegisteredPluginPage[] = [];
     const toolbar: RegisteredUiComponent[] = [];
     const workspacePanels: RegisteredWorkspacePanel[] = [];
+    const pullRequestCodeViews: RegisteredPullRequestCodeView[] = [];
+    const browserMenu: RegisteredBrowserComponent[] = [];
+    const browserPanels: RegisteredBrowserComponent[] = [];
     const browserToolbar: RegisteredBrowserComponent[] = [];
     const decorators: RegisteredUiComponent[] = [];
     let replacement: RegisteredUiComponent | null = null;
+    let editor: RegisteredUiComponent | null = null;
     for (const entry of planned) {
       const registration = registrations.get(entry.release.pluginId);
       const contribution = registration?.contributions.get(entry.declaration.localId);
       if (
         !registration ||
         !contribution ||
+        contribution.kind === "browser.navigation.deny" ||
         contribution.kind === "composer.context.codec" ||
         contribution.kind === "composer.intent.validate" ||
         failedRenders.has(entry.id)
       )
         continue;
-      if (contribution.kind === "browser.toolbar") {
-        browserToolbar.push(
+      if (contribution.kind === "pull-request.code-view") {
+        if (entry.declaration.kind === contribution.kind) {
+          pullRequestCodeViews.push(
+            Object.freeze({
+              id: entry.id,
+              label: entry.declaration.label,
+              instanceId: registration.instanceId,
+              Component: contribution.Component,
+            }),
+          );
+        }
+        continue;
+      }
+      if (contribution.kind === "search.source") {
+        searchSources.push(
+          Object.freeze({
+            id: entry.id,
+            instanceId: registration.instanceId,
+            search: contribution.search,
+          }),
+        );
+        continue;
+      }
+      if (contribution.kind === "navigation.page" || contribution.kind === "settings.page") {
+        const declaration = entry.declaration;
+        if (declaration.kind !== contribution.kind) continue;
+        pages.push(
+          Object.freeze({
+            id: entry.id,
+            instanceId: registration.instanceId,
+            kind: contribution.kind,
+            title: declaration.title,
+            fields: freezeContextData(
+              structuredClone(
+                declaration.kind === "settings.page" ? (declaration.fields ?? []) : [],
+              ),
+            ),
+            searchTerms: Object.freeze([
+              ...(declaration.searchTerms ?? []),
+              ...(declaration.kind === "settings.page"
+                ? (declaration.fields ?? []).flatMap((field) => [
+                    field.label,
+                    ...(field.searchTerms ?? []),
+                  ])
+                : []),
+            ]),
+            Component: contribution.Component,
+          }),
+        );
+        continue;
+      }
+      if (
+        contribution.kind === "browser.toolbar" ||
+        contribution.kind === "browser.menu" ||
+        contribution.kind === "browser.panel"
+      ) {
+        const surface = {
+          "browser.toolbar": browserToolbar,
+          "browser.menu": browserMenu,
+          "browser.panel": browserPanels,
+        }[contribution.kind];
+        surface.push(
           Object.freeze({
             id: entry.id,
             pluginId: entry.release.pluginId,
@@ -296,17 +400,26 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
         case "decorator":
           decorators.push(component);
           break;
+        case "composer.editor":
+          if (selection.selectedEditor === entry.id) editor = component;
+          break;
         case "replacement":
           if (selection.selectedReplacement === entry.id) replacement = component;
           break;
       }
     }
     return Object.freeze({
+      pages: Object.freeze(pages),
+      searchSources: Object.freeze(searchSources),
       workspacePanels: Object.freeze(workspacePanels),
       toolbar: Object.freeze(toolbar),
       browserToolbar: Object.freeze(browserToolbar),
+      pullRequestCodeViews: Object.freeze(pullRequestCodeViews),
+      browserMenu: Object.freeze(browserMenu),
+      browserPanels: Object.freeze(browserPanels),
       decorators: Object.freeze(decorators),
       replacement,
+      editor,
       missingRequiredValidators: Object.freeze(missingValidators()),
       diagnostics: Object.freeze([...diagnostics.values()]),
       disposed,
@@ -331,6 +444,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
   };
 
   return Object.freeze({
+    deniesPreviewNavigation: (url: string) => disposed || originPolicy.denies(url),
     inspectContext,
     prepareContext: async (
       records: ReadonlyArray<ExtensionContextRecord>,
@@ -481,6 +595,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       const entry = planned.find((candidate) => candidate.id === contributionId);
       if (
         !entry ||
+        entry.declaration.kind === "browser.navigation.deny" ||
         entry.declaration.kind === "composer.context.codec" ||
         entry.declaration.kind === "composer.intent.validate" ||
         failedRenders.has(contributionId)
