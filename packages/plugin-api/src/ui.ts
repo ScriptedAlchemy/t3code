@@ -18,6 +18,7 @@ import {
 } from "react";
 
 import type { BrowserSurfaceProps } from "./browser.ts";
+import type { PluginSettingField } from "./uiMetadata.ts";
 import type { WorkspacePanelProps } from "./workspace.ts";
 export {
   WorkspacePanelSurface,
@@ -59,6 +60,7 @@ export {
 import type { FeatureServiceImplementation } from "./featureServices.ts";
 import type {
   EnvironmentId,
+  ExtensionSettingValue,
   ProjectId,
   ThreadId,
   ExtensionContextRecord,
@@ -136,7 +138,18 @@ export interface PluginPageScope {
   readonly threadId?: ThreadId;
 }
 
+export interface PluginPageSettings {
+  readonly fields: ReadonlyArray<PluginSettingField>;
+  readonly get: (fieldId: string) => {
+    readonly value: ExtensionSettingValue | null;
+    readonly source: "project" | "environment" | "default";
+  } | null;
+  readonly set: (fieldId: string, value: ExtensionSettingValue) => Promise<boolean>;
+  readonly reset: (fieldId: string) => Promise<boolean>;
+}
+
 export interface PluginPageProps {
+  readonly settings?: PluginPageSettings;
   readonly scope: PluginPageScope;
   /** Opens another active view in this scope. Returns false after revocation or for unknown IDs. */
   readonly openPluginView: (qualifiedPageId: string) => Promise<boolean>;

@@ -20,16 +20,46 @@ const orderFields = {
   after: Schema.optionalKey(Schema.Array(ContributionId)),
 };
 
-export const UiContributionDeclaration = Schema.Union([
+const pageTitle = Schema.String.check(
+  Schema.isTrimmed(),
+  Schema.isNonEmpty(),
+  Schema.isMaxLength(120),
+);
+const pageTerms = Schema.Array(
+  Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(100)),
+).check(Schema.isMaxLength(24));
+const commonSetting = {
+  id: LocalId,
+  label: pageTitle,
+  searchTerms: Schema.optionalKey(pageTerms),
+  scopes: Schema.NonEmptyArray(Schema.Literals(["environment", "project"])),
+};
+export const PluginSettingField = Schema.Union([
+  Schema.Struct({ ...commonSetting, kind: Schema.Literal("boolean"), default: Schema.Boolean }),
   Schema.Struct({
-    ...orderFields,
-    kind: Schema.Literals(["navigation.page", "settings.page"]),
-    title: Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(120)),
-    searchTerms: Schema.optionalKey(
-      Schema.Array(
-        Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(100)),
-      ).check(Schema.isMaxLength(24)),
-    ),
+    ...commonSetting,
+    kind: Schema.Literal("number"),
+    default: Schema.Number.check(Schema.isFinite()),
+  }),
+  Schema.Struct({
+    ...commonSetting,
+    kind: Schema.Literal("text"),
+    default: Schema.String.check(Schema.isMaxLength(4096)),
+  }),
+  Schema.Struct({
+    ...commonSetting,
+    kind: Schema.Literal("secret-reference"),
+    default: Schema.Null,
+  }),
+]);
+export type PluginSettingField = typeof PluginSettingField.Type;
+const pageFields = { ...orderFields, title: pageTitle, searchTerms: Schema.optionalKey(pageTerms) };
+export const UiContributionDeclaration = Schema.Union([
+  Schema.Struct({ ...pageFields, kind: Schema.Literal("navigation.page") }),
+  Schema.Struct({
+    ...pageFields,
+    kind: Schema.Literal("settings.page"),
+    fields: Schema.optionalKey(Schema.Array(PluginSettingField).check(Schema.isMaxLength(64))),
   }),
   Schema.Struct({
     ...orderFields,
@@ -116,6 +146,15 @@ export function decodeUiPluginSelection(input: unknown): UiPluginSelection {
       release.optionalServices === undefined
     )
       throw new Error(`UI plugin '${release.pluginId}' declares no contribution or service.`);
+    for (const declaration of release.contributions) {
+      if (
+        declaration.kind === "settings.page" &&
+        declaration.fields &&
+        new Set(declaration.fields.map((field) => field.id)).size !== declaration.fields.length
+      ) {
+        throw new Error("Duplicate field ID on a plugin settings page.");
+      }
+    }
     const localIds = new Set<string>();
     for (const contribution of release.contributions) {
       if (localIds.has(contribution.localId))
