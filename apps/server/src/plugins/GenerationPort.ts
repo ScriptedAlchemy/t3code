@@ -51,6 +51,9 @@ const decodeRequest = Schema.decodeUnknownEffect(Request);
 const decodeModelSelection = Schema.decodeUnknownEffect(ModelSelection);
 const decodeJson = Schema.decodeUnknownEffect(PluginOperationJson);
 const encodeJsonSchema = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Json));
+const encodeMessage = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Struct({ role: Schema.String, text: Schema.String })),
+);
 const capabilities: FeatureGenerationCapabilities = Object.freeze({
   tools: Object.freeze(["none"] as const),
   history: Object.freeze(["isolated"] as const),
@@ -183,7 +186,7 @@ const make = Effect.gen(function* () {
             const selected: string[] = [];
             let size = encoder.encode("\n\nRecent thread messages (JSON lines):\n").byteLength;
             for (const message of history.reverse()) {
-              const line = JSON.stringify(message);
+              const line = yield* encodeMessage(message).pipe(Effect.mapError(readError));
               size += encoder.encode(line).byteLength + 1;
               if (size > remaining) break;
               selected.push(line);
