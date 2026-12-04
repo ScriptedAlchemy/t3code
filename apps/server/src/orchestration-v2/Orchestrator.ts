@@ -8439,6 +8439,13 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
             payload: { ...sourcePlan, status: "completed" },
           });
 
+    // Some automatic notifications promote a queued send to a steer. Apply this after
+    // that promotion: the provider never receives a turn for a host coordinator.
+    if (dispatchMode.type === "steer_active" || dispatchMode.type === "restart_active") {
+      const targetId = dispatchMode.targetRunId;
+      if (projection.runs.find((run) => run.id === targetId)?.routingCoordinator !== undefined)
+        dispatchMode = { type: "queue_after_active" };
+    }
     let steerWhenReadyRunId: RunId | undefined;
     if (dispatchMode.type === "steer_active") {
       const targetRunId = dispatchMode.targetRunId;
@@ -10566,6 +10573,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       );
       if (
         parentRun === undefined ||
+        parentRun.routingCoordinator !== undefined ||
         !(isActiveRun(parentRun) || (yield* backgroundSubagentOutlivesRun(parentRun)))
       ) {
         return yield* new OrchestratorDispatchError({
@@ -14700,6 +14708,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         ? undefined
         : projection.providerThreads.find((candidate) => candidate.id === run?.providerThreadId);
     const hasBackgroundWork =
+      run?.routingCoordinator === undefined &&
       run?.id === projection.runs.findLast((candidate) => candidate.status !== "queued")?.id &&
       derivePendingBackgroundWork({
         latestRun: run,
@@ -14782,7 +14791,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     };
 
     const otherProviderInterrupts: Array<PendingOrchestrationEffectV2> = [];
-    if (hasBackgroundWork || command.holdQueue === true) {
+    if (run.routingCoordinator === undefined && (hasBackgroundWork || command.holdQueue === true)) {
       const runOrdinals = new Map(
         projection.runs.map((candidate) => [candidate.id, candidate.ordinal]),
       );
@@ -15740,6 +15749,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const cohort = input.parentRun?.delegatedCompletion;
     if (
       input.parentRun === undefined ||
+      input.parentRun.routingCoordinator !== undefined ||
       input.parentProjection.thread.archivedAt !== null ||
       input.parentProjection.thread.deletedAt !== null ||
       (cohort !== undefined && cohort.disposition !== "open")
@@ -17016,6 +17026,38 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           reason: "invalid-decision",
         });
     }
+    if (domainPlan.replacement) {
+      const parentEffects = (yield* Ref.get(effects)).filter(
+        (effect) => effect.threadId === command.threadId,
+      );
+      const start = parentEffects[0]?.request;
+      // An already submitted turn, a queued message, or a preparation/handoff cannot be
+      // replaced. Only the unpublished immediate start belonging to this new message qualifies.
+      if (
+        parentCreatedInPlan ||
+        parentRun.status !== "starting" ||
+        parentRun.contextHandoffId !== null ||
+        parentRun.delegatedTaskId !== undefined ||
+        projection.thread.lineage.parentThreadId !== null ||
+        command.createdBy !== "user" ||
+        message.attachments.length !== 0 ||
+        message.context !== undefined ||
+        message.notification !== undefined ||
+        command.scheduledTaskId !== undefined ||
+        parentEffects.length !== 1 ||
+        start?.type !== "provider-turn.start" ||
+        start.runId !== parentRun.id ||
+        relatedWork.length !== 1 ||
+        relatedWork[0]?.intent.initialExecutionKey === undefined ||
+        !(yield* Ref.get(events)).some(
+          (event) => event.type === "run.created" && event.payload.id === parentRun.id,
+        )
+      )
+        return yield* new ThreadPolicyRefusal({
+          threadId: command.threadId,
+          reason: "invalid-decision",
+        });
+    }
     for (const work of relatedWork) {
       const modes = {
         runtimeMode: work.intent.runtimeMode ?? projection.thread.runtimeMode,
@@ -17060,6 +17102,65 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       ).pipe(
         Effect.mapError(
           () => new ThreadPolicyRefusal({ threadId: command.threadId, reason: "invalid-decision" }),
+        ),
+      );
+    }
+    if (domainPlan.replacement) {
+      const planned = yield* Ref.get(events);
+      const child = planned.find(
+        (event) =>
+          event.type === "run.created" &&
+          event.payload.policyWork?.parentRunId === parentRun.id &&
+          event.payload.policyWork.commandId === command.commandId &&
+          event.payload.policyWork.origin === "create",
+      );
+      const work = child?.type === "run.created" ? child.payload.policyWork : undefined;
+      if (child?.type !== "run.created" || work === undefined)
+        return yield* new ThreadPolicyRefusal({
+          threadId: command.threadId,
+          reason: "invalid-decision",
+        });
+      const routingCoordinator = {
+        owner: work.owner,
+        taskId: work.taskId,
+        childRunId: child.payload.id,
+        childThreadId: child.threadId,
+      };
+      yield* Ref.set(
+        events,
+        planned.map((event): OrchestrationV2DomainEvent => {
+          if (event.threadId !== command.threadId || event.runId !== parentRun.id) return event;
+          if (event.type === "run.created")
+            return {
+              ...event,
+              payload: {
+                ...event.payload,
+                routingCoordinator,
+                status: "running",
+                startedAt: message.updatedAt,
+              },
+            };
+          if (event.type === "run-attempt.created")
+            return {
+              ...event,
+              payload: { ...event.payload, status: "running", startedAt: message.updatedAt },
+            };
+          if (event.type === "node.updated" && event.payload.id === parentRun.rootNodeId)
+            return {
+              ...event,
+              payload: { ...event.payload, status: "running", startedAt: message.updatedAt },
+            };
+          return event;
+        }),
+      );
+      yield* Ref.update(effects, (pending) =>
+        pending.filter(
+          (effect) =>
+            !(
+              effect.threadId === command.threadId &&
+              effect.request.type === "provider-turn.start" &&
+              effect.request.runId === parentRun.id
+            ),
         ),
       );
     }

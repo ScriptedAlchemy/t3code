@@ -1,3 +1,4 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert } from "@effect/vitest";
 import {
@@ -124,8 +125,15 @@ export function layerRuntime(
   afterDecision?: () => Effect.Effect<void>,
   adapters: Layer.Layer<ProviderAdapterRegistry.ProviderAdapterRegistryV2> = providerLayer,
   wrapEventSink?: (sink: EventSink.EventSinkV2Shape) => EventSink.EventSinkV2Shape,
+  databasePath?: string,
 ) {
-  const database = SqlitePersistence.layerMemory;
+  const database =
+    databasePath === undefined
+      ? SqlitePersistence.layerMemory
+      : SqlitePersistence.layerFromPath(databasePath).pipe(
+          Layer.provide(NodeServices.layer),
+          Layer.orDie,
+        );
   const environment = Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
     getEnvironmentId: Effect.succeed(environmentId),
   });

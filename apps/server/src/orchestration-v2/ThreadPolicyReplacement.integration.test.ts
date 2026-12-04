@@ -1,0 +1,340 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { assert, it } from "@effect/vitest";
+import {
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
+  CommandId,
+  EventId,
+  type RunId,
+  type ThreadId,
+} from "@t3tools/contracts";
+import type { FeatureThreadRoutingInput } from "@t3tools/plugin-api/feature-thread-policy";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
+import * as Stream from "effect/Stream";
+import * as Scope from "effect/Scope";
+import * as TestClock from "effect/testing/TestClock";
+import * as SqlClient from "effect/sql/SqlClient";
+
+import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
+import * as DomainStore from "../plugins/DomainStore.ts";
+import * as CommandReceiptStore from "./CommandReceiptStore.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EffectWorker from "./EffectWorker.ts";
+import * as EventSink from "./EventSink.ts";
+import * as Orchestrator from "./Orchestrator.ts";
+import * as PolicyApproval from "./PolicyApproval.ts";
+import { makeControlledProvider } from "./testkit/ControlledProvider.ts";
+import {
+  activate,
+  awaitProviderTurn,
+  awaitRunStatus,
+  create,
+  createProject,
+  decodeState,
+  identity,
+  layerRuntime,
+  plan,
+  providerInstanceId,
+  send,
+} from "./testkit/ThreadPolicyChildWorkFixture.ts";
+
+const routeReplacement = (input: FeatureThreadRoutingInput) => {
+  const prepared = plan(decodeState(input.snapshot.state).count + 1, [
+    {
+      type: "related-work.create",
+      key: "review",
+      initialExecutionKey: "initial",
+      task: "Review the captured prompt",
+    },
+  ]);
+  return input.command.text === "Review before starting"
+    ? {
+        type: "needs-approval" as const,
+        replacement: true as const,
+        summary: "Start the review child",
+        plan: prepared,
+      }
+    : { type: "replace" as const, plan: prepared };
+};
+
+const makeSource = (id: string, request = "Review this change") => {
+  const { initialMessage: _draft, ...parent } = create(id);
+  const source = {
+    ...send(parent.threadId, id + ":source", request),
+    dispatchMode: { type: "start_immediately" as const },
+  };
+  return { parent, source };
+};
+
+const getOwnedExecution = Effect.fn("ReplacementTest.getOwnedExecution")(function* (
+  threadId: ThreadId,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const parent = yield* orchestrator.getThreadProjection(threadId);
+  assert.lengthOf(parent.runs, 1);
+  assert.lengthOf(parent.subagents, 1);
+  const run = parent.runs[0]!;
+  const task = parent.subagents[0]!;
+  assert.strictEqual(task.runId, run.id);
+  if (!task.childThreadId || !task.policyOwnership)
+    return yield* Effect.die("Expected one policy-owned child");
+  const child = yield* orchestrator.getThreadProjection(task.childThreadId);
+  assert.lengthOf(child.runs, 1);
+  const childRun = child.runs[0]!;
+  assert.deepEqual(run.routingCoordinator, {
+    owner: task.policyOwnership,
+    taskId: task.id,
+    childThreadId: task.childThreadId,
+    childRunId: childRun.id,
+  });
+  assert.strictEqual(childRun.policyWork?.key, "initial");
+  assert.strictEqual(childRun.policyWork?.parentRunId, run.id);
+  assert.isEmpty(parent.providerTurns);
+  return { run, childId: task.childThreadId, childRunId: childRun.id };
+});
+
+it.effect.each(["completed", "failed"] as const)(
+  "reopens an accepted coordinator and delivers exactly one child %s without starting the source provider",
+  (status) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-replacement-" });
+      const database = path.join(root, "state.sqlite");
+      const starts: Array<{ threadId: ThreadId; runId: RunId }> = [];
+      const provider = yield* makeControlledProvider(providerInstanceId, {
+        beforeStart: ({ threadId, runId }) =>
+          Effect.sync(() => {
+            starts.push({ threadId, runId });
+          }),
+      });
+      const { parent, source } = makeSource("replace-" + status);
+      const runtime = () =>
+        layerRuntime("replacement-restart", undefined, provider.layer, undefined, database);
+      const accepted = yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        yield* activate(routeReplacement, undefined, 21);
+        yield* createProject(root);
+        yield* orchestrator.dispatch(parent);
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`CREATE TRIGGER reject_replacement_receipt BEFORE INSERT ON orchestration_command_receipts
+        WHEN NEW.command_id IN ('replace-completed:source', 'replace-failed:source') BEGIN SELECT RAISE(ABORT, 'reject receipt'); END`;
+        assert.isTrue(Result.isFailure(yield* orchestrator.dispatch(source).pipe(Effect.result)));
+        assert.isEmpty((yield* orchestrator.getThreadProjection(parent.threadId)).runs);
+        assert.isEmpty((yield* orchestrator.getThreadProjection(parent.threadId)).subagents);
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
+        const domains = yield* DomainStore.DomainStore;
+        assert.isEmpty(yield* outbox.listByCommandId(source.commandId));
+        assert.isTrue(Option.isNone(yield* receipts.getByCommandId(source.commandId)));
+        assert.isNull(yield* domains.inspect(identity(parent.threadId)));
+        yield* sql`DROP TRIGGER reject_replacement_receipt`;
+        const receipt = yield* orchestrator.dispatch(source);
+        const projection = yield* orchestrator.getThreadProjection(parent.threadId);
+        assert.deepEqual(
+          projection.messages.map(({ id, text }) => ({ id, text })),
+          [{ id: source.messageId, text: source.text }],
+        );
+        const ids = yield* getOwnedExecution(parent.threadId);
+        assert.strictEqual(ids.run.status, "running");
+        assert.strictEqual(ids.run.userMessageId, source.messageId);
+        return { ...ids, sequence: receipt.sequence };
+      }).pipe(Effect.provide(runtime()), Effect.scoped);
+      // Reopen a new SQLite connection and host without registering the plugin.
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const registry = yield* ThreadPolicyRegistry.ThreadPolicyRegistry;
+        yield* registry.configure({ format: 1, plugins: [] });
+        yield* registry.finish;
+        const replay = yield* orchestrator.dispatch(source);
+        assert.isTrue(replay.replayed);
+        assert.strictEqual(replay.sequence, accepted.sequence);
+        yield* worker.drain();
+        assert.isEmpty(starts);
+        const held = yield* orchestrator.getThreadProjection(accepted.childId);
+        assert.strictEqual(held.runs[0]?.status, "starting");
+        yield* activate(routeReplacement, undefined, 21);
+        yield* TestClock.adjust("31 seconds");
+        yield* worker.drain();
+        yield* awaitProviderTurn(accepted.childId, accepted.childRunId);
+        yield* provider.finish(accepted.childRunId, status);
+        yield* awaitRunStatus(parent.threadId, accepted.run.id, status, 0);
+        yield* worker.drain();
+        const settled = (yield* getOwnedExecution(parent.threadId)).run;
+        assert.strictEqual(settled.status, status);
+        const child = yield* orchestrator.getThreadProjection(accepted.childId);
+        const terminal = child.runs.find((run) => run.id === accepted.childRunId)!;
+        const sink = yield* EventSink.EventSinkV2;
+        const result = yield* sink
+          .stream({
+            threadId: parent.threadId,
+            afterSequence: 0,
+            eventType: "context-transfer.created",
+          })
+          .pipe(
+            Stream.filter(
+              ({ event }) =>
+                event.type === "context-transfer.created" &&
+                event.payload.type === "subagent_result" &&
+                event.payload.sourceThreadId === accepted.childId &&
+                event.payload.sourcePoint.runId === accepted.childRunId &&
+                event.payload.targetThreadId === parent.threadId &&
+                event.payload.targetRunId === accepted.run.id,
+            ),
+            Stream.runHead,
+          );
+        assert.isTrue(Option.isSome(result));
+        yield* sink.writeWithEffects({
+          commandId: CommandId.make("late-child-result-" + status),
+          events: [
+            {
+              id: EventId.make("late-child-result-" + status),
+              threadId: accepted.childId,
+              runId: accepted.childRunId,
+              type: "run.updated",
+              occurredAt: yield* DateTime.now,
+              payload: terminal,
+            },
+          ],
+          effects: [],
+        });
+        yield* worker.drain();
+        assert.deepEqual((yield* getOwnedExecution(parent.threadId)).run, settled);
+      }).pipe(Effect.provide(runtime()), Effect.scoped);
+      yield* Effect.gen(function* () {
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const registry = yield* ThreadPolicyRegistry.ThreadPolicyRegistry;
+        yield* registry.finish;
+        assert.isTrue((yield* orchestrator.dispatch(source)).replayed);
+        yield* worker.drain();
+        const owner = yield* getOwnedExecution(parent.threadId);
+        assert.strictEqual(owner.run.status, status);
+        const finalParent = yield* orchestrator.getThreadProjection(parent.threadId);
+        const results = finalParent.contextTransfers.filter(
+          (item) => item.type === "subagent_result",
+        );
+        assert.deepEqual(
+          results.map((item) => [item.sourceThreadId, item.sourcePoint.runId, item.targetRunId]),
+          [[accepted.childId, accepted.childRunId, accepted.run.id]],
+        );
+        assert.strictEqual(finalParent.subagents[0]?.status, status);
+        assert.deepEqual(starts, [{ threadId: accepted.childId, runId: accepted.childRunId }]);
+      }).pipe(Effect.provide(runtime()), Effect.scoped);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect.each(["approve", "decline"] as const)(
+  "applies a replacement approval exactly once on %s",
+  (decision) =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const { parent, source } = makeSource("approval-" + decision, "Review before starting");
+      let decisions = 0;
+      yield* activate(
+        (input) => {
+          decisions++;
+          return routeReplacement(input);
+        },
+        undefined,
+        21,
+      );
+      yield* createProject();
+      yield* orchestrator.dispatch(parent);
+      const principal = "coordinator-test-session";
+      yield* orchestrator
+        .dispatch(source)
+        .pipe(Effect.provideService(PolicyApproval.RequestPrincipal, principal));
+      const scopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+      const scope = identity(parent.threadId).scope;
+      const proposals = yield* orchestrator.listThreadPolicyApprovals({ scope }, scopes);
+      assert.lengthOf(proposals, 1);
+      const proposal = proposals[0]!;
+      assert.strictEqual(proposal.status, "pending");
+      assert.strictEqual(proposal.sourceCommandId, source.commandId);
+      const before = yield* orchestrator.getThreadProjection(parent.threadId);
+      assert.isEmpty(before.runs);
+      assert.isEmpty(before.messages);
+      assert.isEmpty(before.subagents);
+      const response = {
+        scope,
+        proposalId: proposal.id,
+        digest: proposal.digest,
+        decision,
+        commandId: CommandId.make("replacement-response-" + decision),
+      };
+      const outcome = yield* orchestrator.respondThreadPolicyApproval(response, scopes, principal);
+      assert.deepEqual(
+        yield* orchestrator.respondThreadPolicyApproval(response, scopes, principal),
+        outcome,
+      );
+      assert.strictEqual(decisions, 1);
+      const projection = yield* orchestrator.getThreadProjection(parent.threadId);
+      if (decision === "approve") {
+        assert.strictEqual(outcome.approval.status, "approved");
+        assert.strictEqual(
+          (yield* getOwnedExecution(parent.threadId)).run.userMessageId,
+          source.messageId,
+        );
+        assert.lengthOf(projection.messages, 1);
+      } else {
+        assert.strictEqual(outcome.approval.status, "declined");
+        assert.isEmpty(projection.messages);
+        assert.isEmpty(projection.runs);
+        assert.isEmpty(projection.subagents);
+      }
+    }).pipe(Effect.provide(layerRuntime("replacement-approval-" + decision)), Effect.scoped),
+);
+
+it.effect("Stop interrupts only the captured child after its routing plugin disappears", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-replacement-stop-" });
+    const provider = yield* makeControlledProvider(providerInstanceId);
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const registration = yield* activate(routeReplacement, undefined, 21);
+      yield* createProject(root);
+      const { parent, source } = makeSource("replacement-stop");
+      yield* orchestrator.dispatch(parent);
+      yield* orchestrator.dispatch(source);
+      const owner = yield* getOwnedExecution(parent.threadId);
+      yield* worker.drain();
+      yield* awaitProviderTurn(owner.childId, owner.childRunId);
+      const user = send(owner.childId, "replacement-stop:later", "Retain this request");
+      yield* orchestrator.dispatch(user);
+      yield* Scope.close(registration, Exit.void);
+      const stop = {
+        type: "thread.stop" as const,
+        commandId: CommandId.make("replacement-stop:stop"),
+        threadId: parent.threadId,
+      };
+      yield* orchestrator.dispatch(stop);
+      assert.isTrue((yield* orchestrator.dispatch(stop)).replayed);
+      yield* worker.drain();
+      const child = yield* orchestrator.getThreadProjection(owner.childId);
+      const later = child.runs.find((r) => r.userMessageId === user.messageId);
+      assert.exists(later);
+      assert.notInclude(["cancelled", "interrupted", "failed"], later!.status);
+      const exact = yield* Ref.get(provider.exactCalls);
+      assert.deepEqual(
+        exact.map(({ threadId, runId }) => ({ threadId, runId })),
+        [{ threadId: owner.childId, runId: owner.childRunId }],
+      );
+      assert.isEmpty(yield* Ref.get(provider.genericCalls));
+      const finalParent = yield* orchestrator.getThreadProjection(parent.threadId);
+      assert.lengthOf(finalParent.runs, 1);
+      assert.include(["cancelled", "interrupted"], finalParent.runs[0]!.status);
+      assert.isEmpty(finalParent.providerTurns);
+    }).pipe(Effect.provide(layerRuntime("replacement-stop", undefined, provider.layer)));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);

@@ -25,6 +25,7 @@ import {
 import type { ThreadPolicyPin } from "../plugins/ThreadPolicyRegistry.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
+import * as ThreadRoutingCoordinator from "./ThreadRoutingCoordinator.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
 import * as Clock from "effect/Clock";
@@ -518,7 +519,15 @@ const layerBase: Layer.Layer<
         });
       });
 
-    const normalizeEvents = (events: ReadonlyArray<OrchestrationV2DomainEvent>) => {
+    const normalizeEvents = Effect.fnUntraced(function* (
+      input: ReadonlyArray<OrchestrationV2DomainEvent>,
+    ) {
+      const events = yield* ThreadRoutingCoordinator.addSettlements(
+        input,
+        sql,
+        projectionStore,
+        idAllocator,
+      );
       const runOrdinals = new Map(
         events.flatMap((event) =>
           event.type === "run.created" || event.type === "run.updated"
@@ -526,7 +535,7 @@ const layerBase: Layer.Layer<
             : [],
         ),
       );
-      return Effect.forEach(
+      return yield* Effect.forEach(
         events,
         (event): Effect.Effect<OrchestrationV2DomainEvent, unknown> =>
           event.type === "turn-item.updated"
@@ -539,7 +548,7 @@ const layerBase: Layer.Layer<
             : Effect.succeed(event),
         { concurrency: 1 },
       );
-    };
+    });
 
     // The enclosing write or commit span already traces this projection bookkeeping.
     const recordProjectedSequence = Effect.fnUntraced(function* (sequence: number) {

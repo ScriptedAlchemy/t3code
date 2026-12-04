@@ -277,7 +277,23 @@ export const make = Effect.gen(function* () {
           effect.request.type === "provider-turn.start" ? [effect.request.runId] : [],
         ),
       );
-      const projection = yield* rewindUnacceptedRuns(stored);
+      // Recovery only rewinds provider-owned runs. The child has its own thread and goes
+      // through ordinary provider recovery; its terminal transaction settles this coordinator.
+      const coordinated = new Set(
+        stored.runs.filter((run) => run.routingCoordinator !== undefined).map((run) => run.id),
+      );
+      const projection = yield* rewindUnacceptedRuns(
+        coordinated.size === 0
+          ? stored
+          : {
+              ...stored,
+              runs: stored.runs.filter((run) => !coordinated.has(run.id)),
+              nodes: stored.nodes.filter(
+                (node) => node.runId === null || !coordinated.has(node.runId),
+              ),
+              attempts: stored.attempts.filter((attempt) => !coordinated.has(attempt.runId)),
+            },
+      );
       let runs = [] as Array<OrchestrationV2ThreadProjection["runs"][number]>;
       for (const run of nonterminalRuns(projection)) {
         if (awaitingPolicy.has(run.id)) continue;

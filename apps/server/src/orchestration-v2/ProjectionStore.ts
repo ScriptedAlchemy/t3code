@@ -1065,9 +1065,12 @@ function preserveRunRecordedFields(
   next: OrchestrationV2Run,
 ): OrchestrationV2Run {
   if (current === undefined) return next;
-  const { policyWork: _policyWork, ...unowned } = next;
+  const { policyWork: _policyWork, routingCoordinator: _routingCoordinator, ...unowned } = next;
   return {
     ...unowned,
+    ...(current.routingCoordinator === undefined
+      ? {}
+      : { routingCoordinator: current.routingCoordinator }),
     ...(current.threadId === next.threadId &&
     current.userMessageId === next.userMessageId &&
     current.policyWork !== undefined
@@ -2918,7 +2921,13 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   keepRecordedRunOutput(
                     keepRecordedRunField(
                       keepRecordedRunField(
-                        keepRecordedRunField(sql`excluded.payload_json`, "$.delegatedCompletion"),
+                        keepRecordedRunField(
+                          sql`json_patch(excluded.payload_json, json_object('routingCoordinator',
+                            CASE WHEN orchestration_v2_projection_runs.thread_id = excluded.thread_id
+                            AND json_extract(orchestration_v2_projection_runs.payload_json, '$.userMessageId') IS json_extract(excluded.payload_json, '$.userMessageId')
+                            THEN orchestration_v2_projection_runs.payload_json -> '$.routingCoordinator' END))`,
+                          "$.delegatedCompletion",
+                        ),
                         "$.restartCancelledBackgroundWork",
                       ),
                       "$.explicitQueue",

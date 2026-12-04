@@ -41,6 +41,7 @@ export interface ThreadPolicyPin {
   readonly supportsRelatedWorkInterrupts: boolean;
   readonly supportsInitialRelatedWork: boolean;
   readonly supportsApprovals?: boolean;
+  readonly supportsReplacementRouting?: boolean;
   readonly supportsContinuationApprovals?: boolean;
   readonly isCurrent: () => boolean;
   readonly routing?: {
@@ -94,6 +95,7 @@ interface ThreadKindDeclaration {
   readonly supportsRelatedWorkInterrupts: boolean;
   readonly supportsInitialRelatedWork: boolean;
   readonly supportsApprovals: boolean;
+  readonly supportsReplacementRouting: boolean;
   readonly supportsContinuationApprovals: boolean;
   readonly supportsRoutingSource: boolean;
 }
@@ -358,6 +360,7 @@ const resolveBuiltin = Effect.fn("ThreadPolicyRegistry.resolveBuiltin")(function
     supportsRelatedWorkInterrupts: false,
     supportsInitialRelatedWork: false,
     supportsApprovals: false,
+    supportsReplacementRouting: false,
     supportsContinuationApprovals: false,
     isCurrent: () => true,
   });
@@ -463,6 +466,9 @@ const make = Effect.gen(function* () {
                     ),
                   isDecisionValid: (decision) =>
                     (decision.type !== "needs-approval" || supportsApprovals) &&
+                    (declared.supportsReplacementRouting ||
+                      (decision.type !== "replace" &&
+                        !(decision.type === "needs-approval" && decision.replacement))) &&
                     !requestsUnsupportedWork(
                       decision,
                       supportsRelatedWork,
@@ -559,6 +565,7 @@ const make = Effect.gen(function* () {
       supportsRelatedWorkInterrupts,
       supportsInitialRelatedWork,
       supportsApprovals,
+      supportsReplacementRouting: declared.supportsReplacementRouting,
       supportsContinuationApprovals,
       isCurrent: registration.isCurrent,
       ...(routing === undefined ? {} : { routing }),
@@ -595,6 +602,7 @@ const make = Effect.gen(function* () {
               supportsApprovals: release.format >= 13,
               supportsContinuationApprovals: release.format >= 14,
               supportsRoutingSource: release.format >= 15,
+              supportsReplacementRouting: release.format >= 21,
               declaration: copyDeclaration(declaration),
             }),
           );

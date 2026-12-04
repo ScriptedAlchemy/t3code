@@ -775,7 +775,7 @@ export const layer: Layer.Layer<
       if (run === undefined) {
         return yield* new ProviderTurnStartError({ runId, cause: `Run ${runId} was not found.` });
       }
-      if (run.status !== "starting") {
+      if (run.status !== "starting" || run.routingCoordinator !== undefined) {
         return;
       }
       captureStartingRun(run);

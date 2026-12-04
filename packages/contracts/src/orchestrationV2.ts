@@ -877,6 +877,15 @@ export const OrchestrationV2Run = Schema.Struct({
   usageLimitContinuationOfRunId: Schema.optional(RunId),
   delegatedTaskId: Schema.optional(NodeId),
   policyWork: Schema.optionalKey(ThreadPolicyRunWork),
+  /** The host runs this message by delegating its execution to this exact child. */
+  routingCoordinator: Schema.optionalKey(
+    Schema.Struct({
+      owner: ThreadPolicyWorkOwner,
+      taskId: NodeId,
+      childThreadId: ThreadId,
+      childRunId: RunId,
+    }),
+  ),
   workStartedAt: Schema.optional(Schema.DateTimeUtc),
   restartCancelledBackgroundWork: Schema.optional(
     Schema.Array(OrchestrationV2RestartCancelledBackgroundWork),
