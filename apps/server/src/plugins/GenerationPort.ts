@@ -9,6 +9,7 @@ import {
 } from "@t3tools/plugin-api/feature-generation";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -209,14 +210,20 @@ const make = Effect.gen(function* () {
             const store = projections.value;
             const readError = () =>
               new FeatureGenerationError({ code: "internal", retryable: true });
-            const thread = yield* store.getThreadShell(threadId).pipe(Effect.mapError(readError));
-            if (!thread || thread.projectId !== projectId || thread.deletedAt !== null)
-              return yield* new FeatureGenerationError({ code: "stale", retryable: false });
+            const readThread = Effect.fn("GenerationPort.readClaimedThread")(function* () {
+              const thread = yield* store.getThreadShell(threadId).pipe(Effect.mapError(readError));
+              if (!thread || thread.projectId !== projectId || thread.deletedAt !== null)
+                return yield* new FeatureGenerationError({ code: "stale", retryable: false });
+              return thread;
+            });
+            const thread = yield* readThread();
+            let workspaceRoot: string | undefined;
             if (input.workspaceFiles && Option.isSome(projects) && Option.isSome(vcs)) {
               const project = yield* projects.value.get(projectId).pipe(Effect.mapError(readError));
               if (Option.isNone(project))
                 return yield* new FeatureGenerationError({ code: "stale", retryable: false });
               const cwd = thread.worktreePath ?? project.value.workspaceRoot;
+              workspaceRoot = cwd;
               let files = input.workspaceFiles;
               if (input.policy.tools === "read-only") {
                 // This tool uses a bounded structured reply. The host verifies every selected
@@ -296,6 +303,22 @@ const make = Effect.gen(function* () {
                   prompt +
                   "\n\nRecent thread messages (JSON lines):\n" +
                   selected.reverse().join("\n");
+            }
+            // Context acquisition can outlive a deletion, move or workspace switch. Validate
+            // the same source again immediately before its contents leave the host.
+            const latest = yield* readThread();
+            if (
+              !Equal.equals(latest.updatedAt, thread.updatedAt) &&
+              input.policy.history === "thread"
+            )
+              return yield* new FeatureGenerationError({ code: "stale", retryable: false });
+            if (workspaceRoot !== undefined && Option.isSome(projects)) {
+              const project = yield* projects.value.get(projectId).pipe(Effect.mapError(readError));
+              if (
+                Option.isNone(project) ||
+                (latest.worktreePath ?? project.value.workspaceRoot) !== workspaceRoot
+              )
+                return yield* new FeatureGenerationError({ code: "stale", retryable: false });
             }
             yield* assertCurrent();
           }
