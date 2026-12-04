@@ -763,6 +763,7 @@ const WindowsPackagedPayloadValidationReason = Schema.Literals([
   "resource-monitor-missing",
   "wsl-runtime-missing",
   "wsl-runtime-invalid",
+  "compile-cache-invalid",
   "file-limit-exceeded",
 ]);
 
@@ -773,6 +774,7 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
     packagedAppDir: Schema.String,
     missingFiles: Schema.optionalKey(Schema.Array(Schema.String)),
     fileCount: Schema.optionalKey(Schema.Int),
+    cacheFileCount: Schema.optionalKey(Schema.Int),
     payloadPaths: Schema.optionalKey(Schema.Array(Schema.String)),
     fileLimit: Schema.optionalKey(Schema.Int),
     cause: Schema.optionalKey(Schema.Defect()),
@@ -780,11 +782,14 @@ export class WindowsPackagedPayloadValidationError extends Schema.TaggedError<Wi
 ) {
   override get message(): string {
     if (this.reason === "file-limit-exceeded") {
-      const summary = `Windows packaged payload contains ${String(this.fileCount)} files; expected at most ${String(this.fileLimit)}.`;
+      const summary = `Windows packaged payload contains ${(this.fileCount ?? 0) - (this.cacheFileCount ?? 0)} files excluding ${this.cacheFileCount ?? 0} prepared cache files; expected at most ${this.fileLimit}.`;
       const paths = this.payloadPaths ?? [];
       return paths.length === 0
         ? summary
         : [summary, `Payload paths (${paths.length} of ${this.fileCount}):`, ...paths].join("\n");
+    }
+    if (this.reason === "compile-cache-invalid") {
+      return `Invalid Windows prepared compile cache: ${this.cause instanceof Error ? this.cause.message : String(this.cause)}`;
     }
     if (this.reason === "unpacked-native-missing") {
       return `Windows server sidecar is missing ${String(this.missingFiles?.length ?? 0)} unpacked native files.`;
@@ -3420,6 +3425,73 @@ export const verifyWindowsPackagedRuntime = Effect.fn(
   yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose });
 });
 
+// The native afterPack hook emits one V8 bytecode file per warmed server module.
+const MAX_WINDOWS_CACHE_MODULES = 64;
+const decodeWindowsCacheManifest = Schema.decodeSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      format: Schema.Literal(1),
+      runtime: Schema.NonEmptyString,
+      entries: Schema.Array(
+        Schema.Struct({
+          file: Schema.String.check(Schema.isPattern(/^[a-f0-9]{8}$/)),
+          module: Schema.String.check(
+            Schema.isPattern(/^server\.asar\/apps\/server\/dist\/[a-zA-Z0-9_.-]+\.mjs$/),
+          ),
+        }),
+      ).check(Schema.isMinLength(1), Schema.isMaxLength(MAX_WINDOWS_CACHE_MODULES)),
+    }),
+  ),
+);
+
+const countWindowsCacheFiles = Effect.fn("desktopArtifact.countWindowsCacheFiles")(function* (
+  packagedAppDir: string,
+  asarPath: string,
+  arch: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const cache = path.join(packagedAppDir, "resources", "server-compile-cache");
+  if (!(yield* fs.exists(cache))) return 0;
+  return yield* Effect.tryPromise({
+    try: async () => {
+      const files = await NodeFSP.readdir(cache, { withFileTypes: true });
+      if (
+        !(await NodeFSP.lstat(cache)).isDirectory() ||
+        files.length > MAX_WINDOWS_CACHE_MODULES + 1 ||
+        files.some((file) => !file.isFile())
+      ) {
+        throw new Error("Expected a flat cache with at most 64 bytecode files and one manifest.");
+      }
+      const manifest = decodeWindowsCacheManifest(
+        await NodeFSP.readFile(path.join(cache, "manifest.json"), "utf8"),
+      );
+      if (!manifest.runtime.includes(`-win32-${arch}-`))
+        throw new Error("Unexpected cache target.");
+      const expected = new Set(["manifest.json"]);
+      const modules = new Set<string>();
+      for (const entry of manifest.entries) {
+        if (expected.has(entry.file) || modules.has(entry.module))
+          throw new Error("Duplicate cache manifest entry.");
+        const archived = statFile(asarPath, path.join(...entry.module.split("/").slice(1)), false);
+        if (!("size" in archived) || archived.unpacked)
+          throw new Error(`Missing packed module ${entry.module}.`);
+        expected.add(entry.file);
+        modules.add(entry.module);
+      }
+      if (files.length !== expected.size || files.some((file) => !expected.has(file.name)))
+        throw new Error("Cache files differ from the manifest.");
+      return files.length;
+    },
+    catch: (cause) =>
+      new WindowsPackagedPayloadValidationError({
+        reason: "compile-cache-invalid",
+        packagedAppDir,
+        cause,
+      }),
+  });
+});
+
 export const validateWindowsPackagedPayload = Effect.fn(
   "desktopArtifact.validateWindowsPackagedPayload",
 )(function* (input: {
@@ -3621,11 +3693,13 @@ export const validateWindowsPackagedPayload = Effect.fn(
   }
 
   const { count: fileCount, paths: payloadPaths } = yield* inspectPayloadFiles(packagedAppDir);
-  if (fileCount > fileLimit) {
+  const cacheFileCount = yield* countWindowsCacheFiles(packagedAppDir, asarPath, input.targetArch);
+  if (fileCount - cacheFileCount > fileLimit) {
     return yield* new WindowsPackagedPayloadValidationError({
       reason: "file-limit-exceeded",
       packagedAppDir,
       payloadPaths,
+      cacheFileCount,
       fileCount,
       fileLimit,
     });
@@ -3639,7 +3713,7 @@ export const validateWindowsPackagedPayload = Effect.fn(
   });
 
   yield* Effect.log(
-    `[desktop-artifact] Validated Windows payload (${String(fileCount)} files, ${String(unpackedFiles.length)} sidecar natives).`,
+    `[desktop-artifact] Validated Windows payload (${String(fileCount)} files, ${cacheFileCount} prepared cache files, ${String(unpackedFiles.length)} sidecar natives).`,
   );
   return { packagedAppDir, fileCount, unpackedFiles } as const;
 });
