@@ -1019,6 +1019,10 @@ const TextGeneratorBaseUrl = TrimmedNonEmptyString.check(
 
 /** A model API that only generates text. Its key shares the id namespace with provider instances. */
 export const TextGeneratorConfig = Schema.Struct({
+  /** User-authored instructions for feature requests which explicitly opt in. */
+  featureInstructions: Schema.optionalKey(
+    Schema.String.check(Schema.isTrimmed(), Schema.isNonEmpty(), Schema.isMaxLength(4096)),
+  ),
   kind: TextGeneratorKind,
   label: Schema.optional(TrimmedNonEmptyString),
   baseUrl: TextGeneratorBaseUrl,
