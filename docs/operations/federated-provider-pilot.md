@@ -174,6 +174,7 @@ vp test run --config test/follow-ui.vite.config.ts
 ```
 
 The packaged Linux workflow selects Follow alongside the composer fixtures with `composer-plugin-smoke-selection.ts --follow` and runs `smoke-desktop-app.ts --federated-provider-fixture --follow-plugin`. Its isolated conformance provider emits real file, diff, and command events into orchestration. The packaged client must load Follow's emitted JavaScript and CSS, retain inspected content while newer work arrives, hydrate an omitted diff, resume to the latest command, and attach context without sending or replacing the draft. Screenshots and `follow-workspace.json` are retained in the packaged federation artifact. This proof uses synthetic workspace data and no model account.
+
 ### Deployment-owned selection without a rebuild
 
 A deployment that serves the web build but cannot rebuild it can select UI plugins by editing the served `index.html`. Add one link to the document `<head>` whose `href` is a same-origin JSON document holding the same selection that `T3CODE_UI_PLUGINS` would otherwise bake in:
