@@ -24,7 +24,7 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - runner: macos-26
+          - runner: macos-15
             platform: mac
             arch: arm64
             rust: aarch64-apple-darwin
@@ -47,6 +47,15 @@ jobs:
           git fetch --no-tags --depth=1 origin "$GITHUB_SHA"
           git sparse-checkout set --no-cone '/*' '!/.repos/' '!/apps/mobile/modules/t3-terminal/Vendor/**/*.a'
           git -c checkout.workers=0 checkout --detach FETCH_HEAD
+      - name: Select Xcode 26 for the Apple Speech helper
+        if: runner.os == 'macOS'
+        run: |
+          export DEVELOPER_DIR=/Applications/Xcode_26.3.app/Contents/Developer
+          xcodebuild -version
+          sdk=$(xcrun --sdk macosx --show-sdk-version)
+          printf 'Selected macOS SDK %s\n' "$sdk"
+          [[ ${sdk%%.*} -ge 26 ]]
+          printf 'DEVELOPER_DIR=%s\n' "$DEVELOPER_DIR" >> "$GITHUB_ENV"
       - uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
