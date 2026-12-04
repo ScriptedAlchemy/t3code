@@ -1,0 +1,133 @@
+.layout-U1A4Nv, .diff-tEVPDR {
+  flex: 1;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+}
+
+.layout-U1A4Nv {
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.panel-aUzojD {
+  overscroll-behavior: contain;
+  border-bottom: 1px solid var(--border);
+  background: var(--background);
+  min-height: 0;
+  max-height: 44vh;
+  color: var(--foreground);
+  flex: 0 auto;
+  grid-template-columns: minmax(0, 1fr);
+  grid-auto-rows: max-content;
+  gap: .625rem;
+  padding: .625rem 1rem;
+  font-size: .8125rem;
+  display: grid;
+  overflow: auto;
+}
+
+.header-h6kHkR, .actions-pbK6cV {
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .4rem;
+  display: flex;
+}
+
+.header-h6kHkR {
+  justify-content: space-between;
+}
+
+.header-h6kHkR h2 {
+  margin: 0;
+  font-size: .875rem;
+  font-weight: 600;
+}
+
+.actions-pbK6cV button, .references-xOysbU button {
+  border: 1px solid var(--border);
+  background: var(--background);
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+  border-radius: .375rem;
+  padding: .3rem .55rem;
+}
+
+.actions-pbK6cV button:hover, .references-xOysbU button:hover, .actions-pbK6cV button[aria-pressed="true"] {
+  background: var(--muted);
+}
+
+.actions-pbK6cV button[aria-pressed="true"] {
+  border-color: var(--ring);
+}
+
+.panel-aUzojD :is(button, summary, .diagram-X2KOVG):focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: -2px;
+}
+
+.note-kJOsp4 {
+  color: var(--muted-foreground);
+  margin: 0;
+}
+
+.diagram-X2KOVG {
+  border: 1px solid var(--border);
+  border-radius: .375rem;
+  min-width: 0;
+  overflow: auto;
+}
+
+.stage-uUpoq2 {
+  margin-inline: auto;
+  position: relative;
+}
+
+.diagram-X2KOVG img {
+  width: 100%;
+  height: auto;
+  display: block;
+}
+
+.target-ZM_RBi {
+  cursor: pointer;
+  background: none;
+  border: 0;
+  border-radius: .5rem;
+  padding: 0;
+  position: absolute;
+}
+
+.target-ZM_RBi:hover, .target-ZM_RBi:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 1px;
+}
+
+.panel-aUzojD summary {
+  cursor: pointer;
+  width: fit-content;
+}
+
+.references-xOysbU {
+  gap: .25rem;
+  margin: .375rem 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+}
+
+.references-xOysbU button {
+  text-align: start;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: .375rem;
+  max-width: 100%;
+  display: flex;
+}
+
+.references-xOysbU code {
+  color: var(--muted-foreground);
+  overflow-wrap: anywhere;
+}
+
