@@ -5,6 +5,7 @@ const { getDefaultConfig } = require("expo/metro-config");
 const { withUniwindConfig } = require("uniwind/metro");
 const { withModuleFederation } = require("@module-federation/metro");
 const { nativeShares } = require("./federation.config.cjs");
+const { withExpoFederation } = require("./metro-federation.cjs");
 const extraThemes = require("./generated-uniwind-theme-names.json");
 
 /** @type {import("expo/metro-config").MetroConfig} */
@@ -129,7 +130,7 @@ module.exports = Promise.all([generateMobileThirdPartyLicenses(), prepareStreamS
       );
     }
     global.__METRO_FEDERATION_ORIGINAL_ENTRY_PATH = path.join(__dirname, "index.js");
-    return withModuleFederation(
+    const federated = withModuleFederation(
       styled,
       {
         name: "t3_mobile",
@@ -149,5 +150,11 @@ module.exports = Promise.all([generateMobileThirdPartyLicenses(), prepareStreamS
         },
       },
     );
+    return process.argv[2] === "start"
+      ? withExpoFederation(federated, {
+          entryFile: path.resolve(__dirname, require("./package.json").main),
+          hostEntryFile: global.__METRO_FEDERATION_HOST_ENTRY_PATH,
+        })
+      : federated;
   },
 );

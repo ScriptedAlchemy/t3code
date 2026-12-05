@@ -55,7 +55,7 @@ jobs:
       - name: Verify public native admission and page lifecycle
         working-directory: apps/mobile
         run: |
-          vp test run --project unit src/federation plugins/withNativeFederation.test.mjs
+          vp test run --project unit src/federation plugins/withNativeFederation.test.mjs metro-federation.test.mjs
           vp test run --project unit src/reactCompilerCoverage.test.ts -t 'compiles src/(federation/|App.tsx|Stack.tsx|features/threads/ThreadComposer.tsx|features/settings/SettingsRouteScreen.tsx)'
           vp exec effect-tsgo tsrs --noEmit
       - name: Verify native release and shared-runtime contracts

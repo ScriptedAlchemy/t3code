@@ -105,6 +105,10 @@ run(
 const hostCode = NodeFS.readFileSync(hostBundle, "utf8");
 NodeAssert.ok(hostCode.includes("t3_mobile"));
 NodeAssert.ok(hostCode.includes("__NATIVE__"));
+NodeAssert.ok(
+  hostCode.includes(JSON.stringify(selection)),
+  "The selected native release configuration must be retained in the production host bundle.",
+);
 NodeAssert.ok(!hostCode.includes("Native extension nested bundle resolved"));
 run(hermesc, ["-emit-binary", "-O", "-out", `${hostBundle}.hbc`, hostBundle]);
 
