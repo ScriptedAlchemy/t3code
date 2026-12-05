@@ -133,7 +133,8 @@ jobs:
           execFileSync('xcrun', ['simctl', 'bootstatus', udid, '-b'], { stdio: 'inherit' });
           JS
       - name: Install the prepared T3 Code dev client on the owned simulator
-        timeout-minutes: 5
+        # Cold simulator discovery and fingerprint validation can consume the first five minutes.
+        timeout-minutes: 10
         env:
           T3_FEDERATION_SIMULATOR: ${{ steps.simulator.outputs.udid }}
         run: |

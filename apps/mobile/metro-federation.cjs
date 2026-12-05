@@ -1,3 +1,4 @@
+const fs = require("node:fs");
 const path = require("node:path");
 const { createRequire } = require("node:module");
 
@@ -8,6 +9,33 @@ const { withExpoSerializers } = expoRequire(
 
 const urlPath = (root, file) => `/${path.relative(root, file).split(path.sep).join("/")}`;
 const withoutExtension = (file) => file.slice(0, -path.posix.extname(file).length);
+
+function withUniwindFederation(config, styledResolver) {
+  const uniwindPrefix = `${path.dirname(fs.realpathSync(require.resolve("uniwind/package.json")))}${path.sep}`;
+  const isUniwindOrigin = (origin) => {
+    if (origin.startsWith(uniwindPrefix)) return true;
+    if (!origin.includes(`${path.sep}node_modules${path.sep}uniwind${path.sep}`)) return false;
+    try {
+      return fs.realpathSync(origin).startsWith(uniwindPrefix);
+    } catch {
+      return false;
+    }
+  };
+  const resolve = config.resolver.resolveRequest;
+  return {
+    ...config,
+    resolver: {
+      ...config.resolver,
+      resolveRequest(context, moduleName, platform) {
+        // The shared provider is Uniwind's wrapper. Its implementation must read the underlying RN,
+        // not re-enter its own shared registry before that provider has finished initializing.
+        if (moduleName === "react-native" && isUniwindOrigin(context.originModulePath))
+          return styledResolver(context, moduleName, platform);
+        return resolve(context, moduleName, platform);
+      },
+    },
+  };
+}
 
 function withExpoFederation(config, { entryFile, hostEntryFile }) {
   const entryPath = urlPath(config.server.unstable_serverRoot ?? config.projectRoot, entryFile);
@@ -41,4 +69,4 @@ function withExpoFederation(config, { entryFile, hostEntryFile }) {
   return withExpoSerializers(config);
 }
 
-module.exports = { withExpoFederation };
+module.exports = { withExpoFederation, withUniwindFederation };
