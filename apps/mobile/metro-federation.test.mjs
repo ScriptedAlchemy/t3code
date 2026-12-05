@@ -15,6 +15,7 @@ const fromNativePreset = NodeModule.createRequire(
   fromExpoPreset.resolve("@react-native/babel-preset"),
 );
 const commonjs = fromNativePreset.resolve("@babel/plugin-transform-modules-commonjs");
+const typescript = fromNativePreset.resolve("@babel/plugin-transform-typescript");
 const metroRoot = NodePath.dirname(require.resolve("metro/package.json"));
 const Server = require(NodePath.join(metroRoot, "src/Server.js")).default;
 const HmrServer = require(NodePath.join(metroRoot, "src/HmrServer.js")).default;
@@ -281,6 +282,117 @@ describe("Expo federation development bundles", () => {
       expect(() =>
         resolveDependency(`${serverRoot}/.`, { name: "./[metro-project]/unrelated" }, platform),
       ).toThrow("Unresolved Metro entry ./[metro-project]/unrelated");
+    },
+  );
+
+  it.each(["android", "ios"])(
+    "loads external %s artifacts without registering them with the host Expo HMR client",
+    async (platform) => {
+      const config = federatedConfig();
+      const expoRoot = NodePath.dirname(require.resolve("expo/package.json"));
+      const loaderPath = require.resolve("expo/src/async-require/loadBundle.ts");
+      const hmrPath = require.resolve("expo/src/async-require/hmr.ts");
+      const adapterPath = NodePath.join(projectRoot, "src/federation/expoHmrClient.ts");
+      const origin = "http://127.0.0.1:38313";
+      const hostBundle = `${origin}/apps/mobile/index.ts.bundle?platform=${platform}&hot=false`;
+      const remoteContainer = `http://127.0.0.1:41234/t3_native_contract.bundle?platform=${platform}&dev=true`;
+      const remoteChunk = `http://127.0.0.1:41234/exposed/native.bundle?x=a%2Fb`;
+      const localChunk = `/apps/mobile/async-screen.bundle?platform=${platform}&modulesOnly=true&runModule=false`;
+      const loaded = [];
+      const registrations = [];
+      class HmrTransport {
+        constructor(url) {
+          expect(url).toBe(`${origin}/hot`);
+        }
+        on() {}
+        enable() {}
+        disable() {}
+        isEnabled() {
+          return false;
+        }
+        hasPendingUpdates() {
+          return false;
+        }
+        send(value) {
+          const message = JSON.parse(value);
+          if (message.type === "register-entrypoints") registrations.push(...message.entryPoints);
+        }
+      }
+      const resolveBase = (context, name) => {
+        if (!name.startsWith(".")) return { type: "sourceFile", filePath: require.resolve(name) };
+        const base = NodePath.resolve(NodePath.dirname(context.originModulePath), name);
+        const filePath = [".native.js", ".js", ".native.ts", ".ts", ""]
+          .map((extension) => `${base}${extension}`)
+          .find((candidate) => NodeFS.existsSync(candidate));
+        if (!filePath) throw new Error(`Missing Expo fixture dependency: ${name}`);
+        return { type: "sourceFile", filePath };
+      };
+      const resolveFrom = (originModulePath, name) =>
+        config.resolver.resolveRequest(
+          { originModulePath, resolveRequest: resolveBase },
+          name,
+          platform,
+        ).filePath;
+      const modules = new Map();
+      const context = NodeVM.createContext({
+        URL,
+        process: { env: { NODE_ENV: "development", EXPO_OS: platform } },
+      });
+      const loadModule = (filename) => {
+        if (modules.has(filename)) return modules.get(filename).exports;
+        const { code } = transformSync(NodeFS.readFileSync(filename, "utf8"), {
+          filename,
+          configFile: false,
+          babelrc: false,
+          plugins: [typescript, commonjs],
+        });
+        const module = { exports: {} };
+        modules.set(filename, module);
+        const evaluate = NodeVM.runInContext(
+          `(function(require,module,exports){${code}\n})`,
+          context,
+          { filename },
+        );
+        evaluate(
+          (name) => {
+            if (name === "@expo/metro/metro-runtime/modules/HMRClient") return HmrTransport;
+            if (name === "pretty-format") return { plugins: {}, default: () => "" };
+            if (name === "react-native/unstable-internals-do-not-use")
+              return {
+                NativeSourceCode: { getConstants: () => ({ scriptURL: hostBundle }) },
+              };
+            if (name === "./hmrUtils") return { getFullBundlerUrl: () => hostBundle };
+            if (filename === loaderPath && name === "./fetchThenEval")
+              return {
+                fetchThenEvalAsync: async (url) => {
+                  loaded.push(url);
+                },
+              };
+            return loadModule(resolveFrom(filename, name));
+          },
+          module,
+          module.exports,
+        );
+        return module.exports;
+      };
+      const hmr = loadModule(hmrPath).default;
+      hmr.setup(platform, "index.bundle", "127.0.0.1", 38313, false, "http");
+      const { loadBundleAsync } = loadModule(loaderPath);
+      await loadBundleAsync(remoteContainer);
+      await loadBundleAsync(localChunk);
+      await loadBundleAsync(remoteChunk);
+      expect(loaded).toEqual([remoteContainer, `${origin}${localChunk}`, remoteChunk]);
+      expect(registrations).toEqual([hostBundle, `${origin}${localChunk}`]);
+      for (const loader of [
+        NodePath.join(expoRoot, "src/async-require/loadBundle.ts"),
+        NodePath.join(expoRoot, "build/async-require/loadBundle.js"),
+      ]) {
+        expect(resolveFrom(loader, "./hmr")).toBe(adapterPath);
+      }
+      expect(resolveFrom(adapterPath, "expo/src/async-require/hmr.ts")).toBe(hmrPath);
+      expect(resolveFrom(NodePath.join(expoRoot, "build/async-require/setupHMR.js"), "./hmr")).toBe(
+        hmrPath,
+      );
     },
   );
 

@@ -46,10 +46,19 @@ function withExpoFederation(config, { entryFile, hostEntryFile }) {
       `.${entry}`,
     ]),
   );
+  const expoRoot = path.dirname(require.resolve("expo/package.json"));
+  const expoBundleLoaders = new Set([
+    path.join(expoRoot, "src/async-require/loadBundle.ts"),
+    path.join(expoRoot, "build/async-require/loadBundle.js"),
+  ]);
+  const expoHmrClient = require.resolve("./src/federation/expoHmrClient.ts");
   const resolve = config.resolver.resolveRequest;
   config.resolver = {
     ...config.resolver,
     resolveRequest(context, moduleName, platform) {
+      // Expo's loader uses its own HMR client, bypassing MF's patch of React Native's client.
+      if (moduleName === "./hmr" && expoBundleLoaders.has(context.originModulePath))
+        return { type: "sourceFile", filePath: expoHmrClient };
       // HTTP decodes [metro-project] before resolution, but HMR passes it through from serverRoot.
       // Keep the exact generated host alias on MF's resolver so it registers the same virtual graph.
       return resolve(context, hostAliases.get(moduleName) ?? moduleName, platform);

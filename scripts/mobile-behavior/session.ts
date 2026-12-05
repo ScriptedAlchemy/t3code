@@ -10,6 +10,7 @@ import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import type { ThreadId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
 import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -244,91 +245,100 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
       240_000,
     )
     .pipe(Effect.retry({ times: 2 }));
-  yield* Console.error("The native client opened; waiting for its behavior probe...");
   let lastProbeFailure: string | null = null;
   let lastProbeResult: unknown = null;
-  const probeDeadline = (yield* Clock.currentTimeMillis) + 240_000;
-  for (let attempt = 0; ; attempt++) {
-    const loaded = yield* device.evaluate("typeof __t3Behavior").pipe(
-      Effect.catch((error) =>
-        Effect.sync(() => {
-          lastProbeFailure = error.message;
-          return "";
-        }),
-      ),
-    );
-    lastProbeResult = loaded;
-    if (loaded === "object") break;
-    if ((yield* Clock.currentTimeMillis) >= probeDeadline) {
-      const fs = yield* FileSystem.FileSystem;
-      const diagnostics = NodePath.join(options.out, "evidence");
-      yield* fs.makeDirectory(diagnostics, { recursive: true }).pipe(Effect.ignore);
-      yield* fs
-        .writeFileString(
-          NodePath.join(diagnostics, "startup-error.txt"),
-          [
-            `Platform: ${platform}`,
-            `Metro: ${metro}`,
-            `Last inspector result: ${String(lastProbeResult)}`,
-            `Last failure: ${lastProbeFailure ?? "none"}`,
-          ].join("\n"),
-        )
-        .pipe(Effect.ignore);
-      yield* device.run(["snapshot", "--json"], 15_000).pipe(
-        Effect.flatMap((snapshot) =>
-          fs.writeFileString(NodePath.join(diagnostics, "startup-snapshot.json"), snapshot),
+  const diagnostics = NodePath.join(options.out, "evidence");
+  return yield* Effect.gen(function* () {
+    yield* Console.error("The native client opened; waiting for its behavior probe...");
+    const probeDeadline = (yield* Clock.currentTimeMillis) + 240_000;
+    for (let attempt = 0; ; attempt++) {
+      const loaded = yield* device.evaluate("typeof __t3Behavior").pipe(
+        Effect.catch((error) =>
+          Effect.sync(() => {
+            lastProbeFailure = error.message;
+            return "";
+          }),
         ),
-        Effect.ignore,
       );
-      yield* device
-        .run(["screenshot", NodePath.join(diagnostics, "startup.png"), "--json"], 15_000)
-        .pipe(Effect.ignore);
-      return yield* new DeviceError({
-        message:
-          `The probe never loaded after the app bundle was ready. ` +
-          `Last inspector result: ${String(lastProbeResult)}; ` +
-          `last failure: ${lastProbeFailure ?? "none"}. See ${diagnostics}.`,
-      });
+      lastProbeResult = loaded;
+      if (loaded === "object") break;
+      if ((yield* Clock.currentTimeMillis) >= probeDeadline) {
+        return yield* new DeviceError({
+          message:
+            `The probe never loaded after the app bundle was ready. ` +
+            `Last inspector result: ${String(lastProbeResult)}; ` +
+            `last failure: ${lastProbeFailure ?? "none"}. See ${diagnostics}.`,
+        });
+      }
+      // iOS asks before a URL opens another app; busy hosts can miss the first accept.
+      if (platform === "ios" && attempt % 5 === 0)
+        yield* device.acceptOpenPrompt.pipe(Effect.ignore);
+      yield* Effect.sleep("2 seconds");
     }
-    // iOS asks before a URL opens another app; busy hosts can miss the first accept.
-    if (platform === "ios" && attempt % 5 === 0) yield* device.acceptOpenPrompt.pipe(Effect.ignore);
-    yield* Effect.sleep("2 seconds");
-  }
-  if (options.fold) yield* device.fold(options.fold);
-  const forget = (ids: ReadonlyArray<string>) =>
-    device
-      .evaluate(`__t3Behavior.forgetEnvironments(${JSON.stringify(ids)})`)
-      .pipe(Effect.andThen(Effect.sleep("3 seconds")));
-  const pair = Effect.gen(function* () {
-    const pairing = yield* env.pairingUrl();
-    yield* device.openUrl(
-      `${SCHEME}://connections/new?pairingUrl=${encodeURIComponent(pairing)}&autoConnect=1`,
-    );
-  });
-  yield* pair;
-  // Registered once pairing starts, so a stopped run never leaves its environment in the app.
-  yield* Effect.addFinalizer(() => forget([env.environmentId]).pipe(Effect.ignore));
-  const seeded = (state: ProbeState) => state.homeList !== null && longThread in state.threads;
-  // A busy pool simulator sometimes drops the first pairing link; a fresh credential retries it.
-  yield* device
-    .waitFor("the paired environment's threads on Home", seeded, 60_000)
-    .pipe(
-      Effect.catch(() =>
-        pair.pipe(
-          Effect.andThen(
-            device.waitFor("the paired environment's threads on Home", seeded, 60_000),
+    if (options.fold) yield* device.fold(options.fold);
+    const forget = (ids: ReadonlyArray<string>) =>
+      device
+        .evaluate(`__t3Behavior.forgetEnvironments(${JSON.stringify(ids)})`)
+        .pipe(Effect.andThen(Effect.sleep("3 seconds")));
+    const pair = Effect.gen(function* () {
+      const pairing = yield* env.pairingUrl();
+      yield* device.openUrl(
+        `${SCHEME}://connections/new?pairingUrl=${encodeURIComponent(pairing)}&autoConnect=1`,
+      );
+    });
+    yield* pair;
+    // Registered once pairing starts, so a stopped run never leaves its environment in the app.
+    yield* Effect.addFinalizer(() => forget([env.environmentId]).pipe(Effect.ignore));
+    const seeded = (state: ProbeState) => state.homeList !== null && longThread in state.threads;
+    // A busy pool simulator sometimes drops the first pairing link; a fresh credential retries it.
+    yield* device
+      .waitFor("the paired environment's threads on Home", seeded, 60_000)
+      .pipe(
+        Effect.catch(() =>
+          pair.pipe(
+            Effect.andThen(
+              device.waitFor("the paired environment's threads on Home", seeded, 60_000),
+            ),
           ),
         ),
-      ),
-    );
-  // Other saved environments keep cached threads (some stuck working) that skew status cases.
-  const others = (yield* device.state).environments.filter((id) => id !== env.environmentId);
-  if (others.length > 0 && !options.forgetOtherEnvironments)
-    return yield* new DeviceError({
-      message: `The app has ${others.length} other saved environment(s). Use a simulator with no other connections, or pass --forget-other-environments to remove them.`,
-    });
-  if (others.length > 0) yield* forget(others);
-  return { env, device, metro, longThread, longTitle, seeded };
+      );
+    // Other saved environments keep cached threads (some stuck working) that skew status cases.
+    const others = (yield* device.state).environments.filter((id) => id !== env.environmentId);
+    if (others.length > 0 && !options.forgetOtherEnvironments)
+      return yield* new DeviceError({
+        message: `The app has ${others.length} other saved environment(s). Use a simulator with no other connections, or pass --forget-other-environments to remove them.`,
+      });
+    if (others.length > 0) yield* forget(others);
+    return { env, device, metro, longThread, longTitle, seeded };
+  }).pipe(
+    Effect.onError((cause) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.makeDirectory(diagnostics, { recursive: true }).pipe(Effect.ignore);
+        yield* fs
+          .writeFileString(
+            NodePath.join(diagnostics, "startup-error.txt"),
+            [
+              `Platform: ${platform}`,
+              `Metro: ${metro}`,
+              `Last inspector result: ${String(lastProbeResult)}`,
+              `Last failure: ${lastProbeFailure ?? "none"}`,
+              `Startup failure: ${Cause.pretty(cause)}`,
+            ].join("\n"),
+          )
+          .pipe(Effect.ignore);
+        yield* device.run(["snapshot", "--json"], 15_000).pipe(
+          Effect.flatMap((snapshot) =>
+            fs.writeFileString(NodePath.join(diagnostics, "startup-snapshot.json"), snapshot),
+          ),
+          Effect.ignore,
+        );
+        yield* device
+          .run(["screenshot", NodePath.join(diagnostics, "startup.png"), "--json"], 15_000)
+          .pipe(Effect.ignore);
+      }).pipe(Effect.ignoreCause),
+    ),
+  );
 });
 
 export type Session = Effect.Success<ReturnType<typeof startSession>>;
