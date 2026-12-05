@@ -11,6 +11,7 @@ import {
   DeviceError,
   dismissAndroidDevMenu,
   evaluateInspector,
+  pressIosNavigationBack,
   type AxNode,
 } from "./device.ts";
 
@@ -224,6 +225,94 @@ it.effect("releases a pending native receipt on cancellation", () =>
       expect(inspector.closed()).toBe(true);
     }),
   ),
+);
+
+const iosBackFixture = (transform: (nodes: AxNode[]) => AxNode[] = (nodes) => nodes) => {
+  const nodes = transform([
+    {
+      ref: "e15",
+      identifier: "BackButton",
+      label: "Back",
+      type: "Button",
+      kind: "button",
+      enabled: true,
+      hittable: true,
+      rect: { x: 16, y: 62, width: 44, height: 44 },
+    },
+  ]);
+  const state = { route: "NativePluginPage", draft: "Keep the native draft.", presses: 0 };
+  const selectors: string[] = [];
+  const press = (selector: string) =>
+    Effect.sync(() => {
+      selectors.push(selector);
+      state.presses++;
+      state.route = "Thread";
+      return "";
+    });
+  return {
+    state,
+    selectors,
+    nodes: Effect.succeed(nodes),
+    press,
+    // The pinned driver reports this successful pop as unknown when both screens' Back chrome
+    // is identical. Retrying this action would pop the destination Thread as well.
+    back: press("@e15").pipe(
+      Effect.andThen(
+        Effect.fail(
+          new DeviceError({
+            message:
+              "back pressed the navigation bar back button, but its back buttons did not change. This is an unknown outcome.",
+          }),
+        ),
+      ),
+    ),
+  };
+};
+
+it.effect("presses iOS Back once when the destination preserves the same Back button", () =>
+  Effect.gen(function* () {
+    const device = iosBackFixture();
+    const before = yield* device.nodes;
+    yield* pressIosNavigationBack(device);
+    expect(device.state).toEqual({ route: "Thread", draft: "Keep the native draft.", presses: 1 });
+    expect(device.selectors).toEqual(["@e15"]);
+    expect(yield* device.nodes).toEqual(before);
+  }),
+);
+
+it.effect.each([
+  {
+    name: "a disabled Back button",
+    transform: (nodes: AxNode[]) => nodes.map((node) => ({ ...node, enabled: false })),
+  },
+  {
+    name: "a non-hittable Back button",
+    transform: (nodes: AxNode[]) => nodes.map((node) => ({ ...node, hittable: false })),
+  },
+  {
+    name: "a product Back lookalike",
+    transform: (nodes: AxNode[]) => nodes.map((node) => ({ ...node, identifier: "ProductBack" })),
+  },
+  {
+    name: "an unreferenced Back button",
+    transform: (nodes: AxNode[]) => nodes.map(({ ref: _ref, ...node }) => node),
+  },
+  {
+    name: "ambiguous Back buttons",
+    transform: (nodes: AxNode[]) => [...nodes, { ...nodes[0]!, ref: "e16" }],
+  },
+])("rejects $name without a native press", ({ transform }) =>
+  Effect.gen(function* () {
+    const device = iosBackFixture(transform);
+    const error = yield* pressIosNavigationBack(device).pipe(Effect.flip);
+    expect(error.message).toContain("Expected one enabled, hittable iOS navigation Back button");
+    expect(device.selectors).toEqual([]);
+    expect(device.state).toEqual({
+      route: "NativePluginPage",
+      draft: "Keep the native draft.",
+      presses: 0,
+    });
+  }),
 );
 
 const androidMenuFixture = (transform: (nodes: AxNode[]) => AxNode[] = (nodes) => nodes) => {

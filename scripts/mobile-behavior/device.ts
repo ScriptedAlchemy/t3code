@@ -176,6 +176,8 @@ export interface Recording {
 
 export interface AxNode {
   readonly ref?: string;
+  readonly identifier?: string;
+  readonly hittable?: boolean;
   readonly bundleId?: string;
   readonly visibleToUser?: boolean;
   readonly type?: string;
@@ -378,6 +380,26 @@ export function makeDevice(options: DeviceOptions) {
 }
 
 export type Device = ReturnType<typeof makeDevice>;
+
+/** The caller verifies the exact destination; identical Back chrome does not prove a failed pop. */
+export const pressIosNavigationBack = Effect.fn("device.pressIosNavigationBack")(function* (
+  device: Pick<Device, "nodes" | "press">,
+) {
+  const buttons = (yield* device.nodes).filter(
+    (node) =>
+      node.identifier === "BackButton" &&
+      node.label === "Back" &&
+      (node.type === "Button" || node.kind === "button") &&
+      node.enabled === true &&
+      node.hittable === true &&
+      node.ref !== undefined,
+  );
+  if (buttons.length !== 1)
+    return yield* new DeviceError({
+      message: `Expected one enabled, hittable iOS navigation Back button; observed ${buttons.length}.`,
+    });
+  yield* device.press(`@${buttons[0]!.ref}`);
+});
 
 export const dismissAndroidDevMenu = Effect.fn("device.dismissAndroidDevMenu")(function* (
   device: Pick<Device, "nodes" | "press">,

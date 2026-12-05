@@ -29,6 +29,7 @@ import {
   SCHEME,
   DeviceError,
   dismissAndroidDevMenu,
+  pressIosNavigationBack,
   type Device,
   type ProbeState,
 } from "./mobile-behavior/device.ts";
@@ -563,7 +564,7 @@ const main = Command.make(
     yield* device.waitFor("the native page after sheet Back", (state) =>
       isPage(state, "NativePluginPage", "notes"),
     );
-    yield* device.back;
+    yield* flags.platform === "ios" ? pressIosNavigationBack(device) : device.back;
     yield* device.waitFor(
       "Settings after native page Back",
       (state) => state.route?.name === "Settings",
@@ -604,7 +605,7 @@ const main = Command.make(
     const key = `${env.environmentId}:${longThread}`;
     const otherKey = `${env.environmentId}:${otherThread}`;
     let retained = assertDrafts(yield* capture("composer-tokens"), key, otherKey);
-    yield* device.back;
+    yield* flags.platform === "ios" ? pressIosNavigationBack(device) : device.back;
     yield* device.waitFor(
       "the native composer after page Back",
       (state) => state.route?.name === "Thread" && state.composer.draft === retained.text,
