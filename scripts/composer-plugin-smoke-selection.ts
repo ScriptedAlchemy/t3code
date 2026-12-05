@@ -26,7 +26,10 @@ export const packagedComposerSelection = (
 
 const command = Command.make(
   "composer-plugin-smoke-selection",
-  { follow: Flag.Boolean("follow"), intentPolicy: Flag.Boolean("intent-policy") },
+  {
+    follow: Flag.Boolean("follow").pipe(Flag.withDefault(false)),
+    intentPolicy: Flag.Boolean("intent-policy").pipe(Flag.withDefault(false)),
+  },
   ({ follow, intentPolicy }) =>
     Console.log(JSON.stringify(packagedComposerSelection(follow, intentPolicy))),
 );

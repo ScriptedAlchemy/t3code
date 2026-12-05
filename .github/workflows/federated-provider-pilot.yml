@@ -213,6 +213,7 @@ on:
       - scripts/smoke-desktop-app.ts
       - scripts/provider-plugin-smoke-selection.ts
       - scripts/composer-plugin-smoke-selection.ts
+      - scripts/composer-plugin-smoke-selection.test.ts
       - scripts/follow-plugin-smoke-selection.ts
       - scripts/stage-composer-federation.ts
       - scripts/stage-feature-federation.ts
@@ -538,7 +539,7 @@ jobs:
 
       - name: Test workspace ownership and third-party notices
         working-directory: scripts
-        run: vp test run --config ../vite.config.ts lib/third-party-licenses.test.ts lib/feature-resource-staging.test.ts plugin-artifact-staging.test.ts --maxWorkers=1
+        run: vp test run --config ../vite.config.ts lib/third-party-licenses.test.ts lib/feature-resource-staging.test.ts plugin-artifact-staging.test.ts composer-plugin-smoke-selection.test.ts --maxWorkers=1
 
       - name: Retain the original command after uncertain recovery
         working-directory: packages/plugin-thread-context
