@@ -91,8 +91,8 @@ jobs:
       - uses: ./.github/actions/setup-ci-deps
         with:
           install-args: --frozen-lockfile --filter @t3tools/mobile... --filter @t3tools/native-contract-fixture... --filter @t3tools/scripts... --filter t3...
-      - name: Verify native harness readiness
-        run: vp test run scripts/mobile-behavior/environment.test.ts
+      - name: Verify native harness readiness and simulator selection
+        run: vp test run scripts/mobile-behavior/environment.test.ts scripts/mobile-behavior/ios-simulator.test.ts
       - name: Expose the installed pnpm
         run: |
           pnpm_version="$(node --print "require('./package.json').packageManager.split('@').pop()")"
@@ -123,14 +123,9 @@ jobs:
           node --input-type=module <<'JS'
           import { execFileSync } from 'node:child_process';
           import { appendFileSync } from 'node:fs';
+          import { selectIosSimulator } from './scripts/mobile-behavior/ios-simulator.ts';
           const simctl = (...args) => execFileSync('xcrun', ['simctl', ...args], { encoding: 'utf8' }).trim();
-          const { runtimes } = JSON.parse(simctl('list', 'runtimes', '--json'));
-          const runtime = runtimes.filter((entry) => entry.isAvailable && entry.identifier.includes('.iOS-'))
-            .sort((a, b) => b.version.localeCompare(a.version, undefined, { numeric: true }))[0];
-          const { devicetypes } = JSON.parse(simctl('list', 'devicetypes', '--json'));
-          const phone = devicetypes.find((entry) => entry.name === 'iPhone 17 Pro')
-            ?? devicetypes.findLast((entry) => entry.productFamily === 'iPhone');
-          if (!runtime || !phone) throw new Error('This runner needs an available iOS runtime and iPhone device type.');
+          const { runtime, phone } = selectIosSimulator(JSON.parse(simctl('list', '--json')));
           const udid = simctl('create', `T3 federation ${process.env.GITHUB_RUN_ID}`, phone.identifier, runtime.identifier);
           if (!/^[0-9a-f-]{36}$/i.test(udid)) throw new Error('simctl did not return an owned simulator UDID.');
           appendFileSync(process.env.GITHUB_OUTPUT, `udid=${udid}\n`);
