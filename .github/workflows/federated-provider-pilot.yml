@@ -209,6 +209,7 @@ on:
       - scripts/package.json
       - scripts/tsconfig.json
       - scripts/lib/**
+      - scripts/browser/composer-layout.ts
       - scripts/build-desktop-artifact.ts
       - scripts/smoke-desktop-app.ts
       - scripts/provider-plugin-smoke-selection.ts

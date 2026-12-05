@@ -15,13 +15,18 @@ export function readComposerLayoutGeometry(targetId: string) {
     ),
   ).filter((item) => item.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
   if (!items.includes(target)) return false;
+  // Preview and remove buttons deliberately overlap inside each image tile.
+  const imageFrames = Array.from(
+    surface.querySelectorAll('[data-chat-composer-expanded-image="true"]'),
+  ).filter((frame) => frame.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
+  const groups = [...items, ...imageFrames];
   const elements = [
     ...Array.from(surface.querySelectorAll("button")).filter(
       (button) =>
-        !items.some((item) => item.contains(button)) &&
+        !groups.some((group) => group.contains(button)) &&
         button.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }),
     ),
-    ...items,
+    ...groups,
   ];
   if (elements.length < 4) return false;
   const bounds = elements.map((element) => {
@@ -44,8 +49,8 @@ export function readComposerLayoutGeometry(targetId: string) {
       ),
   );
   const surfaceBounds = surface.getBoundingClientRect();
-  const contained = items.every((item) => {
-    const rect = item.getBoundingClientRect();
+  const contained = groups.every((group) => {
+    const rect = group.getBoundingClientRect();
     return rect.left >= surfaceBounds.left - 1 && rect.right <= surfaceBounds.right + 1;
   });
   return !overlaps && contained ? { bounds, controlsDoNotOverlap: true } : false;

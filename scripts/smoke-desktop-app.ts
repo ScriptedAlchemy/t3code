@@ -37,7 +37,7 @@ import { readFeatureIndexSmokeEvidence } from "./lib/featureIndexSmokeEvidence.t
 import { runFeatureCompositionSmoke } from "./lib/featureCompositionSmoke.ts";
 import { runFollowWorkspaceSmoke } from "./lib/followWorkspaceSmoke.ts";
 import { runFeaturePolicyLifecycleSmoke } from "./lib/featurePolicyLifecycleSmoke.ts";
-import { readComposerLayoutGeometry } from "./lib/composer-layout.ts";
+import { readComposerLayoutGeometry } from "./browser/composer-layout.ts";
 
 import {
   acquireContextNotesArtifacts,
