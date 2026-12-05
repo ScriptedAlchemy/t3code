@@ -1,0 +1,122 @@
+import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
+import { NativePageHost } from "@t3tools/plugin-api/native";
+import type { NativePageEntry } from "@t3tools/plugin-api/native-registry";
+import {
+  decodeNativePageRouteParams,
+  nativePageRouteParams,
+  type NativePageRouteParams,
+  type NativePageTarget,
+} from "@t3tools/plugin-api/native-release";
+import { useGT } from "gt-react-native";
+import { useEffect, useState } from "react";
+import { View } from "react-native";
+
+import { RenderErrorBoundary } from "../components/RenderErrorBoundary";
+import { AppBar } from "../components/ui/AppBar";
+import { AppActivityIndicator } from "../components/ui/AppActivityIndicator";
+import { EmptyState } from "../components/ui/EmptyState";
+import { SheetCloseButton } from "../components/ui/SheetHeader";
+import { useBarOverlap } from "../components/ui/useBarInset";
+import { createNativeComposerTokenInserter } from "./composerTokens";
+import { currentNativePluginRegistry, useNativePluginPages } from "./nativePlugins";
+import { openNativePage } from "./navigation";
+import { createNativePageSession } from "./pageController";
+
+export function NativePluginRouteScreen({ route }: StaticScreenProps<NativePageRouteParams>) {
+  const gt = useGT();
+  const navigation = useNavigation();
+  const pages = useNativePluginPages();
+  const overlap = useBarOverlap();
+  let target: NativePageTarget | undefined;
+  try {
+    target = decodeNativePageRouteParams(route.params);
+  } catch {
+    target = undefined;
+  }
+  const entry =
+    target === undefined
+      ? undefined
+      : pages.find(
+          (page) =>
+            page.release.pluginId === target.pluginId && page.declaration.localId === target.pageId,
+        );
+  const back = () => navigation.goBack();
+  const targetKey = target ? JSON.stringify(nativePageRouteParams(target)) : "invalid";
+  const fallback = (
+    <EmptyState
+      title={gt("Extension unavailable")}
+      detail={gt("This extension cannot run on this device. Your saved view is preserved.")}
+    />
+  );
+  return (
+    <View className="flex-1 bg-screen">
+      <AppBar
+        title={entry?.declaration.title ?? gt("Extensions")}
+        leading={
+          entry?.declaration.presentation === "sheet" ? (
+            <SheetCloseButton onClose={back} />
+          ) : undefined
+        }
+      />
+      <View className="flex-1" style={{ marginTop: overlap }}>
+        {target && entry?.status === "available" && entry.page ? (
+          <RenderErrorBoundary
+            resetKeys={[entry.release.releaseId, targetKey]}
+            renderFallback={() => fallback}
+          >
+            <NativePageBody
+              key={targetKey + entry.release.releaseId}
+              entry={entry}
+              target={target}
+              back={back}
+            />
+          </RenderErrorBoundary>
+        ) : entry?.status === "loading" ? (
+          <AppActivityIndicator />
+        ) : (
+          fallback
+        )}
+      </View>
+    </View>
+  );
+}
+
+function NativePageBody(props: {
+  readonly entry: NativePageEntry;
+  readonly target: NativePageTarget;
+  readonly back: () => void;
+}) {
+  const [session, setSession] = useState<ReturnType<typeof createNativePageSession> | null>(null);
+  const { entry, target, back } = props;
+  // Owns the page's public controller and draft lease; StrictMode and native navigation revoke each mount independently.
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds and disposes the plugin's page lifetime to its host route.
+  useEffect(() => {
+    const registry = currentNativePluginRegistry();
+    const composer = createNativeComposerTokenInserter(target);
+    try {
+      const mounted = createNativePageSession({
+        entry,
+        target,
+        registry,
+        composer,
+        isCurrent: () => currentNativePluginRegistry() === registry,
+        open: (next, route) => openNativePage(next, route, route.parameters),
+        back,
+      });
+      // oxlint-disable-next-line react/set-state-in-effect -- Acquiring subscribed draft/page resources must happen after mount, with cleanup for each mounted lifetime.
+      setSession(mounted);
+      return () => mounted.dispose();
+    } catch {
+      composer.dispose();
+      registry.markUnavailable(entry.release.pluginId);
+    }
+  }, [entry, target, back]);
+  const Component = entry.page!.Component;
+  return session ? (
+    <NativePageHost controller={session.controller}>
+      <Component parameters={session.parameters} />
+    </NativePageHost>
+  ) : (
+    <AppActivityIndicator />
+  );
+}

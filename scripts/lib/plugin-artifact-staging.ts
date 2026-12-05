@@ -2,6 +2,8 @@
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
+import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
+import * as Effect from "effect/Effect";
 
 import {
   assertPluginArtifactPath,
@@ -10,10 +12,11 @@ import {
   type PluginArtifactInventory,
   type PluginArtifactLock,
 } from "@t3tools/plugin-api/artifacts";
-import { decodeFeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
-import { decodeProviderPluginSelection } from "@t3tools/plugin-api/release";
-import { decodeUiPluginSelection } from "@t3tools/plugin-api/ui-release";
-import { decodeSecretProviderPluginSelection } from "@t3tools/plugin-api/secret-provider-release";
+import {
+  prepareArtifactSelection,
+  selectedPluginReleases,
+  selectPluginEnvironment,
+} from "@t3tools/plugin-api/artifact-selection";
 
 import {
   ArtifactFiles,
@@ -145,29 +148,12 @@ export async function stageInstalledPluginWebArtifacts(
   );
   const store = new ArtifactFiles(root, lock, platform, architecture);
   try {
-    for (const release of selectedReleases(environment))
-      if (release.artifacts.web !== undefined) await store.stageWeb(release, publicRoot);
+    for (const release of selectedPluginReleases(selectPluginEnvironment(environment)))
+      if ("web" in release.artifacts && release.artifacts.web !== undefined)
+        await store.stageWeb(release, publicRoot);
   } finally {
     await store.close();
   }
-}
-
-function selectedReleases(
-  environment: Readonly<Record<string, string | undefined>>,
-): ArtifactRelease[] {
-  const releases: ArtifactRelease[] = [];
-  const selections = [
-    [environment.T3CODE_PROVIDER_PLUGINS, decodeProviderPluginSelection],
-    [environment.T3CODE_FEATURE_PLUGINS, decodeFeaturePluginSelection],
-    [environment.T3CODE_UI_PLUGINS, decodeUiPluginSelection],
-    [environment.T3CODE_SECRET_PROVIDER_PLUGINS, decodeSecretProviderPluginSelection],
-  ] as const;
-  for (const [configured, decode] of selections) {
-    if (!configured?.trim()) continue;
-    for (const { enabled, release } of decode(JSON.parse(configured)).plugins)
-      if (enabled) releases.push(release);
-  }
-  return releases;
 }
 
 export async function stageInstalledPluginStore(
@@ -184,11 +170,14 @@ export async function stageInstalledPluginStore(
   const lock = JSON.parse(
     configured || (await NodeFSP.readFile(NodePath.join(root, "lock.json"), "utf8")),
   );
+  const selection = await Effect.runPromise(
+    prepareArtifactSelection(environment, lock).pipe(Effect.provide(NodeCryptoLayer.layer)),
+  );
   for (const arch of architecture === "universal" ? ["x64", "arm64"] : [architecture]) {
     const source = new ArtifactFiles(root, lock, platform, arch);
     const target = new ArtifactFiles(destination, lock, platform, arch, root);
     try {
-      for (const release of selectedReleases(environment)) {
+      for (const release of selectedPluginReleases(selection.environment)) {
         await source.acquire(release);
         await target.acquire(release);
       }
@@ -198,4 +187,8 @@ export async function stageInstalledPluginStore(
     }
   }
   await NodeFSP.writeFile(NodePath.join(destination, "lock.json"), canonicalArtifactJson(lock));
+  await NodeFSP.writeFile(
+    NodePath.join(destination, "selection.json"),
+    canonicalArtifactJson(selection),
+  );
 }

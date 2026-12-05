@@ -1,0 +1,315 @@
+import {
+  ComposerContextId,
+  EnvironmentId,
+  ProjectId,
+  PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
+  ThreadId,
+  type PluginContextRecord,
+} from "@t3tools/contracts";
+import type { NativePluginScope } from "@t3tools/plugin-api/native-release";
+import { formatComposerContextReference } from "@t3tools/shared/composerContextReferences";
+import { describe, expect, it, vi } from "vite-plus/test";
+
+const atoms = vi.hoisted(() => new Map<string, unknown>());
+const subscriptions = vi.hoisted(() => new Map<string, Set<(value: unknown) => void>>());
+vi.mock("../state/atom-registry", () => ({
+  appAtomRegistry: {
+    get: (key: string) => atoms.get(key) ?? null,
+    subscribe: (key: string, listener: (value: unknown) => void) => {
+      const listeners = subscriptions.get(key) ?? new Set();
+      subscriptions.set(key, listeners);
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  },
+}));
+vi.mock("../state/threads", () => ({
+  environmentThreadShells: {
+    threadShellAtom: (scope: { environmentId: string; threadId: string }) =>
+      `thread:${scope.environmentId}:${scope.threadId}`,
+  },
+}));
+vi.mock("../state/projects", () => ({
+  environmentProjects: {
+    projectAtom: (scope: { environmentId: string; projectId: string }) =>
+      `project:${scope.environmentId}:${scope.projectId}`,
+  },
+}));
+vi.mock("../state/use-composer-drafts", () => ({
+  composerDraftsAtom: "drafts",
+  getComposerDraftSnapshot: vi.fn(),
+  insertComposerDraftContext: vi.fn(),
+}));
+vi.mock("../lib/uuid", () => ({ uuidv4: () => "native-token-1" }));
+
+import {
+  composerContextEditorTokens,
+  composerContextSendBlockReason,
+  composerMentionPath,
+  serializeComposerMessageForServer,
+} from "../lib/composerContext";
+import {
+  getComposerDraftSnapshot,
+  insertComposerDraftContext,
+  type ComposerDraft,
+} from "../state/use-composer-drafts";
+import { createNativeComposerTokenInserter } from "./composerTokens";
+
+const scope = {
+  environmentId: EnvironmentId.make("environment-a"),
+  projectId: ProjectId.make("project-a"),
+  threadId: ThreadId.make("thread-a"),
+};
+const threadKey = `thread:${scope.environmentId}:${scope.threadId}`;
+const projectKey = `project:${scope.environmentId}:${scope.projectId}`;
+const draftKey = `${scope.environmentId}:${scope.threadId}`;
+
+function replaceAtom(key: string, value: unknown) {
+  atoms.set(key, value);
+  for (const listener of subscriptions.get(key) ?? []) listener(value);
+}
+
+function fixture(selectedScope: NativePluginScope = scope, initial?: ComposerDraft) {
+  atoms.clear();
+  subscriptions.clear();
+  const thread = {
+    environmentId: scope.environmentId,
+    id: scope.threadId,
+    projectId: scope.projectId,
+    worktreePath: "/repo/worktree",
+    archivedAt: null,
+    deletedAt: null,
+    hasPendingUserInput: false,
+  };
+  const project = {
+    environmentId: scope.environmentId,
+    id: scope.projectId,
+    workspaceRoot: "/repo",
+    archivedAt: null,
+  };
+  atoms.set(threadKey, thread);
+  atoms.set(projectKey, project);
+  let draft: ComposerDraft = initial ?? { text: "Keep this draft", attachments: [] };
+  atoms.set("drafts", { [draftKey]: draft });
+  vi.mocked(getComposerDraftSnapshot)
+    .mockReset()
+    .mockImplementation(() => ({ ...draft }));
+  vi.mocked(insertComposerDraftContext).mockReset().mockReturnValue(true);
+  const controller = createNativeComposerTokenInserter(selectedScope);
+  return {
+    controller,
+    thread,
+    project,
+    replaceDraft: (next: ComposerDraft) => {
+      draft = next;
+      replaceAtom("drafts", { [draftKey]: draft });
+    },
+    readDraft: () => draft,
+    [Symbol.dispose]: controller.dispose,
+  };
+}
+
+describe("native composer semantic tokens", () => {
+  it("appends text through the host context merger without replacing the retained draft", () => {
+    using host = fixture();
+    expect(host.controller.canInsert).toBe(true);
+    expect(host.controller.insert({ kind: "text", text: "Proposed next step" })).toBe(true);
+    expect(insertComposerDraftContext).toHaveBeenCalledExactlyOnceWith(
+      draftKey,
+      { text: "Proposed next step", context: { version: 1, records: [] } },
+      { text: "Keep this draft", start: 15, end: 15 },
+    );
+  });
+
+  it("uses the native editor's semantic mention and serialization for a workspace file", () => {
+    using host = fixture();
+    expect(host.controller.insert({ kind: "file", path: "src\\a [draft] (one).ts" })).toBe(true);
+    const content = vi.mocked(insertComposerDraftContext).mock.calls[0]![1];
+    const [record] = content.context.records;
+    expect(record).toEqual({
+      version: 1,
+      kind: "mention",
+      contextId: "native-token-1",
+      label: "src/a draft (one).ts",
+      path: "src/a [draft] (one).ts",
+    });
+    expect(composerMentionPath(content.text, content.context)).toBe("src/a [draft] (one).ts");
+    expect(composerContextEditorTokens(content.text, [], new Set())).toMatchObject([
+      { type: "context", kind: "mention", contextId: "native-token-1" },
+    ]);
+    expect(serializeComposerMessageForServer(content.text, content.context)).toEqual(content);
+  });
+
+  it("leaves required plugin context on the native fail-closed send path", () => {
+    const record: PluginContextRecord = {
+      version: 1,
+      kind: "plugin",
+      contextId: ComposerContextId.make("required-context"),
+      label: "Required build result",
+      pluginId: "example/context",
+      codecId: "result",
+      schemaVersion: 1,
+      required: true,
+      scope,
+      scopePolicy: "block",
+      sources: [],
+      payload: { result: "pending" },
+    };
+    const context = { version: 1 as const, records: [record] };
+    const text = `${formatComposerContextReference(record)} Keep this draft`;
+    using host = fixture(scope, { text, attachments: [], context });
+    expect(host.controller.insert({ kind: "text", text: "Additional note" })).toBe(true);
+    const [, content, target] = vi.mocked(insertComposerDraftContext).mock.calls[0]!;
+    expect(target).toEqual({ text, start: text.length, end: text.length });
+    expect(content.context.records).toEqual([]);
+    expect(host.readDraft().context).toBe(context);
+    expect(composerContextSendBlockReason(context, `${text} ${content.text}`)).toMatch(
+      /required context extension is unavailable/i,
+    );
+  });
+
+  it.each([
+    "/etc/passwd",
+    "../secret",
+    "src/../../secret",
+    "C:\\secret",
+    "\\\\host\\share",
+    "src\\..\\secret",
+    "file:///secret",
+    "~/secret",
+    "src//file.ts",
+    "src/./file.ts",
+    "src/file\n.ts",
+    "src/\0file.ts",
+    " src/file.ts",
+    "src/file.ts ",
+    "",
+  ])("refuses an invalid workspace path: %j", (path) => {
+    using host = fixture();
+    expect(host.controller.insert({ kind: "file", path })).toBe(false);
+    expect(insertComposerDraftContext).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    {},
+    { environmentId: scope.environmentId },
+    { environmentId: scope.environmentId, threadId: scope.threadId },
+    { ...scope, environmentId: "other-environment" },
+    { ...scope, projectId: "other-project" },
+    { ...scope, threadId: "other-thread" },
+  ])("requires an existing complete selected thread scope: %j", (selectedScope) => {
+    using host = fixture(selectedScope);
+    expect(host.controller.canInsert).toBe(false);
+    expect(host.controller.insert({ kind: "text", text: "wrong draft" })).toBe(false);
+    expect(insertComposerDraftContext).not.toHaveBeenCalled();
+  });
+
+  it.each(["project", "worktree", "removed", "question", "project-root"])(
+    "revokes a page's captured target after its %s changes",
+    (change) => {
+      using host = fixture();
+      switch (change) {
+        case "project":
+          replaceAtom(threadKey, { ...host.thread, projectId: "other-project" });
+          break;
+        case "worktree":
+          replaceAtom(threadKey, { ...host.thread, worktreePath: "/other-worktree" });
+          break;
+        case "removed":
+          replaceAtom(threadKey, null);
+          break;
+        case "question":
+          replaceAtom(threadKey, { ...host.thread, hasPendingUserInput: true });
+          break;
+        case "project-root":
+          replaceAtom(projectKey, { ...host.project, workspaceRoot: "/other-repo" });
+          break;
+      }
+      expect(host.controller.canInsert).toBe(false);
+      expect(host.controller.insert({ kind: "file", path: "src/main.ts" })).toBe(false);
+      expect(insertComposerDraftContext).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each(["text", "attachments", "context", "mode"])(
+    "rejects a stale page after the host changes draft %s",
+    (change) => {
+      using host = fixture();
+      const draft = host.readDraft();
+      host.replaceDraft({
+        ...draft,
+        ...(change === "text" ? { text: "New user text" } : {}),
+        ...(change === "attachments" ? { attachments: [] } : {}),
+        ...(change === "context" ? { context: { version: 1 as const, records: [] } } : {}),
+        ...(change === "mode" ? { runtimeMode: "approval-required" as const } : {}),
+      });
+      expect(host.controller.canInsert).toBe(false);
+      expect(host.controller.insert({ kind: "text", text: "stale completion" })).toBe(false);
+      expect(insertComposerDraftContext).not.toHaveBeenCalled();
+    },
+  );
+
+  it("does not revive a stale page when the original draft object is restored", () => {
+    using host = fixture();
+    const original = host.readDraft();
+    host.replaceDraft({ ...original, text: "Edited temporarily" });
+    host.replaceDraft(original);
+    expect(host.controller.canInsert).toBe(false);
+    expect(host.controller.insert({ kind: "text", text: "stale completion" })).toBe(false);
+    expect(insertComposerDraftContext).not.toHaveBeenCalled();
+  });
+
+  it("does not revive a stale page when its thread binding is restored", () => {
+    using host = fixture();
+    replaceAtom(threadKey, null);
+    replaceAtom(threadKey, host.thread);
+    expect(host.controller.canInsert).toBe(false);
+    expect(host.controller.insert({ kind: "text", text: "stale completion" })).toBe(false);
+    expect(insertComposerDraftContext).not.toHaveBeenCalled();
+  });
+
+  it("allows independent draft revisions and releases native subscriptions on dispose", () => {
+    using host = fixture();
+    replaceAtom("drafts", {
+      [draftKey]: host.readDraft(),
+      "other-environment:other-thread": { text: "Another draft", attachments: [] },
+    });
+    expect(host.controller.canInsert).toBe(true);
+    host.controller.dispose();
+    expect([...subscriptions.values()].every((listeners) => listeners.size === 0)).toBe(true);
+  });
+
+  it("advances its expected draft only after a successful native insertion and revokes on dispose", () => {
+    using host = fixture();
+    vi.mocked(insertComposerDraftContext).mockImplementationOnce(() => {
+      host.replaceDraft({ ...host.readDraft(), text: "Keep this draft Added " });
+      return true;
+    });
+    expect(host.controller.insert({ kind: "text", text: "Added" })).toBe(true);
+    expect(host.controller.canInsert).toBe(true);
+    vi.mocked(insertComposerDraftContext).mockReturnValueOnce(false);
+    expect(host.controller.insert({ kind: "text", text: "Host refused" })).toBe(false);
+    expect(host.controller.canInsert).toBe(true);
+    host.controller.dispose();
+    expect(host.controller.canInsert).toBe(false);
+    expect(host.controller.insert({ kind: "text", text: "after unmount" })).toBe(false);
+    expect(insertComposerDraftContext).toHaveBeenCalledTimes(2);
+  });
+
+  it("enforces token and resulting draft limits before touching host state", () => {
+    using host = fixture(scope, {
+      text: "a".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS - 1),
+      attachments: [],
+    });
+    expect(host.controller.insert({ kind: "text", text: "more" })).toBe(false);
+    expect(host.controller.insert({ kind: "text", text: "a".repeat(8193) })).toBe(false);
+    expect(host.controller.insert({ kind: "file", path: "a".repeat(2049) })).toBe(false);
+    const extraField = {
+      kind: "text" as const,
+      text: "x",
+      payload: { nativeCommand: "arbitrary" },
+    };
+    expect(host.controller.insert(extraField)).toBe(false);
+    expect(insertComposerDraftContext).not.toHaveBeenCalled();
+  });
+});

@@ -64,6 +64,7 @@ import { PullRequestSpeedActions, PullRequestSpeedModeContext } from "./PullRequ
 
 import { changeRequestTermKind } from "./changeRequestTerm";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { HostViewSurface } from "../plugins/HostViewSurface";
 
 const SOURCE_LABELS: Record<ThreadPullRequestLink["source"], string> = {
   manual: msg("Linked by you"),
@@ -514,104 +515,131 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
 
   if (linkCount === 0 && issues.length === 0) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
-        <PullRequestGlyph.link aria-hidden className="size-6 text-muted-foreground/60" />
-        <p className="text-sm font-medium">
-          <T>No linked pull requests</T>
-        </p>
-        <p className="max-w-60 text-xs text-muted-foreground">
-          <T>
-            Pull requests the agent opens from this thread land here. Link one yourself from a URL
-            or a number.
-          </T>
-        </p>
-        <Button size="sm" variant="outline" onClick={openLinkDialog}>
-          <PlusIcon className="size-3.5" />
-          <T>Link pull request</T>
-        </Button>
-      </div>
+      <HostViewSurface
+        surface="thread.linked-items"
+        scope={{ ...threadRef, projectId: thread?.projectId ?? null }}
+        data={{ items: [] }}
+      >
+        <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
+          <PullRequestGlyph.link aria-hidden className="size-6 text-muted-foreground/60" />
+          <p className="text-sm font-medium">
+            <T>No linked pull requests</T>
+          </p>
+          <p className="max-w-60 text-xs text-muted-foreground">
+            <T>
+              Pull requests the agent opens from this thread land here. Link one yourself from a URL
+              or a number.
+            </T>
+          </p>
+          <Button size="sm" variant="outline" onClick={openLinkDialog}>
+            <PlusIcon className="size-3.5" />
+            <T>Link pull request</T>
+          </Button>
+        </div>
+      </HostViewSurface>
     );
   }
 
   return (
     <PullRequestSpeedModeContext value={speedMode}>
-      <div className="flex h-full min-h-0 flex-col">
-        {/* Threads that run a stack or a sweep link hundreds of pull requests; only the rows in
+      <HostViewSurface
+        surface="thread.linked-items"
+        scope={{ ...threadRef, projectId: thread?.projectId ?? null }}
+        data={{
+          items: [
+            ...links.map((link) => ({
+              id: `${link.host}/${link.repository}#${link.number}`,
+              title: link.snapshot?.title ?? `${link.repository}#${link.number}`,
+              kind: "pull-request" as const,
+              url: link.url,
+            })),
+            ...issues.map((issue) => ({
+              id: `${issue.tracker}/${issue.host}/${issue.scope}/${issue.key}`,
+              title: issue.title,
+              kind: "issue" as const,
+              url: issue.url,
+            })),
+          ],
+        }}
+      >
+        <div className="flex h-full min-h-0 flex-col">
+          {/* Threads that run a stack or a sweep link hundreds of pull requests; only the rows in
           view are mounted. */}
-        <LegendList<PullRequestListLine>
-          data={lines}
-          keyExtractor={lineKey}
-          extraData={rowInputs}
-          ListHeaderComponent={
-            issues.length > 0 ? (
-              <>
-                <section aria-label={gt("Linked issues")} className="flex flex-col">
-                  <h2 className="px-2 py-1 text-xs font-medium text-muted-foreground">
-                    <T>Issues</T>
-                  </h2>
-                  <ThreadDetailsIssueRows
-                    links={issues}
-                    threadRef={threadRef}
-                    compact={false}
-                    mountScope="linked-items"
-                  />
-                </section>
-                {linkCount > 0 ? (
-                  <h2 className="mt-2 border-t border-border/60 px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
-                    <T>Pull requests</T>
-                  </h2>
-                ) : null}
-              </>
-            ) : null
-          }
-          renderItem={({ item: line }) => (
-            <LinkRow
-              line={line}
-              threadRef={threadRef}
-              projectId={
-                capabilities !== undefined
-                  ? (findProjectForChangeRequest(environmentProjects, line.link)?.id ??
-                    thread?.projectId ??
-                    null)
-                  : null
-              }
-              speedMode={speedMode}
-              onUnlink={handleUnlink}
-              onSetWatching={supportsWatch ? handleSetWatching : null}
-              onIntent={intendLink}
-              canStartWatch={canStartWatch}
-            />
-          )}
-          estimatedItemSize={44}
-          drawDistance={440}
-          className="min-h-0 flex-1 overscroll-contain p-1.5"
-        />
-        <footer className="flex items-center justify-between border-t border-border/60 px-2 py-1.5 text-2xs text-muted-foreground">
-          <span>
-            {linkCount > 0
-              ? gt(
-                  "{openCount, plural, one {{openCount} open} other {{openCount} open}} · {linkCount, plural, one {{linkCount} linked} other {{linkCount} linked}}",
-                  { openCount, linkCount },
-                )
-              : null}
-            {lastSynced ? (
-              <>
-                {" · "}
-                <T context="followed by a relative time such as 5m ago or just now">
-                  synced{" "}
-                  <Var>
-                    <RelativeTime timestamp={lastSynced} />
-                  </Var>
-                </T>
-              </>
-            ) : null}
-          </span>
-          <Button size="xs" variant="ghost" onClick={openLinkDialog}>
-            <PlusIcon className="size-3.5" />
-            <T context="verb, button">Link pull request</T>
-          </Button>
-        </footer>
-      </div>
+          <LegendList<PullRequestListLine>
+            data={lines}
+            keyExtractor={lineKey}
+            extraData={rowInputs}
+            ListHeaderComponent={
+              issues.length > 0 ? (
+                <>
+                  <section aria-label={gt("Linked issues")} className="flex flex-col">
+                    <h2 className="px-2 py-1 text-xs font-medium text-muted-foreground">
+                      <T>Issues</T>
+                    </h2>
+                    <ThreadDetailsIssueRows
+                      links={issues}
+                      threadRef={threadRef}
+                      compact={false}
+                      mountScope="linked-items"
+                    />
+                  </section>
+                  {linkCount > 0 ? (
+                    <h2 className="mt-2 border-t border-border/60 px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
+                      <T>Pull requests</T>
+                    </h2>
+                  ) : null}
+                </>
+              ) : null
+            }
+            renderItem={({ item: line }) => (
+              <LinkRow
+                line={line}
+                threadRef={threadRef}
+                projectId={
+                  capabilities !== undefined
+                    ? (findProjectForChangeRequest(environmentProjects, line.link)?.id ??
+                      thread?.projectId ??
+                      null)
+                    : null
+                }
+                speedMode={speedMode}
+                onUnlink={handleUnlink}
+                onSetWatching={supportsWatch ? handleSetWatching : null}
+                onIntent={intendLink}
+                canStartWatch={canStartWatch}
+              />
+            )}
+            estimatedItemSize={44}
+            drawDistance={440}
+            className="min-h-0 flex-1 overscroll-contain p-1.5"
+          />
+          <footer className="flex items-center justify-between border-t border-border/60 px-2 py-1.5 text-2xs text-muted-foreground">
+            <span>
+              {linkCount > 0
+                ? gt(
+                    "{openCount, plural, one {{openCount} open} other {{openCount} open}} · {linkCount, plural, one {{linkCount} linked} other {{linkCount} linked}}",
+                    { openCount, linkCount },
+                  )
+                : null}
+              {lastSynced ? (
+                <>
+                  {" · "}
+                  <T context="followed by a relative time such as 5m ago or just now">
+                    synced{" "}
+                    <Var>
+                      <RelativeTime timestamp={lastSynced} />
+                    </Var>
+                  </T>
+                </>
+              ) : null}
+            </span>
+            <Button size="xs" variant="ghost" onClick={openLinkDialog}>
+              <PlusIcon className="size-3.5" />
+              <T context="verb, button">Link pull request</T>
+            </Button>
+          </footer>
+        </div>
+      </HostViewSurface>
     </PullRequestSpeedModeContext>
   );
 }

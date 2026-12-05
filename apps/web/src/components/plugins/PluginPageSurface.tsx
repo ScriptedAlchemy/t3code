@@ -6,6 +6,7 @@ import { pluginPageLink } from "./pluginPageNavigation";
 import { T } from "gt-react";
 import type { RegisteredPluginPage } from "@t3tools/plugin-api/ui-registry";
 import { getUiComposition } from "../../federation/uiComposition";
+import { HostPluginScope } from "./HostPluginScope";
 
 export function usePluginPages() {
   const registry = getUiComposition();
@@ -70,7 +71,9 @@ export function PluginPageSurface({
         {page.kind === "settings.page" ? (
           <PluginSettingsPage page={page} scope={scope} openPluginView={openPluginView} />
         ) : (
-          <page.Component scope={scope} openPluginView={openPluginView} />
+          <HostPluginScope scope={scope}>
+            <page.Component scope={scope} openPluginView={openPluginView} />
+          </HostPluginScope>
         )}
       </Suspense>
     </PageBoundary>

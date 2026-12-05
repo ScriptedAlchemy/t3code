@@ -1,7 +1,11 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  EnvironmentId,
+  ChatAttachmentId,
   type OrchestrationV2Command,
+  type PreviewAnnotationPayload,
+  type ThreadId,
   WS_METHODS,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -9,32 +13,59 @@ import {
   ComposerExtensionSurface,
   createComposerController,
   useComposerController,
+  useUiCommand,
   type ComposerActionButtonProps,
   type ComposerSurfaceProps,
+  type PluginPageScope,
+  type UiCommandInvocation,
 } from "@t3tools/plugin-api/ui";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
-import { Suspense, lazy, type ComponentType } from "react";
+import { Suspense, lazy, useLayoutEffect, type ComponentType } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { composerLayoutRelease } from "@t3tools/plugin-composer-layout/release";
 import { contextCodecRelease } from "@t3tools/plugin-thread-context/release";
-import { draftActionRelease, draftPagesRelease } from "@t3tools/plugin-draft-action/release";
+import {
+  draftActionRelease,
+  draftPagesRelease,
+  draftIntentPolicyRelease,
+} from "@t3tools/plugin-draft-action/release";
 import { AppRoot } from "~/AppRoot";
+import { openCommandPalette } from "~/commandPaletteBus";
+import "~/index.css";
 // Transform the real composer before the test's timeout starts.
 import "~/components/ChatView";
 import { ComposerControl } from "~/components/chat/ComposerControl";
+import { ComposerExtensionProvider } from "~/components/chat/ComposerExtensionSurface";
+import { RightPanelSurfaceContent } from "~/components/chat/RightPanelSurfaceContent";
+import {
+  addPreparingComposerImages,
+  joinPreparedImagesToDraft,
+  removePreparingComposerImages,
+} from "~/components/chat/preparingComposerImages";
+import {
+  composerTargetKey,
+  queuedRunEditDraftId,
+  useComposerDraftStore,
+  type ComposerImageAttachment,
+} from "~/composerDraftStore";
 import { initializeFederatedUiPlugins } from "~/federation/uiPlugins";
+import { installUiComposition } from "~/federation/uiComposition";
+import { HostViewSurface } from "~/components/plugins/HostViewSurface";
+import { isMacPlatform } from "~/lib/utils";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
+import { useRightPanelStore } from "~/rightPanelStore";
 import {
   ENVIRONMENT_ID,
   answerRpc,
   dispatchedCommands,
   installFakeEnvironment,
+  rejectPendingCommand,
   threadWithHistory,
   type FakeDriver,
 } from "./fakeEnvironment";
@@ -53,6 +84,32 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   ...(await original()),
   trackRpcRequestSent: () => {},
 }));
+
+async function desktopViewport(): Promise<AsyncDisposable> {
+  const previous = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1280, 900);
+  return {
+    [Symbol.asyncDispose]: () => page.viewport(previous.width, previous.height),
+  };
+}
+
+function requireAnnotationSend() {
+  const send = vi.mocked(RightPanelSurfaceContent).mock.calls.at(-1)?.[0].onSendAnnotation;
+  if (!send) throw new Error("The real preview must supply its annotation send callback.");
+  return send;
+}
+
+async function openAnnotationPanel(threadId: ThreadId) {
+  const ref = { environmentId: ENVIRONMENT_ID, threadId };
+  await act(() => useRightPanelStore.getState().openBrowser(ref, null));
+  await expect
+    .element(page.getByRole("button", { name: "Add panel surface", exact: true }))
+    .toBeVisible();
+}
+
+// Preserve the real component and read its render arguments. A factory awaiting importOriginal
+// can deadlock this module's ChatView -> SideThreadPane -> ChatView import cycle.
+vi.mock(import("~/components/chat/RightPanelSurfaceContent"), { spy: true });
 
 function acceptAttachmentUploads(): Disposable {
   const mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
@@ -86,6 +143,157 @@ function ResolvedComposerFooter({ Original }: ComposerSurfaceProps) {
     </div>
   );
 }
+
+function CancelDuringCommit({
+  revision,
+  record,
+}: {
+  readonly revision: number;
+  readonly record: (result: boolean | void) => void;
+}) {
+  const { actions } = useComposerController();
+  // Exercise a remote effect racing the host's committed controller publication.
+  useLayoutEffect(() => {
+    record(actions.requestCancel({ expectedRevision: Math.max(0, revision - 1) }));
+  }, [actions, revision, record]);
+  return null;
+}
+
+it("rejects a previous run's action during the next host commit", async () => {
+  using _environment = installFakeEnvironment([], { acceptCommands: true });
+  const cancel = vi.fn(() => true);
+  const record = vi.fn<(result: boolean | void) => void>();
+  const snapshot = {
+    environmentId: ENVIRONMENT_ID,
+    projectId: null,
+    threadId: null,
+    draftKey: "commit-order-draft",
+    revision: 0,
+    text: "",
+    attachmentCount: 0,
+    canEdit: true,
+    canSubmit: false,
+    disabledReason: null,
+    isRunning: true,
+    canCancel: true,
+    runId: "run-a",
+  };
+  const view = (revision: number) => (
+    <ComposerExtensionProvider
+      snapshot={{ ...snapshot, revision, runId: revision === 0 ? "run-a" : "run-b" }}
+      onEdit={() => true}
+      onSubmit={() => true}
+      onCancel={cancel}
+    >
+      <CancelDuringCommit revision={revision} record={record} />
+    </ComposerExtensionProvider>
+  );
+  await using screen = await render(view(0), { router: false });
+  expect(cancel).toHaveBeenCalledTimes(1);
+  await screen.rerender(view(1));
+  expect(record.mock.calls).toEqual([[true], [false]]);
+  expect(cancel).toHaveBeenCalledTimes(1);
+});
+
+function ScopedCommandAction() {
+  const command = useUiCommand("test/view-commands/run");
+  return (
+    <button disabled={!command.available || command.running} onClick={() => void command.execute()}>
+      Scoped view action
+    </button>
+  );
+}
+
+function ScopedCommandView({ scope }: { readonly scope: PluginPageScope }) {
+  return (
+    <HostViewSurface
+      surface="timeline.actions"
+      scope={scope}
+      data={{
+        messageId: "scoped-message",
+        role: "assistant",
+        text: "Scoped response",
+        streaming: false,
+      }}
+    >
+      <span>Host message actions</span>
+    </HostViewSurface>
+  );
+}
+
+it("binds a view command to its scope without registering another global shortcut", async () => {
+  const started = Promise.withResolvers<UiCommandInvocation>();
+  const finish = Promise.withResolvers<void>();
+  const run = vi.fn(async (invocation: UiCommandInvocation) => {
+    started.resolve(invocation);
+    await finish.promise;
+  });
+  const release: UiPluginRelease = {
+    format: 1,
+    pluginId: "test/view-commands",
+    releaseId: "v1",
+    hostApiVersion: "1",
+    reactVersion: draftActionRelease().reactVersion,
+    artifacts: { web: { entry: "/view-commands/mf-manifest.json", expose: "./ui" } },
+    contributions: [
+      {
+        localId: "run",
+        kind: "command",
+        order: 0,
+        title: "Scoped action",
+        scope: "environment",
+        shortcut: { code: "KeyI", shift: true, alt: true },
+      },
+      { localId: "action", kind: "view.contribution", surface: "timeline.actions", order: 0 },
+    ],
+  };
+  const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
+  registry.register(release, {
+    uiPlugin: {
+      pluginId: release.pluginId,
+      releaseId: release.releaseId,
+      hostApiVersion: release.hostApiVersion,
+      target: "web",
+      contributions: [
+        { localId: "run", kind: "command", execute: run },
+        {
+          localId: "action",
+          kind: "view.contribution",
+          surface: "timeline.actions",
+          Component: ScopedCommandAction,
+        },
+      ],
+    },
+  });
+  using _composition = { [Symbol.dispose]: installUiComposition(registry) };
+  const environmentId = EnvironmentId.make("view-environment-a");
+  await using screen = await render(<ScopedCommandView scope={{ environmentId }} />, {
+    router: false,
+  });
+  const button = screen.getByRole("button", { name: "Scoped view action" });
+  await act(() =>
+    button.element().dispatchEvent(
+      new KeyboardEvent("keydown", {
+        code: "KeyI",
+        key: "I",
+        ctrlKey: !isMacPlatform(navigator.platform),
+        metaKey: isMacPlatform(navigator.platform),
+        shiftKey: true,
+        altKey: true,
+        bubbles: true,
+      }),
+    ),
+  );
+  expect(run).not.toHaveBeenCalled();
+  await button.click();
+  const invocation = await started.promise;
+  expect(invocation.scope.environmentId).toBe(environmentId);
+  await screen.rerender(
+    <ScopedCommandView scope={{ environmentId: EnvironmentId.make("view-environment-b") }} />,
+  );
+  expect(invocation.signal.aborted).toBe(true);
+  finish.resolve();
+});
 
 it("contains a suspended contribution and resumes it against the retained composer controller", async () => {
   const pending = Promise.withResolvers<{ default: ComponentType<ComposerSurfaceProps> }>();
@@ -160,10 +368,12 @@ it("contains a suspended contribution and resumes it against the retained compos
   await expect.element(screen.getByTestId("retained-host-controls")).toBeVisible();
 });
 
-it("retains the live draft when a federated editor is unloaded", async () => {
+it("composes the complete host parts with one draft owner and restores them after unload", async () => {
+  await using _viewport = await desktopViewport();
   const installed = await initializeFederatedUiPlugins({
     format: 1,
     selectedEditor: "t3/composer-layout/plain-editor",
+    selectedLayout: "t3/composer-layout/complete",
     plugins: [{ enabled: true, release: composerLayoutRelease() }],
   });
   using _plugins = { [Symbol.dispose]: () => installed.dispose() };
@@ -186,23 +396,89 @@ it("retains the live draft when a federated editor is unloaded", async () => {
   await expect.element(page.getByTestId("composer-editor")).not.toBeInTheDocument();
   await editor.fill("Keep this draft");
   await expect.element(editor).toHaveValue("Keep this draft");
+  await expect
+    .element(page.getByTestId("federated-complete-composer"))
+    .toMatchTextContent(/15 characters/);
+  await expect
+    .element(page.getByRole("button", { name: "Submit message", exact: true }))
+    .toBeVisible();
+  await page.screenshot({ path: "__screenshots__/composer-complete-layout.png", fullPage: false });
   await act(() => installed.dispose());
   await expect.element(page.getByTestId("composer-editor")).toHaveTextContent("Keep this draft");
   await expect.element(editor).not.toBeInTheDocument();
+  await expect.element(page.getByTestId("federated-complete-composer")).not.toBeInTheDocument();
+  await expect
+    .element(page.getByRole("button", { name: "Submit message", exact: true }))
+    .toBeVisible();
+  await page.screenshot({ path: "__screenshots__/composer-native-fallback.png", fullPage: false });
 });
 
+it.each(["omit", "duplicate", "crash"])(
+  "falls back without losing the draft when the emitted full layout requests %s",
+  async (failure) => {
+    await using _viewport = await desktopViewport();
+    const installed = await initializeFederatedUiPlugins({
+      format: 1,
+      selectedEditor: "t3/composer-layout/plain-editor",
+      selectedLayout: "t3/composer-layout/complete",
+      plugins: [{ enabled: true, release: composerLayoutRelease() }],
+    });
+    using _plugins = { [Symbol.dispose]: () => installed.dispose() };
+    const thread = threadWithHistory(`composer-layout-${failure}`, 1);
+    using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, {
+      // AppRoot owns the real router.
+      router: false,
+    });
+    await expect.element(page.getByTestId("federated-complete-composer")).toBeVisible();
+    const text = `Preserve this draft [fixture-layout-${failure}]`;
+    await page.getByTestId("federated-plain-editor").fill(text);
+    await expect.element(page.getByTestId("federated-complete-composer")).not.toBeInTheDocument();
+    await expect.element(page.getByTestId("federated-plain-editor")).toHaveValue(text);
+    await expect
+      .element(page.getByRole("button", { name: "Submit message", exact: true }))
+      .toBeVisible();
+    expect(
+      dispatchedCommands().filter((command) => command.type === "message.dispatch"),
+    ).toHaveLength(0);
+  },
+);
+
 it("composes independent UI artifacts around the real composer without replacing its draft or send owner", async () => {
+  await using _viewport = await desktopViewport();
   const installed = await initializeFederatedUiPlugins({
     format: 1,
+    selectedLayout: "t3/composer-layout/complete",
     selectedReplacement: "t3/composer-layout/compact",
     plugins: [
       { enabled: true, release: composerLayoutRelease() },
       { enabled: true, release: draftActionRelease() },
+      { enabled: true, release: draftIntentPolicyRelease() },
     ],
   });
   using _plugins = { [Symbol.dispose]: () => installed.dispose() };
   const thread = threadWithHistory("composer-federation", 1);
-  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  let holdPreparedMessage = true;
+  const firstDispatch = Promise.withResolvers<void>();
+  const retryDispatch = Promise.withResolvers<void>();
+  let messageDispatchCount = 0;
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) => {
+      if (command.type !== "message.dispatch") return false;
+      messageDispatchCount++;
+      (messageDispatchCount === 1 ? firstDispatch : retryDispatch).resolve();
+      return holdPreparedMessage;
+    },
+  });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
@@ -217,9 +493,21 @@ it("composes independent UI artifacts around the real composer without replacing
   });
   const editor = page.getByTestId("composer-editor");
   const layout = page.getByTestId("federated-composer-layout");
+  await expect.element(page.getByTestId("federated-complete-composer")).toBeVisible();
   await expect.element(layout).toBeVisible();
   await expect.element(page.getByTestId("federated-composer-compact")).toBeVisible();
-  expect(getComputedStyle(layout.element()).display).toBe("inline-flex");
+  expect(
+    getComputedStyle(layout.element()).getPropertyValue("--t3-composer-layout-loaded").trim(),
+  ).toBe("1");
+  await userEvent.click(editor);
+  await userEvent.keyboard("{ControlOrMeta>}{Shift>}{Alt>}[KeyI]{/Alt}{/Shift}{/ControlOrMeta}");
+  await expect.element(editor).toHaveTextContent("Federated draft action");
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+  openCommandPalette({ query: "Insert fixture draft" });
+  await page.getByRole("option", { name: "Insert fixture draft", exact: true }).click();
+  await expect.element(editor).toHaveTextContent("Federated draft action");
+  await userEvent.click(editor);
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
   await page.getByRole("button", { name: "Insert fixture draft", exact: true }).click();
   await expect.element(editor).toHaveTextContent("Federated draft action");
   await expect
@@ -284,21 +572,394 @@ it("composes independent UI artifacts around the real composer without replacing
   // Focus the editor itself; clicking its center can open the inline image preview.
   await act(() => editor.element().focus());
   await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
-  await cdp().send("Input.insertText", { text: "Approved federated draft" });
+  await cdp().send("Input.insertText", { text: "[fixture-prepare-block]" });
+  await page.getByRole("button", { name: "Submit message", exact: true }).click();
+  await expect.element(validation).toBeVisible();
+  expect(messages()).toHaveLength(0);
+  await act(() => editor.element().focus());
+  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+  await cdp().send("Input.insertText", { text: "[fixture-prepare] Approved federated draft" });
   await page.getByRole("button", { name: "Remove retained.png", exact: true }).click();
   await expect.element(page.getByRole("img", { name: "retained.png" })).not.toBeInTheDocument();
-  await expect.element(editor).toHaveTextContent("Approved federated draft");
+  await expect.element(editor).toHaveTextContent("[fixture-prepare] Approved federated draft");
   await expect.element(validation).not.toBeInTheDocument();
   await userEvent.click(editor);
   await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(messages()).toHaveLength(1));
-  expect(messages()[0]).toMatchObject({ text: "Approved federated draft", attachments: [] });
+  await firstDispatch.promise;
+  expect(messages()).toHaveLength(1);
+  expect(messages()[0]).toMatchObject({
+    text: "Prepared: Approved federated draft",
+    attachments: [],
+  });
+  await act(() => rejectPendingCommand("Fixture send rejected"));
+  await expect.element(editor).toHaveTextContent("[fixture-prepare] Approved federated draft");
+  expect(messages()).toHaveLength(1);
+  holdPreparedMessage = false;
+  await userEvent.click(editor);
+  await userEvent.keyboard("{Enter}");
+  await retryDispatch.promise;
+  expect(messages()).toHaveLength(2);
+  expect(messages()[1]).toMatchObject({
+    text: "Prepared: Approved federated draft",
+    attachments: [],
+  });
 });
 
+it("waits for a held image before preparing the real composer intent and retains rejected content", async () => {
+  const previousViewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1280, 900);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(previousViewport.width, previousViewport.height),
+  };
+  const installed = await initializeFederatedUiPlugins({
+    format: 1,
+    plugins: [
+      { enabled: true, release: draftActionRelease() },
+      { enabled: true, release: draftIntentPolicyRelease() },
+    ],
+  });
+  using _plugins = { [Symbol.dispose]: () => installed.dispose() };
+  const thread = threadWithHistory("composer-held-intent", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  const editor = page.getByTestId("composer-editor");
+  await userEvent.click(editor);
+  await cdp().send("Input.insertText", { text: "[fixture-prepare-block]" });
+  const target = { environmentId: ENVIRONMENT_ID, threadId: thread.id };
+  const key = composerTargetKey(target);
+  const id = "held-intent-image";
+  const data =
+    "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+  const file = new File([Uint8Array.from(atob(data), (char) => char.charCodeAt(0))], "held.png", {
+    type: "image/png",
+  });
+  using _preparing = {
+    [Symbol.dispose]: () =>
+      removePreparingComposerImages(key, new Set([id]), { cancelSubmission: true }),
+  };
+  await act(() => addPreparingComposerImages(key, [{ id, name: file.name, file, hidden: false }]));
+  await page.getByRole("button", { name: "Submit message", exact: true }).click();
+  await expect
+    .element(page.getByText("Sending once image is ready", { exact: true }))
+    .toBeVisible();
+  const rejection = page.getByText("Remove [fixture-block] before sending this fixture draft.", {
+    exact: true,
+  });
+  await expect.element(rejection).not.toBeInTheDocument();
+  expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual([]);
+
+  await act(() => {
+    joinPreparedImagesToDraft(() =>
+      useComposerDraftStore.getState().addImages(target, [
+        {
+          type: "image",
+          id,
+          name: file.name,
+          mimeType: file.type,
+          sizeBytes: file.size,
+          file,
+          previewUrl: `data:image/png;base64,${data}`,
+        },
+      ]),
+    );
+    removePreparingComposerImages(key, new Set([id]));
+  });
+  await expect.element(rejection).toBeVisible();
+  await expect.element(editor).toHaveTextContent("[fixture-prepare-block]");
+  await expect.element(page.getByRole("img", { name: "held.png", exact: true })).toBeVisible();
+  expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual([]);
+  expect(useComposerDraftStore.getState().getComposerDraft(target)?.images).toHaveLength(1);
+});
+
+it.each([false, true])(
+  "prepares a same-tick annotation send and retains it after validation rejects (screenshot: %s)",
+  async (withScreenshot) => {
+    const previousViewport = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1280, 900);
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(previousViewport.width, previousViewport.height),
+    };
+    vi.mocked(RightPanelSurfaceContent).mockClear();
+    const installed = await initializeFederatedUiPlugins({
+      format: 1,
+      plugins: [
+        { enabled: true, release: draftActionRelease() },
+        { enabled: true, release: draftIntentPolicyRelease() },
+      ],
+    });
+    using _plugins = { [Symbol.dispose]: () => installed.dispose() };
+    const thread = threadWithHistory(`composer-annotation-intent-${withScreenshot}`, 1);
+    using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+    const editor = page.getByTestId("composer-editor");
+    await userEvent.click(editor);
+    await cdp().send("Input.insertText", { text: "Keep the user's draft" });
+    await expect.element(editor).toHaveTextContent("Keep the user's draft");
+    const data =
+      "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+    const file = new File([Uint8Array.from(atob(data), (char) => char.charCodeAt(0))], "crop.png", {
+      type: "image/png",
+    });
+    const annotation: PreviewAnnotationPayload = {
+      id: `annotation-intent-${withScreenshot}`,
+      pageUrl: "http://localhost:5173/",
+      pageTitle: "Preview",
+      comment: "[fixture-annotation-prepare-block]",
+      elements: [],
+      regions: [],
+      strokes: [],
+      styleChanges: [],
+      screenshot: withScreenshot
+        ? {
+            dataUrl: `data:image/png;base64,${data}`,
+            width: 1,
+            height: 1,
+            cropRect: { x: 0, y: 0, width: 1, height: 1 },
+          }
+        : null,
+      createdAt: "2026-10-16T00:00:00.000Z",
+    };
+    const image: ComposerImageAttachment | null = withScreenshot
+      ? {
+          type: "image",
+          id: annotation.id,
+          name: file.name,
+          mimeType: file.type,
+          sizeBytes: file.size,
+          file,
+          previewUrl: `data:image/png;base64,${data}`,
+        }
+      : null;
+    const target = { environmentId: ENVIRONMENT_ID, threadId: thread.id };
+    await openAnnotationPanel(thread.id);
+    const send = requireAnnotationSend();
+    await act(() => {
+      // This is the bridge's ordering: write first, then send before a composer render.
+      useComposerDraftStore.getState().addPreviewAnnotation(target, annotation);
+      if (image) useComposerDraftStore.getState().addImages(target, [image]);
+      send(annotation, image);
+    });
+
+    await expect
+      .element(
+        page.getByText("Remove [fixture-block] before sending this fixture draft.", {
+          exact: true,
+        }),
+      )
+      .toBeVisible();
+    expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual(
+      [],
+    );
+    const draft = useComposerDraftStore.getState().getComposerDraft(target);
+    expect(draft?.prompt).toContain("Keep the user's draft");
+    expect(draft?.previewAnnotations.map((record) => record.id)).toEqual([annotation.id]);
+    expect(draft?.images).toHaveLength(withScreenshot ? 1 : 0);
+    await expect.element(editor).toMatchTextContent(/Keep the user's draft/);
+    await expect.element(editor).toMatchTextContent(/fixture-annotation-prepare-block/);
+  },
+);
+
+it.each(["ordinary", "deferred", "annotation"] as const)(
+  "counts retained queued-message attachments during %s intent admission",
+  async (mode) => {
+    const previousViewport = { width: window.innerWidth, height: window.innerHeight };
+    await page.viewport(1280, 900);
+    await using _viewport = {
+      [Symbol.asyncDispose]: () => page.viewport(previousViewport.width, previousViewport.height),
+    };
+    const installed = await initializeFederatedUiPlugins({
+      format: 1,
+      plugins: [
+        { enabled: true, release: draftActionRelease() },
+        { enabled: true, release: draftIntentPolicyRelease() },
+      ],
+    });
+    using _plugins = { [Symbol.dispose]: () => installed.dispose() };
+    const history = threadWithHistory(`composer-retained-count-${mode}`, 2);
+    const queued = history.runs[1]!;
+    const queuedText = "Queued draft with retained file";
+    const retainedFile = {
+      type: "file" as const,
+      id: ChatAttachmentId.make("retained-queued-file"),
+      name: "retained.txt",
+      mimeType: "text/plain",
+      sizeBytes: 4,
+    };
+    const thread = {
+      ...history,
+      runs: [
+        { ...history.runs[0]!, status: "running" as const, completedAt: null },
+        { ...queued, status: "queued" as const, startedAt: null, completedAt: null },
+      ],
+      messages: [
+        {
+          id: queued.userMessageId!,
+          threadId: history.id,
+          runId: queued.id,
+          nodeId: null,
+          role: "user" as const,
+          text: queuedText,
+          attachments: [retainedFile],
+          streaming: false,
+          createdAt: queued.requestedAt,
+          updatedAt: queued.requestedAt,
+          createdBy: "user" as const,
+          creationSource: "web" as const,
+        },
+      ],
+      items: history.items
+        .filter((item) => item.runId !== queued.id || item.type === "user_message")
+        .map((item) =>
+          item.type === "user_message" && item.runId === queued.id
+            ? {
+                ...item,
+                text: queuedText,
+                attachments: [retainedFile],
+              }
+            : item,
+        ),
+    };
+    using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const router = getRouter(
+      createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+    await page.getByRole("button", { name: "Edit queued message", exact: true }).click();
+    await expect.element(page.getByText("Editing in the composer", { exact: true })).toBeVisible();
+    const target = queuedRunEditDraftId(
+      { environmentId: ENVIRONMENT_ID, threadId: thread.id },
+      queued.id,
+    );
+    const marker =
+      mode === "deferred" ? "[fixture-two-attachments-block]" : "[fixture-one-attachment-block]";
+    const editor = page.getByTestId("composer-editor");
+    await expect.element(editor).toMatchTextContent(/Queued draft with retained file/);
+    await expect
+      .element(page.getByRole("button", { name: "Remove retained.txt", exact: true }))
+      .toBeVisible();
+    await userEvent.click(editor);
+    await userEvent.keyboard("{ControlOrMeta>}{End}{/ControlOrMeta}");
+    await cdp().send("Input.insertText", { text: ` Retained queued draft ${marker}` });
+    await expect.element(editor).toMatchTextContent(/Retained queued draft/);
+    await expect
+      .element(page.getByRole("button", { name: "Remove retained.txt", exact: true }))
+      .toBeVisible();
+
+    if (mode === "annotation") {
+      const annotation: PreviewAnnotationPayload = {
+        id: "queued-count-annotation",
+        pageUrl: "http://localhost:5173/",
+        pageTitle: "Preview",
+        comment: "Keep this annotation",
+        elements: [],
+        regions: [],
+        strokes: [],
+        styleChanges: [],
+        screenshot: null,
+        createdAt: "2026-10-16T00:00:00.000Z",
+      };
+      await openAnnotationPanel(thread.id);
+      const send = requireAnnotationSend();
+      await act(() => {
+        useComposerDraftStore.getState().addPreviewAnnotation(target, annotation);
+        send(annotation, null);
+      });
+    } else if (mode === "deferred") {
+      const id = "queued-count-preparing-image";
+      const key = composerTargetKey(target);
+      const data =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+      const file = new File(
+        [Uint8Array.from(atob(data), (char) => char.charCodeAt(0))],
+        "new.png",
+        {
+          type: "image/png",
+        },
+      );
+      using _preparing = {
+        [Symbol.dispose]: () =>
+          removePreparingComposerImages(key, new Set([id]), { cancelSubmission: true }),
+      };
+      await act(() =>
+        addPreparingComposerImages(key, [{ id, name: file.name, file, hidden: false }]),
+      );
+      await page.getByRole("button", { name: "Update queued message", exact: true }).click();
+      await expect
+        .element(page.getByText("Sending once image is ready", { exact: true }))
+        .toBeVisible();
+      await act(() => {
+        joinPreparedImagesToDraft(() =>
+          useComposerDraftStore.getState().addImages(target, [
+            {
+              type: "image",
+              id,
+              name: file.name,
+              mimeType: file.type,
+              sizeBytes: file.size,
+              file,
+              previewUrl: `data:image/png;base64,${data}`,
+            },
+          ]),
+        );
+        removePreparingComposerImages(key, new Set([id]));
+      });
+    } else {
+      await page.getByRole("button", { name: "Update queued message", exact: true }).click();
+    }
+
+    await expect
+      .element(
+        page.getByText("Remove [fixture-block] before sending this fixture draft.", {
+          exact: true,
+        }),
+      )
+      .toBeVisible();
+    expect(
+      dispatchedCommands().filter(
+        (command) => command.type === "queued-run.edit" || command.type === "message.dispatch",
+      ),
+    ).toEqual([]);
+    await expect.element(page.getByText("Editing in the composer", { exact: true })).toBeVisible();
+    await expect
+      .element(page.getByRole("button", { name: "Remove retained.txt", exact: true }))
+      .toBeVisible();
+    expect(useComposerDraftStore.getState().getComposerDraft(target)?.prompt).toContain(marker);
+    expect(useComposerDraftStore.getState().getComposerDraft(target)?.images).toHaveLength(
+      mode === "deferred" ? 1 : 0,
+    );
+  },
+);
+
 it("prepares independently emitted context and retains it while its required codec is unavailable", async () => {
+  await using _viewport = await desktopViewport();
   const selection = {
     format: 1 as const,
-    plugins: [{ enabled: true, release: contextCodecRelease() }],
+    selectedLayout: "t3/composer-layout/complete",
+    plugins: [
+      { enabled: true, release: contextCodecRelease() },
+      { enabled: true, release: composerLayoutRelease() },
+    ],
   };
   let installed = await initializeFederatedUiPlugins(selection);
   using _plugins = { [Symbol.dispose]: () => installed.dispose() };
@@ -367,6 +1028,7 @@ it("prepares independently emitted context and retains it while its required cod
 });
 
 it("opens independent draft pages, searches their source, and retains thread scope in settings", async () => {
+  await using _viewport = await desktopViewport();
   const installed = await initializeFederatedUiPlugins({
     format: 1,
     plugins: [{ enabled: true, release: draftPagesRelease() }],

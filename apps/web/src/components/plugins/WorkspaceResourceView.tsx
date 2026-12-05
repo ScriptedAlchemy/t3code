@@ -112,6 +112,10 @@ export function WorkspaceSourceSnapshot(
       ) : null}
       <ReadOnlySourcePreview
         name={props.name}
+        viewScope={{
+          environmentId: props.resource.environmentId,
+          threadId: props.resource.threadId,
+        }}
         text={snapshot.text}
         onSelectionChange={onSelectionChange}
         initialLine={props.resource.kind === "file" ? props.resource.line : undefined}

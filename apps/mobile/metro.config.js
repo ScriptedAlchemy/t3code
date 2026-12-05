@@ -3,6 +3,8 @@ const path = require("node:path");
 const { pathToFileURL } = require("node:url");
 const { getDefaultConfig } = require("expo/metro-config");
 const { withUniwindConfig } = require("uniwind/metro");
+const { withModuleFederation } = require("@module-federation/metro");
+const { nativeShares } = require("./federation.config.cjs");
 const extraThemes = require("./generated-uniwind-theme-names.json");
 
 /** @type {import("expo/metro-config").MetroConfig} */
@@ -111,10 +113,41 @@ async function prepareStreamScripts() {
 }
 
 module.exports = Promise.all([generateMobileThirdPartyLicenses(), prepareStreamScripts()]).then(
-  () =>
-    withUniwindConfig(config, {
+  async () => {
+    const styled = withUniwindConfig(config, {
       cssEntryFile: "./global.css",
       extraThemes,
       polyfills: { rem: 14 },
-    }),
+    });
+    const selection = process.env.EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS?.trim();
+    if (!selection) return styled;
+    const { decodeNativePluginSelection } = await import("@t3tools/plugin-api/native-release");
+    decodeNativePluginSelection(JSON.parse(selection));
+    if (!["start", "bundle-mf-host"].includes(process.argv[2])) {
+      throw new Error(
+        "Selected native extensions require the federation host bundle command. Use pnpm bundle:federation or the native build plugin.",
+      );
+    }
+    global.__METRO_FEDERATION_ORIGINAL_ENTRY_PATH = path.join(__dirname, "index.js");
+    return withModuleFederation(
+      styled,
+      {
+        name: "t3_mobile",
+        remotes: {},
+        shareStrategy: "loaded-first",
+        shared: nativeShares({
+          react: require("react/package.json").version,
+          reactNative: require("react-native/package.json").version,
+          effect: require("effect/package.json").version,
+        }),
+      },
+      {
+        flags: {
+          unstable_patchInitializeCore: false,
+          unstable_patchRuntimeRequire: true,
+          unstable_patchHMRClient: true,
+        },
+      },
+    );
+  },
 );

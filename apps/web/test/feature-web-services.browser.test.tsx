@@ -1,9 +1,18 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  WS_METHODS,
+  type PluginOperationInput,
+  type PluginOperationResult,
+} from "@t3tools/contracts";
+import type { PluginPageScope } from "@t3tools/plugin-api/ui";
 import type * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import {
   webServiceConsumerRelease,
   webServiceProviderRelease,
+  webServiceViewsIdentity,
+  webServiceViewsRelease,
   type WebServiceEvent,
 } from "@t3tools/plugin-thread-context/web-service-metadata";
 import { expect, it, vi } from "vite-plus/test";
@@ -11,11 +20,19 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
+import { HostViewSurface } from "~/components/plugins/HostViewSurface";
+import { PluginPageSurface } from "~/components/plugins/PluginPageSurface";
+import { SettingsScopeProvider } from "~/components/settings/SettingsScopeContext";
 import { initializeFederatedFeaturePlugins } from "~/federation/featurePlugins";
+import { getWebServiceContainer } from "~/federation/uiComposition";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { I18nProvider } from "~/i18n/I18nProvider";
+import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
+  PROJECT_ID,
+  answerRpc,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
@@ -73,6 +90,154 @@ function mount(threads: ReturnType<typeof threadWithHistory>[]) {
   );
   return router;
 }
+
+function ScopedViews({
+  scope,
+  rows,
+  navigation = false,
+  deviceSettings = false,
+}: {
+  scope: PluginPageScope;
+  rows: ReadonlyArray<string>;
+  navigation?: boolean;
+  deviceSettings?: boolean;
+}) {
+  return (
+    <I18nProvider>
+      <AppAtomRegistryProvider>
+        <HostViewSurface
+          surface="file.preview"
+          scope={scope}
+          data={{ path: "README.md", text: "Host preview", initialLine: null }}
+        >
+          <span data-testid="host-only-preview">Host preview</span>
+        </HostViewSurface>
+        {rows.map((messageId) => (
+          <HostViewSurface
+            key={messageId}
+            surface="timeline.actions"
+            scope={scope}
+            data={{ messageId, role: "assistant", text: "Message", streaming: false }}
+          />
+        ))}
+        {navigation && (
+          <PluginPageSurface
+            id={`${webServiceViewsIdentity.pluginId}/page`}
+            kind="navigation.page"
+            scope={scope}
+          />
+        )}
+        {deviceSettings && (
+          <SettingsScopeProvider search={{}} onChange={() => {}} deviceOnly>
+            <PluginPageSurface
+              id={`${webServiceViewsIdentity.pluginId}/settings`}
+              kind="settings.page"
+              scope={scope}
+            />
+          </SettingsScopeProvider>
+        )}
+      </AppAtomRegistryProvider>
+    </I18nProvider>
+  );
+}
+
+it("gives emitted views and pages scoped clients, leases shared services, and revokes removed views without borrowing a device-settings environment", async () => {
+  resetEvents();
+  globalThis.__t3WebServiceViewProbes = {};
+  const release = webServiceViewsRelease(CONSUMER_ENTRY);
+  const installed = await initializeFederatedFeaturePlugins(undefined, {
+    format: 1,
+    plugins: [
+      { enabled: true, release: webServiceProviderRelease(PROVIDER_ENTRY) },
+      { enabled: true, release },
+    ],
+  });
+  using _plugins = { [Symbol.dispose]: () => installed.dispose() };
+  const thread = threadWithHistory("web-service-view", 1);
+  using _environment = installFakeEnvironment([thread], {
+    featurePlugins: [
+      {
+        ...webServiceViewsIdentity,
+        available: true,
+        generation: "view-generation",
+        operations: release.operations,
+      },
+    ],
+  });
+  const requests: PluginOperationInput[] = [];
+  using _queries = answerRpc(WS_METHODS.pluginsInvoke, (input: PluginOperationInput) => {
+    requests.push(input);
+    return Effect.succeed<PluginOperationResult>({
+      requestId: input.requestId,
+      value: { ...input.scope, projectTitle: "Scoped project", threadTitle: "Scoped query" },
+    });
+  });
+  const scope = { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID, threadId: thread.id };
+  await using screen = await render(<ScopedViews scope={scope} rows={[]} />);
+  await expect.element(screen.getByTestId("host-only-preview")).toBeVisible();
+  expect(getWebServiceContainer().acquired()).toHaveLength(0);
+  expect(events()).toEqual([]);
+
+  await screen.rerender(<ScopedViews scope={scope} rows={["first", "peer"]} navigation />);
+  await expect.element(screen.getByTestId("scoped-query-first")).toBeEnabled();
+  await screen.getByTestId("scoped-service-first").click();
+  await expect
+    .element(screen.getByTestId("scoped-feature-status-first"))
+    .toHaveTextContent(`Web: first (${thread.id})`);
+  await screen.getByTestId("scoped-query-first").click();
+  await expect
+    .element(screen.getByTestId("scoped-feature-status-first"))
+    .toHaveTextContent("Scoped query");
+  await screen.getByTestId("scoped-service-page").click();
+  await expect
+    .element(screen.getByTestId("scoped-feature-status-page"))
+    .toHaveTextContent(`Web: page (${thread.id})`);
+  await screen.getByTestId("scoped-query-page").click();
+  await expect
+    .element(screen.getByTestId("scoped-feature-status-page"))
+    .toHaveTextContent("Scoped query");
+  expect(requests).toHaveLength(2);
+  expect(requests[0]).toMatchObject({
+    pluginId: webServiceViewsIdentity.pluginId,
+    releaseId: webServiceViewsIdentity.releaseId,
+    generation: "view-generation",
+    operationId: "thread-context",
+    scope,
+  });
+  expect(events().filter((event) => event.phase === "acquire")).toHaveLength(1);
+  const retained = globalThis.__t3WebServiceViewProbes.first!;
+  await expect(retained.query("another-thread")).resolves.toMatchObject({
+    ok: false,
+    code: "invalid-scope",
+  });
+  expect(requests).toHaveLength(2);
+
+  await screen.rerender(<ScopedViews scope={scope} rows={["peer"]} navigation />);
+  await expect(retained.service()).resolves.toMatchObject({ ok: false, code: "cancelled" });
+  await expect(retained.query()).resolves.toMatchObject({ ok: false, code: "cancelled" });
+  await screen.getByTestId("scoped-service-peer").click();
+  await expect
+    .element(screen.getByTestId("scoped-feature-status-peer"))
+    .toHaveTextContent(`Web: peer (${thread.id})`);
+  expect(events()).toEqual([
+    { phase: "acquire" },
+    { phase: "call", threadId: thread.id },
+    { phase: "call", threadId: thread.id },
+    { phase: "call", threadId: thread.id },
+  ]);
+
+  await screen.rerender(<ScopedViews scope={scope} rows={[]} deviceSettings />);
+  await vi.waitFor(() =>
+    expect(events().filter((event) => event.phase === "dispose")).toHaveLength(1),
+  );
+  await screen.getByTestId("scoped-service-settings").click();
+  await expect
+    .element(screen.getByTestId("scoped-feature-status-settings"))
+    .toHaveTextContent("unavailable");
+  await expect.element(screen.getByTestId("scoped-query-settings")).toBeDisabled();
+  expect(getWebServiceContainer().acquired()).toHaveLength(0);
+  expect(requests).toHaveLength(2);
+});
 
 it("a web contribution calls its provider through the scoped service and the service follows the mounted thread", async () => {
   const first = threadWithHistory("web-service-first", 1);

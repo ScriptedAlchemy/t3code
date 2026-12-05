@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  COMPOSER_LAYOUT_SLOTS,
   decodeUiPluginSelection,
   validateUiPluginIdentity,
   validateUiReleaseCompatibility,
@@ -59,6 +60,21 @@ describe("UI release selection", () => {
 
   it.each([
     { contributions: [] },
+    {
+      contributions: [
+        { localId: "complete", kind: "composer.layout", order: 0, slots: ["editor"] },
+      ],
+    },
+    {
+      contributions: [
+        {
+          localId: "complete",
+          kind: "composer.layout",
+          order: 0,
+          slots: ["editor", ...COMPOSER_LAYOUT_SLOTS.slice(1, -1), "editor"],
+        },
+      ],
+    },
     { pluginId: "../layout" },
     { contributions: [{ localId: "bad/id", kind: "toolbar", order: 0 }] },
     { contributions: [{ localId: "toolbar", kind: "toolbar", order: Infinity }] },

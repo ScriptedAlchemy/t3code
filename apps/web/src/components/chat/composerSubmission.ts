@@ -4,6 +4,7 @@ import {
   ThreadId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   type ExtensionContextRecord,
+  type PreviewAnnotationPayload,
 } from "@t3tools/contracts";
 import type { ComposerIntent, ComposerSnapshot } from "@t3tools/plugin-api/ui";
 import type { ComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
@@ -13,6 +14,8 @@ import { msg } from "gt-react";
 
 import { getActiveLocale, m, type MessageResolver } from "../../i18n/messages";
 import { composerContextFailureMessage } from "../../federation/composerContext";
+import { ensureInlineContextReferences } from "../../lib/composerContextReferences";
+import { previewAnnotationContextReference } from "../../lib/composerContextRecords";
 
 type ComposerSubmitEvent = { preventDefault: () => void };
 
@@ -27,9 +30,52 @@ type ComposerSubmissionInput = {
 export type ComposerExtensionValidation = {
   readonly snapshot: ComposerSnapshot;
   readonly registry: Pick<ComposerUiRegistry, "validate"> &
-    Partial<Pick<ComposerUiRegistry, "inspectContext">>;
+    Partial<Pick<ComposerUiRegistry, "inspectContext" | "prepare" | "getSnapshot">>;
   readonly dispatchMode?: ComposerIntent["dispatchMode"];
 };
+
+/** Carries the outgoing intent separately from the user's retained draft. */
+export interface PreparedComposerSubmission {
+  readonly source: ComposerSnapshot;
+  readonly intent: ComposerIntent;
+  readonly isCurrent: () => boolean;
+  /** Finishes the pipeline once the host's existing image hold has resolved. */
+  readonly afterAttachments?: (input: {
+    readonly prompt: string;
+    readonly attachmentCount: number;
+    readonly extensionContexts: ReadonlyArray<ExtensionContextRecord>;
+  }) => {
+    readonly validationMessage: string | null;
+    readonly prepared: PreparedComposerSubmission | undefined;
+  };
+}
+
+/** Admits an annotation written to the draft in the same tick as its explicit Send action. */
+export function prepareComposerAnnotationSubmission(input: {
+  readonly prompt: string;
+  readonly annotation: PreviewAnnotationPayload;
+  readonly attachmentCount: number;
+  readonly extensionContexts: ReadonlyArray<ExtensionContextRecord>;
+  readonly extension: ComposerExtensionValidation;
+}) {
+  const sourcePrompt = ensureInlineContextReferences(input.prompt, [
+    previewAnnotationContextReference(input.annotation),
+  ]);
+  let prepared: PreparedComposerSubmission | undefined;
+  const result = submitComposerDraft({
+    prompt: sourcePrompt,
+    submissionTarget: "provider-turn",
+    event: undefined,
+    extension: input.extension,
+    readAttachmentCount: () => input.attachmentCount,
+    readExtensionContexts: () => input.extensionContexts,
+    retainPreparation: true,
+    onSend: (_event, next) => {
+      prepared = next;
+    },
+  });
+  return { sourcePrompt, validationMessage: result.validationMessage, prepared };
+}
 
 function getComposerExtensionValidationMessage(
   input: ComposerSubmissionInput,
@@ -148,7 +194,7 @@ function withFinalAttachmentCount(
 export function submitComposerDraft(
   options: ComposerSubmissionInput & {
     event: ComposerSubmitEvent | undefined;
-    onSend: (event?: ComposerSubmitEvent) => boolean | void;
+    onSend: (event?: ComposerSubmitEvent, prepared?: PreparedComposerSubmission) => boolean | void;
     extension?: ComposerExtensionValidation;
     /**
      * How many attachments the host will dispatch. An image can finish compressing after the
@@ -156,6 +202,10 @@ export function submitComposerDraft(
      */
     readAttachmentCount?: () => number;
     readExtensionContexts?: () => ReadonlyArray<ExtensionContextRecord>;
+    /** The host retains this send while accepted images are still compressing. */
+    deferUntilAttachmentsReady?: boolean;
+    /** Keeps the completed validation token for a send that was previously deferred. */
+    retainPreparation?: boolean;
   },
 ): { validationMessage: string | null; didDispatch: boolean } {
   let extension =
@@ -167,15 +217,110 @@ export function submitComposerDraft(
       ...extension,
       snapshot: { ...extension.snapshot, extensionContexts: options.readExtensionContexts() },
     };
+  let prepared: PreparedComposerSubmission | undefined;
+  let input: ComposerSubmissionInput = options;
+  if (extension && options.submissionTarget === "provider-turn") {
+    const source: ComposerSnapshot = Object.freeze({
+      ...extension.snapshot,
+      text: options.prompt,
+      revision: extension.snapshot.revision + (extension.snapshot.text === options.prompt ? 0 : 1),
+    });
+    const registry = extension.registry;
+    const capturedRegistry = registry.getSnapshot?.();
+    const isCurrent = () => registry.getSnapshot?.() === capturedRegistry;
+    const identity: PreparedComposerSubmission = {
+      source,
+      intent: {
+        snapshot: source,
+        submissionTarget: options.submissionTarget,
+        ...(extension.dispatchMode !== undefined && { dispatchMode: extension.dispatchMode }),
+      },
+      isCurrent,
+    };
+    if (options.deferUntilAttachmentsReady) {
+      const deferred = Object.freeze<PreparedComposerSubmission>({
+        ...identity,
+        afterAttachments: (final) => {
+          let completed: PreparedComposerSubmission | undefined;
+          if (!isCurrent())
+            return {
+              validationMessage: m(
+                msg(
+                  "Composer preparation changed before dispatch. Review the draft and send again.",
+                ),
+              ),
+              prepared: undefined,
+            };
+          const result = submitComposerDraft({
+            ...options,
+            event: undefined,
+            prompt: final.prompt,
+            deferUntilAttachmentsReady: false,
+            retainPreparation: true,
+            readAttachmentCount: () => final.attachmentCount,
+            readExtensionContexts: () => final.extensionContexts,
+            onSend: (_event, next) => {
+              completed = next;
+            },
+          });
+          return { validationMessage: result.validationMessage, prepared: completed };
+        },
+      });
+      const sent = options.onSend(options.event, deferred);
+      if (sent === false) options.event?.preventDefault();
+      return { validationMessage: null, didDispatch: sent !== false };
+    }
+    if (options.retainPreparation) prepared = Object.freeze(identity);
+  }
+  if (extension?.registry.prepare && options.submissionTarget === "provider-turn") {
+    const source: ComposerSnapshot = Object.freeze({
+      ...extension.snapshot,
+      text: options.prompt,
+      revision: extension.snapshot.revision + (extension.snapshot.text === options.prompt ? 0 : 1),
+    });
+    try {
+      const result = extension.registry.prepare({
+        snapshot: source,
+        submissionTarget: options.submissionTarget,
+        ...(extension.dispatchMode !== undefined && { dispatchMode: extension.dispatchMode }),
+      });
+      if (result.decision === "reject") {
+        options.event?.preventDefault();
+        return { validationMessage: result.message, didDispatch: false };
+      }
+      prepared =
+        result.hasTransforms || options.retainPreparation
+          ? Object.freeze({ source, intent: result.intent, isCurrent: result.isCurrent })
+          : undefined;
+      input = { ...options, prompt: result.intent.snapshot.text };
+      extension = {
+        ...extension,
+        snapshot: result.intent.snapshot,
+        ...(result.intent.dispatchMode !== undefined && {
+          dispatchMode: result.intent.dispatchMode,
+        }),
+      };
+    } catch {
+      options.event?.preventDefault();
+      return {
+        validationMessage: m(msg("A composer extension could not prepare this message.")),
+        didDispatch: false,
+      };
+    }
+  }
   const validationMessage =
-    getComposerSubmissionValidationMessage(options) ??
-    getComposerExtensionValidationMessage(options, extension);
+    getComposerSubmissionValidationMessage(input) ??
+    getComposerExtensionValidationMessage(input, extension) ??
+    (prepared && !prepared.isCurrent()
+      ? m(msg("Composer preparation changed before dispatch. Review the draft and send again."))
+      : null);
   if (validationMessage) {
     options.event?.preventDefault();
     return { validationMessage, didDispatch: false };
   }
 
-  if (options.onSend(options.event) === false) {
+  const sent = prepared ? options.onSend(options.event, prepared) : options.onSend(options.event);
+  if (sent === false) {
     options.event?.preventDefault();
     return { validationMessage: null, didDispatch: false };
   }

@@ -1,3 +1,6 @@
+import { uiCommandShortcutKey } from "./uiCommandMetadata.ts";
+import type { RegisteredUiCommand } from "./uiCommands.ts";
+import { prepareComposerIntent, type ComposerPreparationResult } from "./uiIntent.ts";
 import { compileBrowserOriginPolicy } from "./uiMetadata.ts";
 import type { ComponentType } from "react";
 import {
@@ -16,6 +19,7 @@ import {
 
 import type { BrowserSurfaceProps } from "./browser.ts";
 import type { WorkspacePanelProps } from "./workspace.ts";
+import type { RegisteredUiView } from "./uiViews.ts";
 
 import type {
   PluginPageProps,
@@ -92,6 +96,8 @@ export interface RegisteredPluginSearch {
 }
 
 export interface ComposerUiRegistrySnapshot {
+  readonly views: ReadonlyArray<RegisteredUiView>;
+  readonly commands: ReadonlyArray<RegisteredUiCommand>;
   readonly searchSources: ReadonlyArray<RegisteredPluginSearch>;
   readonly pages: ReadonlyArray<RegisteredPluginPage>;
   readonly workspacePanels: ReadonlyArray<RegisteredWorkspacePanel>;
@@ -103,6 +109,7 @@ export interface ComposerUiRegistrySnapshot {
   readonly decorators: ReadonlyArray<RegisteredUiComponent>;
   readonly replacement: RegisteredUiComponent | null;
   readonly editor: RegisteredUiComponent | null;
+  readonly layout: RegisteredUiComponent | null;
   readonly missingRequiredValidators: ReadonlyArray<string>;
   readonly diagnostics: ReadonlyArray<UiDiagnostic>;
   readonly disposed: boolean;
@@ -130,6 +137,7 @@ export interface ComposerUiRegistry {
   readonly getSnapshot: () => ComposerUiRegistrySnapshot;
   readonly subscribe: (listener: () => void) => () => void;
   readonly validate: (intent: ComposerIntent) => ComposerValidationResult;
+  readonly prepare: (intent: ComposerIntent) => ComposerPreparationResult;
   readonly inspectContext: (
     records: ReadonlyArray<ExtensionContextRecord>,
     scope: PluginContextScope,
@@ -176,6 +184,12 @@ function orderContributions(selection: UiPluginSelection): ReadonlyArray<Planned
       throw new Error(`Unknown UI contribution ordering dependency '${!source ? from : to}'.`);
     if (source.declaration.kind !== target.declaration.kind)
       throw new Error("UI contribution ordering dependencies must have the same kind.");
+    if (
+      "surface" in source.declaration &&
+      "surface" in target.declaration &&
+      source.declaration.surface !== target.declaration.surface
+    )
+      throw new Error("UI view ordering dependencies must have the same surface.");
     if (!source.enabled || !target.enabled) return;
     const outgoing = edges.get(from)!;
     if (!outgoing.has(to)) {
@@ -215,6 +229,26 @@ let nextUiInstanceId = 0;
 export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRegistry {
   const selection = decodeUiPluginSelection(input);
   const planned = orderContributions(selection);
+  const intentFields = new Map<string, string>();
+  for (const { id, declaration } of planned) {
+    if (declaration.kind !== "composer.intent.prepare") continue;
+    for (const field of declaration.fields) {
+      const owner = intentFields.get(field);
+      if (owner)
+        throw new Error(`Composer preparation '${owner}' and '${id}' both own '${field}'.`);
+      intentFields.set(field, id);
+    }
+  }
+  const shortcuts = new Map<string, string>();
+  for (const { id, declaration } of planned) {
+    if (declaration.kind !== "command" || !declaration.shortcut) continue;
+    if (!declaration.shortcut.shift && !declaration.shortcut.alt)
+      throw new Error("A UI command shortcut must include Shift or Alt with the primary modifier.");
+    const shortcut = uiCommandShortcutKey(declaration.shortcut);
+    const owner = shortcuts.get(shortcut);
+    if (owner) throw new Error(`UI commands '${owner}' and '${id}' declare the same shortcut.`);
+    shortcuts.set(shortcut, id);
+  }
   const originPolicy = compileBrowserOriginPolicy(selection.plugins);
   const selected = new Map(
     selection.plugins
@@ -278,6 +312,8 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       )
       .map((entry) => entry.id);
   const buildSnapshot = (): ComposerUiRegistrySnapshot => {
+    const views: RegisteredUiView[] = [];
+    const commands: RegisteredUiCommand[] = [];
     const searchSources: RegisteredPluginSearch[] = [];
     const pages: RegisteredPluginPage[] = [];
     const toolbar: RegisteredUiComponent[] = [];
@@ -289,6 +325,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
     const decorators: RegisteredUiComponent[] = [];
     let replacement: RegisteredUiComponent | null = null;
     let editor: RegisteredUiComponent | null = null;
+    let layout: RegisteredUiComponent | null = null;
     for (const entry of planned) {
       const registration = registrations.get(entry.release.pluginId);
       const contribution = registration?.contributions.get(entry.declaration.localId);
@@ -298,9 +335,27 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
         contribution.kind === "browser.navigation.deny" ||
         contribution.kind === "composer.context.codec" ||
         contribution.kind === "composer.intent.validate" ||
+        contribution.kind === "composer.intent.prepare" ||
         failedRenders.has(entry.id)
       )
         continue;
+      if (contribution.kind === "command") {
+        const declaration = entry.declaration;
+        if (declaration.kind !== "command") continue;
+        commands.push(
+          Object.freeze({
+            id: entry.id,
+            instanceId: registration.instanceId,
+            title: declaration.title,
+            scope: declaration.scope,
+            searchTerms: Object.freeze([...(declaration.searchTerms ?? [])]),
+            ...(declaration.shortcut && { shortcut: Object.freeze({ ...declaration.shortcut }) }),
+            ...(contribution.available && { available: contribution.available }),
+            execute: contribution.execute,
+          }),
+        );
+        continue;
+      }
       if (contribution.kind === "pull-request.code-view") {
         if (entry.declaration.kind === contribution.kind) {
           pullRequestCodeViews.push(
@@ -312,6 +367,21 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
             }),
           );
         }
+        continue;
+      }
+      if (
+        contribution.kind === "view.contribution" ||
+        contribution.kind === "view.decorator" ||
+        contribution.kind === "view.replacement"
+      ) {
+        views.push(
+          Object.freeze({
+            ...contribution,
+            id: entry.id,
+            instanceId: registration.instanceId,
+            selected: selection.selectedViews?.[contribution.surface] === entry.id,
+          }),
+        );
         continue;
       }
       if (contribution.kind === "search.source") {
@@ -400,6 +470,9 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
         case "decorator":
           decorators.push(component);
           break;
+        case "composer.layout":
+          if (selection.selectedLayout === entry.id) layout = component;
+          break;
         case "composer.editor":
           if (selection.selectedEditor === entry.id) editor = component;
           break;
@@ -409,6 +482,8 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       }
     }
     return Object.freeze({
+      views: Object.freeze(views),
+      commands: Object.freeze(commands),
       pages: Object.freeze(pages),
       searchSources: Object.freeze(searchSources),
       workspacePanels: Object.freeze(workspacePanels),
@@ -420,6 +495,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       decorators: Object.freeze(decorators),
       replacement,
       editor,
+      layout,
       missingRequiredValidators: Object.freeze(missingValidators()),
       diagnostics: Object.freeze([...diagnostics.values()]),
       disposed,
@@ -595,8 +671,10 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       const entry = planned.find((candidate) => candidate.id === contributionId);
       if (
         !entry ||
+        entry.declaration.kind === "command" ||
         entry.declaration.kind === "browser.navigation.deny" ||
         entry.declaration.kind === "composer.context.codec" ||
+        entry.declaration.kind === "composer.intent.prepare" ||
         entry.declaration.kind === "composer.intent.validate" ||
         failedRenders.has(contributionId)
       )
@@ -609,6 +687,27 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
         message: errorMessage(error),
       });
       publish();
+    },
+    prepare: (intent: ComposerIntent) => {
+      const captured = snapshot;
+      return prepareComposerIntent(
+        intent,
+        planned.flatMap((entry) => {
+          if (entry.declaration.kind !== "composer.intent.prepare") return [];
+          const contribution = implementation(entry);
+          return [
+            {
+              id: entry.id,
+              fields: entry.declaration.fields,
+              required: entry.declaration.required === true,
+              ...(contribution?.kind === "composer.intent.prepare" && {
+                prepare: contribution.prepare,
+              }),
+            },
+          ];
+        }),
+        () => !disposed && snapshot === captured,
+      );
     },
     validate: (intent: ComposerIntent): ComposerValidationResult => {
       if (intent.submissionTarget === "pending-user-input") return allow;

@@ -1,3 +1,25 @@
+import type { UiCommandContribution } from "./uiCommands.ts";
+import type { ComposerPrepareContribution } from "./uiIntent.ts";
+export type {
+  ComposerIntentField,
+  ComposerIntentPatch,
+  ComposerPrepareContribution,
+  ComposerPreparationResult,
+} from "./uiIntent.ts";
+export {
+  createUiCommandRuntime,
+  UiCommandProvider,
+  useUiCommand,
+  type UiCommandContribution,
+  type UiCommandContext,
+  type UiCommandSnapshot,
+  type UiCommandInvocation,
+  type UiCommandSource,
+  type UiCommandRuntime,
+  type UiCommandResult,
+  type RegisteredUiCommand,
+} from "./uiCommands.ts";
+export { matchesUiCommandShortcut } from "./uiCommandMetadata.ts";
 import type { PullRequestCodeViewPlugin } from "@t3tools/pr-review-plugin-api";
 export type {
   PullRequestCodePosition,
@@ -13,13 +35,28 @@ import {
   createElement,
   useContext,
   useSyncExternalStore,
+  useLayoutEffect,
+  useState,
   type ComponentType,
   type ReactNode,
 } from "react";
 
 import type { BrowserSurfaceProps } from "./browser.ts";
-import type { PluginSettingField } from "./uiMetadata.ts";
+import {
+  COMPOSER_LAYOUT_SLOTS,
+  type ComposerLayoutSlot,
+  type PluginSettingField,
+} from "./uiMetadata.ts";
 import type { WorkspacePanelProps } from "./workspace.ts";
+import type { UiViewContribution } from "./uiViews.ts";
+export {
+  UiViewSurface,
+  type UiViewData,
+  type UiViewName,
+  type UiViewProps,
+  type UiViewScope,
+  type UiViewProviderProps,
+} from "./uiViews.ts";
 export {
   WorkspacePanelSurface,
   useWorkspacePanels,
@@ -63,6 +100,7 @@ import type {
   ExtensionSettingValue,
   ProjectId,
   ThreadId,
+  RuntimeMode,
   ExtensionContextRecord,
 } from "@t3tools/contracts";
 import { freezeContextData } from "./composerContext.ts";
@@ -92,15 +130,37 @@ export interface ComposerSnapshot {
   readonly canSubmit: boolean;
   readonly disabledReason: string | null;
   readonly isRunning: boolean;
+  readonly canCancel?: boolean;
+  readonly runId?: string | null;
+  readonly runtimeMode?: RuntimeMode;
+  readonly availableRuntimeModes?: ReadonlyArray<RuntimeMode>;
   readonly extensionContexts?: ReadonlyArray<ExtensionContextRecord>;
 }
 
+export interface ComposerActionOptions {
+  /** Reject the action if the retained draft or active run has changed since this revision. */
+  readonly expectedRevision?: number;
+}
+
+export interface ComposerSubmitOptions extends ComposerActionOptions {
+  /** The host validates this choice and keeps ownership of the actual send operation. */
+  readonly dispatchMode?: "auto" | "queue" | "steer" | "restart";
+}
+
 export interface ComposerActions {
-  readonly appendText: (text: string) => boolean | void;
-  readonly replaceText: (text: string) => boolean | void;
-  readonly requestSubmit: () => boolean | void;
-  readonly addContext: (record: ExtensionContextRecord) => boolean | void;
-  readonly removeContext: (contextId: string) => boolean | void;
+  readonly appendText: (text: string, options?: ComposerActionOptions) => boolean | void;
+  readonly replaceText: (text: string, options?: ComposerActionOptions) => boolean | void;
+  readonly requestSubmit: (options?: ComposerSubmitOptions) => boolean | void;
+  readonly requestCancel: (options?: ComposerActionOptions) => boolean | void;
+  readonly requestRuntimeMode: (
+    mode: RuntimeMode,
+    options?: ComposerActionOptions,
+  ) => boolean | void;
+  readonly addContext: (
+    record: ExtensionContextRecord,
+    options?: ComposerActionOptions,
+  ) => boolean | void;
+  readonly removeContext: (contextId: string, options?: ComposerActionOptions) => boolean | void;
 }
 
 export interface ComposerController {
@@ -177,6 +237,9 @@ export interface PluginSearchPage {
 export type PluginSearch = (request: PluginSearchRequest) => Promise<PluginSearchPage>;
 
 export type UiContribution =
+  | UiViewContribution
+  | UiCommandContribution
+  | ComposerPrepareContribution
   | PullRequestCodeViewPlugin["contributions"][number]
   | {
       readonly localId: string;
@@ -213,7 +276,12 @@ export type UiContribution =
     }["browser.toolbar" | "browser.menu" | "browser.panel"]
   | {
       readonly localId: string;
-      readonly kind: "toolbar" | "decorator" | "replacement" | "composer.editor";
+      readonly kind:
+        | "toolbar"
+        | "decorator"
+        | "replacement"
+        | "composer.editor"
+        | "composer.layout";
       /** Export a function or class; wrap memo, lazy, or forwardRef exports in a function. */
       readonly Component: ComponentType<ComposerSurfaceProps>;
     }
@@ -236,11 +304,16 @@ export interface UiPlugin {
 export function createComposerController(
   initialSnapshot: ComposerSnapshot,
   actions: Pick<ComposerActions, "appendText" | "replaceText" | "requestSubmit"> &
-    Partial<Pick<ComposerActions, "addContext" | "removeContext">>,
+    Partial<
+      Pick<ComposerActions, "addContext" | "removeContext" | "requestCancel" | "requestRuntimeMode">
+    >,
 ) {
   const freezeSnapshot = (value: ComposerSnapshot) =>
     Object.freeze({
       ...value,
+      ...(value.availableRuntimeModes
+        ? { availableRuntimeModes: Object.freeze([...value.availableRuntimeModes]) }
+        : {}),
       ...(value.extensionContexts
         ? { extensionContexts: freezeContextData(structuredClone(value.extensionContexts)) }
         : {}),
@@ -249,6 +322,9 @@ export function createComposerController(
   let snapshot = freezeSnapshot(initialSnapshot);
   let active = true;
   const listeners = new Set<() => void>();
+  const isCurrent = (options?: ComposerActionOptions) =>
+    active &&
+    (options?.expectedRevision === undefined || options.expectedRevision === snapshot.revision);
   const controller: ComposerController = Object.freeze({
     getSnapshot: () => snapshot,
     subscribe: (listener: () => void) => {
@@ -258,13 +334,22 @@ export function createComposerController(
       };
     },
     actions: Object.freeze({
-      appendText: (text: string) => active && actions.appendText(text),
-      replaceText: (text: string) => active && actions.replaceText(text),
-      requestSubmit: () => active && actions.requestSubmit(),
-      addContext: (record: ExtensionContextRecord) =>
-        active && (actions.addContext ? actions.addContext(record) : false),
-      removeContext: (contextId: string) =>
-        active && (actions.removeContext ? actions.removeContext(contextId) : false),
+      appendText: (text: string, options?: ComposerActionOptions) =>
+        isCurrent(options) && actions.appendText(text, options),
+      replaceText: (text: string, options?: ComposerActionOptions) =>
+        isCurrent(options) && actions.replaceText(text, options),
+      requestSubmit: (options?: ComposerSubmitOptions) =>
+        isCurrent(options) && actions.requestSubmit(options),
+      requestCancel: (options?: ComposerActionOptions) =>
+        isCurrent(options) && (actions.requestCancel ? actions.requestCancel(options) : false),
+      requestRuntimeMode: (mode: RuntimeMode, options?: ComposerActionOptions) =>
+        isCurrent(options) &&
+        (actions.requestRuntimeMode ? actions.requestRuntimeMode(mode, options) : false),
+      addContext: (record: ExtensionContextRecord, options?: ComposerActionOptions) =>
+        isCurrent(options) && (actions.addContext ? actions.addContext(record, options) : false),
+      removeContext: (contextId: string, options?: ComposerActionOptions) =>
+        isCurrent(options) &&
+        (actions.removeContext ? actions.removeContext(contextId, options) : false),
     }),
   });
   return Object.freeze({
@@ -297,7 +382,7 @@ export function createComposerController(
 
 const ComposerControllerContext = createContext<ComposerController | null>(null);
 
-function ComposerControllerProvider(props: {
+export function ComposerControllerProvider(props: {
   readonly controller: ComposerController;
   readonly children?: ReactNode;
 }) {
@@ -323,6 +408,7 @@ interface ComposerFrame {
   readonly index: number;
   readonly controls: ReactNode;
   readonly editor: boolean;
+  readonly layout?: boolean;
   readonly ActionButton: ComponentType<ComposerActionButtonProps>;
   readonly onError: ((error: unknown, contributionId: string) => void) | undefined;
 }
@@ -336,7 +422,9 @@ function useComposerFrame() {
 }
 
 function ComposerHostControls() {
-  return useComposerFrame().controls;
+  const frame = useComposerFrame();
+  if (frame.layout) throw new Error("A full composer layout must use its named host parts.");
+  return frame.controls;
 }
 
 function ComposerActionButton(props: ComposerActionButtonProps) {
@@ -349,6 +437,7 @@ function EmptyOriginal() {
 
 function ComposerToolbar() {
   const frame = useComposerFrame();
+  if (frame.layout) return createElement(ComposerLayoutPart, { name: "toolbar" });
   return createElement(
     Fragment,
     null,
@@ -367,7 +456,81 @@ function ComposerToolbar() {
   );
 }
 
+export type ComposerHostParts = Readonly<Record<ComposerLayoutSlot, ReactNode>>;
+
+function createComposerLayoutTracker() {
+  const mounted = new Map<ComposerLayoutSlot, Set<symbol>>();
+  const listeners = new Set<() => void>();
+  let queued = false;
+  const schedule = () => {
+    if (queued) return;
+    queued = true;
+    queueMicrotask(() => {
+      queued = false;
+      for (const listener of listeners) listener();
+    });
+  };
+  return {
+    acquire: (name: ComposerLayoutSlot, identity: symbol) => {
+      const instances = mounted.get(name) ?? new Set<symbol>();
+      mounted.set(name, instances);
+      instances.add(identity);
+      schedule();
+      return () => {
+        instances.delete(identity);
+        schedule();
+      };
+    },
+    invalid: () => COMPOSER_LAYOUT_SLOTS.filter((name) => mounted.get(name)?.size !== 1),
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+  };
+}
+
+interface ComposerLayoutFrame {
+  readonly parts: ComposerHostParts;
+  readonly tracker: ReturnType<typeof createComposerLayoutTracker>;
+}
+const ComposerLayoutContext = createContext<ComposerLayoutFrame | null>(null);
+
+function ComposerLayoutPart({ name }: { readonly name: ComposerLayoutSlot }) {
+  const frame = useContext(ComposerLayoutContext);
+  if (frame === null) throw new Error("This composer part requires a host layout.");
+  const [identity] = useState(() => Symbol(name));
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- each committed host part owns a registry lease until it unmounts
+  useLayoutEffect(() => frame.tracker.acquire(name, identity), [frame.tracker, name, identity]);
+  return frame.parts[name];
+}
+function ComposerHostEditor() {
+  return createElement(ComposerLayoutPart, { name: "editor" });
+}
+function ComposerHostAttachments() {
+  return createElement(ComposerLayoutPart, { name: "attachments" });
+}
+function ComposerHostContextItems() {
+  return createElement(ComposerLayoutPart, { name: "context-items" });
+}
+function ComposerHostModelControls() {
+  return createElement(ComposerLayoutPart, { name: "model-controls" });
+}
+function ComposerHostSubmitControls() {
+  return createElement(ComposerLayoutPart, { name: "submit-controls" });
+}
+function ComposerHostFooter() {
+  return createElement(ComposerLayoutPart, { name: "footer" });
+}
+
 export const ComposerParts = Object.freeze({
+  Editor: ComposerHostEditor,
+  Attachments: ComposerHostAttachments,
+  ContextItems: ComposerHostContextItems,
+  ModelControls: ComposerHostModelControls,
+  SubmitControls: ComposerHostSubmitControls,
+  Footer: ComposerHostFooter,
   Controls: ComposerHostControls,
   Toolbar: ComposerToolbar,
   ActionButton: ComposerActionButton,
@@ -466,5 +629,96 @@ export function ComposerExtensionSurface(props: {
     ComposerControllerProvider,
     { controller: props.controller },
     createElement(ComposerStep, { frame }),
+  );
+}
+
+function ComposerLayoutConformance({
+  frame,
+  entry,
+  registry,
+  onError,
+}: {
+  readonly frame: ComposerLayoutFrame;
+  readonly entry: RegisteredUiComponent;
+  readonly registry: ComposerUiRegistry;
+  readonly onError: ((error: unknown, contributionId: string) => void) | undefined;
+}) {
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- monitors committed part leases, including local conditional changes and Suspense cleanup
+  useLayoutEffect(() => {
+    const validate = () => {
+      const invalid = frame.tracker.invalid();
+      if (invalid.length === 0) return;
+      const error = new Error(
+        `Composer layout must mount each host part once: ${invalid.join(", ")}.`,
+      );
+      registry.reportRenderFailure(entry.id, error);
+      onError?.(error, entry.id);
+    };
+    validate();
+    return frame.tracker.subscribe(validate);
+  }, [frame.tracker, entry, registry, onError]);
+  return null;
+}
+
+export function ComposerLayoutSurface(props: {
+  readonly registry: ComposerUiRegistry;
+  readonly parts: ComposerHostParts;
+  readonly ActionButton: ComponentType<ComposerActionButtonProps>;
+  readonly disabled?: boolean;
+  readonly children?: ReactNode;
+  readonly onError?: (error: unknown, contributionId: string) => void;
+}) {
+  const snapshot = useSyncExternalStore(
+    props.registry.subscribe,
+    props.registry.getSnapshot,
+    props.registry.getSnapshot,
+  );
+  const [tracker] = useState(createComposerLayoutTracker);
+  const entry = props.disabled ? null : snapshot.layout;
+  if (!entry) return props.children;
+  const layoutFrame = { parts: props.parts, tracker };
+  const frame: ComposerFrame = {
+    registry: props.registry,
+    snapshot,
+    steps: [],
+    index: 0,
+    controls: props.children,
+    editor: false,
+    layout: true,
+    ActionButton: props.ActionButton,
+    onError: props.onError,
+  };
+  return createElement(
+    ComposerContributionBoundary,
+    { key: entry.id, entry, frame, fallback: props.children },
+    createElement(
+      ComposerFrameContext,
+      { value: frame },
+      createElement(
+        ComposerLayoutContext,
+        { value: layoutFrame },
+        createElement(entry.Component, { Original: ComposerLayoutOriginal, parts: ComposerParts }),
+        createElement(ComposerLayoutConformance, {
+          frame: layoutFrame,
+          entry,
+          registry: props.registry,
+          onError: props.onError,
+        }),
+      ),
+    ),
+  );
+}
+
+function ComposerLayoutOriginal() {
+  return createElement(
+    Fragment,
+    null,
+    createElement(ComposerParts.ContextItems),
+    createElement(ComposerParts.Attachments),
+    createElement(ComposerParts.Editor),
+    createElement(ComposerParts.Toolbar),
+    createElement(ComposerParts.ModelControls),
+    createElement(ComposerParts.SubmitControls),
+    createElement(ComposerParts.Footer),
   );
 }

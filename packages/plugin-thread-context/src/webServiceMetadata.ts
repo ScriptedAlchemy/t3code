@@ -14,6 +14,11 @@ export const webServiceConsumerIdentity = {
   releaseId: "web-service-consumer-v1",
   hostApiVersion: "1",
 } as const;
+export const webServiceViewsIdentity = {
+  pluginId: "t3/web-service-views-fixture",
+  releaseId: "web-service-views-v1",
+  hostApiVersion: "1",
+} as const;
 
 /** A thread-scoped web service: the provider sees exactly which thread the consumer is mounted on. */
 export const webThreadLabelService = defineFeatureService({
@@ -50,6 +55,15 @@ export type WebServiceEvent =
 
 declare global {
   var __t3WebServiceFixtureEvents: WebServiceEvent[] | undefined;
+  var __t3WebServiceViewProbes:
+    | Record<
+        string,
+        {
+          service: () => Promise<{ readonly ok: boolean; readonly code?: string }>;
+          query: (threadId?: string) => Promise<{ readonly ok: boolean; readonly code?: string }>;
+        }
+      >
+    | undefined;
 }
 
 export function recordWebServiceEvent(event: WebServiceEvent): void {
@@ -95,6 +109,24 @@ export function webServiceConsumerRelease(
     artifacts: {
       node: { entry: "file:///unused-node-fixture/mf-manifest.json", expose: "./unused" },
       web: { entry: webEntry, expose: "./web-service-consumer" },
+    },
+  };
+}
+
+export function webServiceViewsRelease(webEntry: string): FeaturePluginRelease {
+  const consumer = webServiceConsumerRelease(webEntry);
+  return {
+    ...consumer,
+    ...webServiceViewsIdentity,
+    operations: [{ localId: "thread-context", version: "1", scope: "thread", access: "read" }],
+    contributions: [
+      { localId: "view", kind: "view.contribution", surface: "timeline.actions", order: 0 },
+      { localId: "page", kind: "navigation.page", title: "Scoped feature page", order: 0 },
+      { localId: "settings", kind: "settings.page", title: "Scoped feature settings", order: 0 },
+    ],
+    artifacts: {
+      ...consumer.artifacts,
+      web: { entry: webEntry, expose: "./web-service-views" },
     },
   };
 }

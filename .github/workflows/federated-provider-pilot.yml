@@ -126,6 +126,11 @@ on:
       - apps/mobile/src/state/threadPolicyApprovals.ts
       - apps/web/src/components/chat/ComposerExtension*
       - apps/web/src/components/chat/composerSubmission*
+      - apps/web/src/components/chat/useComposerSend*
+      - apps/web/src/components/chat/useQueuedRunEdit*
+      - apps/web/src/components/chat/preparingComposerImages*
+      - apps/web/src/components/CommandPalette*
+      - apps/web/src/components/plugins/**
       - apps/web/src/components/settings/ProviderSettingsPanel*
       - apps/web/src/components/settings/AddProviderInstanceDialog*
       - apps/web/src/components/settings/ProviderInstanceCard*
@@ -136,6 +141,8 @@ on:
       - apps/web/test/federation.*
       - apps/web/test/provider-plugin*
       - apps/web/test/composer-ui*
+      - apps/web/test/host-context-ui*
+      - apps/web/test/pr-lens-ui*
       - apps/web/test/browser-ui*
       - apps/web/test/follow-ui*
       - apps/web/src/components/plugins/**
@@ -374,8 +381,10 @@ jobs:
       - name: Stage the complete browser artifact subtree
         run: vp run --filter @t3tools/provider-grok --filter @t3tools/provider-fixture stage:federation
 
-      - name: Stage composer UI artifacts
-        run: node scripts/stage-composer-federation.ts
+      - name: Stage UI artifacts
+        run: |
+          node scripts/stage-composer-federation.ts
+          node scripts/stage-composer-federation.ts --pr-lens
 
       - name: Test the PR Lens plugin and verify its third-party notices
         shell: bash
@@ -529,7 +538,7 @@ jobs:
 
       - name: Test workspace ownership and third-party notices
         working-directory: scripts
-        run: vp test run --config ../vite.config.ts lib/third-party-licenses.test.ts lib/feature-resource-staging.test.ts --maxWorkers=1
+        run: vp test run --config ../vite.config.ts lib/third-party-licenses.test.ts lib/feature-resource-staging.test.ts plugin-artifact-staging.test.ts --maxWorkers=1
 
       - name: Retain the original command after uncertain recovery
         working-directory: packages/plugin-thread-context
@@ -537,7 +546,7 @@ jobs:
 
       - name: Resolve installed helper resources for the desktop backend
         working-directory: apps/desktop
-        run: vp test run src/backend/DesktopBackendConfiguration.test.ts --maxWorkers=1
+        run: vp test run src/backend/DesktopBackendConfiguration.test.ts src/app/DesktopPluginSelection.test.ts --maxWorkers=1
 
       - name: Test browser bootstrap and unavailable remotes
         working-directory: apps/web
@@ -550,6 +559,7 @@ jobs:
           src/federation/featureClientLifetime.test.ts
           src/federation/hostThreadPolicyClient.test.ts
           src/components/chat/composerSubmission.test.ts
+          src/components/chat/preparingComposerImages.test.ts
           src/components/preview/previewExtensionActions.test.ts
           src/components/plugins/workspaceObservations.test.ts
           src/components/plugins/workspaceMediaSources.test.ts
@@ -591,6 +601,7 @@ jobs:
           src/components/settings/TextGeneratorsSettings.browser.test.tsx
           src/components/plugins/WorkspaceResourceView.browser.test.tsx
           src/components/plugins/WorkspaceMediaView.browser.test.tsx
+          src/components/chat/useQueuedRunEdit.browser.test.tsx
 
       - name: Load the real browser artifact in Chromium
         working-directory: apps/web

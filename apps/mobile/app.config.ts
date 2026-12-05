@@ -334,6 +334,9 @@ const config: ExpoConfig = {
     favicon: variant.assets.appIcon,
   },
   plugins: [
+    ...(repoEnv.EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS?.trim()
+      ? ["./plugins/withNativeFederation.cjs"]
+      : []),
     "expo-asset",
     [
       "expo-font",

@@ -102,7 +102,7 @@ function ExtensionMenuItem(props: BrowserActionButtonProps) {
   return <MenuItem {...props} />;
 }
 
-export function PreviewExtensionSlots(props: {
+function PreviewExtensionSlots(props: {
   readonly controller: BrowserController;
   readonly panelContainer?: HTMLDivElement | null | undefined;
 }) {

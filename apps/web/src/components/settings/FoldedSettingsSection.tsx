@@ -5,6 +5,8 @@ import { type ReactNode, useState } from "react";
 import { cn } from "~/lib/utils";
 import { Collapsible, CollapsiblePanel, CollapsibleTrigger } from "../ui/collapsible";
 import { useSettingsSearchTarget, useSettingsSearchTargetId } from "./settingsLayout";
+import { useOptionalSettingsScope } from "./SettingsScopeContext";
+import { HostViewSurface } from "../plugins/HostViewSurface";
 
 export function FoldedSettingsSection({
   id,
@@ -27,6 +29,20 @@ export function FoldedSettingsSection({
   const [open, setOpen] = useState(false);
   const searchTargetId = useSettingsSearchTargetId();
   const targetRef = useSettingsSearchTarget<HTMLElement>(id);
+  const settingsScope = useOptionalSettingsScope();
+  const target =
+    !settingsScope?.deviceOnly && settingsScope?.targets.length === 1
+      ? settingsScope.targets[0]
+      : null;
+  const content = (
+    <HostViewSurface
+      surface="settings.section"
+      scope={{ environmentId: target?.environmentId ?? null, projectId: target?.projectId ?? null }}
+      data={{ sectionId: id }}
+    >
+      {children}
+    </HostViewSurface>
+  );
   // A search jump lands inside the fold, so open it before the scroll runs.
   const [openedForTarget, setOpenedForTarget] = useState<string | null>(null);
   if (searchTargetId === id && openedForTarget !== id) {
@@ -58,7 +74,7 @@ export function FoldedSettingsSection({
               {control}
             </div>
             <CollapsiblePanel>
-              <SettingsGroup>{children}</SettingsGroup>
+              <SettingsGroup>{content}</SettingsGroup>
             </CollapsiblePanel>
           </div>
         </Collapsible>
@@ -93,7 +109,7 @@ export function FoldedSettingsSection({
         ) : null}
         <CollapsiblePanel>
           <div className="border-t border-border/50 *:not-first:border-t *:not-first:border-border/50">
-            {children}
+            {content}
           </div>
         </CollapsiblePanel>
       </Collapsible>

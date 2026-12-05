@@ -34,6 +34,8 @@ import { useSettingsEnvironmentFilter } from "./settings-environment-filter";
 import { filterSettingsSections } from "./settings-search";
 import { usePaneRole } from "../../components/ui/Pane";
 import { useGT, useMessages } from "gt-react-native";
+import { useNativePluginPages } from "../../federation/nativePlugins";
+import { openNativePage } from "../../federation/navigation";
 
 export function SettingsRouteScreen() {
   const list = useSettingsListPlacement();
@@ -228,6 +230,9 @@ function SettingsList(props: { readonly connections: readonly SettingsListRow[] 
 
 function useSettingsIndexSections(): SettingsListSection[] {
   const gt = useGT();
+  const nativePages = useNativePluginPages().filter((entry) =>
+    entry.declaration.locations.includes("settings"),
+  );
   const { selectedTargets, projectGroups, selectedProjectKey } = useSettingsEnvironmentFilter();
   const noServerTargets = selectedTargets.length === 0;
   const selectedProject = projectGroups.find((group) => group.key === selectedProjectKey);
@@ -255,6 +260,33 @@ function useSettingsIndexSections(): SettingsListSection[] {
     page(target, icon, label, { disabled: noServerTargets });
   // The same pages and groups as Settings on web, minus what mobile has no setting for.
   return [
+    ...(nativePages.length === 0
+      ? []
+      : [
+          {
+            title: gt("Extensions"),
+            rows: nativePages.map((entry): SettingsListRow => ({
+              id: `${entry.release.pluginId}/${entry.declaration.localId}`,
+              icon: "square.on.square",
+              label: entry.declaration.title,
+              disabled: entry.status !== "available",
+              ...(entry.status !== "available" ? { value: gt("Unavailable") } : {}),
+              onPress: () => {
+                openNativePage(
+                  entry,
+                  selectedTargets.length === 1
+                    ? {
+                        environmentId: selectedTargets[0]!.environmentId,
+                        ...(scopedProjectMembers.length === 1
+                          ? { projectId: scopedProjectMembers[0]!.id }
+                          : {}),
+                      }
+                    : {},
+                );
+              },
+            })),
+          },
+        ]),
     {
       rows: [
         page("SettingsOrganization", "gearshape", gt("General")),

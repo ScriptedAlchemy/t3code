@@ -10,6 +10,8 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
+import * as Deferred from "effect/Deferred";
+import * as Fiber from "effect/Fiber";
 
 import {
   createWebServiceContainer,
@@ -33,7 +35,7 @@ const token = {
   target: threadLabel.target,
 };
 
-function fixture() {
+function fixture(wait: Effect.Effect<void> = Effect.void) {
   const events: string[] = [];
   const provider = implementFeatureService({
     localId: "label",
@@ -41,6 +43,7 @@ function fixture() {
     acquire: Effect.gen(function* () {
       events.push("acquire");
       yield* Effect.addFinalizer(() => Effect.sync(() => events.push("dispose")));
+      yield* wait;
       return (text: string) =>
         Effect.gen(function* () {
           const invocation = yield* FeatureServiceInvocation;
@@ -124,16 +127,34 @@ it.effect(
     }),
 );
 
-it.effect("is idempotent: acquiring the same owner twice shares one provider instance", () =>
+it.effect("leases one provider instance across concurrent views until the last view leaves", () =>
   Effect.gen(function* () {
-    const { events, container } = fixture();
-    const first = yield* container.acquire(owner("thread-a"));
-    const second = yield* container.acquire(owner("thread-a"));
-    expect(second).toBe(first);
+    const started = yield* Deferred.make<void>();
+    const resume = yield* Deferred.make<void>();
+    const { events, container } = fixture(
+      Deferred.succeed(started, undefined).pipe(Effect.andThen(Deferred.await(resume))),
+    );
+    const acquisitions = yield* Effect.forkChild(
+      Effect.all([container.acquire(owner("thread-a")), container.acquire(owner("thread-a"))], {
+        concurrency: "unbounded",
+      }),
+    );
+    yield* Deferred.await(started);
+    yield* Deferred.succeed(resume, undefined);
+    const [first, second] = yield* Fiber.join(acquisitions);
+    expect(second).not.toBe(first);
+    expect(second.activations).toBe(first.activations);
     expect(events).toEqual(["acquire"]);
     yield* Effect.promise(() => container.release(first));
+    const refused = yield* invokeAs(first).pipe(consumer(first, container), Effect.flip);
+    expect(refused).toBeInstanceOf(FeatureServiceError);
+    expect(yield* invokeAs(second).pipe(consumer(second, container))).toMatchObject({
+      threadId: "thread-a",
+    });
+    yield* Effect.promise(() => container.release(first));
+    expect(events).toEqual(["acquire", "call"]);
     yield* Effect.promise(() => container.release(second));
-    expect(events).toEqual(["acquire", "dispose"]);
+    expect(events).toEqual(["acquire", "call", "dispose"]);
   }),
 );
 

@@ -1,4 +1,5 @@
 import { isDraftThreadRoute } from "./features/threads/thread-route-state";
+import { NativePluginRouteScreen } from "./federation/NativePluginScreen";
 import { ComponentCatalogScreen } from "./features/development/ComponentCatalogScreen";
 import { PullRequestGuideStopScreen } from "./features/pull-requests/guide/PullRequestGuideScreen";
 import { PullRequestInlineCommentScreen } from "./features/pull-requests/PullRequestInlineCommentScreen";
@@ -572,6 +573,16 @@ const RootStackConfig = createWorkspaceStackNavigator({
   layout: (props) => <RootStackLayout {...props} />,
   screenOptions: { headerShown: false },
   screens: {
+    NativePluginPage: createNativeStackScreen({
+      screen: NativePluginRouteScreen,
+      linking: "extensions/:pluginId/:pageId",
+      options: pageRoute(),
+    }),
+    NativePluginSheet: createNativeStackScreen({
+      screen: NativePluginRouteScreen,
+      linking: "extension-sheets/:pluginId/:pageId",
+      options: sheetRoute({ detent: 0.75, android: "card" }),
+    }),
     ...(__DEV__
       ? {
           ComponentCatalog: createNativeStackScreen({

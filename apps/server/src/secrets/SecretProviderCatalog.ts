@@ -17,7 +17,6 @@ import type {
   SecretProviderDriverServices,
 } from "@t3tools/secret-provider-core/server/driver";
 import { makeSecretProviderDefinitionRegistry } from "@t3tools/secret-provider-core/shared/definition";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -381,7 +380,7 @@ export const layerFromSelection = (
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
-    const environment = yield* HostProcess.Environment;
+    const environment = yield* ArtifactStore.selectedEnvironment;
     const configured = environment.T3CODE_SECRET_PROVIDER_PLUGINS?.trim();
     const selection = configured
       ? yield* decodeSelectionJson(configured).pipe(

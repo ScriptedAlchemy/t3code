@@ -1,0 +1,57 @@
+name: Native federation production bundles
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/native-federation-build.yml"
+      - ".github/actions/setup-ci-deps/**"
+      - "apps/mobile/**"
+      - "packages/plugin-api/**"
+      - "packages/contracts/**"
+      - "packages/client-runtime/**"
+      - "packages/shared/**"
+      - "scripts/fixtures/native-federation/**"
+      - "scripts/lib/third-party-licenses.ts"
+      - "third-party-licenses.config.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "package.json"
+      - "patches/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-federation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bundles:
+    name: Real mobile host and remote (${{ matrix.platform }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [ios, android]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          persist-credentials: false
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --frozen-lockfile --filter @t3tools/mobile... --filter @t3tools/native-contract-fixture... --filter @t3tools/scripts...
+      - name: Verify public native admission and page lifecycle
+        working-directory: apps/mobile
+        run: |
+          vp test run --project unit src/federation plugins/withNativeFederation.test.mjs
+          vp test run --project unit src/reactCompilerCoverage.test.ts -t 'compiles src/(federation/|App.tsx|Stack.tsx|features/threads/ThreadComposer.tsx|features/settings/SettingsRouteScreen.tsx)'
+          vp exec effect-tsgo tsrs --noEmit
+      - name: Verify native release and shared-runtime contracts
+        working-directory: packages/plugin-api
+        run: vp test run --config ../../vite.config.ts --dir . src/nativeRelease.test.ts src/nativeRegistry.test.ts
+      - name: Build the independent remote, selected app, and default app with Hermes
+        env:
+          T3CODE_NATIVE_BUILD_PLATFORM: ${{ matrix.platform }}
+        run: node apps/mobile/scripts/check-federation-bundles.mjs "$RUNNER_TEMP/native-federation"

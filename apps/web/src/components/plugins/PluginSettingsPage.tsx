@@ -9,6 +9,7 @@ import { readEnvironmentScope } from "../../state/session";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useSettingsScope } from "../settings/SettingsScopeContext";
+import { HostPluginScope } from "./HostPluginScope";
 import {
   acceptsPluginSetting,
   extensionSettingKey,
@@ -93,5 +94,17 @@ export function PluginSettingsPage({
     set: write,
     reset: (id) => write(id, null),
   };
-  return <page.Component scope={scope} openPluginView={openPluginView} settings={settings} />;
+  const clientScope =
+    validTarget && !context.deviceOnly
+      ? {
+          environmentId: validTarget.environmentId,
+          ...(projectId && { projectId }),
+          ...(scope.threadId && { threadId: scope.threadId }),
+        }
+      : {};
+  return (
+    <HostPluginScope scope={clientScope}>
+      <page.Component scope={scope} openPluginView={openPluginView} settings={settings} />
+    </HostPluginScope>
+  );
 }

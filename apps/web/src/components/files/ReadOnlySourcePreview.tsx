@@ -11,11 +11,14 @@ import { type ClipboardEvent, type KeyboardEvent, useEffect, useRef, useState } 
 import { StyledDiffCodeView } from "~/components/diffs/StyledDiffCodeView";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useRenderedAppearance } from "~/hooks/useTheme";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { resolveDiffThemeName } from "~/lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 
 import { FILE_LINK_REVEAL_UNSAFE_CSS, isScopedSelectAllEvent } from "./fileSurfaceChrome";
 import { SourceSelection } from "./sourceSelection";
+import { HostViewSurface } from "../plugins/HostViewSurface";
+import type { UiViewScope } from "@t3tools/plugin-api/ui";
 
 function isEditableElement(node: EventTarget) {
   return (
@@ -44,7 +47,7 @@ const READ_ONLY_SOURCE_UNSAFE_CSS = `${FILE_LINK_REVEAL_UNSAFE_CSS}
 }
 `;
 
-export default function ReadOnlySourcePreview(props: {
+interface ReadOnlySourcePreviewProps {
   readonly name: string;
   readonly text: string;
   readonly cacheKey?: string;
@@ -55,11 +58,29 @@ export default function ReadOnlySourcePreview(props: {
   readonly wordWrap?: boolean;
   /** Files with more lines than this render without highlighting; omitted keeps Pierre's limit. */
   readonly tokenizeMaxLength?: number;
-}) {
+  readonly viewScope?: UiViewScope;
+}
+
+export default function ReadOnlySourcePreview(props: ReadOnlySourcePreviewProps) {
+  return (
+    <HostViewSurface
+      surface="file.preview"
+      scope={props.viewScope ?? {}}
+      data={{ path: props.name, text: props.text, initialLine: props.initialLine ?? null }}
+    >
+      <HostSourcePreview {...props} />
+    </HostViewSurface>
+  );
+}
+
+function HostSourcePreview(props: ReadOnlySourcePreviewProps) {
   const resolvedTheme = useRenderedAppearance();
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const wordWrap = props.wordWrap ?? defaultWordWrap;
   const { text, onPostRender, onSelectionChange } = props;
+  const reportSelection = useStableCallback((selectedText: string | null) =>
+    onSelectionChange?.(selectedText),
+  );
   const wrapper = useRef<HTMLDivElement>(null);
   const revealedLine = useRef<number | null>(null);
   const [selection] = useState(() => new SourceSelection());
@@ -84,7 +105,7 @@ export default function ReadOnlySourcePreview(props: {
       const shadowRoot = root();
       if (shadowRoot) {
         selection.sync(shadowRoot, text);
-        onSelectionChange?.(selection.selectedText(shadowRoot, text));
+        reportSelection(selection.selectedText(shadowRoot, text));
       }
     };
     // A drag that autoscrolls is usually released outside the preview.
@@ -92,7 +113,7 @@ export default function ReadOnlySourcePreview(props: {
       const shadowRoot = root();
       if (shadowRoot) {
         selection.release(shadowRoot, text);
-        onSelectionChange?.(selection.selectedText(shadowRoot, text));
+        reportSelection(selection.selectedText(shadowRoot, text));
       }
     };
     document.addEventListener("selectionchange", sync);
@@ -102,8 +123,9 @@ export default function ReadOnlySourcePreview(props: {
       document.removeEventListener("selectionchange", sync);
       window.removeEventListener("pointerup", release, true);
       window.removeEventListener("pointercancel", release, true);
+      reportSelection(null);
     };
-  }, [selection, text, onSelectionChange]);
+  }, [selection, text, reportSelection]);
   const copySelection = (event: ClipboardEvent<HTMLDivElement>) => {
     if (isEditableOrSearchTarget(event.nativeEvent)) return;
     const root =

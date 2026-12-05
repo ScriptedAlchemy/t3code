@@ -45,7 +45,17 @@ export function validateUiPluginIdentity(module: unknown, release: UiPluginRelea
     const declared = release.contributions.find((entry) => entry.localId === contribution.localId);
     if (!declared || contribution.kind !== declared.kind)
       throw new Error("A UI remote has an undeclared contribution.");
-    if (declared.kind === "composer.context.codec") {
+    if ("surface" in declared && contribution.surface !== declared.surface)
+      throw new Error("A UI remote changed its declared view surface.");
+    if (declared.kind === "command") {
+      if (
+        typeof contribution.execute !== "function" ||
+        (contribution.available !== undefined && typeof contribution.available !== "function")
+      )
+        throw new Error(
+          "A UI command must export an execute function and optional availability function.",
+        );
+    } else if (declared.kind === "composer.context.codec") {
       if (
         !isRecord(contribution.codec) ||
         contribution.codec.schemaVersion !== declared.schemaVersion ||
@@ -56,6 +66,9 @@ export function validateUiPluginIdentity(module: unknown, release: UiPluginRelea
     } else if (declared.kind === "search.source") {
       if (typeof contribution.search !== "function")
         throw new Error("A UI search source must export a search function.");
+    } else if (declared.kind === "composer.intent.prepare") {
+      if (typeof contribution.prepare !== "function")
+        throw new Error("A UI remote has an invalid composer preparation implementation.");
     } else if (declared.kind === "composer.intent.validate") {
       if (typeof contribution.validate !== "function") {
         throw new Error("A UI remote has an invalid contribution implementation.");
