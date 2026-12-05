@@ -2054,7 +2054,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (options?.focusEditorAfterReplace !== false) {
       window.requestAnimationFrame(() => {
         if (promptRef.current !== next.text) return;
-        composerEditorRef.current?.focusAt(nextCursor);
+        const editor = composerEditorRef.current;
+        if (!editor) return;
+        const selection = editor.readSelectionRange();
+        // Keep a selection or caret the user moved after the controlled insertion.
+        if (selection.start !== nextExpandedCursor || selection.end !== nextExpandedCursor) return;
+        editor.focusAt(nextCursor);
       });
     }
     return true;

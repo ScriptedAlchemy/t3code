@@ -69,7 +69,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "./fakeEnvironment";
-import { act, render } from "./render";
+import { act, fakeTimers, render } from "./render";
 
 vi.mock("../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
@@ -500,16 +500,31 @@ it("composes independent UI artifacts around the real composer without replacing
     getComputedStyle(layout.element()).getPropertyValue("--t3-composer-layout-loaded").trim(),
   ).toBe("1");
   await userEvent.click(editor);
-  await userEvent.keyboard("{ControlOrMeta>}{Shift>}{Alt>}[KeyI]{/Alt}{/Shift}{/ControlOrMeta}");
-  await expect.element(editor).toHaveTextContent("Federated draft action");
-  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+  {
+    // The user can select the inserted text before its deferred focus runs.
+    using _timers = fakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] });
+    await userEvent.keyboard("{ControlOrMeta>}{Shift>}{Alt>}[KeyI]{/Alt}{/Shift}{/ControlOrMeta}");
+    await expect.element(editor).toHaveTextContent("Federated draft action");
+    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+    expect(window.getSelection()?.toString()).toBe("Federated draft action");
+    await act(() => vi.runOnlyPendingTimers());
+    await userEvent.keyboard("{Backspace}");
+    await page.screenshot({
+      path: "__screenshots__/composer-selection-preserved.png",
+      fullPage: false,
+    });
+    await expect.element(editor).toHaveTextContent("");
+  }
   openCommandPalette({ query: "Insert fixture draft" });
   await page.getByRole("option", { name: "Insert fixture draft", exact: true }).click();
   await expect.element(editor).toHaveTextContent("Federated draft action");
+  await vi.waitFor(() => expect(document.activeElement).toBe(editor.element()));
   await userEvent.click(editor);
   await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
+  await expect.element(editor).toHaveTextContent("");
   await page.getByRole("button", { name: "Insert fixture draft", exact: true }).click();
   await expect.element(editor).toHaveTextContent("Federated draft action");
+  await vi.waitFor(() => expect(document.activeElement).toBe(editor.element()));
   await expect
     .element(page.getByTestId("federated-composer-summary"))
     .toHaveTextContent("22 characters · 0 attachments");
