@@ -29,7 +29,7 @@ import {
   SCHEME,
   DeviceError,
   dismissAndroidDevMenu,
-  dismissIosDevMenu,
+  prepareIosNativeInteraction,
   pressIosNavigationBack,
   type Device,
   type ProbeState,
@@ -745,22 +745,58 @@ const main = Command.make(
         (state) => isPage(state, "NativePluginPage", "notes"),
         120_000,
       );
-      // A bare launch can show Expo's menu over the restored app. Close only that menu;
-      // opening through agent-device again would inject a URL and invalidate cold restoration.
-      yield* flags.platform === "android"
-        ? dismissAndroidDevMenu(device)
-        : dismissIosDevMenu(device);
+      // Android's menu hides the app's native text. iOS keeps it accessible and opens its menu
+      // after the JS route; its guard belongs after native readiness and before an app touch.
+      if (flags.platform === "android") yield* dismissAndroidDevMenu(device);
+    });
+
+    const nativeReady = Effect.fn("nativeDevice.nativeReady")(function* (
+      phase: string,
+      ready: Effect.Effect<unknown, DeviceError>,
+    ) {
+      if (flags.platform === "android") return yield* ready;
+      const observation = yield* prepareIosNativeInteraction(device, ready);
+      NodeFS.writeFileSync(
+        NodePath.join(evidence, `dev-menu-${phase}.json`),
+        JSON.stringify(
+          {
+            phase,
+            ...observation,
+            nodes: observation.nodes.map(
+              ({ ref, pid, type, role, label, identifier, enabled, hittable }) => ({
+                ref,
+                pid,
+                type,
+                role,
+                label,
+                identifier,
+                enabled,
+                hittable,
+              }),
+            ),
+          },
+          null,
+          2,
+        ),
+      );
     });
 
     yield* coldLaunch("restored");
-    yield* waitText(device, NESTED);
-    yield* waitText(device, "Restored native view");
-    yield* waitRemoteButton("Insert note", true);
+    yield* nativeReady(
+      "restored",
+      Effect.gen(function* () {
+        yield* waitText(device, NESTED);
+        yield* waitText(device, "Restored native view");
+        yield* waitRemoteButton("Insert note", true);
+      }),
+    );
     const afterRestart = yield* capture("cold-restored-page");
     NodeAssert.equal(afterRestart.initialURL, null);
     assertRoute(afterRestart, restored);
     assertDrafts(afterRestart, key, otherKey, retained);
     // A restored page must bind after shell/draft hydration and accept a real tap on that mount.
+    if (flags.platform === "ios")
+      yield* nativeReady("before-restored-insertion", waitRemoteButton("Insert note", true));
     yield* pressRemote("Insert note");
     yield* device.waitFor(
       "insertion from the restored native page",
@@ -778,7 +814,14 @@ const main = Command.make(
     for (const phase of ["missing", "mismatched", "available"] as const) {
       const from = yield* remote.select(phase);
       yield* coldLaunch(phase);
-      yield* waitText(device, phase === "available" ? NESTED : "Extension unavailable");
+      yield* nativeReady(
+        phase,
+        Effect.gen(function* () {
+          yield* waitText(device, phase === "available" ? NESTED : "Extension unavailable");
+          if (flags.platform === "ios" && phase === "available")
+            yield* waitRemoteButton("Insert note", true);
+        }),
+      );
       yield* device.waitFor(
         "both persisted drafts after cold launch",
         (state) =>

@@ -425,13 +425,21 @@ export const dismissIosDevMenu = Effect.fn("device.dismissIosDevMenu")(function*
   device: Pick<Device, "nodes" | "press" | "run">,
 ) {
   const snapshot = yield* device.nodes;
+  const observed = (
+    decision:
+      | "application-unavailable"
+      | "menu-signature-absent"
+      | "close-not-unique"
+      | "dismissed",
+    closeRef?: string,
+  ) => ({ decision, closeRef, nodes: snapshot });
   const apps = snapshot.filter(
     (node) =>
       (node.type === "Application" || node.kind === "application") &&
       node.label === "T3 Code Dev" &&
       node.pid !== undefined,
   );
-  if (apps.length !== 1) return;
+  if (apps.length !== 1) return observed("application-unavailable");
   const menu = snapshot.filter(
     (node) =>
       node.pid === apps[0]!.pid &&
@@ -443,7 +451,7 @@ export const dismissIosDevMenu = Effect.fn("device.dismissIosDevMenu")(function*
       (label) => menu.some((node) => node.label === label),
     )
   )
-    return;
+    return observed("menu-signature-absent");
   const close = menu.filter(
     (node) =>
       (node.type === "Button" || node.kind === "button") &&
@@ -452,9 +460,20 @@ export const dismissIosDevMenu = Effect.fn("device.dismissIosDevMenu")(function*
       node.enabled === true &&
       node.ref !== undefined,
   );
-  if (close.length !== 1) return;
+  if (close.length !== 1) return observed("close-not-unique");
   yield* device.press(`@${close[0]!.ref}`);
   // iOS exposes underlying app buttons as hittable while Expo's higher window still consumes
   // their touches. Observe the animated menu dismissal before any intended app action.
   yield* device.run(["wait", "absent", 'id="xmark" label="Close"', "15000"], 20_000);
+  return observed("dismissed", close[0]!.ref);
 });
+
+export const prepareIosNativeInteraction = Effect.fn("device.prepareIosNativeInteraction")(
+  function* (
+    device: Pick<Device, "nodes" | "press" | "run">,
+    ready: Effect.Effect<unknown, DeviceError>,
+  ) {
+    yield* ready;
+    return yield* dismissIosDevMenu(device);
+  },
+);

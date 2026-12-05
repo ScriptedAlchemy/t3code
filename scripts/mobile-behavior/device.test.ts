@@ -13,6 +13,7 @@ import {
   dismissAndroidDevMenu,
   dismissIosDevMenu,
   evaluateInspector,
+  prepareIosNativeInteraction,
   pressIosNavigationBack,
   type AxNode,
 } from "./device.ts";
@@ -415,6 +416,7 @@ it.effect.each([
 const iosMenuFixture = Effect.fn("device.iosMenuFixture")(function* (
   transform: (nodes: AxNode[]) => AxNode[] = (nodes) => nodes,
   holdDismissal = false,
+  presentation: "ready" | "absent" | "partial" = "ready",
 ) {
   const dismissed = yield* Deferred.make<void>();
   const closePressed = yield* Deferred.make<void>();
@@ -425,6 +427,7 @@ const iosMenuFixture = Effect.fn("device.iosMenuFixture")(function* (
     route: "NativePluginPage",
   };
   const selectors: string[] = [];
+  let nativeReady = presentation === "ready";
   const page: AxNode[] = [
     { type: "Application", label: "T3 Code Dev", pid: 63578 },
     {
@@ -459,7 +462,21 @@ const iosMenuFixture = Effect.fn("device.iosMenuFixture")(function* (
     selectors,
     closePressed,
     finishDismissal,
-    nodes: Effect.sync(() => (state.menuOpen ? [...page, ...menu] : page)),
+    nativeReady: Effect.sync(() => {
+      nativeReady = true;
+    }),
+    nodes: Effect.sync(() =>
+      state.menuOpen
+        ? [
+            ...page,
+            ...(nativeReady
+              ? menu
+              : presentation === "partial"
+                ? menu.filter(({ label }) => label === "T3 Code Dev" || label === "Close")
+                : []),
+          ]
+        : page,
+    ),
     run: () => Deferred.await(dismissed).pipe(Effect.as("")),
     press: (selector: string) =>
       Effect.gen(function* () {
@@ -479,24 +496,30 @@ const iosMenuFixture = Effect.fn("device.iosMenuFixture")(function* (
   };
 });
 
-it.effect("dismisses the iOS Expo backdrop before the single restored-page insertion tap", () =>
-  Effect.gen(function* () {
-    const device = yield* iosMenuFixture();
-    expect((yield* device.nodes).find(({ label }) => label === "Insert note")).toMatchObject({
-      enabled: true,
-      hittable: true,
-    });
-    yield* dismissIosDevMenu(device);
-    yield* device.press('label="Insert note"');
-    expect(device.state).toEqual({
-      menuOpen: false,
-      draft: "Keep the restored draft. Inserted note. ",
-      insertPresses: 1,
-      route: "NativePluginPage",
-    });
-    yield* dismissIosDevMenu(device);
-    expect(device.selectors).toEqual(["@e20", 'label="Insert note"']);
-  }),
+it.effect.each(["ready", "absent", "partial"] as const)(
+  "waits for native readiness before dismissing an initially %s iOS Expo menu and inserting once",
+  (presentation) =>
+    Effect.gen(function* () {
+      const device = yield* iosMenuFixture(undefined, false, presentation);
+      expect((yield* device.nodes).find(({ label }) => label === "Insert note")).toMatchObject({
+        enabled: true,
+        hittable: true,
+      });
+      const decision = yield* prepareIosNativeInteraction(device, device.nativeReady);
+      yield* device.press('label="Insert note"');
+      expect(device.state).toEqual({
+        menuOpen: false,
+        draft: "Keep the restored draft. Inserted note. ",
+        insertPresses: 1,
+        route: "NativePluginPage",
+      });
+      expect(decision).toMatchObject({ decision: "dismissed", closeRef: "e20" });
+      expect(decision.nodes).toContainEqual(
+        expect.objectContaining({ label: "Close", identifier: "xmark", ref: "e20" }),
+      );
+      yield* dismissIosDevMenu(device);
+      expect(device.selectors).toEqual(["@e20", 'label="Insert note"']);
+    }),
 );
 
 it.effect("waits for the iOS Expo menu to disappear after pressing Close", () =>
