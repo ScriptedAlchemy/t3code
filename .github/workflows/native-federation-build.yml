@@ -193,7 +193,7 @@ jobs:
         with:
           install-args: --frozen-lockfile --filter @t3tools/mobile... --filter @t3tools/native-contract-fixture... --filter @t3tools/scripts... --filter t3...
       - name: Verify native harness readiness
-        run: vp test run scripts/mobile-behavior/environment.test.ts scripts/mobile-behavior/development-bundle.test.ts scripts/mobile-behavior/session.test.ts scripts/mobile-behavior/device.test.ts scripts/mobile-behavior/native-fixture.test.ts
+        run: vp test run scripts/mobile-behavior/environment.test.ts scripts/mobile-behavior/development-bundle.test.ts scripts/mobile-behavior/session.test.ts scripts/mobile-behavior/device.test.ts scripts/mobile-behavior/native-fixture.test.ts scripts/mobile-behavior/android-process.test.ts
       - name: Expose the installed pnpm
         run: |
           pnpm_version="$(node --print "require('./package.json').packageManager.split('@').pop()")"

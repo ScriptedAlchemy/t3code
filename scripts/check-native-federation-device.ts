@@ -32,6 +32,7 @@ import {
   type ProbeState,
 } from "./mobile-behavior/device.ts";
 import { observeNativeFixtureStartup } from "./mobile-behavior/native-fixture.ts";
+import { waitForAndroidProcessExit } from "./mobile-behavior/android-process.ts";
 import { reverseAndroidPorts, startSession } from "./mobile-behavior/session.ts";
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "..");
@@ -698,6 +699,7 @@ const main = Command.make(
         terminatedPid = Number(androidShell(flags.device, ["pidof", APP_ID]));
         NodeAssert.ok(Number.isSafeInteger(terminatedPid) && terminatedPid > 0);
         androidShell(flags.device, ["am", "force-stop", APP_ID]);
+        yield* waitForAndroidProcessExit(flags.device, terminatedPid);
         androidShell(flags.device, ["test", "!", "-d", `/proc/${terminatedPid}`]);
         const launched = androidShell(flags.device, [
           "am",
