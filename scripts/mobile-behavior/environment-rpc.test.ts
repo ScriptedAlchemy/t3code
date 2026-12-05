@@ -1,0 +1,216 @@
+// @effect-diagnostics globalJsonInEffect:off -- The controlled WebSocket peer exchanges actual JSON RPC frames.
+import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
+import { expect, it } from "@effect/vitest";
+import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Queue from "effect/Queue";
+import * as Schema from "effect/Schema";
+import { HttpClient, HttpClientResponse } from "effect/http";
+import { Rpc, RpcClient, RpcGroup, RpcSerialization } from "effect/rpc";
+import { Socket } from "effect/socket";
+import { TestClock } from "effect/testing";
+
+import { makeEnvironmentRpcSocket } from "./environment-rpc.ts";
+
+const origin = "http://127.0.0.1:5733";
+const bearer = "owned-fixture-session";
+const group = RpcGroup.make(
+  Rpc.make("mutate", { payload: { value: Schema.String }, success: Schema.String }),
+);
+
+const fixture = Effect.fn("environmentRpc.fixture")(function* () {
+  const clock = yield* Clock.Clock;
+  const connected = yield* Queue.unbounded<void>();
+  const disconnected = yield* Queue.unbounded<void>();
+  const requests = yield* Queue.unbounded<string>();
+  const state = { validSession: true, answer: true };
+  const received: string[] = [];
+  const tickets = new Map<string, number>();
+  const http = HttpClient.make((request) => {
+    expect(request.url).toBe(`${origin}/api/auth/websocket-ticket`);
+    expect(request.headers.authorization).toBe(`Bearer ${bearer}`);
+    const ticket = `ticket-${tickets.size}`;
+    tickets.set(ticket, clock.currentTimeMillisUnsafe() + 5 * 60_000);
+    return Effect.succeed(
+      HttpClientResponse.fromWeb(request, new Response(JSON.stringify({ ticket }))),
+    );
+  });
+  const dials = yield* Queue.unbounded<{
+    readonly url: URL;
+    readonly headers: Readonly<Record<string, string>>;
+    readonly listening: Effect.Effect<void>;
+    readonly open: () => boolean;
+    readonly close: () => void;
+  }>();
+  const constructor: Socket.WebSocketConstructor["Service"] = (url, options) => {
+    const parsed = new URL(url);
+    const headers =
+      typeof options === "object" && options !== null && !Array.isArray(options)
+        ? ((options as Socket.WebSocketClientOptions).headers ?? {})
+        : {};
+    const listening = Deferred.makeUnsafe<void>();
+    const listeners = new Map<string, Set<(event: Socket.WebSocketEvent) => void>>();
+    let readyState = 0;
+    const emit = (type: string, event: Socket.WebSocketEvent) => {
+      for (const listener of listeners.get(type) ?? []) listener(event);
+    };
+    const ws: Socket.WebSocketLike = {
+      get readyState() {
+        return readyState;
+      },
+      addEventListener(type, listener) {
+        const entries = listeners.get(type) ?? new Set();
+        entries.add(listener);
+        listeners.set(type, entries);
+        if (type === "open") Deferred.doneUnsafe(listening, Effect.void);
+      },
+      removeEventListener(type, listener) {
+        listeners.get(type)?.delete(listener);
+      },
+      close() {
+        if (readyState === 3) return;
+        readyState = 3;
+        emit("close", { code: 1006, reason: "controlled disconnect" });
+      },
+      send(data) {
+        const request = JSON.parse(String(data)) as {
+          _tag: string;
+          id?: string;
+          payload?: { value: string };
+        };
+        if (request._tag === "Ping") {
+          emit("message", { data: JSON.stringify({ _tag: "Pong" }) });
+        } else if (request._tag === "Request") {
+          const value = request.payload!.value;
+          received.push(value);
+          Queue.offerUnsafe(requests, value);
+          if (state.answer)
+            emit("message", {
+              data: JSON.stringify({
+                _tag: "Exit",
+                requestId: request.id,
+                exit: { _tag: "Success", value },
+              }),
+            });
+        }
+      },
+    };
+    Queue.offerUnsafe(dials, {
+      url: parsed,
+      headers,
+      listening: Deferred.await(listening),
+      open() {
+        const ticket = parsed.searchParams.get("wsTicket");
+        const authorized =
+          state.validSession &&
+          (ticket === null
+            ? headers.authorization === `Bearer ${bearer}`
+            : (tickets.get(ticket) ?? 0) > clock.currentTimeMillisUnsafe());
+        if (authorized) {
+          readyState = 1;
+          emit("open", {});
+        } else emit("error", { reason: "credential rejected" });
+        return authorized;
+      },
+      close: () => ws.close(),
+    });
+    return ws;
+  };
+  const socket = yield* makeEnvironmentRpcSocket(origin, bearer).pipe(
+    Effect.provideService(HttpClient.HttpClient, http),
+    Effect.provideService(Socket.WebSocketConstructor, constructor),
+  );
+  const context = yield* Layer.build(
+    RpcClient.layerProtocolSocket({ pingInterval: "1 hour" }).pipe(
+      Layer.provide(Layer.succeed(Socket.Socket, socket)),
+      Layer.provide(RpcSerialization.layerJson),
+      Layer.provide(
+        Layer.succeed(RpcClient.ConnectionHooks, {
+          onConnect: Queue.offer(connected, undefined).pipe(Effect.asVoid),
+          onDisconnect: Queue.offer(disconnected, undefined).pipe(Effect.asVoid),
+        }),
+      ),
+    ),
+  );
+  const client = yield* RpcClient.make(group).pipe(Effect.provideContext(context));
+  const nextDial = Effect.gen(function* () {
+    const dial = yield* Queue.take(dials);
+    yield* dial.listening;
+    return dial;
+  });
+  const first = yield* nextDial;
+  expect(first.open()).toBe(true);
+  yield* Queue.take(connected);
+  return { state, received, requests, connected, disconnected, client, first, nextDial };
+});
+
+it.effect("reconnects after the five-minute ticket window and dispatches each mutation once", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const peer = yield* fixture();
+      expect(yield* peer.client.mutate({ value: "first" })).toBe("first");
+      yield* TestClock.adjust("6 minutes");
+      peer.first.close();
+      yield* Queue.take(peer.disconnected);
+      yield* TestClock.adjust("500 millis");
+      const second = yield* peer.nextDial;
+      expect(second.open()).toBe(true);
+      yield* Queue.take(peer.connected);
+      expect(yield* peer.client.mutate({ value: "second" })).toBe("second");
+      expect(peer.received).toEqual(["first", "second"]);
+      expect(second.url.searchParams.get("orchestrationProtocol")).toBe(
+        String(ORCHESTRATION_PROTOCOL_VERSION),
+      );
+      expect(second.url.searchParams.has("wsTicket")).toBe(false);
+      expect(second.url.href).not.toContain(bearer);
+      expect(second.headers.authorization).toBe(`Bearer ${bearer}`);
+    }),
+  ),
+);
+
+it.effect("fails an interrupted mutation without replaying it on the next connection", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const peer = yield* fixture();
+      peer.state.answer = false;
+      const pending = yield* peer.client
+        .mutate({ value: "held" })
+        .pipe(Effect.exit, Effect.forkScoped({ startImmediately: true }));
+      expect(yield* Queue.take(peer.requests)).toBe("held");
+      peer.first.close();
+      expect(Exit.isFailure(yield* Fiber.join(pending))).toBe(true);
+      yield* Queue.take(peer.disconnected);
+      yield* TestClock.adjust("500 millis");
+      const second = yield* peer.nextDial;
+      expect(second.open()).toBe(true);
+      yield* Queue.take(peer.connected);
+      peer.state.answer = true;
+      expect(yield* peer.client.mutate({ value: "new" })).toBe("new");
+      expect(peer.received).toEqual(["held", "new"]);
+    }),
+  ),
+);
+
+it.effect("does not bypass session revocation when the socket reconnects", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const peer = yield* fixture();
+      expect(yield* peer.client.mutate({ value: "authorized" })).toBe("authorized");
+      peer.state.validSession = false;
+      peer.first.close();
+      yield* Queue.take(peer.disconnected);
+      yield* TestClock.adjust("500 millis");
+      const second = yield* peer.nextDial;
+      expect(second.open()).toBe(false);
+      yield* Queue.take(peer.disconnected);
+      const error = yield* peer.client.mutate({ value: "revoked" }).pipe(Effect.flip);
+      expect(error._tag).toBe("RpcClientError");
+      expect(error.message).not.toContain(bearer);
+      expect(peer.received).toEqual(["authorized"]);
+    }),
+  ),
+);

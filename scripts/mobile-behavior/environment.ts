@@ -32,6 +32,8 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
+import { makeEnvironmentRpcSocket } from "./environment-rpc.ts";
+
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../..");
 export const EVAL_INSTANCE = ProviderInstanceId.make("evalbot");
 export const EVAL_MODEL = "eval/scripted";
@@ -308,19 +310,10 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
     return projectId;
   });
   const projectId = yield* createProject("acme-app", workspace);
-  const ticket = yield* http
-    .execute(HttpClientRequest.post(`${origin}/api/auth/websocket-ticket`))
-    .pipe(
-      Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Struct({ ticket: Schema.String }))),
-    );
   // Built into the caller's scope: `Effect.provide` would close the socket once `make` returns.
   const protocol = yield* Layer.build(
     RpcClient.layerProtocolSocket().pipe(
-      Layer.provide(
-        Socket.layerWebSocket(
-          `${origin.replace(/^http/, "ws")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(ticket.ticket)}`,
-        ),
-      ),
+      Layer.provide(Layer.effect(Socket.Socket, makeEnvironmentRpcSocket(origin, token))),
       Layer.provide(RpcSerialization.layerJson),
       Layer.provide(NodeWS.layerWebSocketConstructor),
     ),
