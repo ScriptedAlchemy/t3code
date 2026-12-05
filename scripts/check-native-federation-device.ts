@@ -31,6 +31,7 @@ import {
   type Device,
   type ProbeState,
 } from "./mobile-behavior/device.ts";
+import { observeNativeFixtureStartup } from "./mobile-behavior/native-fixture.ts";
 import { reverseAndroidPorts, startSession } from "./mobile-behavior/session.ts";
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "..");
@@ -68,7 +69,7 @@ interface Receipt {
 
 const nativeReceipt = (device: Device) =>
   device
-    .evaluate("__t3Behavior.nativeFederation()")
+    .evaluateAsync("__t3Behavior.nativeFederation()")
     .pipe(Effect.map((value) => JSON.parse(String(value)) as Receipt));
 
 const command = (file: string, args: readonly string[], timeout = 120_000) =>
@@ -201,15 +202,19 @@ const serveRemote = Effect.fn("nativeDevice.serveRemote")(function* (
   yield* Effect.addFinalizer(() => Effect.sync(() => NodeFS.closeSync(log)));
   // agent-device uses synchronous subprocesses, including during startSession. The fixture must
   // own a separate event loop so a native open/wait can never block its own remote download.
-  const child = yield* Effect.acquireRelease(
-    Effect.sync(() =>
-      NodeChildProcess.spawn(
+  const { child, startup } = yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      const child = NodeChildProcess.spawn(
         process.execPath,
         ["scripts/fixtures/native-federation/serve.mjs", available, mismatched, journal],
         { cwd: REPO_ROOT, stdio: ["ignore", log, log, "ipc"] },
-      ),
-    ),
-    (owned) =>
+      );
+      const startup = observeNativeFixtureStartup(child, (stage) =>
+        NodeFS.writeSync(log, `${JSON.stringify({ pid: child.pid, stage })}\n`),
+      );
+      return { child, startup };
+    }),
+    ({ child: owned, startup }) =>
       Effect.callback<void>((resume) => {
         if (owned.pid === undefined || owned.exitCode !== null || owned.signalCode !== null) {
           resume(Effect.void);
@@ -223,31 +228,33 @@ const serveRemote = Effect.fn("nativeDevice.serveRemote")(function* (
           clearTimeout(deadline);
           owned.off("exit", exited);
         });
-      }).pipe(Effect.timeout("10 seconds"), Effect.orDie),
+      }).pipe(
+        Effect.timeout("10 seconds"),
+        Effect.orDie,
+        Effect.ensuring(Effect.sync(() => startup.dispose())),
+      ),
   );
-  const acknowledgement = (type: "ready" | "selected", phase?: RemotePhase) =>
-    Effect.callback<{ port?: number }, DeviceError>((resume) => {
+  const acknowledgement = (phase: RemotePhase) =>
+    Effect.callback<void, DeviceError>((resume) => {
       const message = (value: unknown) => {
-        const reply = value as { type?: string; phase?: string; port?: number };
-        if (reply.type === type && (phase === undefined || reply.phase === phase))
-          resume(Effect.succeed(reply));
+        const reply = value as { type?: string; phase?: string };
+        if (reply.type === "selected" && reply.phase === phase) resume(Effect.void);
       };
       const failed = () =>
         resume(
-          Effect.fail(new DeviceError({ message: `The native fixture exited before ${type}.` })),
+          Effect.fail(new DeviceError({ message: "The native fixture exited before selected." })),
         );
       child.on("message", message);
       child.once("exit", failed);
       child.once("error", failed);
-      if (phase !== undefined) child.send!({ type: "select", phase });
+      child.send!({ type: "select", phase });
       return Effect.sync(() => {
         child.off("message", message);
         child.off("exit", failed);
         child.off("error", failed);
       });
     }).pipe(Effect.timeout("15 seconds"));
-  const { port } = yield* acknowledgement("ready");
-  NodeAssert.ok(Number.isSafeInteger(port) && port! > 0);
+  const { port } = yield* startup.ready;
   const requests = () =>
     NodeFS.readFileSync(journal, "utf8")
       .split("\n")
@@ -258,7 +265,7 @@ const serveRemote = Effect.fn("nativeDevice.serveRemote")(function* (
     pid: child.pid,
     requests,
     select: (phase: RemotePhase) =>
-      acknowledgement("selected", phase).pipe(Effect.map(() => requests().length)),
+      acknowledgement(phase).pipe(Effect.map(() => requests().length)),
   };
 });
 
@@ -636,7 +643,7 @@ const main = Command.make(
       const expected = { text: draft.text, context: draft.context };
       const observed = JSON.parse(
         String(
-          yield* device.evaluate(
+          yield* device.evaluateAsync(
             `__t3Behavior.waitForPersistedNativeDraft(${JSON.stringify(key)}, ${JSON.stringify(expected)})`,
           ),
         ),

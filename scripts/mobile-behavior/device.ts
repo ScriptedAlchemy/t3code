@@ -10,6 +10,7 @@ import * as NodePath from "node:path";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Random from "effect/Random";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
@@ -28,6 +29,98 @@ const InspectorTargets = Schema.Array(
 export class DeviceError extends Schema.TaggedError<DeviceError>()("DeviceError", {
   message: Schema.String,
 }) {}
+
+export const evaluateInspector = Effect.fn("device.evaluateInspector")(function* (
+  socket: Socket.Socket,
+  expression: string,
+  awaitPromise = false,
+) {
+  const writer = yield* socket.writer;
+  const reader = yield* socket.reader;
+  const binding = awaitPromise ? `__t3BehaviorReply_${yield* Random.nextInt}` : null;
+  const evaluationId = binding === null ? 1 : 2;
+  if (binding !== null) {
+    yield* Effect.addFinalizer(() =>
+      writer
+        .writeAll([
+          JSON.stringify({ id: 3, method: "Runtime.removeBinding", params: { name: binding } }),
+          JSON.stringify({
+            id: 4,
+            method: "Runtime.evaluate",
+            params: { expression: `delete globalThis[${JSON.stringify(binding)}]` },
+          }),
+        ])
+        .pipe(Effect.timeout("1 second"), Effect.ignore),
+    );
+  }
+  yield* writer.write(
+    JSON.stringify({
+      id: 1,
+      method: binding === null ? "Runtime.evaluate" : "Runtime.addBinding",
+      params:
+        binding === null
+          ? { expression, returnByValue: true, awaitPromise: true }
+          : { name: binding },
+    }),
+  );
+  while (true) {
+    for (const frame of yield* reader.pull) {
+      const reply = JSON.parse(
+        typeof frame === "string" ? frame : new TextDecoder().decode(frame),
+      ) as {
+        id?: number;
+        method?: string;
+        params?: { name?: string; payload?: string };
+        error?: { message?: string };
+        result?: { result?: { value?: unknown }; exceptionDetails?: unknown };
+      };
+      if (
+        binding !== null &&
+        reply.method === "Runtime.bindingCalled" &&
+        reply.params?.name === binding &&
+        reply.params.payload !== undefined
+      ) {
+        const result = JSON.parse(reply.params.payload) as
+          | { ok: true; value?: unknown }
+          | { ok: false; error: string };
+        if (!result.ok)
+          return yield* new DeviceError({ message: `${expression} threw ${result.error}` });
+        return result.value;
+      }
+      if (reply.id !== 1 && reply.id !== evaluationId) continue;
+      if (reply.error)
+        return yield* new DeviceError({
+          message: `Inspector: ${reply.error.message ?? JSON.stringify(reply.error)}`,
+        });
+      if (binding !== null && reply.id === 1) {
+        // Hermes accepts awaitPromise but returns immediately. RN bindings report settlement.
+        // Capture and remove our global before awaiting; the inspector scope owns the subscription.
+        yield* writer.write(
+          JSON.stringify({
+            id: evaluationId,
+            method: "Runtime.evaluate",
+            params: {
+              expression: `(() => {
+                  const reply = globalThis[${JSON.stringify(binding)}];
+                  delete globalThis[${JSON.stringify(binding)}];
+                  void Promise.resolve().then(() => (${expression}))
+                    .then(value => JSON.stringify({ ok: true, value }))
+                    .then(reply, error => reply(JSON.stringify({ ok: false, error: String(error) })));
+                })()`,
+              returnByValue: true,
+            },
+          }),
+        );
+        continue;
+      }
+      if (reply.result?.exceptionDetails)
+        return yield* new DeviceError({
+          message: `${expression} threw ${JSON.stringify(reply.result.exceptionDetails).slice(0, 400)}`,
+        });
+      if (binding === null) return reply.result?.result?.value;
+    }
+  }
+}, Effect.scoped);
 
 export const APP_ID = "com.t3tools.t3code.dev";
 export const SCHEME = "t3code-dev";
@@ -133,7 +226,7 @@ export function makeDevice(options: DeviceOptions) {
     );
 
   const evaluate = Effect.fn("device.evaluate")(
-    function* (expression: string) {
+    function* (expression: string, awaitPromise = false) {
       const targets = yield* HttpClient.get(`${options.metro}/json/list`).pipe(
         Effect.flatMap(HttpClientResponse.schemaBodyJson(InspectorTargets)),
         Effect.provide(FetchHttpClient.layer),
@@ -156,31 +249,7 @@ export function makeDevice(options: DeviceOptions) {
         headers: { origin: new URL(options.metro).origin },
         openTimeout: "10 seconds",
       });
-      const writer = yield* socket.writer;
-      const reader = yield* socket.reader;
-      yield* writer.write(
-        JSON.stringify({
-          id: 1,
-          method: "Runtime.evaluate",
-          params: { expression, returnByValue: true, awaitPromise: true },
-        }),
-      );
-      while (true) {
-        for (const frame of yield* reader.pull) {
-          const reply = JSON.parse(
-            typeof frame === "string" ? frame : new TextDecoder().decode(frame),
-          ) as {
-            id?: number;
-            result?: { result?: { value?: unknown }; exceptionDetails?: unknown };
-          };
-          if (reply.id !== 1) continue;
-          if (reply.result?.exceptionDetails)
-            return yield* new DeviceError({
-              message: `${expression} threw ${JSON.stringify(reply.result.exceptionDetails).slice(0, 400)}`,
-            });
-          return reply.result?.result?.value;
-        }
-      }
+      return yield* evaluateInspector(socket, expression, awaitPromise);
     },
     Effect.scoped,
     Effect.provide(NodeWS.layerWebSocketConstructor),
@@ -241,6 +310,7 @@ export function makeDevice(options: DeviceOptions) {
     options,
     run,
     evaluate,
+    evaluateAsync: (expression: string) => evaluate(expression, true),
     state,
     waitFor,
     nodes,

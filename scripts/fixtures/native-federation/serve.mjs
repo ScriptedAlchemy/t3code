@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 const [availableRoot, mismatchedRoot, journal] = process.argv.slice(2);
 if (!availableRoot || !mismatchedRoot || !journal || !process.send)
   throw new Error("Run this fixture as the native acceptance harness's IPC child.");
+process.send({ type: "started", pid: process.pid });
 NodeFS.writeFileSync(journal, "");
 let phase = "available";
 const server = NodeHttp.createServer((request, response) => {
