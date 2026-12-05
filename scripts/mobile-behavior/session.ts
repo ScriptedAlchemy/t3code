@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - owns Metro.
+// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off - Owns Metro and serializes native startup diagnostic observations.
 /**
  * One device's run state, shared by mobile:behavior and mobile:metrics: an isolated server with a
  * long settled thread, a Metro serving a checkout with the behavior probe, and the dev client opened
@@ -20,6 +20,7 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import { APP_ID, DeviceError, makeDevice, SCHEME, type ProbeState } from "./device.ts";
 import { prepareDevelopmentBundle } from "./development-bundle.ts";
 import { freePort, startEnvironment, uuid, type EnvironmentOptions } from "./environment.ts";
+import { acceptIosOpenPrompt } from "./ios-open-prompt.ts";
 import { serveReleaseBytecode } from "./release-bytecode.ts";
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../..");
@@ -248,6 +249,19 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
   let lastProbeFailure: string | null = null;
   let lastProbeResult: unknown = null;
   const diagnostics = NodePath.join(options.out, "evidence");
+  const acceptLaunch = (phase: string) =>
+    acceptIosOpenPrompt(device, { appId: APP_ID, url: launchUrl }).pipe(
+      Effect.tap((observation) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          yield* fs.makeDirectory(diagnostics, { recursive: true });
+          yield* fs.writeFileString(
+            NodePath.join(diagnostics, `launch-prompt-${phase}.json`),
+            JSON.stringify(observation, null, 2),
+          );
+        }),
+      ),
+    );
   return yield* Effect.gen(function* () {
     yield* Console.error("The native client opened; waiting for its behavior probe...");
     const probeDeadline = (yield* Clock.currentTimeMillis) + 240_000;
@@ -271,10 +285,11 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
         });
       }
       // iOS asks before a URL opens another app; busy hosts can miss the first accept.
-      if (platform === "ios" && attempt % 5 === 0)
-        yield* device.acceptOpenPrompt.pipe(Effect.ignore);
+      if (platform === "ios" && attempt % 5 === 0) yield* acceptLaunch(`loading-${attempt}`);
       yield* Effect.sleep("2 seconds");
     }
+    // The JS probe can be ready behind the launch alert; readiness alone does not clear it.
+    if (platform === "ios") yield* acceptLaunch("ready");
     if (options.fold) yield* device.fold(options.fold);
     const forget = (ids: ReadonlyArray<string>) =>
       device

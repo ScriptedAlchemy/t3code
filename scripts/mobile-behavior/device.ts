@@ -176,6 +176,8 @@ export interface Recording {
 
 export interface AxNode {
   readonly ref?: string;
+  readonly index?: number;
+  readonly parentIndex?: number;
   readonly pid?: number;
   readonly role?: string;
   readonly identifier?: string;
@@ -206,7 +208,7 @@ export interface DeviceOptions {
 }
 
 export function makeDevice(options: DeviceOptions) {
-  const run = (args: ReadonlyArray<string>, timeoutMs = 90_000) =>
+  const runOnce = (args: ReadonlyArray<string>, timeoutMs = 90_000) =>
     Effect.try({
       try: () =>
         NodeChildProcess.execFileSync(options.agentDevice, [...args, ...options.targetArgs], {
@@ -222,14 +224,15 @@ export function makeDevice(options: DeviceOptions) {
           message: `agent-device ${args.join(" ")} failed: ${reason.slice(-400)}`,
         });
       },
-    }).pipe(
+    }).pipe(Effect.withSpan("device.agentDevice", { attributes: { command: args[0] } }));
+  const run = (args: ReadonlyArray<string>, timeoutMs = 90_000) =>
+    runOnce(args, timeoutMs).pipe(
       // A shared pool's workers drop off the gateway for seconds at a time.
       Effect.retry({
         times: 4,
         while: (error) => poolError(error.message),
         schedule: Schedule.spaced("5 seconds"),
       }),
-      Effect.withSpan("device.agentDevice", { attributes: { command: args[0] } }),
     );
 
   const evaluate = Effect.fn("device.evaluate")(
@@ -296,6 +299,12 @@ export function makeDevice(options: DeviceOptions) {
   const nodes = run(["snapshot", "--json"]).pipe(
     Effect.map((out) => (JSON.parse(out) as { data: { nodes: ReadonlyArray<AxNode> } }).data.nodes),
   );
+  const snapshotOnce = (timeoutMs: number) =>
+    runOnce(["snapshot", "--json"], timeoutMs).pipe(
+      Effect.map(
+        (out) => (JSON.parse(out) as { data: { nodes: ReadonlyArray<AxNode> } }).data.nodes,
+      ),
+    );
 
   const center = (node: AxNode) => ({
     x: Math.round(node.rect!.x + node.rect!.width / 2),
@@ -316,6 +325,8 @@ export function makeDevice(options: DeviceOptions) {
   return {
     options,
     run,
+    runOnce,
+    snapshotOnce,
     evaluate,
     evaluateAsync: (expression: string) => evaluate(expression, true),
     state,
@@ -351,19 +362,6 @@ export function makeDevice(options: DeviceOptions) {
     /** Drags from y1 to y2 at x; a downward drag scrolls the content up. */
     swipe: (x: number, y1: number, y2: number) =>
       run(["swipe", String(x), String(y1), String(x), String(y2)]),
-    /**
-     * Answers iOS's "Open in" prompt. XCTest cannot see the iOS 27.1 prompt, so when `alert` fails
-     * this taps where its Open button sits, just right of and below the screen's center.
-     */
-    acceptOpenPrompt: run(["alert", "accept"], 60_000).pipe(
-      Effect.catch(() =>
-        screenSize.pipe(
-          Effect.flatMap(({ width, height }) =>
-            run(["press", String(Math.round(width / 2 + 76)), String(Math.round(height / 2 + 8))]),
-          ),
-        ),
-      ),
-    ),
     home: run(["home"]),
     /** The Duo simulator often follows a fold without a hinge reading, so the screen's shape confirms it. */
     fold: (pose: "closed" | "open") =>

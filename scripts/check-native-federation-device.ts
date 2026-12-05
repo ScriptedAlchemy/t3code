@@ -35,7 +35,9 @@ import {
   type ProbeState,
 } from "./mobile-behavior/device.ts";
 import { observeNativeFixtureStartup } from "./mobile-behavior/native-fixture.ts";
+import { acceptIosOpenPrompt } from "./mobile-behavior/ios-open-prompt.ts";
 import { waitForAndroidProcessExit } from "./mobile-behavior/android-process.ts";
+import { waitForNativeEditor } from "./mobile-behavior/native-editor.ts";
 import { reverseAndroidPorts, startSession } from "./mobile-behavior/session.ts";
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "..");
@@ -474,10 +476,14 @@ const main = Command.make(
       pluginId: PLUGIN,
       pageId: "notes",
     };
-    const openLink = (path: string) =>
-      Effect.sync(() => {
-        const url = `${SCHEME}://${path.replace(/^\//, "")}`;
-        return flags.platform === "ios"
+    let linkNumber = 0;
+    const openLink = Effect.fn("nativeDevice.openLink")(function* (
+      path: string,
+      nativeTarget?: { readonly label: string; readonly enabled: boolean },
+    ) {
+      const url = `${SCHEME}://${path.replace(/^\//, "")}`;
+      yield* Effect.sync(() =>
+        flags.platform === "ios"
           ? command("xcrun", ["simctl", "openurl", flags.device, url])
           : androidShell(flags.device, [
               "am",
@@ -489,8 +495,20 @@ const main = Command.make(
               url,
               "-p",
               APP_ID,
-            ]);
-      });
+            ]),
+      );
+      if (flags.platform === "ios") {
+        const observation = yield* acceptIosOpenPrompt(
+          device,
+          { appId: APP_ID, url },
+          nativeTarget,
+        );
+        NodeFS.writeFileSync(
+          NodePath.join(evidence, `link-prompt-${++linkNumber}.json`),
+          JSON.stringify(observation, null, 2),
+        );
+      }
+    });
     // React Native's native Android Button renders its title in uppercase.
     const remoteLabel = (label: string) =>
       flags.platform === "android" ? label.toUpperCase() : label;
@@ -522,8 +540,7 @@ const main = Command.make(
       );
     });
     const typeDraft = Effect.fn("nativeDevice.typeDraft")(function* (text: string) {
-      const node = (yield* device.nodes).find((value) => value.editable === true);
-      NodeAssert.ok(node?.rect, "The actual native composer must be editable.");
+      const node = yield* waitForNativeEditor(device.options);
       const point = device.center(node);
       yield* device.run(["fill", String(point.x), String(point.y), text]);
       yield* device.waitFor("the native editor's draft", (state) => state.composer.draft === text);
@@ -541,7 +558,7 @@ const main = Command.make(
       );
     });
 
-    yield* openLink("settings");
+    yield* openLink("settings", { label: "Federated notes", enabled: true });
     yield* device.waitFor("Settings", (state) => state.route?.name === "Settings");
     yield* waitButton(device, "Federated notes", true);
     yield* press(device, "Federated notes");

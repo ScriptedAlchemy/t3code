@@ -1,0 +1,287 @@
+// @effect-diagnostics nodeBuiltinImport:off - Verifies the real native command transport cannot replay an uncertain Open touch.
+import * as NodeChildProcess from "node:child_process";
+import { expect, it } from "@effect/vitest";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as TestClock from "effect/testing/TestClock";
+import { vi } from "vite-plus/test";
+
+import { APP_ID, SCHEME, DeviceError, makeDevice, type AxNode } from "./device.ts";
+import { acceptIosOpenPrompt } from "./ios-open-prompt.ts";
+
+vi.mock("node:child_process", { spy: true });
+
+const launch = {
+  appId: APP_ID,
+  url: `${SCHEME}://expo-development-client/?url=http%3A%2F%2F127.0.0.1%3A8081`,
+};
+
+const fixture = Effect.fn("device.iosLaunchFixture")(function* (
+  transform: (nodes: AxNode[]) => AxNode[] = (nodes) => nodes,
+  holdDismissal = false,
+  pressFailure?: DeviceError,
+) {
+  const pressed = yield* Deferred.make<void>();
+  const dismissed = yield* Deferred.make<void>();
+  const state = { alertVisible: true, route: "Settings", openPresses: 0 };
+  const alert = transform([
+    {
+      index: 0,
+      ref: "e1",
+      type: "Alert",
+      kind: "alert",
+      label: "Open in “T3 Code Dev”?",
+      enabled: true,
+      hittable: false,
+    },
+    {
+      index: 1,
+      parentIndex: 0,
+      ref: "e2",
+      type: "Button",
+      kind: "button",
+      label: "Cancel",
+      enabled: true,
+      hittable: true,
+    },
+    {
+      index: 2,
+      parentIndex: 0,
+      ref: "e3",
+      type: "Button",
+      kind: "button",
+      label: "Open",
+      enabled: true,
+      hittable: true,
+    },
+    {
+      index: 3,
+      parentIndex: 0,
+      ref: "e4",
+      type: "StaticText",
+      label: "Open in “T3 Code Dev”?",
+      enabled: true,
+      hittable: false,
+    },
+  ]);
+  const page: AxNode[] = [{ label: "Federated notes", enabled: true, hittable: true }];
+  const nodes = Effect.sync(() => (state.alertVisible ? alert : page));
+  const finishDismissal = Effect.sync(() => {
+    state.alertVisible = false;
+  }).pipe(Effect.andThen(Deferred.succeed(dismissed, undefined)));
+  return {
+    state,
+    pressed,
+    finishDismissal,
+    nodes,
+    snapshotOnce: () => nodes,
+    nativeSettings: Effect.gen(function* () {
+      if (!(yield* nodes).some((node) => node.label === "Federated notes" && node.enabled))
+        return yield* new DeviceError({ message: "Federated notes is hidden by the OS alert." });
+      return state.route;
+    }),
+    runOnce: (args: ReadonlyArray<string>) =>
+      Effect.gen(function* () {
+        if (args[0] === "wait") return yield* Deferred.await(dismissed).pipe(Effect.as(""));
+        if (args[0] !== "press" || args[1] !== "@e3")
+          return yield* new DeviceError({ message: `Unexpected native action ${args.join(" ")}.` });
+        state.openPresses++;
+        yield* Deferred.succeed(pressed, undefined);
+        if (pressFailure) return yield* pressFailure;
+        if (!holdDismissal) yield* finishDismissal;
+        return "";
+      }),
+  };
+});
+
+it.effect("waits for a delayed launch alert before the intended native Settings control", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const device = yield* fixture();
+      const observed = yield* Deferred.make<void>();
+      let presentation: "absent" | "partial" | "ready" = "absent";
+      const waiting = yield* acceptIosOpenPrompt(
+        {
+          ...device,
+          snapshotOnce: () =>
+            (presentation === "absent"
+              ? Effect.succeed([])
+              : device.nodes.pipe(
+                  Effect.map((nodes) =>
+                    presentation === "partial"
+                      ? nodes.map((node) =>
+                          node.label === "Open" ? { ...node, hittable: false } : node,
+                        )
+                      : nodes,
+                  ),
+                )
+            ).pipe(Effect.tap(() => Deferred.succeed(observed, undefined))),
+        },
+        launch,
+        { label: "Federated notes", enabled: true },
+      ).pipe(Effect.forkScoped({ startImmediately: true }));
+      yield* Deferred.await(observed);
+      expect(waiting.pollUnsafe()).toBeUndefined();
+      presentation = "partial";
+      yield* TestClock.adjust("250 millis");
+      expect(waiting.pollUnsafe()).toBeUndefined();
+      expect(device.state.openPresses).toBe(0);
+      presentation = "ready";
+      yield* TestClock.adjust("500 millis");
+      const observation = yield* Fiber.join(waiting);
+      expect(observation.decision).toBe("accepted");
+      expect(observation.observations[0]).toEqual([]);
+      expect(yield* device.nativeSettings).toBe("Settings");
+      expect(device.state.openPresses).toBe(1);
+    }),
+  ),
+);
+
+it.effect("does not let the real device transport replay Open after a pool response failure", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const fixtureDevice = yield* fixture();
+      const executed: ReadonlyArray<string>[] = [];
+      const execute = yield* Effect.acquireRelease(
+        Effect.sync(() =>
+          vi.spyOn(NodeChildProcess, "execFileSync").mockImplementation((_file, args) => {
+            executed.push(args as ReadonlyArray<string>);
+            throw Object.assign(new Error("Unknown result"), {
+              stderr: "Daemon request timed out",
+            });
+          }),
+        ),
+        (spy) => Effect.sync(() => spy.mockRestore()),
+      );
+      const transport = makeDevice({
+        agentDevice: "agent-device-owned",
+        targetArgs: ["--platform", "ios", "--udid", "owned-simulator"],
+        metro: "http://127.0.0.1:8081",
+        deviceName: "",
+      });
+      const accepting = yield* acceptIosOpenPrompt(
+        { ...transport, snapshotOnce: fixtureDevice.snapshotOnce },
+        launch,
+      ).pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+      yield* TestClock.adjust("25 seconds");
+      expect((yield* Fiber.join(accepting)).message).toContain("Daemon request timed out");
+      expect(execute).toHaveBeenCalledTimes(1);
+      expect(executed).toEqual([
+        ["press", "@e3", "--platform", "ios", "--udid", "owned-simulator"],
+      ]);
+    }),
+  ),
+);
+
+it.effect(
+  "uncovers native Settings when its JS route is already ready behind the launch alert",
+  () =>
+    Effect.gen(function* () {
+      const device = yield* fixture();
+      expect(device.state.route).toBe("Settings");
+      expect((yield* device.nativeSettings.pipe(Effect.flip)).message).toContain("hidden");
+
+      const observation = yield* acceptIosOpenPrompt(device, launch);
+      expect(yield* device.nativeSettings).toBe("Settings");
+      expect(observation).toMatchObject({ decision: "accepted", openRef: "e3" });
+      expect(observation.nodes).toContainEqual(
+        expect.objectContaining({ type: "Alert", label: "Open in “T3 Code Dev”?" }),
+      );
+      expect(yield* acceptIosOpenPrompt(device, launch)).toMatchObject({ decision: "absent" });
+      expect(device.state).toEqual({ alertVisible: false, route: "Settings", openPresses: 1 });
+    }),
+);
+
+it.effect("awaits disappearance of the exact launch alert before allowing native interaction", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const device = yield* fixture(undefined, true);
+      const opening = yield* acceptIosOpenPrompt(device, launch).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* Deferred.await(device.pressed);
+      expect(opening.pollUnsafe()).toBeUndefined();
+      expect(device.state.alertVisible).toBe(true);
+      yield* device.finishDismissal;
+      expect(yield* Fiber.join(opening)).toMatchObject({ decision: "accepted" });
+      expect(yield* device.nativeSettings).toBe("Settings");
+      expect(device.state.openPresses).toBe(1);
+    }),
+  ),
+);
+
+it.effect("preserves an unknown Open result without replaying the native press", () =>
+  Effect.gen(function* () {
+    const failure = new DeviceError({ message: "Open dispatched; native response unavailable." });
+    const device = yield* fixture(undefined, false, failure);
+    expect(yield* acceptIosOpenPrompt(device, launch).pipe(Effect.flip)).toBe(failure);
+    expect(device.state.openPresses).toBe(1);
+  }),
+);
+
+it.effect.each([
+  {
+    name: "another app's launch alert",
+    transform: (nodes: AxNode[]) =>
+      nodes.map((node) =>
+        node.type === "Alert" ? { ...node, label: "Open in “Another App”?" } : node,
+      ),
+  },
+  {
+    name: "an unrelated permission dialog",
+    transform: (nodes: AxNode[]) =>
+      nodes.map((node) =>
+        node.type === "Alert" ? { ...node, label: "Allow access to your contacts?" } : node,
+      ),
+  },
+  {
+    name: "ambiguous alerts",
+    transform: (nodes: AxNode[]) => [...nodes, { ...nodes[0]!, index: 4, ref: "e5" }],
+  },
+  {
+    name: "an Open control outside the expected alert",
+    transform: (nodes: AxNode[]) =>
+      nodes.map((node) => (node.label === "Open" ? { ...node, parentIndex: 10 } : node)),
+  },
+  {
+    name: "a disabled Open control",
+    transform: (nodes: AxNode[]) =>
+      nodes.map((node) => (node.label === "Open" ? { ...node, enabled: false } : node)),
+  },
+  {
+    name: "a hidden Open control",
+    transform: (nodes: AxNode[]) =>
+      nodes.map((node) => (node.label === "Open" ? { ...node, hittable: false } : node)),
+  },
+  {
+    name: "ambiguous Open controls",
+    transform: (nodes: AxNode[]) => [...nodes, { ...nodes[2]!, index: 4, ref: "e5" }],
+  },
+])("does not accept $name", ({ transform }) =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const device = yield* fixture(transform);
+      const accepting = yield* acceptIosOpenPrompt(device, launch).pipe(
+        Effect.flip,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* TestClock.adjust("60 seconds");
+      expect((yield* Fiber.join(accepting))._tag).toBe("DeviceError");
+      expect(device.state).toEqual({ alertVisible: true, route: "Settings", openPresses: 0 });
+    }),
+  ),
+);
+
+it.effect.each([
+  { ...launch, appId: "another.app" },
+  { ...launch, url: "https://t3.codes/" },
+])("requires an explicit T3 Code Dev launch %o", (requested) =>
+  Effect.gen(function* () {
+    const device = yield* fixture();
+    expect((yield* acceptIosOpenPrompt(device, requested).pipe(Effect.flip)).message).toContain(
+      "must target T3 Code Dev",
+    );
+    expect(device.state.openPresses).toBe(0);
+  }),
+);
