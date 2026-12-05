@@ -8,12 +8,16 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import type { ThreadId } from "@t3tools/contracts";
+import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import { FetchHttpClient, HttpClient } from "effect/http";
 
 import { APP_ID, DeviceError, makeDevice, SCHEME, type ProbeState } from "./device.ts";
+import { prepareDevelopmentBundle } from "./development-bundle.ts";
 import { freePort, startEnvironment, uuid, type EnvironmentOptions } from "./environment.ts";
 import { serveReleaseBytecode } from "./release-bytecode.ts";
 
@@ -177,6 +181,15 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
   if (platform === "android" && options.host === "127.0.0.1") {
     yield* reverseAndroidPorts(options.device, [new URL(env.origin).port, new URL(metro).port]);
   }
+  if (options.build !== "release") {
+    yield* Console.error(
+      `Preparing the ${platform} development manifest and bundle on ${metro}...`,
+    );
+    const prepared = yield* prepareDevelopmentBundle({ metro, platform, out: options.out }).pipe(
+      Effect.provide(NodeHttpClient.layerNodeHttp),
+    );
+    yield* Console.error(`Development bundle ready (${prepared.bytes} bytes); opening the client.`);
+  }
   const device = makeDevice({
     agentDevice: options.agentDevice,
     targetArgs: [
@@ -212,18 +225,54 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
       240_000,
     )
     .pipe(Effect.retry({ times: 2 }));
+  yield* Console.error("The native client opened; waiting for its behavior probe...");
+  let lastProbeFailure: string | null = null;
+  let lastProbeResult: unknown = null;
+  const probeDeadline = (yield* Clock.currentTimeMillis) + 240_000;
   for (let attempt = 0; ; attempt++) {
-    const loaded = yield* device
-      .evaluate("typeof __t3Behavior")
-      .pipe(Effect.orElseSucceed(() => ""));
+    const loaded = yield* device.evaluate("typeof __t3Behavior").pipe(
+      Effect.catch((error) =>
+        Effect.sync(() => {
+          lastProbeFailure = error.message;
+          return "";
+        }),
+      ),
+    );
+    lastProbeResult = loaded;
     if (loaded === "object") break;
-    // iOS asks before a URL opens another app; busy hosts can miss the first accept.
-    if (platform === "ios" && attempt % 5 === 0) yield* device.acceptOpenPrompt.pipe(Effect.ignore);
-    if (attempt > 120)
+    if ((yield* Clock.currentTimeMillis) >= probeDeadline) {
+      const fs = yield* FileSystem.FileSystem;
+      const diagnostics = NodePath.join(options.out, "evidence");
+      yield* fs.makeDirectory(diagnostics, { recursive: true }).pipe(Effect.ignore);
+      yield* fs
+        .writeFileString(
+          NodePath.join(diagnostics, "startup-error.txt"),
+          [
+            `Platform: ${platform}`,
+            `Metro: ${metro}`,
+            `Last inspector result: ${String(lastProbeResult)}`,
+            `Last failure: ${lastProbeFailure ?? "none"}`,
+          ].join("\n"),
+        )
+        .pipe(Effect.ignore);
+      yield* device.run(["snapshot", "--json"], 15_000).pipe(
+        Effect.flatMap((snapshot) =>
+          fs.writeFileString(NodePath.join(diagnostics, "startup-snapshot.json"), snapshot),
+        ),
+        Effect.ignore,
+      );
+      yield* device
+        .run(["screenshot", NodePath.join(diagnostics, "startup.png"), "--json"], 15_000)
+        .pipe(Effect.ignore);
       return yield* new DeviceError({
         message:
-          "The probe never loaded. Is this a dev client built from this checkout's native fingerprint?",
+          `The probe never loaded after the app bundle was ready. ` +
+          `Last inspector result: ${String(lastProbeResult)}; ` +
+          `last failure: ${lastProbeFailure ?? "none"}. See ${diagnostics}.`,
       });
+    }
+    // iOS asks before a URL opens another app; busy hosts can miss the first accept.
+    if (platform === "ios" && attempt % 5 === 0) yield* device.acceptOpenPrompt.pipe(Effect.ignore);
     yield* Effect.sleep("2 seconds");
   }
   if (options.fold) yield* device.fold(options.fold);
