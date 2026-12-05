@@ -516,12 +516,31 @@ it("composes independent UI artifacts around the real composer without replacing
     await expect.element(editor).toHaveTextContent("");
   }
   openCommandPalette({ query: "Insert fixture draft" });
-  await page.getByRole("option", { name: "Insert fixture draft", exact: true }).click();
-  await expect.element(editor).toHaveTextContent("Federated draft action");
-  await vi.waitFor(() => expect(document.activeElement).toBe(editor.element()));
-  await userEvent.click(editor);
-  await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}{Backspace}");
-  await expect.element(editor).toHaveTextContent("");
+  {
+    const palette = page.getByTestId("command-palette");
+    await expect.element(palette).toBeVisible();
+    // Keep the actual close lifecycle pending until the user has selected the inserted text.
+    const closeBarrier = palette.element().animate([{ opacity: 1 }, { opacity: 1 }], {
+      duration: 1,
+    });
+    closeBarrier.pause();
+    using _closeBarrier = { [Symbol.dispose]: () => closeBarrier.cancel() };
+    await page.getByRole("option", { name: "Insert fixture draft", exact: true }).click();
+    await expect.element(editor).toHaveTextContent("Federated draft action");
+    await vi.waitFor(() => expect(document.activeElement).toBe(editor.element()));
+    await userEvent.click(editor);
+    await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+    expect(window.getSelection()?.toString()).toBe("Federated draft action");
+    await act(() => closeBarrier.finish());
+    await expect.element(palette).not.toBeInTheDocument();
+    await page.screenshot({
+      path: "__screenshots__/composer-palette-selection-preserved.png",
+      fullPage: false,
+    });
+    expect(window.getSelection()?.toString()).toBe("Federated draft action");
+    await userEvent.keyboard("{Backspace}");
+    await expect.element(editor).toHaveTextContent("");
+  }
   await page.getByRole("button", { name: "Insert fixture draft", exact: true }).click();
   await expect.element(editor).toHaveTextContent("Federated draft action");
   await vi.waitFor(() => expect(document.activeElement).toBe(editor.element()));

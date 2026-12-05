@@ -1,5 +1,5 @@
 import { useNavigation, type StaticScreenProps } from "@react-navigation/native";
-import { NativePageHost } from "@t3tools/plugin-api/native";
+import { NativePageHost, type NativePageController } from "@t3tools/plugin-api/native";
 import type { NativePageEntry } from "@t3tools/plugin-api/native-registry";
 import {
   decodeNativePageRouteParams,
@@ -8,7 +8,7 @@ import {
   type NativePageTarget,
 } from "@t3tools/plugin-api/native-release";
 import { useGT } from "gt-react-native";
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { View } from "react-native";
 
 import { RenderErrorBoundary } from "../components/RenderErrorBoundary";
@@ -81,16 +81,22 @@ export function NativePluginRouteScreen({ route }: StaticScreenProps<NativePageR
   );
 }
 
+type NativePageSession = ReturnType<typeof createNativePageSession> & {
+  readonly composer: ReturnType<typeof createNativeComposerTokenInserter>;
+};
+
 function NativePageBody(props: {
   readonly entry: NativePageEntry;
   readonly target: NativePageTarget;
   readonly back: () => void;
 }) {
-  const [session, setSession] = useState<ReturnType<typeof createNativePageSession> | null>(null);
-  const { entry, target, back } = props;
+  // The route/release key owns this activation. Parent renders must not renew a revoked draft lease.
+  const [activation] = useState(props);
+  const [session, setSession] = useState<NativePageSession | null>(null);
   // Owns the page's public controller and draft lease; StrictMode and native navigation revoke each mount independently.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds and disposes the plugin's page lifetime to its host route.
   useEffect(() => {
+    const { entry, target, back } = activation;
     const registry = currentNativePluginRegistry();
     const composer = createNativeComposerTokenInserter(target);
     try {
@@ -104,19 +110,43 @@ function NativePageBody(props: {
         back,
       });
       // oxlint-disable-next-line react/set-state-in-effect -- Acquiring subscribed draft/page resources must happen after mount, with cleanup for each mounted lifetime.
-      setSession(mounted);
+      setSession({ ...mounted, composer });
       return () => mounted.dispose();
     } catch {
       composer.dispose();
       registry.markUnavailable(entry.release.pluginId);
     }
-  }, [entry, target, back]);
-  const Component = entry.page!.Component;
+  }, [activation]);
   return session ? (
-    <NativePageHost controller={session.controller}>
-      <Component parameters={session.parameters} />
-    </NativePageHost>
+    <NativePageContent entry={activation.entry} session={session} />
   ) : (
     <AppActivityIndicator />
+  );
+}
+
+function withComposerAvailability(controller: NativePageController, available: boolean) {
+  return {
+    ...controller,
+    get canInsertComposerToken() {
+      return available && controller.canInsertComposerToken;
+    },
+  };
+}
+
+function NativePageContent(props: {
+  readonly entry: NativePageEntry;
+  readonly session: NativePageSession;
+}) {
+  const { session } = props;
+  const canInsert = useSyncExternalStore(
+    session.composer.subscribe,
+    session.composer.getSnapshot,
+    session.composer.getSnapshot,
+  );
+  const Component = props.entry.page!.Component;
+  return (
+    <NativePageHost controller={withComposerAvailability(session.controller, canInsert)}>
+      <Component parameters={session.parameters} />
+    </NativePageHost>
   );
 }

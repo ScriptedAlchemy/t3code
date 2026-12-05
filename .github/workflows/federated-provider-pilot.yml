@@ -613,6 +613,8 @@ jobs:
       - name: Compose the actual chat composer from independent UI artifacts
         working-directory: apps/web
         timeout-minutes: 5
+        env:
+          T3_FEDERATION_VIDEO: "1"
         run: vp test run --config test/composer-ui.vite.config.ts
 
       - name: Route independent browser actions through the existing preview
@@ -650,7 +652,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: federated-plugin-browser
-          path: apps/web/**/__screenshots__/*.png
+          path: |
+            apps/web/**/__screenshots__/*.png
+            apps/web/test/__videos__/composer/*.webm
           if-no-files-found: ignore
 
       - name: Upload the PR Lens federated remote

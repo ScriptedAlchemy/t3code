@@ -36,6 +36,34 @@ export function reachableHost(): string {
  */
 export type Build = "dev" | "release";
 
+/** Owns only these loopback forwards on the explicitly selected local Android device. */
+export const reverseAndroidPorts = Effect.fn("session.reverseAndroidPorts")(function* (
+  serial: string,
+  ports: ReadonlyArray<string>,
+) {
+  for (const port of new Set(ports)) {
+    yield* Effect.acquireRelease(
+      Effect.try({
+        try: () =>
+          NodeChildProcess.execFileSync(
+            "adb",
+            ["-s", serial, "reverse", "--no-rebind", `tcp:${port}`, `tcp:${port}`],
+            { stdio: "pipe", timeout: 15_000 },
+          ),
+        catch: (cause) =>
+          new DeviceError({ message: `Android loopback forwarding failed: ${String(cause)}` }),
+      }),
+      () =>
+        Effect.sync(() =>
+          NodeChildProcess.spawnSync("adb", ["-s", serial, "reverse", "--remove", `tcp:${port}`], {
+            stdio: "ignore",
+            timeout: 15_000,
+          }),
+        ),
+    );
+  }
+});
+
 /** Metro with the behavior probe compiled in, stopped with its process group when the scope ends. */
 export const startMetro = Effect.fn("session.startMetro")(function* (input: {
   readonly host: string;
@@ -112,7 +140,9 @@ export interface SessionOptions {
   readonly agentDevice: string;
   readonly deviceConfig: string;
   readonly deviceSession: string;
-  /** Simulator UDID; empty for a Simlock lease, whose gateway picks it. */
+  /** iOS by default; Android local devices use their exact adb serial. */
+  readonly platform?: "ios" | "android";
+  /** Device UDID/serial; empty for a Simlock lease, whose gateway picks it. */
   readonly device: string;
   readonly deviceName: string;
   readonly fold?: "closed" | "open";
@@ -126,6 +156,7 @@ export interface SessionOptions {
 }
 
 export const startSession = Effect.fn("session.start")(function* (options: SessionOptions) {
+  const platform = options.platform ?? "ios";
   const env = yield* startEnvironment({
     baseDir: NodePath.join(options.out, "env"),
     deviceHost: options.host,
@@ -143,12 +174,16 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
     ...(options.metroEnv ? { env: options.metroEnv } : {}),
     ...(options.build ? { build: options.build } : {}),
   });
+  if (platform === "android" && options.host === "127.0.0.1") {
+    yield* reverseAndroidPorts(options.device, [new URL(env.origin).port, new URL(metro).port]);
+  }
   const device = makeDevice({
     agentDevice: options.agentDevice,
     targetArgs: [
       "--platform",
-      "ios",
-      ...(options.device ? ["--udid", options.device] : []),
+      platform,
+      ...(options.device ? [platform === "ios" ? "--udid" : "--serial", options.device] : []),
+      ...(platform === "android" ? ["--no-test-ime"] : []),
       "--config",
       options.deviceConfig,
       "--session",
@@ -183,7 +218,7 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
       .pipe(Effect.orElseSucceed(() => ""));
     if (loaded === "object") break;
     // iOS asks before a URL opens another app; busy hosts can miss the first accept.
-    if (attempt % 5 === 0) yield* device.acceptOpenPrompt.pipe(Effect.ignore);
+    if (platform === "ios" && attempt % 5 === 0) yield* device.acceptOpenPrompt.pipe(Effect.ignore);
     if (attempt > 120)
       return yield* new DeviceError({
         message:

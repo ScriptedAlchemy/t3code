@@ -24,6 +24,8 @@ import { environmentProjects } from "../state/projects";
 import { environmentThreadShells } from "../state/threads";
 import {
   composerDraftsAtom,
+  composerDraftsLoadedAtom,
+  ensureComposerDraftsLoaded,
   getComposerDraftSnapshot,
   insertComposerDraftContext,
 } from "../state/use-composer-drafts";
@@ -47,19 +49,20 @@ function readComposerTarget(scope: ComposerScope) {
     }),
   );
   if (
-    !thread ||
-    !project ||
-    thread.environmentId !== scope.environmentId ||
-    thread.id !== scope.threadId ||
-    thread.projectId !== scope.projectId ||
-    project.environmentId !== scope.environmentId ||
-    project.id !== scope.projectId ||
-    thread.deletedAt !== null ||
-    thread.archivedAt !== null ||
-    project.archivedAt != null ||
-    thread.hasPendingUserInput
+    (thread &&
+      (thread.environmentId !== scope.environmentId ||
+        thread.id !== scope.threadId ||
+        thread.projectId !== scope.projectId ||
+        thread.deletedAt !== null ||
+        thread.archivedAt !== null ||
+        thread.hasPendingUserInput)) ||
+    (project &&
+      (project.environmentId !== scope.environmentId ||
+        project.id !== scope.projectId ||
+        project.archivedAt != null))
   )
     return null;
+  if (!thread || !project) return undefined;
   return {
     draftKey: scopedThreadKey(scope.environmentId, scope.threadId),
     workspaceRoot: project.workspaceRoot,
@@ -82,6 +85,8 @@ function workspacePath(input: string): string | null {
 
 export function createNativeComposerTokenInserter(scope: NativePluginScope): {
   readonly canInsert: boolean;
+  readonly getSnapshot: () => boolean;
+  readonly subscribe: (listener: () => void) => () => void;
   readonly insert: (token: NativeComposerToken) => boolean;
   readonly dispose: () => void;
 } {
@@ -91,47 +96,81 @@ export function createNativeComposerTokenInserter(scope: NativePluginScope): {
   } catch {
     // Settings-only pages have no logical composer target.
   }
-  const target = boundScope ? readComposerTarget(boundScope) : null;
-  let expected = target ? getComposerDraftSnapshot(target.draftKey) : null;
+  let target: NonNullable<ReturnType<typeof readComposerTarget>> | undefined;
+  let expected: ReturnType<typeof getComposerDraftSnapshot> | undefined;
   const readDraftRevision = () =>
     target ? appAtomRegistry.get(composerDraftsAtom)[target.draftKey] : undefined;
   let expectedRevision = readDraftRevision();
   let active = true;
   let inserting = false;
-  const isCurrent = () => {
-    if (!active || !boundScope || !target || !expected) return false;
-    const current = readComposerTarget(boundScope);
-    const matches =
-      current !== null &&
-      current.workspaceRoot === target.workspaceRoot &&
-      current.worktreePath === target.worktreePath &&
-      readDraftRevision() === expectedRevision;
-    if (!matches) active = false;
-    return matches;
+  let available = false;
+  const listeners = new Set<() => void>();
+  const refresh = () => {
+    if (active && boundScope) {
+      const current = readComposerTarget(boundScope);
+      const loaded = appAtomRegistry.get(composerDraftsLoadedAtom);
+      if (current === null) active = false;
+      else if (target) {
+        if (
+          !current ||
+          !loaded ||
+          current.workspaceRoot !== target.workspaceRoot ||
+          current.worktreePath !== target.worktreePath ||
+          readDraftRevision() !== expectedRevision
+        )
+          active = false;
+      } else if (current && loaded) {
+        // A restored route can mount before its shell and persisted draft arrive. Capture once;
+        // later edits or scope changes revoke this lease permanently, even if undone.
+        target = current;
+        expected = getComposerDraftSnapshot(target.draftKey);
+        expectedRevision = readDraftRevision();
+      }
+    }
+    const next = active && target !== undefined;
+    if (next !== available) {
+      available = next;
+      for (const listener of listeners) listener();
+    }
+    return available;
   };
   // Native draft objects are immutable revisions. Observe changes as well as checking on use:
   // editing then undoing, clearing, or restoring the scope cannot reactivate a stale page.
-  const unsubscribeDrafts = target
-    ? appAtomRegistry.subscribe(composerDraftsAtom, (drafts) => {
-        if (!inserting && drafts[target.draftKey] !== expectedRevision) active = false;
+  const unsubscribeDrafts = boundScope
+    ? appAtomRegistry.subscribe(composerDraftsAtom, () => {
+        if (!inserting) refresh();
+      })
+    : () => {};
+  const unsubscribeLoaded = boundScope
+    ? appAtomRegistry.subscribe(composerDraftsLoadedAtom, () => {
+        if (!inserting) refresh();
       })
     : () => {};
   const unsubscribeThread = boundScope
     ? appAtomRegistry.subscribe(environmentThreadShells.threadShellAtom(boundScope), () => {
-        if (!inserting) isCurrent();
+        if (!inserting) refresh();
       })
     : () => {};
   const unsubscribeProject = boundScope
     ? appAtomRegistry.subscribe(environmentProjects.projectAtom(boundScope), () => {
-        if (!inserting) isCurrent();
+        if (!inserting) refresh();
       })
     : () => {};
+  if (boundScope) ensureComposerDraftsLoaded();
+  refresh();
   return Object.freeze({
     get canInsert() {
-      return isCurrent();
+      return available;
+    },
+    getSnapshot: () => available,
+    subscribe: (listener: () => void) => {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
     },
     insert: (input: NativeComposerToken) => {
-      if (!isCurrent() || !target || !expected) return false;
+      if (!refresh() || !target || !expected) return false;
       let token: NativeComposerToken;
       try {
         token = decodeNativeComposerToken(input, { onExcessProperty: "error" });
@@ -179,13 +218,17 @@ export function createNativeComposerTokenInserter(scope: NativePluginScope): {
         return inserted;
       } finally {
         inserting = false;
+        refresh();
       }
     },
     dispose: () => {
       active = false;
       unsubscribeDrafts();
+      unsubscribeLoaded();
       unsubscribeThread();
       unsubscribeProject();
+      refresh();
+      listeners.clear();
     },
   });
 }

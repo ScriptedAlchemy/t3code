@@ -3,7 +3,7 @@ import * as Effect from "effect/Effect";
 import { createElement, useEffect, useState } from "react";
 import { Button, Text, View } from "react-native";
 
-function Notes() {
+function Notes({ parameters }) {
   const page = useNativePage();
   const [label, setLabel] = useState("");
   useEffect(() => {
@@ -19,6 +19,7 @@ function Notes() {
     <View style={{ padding: 20, gap: 12 }}>
       <Text accessibilityRole="header">Federated notes</Text>
       <Text>{label || "Loading native extension"}</Text>
+      {parameters.note ? <Text>{parameters.note}</Text> : null}
       <Text>{page.scope.threadId ?? "Open this page from a thread to insert context."}</Text>
       <Button
         title="Open note sheet"
@@ -51,7 +52,11 @@ function Note({ parameters }) {
 }
 
 export const nativePlugin = defineNativePlugin(
-  { pluginId: "example/native-notes", releaseId: "v1", hostApiVersion: "1" },
+  {
+    pluginId: "example/native-notes",
+    releaseId: process.env.EXPO_PUBLIC_T3_NATIVE_FIXTURE_RELEASE_ID ?? "v1",
+    hostApiVersion: "1",
+  },
   [
     { localId: "notes", Component: Notes },
     {

@@ -717,7 +717,7 @@ release mismatch.
 
 The cumulative implementation includes full composer/editor composition, draft codecs, scoped services and commands, installed distributions, broader generation and task contracts, and durable replacement routing. Published proofs cover emitted Node/SQLite recovery, Chromium, packaged Linux Electron, unsigned Windows x64 and macOS arm64 desktop packages, Linux arm64 SEA, and an isolated Expo iPhone fixture. The [#233 federation/Linux run](https://github.com/ScriptedAlchemy/t3code/actions/runs/47322818079) and [#248 federation/Linux run](https://github.com/ScriptedAlchemy/t3code/actions/runs/47322837205) are preceding cumulative checkpoints. Every result applies to its recorded revision and target; each completion candidate needs its own combined-artifact checks and review.
 
-Remaining acceptance includes a configured real model choosing an installed plugin tool; authenticated designated 1Password/LastPass canaries and browser fill, with native unlock observed separately; permission-bearing Peekaboo capture, input and re-observation with interactive local/remote viewing; and actual mobile-app interaction on a device or simulator. Native production-bundle checks and the isolated Expo proof establish narrower evidence than that mobile interaction gate. Signed production distribution and any additionally advertised target require their own release evidence. The documented ownership and browser-engine limits still apply. Pinned releases with drain/restart remain the supported update policy; seamless live replacement, plugin publisher signatures, code isolation, a marketplace, and production ports of every fork feature remain outside this pilot.
+Remaining acceptance includes a configured real model choosing an installed plugin tool; authenticated designated 1Password/LastPass canaries and browser fill, with native unlock observed separately; and permission-bearing Peekaboo capture, input and re-observation with interactive local/remote viewing. Native production bundles and actual iOS/Android interactions have separate workflow gates described below; signed production distribution requires its own release evidence. The documented ownership and browser-engine limits still apply. Pinned releases with drain/restart remain the supported update policy; seamless live replacement, plugin publisher signatures, code isolation, a marketplace, and production ports of every fork feature remain outside this pilot.
 
 ## Declared feature service dependencies
 
@@ -806,16 +806,41 @@ incompatible releases retain an unavailable saved view. A page can insert text o
 workspace-file tokens into its captured ordinary thread draft through the native context
 serializer. It cannot send a turn. Draft edits, scope changes, release removal and page
 disposal revoke retained insertion callbacks; synthetic new drafts and queued-edit drafts
-do not offer these entries.
+do not offer these entries. A cold-restored page waits for its exact thread, project and
+persisted draft before capturing its insertion lease. Later hydration cannot revive a
+previously revoked lease.
 
 `node apps/mobile/scripts/check-federation-bundles.mjs` builds an independent native remote,
 the real selected mobile host and the default Expo app, then compiles the output with
-Hermes. The native production-bundle workflow runs this gate for iOS and Android, with
-targeted admission, lifecycle, route, semantic-token and native-template tests. This proves
-the actual app's build integration. A device or simulator acceptance run must separately
-open Settings and composer entries, follow a deep link, open and close a sheet, restore a
-page after restart, insert semantic text and file context, and verify the unavailable
-fallback. The existing isolated Expo simulator proof does not substitute for that run.
+Hermes. The native federation workflow runs this gate for iOS and Android, with targeted
+admission, lifecycle, route, semantic-token and native-template tests.
+
+The same workflow separately builds the actual unsigned T3 Code dev clients and runs
+`scripts/check-native-federation-device.ts` on an owned iPhone simulator and Android emulator.
+To reproduce either interaction gate with the pinned toolchain and a disposable, booted
+device on the corresponding platform:
+
+```sh
+node scripts/mobile-native-client.ts ensure ios "$SIMULATOR_UDID"
+node scripts/check-native-federation-device.ts \
+  --platform ios --device "$SIMULATOR_UDID" --out artifacts/native-federation-device
+
+node scripts/mobile-native-client.ts ensure android "$ANDROID_SERIAL"
+node scripts/check-native-federation-device.ts \
+  --platform android --device "$ANDROID_SERIAL" --out artifacts/native-federation-device
+```
+
+This harness owns an isolated T3 server and independently built native remotes. Native
+taps and public OS links exercise Settings and composer entries, scoped pages and sheets,
+Back, semantic text/file insertion and an unchanged unrelated draft. Bare OS termination
+and launch exercise persisted page restoration without an incoming deep link, insertion
+from the restored mount, and missing, mismatched and restored remote releases. Read-only
+receipts, screenshots, process identities and remote request records are retained in the
+CI artifacts. The Android run owns only its exact device's loopback port forwards and
+observes natural persistence through a native directory watcher before independently
+reading the saved draft over ADB. The proofs use a controlled provider and development
+binaries; they do not establish live model behavior or signed distribution. The isolated
+Expo fixture and production-bundle checks retain their narrower scopes.
 
 ## Installed distributions
 

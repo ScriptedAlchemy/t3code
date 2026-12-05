@@ -471,6 +471,15 @@ function CommandPaletteDialog(props: {
         const composer = composerHandleRef?.current;
         // Behind the Settings modal the composer is inert and cannot take focus.
         if (!composer || document.querySelector("[data-app-modal]")) return returnFocus;
+        const active = document.activeElement;
+        // Closing can finish after the user has focused or selected text outside the palette.
+        if (
+          active &&
+          active !== document.body &&
+          active !== document.documentElement &&
+          !active.closest("[data-command-palette]")
+        )
+          return false;
         composer.focusAtEnd();
         return false;
       }}

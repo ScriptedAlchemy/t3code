@@ -37,6 +37,8 @@ vi.mock("../state/projects", () => ({
 }));
 vi.mock("../state/use-composer-drafts", () => ({
   composerDraftsAtom: "drafts",
+  composerDraftsLoadedAtom: "drafts-loaded",
+  ensureComposerDraftsLoaded: vi.fn(),
   getComposerDraftSnapshot: vi.fn(),
   insertComposerDraftContext: vi.fn(),
 }));
@@ -69,7 +71,11 @@ function replaceAtom(key: string, value: unknown) {
   for (const listener of subscriptions.get(key) ?? []) listener(value);
 }
 
-function fixture(selectedScope: NativePluginScope = scope, initial?: ComposerDraft) {
+function fixture(
+  selectedScope: NativePluginScope = scope,
+  initial?: ComposerDraft,
+  hydration: "ready" | "pending" = "ready",
+) {
   atoms.clear();
   subscriptions.clear();
   const thread = {
@@ -87,8 +93,11 @@ function fixture(selectedScope: NativePluginScope = scope, initial?: ComposerDra
     workspaceRoot: "/repo",
     archivedAt: null,
   };
-  atoms.set(threadKey, thread);
-  atoms.set(projectKey, project);
+  if (hydration === "ready") {
+    atoms.set(threadKey, thread);
+    atoms.set(projectKey, project);
+  }
+  atoms.set("drafts-loaded", hydration === "ready");
   let draft: ComposerDraft = initial ?? { text: "Keep this draft", attachments: [] };
   atoms.set("drafts", { [draftKey]: draft });
   vi.mocked(getComposerDraftSnapshot)
@@ -110,6 +119,64 @@ function fixture(selectedScope: NativePluginScope = scope, initial?: ComposerDra
 }
 
 describe("native composer semantic tokens", () => {
+  it.each([
+    ["draft", "thread", "project"],
+    ["thread", "project", "draft"],
+    ["project", "draft", "thread"],
+  ] as const)("binds a cold-restored page after %s, %s and %s hydrate", (...order) => {
+    using host = fixture(scope, { text: "", attachments: [] }, "pending");
+    const availability: boolean[] = [];
+    host.controller.subscribe(() => availability.push(host.controller.getSnapshot()));
+    expect(host.controller.canInsert).toBe(false);
+    for (const source of order) {
+      expect(host.controller.insert({ kind: "text", text: "Too early" })).toBe(false);
+      if (source === "thread") replaceAtom(threadKey, host.thread);
+      if (source === "project") replaceAtom(projectKey, host.project);
+      if (source === "draft") {
+        host.replaceDraft({ text: "Restored native draft", attachments: [] });
+        replaceAtom("drafts-loaded", true);
+      }
+    }
+    expect(host.controller.canInsert).toBe(true);
+    expect(host.controller.insert({ kind: "text", text: "Restored insertion" })).toBe(true);
+    expect(insertComposerDraftContext).toHaveBeenCalledExactlyOnceWith(
+      draftKey,
+      { text: "Restored insertion", context: { version: 1, records: [] } },
+      { text: "Restored native draft", start: 21, end: 21 },
+    );
+    const original = host.readDraft();
+    host.replaceDraft({ ...original, text: "Edited after restoration" });
+    host.replaceDraft(original);
+    expect(host.controller.canInsert).toBe(false);
+    expect(host.controller.insert({ kind: "text", text: "Stale insertion" })).toBe(false);
+    expect(availability).toEqual([true, false]);
+  });
+
+  it("does not capture a known invalid scope while waiting for cold hydration", () => {
+    using host = fixture(scope, undefined, "pending");
+    replaceAtom(threadKey, { ...host.thread, projectId: "another-project" });
+    replaceAtom(projectKey, host.project);
+    replaceAtom(threadKey, host.thread);
+    replaceAtom("drafts-loaded", true);
+    expect(host.controller.canInsert).toBe(false);
+    expect(host.controller.insert({ kind: "text", text: "Wrong project" })).toBe(false);
+    expect(insertComposerDraftContext).not.toHaveBeenCalled();
+  });
+
+  it("releases pending hydration subscriptions when a restored page is closed", () => {
+    using host = fixture(scope, undefined, "pending");
+    const availability = vi.fn();
+    host.controller.subscribe(availability);
+    host.controller.dispose();
+    replaceAtom(threadKey, host.thread);
+    replaceAtom(projectKey, host.project);
+    replaceAtom("drafts-loaded", true);
+    expect(host.controller.canInsert).toBe(false);
+    expect(host.controller.insert({ kind: "text", text: "Closed page" })).toBe(false);
+    expect(availability).not.toHaveBeenCalled();
+    expect([...subscriptions.values()].every((listeners) => listeners.size === 0)).toBe(true);
+  });
+
   it("appends text through the host context merger without replacing the retained draft", () => {
     using host = fixture();
     expect(host.controller.canInsert).toBe(true);

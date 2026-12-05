@@ -158,7 +158,7 @@
       ],
     },
     "scripts/fixtures/native-federation": {
-      // Metro emits the native expose independently; the runbook creates its selection by CLI.
+      // Metro emits the native expose independently; selection and the device fixture run by path.
       "entry": [
         "index.js!",
         "native.js!",
@@ -166,6 +166,7 @@
         "metro.config.js",
         "babel.config.js",
         "selection.mjs",
+        "serve.mjs",
       ],
       // The generated remote entry imports the runtime; Babel and Expo resolve these producer peers by path.
       "ignoreDependencies": ["@module-federation/metro", "@module-federation/runtime", "expo"],
