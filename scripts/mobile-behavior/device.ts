@@ -175,6 +175,9 @@ export interface Recording {
 }
 
 export interface AxNode {
+  readonly ref?: string;
+  readonly bundleId?: string;
+  readonly visibleToUser?: boolean;
   readonly type?: string;
   readonly label?: string;
   readonly value?: string;
@@ -375,3 +378,21 @@ export function makeDevice(options: DeviceOptions) {
 }
 
 export type Device = ReturnType<typeof makeDevice>;
+
+export const dismissAndroidDevMenu = Effect.fn("device.dismissAndroidDevMenu")(function* (
+  device: Pick<Device, "nodes" | "press">,
+) {
+  const nodes = (yield* device.nodes).filter(
+    (node) => node.bundleId === APP_ID && node.visibleToUser === true,
+  );
+  if (
+    !["T3 Code Dev", "Reload", "Go home", "Open React Native dev menu"].every((label) =>
+      nodes.some((node) => node.label === label),
+    )
+  )
+    return;
+  const close = nodes.filter(
+    (node) => node.label === "Close" && node.enabled === true && node.ref !== undefined,
+  );
+  if (close.length === 1) yield* device.press(`@${close[0]!.ref}`);
+});

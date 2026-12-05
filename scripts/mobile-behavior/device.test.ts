@@ -6,7 +6,13 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { Socket } from "effect/socket";
 
-import { evaluateInspector } from "./device.ts";
+import {
+  APP_ID,
+  DeviceError,
+  dismissAndroidDevMenu,
+  evaluateInspector,
+  type AxNode,
+} from "./device.ts";
 
 const fixture = Effect.fn("device.inspectorFixture")(function* (
   bindingBeforeReply = false,
@@ -218,4 +224,99 @@ it.effect("releases a pending native receipt on cancellation", () =>
       expect(inspector.closed()).toBe(true);
     }),
   ),
+);
+
+const androidMenuFixture = (transform: (nodes: AxNode[]) => AxNode[] = (nodes) => nodes) => {
+  const menu = transform(
+    [
+      "T3 Code Dev",
+      "Runtime version: 2.4.0",
+      "Close",
+      "Reload",
+      "Go home",
+      "Open React Native dev menu",
+    ].map((label, index) => ({
+      label,
+      ref: `e${index + 1}`,
+      bundleId: APP_ID,
+      enabled: true,
+      visibleToUser: true,
+    })),
+  );
+  const state = {
+    menuOpen: true,
+    route: "NativePluginPage",
+    draft: "Keep this original native draft.",
+    launches: 1,
+  };
+  const page: AxNode[] = [
+    { label: "Native extension nested bundle resolved", bundleId: APP_ID },
+    { label: "Restored native view", bundleId: APP_ID },
+  ];
+  return {
+    state,
+    nodes: Effect.sync(() => (state.menuOpen ? menu : page)),
+    press: (selector: string) =>
+      Effect.gen(function* () {
+        const node = menu.find((entry) => selector === `@${entry.ref}`);
+        if (!node || !node.enabled)
+          return yield* new DeviceError({ message: `No enabled node for ${selector}.` });
+        if (node.label === "Close") state.menuOpen = false;
+        else if (node.label === "Go home") state.route = "DevLauncher";
+        else if (node.label === "Reload") state.launches++;
+        else return yield* new DeviceError({ message: `Unexpected action ${node.label}.` });
+        return "";
+      }),
+  };
+};
+
+it.effect("uncovers the cold-restored page by closing only the Android Expo menu", () =>
+  Effect.gen(function* () {
+    const device = androidMenuFixture();
+    expect((yield* device.nodes).some(({ label }) => label === "Restored native view")).toBe(false);
+    yield* dismissAndroidDevMenu(device);
+    expect((yield* device.nodes).map(({ label }) => label)).toContain("Restored native view");
+    expect(device.state).toEqual({
+      menuOpen: false,
+      route: "NativePluginPage",
+      draft: "Keep this original native draft.",
+      launches: 1,
+    });
+    yield* dismissAndroidDevMenu(device);
+    expect(device.state.menuOpen).toBe(false);
+  }),
+);
+
+it.effect.each([
+  {
+    name: "a product or error dialog",
+    transform: (nodes: AxNode[]) =>
+      nodes.filter(({ label }) => ["Close", "Reload"].includes(label ?? "")),
+  },
+  {
+    name: "another app's menu",
+    transform: (nodes: AxNode[]) => nodes.map((node) => ({ ...node, bundleId: "another.app" })),
+  },
+  {
+    name: "a hidden menu signature",
+    transform: (nodes: AxNode[]) => nodes.map((node) => ({ ...node, visibleToUser: false })),
+  },
+  {
+    name: "a menu without an enabled Close control",
+    transform: (nodes: AxNode[]) =>
+      nodes.map((node) => ({ ...node, enabled: node.label !== "Close" })),
+  },
+])("leaves $name untouched", ({ transform }) =>
+  Effect.gen(function* () {
+    const device = androidMenuFixture(transform);
+    const before = yield* device.nodes;
+    yield* dismissAndroidDevMenu(device);
+    expect(yield* device.nodes).toEqual(before);
+    expect(device.state).toEqual({
+      menuOpen: true,
+      route: "NativePluginPage",
+      draft: "Keep this original native draft.",
+      launches: 1,
+    });
+  }),
 );

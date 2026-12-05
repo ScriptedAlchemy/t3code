@@ -28,6 +28,7 @@ import {
   APP_ID,
   SCHEME,
   DeviceError,
+  dismissAndroidDevMenu,
   type Device,
   type ProbeState,
 } from "./mobile-behavior/device.ts";
@@ -742,6 +743,9 @@ const main = Command.make(
         (state) => isPage(state, "NativePluginPage", "notes"),
         120_000,
       );
+      // A bare Android launch can show Expo's menu over the restored app. Close only that menu;
+      // opening through agent-device again would inject a URL and invalidate cold restoration.
+      if (flags.platform === "android") yield* dismissAndroidDevMenu(device);
     });
 
     yield* coldLaunch("restored");
