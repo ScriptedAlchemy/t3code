@@ -176,6 +176,8 @@ export interface Recording {
 
 export interface AxNode {
   readonly ref?: string;
+  readonly pid?: number;
+  readonly role?: string;
   readonly identifier?: string;
   readonly hittable?: boolean;
   readonly bundleId?: string;
@@ -417,4 +419,42 @@ export const dismissAndroidDevMenu = Effect.fn("device.dismissAndroidDevMenu")(f
     (node) => node.label === "Close" && node.enabled === true && node.ref !== undefined,
   );
   if (close.length === 1) yield* device.press(`@${close[0]!.ref}`);
+});
+
+export const dismissIosDevMenu = Effect.fn("device.dismissIosDevMenu")(function* (
+  device: Pick<Device, "nodes" | "press" | "run">,
+) {
+  const snapshot = yield* device.nodes;
+  const apps = snapshot.filter(
+    (node) =>
+      (node.type === "Application" || node.kind === "application") &&
+      node.label === "T3 Code Dev" &&
+      node.pid !== undefined,
+  );
+  if (apps.length !== 1) return;
+  const menu = snapshot.filter(
+    (node) =>
+      node.pid === apps[0]!.pid &&
+      node.role === "SwiftUI.AccessibilityNode" &&
+      node.hittable === true,
+  );
+  if (
+    !["T3 Code Dev", "Reload", "Go home", "Open DevTools", "Toggle element inspector"].every(
+      (label) => menu.some((node) => node.label === label),
+    )
+  )
+    return;
+  const close = menu.filter(
+    (node) =>
+      (node.type === "Button" || node.kind === "button") &&
+      node.label === "Close" &&
+      node.identifier === "xmark" &&
+      node.enabled === true &&
+      node.ref !== undefined,
+  );
+  if (close.length !== 1) return;
+  yield* device.press(`@${close[0]!.ref}`);
+  // iOS exposes underlying app buttons as hittable while Expo's higher window still consumes
+  // their touches. Observe the animated menu dismissal before any intended app action.
+  yield* device.run(["wait", "absent", 'id="xmark" label="Close"', "15000"], 20_000);
 });

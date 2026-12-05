@@ -2,6 +2,7 @@
 import * as NodeVM from "node:vm";
 import { expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import { Socket } from "effect/socket";
@@ -10,6 +11,7 @@ import {
   APP_ID,
   DeviceError,
   dismissAndroidDevMenu,
+  dismissIosDevMenu,
   evaluateInspector,
   pressIosNavigationBack,
   type AxNode,
@@ -407,5 +409,140 @@ it.effect.each([
       draft: "Keep this original native draft.",
       launches: 1,
     });
+  }),
+);
+
+const iosMenuFixture = Effect.fn("device.iosMenuFixture")(function* (
+  transform: (nodes: AxNode[]) => AxNode[] = (nodes) => nodes,
+  holdDismissal = false,
+) {
+  const dismissed = yield* Deferred.make<void>();
+  const closePressed = yield* Deferred.make<void>();
+  const state = {
+    menuOpen: true,
+    draft: "Keep the restored draft. ",
+    insertPresses: 0,
+    route: "NativePluginPage",
+  };
+  const selectors: string[] = [];
+  const page: AxNode[] = [
+    { type: "Application", label: "T3 Code Dev", pid: 63578 },
+    {
+      type: "Button",
+      label: "Insert note",
+      ref: "e15",
+      pid: 63578,
+      enabled: true,
+      hittable: true,
+    },
+  ];
+  const menu = transform([
+    ...["T3 Code Dev", "Reload", "Go home", "Open DevTools", "Toggle element inspector"].map(
+      (label) => ({ label, role: "SwiftUI.AccessibilityNode", pid: 63578, hittable: true }),
+    ),
+    {
+      type: "Button",
+      role: "SwiftUI.AccessibilityNode",
+      label: "Close",
+      identifier: "xmark",
+      ref: "e20",
+      pid: 63578,
+      enabled: true,
+      hittable: true,
+    },
+  ]);
+  const finishDismissal = Effect.sync(() => {
+    state.menuOpen = false;
+  }).pipe(Effect.andThen(Deferred.succeed(dismissed, undefined)));
+  return {
+    state,
+    selectors,
+    closePressed,
+    finishDismissal,
+    nodes: Effect.sync(() => (state.menuOpen ? [...page, ...menu] : page)),
+    run: () => Deferred.await(dismissed).pipe(Effect.as("")),
+    press: (selector: string) =>
+      Effect.gen(function* () {
+        selectors.push(selector);
+        if (selector === "@e20") {
+          yield* Deferred.succeed(closePressed, undefined);
+          if (!holdDismissal) yield* finishDismissal;
+        } else if (selector === 'label="Insert note"') {
+          state.insertPresses++;
+          // Expo's higher window consumes this backdrop touch even though AX marks the app
+          // button enabled and hittable. Only a later touch can reach the app callback.
+          if (state.menuOpen) yield* finishDismissal;
+          else state.draft += "Inserted note. ";
+        } else return yield* new DeviceError({ message: `Unexpected action ${selector}.` });
+        return "";
+      }),
+  };
+});
+
+it.effect("dismisses the iOS Expo backdrop before the single restored-page insertion tap", () =>
+  Effect.gen(function* () {
+    const device = yield* iosMenuFixture();
+    expect((yield* device.nodes).find(({ label }) => label === "Insert note")).toMatchObject({
+      enabled: true,
+      hittable: true,
+    });
+    yield* dismissIosDevMenu(device);
+    yield* device.press('label="Insert note"');
+    expect(device.state).toEqual({
+      menuOpen: false,
+      draft: "Keep the restored draft. Inserted note. ",
+      insertPresses: 1,
+      route: "NativePluginPage",
+    });
+    yield* dismissIosDevMenu(device);
+    expect(device.selectors).toEqual(["@e20", 'label="Insert note"']);
+  }),
+);
+
+it.effect("waits for the iOS Expo menu to disappear after pressing Close", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const device = yield* iosMenuFixture(undefined, true);
+      const closing = yield* dismissIosDevMenu(device).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* Deferred.await(device.closePressed);
+      expect(closing.pollUnsafe()).toBeUndefined();
+      expect(device.state.menuOpen).toBe(true);
+      yield* device.finishDismissal;
+      yield* Fiber.join(closing);
+      expect(device.state.menuOpen).toBe(false);
+      expect(device.selectors).toEqual(["@e20"]);
+    }),
+  ),
+);
+
+it.effect.each([
+  {
+    name: "an ordinary Close dialog",
+    transform: (nodes: AxNode[]) => nodes.filter(({ label }) => label === "Close"),
+  },
+  {
+    name: "another process's menu",
+    transform: (nodes: AxNode[]) => nodes.map((node) => ({ ...node, pid: 1 })),
+  },
+  {
+    name: "a disabled Close control",
+    transform: (nodes: AxNode[]) => nodes.map((node) => ({ ...node, enabled: false })),
+  },
+  {
+    name: "a hidden menu",
+    transform: (nodes: AxNode[]) => nodes.map((node) => ({ ...node, hittable: false })),
+  },
+  {
+    name: "ambiguous Close controls",
+    transform: (nodes: AxNode[]) => [...nodes, { ...nodes.at(-1)!, ref: "e21" }],
+  },
+])("does not dismiss $name on iOS", ({ transform }) =>
+  Effect.gen(function* () {
+    const device = yield* iosMenuFixture(transform);
+    yield* dismissIosDevMenu(device);
+    expect(device.state.menuOpen).toBe(true);
+    expect(device.selectors).toEqual([]);
   }),
 );
