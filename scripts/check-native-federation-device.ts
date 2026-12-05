@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off globalTimersInEffect:off - Owns native subprocesses and filesystem events; timers bound child termination and an fs.watch acknowledgement, never delay an assertion.
+// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off globalTimersInEffect:off - Owns native subprocesses; timers bound child termination, never delay an assertion.
 /**
  * Runs actual T3 mobile acceptance on an explicitly supplied disposable device with a preinstalled
  * unsigned dev client. Measured actions use native touches or public OS links; additional probe
@@ -38,6 +38,7 @@ import { observeNativeFixtureStartup } from "./mobile-behavior/native-fixture.ts
 import { acceptIosOpenPrompt } from "./mobile-behavior/ios-open-prompt.ts";
 import { waitForAndroidProcessExit } from "./mobile-behavior/android-process.ts";
 import { waitForNativeEditor } from "./mobile-behavior/native-editor.ts";
+import { waitPersistedDraft } from "./mobile-behavior/persisted-draft.ts";
 import { reverseAndroidPorts, startSession } from "./mobile-behavior/session.ts";
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "..");
@@ -284,42 +285,6 @@ const isPage = (state: ProbeState, name: string, pageId: string) =>
   state.route?.name === name &&
   state.route.params.pluginId === PLUGIN &&
   state.route.params.pageId === pageId;
-
-/** Watches the real draft file's atomic rename, rather than sleeping or flushing app state. */
-const waitPersistedDraft = (directory: string, key: string, expected: DraftReceipt) =>
-  Effect.callback<void, DeviceError>((resume) => {
-    const draftDirectory = NodePath.join(directory, "Documents/composer-drafts");
-    let finished = false;
-    const check = () => {
-      if (finished) return;
-      try {
-        const document = JSON.parse(
-          NodeFS.readFileSync(NodePath.join(draftDirectory, "drafts.json"), "utf8"),
-        ) as { drafts: Record<string, { text: string; context?: OrchestrationMessageContext }> };
-        const stored = document.drafts[key];
-        if (
-          stored?.text === expected.text &&
-          JSON.stringify(stored.context ?? null) === JSON.stringify(expected.context)
-        ) {
-          finished = true;
-          resume(Effect.void);
-        }
-      } catch {
-        // The atomic file may not exist until the first edit has persisted.
-      }
-    };
-    const watcher = NodeFS.watch(draftDirectory, check);
-    const timer = setTimeout(() => {
-      finished = true;
-      resume(Effect.fail(new DeviceError({ message: `The real draft ${key} did not persist.` })));
-    }, 15_000);
-    check();
-    return Effect.sync(() => {
-      finished = true;
-      watcher.close();
-      clearTimeout(timer);
-    });
-  });
 
 function assertDrafts(receipt: Receipt, key: string, otherKey: string, prior?: DraftReceipt) {
   const draft = receipt.drafts[key];
