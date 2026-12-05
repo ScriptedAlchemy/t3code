@@ -97,6 +97,24 @@ jobs:
           vp_pnpm_bin="$HOME/.vite-plus/package_manager/pnpm/$pnpm_version/pnpm/bin"
           echo "$vp_pnpm_bin" >> "$GITHUB_PATH"
           "$vp_pnpm_bin/pnpm" --version
+      - name: Restore prepared iOS dev clients
+        id: native_client_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/t3code/native-clients/artifacts/ios
+          key: native-federation-ios-xcode27-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: native-federation-ios-xcode27-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
+      - name: Build the unsigned iOS dev client before booting the simulator
+        timeout-minutes: 45
+        run: |
+          set -o pipefail
+          node scripts/mobile-native-client.ts ensure ios --prepare 2>&1 | tee "$RUNNER_TEMP/native-federation-client.log"
+      - name: Retain the prepared iOS dev client before interaction checks
+        if: steps.native_client_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/t3code/native-clients/artifacts/ios
+          key: ${{ steps.native_client_cache.outputs.cache-primary-key }}
       - name: Create an owned iPhone simulator
         id: simulator
         run: |
@@ -117,13 +135,13 @@ jobs:
           simctl('boot', udid);
           execFileSync('xcrun', ['simctl', 'bootstatus', udid, '-b'], { stdio: 'inherit' });
           JS
-      - name: Build and install the actual unsigned T3 Code dev client
-        timeout-minutes: 45
+      - name: Install the prepared T3 Code dev client on the owned simulator
+        timeout-minutes: 5
         env:
           T3_FEDERATION_SIMULATOR: ${{ steps.simulator.outputs.udid }}
         run: |
           set -o pipefail
-          node scripts/mobile-native-client.ts ensure ios "$T3_FEDERATION_SIMULATOR" 2>&1 | tee "$RUNNER_TEMP/native-federation-client.log"
+          node scripts/mobile-native-client.ts ensure ios "$T3_FEDERATION_SIMULATOR" 2>&1 | tee -a "$RUNNER_TEMP/native-federation-client.log"
       - name: Exercise native pages, semantic composer tokens, and cold restoration
         timeout-minutes: 25
         env:
@@ -189,6 +207,27 @@ jobs:
           java-version: 17
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      - name: Restore prepared Android dev clients
+        id: native_client_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/t3code/native-clients/artifacts/android
+          key: native-federation-android-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: native-federation-android-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
+      - name: Build the unsigned Android dev client before booting the emulator
+        timeout-minutes: 45
+        run: |
+          set -o pipefail
+          native_gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$native_gradle_home"
+          printf '\norg.gradle.daemon=false\n' >> "$native_gradle_home/gradle.properties"
+          node scripts/mobile-native-client.ts ensure android --prepare --abi x86_64 2>&1 | tee "$RUNNER_TEMP/native-federation-client.log"
+      - name: Retain the prepared Android dev client before interaction checks
+        if: steps.native_client_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/t3code/native-clients/artifacts/android
+          key: ${{ steps.native_client_cache.outputs.cache-primary-key }}
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS="static_node=kvm"' \
@@ -196,7 +235,7 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - name: Install T3 Code and exercise native federation on the owned emulator
-        timeout-minutes: 75
+        timeout-minutes: 35
         uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
         with:
           api-level: 36
@@ -209,7 +248,7 @@ jobs:
           disable-animations: false
           script: |
             test -n "$ANDROID_SERIAL"
-            bash -o pipefail -c 'node scripts/mobile-native-client.ts ensure android "$ANDROID_SERIAL" 2>&1 | tee "$RUNNER_TEMP/native-federation-client.log"'
+            bash -o pipefail -c 'node scripts/mobile-native-client.ts ensure android "$ANDROID_SERIAL" 2>&1 | tee -a "$RUNNER_TEMP/native-federation-client.log"'
             node scripts/check-native-federation-device.ts --platform android --device "$ANDROID_SERIAL" --out "$RUNNER_TEMP/native-federation-device"
       - name: Upload Android native interaction evidence
         if: always()
