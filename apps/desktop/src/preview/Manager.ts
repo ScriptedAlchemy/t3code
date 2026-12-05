@@ -1,4 +1,5 @@
 import { browserHostPolicy } from "@t3tools/plugin-api/browser-host-policy";
+import * as DesktopPluginSelection from "../app/DesktopPluginSelection.ts";
 // @effect-diagnostics-next-line nodeBuiltinImport:off -- FileSystem.copyFile cannot request an exclusive copy.
 import * as NodeFSP from "node:fs/promises";
 import * as NodeZlib from "node:zlib";
@@ -4080,7 +4081,7 @@ export class PreviewManager extends Context.Service<
 
 /** @public */
 export const make = Effect.gen(function* PreviewManagerMake() {
-  const originPolicy = browserHostPolicy(yield* HostProcess.Environment);
+  const originPolicy = browserHostPolicy(yield* DesktopPluginSelection.selectedEnvironment);
   const environment = yield* DesktopEnvironment.DesktopEnvironment;
   const browserSession = yield* BrowserSession.BrowserSession;
   const browserHost = yield* DesktopBrowserHost.DesktopBrowserHost;

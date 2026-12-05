@@ -1,4 +1,5 @@
 import { SettingsGroup } from "./SettingsGroup";
+import { HostViewSurface } from "../plugins/HostViewSurface";
 import { AuthSettingsWriteScope } from "@t3tools/contracts";
 import { usePrimaryEnvironmentId, usePrimaryEnvironment } from "../../state/environments";
 import { useEnvironmentScope, useEnvironmentsWithScope } from "../../state/session";
@@ -231,6 +232,11 @@ export function SettingsSection({
   children: ReactNode;
 }) {
   const targetRef = useSettingsSearchTarget<HTMLElement>(sectionProps.id);
+  const settingsScope = useOptionalSettingsScope();
+  const target =
+    !settingsScope?.deviceOnly && settingsScope?.targets.length === 1
+      ? settingsScope.targets[0]
+      : null;
 
   return (
     <section
@@ -259,7 +265,16 @@ export function SettingsSection({
         </div>
       )}
       <SettingsGroup data-settings-scroll-target={hideTitle ? "" : undefined} variant={variant}>
-        {children}
+        <HostViewSurface
+          surface="settings.section"
+          scope={{
+            environmentId: target?.environmentId ?? null,
+            projectId: target?.projectId ?? null,
+          }}
+          data={{ sectionId: sectionProps.id ?? title }}
+        >
+          {children}
+        </HostViewSurface>
       </SettingsGroup>
     </section>
   );

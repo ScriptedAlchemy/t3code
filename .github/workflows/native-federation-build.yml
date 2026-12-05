@@ -1,0 +1,266 @@
+name: Native federation builds and interactions
+
+on:
+  pull_request:
+    paths:
+      - ".github/workflows/native-federation-build.yml"
+      - ".github/actions/setup-ci-deps/**"
+      - ".github/actions/drop-checkout-credentials/**"
+      - "apps/mobile/**"
+      - "packages/plugin-api/**"
+      - "packages/contracts/**"
+      - "packages/client-runtime/**"
+      - "packages/shared/**"
+      - "scripts/fixtures/native-federation/**"
+      - "scripts/check-native-federation-device.ts"
+      - "scripts/mobile-native-client.ts"
+      - "scripts/mobile-behavior/**"
+      - "scripts/lib/third-party-licenses.ts"
+      - "third-party-licenses.config.json"
+      - "pnpm-lock.yaml"
+      - "pnpm-workspace.yaml"
+      - "package.json"
+      - "patches/**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: native-federation-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  bundles:
+    name: Real mobile host and remote (${{ matrix.platform }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        platform: [ios, android]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --frozen-lockfile --filter @t3tools/mobile... --filter @t3tools/native-contract-fixture... --filter @t3tools/scripts...
+      - name: Verify public native admission and page lifecycle
+        working-directory: apps/mobile
+        run: |
+          vp test run --project unit src/federation plugins/withNativeFederation.test.mjs metro-federation.test.mjs
+          vp test run --project unit src/reactCompilerCoverage.test.ts -t 'compiles src/(federation/|App.tsx|Stack.tsx|features/threads/ThreadComposer.tsx|features/settings/SettingsRouteScreen.tsx)'
+          vp exec effect-tsgo tsrs --noEmit
+      - name: Verify native release and shared-runtime contracts
+        working-directory: packages/plugin-api
+        run: vp test run --config ../../vite.config.ts --dir . src/nativeRelease.test.ts src/nativeRegistry.test.ts
+      - name: Build the independent remote, selected app, and default app with Hermes
+        env:
+          T3CODE_NATIVE_BUILD_PLATFORM: ${{ matrix.platform }}
+        run: node apps/mobile/scripts/check-federation-bundles.mjs "$RUNNER_TEMP/native-federation"
+
+  ios-interactions:
+    name: Actual T3 Code iOS interactions
+    # GitHub's Apple silicon image supplies the native client's Xcode 27 toolchain.
+    runs-on: xcode-27
+    timeout-minutes: 75
+    env:
+      APP_VARIANT: development
+      CI: "1"
+      EXPO_NO_DOTENV: "1"
+      NODE_OPTIONS: --max-old-space-size=4096
+      T3_NATIVE_CLIENT_CACHE: "off"
+      T3_NATIVE_CLIENT_VERBOSE: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          # Native simulator builds need the tracked t3-terminal vendor archives.
+          sparse-checkout: |
+            /*
+            !/.repos/
+          sparse-checkout-cone-mode: false
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --frozen-lockfile --filter @t3tools/mobile... --filter @t3tools/native-contract-fixture... --filter @t3tools/scripts... --filter t3...
+      - name: Verify native harness readiness and simulator selection
+        run: vp test run scripts/mobile-behavior/environment.test.ts scripts/mobile-behavior/environment-rpc.test.ts scripts/mobile-behavior/development-bundle.test.ts scripts/mobile-behavior/session.test.ts scripts/mobile-behavior/device.test.ts scripts/mobile-behavior/native-fixture.test.ts scripts/mobile-behavior/ios-simulator.test.ts
+      - name: Expose the installed pnpm
+        run: |
+          pnpm_version="$(node --print "require('./package.json').packageManager.split('@').pop()")"
+          vp_pnpm_bin="$HOME/.vite-plus/package_manager/pnpm/$pnpm_version/pnpm/bin"
+          echo "$vp_pnpm_bin" >> "$GITHUB_PATH"
+          "$vp_pnpm_bin/pnpm" --version
+      - name: Restore prepared iOS dev clients
+        id: native_client_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/t3code/native-clients/artifacts/ios
+          key: native-federation-ios-xcode27-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: native-federation-ios-xcode27-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
+      - name: Build the unsigned iOS dev client before booting the simulator
+        timeout-minutes: 45
+        run: |
+          set -o pipefail
+          node scripts/mobile-native-client.ts ensure ios --prepare 2>&1 | tee "$RUNNER_TEMP/native-federation-client.log"
+      - name: Retain the prepared iOS dev client before interaction checks
+        if: steps.native_client_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/t3code/native-clients/artifacts/ios
+          key: ${{ steps.native_client_cache.outputs.cache-primary-key }}
+      - name: Create an owned iPhone simulator
+        id: simulator
+        run: |
+          node --input-type=module <<'JS'
+          import { execFileSync } from 'node:child_process';
+          import { appendFileSync } from 'node:fs';
+          import { selectIosSimulator } from './scripts/mobile-behavior/ios-simulator.ts';
+          const simctl = (...args) => execFileSync('xcrun', ['simctl', ...args], { encoding: 'utf8' }).trim();
+          const { runtime, phone } = selectIosSimulator(JSON.parse(simctl('list', '--json')));
+          const udid = simctl('create', `T3 federation ${process.env.GITHUB_RUN_ID}`, phone.identifier, runtime.identifier);
+          if (!/^[0-9a-f-]{36}$/i.test(udid)) throw new Error('simctl did not return an owned simulator UDID.');
+          appendFileSync(process.env.GITHUB_OUTPUT, `udid=${udid}\n`);
+          simctl('boot', udid);
+          execFileSync('xcrun', ['simctl', 'bootstatus', udid, '-b'], { stdio: 'inherit' });
+          JS
+      - name: Install the prepared T3 Code dev client on the owned simulator
+        # Cold simulator discovery and fingerprint validation can consume the first five minutes.
+        timeout-minutes: 10
+        env:
+          T3_FEDERATION_SIMULATOR: ${{ steps.simulator.outputs.udid }}
+        run: |
+          set -o pipefail
+          node scripts/mobile-native-client.ts ensure ios "$T3_FEDERATION_SIMULATOR" 2>&1 | tee -a "$RUNNER_TEMP/native-federation-client.log"
+      - name: Exercise native pages, semantic composer tokens, and cold restoration
+        timeout-minutes: 25
+        env:
+          T3_FEDERATION_SIMULATOR: ${{ steps.simulator.outputs.udid }}
+        run: node scripts/check-native-federation-device.ts --platform ios --device "$T3_FEDERATION_SIMULATOR" --out "$RUNNER_TEMP/native-federation-device"
+      - name: Upload native interaction evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: t3-native-federation-ios-interactions
+          path: |
+            ${{ runner.temp }}/native-federation-client.log
+            ${{ runner.temp }}/native-federation-device/run-*/evidence/
+            ${{ runner.temp }}/native-federation-device/run-*/remote-*.log
+            ${{ runner.temp }}/native-federation-device/run-*/metro.log
+            ${{ runner.temp }}/native-federation-device/run-*/env/server.log
+            ~/.cache/t3code/native-clients/logs/*.log
+          if-no-files-found: warn
+          retention-days: 14
+      - name: Remove only the simulator created by this job
+        if: always() && steps.simulator.outputs.udid != ''
+        env:
+          T3_FEDERATION_SIMULATOR: ${{ steps.simulator.outputs.udid }}
+        run: |
+          xcrun simctl shutdown "$T3_FEDERATION_SIMULATOR" || true
+          xcrun simctl delete "$T3_FEDERATION_SIMULATOR"
+
+  android-interactions:
+    name: Actual T3 Code Android interactions
+    # Reuses the account-free SDK/emulator recipe from mobile-showcase-screenshots.yml.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      APP_VARIANT: development
+      CI: "1"
+      EXPO_NO_DOTENV: "1"
+      NODE_OPTIONS: --max-old-space-size=8192
+      T3_NATIVE_CLIENT_CACHE: "off"
+      T3_NATIVE_CLIENT_VERBOSE: "1"
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
+        with:
+          sparse-checkout: |
+            /*
+            !/.repos/
+            !/apps/mobile/modules/t3-terminal/Vendor/**/*.a
+          sparse-checkout-cone-mode: false
+      - name: Drop checkout credentials
+        uses: ./.github/actions/drop-checkout-credentials
+      - uses: ./.github/actions/setup-ci-deps
+        with:
+          install-args: --frozen-lockfile --filter @t3tools/mobile... --filter @t3tools/native-contract-fixture... --filter @t3tools/scripts... --filter t3...
+      - name: Verify native harness readiness
+        run: vp test run scripts/mobile-behavior/environment.test.ts scripts/mobile-behavior/environment-rpc.test.ts scripts/mobile-behavior/development-bundle.test.ts scripts/mobile-behavior/session.test.ts scripts/mobile-behavior/device.test.ts scripts/mobile-behavior/native-fixture.test.ts scripts/mobile-behavior/android-process.test.ts
+      - name: Expose the installed pnpm
+        run: |
+          pnpm_version="$(node --print "require('./package.json').packageManager.split('@').pop()")"
+          vp_pnpm_bin="$HOME/.vite-plus/package_manager/pnpm/$pnpm_version/pnpm/bin"
+          echo "$vp_pnpm_bin" >> "$GITHUB_PATH"
+          "$vp_pnpm_bin/pnpm" --version
+      - name: Setup Java
+        uses: actions/setup-java@b6effb05e454b25005698d916606bdc6ffcbf961 # v5.7.0
+        with:
+          distribution: temurin
+          java-version: 17
+      - name: Setup Gradle cache
+        uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
+      - name: Restore prepared Android dev clients
+        id: native_client_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/t3code/native-clients/artifacts/android
+          key: native-federation-android-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-${{ github.sha }}
+          restore-keys: native-federation-android-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('pnpm-lock.yaml') }}-
+      - name: Build the unsigned Android dev client before booting the emulator
+        timeout-minutes: 45
+        run: |
+          set -o pipefail
+          native_gradle_home="${GRADLE_USER_HOME:-$HOME/.gradle}"
+          mkdir -p "$native_gradle_home"
+          printf '\norg.gradle.daemon=false\n' >> "$native_gradle_home/gradle.properties"
+          node scripts/mobile-native-client.ts ensure android --prepare --abi x86_64 2>&1 | tee "$RUNNER_TEMP/native-federation-client.log"
+      - name: Retain the prepared Android dev client before interaction checks
+        if: steps.native_client_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/t3code/native-clients/artifacts/android
+          key: ${{ steps.native_client_cache.outputs.cache-primary-key }}
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS="static_node=kvm"' \
+            | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - name: Install T3 Code and exercise native federation on the owned emulator
+        timeout-minutes: 35
+        uses: reactivecircus/android-emulator-runner@a421e43855164a8197daf9d8d40fe71c6996bb0d # v2.38.0
+        with:
+          api-level: 36
+          target: google_apis
+          arch: x86_64
+          profile: pixel_7_pro
+          avd-name: T3_Federation_Android
+          cores: 2
+          ram-size: 4096M
+          disable-animations: false
+          script: |
+            test -n "$ANDROID_SERIAL"
+            bash -o pipefail -c 'node scripts/mobile-native-client.ts ensure android "$ANDROID_SERIAL" 2>&1 | tee -a "$RUNNER_TEMP/native-federation-client.log"'
+            node scripts/check-native-federation-device.ts --platform android --device "$ANDROID_SERIAL" --out "$RUNNER_TEMP/native-federation-device"
+      - name: Upload Android native interaction evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: t3-native-federation-android-interactions
+          path: |
+            ${{ runner.temp }}/native-federation-client.log
+            ${{ runner.temp }}/native-federation-device/run-*/evidence/
+            ${{ runner.temp }}/native-federation-device/run-*/remote-*.log
+            ${{ runner.temp }}/native-federation-device/run-*/metro.log
+            ${{ runner.temp }}/native-federation-device/run-*/env/server.log
+            ~/.cache/t3code/native-clients/logs/*.log
+          if-no-files-found: warn
+          retention-days: 14

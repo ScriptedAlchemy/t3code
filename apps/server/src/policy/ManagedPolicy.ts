@@ -31,6 +31,7 @@ import * as ManagedLimits from "./managedLimits.ts";
 import * as ManagedProviders from "./managedProviders.ts";
 import * as ManagedSettings from "./managedSettings.ts";
 import { ProviderPluginError } from "../plugins/ProviderPluginError.ts";
+import * as ArtifactStore from "../plugins/ArtifactStore.ts";
 
 export class ManagedPolicy extends Context.Service<
   ManagedPolicy,
@@ -191,7 +192,7 @@ const make = Effect.gen(function* () {
   const platform = yield* HostProcess.Platform;
   // The policy is read before any provider artifact loads, so it learns contributed drivers from
   // the selection alone. A selection the catalog will refuse is refused here too, with its error.
-  const environment = yield* HostProcess.Environment;
+  const environment = yield* ArtifactStore.selectedEnvironment;
   const configured = environment.T3CODE_PROVIDER_PLUGINS?.trim();
   const decodeSelection = Schema.decodeUnknownEffect(
     Schema.fromJsonString(ProviderPluginSelection),

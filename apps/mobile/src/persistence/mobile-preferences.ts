@@ -1,4 +1,5 @@
 import * as Context from "effect/Context";
+import { decodeNativePageTarget, type NativePageTarget } from "@t3tools/plugin-api/native-release";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
@@ -199,6 +200,7 @@ export interface Preferences {
   readonly threadListFilters?: ThreadListFilters;
   readonly pullRequestListFilters?: PullRequestListPreferences;
   readonly workspaceSelections?: WorkspaceSelections;
+  readonly nativePluginPage?: NativePageTarget | null;
   readonly pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
   readonly issueSavedViews?: ReadonlyArray<IssueSavedView>;
 }
@@ -294,6 +296,7 @@ function sanitizePreferences(parsed: Preferences): Preferences {
     threadListFilters?: ThreadListFilters;
     pullRequestListFilters?: PullRequestListPreferences;
     workspaceSelections?: WorkspaceSelections;
+    nativePluginPage?: NativePageTarget | null;
     pullRequestSavedViews?: ReadonlyArray<PullRequestSavedView>;
     issueSavedViews?: ReadonlyArray<IssueSavedView>;
   } = {};
@@ -489,6 +492,14 @@ function sanitizePreferences(parsed: Preferences): Preferences {
   }
   if (isWorkspaceSelections(parsed.workspaceSelections)) {
     preferences.workspaceSelections = parsed.workspaceSelections;
+  }
+  if (parsed.nativePluginPage === null) preferences.nativePluginPage = null;
+  else if (parsed.nativePluginPage !== undefined) {
+    try {
+      preferences.nativePluginPage = decodeNativePageTarget(parsed.nativePluginPage);
+    } catch {
+      /* Keep invalid saved routes out of navigation. */
+    }
   }
   if (Array.isArray(parsed.pullRequestSavedViews)) {
     preferences.pullRequestSavedViews = parsed.pullRequestSavedViews.filter(isPullRequestSavedView);

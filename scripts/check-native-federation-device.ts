@@ -1,0 +1,895 @@
+#!/usr/bin/env node
+// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off globalTimersInEffect:off - Owns native subprocesses and filesystem events; timers bound child termination and an fs.watch acknowledgement, never delay an assertion.
+/**
+ * Runs actual T3 mobile acceptance on an explicitly supplied disposable device with a preinstalled
+ * unsigned dev client. Measured actions use native touches or public OS links; additional probe
+ * receipts are read-only. Bootstrap reuses the existing isolated session helper.
+ */
+import * as NodeAssert from "node:assert/strict";
+import * as NodeChildProcess from "node:child_process";
+import * as NodeFS from "node:fs";
+import * as NodePath from "node:path";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import type { OrchestrationMessageContext } from "@t3tools/contracts";
+import {
+  decodeNativePageRouteParams,
+  nativePagePath,
+  type NativePageRouteParams,
+  type NativePageTarget,
+} from "@t3tools/plugin-api/native-release";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Console from "effect/Console";
+import * as Effect from "effect/Effect";
+import { Command, Flag } from "effect/cli";
+
+import {
+  APP_ID,
+  SCHEME,
+  DeviceError,
+  dismissAndroidDevMenu,
+  prepareIosNativeInteraction,
+  pressIosNavigationBack,
+  type Device,
+  type ProbeState,
+} from "./mobile-behavior/device.ts";
+import { observeNativeFixtureStartup } from "./mobile-behavior/native-fixture.ts";
+import { waitForAndroidProcessExit } from "./mobile-behavior/android-process.ts";
+import { reverseAndroidPorts, startSession } from "./mobile-behavior/session.ts";
+
+const REPO_ROOT = NodePath.resolve(import.meta.dirname, "..");
+const PLUGIN = "example/native-notes";
+const NESTED = "Native extension nested bundle resolved";
+const NOTE = "Review the native extension result.";
+const ORIGINAL = "Keep this original native draft.";
+const OTHER = "Keep the unrelated thread unchanged.";
+type RemotePhase = "available" | "missing" | "mismatched";
+type NativePlatform = "ios" | "android";
+interface RemoteRequest {
+  readonly phase: RemotePhase;
+  readonly path: string;
+  readonly status: number;
+}
+
+interface DraftReceipt {
+  readonly text: string;
+  readonly context: OrchestrationMessageContext | null;
+  readonly attachmentCount: number;
+}
+interface Receipt {
+  readonly route: ProbeState["route"];
+  readonly initialURL: string | null;
+  readonly runtimeVersion: string | null;
+  readonly pages: ReadonlyArray<{
+    readonly pluginId: string;
+    readonly releaseId: string;
+    readonly pageId: string;
+    readonly status: string;
+  }>;
+  readonly savedPage: NativePageTarget | null;
+  readonly drafts: Readonly<Record<string, DraftReceipt>>;
+}
+
+const nativeReceipt = (device: Device) =>
+  device
+    .evaluateAsync("__t3Behavior.nativeFederation()")
+    .pipe(Effect.map((value) => JSON.parse(String(value)) as Receipt));
+
+const command = (file: string, args: readonly string[], timeout = 120_000) =>
+  NodeChildProcess.execFileSync(file, args, {
+    cwd: REPO_ROOT,
+    encoding: "utf8",
+    timeout,
+    maxBuffer: 16 * 1024 * 1024,
+    stdio: ["ignore", "pipe", "pipe"],
+  }).trim();
+
+const androidShell = (serial: string, args: ReadonlyArray<string>) =>
+  command("adb", [
+    "-s",
+    serial,
+    "shell",
+    ...args.map((word) => `'${word.replaceAll("'", "'\\''")}'`),
+  ]);
+
+function installedAndroidRuntime(serial: string, out: string, evidence: string) {
+  const packagePath = androidShell(serial, ["pm", "path", APP_ID])
+    .split("\n")
+    .find((line) => line.startsWith("package:") && line.endsWith("/base.apk"))
+    ?.slice("package:".length);
+  NodeAssert.ok(packagePath, "The exact selected Android device must have T3 Code Dev installed.");
+  const apk = NodePath.join(out, "installed-base.apk");
+  command("adb", ["-s", serial, "pull", packagePath, apk]);
+  const sdk = process.env.ANDROID_HOME ?? process.env.ANDROID_SDK_ROOT;
+  NodeAssert.ok(sdk, "The hosted Android SDK must expose ANDROID_HOME or ANDROID_SDK_ROOT.");
+  const analyzer = NodePath.join(sdk, "cmdline-tools/latest/bin/apkanalyzer");
+  NodeAssert.equal(command(analyzer, ["manifest", "application-id", apk]), APP_ID);
+  const manifest = command(analyzer, ["manifest", "print", apk]);
+  const metadata = (manifest.match(/<meta-data\b[^>]*>/g) ?? []).find((value) =>
+    value.includes('android:name="expo.modules.updates.EXPO_RUNTIME_VERSION"'),
+  );
+  const reference = metadata?.match(/android:value="([^"]+)"/)?.[1];
+  NodeAssert.ok(reference, "The installed APK must declare its Expo runtime string resource.");
+  const resource = "expo_runtime_version";
+  if (reference !== `@string/${resource}` && reference !== `@${APP_ID}:string/${resource}`) {
+    // apkanalyzer prints compiled manifest references as numeric IDs; verify their resource name.
+    const buildTools = NodePath.join(sdk, "build-tools");
+    const aapt = NodeFS.readdirSync(buildTools)
+      .sort((left, right) => right.localeCompare(left, undefined, { numeric: true }))
+      .map((version) => NodePath.join(buildTools, version, "aapt2"))
+      .find((path) => NodeFS.existsSync(path));
+    NodeAssert.ok(aapt, "The hosted Android SDK must include aapt2.");
+    const resourceId = command(aapt, ["dump", "resources", "--no-values", apk]).match(
+      /^\s*resource (0x[0-9a-f]+) string\/expo_runtime_version(?:\s|$)/im,
+    )?.[1];
+    NodeAssert.ok(resourceId, "The installed APK must contain its Expo runtime resource.");
+    NodeAssert.equal(reference.toLowerCase(), `@ref/${resourceId.toLowerCase()}`);
+  }
+  const value = command(analyzer, [
+    "resources",
+    "value",
+    "--config",
+    "default",
+    "--name",
+    resource,
+    "--type",
+    "string",
+    "--package",
+    APP_ID,
+    apk,
+  ]);
+  const runtimeVersion: unknown = value.startsWith('"') ? JSON.parse(value) : value;
+  NodeAssert.ok(typeof runtimeVersion === "string" && runtimeVersion.length > 0);
+  NodeFS.writeFileSync(
+    NodePath.join(evidence, "installed-runtime.json"),
+    JSON.stringify({ appId: APP_ID, packagePath, reference, resource, runtimeVersion }, null, 2),
+  );
+  return runtimeVersion;
+}
+
+/** Both artifacts are built independently; the host selection always pins v1. */
+function buildRemote(out: string, release: "v1" | "v2", platform: NativePlatform) {
+  const root = NodePath.join(out, release);
+  const log = NodeFS.openSync(NodePath.join(out, `remote-${release}.log`), "w");
+  try {
+    NodeChildProcess.execFileSync(
+      process.execPath,
+      [
+        "apps/mobile/scripts/federation-cli.cjs",
+        "bundle-mf-remote",
+        "--project-root",
+        "scripts/fixtures/native-federation",
+        "--platform",
+        platform,
+        "--dev",
+        "false",
+        "--reset-cache",
+        "--max-workers",
+        "2",
+        "--output",
+        root,
+      ],
+      {
+        cwd: REPO_ROOT,
+        env: {
+          ...process.env,
+          APP_VARIANT: "development",
+          CI: "1",
+          NODE_ENV: "production",
+          EXPO_NO_DOTENV: "1",
+          EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS: "",
+          EXPO_PUBLIC_T3_NATIVE_FIXTURE_RELEASE_ID: release,
+        },
+        stdio: ["ignore", log, log],
+        timeout: 600_000,
+      },
+    );
+  } finally {
+    NodeFS.closeSync(log);
+  }
+  const platformRoot = NodePath.join(root, platform);
+  const code = NodeFS.readFileSync(NodePath.join(platformRoot, "exposed/native.bundle"), "utf8");
+  NodeAssert.ok(code.includes(NESTED), "The independent fixture must contain its nested chunk.");
+  NodeAssert.match(code, new RegExp(`releaseId\\s*:\\s*["']${release}["']`));
+  return platformRoot;
+}
+
+const serveRemote = Effect.fn("nativeDevice.serveRemote")(function* (
+  out: string,
+  platform: NativePlatform,
+) {
+  const available = buildRemote(out, "v1", platform);
+  const mismatched = buildRemote(out, "v2", platform);
+  const journal = NodePath.join(out, "evidence/remote-requests.jsonl");
+  const log = NodeFS.openSync(NodePath.join(out, "remote-server.log"), "w");
+  yield* Effect.addFinalizer(() => Effect.sync(() => NodeFS.closeSync(log)));
+  // agent-device uses synchronous subprocesses, including during startSession. The fixture must
+  // own a separate event loop so a native open/wait can never block its own remote download.
+  const { child, startup } = yield* Effect.acquireRelease(
+    Effect.sync(() => {
+      const child = NodeChildProcess.spawn(
+        process.execPath,
+        ["scripts/fixtures/native-federation/serve.mjs", available, mismatched, journal],
+        { cwd: REPO_ROOT, stdio: ["ignore", log, log, "ipc"] },
+      );
+      const startup = observeNativeFixtureStartup(child, (stage) =>
+        NodeFS.writeSync(log, `${JSON.stringify({ pid: child.pid, stage })}\n`),
+      );
+      return { child, startup };
+    }),
+    ({ child: owned, startup }) =>
+      Effect.callback<void>((resume) => {
+        if (owned.pid === undefined || owned.exitCode !== null || owned.signalCode !== null) {
+          resume(Effect.void);
+          return;
+        }
+        const exited = () => resume(Effect.void);
+        owned.once("exit", exited);
+        owned.kill("SIGTERM");
+        const deadline = setTimeout(() => owned.kill("SIGKILL"), 5_000);
+        return Effect.sync(() => {
+          clearTimeout(deadline);
+          owned.off("exit", exited);
+        });
+      }).pipe(
+        Effect.timeout("10 seconds"),
+        Effect.orDie,
+        Effect.ensuring(Effect.sync(() => startup.dispose())),
+      ),
+  );
+  const acknowledgement = (phase: RemotePhase) =>
+    Effect.callback<void, DeviceError>((resume) => {
+      const message = (value: unknown) => {
+        const reply = value as { type?: string; phase?: string };
+        if (reply.type === "selected" && reply.phase === phase) resume(Effect.void);
+      };
+      const failed = () =>
+        resume(
+          Effect.fail(new DeviceError({ message: "The native fixture exited before selected." })),
+        );
+      child.on("message", message);
+      child.once("exit", failed);
+      child.once("error", failed);
+      child.send!({ type: "select", phase });
+      return Effect.sync(() => {
+        child.off("message", message);
+        child.off("exit", failed);
+        child.off("error", failed);
+      });
+    }).pipe(Effect.timeout("15 seconds"));
+  const { port } = yield* startup.ready;
+  const requests = () =>
+    NodeFS.readFileSync(journal, "utf8")
+      .split("\n")
+      .filter(Boolean)
+      .map((line) => JSON.parse(line) as RemoteRequest);
+  return {
+    entry: `http://127.0.0.1:${port}/mf-manifest.json`,
+    pid: child.pid,
+    requests,
+    select: (phase: RemotePhase) =>
+      acknowledgement(phase).pipe(Effect.map(() => requests().length)),
+  };
+});
+
+const waitText = (device: Device, text: string) =>
+  device.run(["wait", "text", text, "60000"], 90_000);
+const press = (device: Device, label: string) => device.press(`label=${JSON.stringify(label)}`);
+const waitButton = (device: Device, label: string, enabled: boolean) =>
+  device.run(["wait", `label=${JSON.stringify(label)} enabled=${enabled}`, "60000"], 90_000);
+const isPage = (state: ProbeState, name: string, pageId: string) =>
+  state.route?.name === name &&
+  state.route.params.pluginId === PLUGIN &&
+  state.route.params.pageId === pageId;
+
+/** Watches the real draft file's atomic rename, rather than sleeping or flushing app state. */
+const waitPersistedDraft = (directory: string, key: string, expected: DraftReceipt) =>
+  Effect.callback<void, DeviceError>((resume) => {
+    const draftDirectory = NodePath.join(directory, "Documents/composer-drafts");
+    let finished = false;
+    const check = () => {
+      if (finished) return;
+      try {
+        const document = JSON.parse(
+          NodeFS.readFileSync(NodePath.join(draftDirectory, "drafts.json"), "utf8"),
+        ) as { drafts: Record<string, { text: string; context?: OrchestrationMessageContext }> };
+        const stored = document.drafts[key];
+        if (
+          stored?.text === expected.text &&
+          JSON.stringify(stored.context ?? null) === JSON.stringify(expected.context)
+        ) {
+          finished = true;
+          resume(Effect.void);
+        }
+      } catch {
+        // The atomic file may not exist until the first edit has persisted.
+      }
+    };
+    const watcher = NodeFS.watch(draftDirectory, check);
+    const timer = setTimeout(() => {
+      finished = true;
+      resume(Effect.fail(new DeviceError({ message: `The real draft ${key} did not persist.` })));
+    }, 15_000);
+    check();
+    return Effect.sync(() => {
+      finished = true;
+      watcher.close();
+      clearTimeout(timer);
+    });
+  });
+
+function assertDrafts(receipt: Receipt, key: string, otherKey: string, prior?: DraftReceipt) {
+  const draft = receipt.drafts[key];
+  NodeAssert.ok(draft, "The exact retained thread draft must exist.");
+  NodeAssert.ok(draft.text.startsWith(ORIGINAL), "The retained thread's original draft was lost.");
+  NodeAssert.ok(draft.text.includes(NOTE), "The text token did not reach the exact native draft.");
+  const mention = draft.context?.records.find(
+    (record) => record.kind === "mention" && "path" in record && record.path === "README.md",
+  );
+  NodeAssert.ok(mention, "The file token must be a semantic mention record.");
+  NodeAssert.ok(draft.text.includes(`t3-context://v1/mention/${mention.contextId}`));
+  NodeAssert.equal(draft.attachmentCount, 0, "The file reference must not become an attachment.");
+  NodeAssert.deepEqual(receipt.drafts[otherKey], {
+    text: OTHER,
+    context: null,
+    attachmentCount: 0,
+  });
+  if (prior)
+    NodeAssert.deepEqual(draft, prior, "The exact draft and semantic context must survive.");
+  return draft;
+}
+
+const main = Command.make(
+  "check-native-federation-device",
+  {
+    platform: Flag.Literals("platform", ["ios", "android"]).pipe(Flag.withDefault("ios" as const)),
+    device: Flag.String("device").pipe(
+      Flag.withDescription(
+        "Exact UDID or emulator serial of a booted disposable T3 Code Dev device.",
+      ),
+    ),
+    out: Flag.String("out").pipe(
+      Flag.withDescription("Parent directory for unique run artifacts."),
+    ),
+  },
+  Effect.fn("nativeDevice.main")(function* (flags) {
+    if (flags.platform === "ios") {
+      NodeAssert.equal(
+        yield* HostProcess.Platform,
+        "darwin",
+        "The iOS interaction proof requires macOS and Xcode.",
+      );
+      NodeAssert.match(flags.device, /^[0-9a-f-]{36}$/i, "Pass the exact owned simulator UDID.");
+    } else {
+      NodeAssert.match(
+        flags.device,
+        /^emulator-\d+$/,
+        "Pass the exact owned Android emulator serial.",
+      );
+      NodeAssert.equal(command("adb", ["-s", flags.device, "get-state"]), "device");
+      NodeAssert.equal(androidShell(flags.device, ["getprop", "ro.kernel.qemu"]), "1");
+    }
+    NodeFS.mkdirSync(flags.out, { recursive: true });
+    const out = NodeFS.mkdtempSync(NodePath.join(NodePath.resolve(flags.out), "run-"));
+    const evidence = NodePath.join(out, "evidence");
+    NodeFS.mkdirSync(evidence);
+    yield* Console.error(`Actual T3 Code ${flags.platform} federation proof: ${out}`);
+    const runtimeVersion =
+      flags.platform === "android"
+        ? installedAndroidRuntime(flags.device, out, evidence)
+        : command("/usr/bin/plutil", [
+            "-extract",
+            "EXUpdatesRuntimeVersion",
+            "raw",
+            "-o",
+            "-",
+            NodePath.join(
+              command("xcrun", ["simctl", "get_app_container", flags.device, APP_ID, "app"]),
+              "Expo.plist",
+            ),
+          ]);
+    NodeAssert.ok(runtimeVersion, "The installed dev client's Expo runtimeVersion must be known.");
+    const remote = yield* serveRemote(out, flags.platform);
+    if (flags.platform === "android")
+      yield* reverseAndroidPorts(flags.device, [new URL(remote.entry).port]);
+    const selection = command(process.execPath, [
+      "scripts/fixtures/native-federation/selection.mjs",
+      remote.entry,
+      runtimeVersion,
+      flags.platform,
+    ]);
+    NodeFS.writeFileSync(NodePath.join(evidence, "selection.json"), selection);
+    const deviceConfig = NodePath.join(out, "agent-device.json");
+    NodeFS.writeFileSync(
+      deviceConfig,
+      JSON.stringify({ stateDir: NodePath.join(out, "agent-device-state") }),
+    );
+    const { env, device, metro, longThread } = yield* startSession({
+      out,
+      host: "127.0.0.1",
+      agentDevice: NodePath.join(
+        REPO_ROOT,
+        "scripts/node_modules/agent-device/bin/agent-device.mjs",
+      ),
+      deviceConfig,
+      deviceSession: `native-federation-${flags.device}`,
+      platform: flags.platform,
+      device: flags.device,
+      deviceName: "",
+      forgetOtherEnvironments: false,
+      longTurns: 1,
+      metroEnv: { EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS: selection, EXPO_NO_DOTENV: "1" },
+    });
+    yield* Effect.addFinalizer(() => device.run(["close"]).pipe(Effect.ignore));
+    const checkpoints: string[] = [];
+    const lifecycle: Array<{ phase: string; terminatedPid: number; launchedPid: number }> = [];
+    const capture = Effect.fn("nativeDevice.capture")(function* (name: string) {
+      const receipt = yield* nativeReceipt(device);
+      NodeFS.writeFileSync(
+        NodePath.join(evidence, `${name}.json`),
+        JSON.stringify({ receipt, nodes: yield* device.nodes }, null, 2),
+      );
+      yield* device.run(["screenshot", NodePath.join(evidence, `${name}.png`)], 30_000);
+      checkpoints.push(name);
+      return receipt;
+    });
+    yield* Effect.addFinalizer(() =>
+      capture("last-state").pipe(
+        Effect.ignore,
+        Effect.ensuring(
+          Effect.sync(() =>
+            NodeFS.writeFileSync(
+              NodePath.join(evidence, "execution.json"),
+              JSON.stringify(
+                {
+                  platform: flags.platform,
+                  appId: APP_ID,
+                  device: flags.device,
+                  runtimeVersion,
+                  transport: { remote: remote.entry, server: env.origin, metro },
+                  fixtureServerPid: remote.pid,
+                  checkpoints,
+                  lifecycle,
+                  requests: remote.requests(),
+                },
+                null,
+                2,
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+
+    const thread = (yield* env.shell()).threads.find((value) => value.id === longThread);
+    NodeAssert.ok(thread);
+    const scope = {
+      environmentId: env.environmentId,
+      projectId: thread.projectId,
+      threadId: longThread,
+    };
+    const target: NativePageTarget = {
+      ...scope,
+      pluginId: PLUGIN,
+      pageId: "notes",
+    };
+    const openLink = (path: string) =>
+      Effect.sync(() => {
+        const url = `${SCHEME}://${path.replace(/^\//, "")}`;
+        return flags.platform === "ios"
+          ? command("xcrun", ["simctl", "openurl", flags.device, url])
+          : androidShell(flags.device, [
+              "am",
+              "start",
+              "-W",
+              "-a",
+              "android.intent.action.VIEW",
+              "-d",
+              url,
+              "-p",
+              APP_ID,
+            ]);
+      });
+    // React Native's native Android Button renders its title in uppercase.
+    const remoteLabel = (label: string) =>
+      flags.platform === "android" ? label.toUpperCase() : label;
+    const pressRemote = (label: string) => press(device, remoteLabel(label));
+    const waitRemoteButton = (label: string, enabled: boolean) =>
+      waitButton(device, remoteLabel(label), enabled);
+    const assertRoute = (
+      receipt: Receipt,
+      expected: NativePageTarget,
+      route = "NativePluginPage",
+    ) => {
+      NodeAssert.equal(receipt.route?.name, route);
+      NodeAssert.deepEqual(
+        decodeNativePageRouteParams(receipt.route!.params as NativePageRouteParams),
+        expected,
+      );
+    };
+    const openThread = Effect.fn("nativeDevice.openThread")(function* (threadId: string) {
+      yield* openLink(
+        `threads/${encodeURIComponent(env.environmentId)}/${encodeURIComponent(threadId)}`,
+      );
+      yield* device.waitFor(
+        "the retained native thread",
+        (state) =>
+          state.route?.name === "Thread" &&
+          state.route.params.threadId === threadId &&
+          state.feed?.threadId === threadId &&
+          state.feed?.ready === true,
+      );
+    });
+    const typeDraft = Effect.fn("nativeDevice.typeDraft")(function* (text: string) {
+      const node = (yield* device.nodes).find((value) => value.editable === true);
+      NodeAssert.ok(node?.rect, "The actual native composer must be editable.");
+      const point = device.center(node);
+      yield* device.run(["fill", String(point.x), String(point.y), text]);
+      yield* device.waitFor("the native editor's draft", (state) => state.composer.draft === text);
+    });
+    const composerPage = Effect.fn("nativeDevice.composerPage")(function* (
+      label: string,
+      pageId: string,
+      route: string,
+    ) {
+      yield* press(device, "Extensions");
+      yield* waitText(device, label);
+      yield* press(device, label);
+      yield* device.waitFor("the composer extension route", (state) =>
+        isPage(state, route, pageId),
+      );
+    });
+
+    yield* openLink("settings");
+    yield* device.waitFor("Settings", (state) => state.route?.name === "Settings");
+    yield* waitButton(device, "Federated notes", true);
+    yield* press(device, "Federated notes");
+    yield* waitText(device, NESTED);
+    yield* waitText(device, "Open this page from a thread to insert context.");
+    yield* waitRemoteButton("Insert note", false);
+    yield* waitRemoteButton("Insert workspace file", false);
+    const settings = yield* capture("settings-native-page");
+    NodeAssert.equal(settings.route?.params.threadId, undefined);
+    NodeAssert.equal(settings.route?.params.environmentId, env.environmentId);
+    NodeAssert.equal(settings.runtimeVersion, runtimeVersion);
+    NodeAssert.equal(settings.pages.length, 2);
+    NodeAssert.ok(settings.pages.every((page) => page.status === "available"));
+    yield* pressRemote("Open note sheet");
+    yield* waitText(device, "Keep this native route");
+    yield* device.waitFor("the native sheet", (state) =>
+      isPage(state, "NativePluginSheet", "note"),
+    );
+    yield* capture("settings-native-sheet");
+    yield* pressRemote("Back to notes");
+    yield* device.waitFor("the native page after sheet Back", (state) =>
+      isPage(state, "NativePluginPage", "notes"),
+    );
+    yield* flags.platform === "ios" ? pressIosNavigationBack(device) : device.back;
+    yield* device.waitFor(
+      "Settings after native page Back",
+      (state) => state.route?.name === "Settings",
+    );
+
+    const otherThread = yield* env.launch("Other retained native thread", "Reply. [[eval:reply]]");
+    yield* env.settled(otherThread);
+    yield* openThread(otherThread);
+    yield* typeDraft(OTHER);
+    yield* openThread(longThread);
+    yield* typeDraft(ORIGINAL);
+    yield* composerPage("Native note", "note", "NativePluginSheet");
+    yield* waitText(device, "Native note");
+    assertRoute(
+      yield* capture("composer-native-sheet"),
+      { ...target, pageId: "note" },
+      "NativePluginSheet",
+    );
+    yield* pressRemote("Back to notes");
+    yield* device.waitFor(
+      "the thread after native sheet Back",
+      (state) => state.route?.name === "Thread",
+    );
+    yield* composerPage("Federated notes", "notes", "NativePluginPage");
+    yield* waitText(device, NESTED);
+    assertRoute(yield* nativeReceipt(device), target);
+    yield* waitRemoteButton("Insert note", true);
+    yield* pressRemote("Insert note");
+    yield* device.waitFor(
+      "inserted text in the exact draft",
+      (state) => state.composer.draft?.includes(NOTE) === true,
+    );
+    yield* pressRemote("Insert workspace file");
+    yield* device.waitFor(
+      "inserted semantic file reference",
+      (state) => state.composer.draft?.includes("t3-context://v1/mention/") === true,
+    );
+    const key = `${env.environmentId}:${longThread}`;
+    const otherKey = `${env.environmentId}:${otherThread}`;
+    let retained = assertDrafts(yield* capture("composer-tokens"), key, otherKey);
+    yield* flags.platform === "ios" ? pressIosNavigationBack(device) : device.back;
+    yield* device.waitFor(
+      "the native composer after page Back",
+      (state) => state.route?.name === "Thread" && state.composer.draft === retained.text,
+    );
+    const visible = yield* device.nodes;
+    NodeAssert.ok(
+      visible.some((node) => node.editable && (node.value ?? node.label ?? "").includes(ORIGINAL)),
+    );
+    NodeAssert.ok(
+      visible.some((node) => `${node.label ?? ""} ${node.value ?? ""}`.includes("README.md")),
+    );
+    yield* capture("retained-native-composer");
+
+    const restored = { ...target, parameters: { note: "Restored native view" } };
+    yield* openLink(nativePagePath(restored, "page"));
+    yield* waitText(device, "Restored native view");
+    const linked = yield* capture("native-deep-link");
+    assertRoute(linked, restored);
+    NodeAssert.deepEqual(linked.savedPage, restored);
+    yield* pressRemote("Open note sheet");
+    yield* waitText(device, "Keep this native route");
+    const sheet = yield* capture("sheet-preserves-page");
+    assertRoute(
+      sheet,
+      { ...restored, pageId: "note", parameters: { note: "Keep this native route" } },
+      "NativePluginSheet",
+    );
+    NodeAssert.deepEqual(sheet.savedPage, restored);
+    const container =
+      flags.platform === "ios"
+        ? command("xcrun", ["simctl", "get_app_container", flags.device, APP_ID, "data"])
+        : null;
+    const waitForPersistence = Effect.fn("nativeDevice.waitForPersistence")(function* (
+      phase: string,
+      draft: DraftReceipt,
+    ) {
+      if (container !== null) return yield* waitPersistedDraft(container, key, draft);
+      const expected = { text: draft.text, context: draft.context };
+      const observed = JSON.parse(
+        String(
+          yield* device.evaluateAsync(
+            `__t3Behavior.waitForPersistedNativeDraft(${JSON.stringify(key)}, ${JSON.stringify(expected)})`,
+          ),
+        ),
+      ) as { uri: string; draft: typeof expected };
+      // The native watcher supplies the barrier; an independent adb read verifies the same disk file.
+      const disk = JSON.parse(
+        androidShell(flags.device, ["run-as", APP_ID, "cat", "files/composer-drafts/drafts.json"]),
+      ) as { drafts: Record<string, { text: string; context?: OrchestrationMessageContext }> };
+      NodeAssert.deepEqual(observed.draft, expected);
+      NodeAssert.deepEqual(
+        { text: disk.drafts[key]?.text, context: disk.drafts[key]?.context ?? null },
+        expected,
+      );
+      NodeAssert.equal(disk.drafts[otherKey]?.text, OTHER);
+      NodeFS.writeFileSync(
+        NodePath.join(evidence, `persisted-${phase}.json`),
+        JSON.stringify(
+          { observed, key, draft: disk.drafts[key], otherKey, other: disk.drafts[otherKey] },
+          null,
+          2,
+        ),
+      );
+    });
+    yield* waitForPersistence("before-restart", retained);
+
+    const androidActivity =
+      flags.platform === "android"
+        ? androidShell(flags.device, [
+            "cmd",
+            "package",
+            "resolve-activity",
+            "--brief",
+            "-a",
+            "android.intent.action.MAIN",
+            "-c",
+            "android.intent.category.LAUNCHER",
+            "-p",
+            APP_ID,
+          ])
+            .split("\n")
+            .at(-1)!
+        : null;
+    if (androidActivity !== null)
+      NodeAssert.match(androidActivity, /^com\.t3tools\.t3code\.dev\/[\w.$]+$/);
+
+    const coldLaunch = Effect.fn("nativeDevice.coldLaunch")(function* (phase: string) {
+      // agent-device open auto-injects an Expo URL. A bare OS launch is required to exercise the
+      // app's own persisted route, with no target link overriding launchNativePluginPage().
+      let terminatedPid: number;
+      let launchedPid: number;
+      if (androidActivity !== null) {
+        terminatedPid = Number(androidShell(flags.device, ["pidof", APP_ID]));
+        NodeAssert.ok(Number.isSafeInteger(terminatedPid) && terminatedPid > 0);
+        androidShell(flags.device, ["am", "force-stop", APP_ID]);
+        yield* waitForAndroidProcessExit(flags.device, terminatedPid);
+        androidShell(flags.device, ["test", "!", "-d", `/proc/${terminatedPid}`]);
+        const launched = androidShell(flags.device, [
+          "am",
+          "start",
+          "-W",
+          "-a",
+          "android.intent.action.MAIN",
+          "-c",
+          "android.intent.category.LAUNCHER",
+          "-n",
+          androidActivity,
+        ]);
+        NodeAssert.match(launched, /^Status: ok$/m);
+        launchedPid = Number(androidShell(flags.device, ["pidof", APP_ID]));
+      } else {
+        const jobs = command("xcrun", ["simctl", "spawn", flags.device, "launchctl", "list"]);
+        const job = jobs.split("\n").find((line) => line.includes(`${APP_ID}[`));
+        terminatedPid = Number(job?.trim().split(/\s+/)[0]);
+        NodeAssert.ok(
+          Number.isSafeInteger(terminatedPid) && terminatedPid > 0,
+          "Capture the owned app's OS PID before termination.",
+        );
+        command("xcrun", ["simctl", "terminate", flags.device, APP_ID]);
+        const stopped = command("xcrun", ["simctl", "spawn", flags.device, "launchctl", "list"]);
+        NodeAssert.ok(
+          !stopped
+            .split("\n")
+            .some((line) => line.trim().split(/\s+/)[0] === String(terminatedPid)),
+          "The previous app process must have exited.",
+        );
+        const launched = command("xcrun", ["simctl", "launch", flags.device, APP_ID]);
+        launchedPid = Number(launched.slice(launched.lastIndexOf(":") + 1).trim());
+      }
+      NodeAssert.ok(
+        Number.isSafeInteger(launchedPid) && launchedPid > 0 && launchedPid !== terminatedPid,
+      );
+      lifecycle.push({ phase, terminatedPid, launchedPid });
+      yield* device.waitFor(
+        "the saved native page in a fresh app process",
+        (state) => isPage(state, "NativePluginPage", "notes"),
+        120_000,
+      );
+      // Android's menu hides the app's native text. iOS keeps it accessible and opens its menu
+      // after the JS route; its guard belongs after native readiness and before an app touch.
+      if (flags.platform === "android") yield* dismissAndroidDevMenu(device);
+    });
+
+    const nativeReady = Effect.fn("nativeDevice.nativeReady")(function* (
+      phase: string,
+      ready: Effect.Effect<unknown, DeviceError>,
+    ) {
+      if (flags.platform === "android") return yield* ready;
+      const observation = yield* prepareIosNativeInteraction(device, ready);
+      NodeFS.writeFileSync(
+        NodePath.join(evidence, `dev-menu-${phase}.json`),
+        JSON.stringify(
+          {
+            phase,
+            ...observation,
+            nodes: observation.nodes.map(
+              ({ ref, pid, type, role, label, identifier, enabled, hittable }) => ({
+                ref,
+                pid,
+                type,
+                role,
+                label,
+                identifier,
+                enabled,
+                hittable,
+              }),
+            ),
+          },
+          null,
+          2,
+        ),
+      );
+    });
+
+    yield* coldLaunch("restored");
+    yield* nativeReady(
+      "restored",
+      Effect.gen(function* () {
+        yield* waitText(device, NESTED);
+        yield* waitText(device, "Restored native view");
+        yield* waitRemoteButton("Insert note", true);
+      }),
+    );
+    const afterRestart = yield* capture("cold-restored-page");
+    NodeAssert.equal(afterRestart.initialURL, null);
+    assertRoute(afterRestart, restored);
+    assertDrafts(afterRestart, key, otherKey, retained);
+    // A restored page must bind after shell/draft hydration and accept a real tap on that mount.
+    if (flags.platform === "ios")
+      yield* nativeReady("before-restored-insertion", waitRemoteButton("Insert note", true));
+    yield* pressRemote("Insert note");
+    yield* device.waitFor(
+      "insertion from the restored native page",
+      (state) => state.composer.draft === `${retained.text}${NOTE} `,
+    );
+    const insertedAfterRestore = assertDrafts(
+      yield* capture("restored-page-insertion"),
+      key,
+      otherKey,
+    );
+    NodeAssert.deepEqual(insertedAfterRestore.context, retained.context);
+    retained = insertedAfterRestore;
+    yield* waitForPersistence("after-restored-insertion", retained);
+
+    for (const phase of ["missing", "mismatched", "available"] as const) {
+      const from = yield* remote.select(phase);
+      yield* coldLaunch(phase);
+      yield* nativeReady(
+        phase,
+        Effect.gen(function* () {
+          yield* waitText(device, phase === "available" ? NESTED : "Extension unavailable");
+          if (flags.platform === "ios" && phase === "available")
+            yield* waitRemoteButton("Insert note", true);
+        }),
+      );
+      yield* device.waitFor(
+        "both persisted drafts after cold launch",
+        (state) =>
+          state.composer.drafts[key] === retained.text && state.composer.drafts[otherKey] === OTHER,
+      );
+      const receipt = yield* capture(`cold-${phase}`);
+      NodeAssert.equal(receipt.initialURL, null);
+      assertRoute(receipt, restored);
+      NodeAssert.deepEqual(receipt.savedPage, restored);
+      assertDrafts(receipt, key, otherKey, retained);
+      NodeAssert.equal(receipt.pages.length, 2);
+      NodeAssert.ok(
+        receipt.pages.every(
+          (page) => page.status === (phase === "available" ? "available" : "unavailable"),
+        ),
+      );
+      const fetched = remote.requests().slice(from);
+      NodeAssert.ok(
+        fetched.some(
+          (request) => request.phase === phase && request.path.endsWith("mf-manifest.json"),
+        ),
+        "Every phase must fetch its own remote manifest; a cached page cannot prove recovery.",
+      );
+      NodeAssert.ok(
+        fetched.some((request) => request.status === (phase === "missing" ? 404 : 200)),
+      );
+      if (phase !== "missing")
+        NodeAssert.ok(
+          fetched.some(
+            (request) => request.path.endsWith("exposed/native.bundle") && request.status === 200,
+          ),
+        );
+      if (phase === "available") yield* waitRemoteButton("Insert note", true);
+    }
+    NodeFS.writeFileSync(
+      NodePath.join(evidence, "passed.json"),
+      JSON.stringify(
+        {
+          platform: flags.platform,
+          appId: APP_ID,
+          assertions: [
+            "settings",
+            "nested-remote",
+            "composer-page-and-sheet",
+            "native-back",
+            "scoped-text-and-file-tokens",
+            "draft-retention",
+            "deep-link",
+            "cold-restoration",
+            "restored-page-insertion",
+            "missing-release",
+            "mismatched-release",
+            "release-recovery",
+          ],
+        },
+        null,
+        2,
+      ),
+    );
+    yield* Console.log(
+      `Actual T3 Code ${flags.platform} federation interaction proof passed. Evidence: ${evidence}`,
+    );
+  }, Effect.scoped),
+);
+
+if (import.meta.main) {
+  Command.run(main, { version: "0.0.0" }).pipe(
+    Effect.provide([NodeServices.layer, NodeCrypto.layer]),
+    NodeRuntime.runMain,
+  );
+}

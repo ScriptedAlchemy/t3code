@@ -34,5 +34,6 @@ export function installUiComposition(
     if (composition === registry) composition = emptyComposition;
     if (services === container) services = emptyServices;
     registry.dispose();
+    if (container !== emptyServices) void container.dispose();
   };
 }

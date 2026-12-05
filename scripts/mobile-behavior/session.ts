@@ -8,12 +8,17 @@ import * as NodeChildProcess from "node:child_process";
 import * as NodeFS from "node:fs";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
+import * as NodeHttpClient from "@effect/platform-node/NodeHttpClient";
 import type { ThreadId } from "@t3tools/contracts";
+import * as Cause from "effect/Cause";
+import * as Clock from "effect/Clock";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import { FetchHttpClient, HttpClient } from "effect/http";
 
 import { APP_ID, DeviceError, makeDevice, SCHEME, type ProbeState } from "./device.ts";
+import { prepareDevelopmentBundle } from "./development-bundle.ts";
 import { freePort, startEnvironment, uuid, type EnvironmentOptions } from "./environment.ts";
 import { serveReleaseBytecode } from "./release-bytecode.ts";
 
@@ -35,6 +40,53 @@ export function reachableHost(): string {
  * (see release-bytecode.ts) to the same dev client.
  */
 export type Build = "dev" | "release";
+
+/** Owns only these loopback forwards on the explicitly selected local Android device. */
+export const reverseAndroidPorts = Effect.fn("session.reverseAndroidPorts")(function* (
+  serial: string,
+  ports: ReadonlyArray<string>,
+) {
+  for (const port of new Set(ports)) {
+    yield* Effect.acquireRelease(
+      Effect.try({
+        try: () =>
+          NodeChildProcess.execFileSync(
+            "adb",
+            ["-s", serial, "reverse", "--no-rebind", `tcp:${port}`, `tcp:${port}`],
+            { stdio: "pipe", timeout: 15_000 },
+          ),
+        catch: (cause) =>
+          new DeviceError({ message: `Android loopback forwarding failed: ${String(cause)}` }),
+      }),
+      () =>
+        Effect.sync(() =>
+          NodeChildProcess.spawnSync("adb", ["-s", serial, "reverse", "--remove", `tcp:${port}`], {
+            stdio: "ignore",
+            timeout: 15_000,
+          }),
+        ),
+    );
+  }
+});
+
+export const stopMetro = Effect.fn("session.stopMetro")((pid: number | undefined) =>
+  Effect.sync(() => {
+    if (pid === undefined) return;
+    try {
+      process.kill(-pid, "SIGTERM");
+    } catch (cause) {
+      // Metro can exit before its owning scope closes; keep the original startup failure.
+      if (
+        typeof cause !== "object" ||
+        cause === null ||
+        !("code" in cause) ||
+        cause.code !== "ESRCH"
+      ) {
+        throw cause;
+      }
+    }
+  }),
+);
 
 /** Metro with the behavior probe compiled in, stopped with its process group when the scope ends. */
 export const startMetro = Effect.fn("session.startMetro")(function* (input: {
@@ -83,7 +135,7 @@ export const startMetro = Effect.fn("session.startMetro")(function* (input: {
         },
       ),
     ),
-    (child) => Effect.sync(() => child.pid !== undefined && process.kill(-child.pid, "SIGTERM")),
+    (child) => stopMetro(child.pid),
   );
   const metro = `http://${input.host}:${port}`;
   for (let attempt = 0; ; attempt++) {
@@ -112,7 +164,9 @@ export interface SessionOptions {
   readonly agentDevice: string;
   readonly deviceConfig: string;
   readonly deviceSession: string;
-  /** Simulator UDID; empty for a Simlock lease, whose gateway picks it. */
+  /** iOS by default; Android local devices use their exact adb serial. */
+  readonly platform?: "ios" | "android";
+  /** Device UDID/serial; empty for a Simlock lease, whose gateway picks it. */
   readonly device: string;
   readonly deviceName: string;
   readonly fold?: "closed" | "open";
@@ -126,6 +180,7 @@ export interface SessionOptions {
 }
 
 export const startSession = Effect.fn("session.start")(function* (options: SessionOptions) {
+  const platform = options.platform ?? "ios";
   const env = yield* startEnvironment({
     baseDir: NodePath.join(options.out, "env"),
     deviceHost: options.host,
@@ -143,12 +198,24 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
     ...(options.metroEnv ? { env: options.metroEnv } : {}),
     ...(options.build ? { build: options.build } : {}),
   });
+  if (platform === "android" && options.host === "127.0.0.1") {
+    yield* reverseAndroidPorts(options.device, [new URL(env.origin).port, new URL(metro).port]);
+  }
+  if (options.build !== "release") {
+    yield* Console.error(
+      `Preparing the ${platform} development manifest and bundle on ${metro}...`,
+    );
+    const prepared = yield* prepareDevelopmentBundle({ metro, platform, out: options.out }).pipe(
+      Effect.provide(NodeHttpClient.layerNodeHttp),
+    );
+    yield* Console.error(`Development bundle ready (${prepared.bytes} bytes); opening the client.`);
+  }
   const device = makeDevice({
     agentDevice: options.agentDevice,
     targetArgs: [
       "--platform",
-      "ios",
-      ...(options.device ? ["--udid", options.device] : []),
+      platform,
+      ...(options.device ? [platform === "ios" ? "--udid" : "--serial", options.device] : []),
       "--config",
       options.deviceConfig,
       "--session",
@@ -167,6 +234,7 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
         "open",
         APP_ID,
         "--relaunch",
+        ...(platform === "android" ? ["--no-test-ime"] : []),
         "--metro-host",
         metroUrl.hostname,
         "--metro-port",
@@ -177,55 +245,100 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
       240_000,
     )
     .pipe(Effect.retry({ times: 2 }));
-  for (let attempt = 0; ; attempt++) {
-    const loaded = yield* device
-      .evaluate("typeof __t3Behavior")
-      .pipe(Effect.orElseSucceed(() => ""));
-    if (loaded === "object") break;
-    // iOS asks before a URL opens another app; busy hosts can miss the first accept.
-    if (attempt % 5 === 0) yield* device.acceptOpenPrompt.pipe(Effect.ignore);
-    if (attempt > 120)
-      return yield* new DeviceError({
-        message:
-          "The probe never loaded. Is this a dev client built from this checkout's native fingerprint?",
-      });
-    yield* Effect.sleep("2 seconds");
-  }
-  if (options.fold) yield* device.fold(options.fold);
-  const forget = (ids: ReadonlyArray<string>) =>
-    device
-      .evaluate(`__t3Behavior.forgetEnvironments(${JSON.stringify(ids)})`)
-      .pipe(Effect.andThen(Effect.sleep("3 seconds")));
-  const pair = Effect.gen(function* () {
-    const pairing = yield* env.pairingUrl();
-    yield* device.openUrl(
-      `${SCHEME}://connections/new?pairingUrl=${encodeURIComponent(pairing)}&autoConnect=1`,
-    );
-  });
-  yield* pair;
-  // Registered once pairing starts, so a stopped run never leaves its environment in the app.
-  yield* Effect.addFinalizer(() => forget([env.environmentId]).pipe(Effect.ignore));
-  const seeded = (state: ProbeState) => state.homeList !== null && longThread in state.threads;
-  // A busy pool simulator sometimes drops the first pairing link; a fresh credential retries it.
-  yield* device
-    .waitFor("the paired environment's threads on Home", seeded, 60_000)
-    .pipe(
-      Effect.catch(() =>
-        pair.pipe(
-          Effect.andThen(
-            device.waitFor("the paired environment's threads on Home", seeded, 60_000),
+  let lastProbeFailure: string | null = null;
+  let lastProbeResult: unknown = null;
+  const diagnostics = NodePath.join(options.out, "evidence");
+  return yield* Effect.gen(function* () {
+    yield* Console.error("The native client opened; waiting for its behavior probe...");
+    const probeDeadline = (yield* Clock.currentTimeMillis) + 240_000;
+    for (let attempt = 0; ; attempt++) {
+      const loaded = yield* device.evaluate("typeof __t3Behavior").pipe(
+        Effect.catch((error) =>
+          Effect.sync(() => {
+            lastProbeFailure = error.message;
+            return "";
+          }),
+        ),
+      );
+      lastProbeResult = loaded;
+      if (loaded === "object") break;
+      if ((yield* Clock.currentTimeMillis) >= probeDeadline) {
+        return yield* new DeviceError({
+          message:
+            `The probe never loaded after the app bundle was ready. ` +
+            `Last inspector result: ${String(lastProbeResult)}; ` +
+            `last failure: ${lastProbeFailure ?? "none"}. See ${diagnostics}.`,
+        });
+      }
+      // iOS asks before a URL opens another app; busy hosts can miss the first accept.
+      if (platform === "ios" && attempt % 5 === 0)
+        yield* device.acceptOpenPrompt.pipe(Effect.ignore);
+      yield* Effect.sleep("2 seconds");
+    }
+    if (options.fold) yield* device.fold(options.fold);
+    const forget = (ids: ReadonlyArray<string>) =>
+      device
+        .evaluate(`__t3Behavior.forgetEnvironments(${JSON.stringify(ids)})`)
+        .pipe(Effect.andThen(Effect.sleep("3 seconds")));
+    const pair = Effect.gen(function* () {
+      const pairing = yield* env.pairingUrl();
+      yield* device.openUrl(
+        `${SCHEME}://connections/new?pairingUrl=${encodeURIComponent(pairing)}&autoConnect=1`,
+      );
+    });
+    yield* pair;
+    // Registered once pairing starts, so a stopped run never leaves its environment in the app.
+    yield* Effect.addFinalizer(() => forget([env.environmentId]).pipe(Effect.ignore));
+    const seeded = (state: ProbeState) => state.homeList !== null && longThread in state.threads;
+    // A busy pool simulator sometimes drops the first pairing link; a fresh credential retries it.
+    yield* device
+      .waitFor("the paired environment's threads on Home", seeded, 60_000)
+      .pipe(
+        Effect.catch(() =>
+          pair.pipe(
+            Effect.andThen(
+              device.waitFor("the paired environment's threads on Home", seeded, 60_000),
+            ),
           ),
         ),
-      ),
-    );
-  // Other saved environments keep cached threads (some stuck working) that skew status cases.
-  const others = (yield* device.state).environments.filter((id) => id !== env.environmentId);
-  if (others.length > 0 && !options.forgetOtherEnvironments)
-    return yield* new DeviceError({
-      message: `The app has ${others.length} other saved environment(s). Use a simulator with no other connections, or pass --forget-other-environments to remove them.`,
-    });
-  if (others.length > 0) yield* forget(others);
-  return { env, device, metro, longThread, longTitle, seeded };
+      );
+    // Other saved environments keep cached threads (some stuck working) that skew status cases.
+    const others = (yield* device.state).environments.filter((id) => id !== env.environmentId);
+    if (others.length > 0 && !options.forgetOtherEnvironments)
+      return yield* new DeviceError({
+        message: `The app has ${others.length} other saved environment(s). Use a simulator with no other connections, or pass --forget-other-environments to remove them.`,
+      });
+    if (others.length > 0) yield* forget(others);
+    return { env, device, metro, longThread, longTitle, seeded };
+  }).pipe(
+    Effect.onError((cause) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        yield* fs.makeDirectory(diagnostics, { recursive: true }).pipe(Effect.ignore);
+        yield* fs
+          .writeFileString(
+            NodePath.join(diagnostics, "startup-error.txt"),
+            [
+              `Platform: ${platform}`,
+              `Metro: ${metro}`,
+              `Last inspector result: ${String(lastProbeResult)}`,
+              `Last failure: ${lastProbeFailure ?? "none"}`,
+              `Startup failure: ${Cause.pretty(cause)}`,
+            ].join("\n"),
+          )
+          .pipe(Effect.ignore);
+        yield* device.run(["snapshot", "--json"], 15_000).pipe(
+          Effect.flatMap((snapshot) =>
+            fs.writeFileString(NodePath.join(diagnostics, "startup-snapshot.json"), snapshot),
+          ),
+          Effect.ignore,
+        );
+        yield* device
+          .run(["screenshot", NodePath.join(diagnostics, "startup.png"), "--json"], 15_000)
+          .pipe(Effect.ignore);
+      }).pipe(Effect.ignoreCause),
+    ),
+  );
 });
 
 export type Session = Effect.Success<ReturnType<typeof startSession>>;

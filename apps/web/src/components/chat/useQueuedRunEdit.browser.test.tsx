@@ -50,10 +50,42 @@ const mocks = await vi.hoisted(async () => {
     promoteCommand: {},
     cancelQueuedRun: vi.fn<(value: unknown) => Promise<{ readonly _tag: "Success" }>>(),
     cancelCommand: {},
+    queuedPreparationGates: {
+      attachments: null as (() => Promise<void>) | null,
+      context: null as (() => Promise<void>) | null,
+    },
     // The projection's runs per thread, written by each test to stand in for the server.
     threadRuns: Atom.family((_key: string) =>
       Atom.make<ReadonlyArray<RunStatus> | null>(null).pipe(Atom.keepAlive),
     ),
+  };
+});
+
+vi.mock("./queuedMessageEdit", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("./queuedMessageEdit")>();
+  return {
+    ...actual,
+    prepareQueuedEditAttachments: async (
+      input: Parameters<typeof actual.prepareQueuedEditAttachments>[0],
+    ) => {
+      const result = await actual.prepareQueuedEditAttachments(input);
+      await mocks.queuedPreparationGates.attachments?.();
+      return result;
+    },
+  };
+});
+
+vi.mock("../../federation/composerContext", async (importOriginal) => {
+  const actual = await importOriginal<typeof import("../../federation/composerContext")>();
+  return {
+    ...actual,
+    prepareComposerExtensionContext: async (
+      input: Parameters<typeof actual.prepareComposerExtensionContext>[0],
+    ) => {
+      const result = await actual.prepareComposerExtensionContext(input);
+      await mocks.queuedPreparationGates.context?.();
+      return result;
+    },
   };
 });
 
@@ -224,6 +256,8 @@ function setup() {
   mocks.editQueuedRun.mockReset();
   mocks.promoteQueuedRun.mockReset();
   mocks.cancelQueuedRun.mockReset();
+  mocks.queuedPreparationGates.attachments = null;
+  mocks.queuedPreparationGates.context = null;
   useAttachmentUploadStore.setState({ uploadsByImageId: {} });
   useComposerDraftStore.setState({ draftsByThreadKey: {}, draftThreadsByThreadKey: {} });
   setRuns(THREAD_A, "queued");
@@ -266,6 +300,47 @@ const promptOf = (ref: ScopedThreadRef) =>
   useComposerDraftStore.getState().getComposerDraft(ref)?.prompt ?? "";
 
 describe("useQueuedRunEdit", () => {
+  it.each(["attachments", "context"] as const)(
+    "retains the original queued edit when intent preparation changes during %s preparation",
+    async (boundary) => {
+      const { hook } = setup();
+      mocks.editQueuedRun.mockResolvedValue({ _tag: "Success" });
+      await using _screen = await render(view(THREAD_A, "queued", hook));
+      await beginChangedEdit(hook);
+      const draftTarget = requireHook(hook).draftTarget;
+      const reachedBoundary = Promise.withResolvers<void>();
+      const releaseBoundary = Promise.withResolvers<void>();
+      mocks.queuedPreparationGates[boundary] = () => {
+        reachedBoundary.resolve();
+        return releaseBoundary.promise;
+      };
+      let preparationCurrent = true;
+      const setThreadError = vi.fn();
+      const saved = requireHook(hook).saveEdit(savedContent("Prepared: changed"), setThreadError, {
+        dispatchMode: "queue",
+        submissionIntent: "foreground",
+        isPreparationCurrent: () => preparationCurrent,
+      });
+      await reachedBoundary.promise;
+      preparationCurrent = false;
+      await act(async () => {
+        releaseBoundary.resolve();
+        await saved;
+      });
+
+      expect(mocks.editQueuedRun).not.toHaveBeenCalled();
+      expect(setThreadError).toHaveBeenCalledExactlyOnceWith(
+        THREAD_A.threadId,
+        expect.stringContaining("changed"),
+      );
+      expect(requireHook(hook).isEditing).toBe(true);
+      expect(requireHook(hook).isSaving).toBe(false);
+      expect(useComposerDraftStore.getState().getComposerDraft(draftTarget)?.prompt).toBe(
+        "changed",
+      );
+    },
+  );
+
   it.each([
     { navigation: "switches before the reply", resets: false, focuses: false },
     { navigation: "switches before the frame", resets: true, focuses: false },

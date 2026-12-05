@@ -329,6 +329,103 @@ Object.assign(globalThis, {
       return true;
     },
     state: () => JSON.stringify(snapshot()),
+    /** Read-only receipts for the real-app native federation acceptance run. */
+    async nativeFederation() {
+      const { currentNativePluginRegistry } =
+        require("../../federation/nativePlugins") as typeof import("../../federation/nativePlugins");
+      const { composerDraftsAtom } = require("../../state/use-composer-drafts") as {
+        composerDraftsAtom: Atom;
+      };
+      const { loadPreferences } =
+        require("../../persistence/imperative") as typeof import("../../persistence/imperative");
+      const { Linking } = require("react-native") as typeof import("react-native");
+      const { runtimeVersion } = require("expo-updates") as typeof import("expo-updates");
+      const drafts =
+        readAtom<Record<string, import("../../state/use-composer-drafts").ComposerDraft>>(
+          composerDraftsAtom,
+        );
+      return JSON.stringify({
+        route: route(),
+        initialURL: await Linking.getInitialURL(),
+        runtimeVersion: runtimeVersion ?? (__DEV__ ? "development" : null),
+        pages: currentNativePluginRegistry()
+          .getSnapshot()
+          .map((entry) => ({
+            pluginId: entry.release.pluginId,
+            releaseId: entry.release.releaseId,
+            pageId: entry.declaration.localId,
+            status: entry.status,
+          })),
+        savedPage: (await loadPreferences()).nativePluginPage ?? null,
+        drafts: Object.fromEntries(
+          Object.entries(drafts).map(([key, draft]) => [
+            key,
+            {
+              text: draft.text,
+              context: draft.context ?? null,
+              attachmentCount: draft.attachments.length,
+            },
+          ]),
+        ),
+      });
+    },
+    /** Observes the production draft file; never requests a flush or changes app state. */
+    waitForPersistedNativeDraft(
+      key: string,
+      expected: { readonly text: string; readonly context: unknown },
+    ) {
+      const { Directory, File, Paths } =
+        require("expo-file-system") as typeof import("expo-file-system");
+      const directory = new Directory(Paths.document, "composer-drafts");
+      const file = new File(directory, "drafts.json");
+      return new Promise<string>((resolve, reject) => {
+        let finished = false;
+        let watcher: import("expo-file-system").WatchSubscription | undefined;
+        let deadline: ReturnType<typeof setTimeout> | undefined;
+        const finish = (result: { value: string } | { error: unknown }) => {
+          if (finished) return;
+          finished = true;
+          watcher?.remove();
+          if (deadline !== undefined) clearTimeout(deadline);
+          if ("value" in result) resolve(result.value);
+          else reject(result.error);
+        };
+        const check = () => {
+          if (finished) return;
+          try {
+            const document = JSON.parse(file.textSync()) as {
+              drafts: Record<string, { text: string; context?: unknown }>;
+            };
+            const draft = document.drafts[key];
+            if (
+              draft?.text === expected.text &&
+              JSON.stringify(draft.context ?? null) === JSON.stringify(expected.context)
+            ) {
+              finish({
+                value: JSON.stringify({
+                  uri: file.uri,
+                  draft: { text: draft.text, context: draft.context ?? null },
+                }),
+              });
+            }
+          } catch {
+            // Atomic replacement can temporarily leave no readable file before its rename event.
+          }
+        };
+        try {
+          // Watch the parent before reading: writes replace drafts.json with an atomic rename.
+          watcher = directory.watch(check, { debounce: 0 });
+          if (finished) return watcher.remove();
+          deadline = setTimeout(
+            () => finish({ error: new Error(`The real draft ${key} did not persist.`) }),
+            15_000,
+          );
+          check();
+        } catch (error) {
+          finish({ error });
+        }
+      });
+    },
     /** Removes these saved environments (and their cached threads) through the app's own command. */
     async forgetEnvironments(ids: ReadonlyArray<string>) {
       const { runAtomCommand } = require("@t3tools/client-runtime/state/runtime") as {

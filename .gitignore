@@ -22,6 +22,7 @@ apps/web/playwright-report
 apps/web/src/components/__screenshots__
 .vitest-*
 __screenshots__/
+__videos__/
 .tanstack
 squashfs-root/
 .vercel
@@ -68,6 +69,7 @@ node_modules/
 /apps/web/public/federation/thread-context/
 /apps/web/public/federation/transaction-fixture/
 /apps/web/public/federation/result-scoring-fixture/
+/apps/web/public/federation/thread-policy-fixture/
 /apps/web/public/federation/index-progress/
 /apps/web/public/federation/web-service-provider-fixture/
 /apps/web/public/federation/web-service-consumer-fixture/

@@ -32,6 +32,8 @@
       "entry": [
         // These fixture scripts are injected into a browser page by path.
         "fixtures/*/*.js",
+        "fixtures/expo-federation/{host,remote}/{index,metro.config}.js",
+        "fixtures/expo-federation/remote/{Panel,label}.js",
         // The Follow pilot's opt-in selection is invoked directly from the runbook.
         "follow-plugin-smoke-selection.ts",
         "knip-schemas.ts",
@@ -62,6 +64,8 @@
         "src/claude-history-worker.ts!",
         "scripts/cli.ts",
         "scripts/check-federated-lastpass.ts",
+        // The federation workflow and opt-in acceptance commands run these by path.
+        "scripts/check-{browser-credential,feature-context-runtime,feature-domain-runtime,feature-federation,feature-index-runtime,feature-scoring-runtime,federated-onepassword,federated-secret-provider,live-vault,peekaboo-window,plugin-composition-runtime,plugin-process-recovery,provider-federation,thread-policy-defaults-runtime}.ts",
         "scripts/seed-feature-scoring-smoke.ts",
         "scripts/fetch-expo-schema.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",
@@ -135,9 +139,14 @@
       // Expo loads plugins and the fingerprint config by string; Metro embeds the browser entry in the native WebView.
       "entry": [
         "index.ts!",
+        "index.js!",
+        "babel-native-federation.cjs",
+        "federation.config.cjs",
         "fingerprint.config.js",
         "plugins/*.cjs",
         "scripts/generate-device-stream.mts",
+        "scripts/federation-cli.cjs",
+        "scripts/check-federation-bundles.mjs",
         "src/features/devices/device-stream.browser.ts!",
         "src/features/browser/preview-stream.browser.ts!",
       ],
@@ -147,6 +156,20 @@
         "@t3tools/mobile-review-diff-native",
         "@t3tools/mobile-terminal-native",
       ],
+    },
+    "scripts/fixtures/native-federation": {
+      // Metro emits the native expose independently; selection and the device fixture run by path.
+      "entry": [
+        "index.js!",
+        "native.js!",
+        "label.js",
+        "metro.config.js",
+        "babel.config.js",
+        "selection.mjs",
+        "serve.mjs",
+      ],
+      // The generated remote entry imports the runtime; Babel and Expo resolve these producer peers by path.
+      "ignoreDependencies": ["@module-federation/metro", "@module-federation/runtime", "expo"],
     },
     "apps/mobile/modules/t3-highlights": {
       // Nitrogen discovers HybridObject specifications by filename.
@@ -202,6 +225,7 @@
       "includeEntryExports": true,
       "entry": [
         "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer,scoringClient,scoringServer,contextNotesServer,contextPolicyServer,threadPolicyClient,contextCodecClient}.{ts,tsx}!",
+        "src/webServiceViews.tsx!",
       ],
       "ignoreIssues": {
         "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer,scoringClient,scoringServer,contextNotesServer,contextPolicyServer,threadPolicyClient,contextCodecClient}.{ts,tsx}": [
@@ -211,8 +235,8 @@
     },
     "packages/plugin-draft-action": {
       "includeEntryExports": true,
-      "entry": ["src/client.tsx!"],
-      "ignoreIssues": { "src/client.tsx": ["exports"] },
+      "entry": ["src/{client,pages,policy}.{ts,tsx}!"],
+      "ignoreIssues": { "src/{client,pages,policy}.{ts,tsx}": ["exports"] },
     },
     "packages/plugin-index-progress": {
       "includeEntryExports": true,
@@ -232,8 +256,8 @@
     "packages/provider-fixture": {
       "includeEntryExports": true,
       // These module envelopes are consumed from independently built federation artifacts.
-      "entry": ["src/{client,server,server-v2}.ts!"],
-      "ignoreIssues": { "src/{client,server,server-v2}.ts": ["exports"] },
+      "entry": ["src/{client,client-v2,server,server-v2}.ts!"],
+      "ignoreIssues": { "src/{client,client-v2,server,server-v2}.ts": ["exports"] },
     },
     "packages/secret-provider-fixture": {
       "includeEntryExports": true,

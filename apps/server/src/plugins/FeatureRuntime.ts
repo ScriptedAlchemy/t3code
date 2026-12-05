@@ -37,7 +37,6 @@ import {
 } from "@t3tools/plugin-api/feature-server";
 import { FeatureServices, FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
 import { FeatureState, type FeatureStateSnapshot } from "@t3tools/plugin-api/feature-state";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -1061,7 +1060,7 @@ export const layerFromSelectionWithDomains = (
   );
 
 const configuredSelection = Effect.gen(function* () {
-  const environment = yield* HostProcess.Environment;
+  const environment = yield* ArtifactStore.selectedEnvironment;
   const providerCatalog = yield* ProviderDriverCatalog.ProviderDriverCatalog;
   const configured = environment.T3CODE_FEATURE_PLUGINS?.trim();
   const selection = configured

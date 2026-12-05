@@ -140,6 +140,34 @@ A plugin that uses T3’s translation provider can declare a separate share for 
 
 `composer.intent.validate` is a synchronous admission hook for a new client draft, including a queued draft or captured dictation completion after navigation. Missing required validators, thrown errors, and asynchronous results reject that draft without clearing it. It does not govern empty-draft Resume, already queued work, pending-question answers, or server authorization. A baked UI selection changes only with a browser rebuild or development-server restart; a deployment-owned selection (below) changes with a document edit and a reload. Neither path replaces a plugin in a running page.
 
+`composer.intent.prepare` runs synchronously before those validators. Each declaration owns `text`, `dispatchMode`, or both; duplicate field owners reject the selection, and existing `order`/`before`/`after` metadata determines execution. A callback returns a decoded patch containing only its declared fields. It cannot change environment, project, thread, draft, attachment, or authorization identity. Missing required code, exceptions, asynchronous results and invalid patches reject submission. The host validates the transformed text, retains the original draft for conditional restoration, and checks the captured plugin generation again after asynchronous preparation and before dispatch. Pending-question answers and empty-draft Resume retain their existing host paths.
+
+The optional `t3/draft-intent-policy` fixture is emitted as `./policy` by the draft-action producer and can be selected independently with `composer-plugin-smoke-selection.ts --intent-policy`. It changes `[fixture-prepare] text` to `Prepared: text` in the outgoing message. `[fixture-prepare-block]` becomes a marker rejected by the independent draft-action validator, proving preparation precedes validation. The real-artifact composer test also rejects the first dispatch and checks that the original untransformed draft returns before an explicit user retry.
+
+### Commands and shortcuts
+
+A UI release can declare a `command` with a title, `environment`, `project`, `thread`, or `composer` scope, optional search terms, and an optional physical shortcut. Its module supplies the matching `execute` function and optional synchronous `available` predicate. The host command palette, shortcut dispatcher, and `useUiCommand(qualifiedId)` read the same availability and pending state. For example, the independent draft-action fixture declares `t3/draft-action/insert-command`; its toolbar calls the public hook instead of keeping a second action implementation.
+
+```tsx
+import { ComposerParts, useUiCommand } from "@t3tools/plugin-api/ui";
+
+export function InsertReference() {
+  const command = useUiCommand("example/references/insert");
+  return (
+    <ComposerParts.ActionButton
+      disabled={!command.available || command.running}
+      onClick={() => void command.execute()}
+    >
+      Insert reference
+    </ComposerParts.ActionButton>
+  );
+}
+```
+
+Execution receives the captured scope, optional composer snapshot and guarded actions, an `AbortSignal`, and one `idempotencyKey`. Concurrent entry points coalesce into that invocation. Forward its key to any server mutation; the command runtime never retries external work. A route, draft revision, registration, or owner change cancels pending work, and captured composer actions reject after cancellation or completion. Commands are bounded to 30 seconds; handlers must observe cancellation when doing asynchronous work. Server-backed operations still require the server's own authorization and idempotency checks.
+
+Shortcut metadata uses a physical `KeyA`–`KeyZ` or `Digit0`–`Digit9` code plus `shift` and `alt` booleans. The primary modifier is Command on macOS and Control elsewhere; at least Shift or Alt is required. Duplicate plugin shortcuts reject the selection deterministically before activation. Host shortcuts take precedence, and plugin shortcuts yield to dialogs, shortcut capture, terminal/preview focus, composition, and repeat events. The fixture uses primary+Shift+Alt+I. Unsupported scopes make a command unavailable; the host never guesses an active composer when multiple retained controllers match.
+
 After staging, run the real-artifact browser proof separately from ordinary tests:
 
 ```sh
@@ -237,7 +265,7 @@ vp run --filter @t3tools/plugin-pr-lens build:federation
 node scripts/stage-composer-federation.ts --pr-lens
 ```
 
-Select the release in [the example selection](../../packages/plugin-pr-lens/examples/selection.json) through the deployment descriptor above. For HTTPS hosting, serve the entire emitted directory and set the manifest URL in that selection. In the Code tab, choose **Review layout → PR Lens**. **Open graph…** accepts a local PR Lens graph. **Load from revision** reads a changed `.github/pr-lens.graph.json` from the selected GitHub revision. A matching head SHA enables exact line jumps. Choose **Default** to return to the built-in layout.
+Select the release in [the example selection](../../packages/plugin-pr-lens/examples/selection.json) through the deployment descriptor above. For HTTPS hosting, serve the entire emitted directory and set the manifest URL in that selection. In the Code tab, choose **Review layout → PR Lens**. **Generate map with agent…** prepares a request for the PR Lens agent workflow in the T3 composer. Review and send it, then use **Open graph…** with the validated JSON the agent returns. Generation uses the PR’s merge base and selected head, not the repository’s default branch. It does not publish a canvas. **Load from revision** reads a changed `.github/pr-lens.graph.json` from the selected GitHub revision. Opening a graph expands the review canvas. **Return to sidebar** keeps the map and walkthrough in place. Activate an anchored diagram node to open its source in the live diff. For a graph with a walkthrough, scroll the step strip or select a step to explore its scoped diagram. **Back to map** or Escape closes the live diff without losing your step. The Source locations list provides the same navigation. Exact head-side line jumps require a matching head SHA. Base-side references and graphs from an older revision open the file. Choose **Default** to return to the built-in layout.
 
 ## Scoped feature queries
 
@@ -353,7 +381,7 @@ vp run --concurrency-limit 1 --filter @t3tools/plugin-thread-context build:feder
 node apps/server/scripts/check-feature-context-runtime.ts
 ```
 
-The checker starts its own artifact servers, selects both containers, writes their owned source domains, and invokes the production runtime, coordinator, and SQLite delivery store. It covers ordering, the shared allowance, stale and deleted sources, required missing code, steering, accepted/uncertain replay, environment separation, and public receipt reads. It reopens the database in the same OS process. This check does not prove an actual provider conversation, abrupt OS-process recovery, or the full editor/draft contract.
+The checker starts its own artifact servers, selects both containers, writes their owned source domains, and invokes the production runtime, coordinator, and SQLite delivery store. It covers ordering, the shared allowance, stale and deleted sources, required missing code, steering, accepted/uncertain replay, environment separation, and public receipt reads. Its recovery phase uses five fresh Node processes and three parent-owned `SIGKILL` boundaries: a known pre-dispatch refusal remains retryable, consumption without acknowledgement remains uncertain, and accepted settlement survives death before observation catch-up. A missing-code host preserves the records; a restored contributor resumes its owner-scoped cursor without repeating the controlled provider effect. This proves process-crash recovery with SQLite/WAL and emitted contributors; an actual native provider conversation and the full editor/draft contract require their separate checks.
 
 Contributors declare a stable local ID, version, ordering value, required/optional policy, phase set, and per-contributor allowance. They collect typed items and revalidate their selected source revisions. The invocation exposes only their own domain snapshots and filtered delivery receipts in the host-selected environment/project/thread. Receipts contain source references and the plan digest, not another plugin's content or the user prompt. A contributor may use these receipts to distinguish already occupied native history from a new attempt.
 
@@ -687,7 +715,9 @@ release mismatch.
 
 ## Remaining limits
 
-The existing stack proofs cover Node, HTTP Chromium, and packaged Linux Electron. The context, routing and continuation fixtures have emitted Node and SQLite proofs, plus the packaged composition scenario above. The combined policy checks add cold load-order comparison and abrupt host-process recovery at the boundaries described above. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The provider contribution supplies metadata and settings schemas, with opt-in controlled execution for conformance checks; the UI fixtures prove a bounded composer footer and client draft hook; the paired features prove scoped activation, a read-only unary query, environment-owned state with migration and adoption, thread-scoped transactional commands with durable maintenance work, checkpoint-triggered HTTP generation, read-only MCP adapters, resumable committed domain feeds and declared Node helper resources. The context slice adds coordinated provider context preparation and delivery receipts. Persisted thread kinds add explicit and environment/project default selection, opt-in distribution inheritance, configuration, binding history and admission fences. Format-8 routing augments the host message plan and can create owned delegated work; format-9 continuation durably decides one same-thread follow-up or completion; format 10 enqueues and exactly cancels policy-owned queued child executions; format 11 requests interruption of one captured active execution on a precise adapter; format 12 explicitly owns an opted-in original child execution. Formats 13 and 14 retain inert routing and continuation approvals with host-owned response recovery, expiry and Stop. Full editor replacement and draft codecs, broader streaming APIs, broader generation policies, mutating tool adapters, replacement routing, policy-owned restart, child-source continuation and native UI composition remain separate increments. Selected distributions can install verified immutable artifact sets as described below. Live updates, publisher signatures, code isolation, and a marketplace remain outside this pilot.
+The cumulative implementation includes full composer/editor composition, draft codecs, scoped services and commands, installed distributions, broader generation and task contracts, and durable replacement routing. Published proofs cover emitted Node/SQLite recovery, Chromium, packaged Linux Electron, unsigned Windows x64 and macOS arm64 desktop packages, Linux arm64 SEA, and an isolated Expo iPhone fixture. The [#233 federation/Linux run](https://github.com/ScriptedAlchemy/t3code/actions/runs/47322818079) and [#248 federation/Linux run](https://github.com/ScriptedAlchemy/t3code/actions/runs/47322837205) are preceding cumulative checkpoints. Every result applies to its recorded revision and target; each completion candidate needs its own combined-artifact checks and review.
+
+Remaining acceptance includes a configured real model choosing an installed plugin tool; authenticated designated 1Password/LastPass canaries and browser fill, with native unlock observed separately; and permission-bearing Peekaboo capture, input and re-observation with interactive local/remote viewing. Native production bundles and actual iOS/Android interactions have separate workflow gates described below; signed production distribution requires its own release evidence. The documented ownership and browser-engine limits still apply. Pinned releases with drain/restart remain the supported update policy; seamless live replacement, plugin publisher signatures, code isolation, a marketplace, and production ports of every fork feature remain outside this pilot.
 
 ## Declared feature service dependencies
 
@@ -701,7 +731,7 @@ The runtime loads and validates definitions before freezing the dependency plan.
 
 The pure planner lives in `@t3tools/plugin-api/feature-dependency-plan` so the Node host and the web client plan with the same ordering, cycle detection, missing-provider and duplicate rules. Each host validates exported factories against its own target, so a `web` dependency is satisfied only by a `web` provider and a `node` factory is never admitted in the browser. A provided service must ship an artifact for its own target.
 
-`native`-target services are refused at admission. This is platform policy, not missing code: React Native has no Module Federation loader, and App Store guideline 2.5.2 and Google Play policy forbid downloading code that changes app behavior. The mobile app does not load web plugins, so it runs neither web nor native service factories.
+`native`-target feature services remain refused at admission. The mobile host has a separate native UI contract for pages, sheets and semantic composer tokens; it does not execute web artifacts or feature service factories. Native UI releases must match the installed binary's runtime and capabilities as described below.
 
 The independently built fixture containers in `@t3tools/plugin-thread-context` demonstrate the boundary. Build the package with its existing `build:federation` task, then run the following commands in separate processes so each order starts with a cold federation cache:
 
@@ -723,6 +753,94 @@ vp test run --config test/feature-web-services.vite.config.ts
 ```
 
 It proves the consumer calls its provider through the scoped service, that the thread-scoped service is finalized and re-acquired on thread switch, and that a missing provider withholds the consumer with a visible reason. This fixture does not exercise native service execution or a live provider conversation.
+
+## Native mobile UI releases
+
+The real mobile app accepts a distribution-owned `EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS`
+selection at build or Metro startup. Without it, the app keeps its normal Expo entry and
+bundling path. Selected native releases use `@t3tools/plugin-api/native`, a public contract
+with no DOM imports. The host checks the exact API, React, React Native, Effect and installed
+Expo `runtimeVersion`, supported platform and installed capabilities before fetching an
+artifact. A remote must share the host's SDK and runtime objects. Adding a native module
+still requires a new binary; an artifact cannot extend the compiled capability set.
+
+Build the independent native contract fixture from the repository root:
+
+```sh
+node apps/mobile/scripts/federation-cli.cjs bundle-mf-remote \
+  --project-root scripts/fixtures/native-federation --platform ios --dev false \
+  --max-workers 2 --output artifacts/native-contract
+node scripts/fixtures/native-federation/selection.mjs \
+  https://artifacts.example.com/native-contract/ios/mf-manifest.json \
+  INSTALLED_RUNTIME_VERSION ios > native-selection.json
+```
+
+Serve the complete platform output, including its manifest and exposed bundles, from a
+trusted HTTPS origin. HTTP loopback is supported for local simulation. Set
+`EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS` to the generated JSON before starting Metro or running
+Expo prebuild. Use the installed app's exact runtime version; `development` is accepted
+only when a development runtime has no Expo runtime version. Generate a platform-specific
+selection for Android and serve its Android output.
+
+The selected build uses the pinned adapter's dedicated host command:
+
+```sh
+cd apps/mobile
+vp run bundle:federation --platform ios \
+  --bundle-output ../../artifacts/native-host/main.jsbundle \
+  --assets-dest ../../artifacts/native-host/assets
+```
+
+The Expo config plugin selects this command for embedded iOS and Android release bundles,
+preserving the platform's asset and Hermes build steps. Ordinary `expo export` intentionally
+rejects a selected build because that command disables federation in the pinned adapter.
+An app without a selection continues to use normal Expo export. Keep the exact Metro peer
+pins aligned with the installed Expo release: the adapter's older default peer cannot read
+Expo 58's source maps. The native Babel adapter removes only the browser ESM loader that
+Hermes cannot parse; native artifacts still use Metro's bundle loader and nested imports.
+
+Selected pages appear in Settings and, when declared, the existing thread composer's menu.
+The host owns page and sheet navigation, Back, deep links, bounded serializable route
+parameters and page restoration. Sheets preserve the page behind them. Missing or
+incompatible releases retain an unavailable saved view. A page can insert text or relative
+workspace-file tokens into its captured ordinary thread draft through the native context
+serializer. It cannot send a turn. Draft edits, scope changes, release removal and page
+disposal revoke retained insertion callbacks; synthetic new drafts and queued-edit drafts
+do not offer these entries. A cold-restored page waits for its exact thread, project and
+persisted draft before capturing its insertion lease. Later hydration cannot revive a
+previously revoked lease.
+
+`node apps/mobile/scripts/check-federation-bundles.mjs` builds an independent native remote,
+the real selected mobile host and the default Expo app, then compiles the output with
+Hermes. The native federation workflow runs this gate for iOS and Android, with targeted
+admission, lifecycle, route, semantic-token and native-template tests.
+
+The same workflow separately builds the actual unsigned T3 Code dev clients and runs
+`scripts/check-native-federation-device.ts` on an owned iPhone simulator and Android emulator.
+To reproduce either interaction gate with the pinned toolchain and a disposable, booted
+device on the corresponding platform:
+
+```sh
+node scripts/mobile-native-client.ts ensure ios "$SIMULATOR_UDID"
+node scripts/check-native-federation-device.ts \
+  --platform ios --device "$SIMULATOR_UDID" --out artifacts/native-federation-device
+
+node scripts/mobile-native-client.ts ensure android "$ANDROID_SERIAL"
+node scripts/check-native-federation-device.ts \
+  --platform android --device "$ANDROID_SERIAL" --out artifacts/native-federation-device
+```
+
+This harness owns an isolated T3 server and independently built native remotes. Native
+taps and public OS links exercise Settings and composer entries, scoped pages and sheets,
+Back, semantic text/file insertion and an unchanged unrelated draft. Bare OS termination
+and launch exercise persisted page restoration without an incoming deep link, insertion
+from the restored mount, and missing, mismatched and restored remote releases. Read-only
+receipts, screenshots, process identities and remote request records are retained in the
+CI artifacts. The Android run owns only its exact device's loopback port forwards and
+observes natural persistence through a native directory watcher before independently
+reading the saved draft over ADB. The proofs use a controlled provider and development
+binaries; they do not establish live model behavior or signed distribution. The isolated
+Expo fixture and production-bundle checks retain their narrower scopes.
 
 ## Installed distributions
 
@@ -748,14 +866,18 @@ trusted publisher.
 The server verifies the entire set before loading and serves leased Node bytes from a scoped
 loopback origin established before application routes. The web build stages the verified browser
 subtree under its existing application origin. Desktop packaging includes selected sets outside
-ASAR; startup copies verified bytes to the server's writable cache so leases never modify the
+ASAR together with a validated selection bound to the artifact lock. A normal packaged launch
+restores the provider, feature, UI-policy and secret-provider selections without inheriting build
+environment variables. Explicit runtime selections take precedence, including an empty value
+that disables a packaged catalog. A mismatched selection or lock fails startup. Startup copies
+verified bytes to the server's writable cache so leases never modify the
 signed resource tree. Helper resources resolve from the same leased set. Collection removes only
 unselected, unleased immutable assets; credentials, provider homes and plugin data are untouched.
 Code changes still restart the affected runtime, and persisted reader floors govern rollback.
 
 `node apps/server/scripts/check-installed-artifacts.ts` checks the actual emitted provider in two
-fresh hosts, including a restart after removal of every producer/staging file. It requires the
-provider fixture's independently built Node and browser artifacts. Packaged and native targets
+fresh hosts without launch selections, including a restart after removal of the producer store.
+It requires the provider fixture's independently built Node and browser artifacts. Packaged and native targets
 still require their own runtime evidence.
 
 The deployment-owned descriptor selects UI releases only; feature and provider releases still need their server-side selection and a rebuild, although a baked feature selection does merge with a descriptor's UI releases.

@@ -1,4 +1,5 @@
 import { Button } from "../../components/ui/Button";
+import { NativeComposerPages } from "../../federation/NativeComposerPages";
 import * as Dialog from "../../components/ui/Dialog";
 import type { ComposerTextPaste } from "../../native/T3ComposerEditor.types";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
@@ -1061,6 +1062,20 @@ export const ThreadComposer = function ThreadComposer(props: ThreadComposerProps
                 >
                   {compactControl}
                   {modelControl}
+                  {!props.isDraft &&
+                  queuedEdit === null &&
+                  composerDraftKey === composerOwnerKey ? (
+                    <NativeComposerPages
+                      scope={{
+                        environmentId: props.environmentId,
+                        projectId: props.selectedThread.projectId,
+                        threadId: props.selectedThread.id,
+                      }}
+                      size={usesLargeControls ? "large" : "regular"}
+                      compact={!compactEditor.isExpanded}
+                      disabled={isSubmissionLocked}
+                    />
+                  ) : null}
                 </Animated.View>
                 <ComposerDictationStartAction
                   size={usesLargeControls ? "large" : "regular"}

@@ -28,7 +28,18 @@ export default defineConfig(async (environment) => {
       browser: {
         enabled: true,
         headless: true,
-        provider: playwright(),
+        provider: playwright(
+          process.env.T3_FEDERATION_VIDEO === "1"
+            ? {
+                contextOptions: {
+                  recordVideo: {
+                    dir: NodeURL.fileURLToPath(new URL("./__videos__/composer", import.meta.url)),
+                    size: { width: 1280, height: 900 },
+                  },
+                },
+              }
+            : {},
+        ),
         instances: [{ browser: "chromium" }],
         screenshotFailures: false,
         commands: {

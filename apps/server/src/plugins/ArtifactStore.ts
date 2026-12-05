@@ -6,6 +6,11 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import {
+  readArtifactSelection,
+  resolvePluginEnvironment,
+  type SelectionEnvironment,
+} from "@t3tools/plugin-api/artifact-selection";
 
 import { ArtifactFiles, type ArtifactRelease } from "./artifactFiles.ts";
 import * as ServerConfig from "../config.ts";
@@ -25,6 +30,7 @@ export class PluginArtifactError extends Schema.TaggedError<
 export class ArtifactStore extends Context.Service<
   ArtifactStore,
   {
+    readonly selection: SelectionEnvironment;
     readonly nodeEntry: (release: ArtifactRelease) => Effect.Effect<string, PluginArtifactError>;
     readonly resourceRoot: (release: {
       readonly pluginId: string;
@@ -38,6 +44,7 @@ const make = Effect.fn("ArtifactStore.make")(function* (
   root: string,
   lock: unknown,
   seedRoot?: string,
+  selection: SelectionEnvironment = {},
 ) {
   const platform = yield* HostProcess.Platform;
   const architecture = yield* HostProcess.Architecture;
@@ -49,6 +56,7 @@ const make = Effect.fn("ArtifactStore.make")(function* (
     (files) => Effect.promise(() => files.close()).pipe(Effect.ignore({ log: true })),
   );
   return ArtifactStore.of({
+    selection,
     nodeEntry: Effect.fn("ArtifactStore.nodeEntry")((release: ArtifactRelease) =>
       Effect.tryPromise({
         try: () => files.nodeEntry(release),
@@ -88,8 +96,21 @@ export const resolveNodeEntry = Effect.fn("ArtifactStore.resolveNodeEntry")(func
   };
 });
 
-export const layerFromLock = (root: string, lock: unknown, seedRoot?: string) =>
-  Layer.effect(ArtifactStore, make(root, lock, seedRoot));
+/** @public */
+export const layerFromLock = (
+  root: string,
+  lock: unknown,
+  seedRoot?: string,
+  selection: SelectionEnvironment = {},
+) => Layer.effect(ArtifactStore, make(root, lock, seedRoot, selection));
+
+export const selectedEnvironment = Effect.gen(function* () {
+  const environment = yield* HostProcess.Environment;
+  const store = yield* Effect.serviceOption(ArtifactStore);
+  return Option.isSome(store)
+    ? resolvePluginEnvironment(store.value.selection, environment)
+    : environment;
+});
 
 const decodeLock = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
@@ -120,8 +141,11 @@ export const layer = Layer.unwrap(
     const lock = yield* decodeLock(configured).pipe(
       Effect.mapError((cause) => new PluginArtifactError({ operation: "configure", cause })),
     );
-    if (root) return layerFromLock(root, lock);
+    const selection = yield* readArtifactSelection(root ?? packaged!).pipe(
+      Effect.mapError((cause) => new PluginArtifactError({ operation: "configure", cause })),
+    );
+    if (root) return layerFromLock(root, lock, undefined, selection);
     const config = yield* ServerConfig.ServerConfig;
-    return layerFromLock(path.join(config.stateDir, "plugin-artifacts"), lock, packaged);
+    return layerFromLock(path.join(config.stateDir, "plugin-artifacts"), lock, packaged, selection);
   }),
 );

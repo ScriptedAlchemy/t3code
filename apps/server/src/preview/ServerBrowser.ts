@@ -1,4 +1,5 @@
 import { browserHostPolicy } from "@t3tools/plugin-api/browser-host-policy";
+import * as ArtifactStore from "../plugins/ArtifactStore.ts";
 // @effect-diagnostics nodeBuiltinImport:off globalDate:off globalTimers:off - Playwright callbacks run outside the Effect runtime.
 // Screencasts ignore emulated device scale; real 2x keeps captures sharp.
 // --disable-gpu uses cheaper software compositing while preserving SwiftShader WebGL.
@@ -708,7 +709,7 @@ const CLIPBOARD_SCRIPT = `(() => {
 })();`;
 
 const make = Effect.gen(function* () {
-  const originPolicy = browserHostPolicy(yield* HostProcess.Environment);
+  const originPolicy = browserHostPolicy(yield* ArtifactStore.selectedEnvironment);
   const config = yield* ServerConfig.ServerConfig;
   const host = { platform: yield* HostProcess.Platform, arch: yield* HostProcess.Architecture };
   const manager = yield* PreviewManager.PreviewManager;

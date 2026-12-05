@@ -12,6 +12,7 @@ import {
 import { useAvailableSettingsSearchItems } from "./settings/useAvailableSettingsSearchItems";
 
 import { usePluginPages } from "./plugins/PluginPageSurface";
+import { usePaletteUiCommands } from "../federation/uiCommands";
 import { getUiComposition } from "../federation/uiComposition";
 import { usePluginSearch } from "./plugins/usePluginSearch";
 import { pluginPageLink } from "./plugins/pluginPageNavigation";
@@ -34,7 +35,20 @@ export function useCommandPaletteSettingsItems(
   const availableSettingsSearchItems = useAvailableSettingsSearchItems();
   const pages = usePluginPages();
   const matches = usePluginSearch(query, scope);
-  if (!query.trim()) return NO_SETTINGS_ITEMS;
+  const { commands, runtime } = usePaletteUiCommands(scope);
+  const commandItems = commands
+    .filter(({ available }) => available)
+    .map<CommandPaletteActionItem>(({ command }) => ({
+      kind: "action",
+      value: `plugin-command:${command.id}`,
+      title: command.title,
+      searchTerms: [command.title, ...command.searchTerms],
+      icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await runtime.execute(command.id, command.instanceId);
+      },
+    }));
+  if (!query.trim()) return commandItems.length ? commandItems : NO_SETTINGS_ITEMS;
   const settings = settingsForThisPlatform(
     availableSettingsSearchItems,
   ).map<CommandPaletteActionItem>((item) => ({
@@ -64,6 +78,7 @@ export function useCommandPaletteSettingsItems(
   }));
   return [
     ...settings,
+    ...commandItems,
     ...matches.flatMap<CommandPaletteActionItem>((match) => {
       const page = pages.find((entry) => entry.id === match.pageId);
       if (!page) return [];

@@ -5873,5 +5873,9 @@
   "918df96c1d524235": "Field",
   "f0175c4f7c9057a6": "Browser host",
   "dc925b41e3b8eb53": "Allow vault prompts on the connected server",
-  "ea6d574c3bf31874": "Approve fill"
+  "ea6d574c3bf31874": "Approve fill",
+  "73c069ec896b5f3d": "확장 기능",
+  "42a02a4b27828027": "사용할 수 없음",
+  "f8f2abe17a0c2bc3": "확장 기능을 사용할 수 없음",
+  "26b38fc517f15fca": "이 기기에서는 이 확장 기능을 실행할 수 없습니다. 저장된 화면은 유지됩니다."
 }
