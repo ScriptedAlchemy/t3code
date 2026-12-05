@@ -37,6 +37,7 @@ import { readFeatureIndexSmokeEvidence } from "./lib/featureIndexSmokeEvidence.t
 import { runFeatureCompositionSmoke } from "./lib/featureCompositionSmoke.ts";
 import { runFollowWorkspaceSmoke } from "./lib/followWorkspaceSmoke.ts";
 import { runFeaturePolicyLifecycleSmoke } from "./lib/featurePolicyLifecycleSmoke.ts";
+import { readComposerLayoutGeometry } from "./lib/composer-layout.ts";
 
 import {
   acquireContextNotesArtifacts,
@@ -181,49 +182,7 @@ if (checksComposition && (!checksFixture || checksTransaction || checksScoring))
 const artifactsDir = NodePath.resolve(values["artifacts-dir"] ?? "desktop-launch-check");
 
 async function readComposerLayout(page: Page, itemTestId: string) {
-  const layout = await page.waitForFunction((targetId) => {
-    const footer = document.querySelector('[data-chat-composer-footer="true"]');
-    const target = document.querySelector(`[data-testid="${targetId}"]`);
-    if (!(footer instanceof HTMLElement) || !(target instanceof HTMLElement)) return false;
-    const items = Array.from(
-      footer.querySelectorAll(
-        '[data-testid="federated-thread-context-item"], [data-testid="federated-transaction-item"], [data-testid="federated-scoring-item"], [data-testid="federated-index-item"]',
-      ),
-    ).filter((item) => item.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }));
-    const elements = [
-      ...Array.from(footer.querySelectorAll("button")).filter(
-        (button) =>
-          !items.some((item) => item.contains(button)) &&
-          button.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true }),
-      ),
-      ...items,
-    ];
-    const bounds = elements.map((element) => {
-      const rect = element.getBoundingClientRect();
-      return {
-        label: element.getAttribute("aria-label") ?? element.textContent?.trim() ?? "",
-        x: rect.x,
-        y: rect.y,
-        width: rect.width,
-        height: rect.height,
-      };
-    });
-    const overlaps = bounds.some((left, index) =>
-      bounds
-        .slice(index + 1)
-        .some(
-          (right) =>
-            Math.min(left.x + left.width, right.x + right.width) - Math.max(left.x, right.x) > 1 &&
-            Math.min(left.y + left.height, right.y + right.height) - Math.max(left.y, right.y) > 1,
-        ),
-    );
-    const footerBounds = footer.getBoundingClientRect();
-    const contained = items.every((item) => {
-      const rect = item.getBoundingClientRect();
-      return rect.left >= footerBounds.left - 1 && rect.right <= footerBounds.right + 1;
-    });
-    return !overlaps && contained ? { bounds, controlsDoNotOverlap: true } : false;
-  }, itemTestId);
+  const layout = await page.waitForFunction(readComposerLayoutGeometry, itemTestId);
   try {
     return await layout.jsonValue();
   } finally {
