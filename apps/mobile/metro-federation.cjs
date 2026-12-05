@@ -40,6 +40,21 @@ function withUniwindFederation(config, styledResolver) {
 function withExpoFederation(config, { entryFile, hostEntryFile }) {
   const entryPath = urlPath(config.server.unstable_serverRoot ?? config.projectRoot, entryFile);
   const hostPath = urlPath(config.projectRoot, hostEntryFile);
+  const hostAliases = new Map(
+    [hostPath, withoutExtension(hostPath)].map((entry) => [
+      `./[metro-project]${entry}`,
+      `.${entry}`,
+    ]),
+  );
+  const resolve = config.resolver.resolveRequest;
+  config.resolver = {
+    ...config.resolver,
+    resolveRequest(context, moduleName, platform) {
+      // HTTP decodes [metro-project] before resolution, but HMR passes it through from serverRoot.
+      // Keep the exact generated host alias on MF's resolver so it registers the same virtual graph.
+      return resolve(context, hostAliases.get(moduleName) ?? moduleName, platform);
+    },
+  };
   const entries = new Set([
     entryPath,
     withoutExtension(entryPath),

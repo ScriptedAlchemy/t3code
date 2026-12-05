@@ -17,6 +17,14 @@ const fromNativePreset = NodeModule.createRequire(
 const commonjs = fromNativePreset.resolve("@babel/plugin-transform-modules-commonjs");
 const metroRoot = NodePath.dirname(require.resolve("metro/package.json"));
 const Server = require(NodePath.join(metroRoot, "src/Server.js")).default;
+const HmrServer = require(NodePath.join(metroRoot, "src/HmrServer.js")).default;
+const parseBundleOptions = require(
+  NodePath.join(metroRoot, "src/lib/parseBundleOptionsFromBundleRequestUrl.js"),
+).default;
+const splitBundleOptions = require(
+  NodePath.join(metroRoot, "src/lib/splitBundleOptions.js"),
+).default;
+const getGraphId = require(NodePath.join(metroRoot, "src/lib/getGraphId.js")).default;
 const federationDist = NodePath.dirname(require.resolve("@module-federation/metro"));
 const { createRewriteRequest } = require(
   NodePath.join(federationDist, "plugin/rewrite-request.js"),
@@ -31,8 +39,23 @@ const tmpDir = NodePath.join(projectRoot, "node_modules/.mf-metro");
 const entryFile = NodePath.join(projectRoot, "index.ts");
 const hostEntryFile = NodePath.join(tmpDir, "index.js");
 
-function federatedConfig() {
+function federatedConfig(virtualModules = new Map()) {
   const config = getDefaultConfig.getDefaultValues(projectRoot);
+  config.resolver.resolveRequest = createResolveRequest({
+    vmManager: {
+      registerVirtualModule: (path, generate) => virtualModules.set(path, generate()),
+    },
+    options: { name: "t3_mobile", remotes: {}, shared: {} },
+    hacks: {},
+    isRemote: false,
+    paths: {
+      hostEntry: hostEntryFile,
+      originalEntry: NodePath.join(projectRoot, "index.js"),
+      remoteEntry: NodePath.join(tmpDir, "remoteEntry.js"),
+      projectDir: projectRoot,
+      tmpDir,
+    },
+  });
   config.server.unstable_serverRoot = serverRoot;
   config.server.rewriteRequestUrl = createRewriteRequest({
     config: { ...config, server: { ...config.server } },
@@ -150,23 +173,9 @@ it.each(["android", "ios"])(
 
 describe("Expo federation development bundles", () => {
   it("routes the Expo workspace entry through the real federation host resolver", () => {
-    const config = federatedConfig();
     const virtualModules = new Map();
-    const resolve = createResolveRequest({
-      vmManager: {
-        registerVirtualModule: (path, generate) => virtualModules.set(path, generate()),
-      },
-      options: { name: "t3_mobile", remotes: {}, shared: {} },
-      hacks: {},
-      isRemote: false,
-      paths: {
-        hostEntry: hostEntryFile,
-        originalEntry: NodePath.join(projectRoot, "index.js"),
-        remoteEntry: NodePath.join(tmpDir, "remoteEntry.js"),
-        projectDir: projectRoot,
-        tmpDir,
-      },
-    });
+    const config = federatedConfig(virtualModules);
+    const resolve = config.resolver.resolveRequest;
     for (const platform of ["android", "ios"]) {
       const query = `?platform=${platform}&dev=true&hot=false&transform.engine=hermes&transform.bytecode=1`;
       const rewritten = config.server.rewriteRequestUrl(`/apps/mobile/index.ts.bundle${query}`);
@@ -190,6 +199,90 @@ describe("Expo federation development bundles", () => {
       expect(virtualModules.get(hostEntryFile)).toContain("import 'mf:async-require'");
     }
   });
+
+  it.each(["android", "ios"])(
+    "registers the %s HMR entry against the HTTP bundle graph even with hot=false",
+    async (platform) => {
+      const virtualModules = new Map();
+      const config = federatedConfig(virtualModules);
+      const originalUrl = `http://127.0.0.1:44035/apps/mobile/index.ts.bundle?platform=${platform}&dev=true&hot=false&transform.engine=hermes&x=a%2Fb`;
+      const resolveDependency = (originModulePath, dependency, selectedPlatform) =>
+        config.resolver.resolveRequest(
+          {
+            originModulePath,
+            resolveRequest: (_context, name) => {
+              throw new Error(`Unresolved Metro entry ${name} from ${originModulePath}`);
+            },
+          },
+          dependency.name,
+          selectedPlatform,
+        );
+      const revision = { id: "generated-host-revision", graph: { dependencies: new Map() } };
+      let graphId;
+      const bundler = {
+        getBundler: () => ({ getDependencyGraph: async () => ({ resolveDependency }) }),
+        getRevisionByGraphId: (requested) =>
+          requested === graphId ? Promise.resolve(revision) : undefined,
+        getRevision: () => Promise.resolve(revision),
+        updateGraph: async () => ({
+          revision,
+          delta: { added: new Map(), modified: new Map(), deleted: new Set(), reset: false },
+        }),
+        getDeltaBundler: () => ({ listen: () => () => {} }),
+      };
+      const rewrittenUrl = config.server.rewriteRequestUrl(originalUrl);
+      const options = splitBundleOptions(
+        parseBundleOptions(rewrittenUrl, new Set(config.resolver.platforms)),
+      );
+      const httpEntry = await Server.prototype._resolveRelativePath.call(
+        {
+          _config: config,
+          _bundler: bundler,
+          _resolveWatchFolderPrefix: Server.prototype._resolveWatchFolderPrefix,
+          _getServerRootDir: () => serverRoot,
+        },
+        options.entryFile,
+        {
+          relativeTo: "server",
+          resolverOptions: options.resolverOptions,
+          transformOptions: options.transformOptions,
+        },
+      );
+      expect(httpEntry).toBe(hostEntryFile);
+      graphId = getGraphId(httpEntry, options.transformOptions, {
+        resolverOptions: options.resolverOptions,
+        ...options.graphOptions,
+        unstable_allowRequireContext: config.transformer.unstable_allowRequireContext,
+      });
+      const hmr = new HmrServer(bundler, () => 0, config);
+      for (const entry of [originalUrl, rewrittenUrl]) {
+        virtualModules.clear();
+        const messages = [];
+        const send = (message) => messages.push(JSON.parse(message));
+        const client = await hmr.onClientConnect("ws://127.0.0.1:44035/hot", send);
+        try {
+          await hmr.onClientMessage(
+            client,
+            JSON.stringify({ type: "register-entrypoints", entryPoints: [entry] }),
+            send,
+          );
+          expect(messages.map((message) => message.type)).toEqual([
+            "update-start",
+            "update",
+            "update-done",
+            "bundle-registered",
+          ]);
+          expect(client.revisionIds).toEqual([revision.id]);
+          expect(virtualModules.get(hostEntryFile)).toContain("import 'mf:init-host'");
+        } finally {
+          hmr.onClientDisconnect(client);
+        }
+      }
+      expect(() =>
+        resolveDependency(`${serverRoot}/.`, { name: "./[metro-project]/unrelated" }, platform),
+      ).toThrow("Unresolved Metro entry ./[metro-project]/unrelated");
+    },
+  );
 
   it("preserves absolute origins, source maps, and unrelated federation chunk requests", () => {
     const { rewriteRequestUrl } = federatedConfig().server;

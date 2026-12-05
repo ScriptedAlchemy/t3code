@@ -68,6 +68,25 @@ export const reverseAndroidPorts = Effect.fn("session.reverseAndroidPorts")(func
   }
 });
 
+export const stopMetro = Effect.fn("session.stopMetro")((pid: number | undefined) =>
+  Effect.sync(() => {
+    if (pid === undefined) return;
+    try {
+      process.kill(-pid, "SIGTERM");
+    } catch (cause) {
+      // Metro can exit before its owning scope closes; keep the original startup failure.
+      if (
+        typeof cause !== "object" ||
+        cause === null ||
+        !("code" in cause) ||
+        cause.code !== "ESRCH"
+      ) {
+        throw cause;
+      }
+    }
+  }),
+);
+
 /** Metro with the behavior probe compiled in, stopped with its process group when the scope ends. */
 export const startMetro = Effect.fn("session.startMetro")(function* (input: {
   readonly host: string;
@@ -115,7 +134,7 @@ export const startMetro = Effect.fn("session.startMetro")(function* (input: {
         },
       ),
     ),
-    (child) => Effect.sync(() => child.pid !== undefined && process.kill(-child.pid, "SIGTERM")),
+    (child) => stopMetro(child.pid),
   );
   const metro = `http://${input.host}:${port}`;
   for (let attempt = 0; ; attempt++) {
