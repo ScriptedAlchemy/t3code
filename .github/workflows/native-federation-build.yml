@@ -68,14 +68,14 @@ jobs:
 
   ios-interactions:
     name: Actual T3 Code iOS interactions
-    # The same unsigned simulator toolchain used by mobile-showcase-screenshots.yml.
-    runs-on: blacksmith-12vcpu-macos-27
+    # GitHub's Apple silicon image supplies the native client's Xcode 27 toolchain.
+    runs-on: xcode-27
     timeout-minutes: 75
     env:
       APP_VARIANT: development
       CI: "1"
       EXPO_NO_DOTENV: "1"
-      NODE_OPTIONS: --max-old-space-size=8192
+      NODE_OPTIONS: --max-old-space-size=4096
       T3_NATIVE_CLIENT_CACHE: "off"
       T3_NATIVE_CLIENT_VERBOSE: "1"
     steps:
@@ -154,7 +154,7 @@ jobs:
   android-interactions:
     name: Actual T3 Code Android interactions
     # Reuses the account-free SDK/emulator recipe from mobile-showcase-screenshots.yml.
-    runs-on: blacksmith-16vcpu-ubuntu-2404
+    runs-on: ubuntu-24.04
     timeout-minutes: 90
     env:
       APP_VARIANT: development
@@ -204,7 +204,7 @@ jobs:
           arch: x86_64
           profile: pixel_7_pro
           avd-name: T3_Federation_Android
-          cores: 8
+          cores: 2
           ram-size: 4096M
           disable-animations: false
           script: |
