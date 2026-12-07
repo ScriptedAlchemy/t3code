@@ -1,6 +1,6 @@
-# Federated Grok provider pilot
+# Federated Grok Build provider pilot
 
-This opt-in experiment loads the existing Grok server driver and client definition from real Module Federation artifacts. Run it from an isolated development checkout with the repository's pinned toolchain; see [development setup](./00_development.md).
+This opt-in experiment loads the existing Grok Build server driver and client definition (provider ID: `cursor`) from real Module Federation artifacts. Run it from an isolated development checkout with the repository's pinned toolchain; see [development setup](./00_development.md).
 
 The host keeps its existing provider interfaces, instance scopes, settings, and transport. This coordinated build is a test of the loading boundary, not a compatibility promise for independently versioned plugins. Build the host and both remotes from the same revision.
 
@@ -9,14 +9,14 @@ The host keeps its existing provider interfaces, instance scopes, settings, and 
 Install dependencies with `vp install`, then build the two remote containers and stage the browser assets:
 
 ```sh
-vp run --filter @t3tools/provider-grok build:federation
-vp run --filter @t3tools/provider-grok stage:federation
+vp run --filter @t3tools/provider-cursor build:federation
+vp run --filter @t3tools/provider-cursor stage:federation
 ```
 
 In one terminal, serve the Node artifact. Keep this process running before starting T3:
 
 ```sh
-vp run --filter @t3tools/provider-grok serve:federation
+vp run --filter @t3tools/provider-cursor serve:federation
 ```
 
 The helper listens on `127.0.0.1:3101`. An optional positional port selects another port. It serves only the built Node artifact directory and stops with Ctrl-C.
@@ -38,11 +38,11 @@ vp run dev --home-dir /tmp/t3-federation-pilot
 
 Use a new directory name if that development home already contains data. Do not point this experiment at the live installed application's data directory. The web URL is printed by the development runner; the browser manifest resolves against that application's origin.
 
-Check the server's federated-Grok startup message and the browser's requests for `/federation/grok/mf-manifest.json`, its remote entry, and its chunks. In Settings, Grok should occupy its usual position and retain its existing configuration form. A real Grok conversation still requires the ordinary Grok CLI and authentication setup.
+Check the server's federated-Grok startup message and the browser's requests for `/federation/grok/mf-manifest.json`, its remote entry, and its chunks. In Settings, Grok should occupy its usual position and retain its existing configuration form. A real Grok conversation still requires ordinary Grok Build SDK authentication.
 
 ## Why there are two artifacts
 
-The Node container exposes `GrokDriver`; the browser container exposes `grokClient`. They have different targets and sharing requirements. The hosts use the runtime's `createInstance` and `loadRemote` APIs, while Rslib and the Module Federation build plugin produce the actual containers and manifests.
+The Node container exposes `CursorDriver`; the browser container exposes `cursorClient`. They have different targets and sharing requirements. The hosts use the runtime's `createInstance` and `loadRemote` APIs, while Rslib and the Module Federation build plugin produce the actual containers and manifests.
 
 The Node artifact must be available independently of T3's startup: serving it from an HTTP listener that T3 acquires only after loading providers would create a startup cycle. The browser artifact is copied under `apps/web/public/federation/grok` so the web app and Electron can request executable code from their own origin. Keep the complete generated subtree together; manifests and chunk paths are relative to it. Staged files are generated and ignored by Git.
 
@@ -58,7 +58,7 @@ To exercise failure handling, stop the artifact server and restart T3, or config
 
 ## Automated verification
 
-[The pilot workflow](../../.github/workflows/federated-provider-pilot.yml) has two jobs. The first typechecks the four affected packages one at a time, builds both artifacts, stages the browser subtree, runs the focused catalog, usage-retention and bootstrap tests, and loads both actual remotes. Its Node check validates the driver's default configuration and host service identity, constructs a disabled provider in an isolated scope, and resolves maintenance metadata through the remote's Node built-ins. Guards prevent CLI spawning and provider HTTP calls.
+[The pilot workflow](../../.github/workflows/federated-provider-pilot.yml) has two jobs. The first typechecks the four affected packages one at a time, builds both artifacts, stages the browser subtree, runs the focused catalog, usage-retention and bootstrap tests, and loads both actual remotes. Its Node check validates the driver's default configuration and host service identity, and checks that the disabled driver reaches the host in an isolated scope. Guards prevent SDK loading, session creation, CLI spawning, and provider HTTP calls.
 
 The second job uses the normal Linux release packager to build an unsigned application directory with its actual archive and native dependencies. It opens a copied historical database in an isolated home, checks browser manifest/entry/chunk delivery through `t3code://app` under the desktop CSP, opens the existing Grok settings form, and verifies successful catalog loading and provider construction in the bundled server's structured trace. A second launch points the Node loader at a missing manifest and verifies that the application still opens the seeded thread without constructing Grok. The browser artifact remains available in that case, exercising the pilot's independently configured sides. Screenshots and loading evidence are uploaded with the workflow run.
 

@@ -199,7 +199,7 @@ try {
       const dialog = page.getByRole("dialog", { name: "Add provider", exact: true });
       await dialog.waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
       step = "selecting the federated Grok client definition";
-      const grokOption = dialog.getByRole("radio", { name: "Grok", exact: true });
+      const grokOption = dialog.getByRole("radio", { name: "Grok Build", exact: true });
       if (!(await grokOption.isVisible())) {
         await dialog.getByRole("button", { name: "Show more", exact: true }).click();
       }
@@ -207,11 +207,9 @@ try {
       step = "opening the federated Grok settings form";
       await dialog.getByRole("button", { name: "Next", exact: true }).click();
       await dialog.getByRole("button", { name: "Next", exact: true }).click();
-      const binaryPath = dialog.getByRole("textbox", { name: "Binary path", exact: true });
-      await binaryPath.waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
-      if ((await binaryPath.getAttribute("placeholder")) !== "grok") {
-        throw new Error("The federated Grok settings schema did not reach the generic form.");
-      }
+      await dialog
+        .getByText("This driver has no required configuration. You can add the instance now.")
+        .waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
       if (
         failedRequests.length > 0 ||
         rendererErrors.some((error) => error.includes("Federated Grok client is unavailable"))
@@ -238,7 +236,7 @@ try {
         )
         .filter((record) => record.type === "effect-span");
       const catalogLoads = serverSpans.filter((span) => span.name === "ProviderDriverCatalog.load");
-      const grokCreations = serverSpans.filter((span) => span.name === "GrokDriver.create");
+      const grokCreations = serverSpans.filter((span) => span.name === "CursorDriver.create");
       const remoteDefects = serverSpans.filter(
         ({ exit }) =>
           exit._tag === "Failure" &&

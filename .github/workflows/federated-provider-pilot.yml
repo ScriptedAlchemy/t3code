@@ -34,7 +34,7 @@ on:
       - packages/client-runtime/package.json
       - packages/client-runtime/vite.config.ts
       - packages/client-runtime/src/providerClients*
-      - packages/provider-grok/**
+      - packages/provider-cursor/**
       - packages/provider-core/**
       - packages/provider-acp/**
       - packages/provider-testing/**
@@ -83,7 +83,7 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/scripts...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/scripts...
 
       - name: Typecheck the affected packages
         run: >-
@@ -91,14 +91,14 @@ jobs:
           --filter t3
           --filter @t3tools/web
           --filter @t3tools/client-runtime
-          --filter @t3tools/provider-grok
+          --filter @t3tools/provider-cursor
           typecheck --pretty false
 
       - name: Build the Node and browser remotes
-        run: vp run --filter @t3tools/provider-grok build:federation
+        run: vp run --filter @t3tools/provider-cursor build:federation
 
       - name: Stage the complete browser artifact subtree
-        working-directory: packages/provider-grok
+        working-directory: packages/provider-cursor
         run: node scripts/stage-federation.ts
 
       - name: Test server catalog, hydration, installation, and usage
@@ -162,7 +162,7 @@ jobs:
           trap 'exit 130' INT
           trap 'exit 143' TERM
 
-          node packages/provider-grok/scripts/serve-federation.ts 3101 >"$artifact_fifo" 2>&1 &
+          node packages/provider-cursor/scripts/serve-federation.ts 3101 >"$artifact_fifo" 2>&1 &
           artifact_pid=$!
           artifact_ready=false
           while IFS= read -r -t 30 artifact_line <&3; do
@@ -208,7 +208,7 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
 
       - name: Set up Rust for packaged native helpers
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
@@ -227,8 +227,8 @@ jobs:
 
       - name: Build and stage the federation artifacts
         run: |
-          vp run --filter @t3tools/provider-grok build:federation
-          node packages/provider-grok/scripts/stage-federation.ts
+          vp run --filter @t3tools/provider-cursor build:federation
+          node packages/provider-cursor/scripts/stage-federation.ts
 
       - name: Build the actual Linux application package
         run: >-
@@ -265,7 +265,7 @@ jobs:
           trap 'exit 130' INT
           trap 'exit 143' TERM
 
-          node packages/provider-grok/scripts/serve-federation.ts 3101 >"$artifact_fifo" 2>&1 &
+          node packages/provider-cursor/scripts/serve-federation.ts 3101 >"$artifact_fifo" 2>&1 &
           artifact_pid=$!
           artifact_ready=false
           while IFS= read -r -t 30 artifact_line <&3; do

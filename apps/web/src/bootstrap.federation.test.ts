@@ -46,8 +46,8 @@ async function setup(
   const original: CatalogEntry[] = clients.providerClients.definitions.map(
     ({ driverKind, label }) => [driverKind, label],
   );
-  const grok = clients.getProviderClient("grok")!;
-  const withoutGrok = original.filter(([kind]) => kind !== "grok");
+  const grok = clients.getProviderClient("cursor")!;
+  const withoutGrok = original.filter(([kind]) => kind !== "cursor");
   return {
     clients,
     original,
@@ -74,13 +74,13 @@ describe("federated provider bootstrap", () => {
 
     const { boot } = await import("./bootstrap");
     await Promise.race([started.promise, boot]);
-    remote.resolve({ grokClient: replacement });
+    remote.resolve({ cursorClient: replacement });
     await boot;
 
     expect(mocks.mainCatalog).toHaveBeenCalledExactlyOnceWith(
       harness.original.map(([kind, label]) => [
         kind,
-        kind === "grok" ? "Grok from the remote artifact" : label,
+        kind === "cursor" ? "Grok from the remote artifact" : label,
       ]),
     );
     expect(mocks.showBootError).not.toHaveBeenCalled();
@@ -98,7 +98,7 @@ describe("federated provider bootstrap", () => {
     ["malformed flags", { featured: "false" }],
   ] as const)("starts without Grok when a remote definition has %s", async (_name, fields) => {
     using harness = await setup();
-    mocks.loadRemote.mockResolvedValue({ grokClient: { ...harness.grok, ...fields } });
+    mocks.loadRemote.mockResolvedValue({ cursorClient: { ...harness.grok, ...fields } });
 
     const { boot } = await import("./bootstrap");
     await boot;
@@ -131,7 +131,7 @@ describe("federated provider bootstrap", () => {
   ])("resolves installed browser artifacts from %s", async (pageUrl, resolvedEntry) => {
     using harness = await setup("/federation/grok/mf-manifest.json", pageUrl);
     mocks.loadRemote.mockResolvedValue({
-      grokClient: { ...harness.grok, label: "Installed Grok" },
+      cursorClient: { ...harness.grok, label: "Installed Grok" },
     });
 
     const { boot } = await import("./bootstrap");
@@ -140,7 +140,7 @@ describe("federated provider bootstrap", () => {
     expect(mocks.createInstance).toHaveBeenCalledWith(
       expect.objectContaining({ remotes: [expect.objectContaining({ entry: resolvedEntry })] }),
     );
-    expect(harness.clients.getProviderClient("grok")?.label).toBe("Installed Grok");
+    expect(harness.clients.getProviderClient("cursor")?.label).toBe("Installed Grok");
   });
 
   it.each([
@@ -173,10 +173,10 @@ describe("federated provider bootstrap", () => {
       await boot;
       expect(mocks.mainCatalog).toHaveBeenCalledExactlyOnceWith(harness.withoutGrok);
 
-      remote.resolve({ grokClient: harness.grok });
+      remote.resolve({ cursorClient: harness.grok });
       await remote.promise;
 
-      expect(harness.clients.getProviderClient("grok")).toBeUndefined();
+      expect(harness.clients.getProviderClient("cursor")).toBeUndefined();
     } finally {
       vi.useRealTimers();
     }
@@ -189,6 +189,6 @@ describe("federated provider bootstrap", () => {
 
     expect(mocks.loadRemote).not.toHaveBeenCalled();
     expect(mocks.mainCatalog).toHaveBeenCalledExactlyOnceWith(harness.original);
-    expect(harness.clients.getProviderClient("grok")?.label).toBe("Grok");
+    expect(harness.clients.getProviderClient("cursor")?.label).toBe("Grok Build");
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "@effect/vitest";
 import { ProviderDriverKind } from "@t3tools/contracts";
-import { GrokDriver } from "@t3tools/provider-grok/server";
+import { CursorDriver } from "@t3tools/provider-cursor/server";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
@@ -14,7 +14,6 @@ const driverKinds = [
   "codex",
   "claudeAgent",
   "cursor",
-  "grok",
   "fx",
   "opencode",
   "antigravity",
@@ -23,23 +22,14 @@ const driverKinds = [
   "muse",
   "acpRegistry",
 ];
-const usageKinds = [
-  "claudeAgent",
-  "codex",
-  "grok",
-  "pi",
-  "opencode",
-  "muse",
-  "antigravity",
-  "cursor",
-];
+const usageKinds = ["claudeAgent", "codex", "pi", "opencode", "muse", "antigravity", "cursor"];
 
 function expectWithoutGrok(catalog: typeof ProviderDriverCatalog.Service) {
   expect(catalog.drivers.map((driver) => driver.driverKind)).toEqual(
-    driverKinds.filter((kind) => kind !== "grok"),
+    driverKinds.filter((kind) => kind !== "cursor"),
   );
   expect(catalog.usageDrivers.map((driver) => driver.driverKind)).toEqual(
-    usageKinds.filter((kind) => kind !== "grok"),
+    usageKinds.filter((kind) => kind !== "cursor"),
   );
 }
 
@@ -50,22 +40,22 @@ describe("ProviderDriverCatalog", () => {
       expect(catalog.drivers.map((driver) => driver.driverKind)).toEqual(driverKinds);
       expect(catalog.usageDrivers.map((driver) => driver.driverKind)).toEqual(usageKinds);
       expect(
-        catalog.drivers.find((driver) => driver.driverKind === "grok")?.metadata.displayName,
-      ).toBe("Grok");
+        catalog.drivers.find((driver) => driver.driverKind === "cursor")?.metadata.displayName,
+      ).toBe("Grok Build");
     }).pipe(Effect.provide(layer), Effect.provideService(HostProcess.Environment, {})),
   );
 
   it.effect("replaces the driver and usage reader at their independently ordered slots", () => {
     const remote = {
-      ...GrokDriver,
-      metadata: { ...GrokDriver.metadata, displayName: "Remote Grok" },
+      ...CursorDriver,
+      metadata: { ...CursorDriver.metadata, displayName: "Remote Grok" },
     };
     return Effect.gen(function* () {
       const catalog = yield* ProviderDriverCatalog;
       expect(catalog.drivers.map((driver) => driver.driverKind)).toEqual(driverKinds);
       expect(catalog.usageDrivers.map((driver) => driver.driverKind)).toEqual(usageKinds);
       for (const drivers of [catalog.drivers, catalog.usageDrivers]) {
-        expect(drivers.find((driver) => driver.driverKind === "grok")?.metadata.displayName).toBe(
+        expect(drivers.find((driver) => driver.driverKind === "cursor")?.metadata.displayName).toBe(
           "Remote Grok",
         );
       }
@@ -73,7 +63,7 @@ describe("ProviderDriverCatalog", () => {
       Effect.provide(
         layerFromRemote(entry, (requestedEntry) => {
           expect(requestedEntry).toBe(entry);
-          return Promise.resolve({ GrokDriver: remote });
+          return Promise.resolve({ CursorDriver: remote });
         }),
       ),
     );
@@ -97,14 +87,14 @@ describe("ProviderDriverCatalog", () => {
     ["null module", null],
     [
       "another driver's identifier",
-      { GrokDriver: { ...GrokDriver, driverKind: ProviderDriverKind.make("codex") } },
+      { CursorDriver: { ...CursorDriver, driverKind: ProviderDriverKind.make("codex") } },
     ],
-    ["missing factory", { GrokDriver: { ...GrokDriver, create: undefined } }],
-    ["invalid schema", { GrokDriver: { ...GrokDriver, configSchema: {} } }],
-    ["missing usage reader", { GrokDriver: { ...GrokDriver, usage: undefined } }],
+    ["missing factory", { CursorDriver: { ...CursorDriver, create: undefined } }],
+    ["invalid schema", { CursorDriver: { ...CursorDriver, configSchema: {} } }],
+    ["missing usage reader", { CursorDriver: { ...CursorDriver, usage: undefined } }],
     [
       "invalid defaults",
-      { GrokDriver: { ...GrokDriver, defaultConfig: () => ({ binaryPath: 42 }) } },
+      { CursorDriver: { ...CursorDriver, defaultConfig: () => ({ enabled: 42 }) } },
     ],
   ] as const)("rejects %s without restoring the bundled driver", ([, remote]) =>
     Effect.gen(function* () {
@@ -127,7 +117,7 @@ describe("ProviderDriverCatalog", () => {
       Effect.provide(
         layerFromRemote(remoteEntry, () => {
           loaded = true;
-          return Promise.resolve({ GrokDriver });
+          return Promise.resolve({ CursorDriver });
         }),
       ),
     );
@@ -141,15 +131,15 @@ describe("ProviderDriverCatalog", () => {
     Effect.gen(function* () {
       const catalog = yield* ProviderDriverCatalog;
       expect(
-        catalog.drivers.find((driver) => driver.driverKind === "grok")?.metadata.displayName,
+        catalog.drivers.find((driver) => driver.driverKind === "cursor")?.metadata.displayName,
       ).toBe("Remote Grok");
     }).pipe(
       Effect.provide(
         layerFromRemote(remoteEntry, () =>
           Promise.resolve({
-            GrokDriver: {
-              ...GrokDriver,
-              metadata: { ...GrokDriver.metadata, displayName: "Remote Grok" },
+            CursorDriver: {
+              ...CursorDriver,
+              metadata: { ...CursorDriver.metadata, displayName: "Remote Grok" },
             },
           }),
         ),

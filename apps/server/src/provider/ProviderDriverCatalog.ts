@@ -1,5 +1,5 @@
 import type { AnyProviderDriver } from "@t3tools/provider-core/server/driver";
-import type { GrokDriver } from "@t3tools/provider-grok/server";
+import type { CursorDriver } from "@t3tools/provider-cursor/server";
 import { isLocalLoopbackHost } from "@t3tools/shared/hostClassification";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
@@ -29,8 +29,8 @@ class FederatedProviderError extends Schema.TaggedError<FederatedProviderError>(
 
 const Callable = Schema.declare(Predicate.isFunction);
 const RemoteModule = Schema.Struct({
-  GrokDriver: Schema.Struct({
-    driverKind: Schema.Literal("grok"),
+  CursorDriver: Schema.Struct({
+    driverKind: Schema.Literal("cursor"),
     metadata: Schema.Struct({
       displayName: Schema.NonEmptyString,
       snapshotOmitsDisplayName: Schema.optional(Schema.Boolean),
@@ -41,15 +41,10 @@ const RemoteModule = Schema.Struct({
     defaultConfig: Callable,
     create: Callable,
     usage: Schema.Struct({
-      kind: Schema.Literal("transcripts"),
-      provider: Schema.Literal("grok"),
-      directories: Callable,
-      format: Schema.Struct({
-        selectFields: Schema.Record(Schema.String, Schema.Unknown),
-        usageMarkers: Schema.NonEmptyArray(Schema.String),
-        parseLine: Callable,
-        parseProjected: Callable,
-      }),
+      kind: Schema.Literal("scan"),
+      provider: Schema.Literal("cursor"),
+      rateModel: Callable,
+      scan: Callable,
     }),
   }),
 });
@@ -64,15 +59,15 @@ export class ProviderDriverCatalog extends Context.Reference<{
   defaultValue: () => ({ drivers: BUILT_IN_DRIVERS, usageDrivers: BUILT_IN_USAGE_DRIVERS }),
 }) {}
 
-export function replaceGrokDriver(
-  replacement: typeof GrokDriver | undefined,
+export function replaceGrokBuildDriver(
+  replacement: typeof CursorDriver | undefined,
 ): typeof ProviderDriverCatalog.Service {
   const replace = <Driver extends { readonly driverKind: string }>(
     drivers: ReadonlyArray<Driver>,
     selected: Driver | undefined,
   ): ReadonlyArray<Driver> =>
     drivers.flatMap((driver) => {
-      const resolved = driver.driverKind === "grok" ? selected : driver;
+      const resolved = driver.driverKind === "cursor" ? selected : driver;
       return resolved ? [resolved] : [];
     });
   return {
@@ -84,7 +79,7 @@ export function replaceGrokDriver(
 async function loadRemoteGrok(entry: string): Promise<unknown> {
   const [{ createInstance }, { grokNodeShares }] = await Promise.all([
     import("@module-federation/runtime"),
-    import("@t3tools/provider-grok/federation/nodeShares"),
+    import("@t3tools/provider-cursor/federation/nodeShares"),
   ]);
   const federation = createInstance({
     name: "t3_provider_host",
@@ -122,11 +117,11 @@ const load = Effect.fn("ProviderDriverCatalog.load")(function* (
     try: () => {
       decodeRemoteModule(remote);
       // The coordinated artifact uses the existing driver ABI; keep its original object and methods.
-      const { GrokDriver: driver } = remote as { GrokDriver: typeof GrokDriver };
+      const { CursorDriver: driver } = remote as { CursorDriver: typeof CursorDriver };
       // oxlint-disable-next-line t3code/no-inline-schema-compile -- This schema arrives from the remote and is compiled once during startup validation.
       return Schema.decodeEffect(driver.configSchema)(driver.defaultConfig()).pipe(
         Effect.mapError((cause) => new FederatedProviderError({ stage: "exports", cause })),
-        Effect.as(replaceGrokDriver(driver)),
+        Effect.as(replaceGrokBuildDriver(driver)),
       );
     },
     catch: (cause) => new FederatedProviderError({ stage: "exports", cause }),
@@ -144,7 +139,7 @@ export const layerFromRemote = (
       Effect.catch((error) =>
         Effect.logWarning("Configured Grok remote is unavailable; bundled Grok will not be used", {
           stage: error._tag === "FederatedProviderError" ? error.stage : "timeout",
-        }).pipe(Effect.as(replaceGrokDriver(undefined))),
+        }).pipe(Effect.as(replaceGrokBuildDriver(undefined))),
       ),
     ),
   );

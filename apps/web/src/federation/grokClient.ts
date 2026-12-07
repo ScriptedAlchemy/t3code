@@ -7,13 +7,13 @@ import type {
   ProviderClientDefinition,
   ProviderSettingsSchema,
 } from "@t3tools/provider-core/client";
-import { grokClientShares } from "@t3tools/provider-grok/federation/clientShares";
+import { grokClientShares } from "@t3tools/provider-cursor/federation/clientShares";
 import * as Schema from "effect/Schema";
 
 const IconFill = Schema.Struct({ light: Schema.String, dark: Schema.String });
 const isGrokClient = Schema.is(
   Schema.Struct({
-    driverKind: Schema.Literal("grok"),
+    driverKind: Schema.Literal("cursor"),
     label: Schema.NonEmptyString,
     settingsSchema: Schema.declare<ProviderSettingsSchema>(
       (value): value is ProviderSettingsSchema =>
@@ -92,16 +92,16 @@ export async function initializeFederatedGrokClient(entry: string) {
       shareStrategy: "loaded-first",
     });
     const remote = await Promise.race([
-      federation.loadRemote<{ readonly grokClient: ProviderClientDefinition }>(
+      federation.loadRemote<{ readonly cursorClient: ProviderClientDefinition }>(
         "t3_grok_web/provider",
       ),
       new Promise<never>((_, reject) => {
         timeout = setTimeout(() => reject(new Error("Grok client loading timed out.")), 10_000);
       }),
     ]);
-    const definition = remote?.grokClient;
+    const definition = remote?.cursorClient;
     if (!isGrokClient(definition) || definition.label.trim() === "") {
-      throw new Error("The Grok remote did not export a valid grokClient definition.");
+      throw new Error("The Grok remote did not export a valid cursorClient definition.");
     }
     replacement = definition;
   } catch (error) {
@@ -113,7 +113,7 @@ export async function initializeFederatedGrokClient(entry: string) {
   // A timed-out load may finish later, but only this awaited startup path publishes the catalog.
   initializeProviderClients(
     definitions.flatMap((definition) =>
-      definition.driverKind === "grok" ? (replacement ? [replacement] : []) : [definition],
+      definition.driverKind === "cursor" ? (replacement ? [replacement] : []) : [definition],
     ),
   );
 }
