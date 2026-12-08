@@ -18,8 +18,8 @@
     "@t3tools/plugin-composer-layout": "workspace:*",
     "@t3tools/plugin-draft-action": "workspace:*",
     "@t3tools/plugin-thread-context": "workspace:*",
+    "@t3tools/provider-cursor": "workspace:*",
     "@t3tools/provider-fixture": "workspace:*",
-    "@t3tools/provider-grok": "workspace:*",
     "@t3tools/provider-testing": "workspace:*",
     "@t3tools/shared": "workspace:*",
     "@t3tools/tailscale": "workspace:*",
@@ -37,7 +37,6 @@
     "@types/pngjs": "6.0.5",
     "esbuild": "0.28.2",
     "jszip": "3.10.1",
-    "postject": "1.0.0-alpha.6",
     "typescript-legacy": "npm:typescript@~6.0.3",
     "vite-plus": "catalog:"
   }
