@@ -96,12 +96,18 @@ export const FixtureDriver: ProviderDriver<FixtureSettings, ProviderHost.Provide
           ),
       },
       textGeneration: {
+        supportedOperations: [],
         generateTranscriptionPostProcessing: unsupportedGeneration,
         generateCommitMessage: unsupportedGeneration,
         generatePrContent: unsupportedGeneration,
         generateBranchName: unsupportedGeneration,
         generateThreadTitle: unsupportedGeneration,
         generateReviewGuide: unsupportedGeneration,
+        generateModelEvaluation: unsupportedGeneration,
+        generateKnowledgeCandidates: unsupportedGeneration,
+        generateConversationSummary: unsupportedGeneration,
+        checkFactStanding: unsupportedGeneration,
+        curateProjectMemory: unsupportedGeneration,
       },
     };
   }),
