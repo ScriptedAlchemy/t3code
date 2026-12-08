@@ -29,8 +29,8 @@ import * as Result from "effect/Result";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import migrateContextDeliveries from "../persistence/Migrations/124_FeatureContextDeliveries.ts";
-import migrateContextHistory from "../persistence/Migrations/130_FeatureContextHistory.ts";
+import migrateContextDeliveries from "../persistence/Migrations/137_FeatureContextDeliveries.ts";
+import migrateContextHistory from "../persistence/Migrations/143_FeatureContextHistory.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 
 const scope = {
