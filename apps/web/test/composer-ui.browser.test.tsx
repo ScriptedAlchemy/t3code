@@ -370,7 +370,9 @@ it("opens independent draft pages, searches their source, and retains thread sco
     }),
   );
   await expect.element(page.getByRole("heading", { name: "Draft validation guide" })).toBeVisible();
-  await expect.element(page.getByText("Thread " + thread.id)).toBeVisible();
+  await expect
+    .element(page.getByRole("paragraph").filter({ hasText: "Thread " + thread.id }))
+    .toBeVisible();
   await page.getByRole("button", { name: "Draft guide preferences", exact: true }).click();
   await vi.waitFor(() =>
     expect(router.state.location.pathname).toBe(
