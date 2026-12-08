@@ -75,13 +75,13 @@ function WorkspacePanelInstance(props: {
       JSON.stringify([
         props.scope,
         {
-          agent: gt("Agent"),
-          fileChange: gt("File change"),
-          fileSearch: gt("File search"),
-          webSearch: gt("Web search"),
-          command: gt("Command"),
-          tool: gt("Tool"),
-          checkpoint: gt("Checkpoint"),
+          agent: gt`Agent`,
+          fileChange: gt`File change`,
+          fileSearch: gt`File search`,
+          webSearch: gt`Web search`,
+          command: gt`Command`,
+          tool: gt`Tool`,
+          checkpoint: gt`Checkpoint`,
         },
       ]),
     ),
@@ -170,7 +170,7 @@ function WorkspacePanelInstance(props: {
             source: {
               kind: "snap-shot",
               capturedAt: capture.image.capturedAt,
-              appName: gt("Follow"),
+              appName: gt`Follow`,
               windowTitle: capture.observation.label,
               accessibleText: `${capture.observation.label}\n${observation.resource.environmentId} / ${observation.resource.threadId}`,
             },
@@ -182,7 +182,7 @@ function WorkspacePanelInstance(props: {
         }
         return { status: "completed" };
       }
-      const suffix = capture.truncated ? gt("Excerpt") : gt("Context");
+      const suffix = capture.truncated ? gt`Excerpt` : gt`Context`;
       const name = `${observation.resource.kind}-${suffix}.txt`;
       const body = `${capture.observation.label}\n${capture.observation.resource.environmentId} / ${capture.observation.resource.threadId}\n\n${capture.text}`;
       const file = new File([body], name, { type: "text/plain" });
@@ -202,7 +202,7 @@ function WorkspacePanelInstance(props: {
         ],
         { appendReference: true },
       );
-      return added.includes(id) ? { status: "completed" } : { status: "failed" };
+      return added.committedIds.includes(id) ? { status: "completed" } : { status: "failed" };
     },
   );
   const canOpenResource = (resource: WorkspaceResource) => {
@@ -349,27 +349,27 @@ function WorkspacePanelInstance(props: {
     parts: { ResourceView: WorkspaceResourceView, ActionButton: WorkspaceActionButton },
     actions: { attachObservation, openResource, canOpenResource },
     labels: {
-      agents: gt("Agents"),
-      activity: gt("Activity"),
-      follow: gt("Follow"),
-      following: gt("Following"),
-      pause: gt("Pause"),
-      paused: gt("Paused"),
-      resume: gt("Resume"),
-      pin: gt("Pin"),
-      pinned: gt("Pinned"),
-      unpin: gt("Unpin"),
-      attach: gt("Attach context"),
-      attached: gt("Attached to draft"),
-      attachUnavailable: gt("Context attachment unavailable"),
-      open: gt("Open"),
-      loading: gt("Loading…"),
-      unavailable: gt("Unavailable"),
-      disconnected: gt("Disconnected"),
-      waiting: gt("Waiting for activity"),
-      noTarget: gt("This activity has no resource to display"),
-      truncated: gt("Showing recent activity"),
-      newActivity: gt("New activity"),
+      agents: gt`Agents`,
+      activity: gt`Activity`,
+      follow: gt`Follow`,
+      following: gt`Following`,
+      pause: gt`Pause`,
+      paused: gt`Paused`,
+      resume: gt`Resume`,
+      pin: gt`Pin`,
+      pinned: gt`Pinned`,
+      unpin: gt`Unpin`,
+      attach: gt`Attach context`,
+      attached: gt`Attached to draft`,
+      attachUnavailable: gt`Context attachment unavailable`,
+      open: gt`Open`,
+      loading: gt`Loading…`,
+      unavailable: gt`Unavailable`,
+      disconnected: gt`Disconnected`,
+      waiting: gt`Waiting for activity`,
+      noTarget: gt`This activity has no resource to display`,
+      truncated: gt`Showing recent activity`,
+      newActivity: gt`New activity`,
     },
   };
   return (
