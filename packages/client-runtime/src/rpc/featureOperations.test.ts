@@ -111,7 +111,6 @@ const makeHarness = Effect.fn("FeatureOperationsTest.makeHarness")(function* (in
     connect: Effect.void,
     disconnect: Effect.void,
     retryNow: Effect.void,
-    setDiscoveredRoutes: () => Effect.void,
   });
   return { activeSession, supervisor };
 });
