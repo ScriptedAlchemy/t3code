@@ -225,11 +225,11 @@ const t3Home = NodePath.join(home, "t3");
 NodeFS.mkdirSync(NodePath.join(t3Home, "userdata"), { recursive: true });
 NodeFS.copyFileSync(FIXTURE_DB, NodePath.join(t3Home, "userdata/statev2.sqlite"));
 const seededAccounts = {
-  grok: {
-    driver: "grok",
-    displayName: "Grok work",
+  cursor: {
+    driver: "cursor",
+    displayName: "Grok Build work",
     enabled: false,
-    config: { binaryPath: "grok" },
+    config: { customModels: [] },
   },
   federation_fixture_work: {
     driver: "federationFixture",
@@ -438,9 +438,9 @@ try {
 
     if (checksFederation) {
       const providerName = checksFixture ? "fixture" : "grok";
-      const providerLabel = checksFixture ? "Federation fixture" : "Grok";
-      const accountName = checksFixture ? "Fixture work" : "Grok work";
-      const accountId = checksFixture ? "federation_fixture_work" : "grok";
+      const providerLabel = checksFixture ? "Federation fixture" : "Grok Build";
+      const accountName = checksFixture ? "Fixture work" : "Grok Build work";
+      const accountId = checksFixture ? "federation_fixture_work" : "cursor";
       const expectedAvailable = checksFixture
         ? !values["provider-release-mismatch"]
         : !values["grok-server-unavailable"];
@@ -972,7 +972,7 @@ try {
       const settings = page.getByRole("dialog", { name: "Settings", exact: true });
       await settings.waitFor({ state: "visible", timeout: STEP_TIMEOUT_MS });
       await settings.getByRole("button", { name: `Select ${accountName}`, exact: true }).click();
-      const fieldNames = checksFixture ? ["Endpoint", "Model", "Account note"] : ["Binary path"];
+      const fieldNames = checksFixture ? ["Endpoint", "Model", "Account note"] : [];
       if (expectedAvailable) {
         const expectedValues = checksFixture
           ? [
@@ -980,7 +980,7 @@ try {
               "saved-model",
               "Keep this account across plugin restarts.",
             ]
-          : ["grok"];
+          : [];
         for (const [index, name] of fieldNames.entries()) {
           const field = settings.getByRole("textbox", { name, exact: true });
           await field.waitFor({ state: "visible" });
@@ -1025,9 +1025,13 @@ try {
         await option.click();
         await dialog.getByRole("button", { name: "Next", exact: true }).click();
         await dialog.getByRole("button", { name: "Next", exact: true }).click();
-        await dialog
-          .getByRole("textbox", { name: fieldNames[0]!, exact: true })
-          .waitFor({ state: "visible" });
+        await (
+          checksFixture
+            ? dialog.getByRole("textbox", { name: fieldNames[0]!, exact: true })
+            : dialog.getByText(
+                "This driver has no required configuration. You can add the instance now.",
+              )
+        ).waitFor({ state: "visible" });
         await page.screenshot({ path: NodePath.join(artifactsDir, `${evidenceName}-add.png`) });
       } else {
         NodeAssert.equal(
@@ -1137,8 +1141,8 @@ try {
       const releaseLoads = serverSpans.filter(
         (span) => span.name === "ProviderPlugins.loadRelease",
       );
-      const targetCreation = checksFixture ? "FixtureDriver.create" : "GrokDriver.create";
-      const otherCreation = checksFixture ? "GrokDriver.create" : "FixtureDriver.create";
+      const targetCreation = checksFixture ? "FixtureDriver.create" : "CursorDriver.create";
+      const otherCreation = checksFixture ? "CursorDriver.create" : "FixtureDriver.create";
       const creations = serverSpans.filter((span) => span.name === targetCreation);
       const otherCreations = serverSpans.filter((span) => span.name === otherCreation);
       const remoteDefects = serverSpans.filter(

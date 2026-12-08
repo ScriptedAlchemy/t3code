@@ -5,6 +5,7 @@ import * as ReactRouter from "@tanstack/react-router";
 import * as GtReact from "gt-react";
 import { describe, expect, it } from "vite-plus/test";
 
+import remotePackageJson from "../../../../packages/plugin-host-context/package.json" with { type: "json" };
 import { uiClientShares } from "./uiShares";
 
 // Mirrors the consume record a generated remoteEntry passes for `import: false`: the remote owns
@@ -33,7 +34,9 @@ describe("host context shares", () => {
         strictVersion: true,
       });
       expect(uiClientShares[key]?.version).toBe(
-        key === "@tanstack/react-router" ? reactRouterPackageJson.version : "11.4.18",
+        key === "@tanstack/react-router"
+          ? reactRouterPackageJson.version
+          : remotePackageJson.dependencies["gt-react"],
       );
     },
   );
