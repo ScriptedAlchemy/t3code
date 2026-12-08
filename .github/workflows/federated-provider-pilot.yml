@@ -51,12 +51,12 @@ on:
       - apps/server/src/ws.test.ts
       - apps/server/src/plugins/**
       - apps/server/src/persistence/Migrations.ts
-      - apps/server/src/persistence/Migrations/121_FeaturePluginState.ts
-      - apps/server/src/persistence/Migrations/122_FeatureDomainTransactions.ts
-      - apps/server/src/persistence/Migrations/123_FeatureFinalizationContributions.ts
-      - apps/server/src/persistence/Migrations/124_FeatureContextDeliveries.ts
-      - apps/server/src/persistence/Migrations/125_ThreadPolicyBindings*
-      - apps/server/src/persistence/Migrations/126_ThreadPolicyCommands*
+      - apps/server/src/persistence/Migrations/134_FeaturePluginState.ts
+      - apps/server/src/persistence/Migrations/135_FeatureDomainTransactions.ts
+      - apps/server/src/persistence/Migrations/136_FeatureFinalizationContributions.ts
+      - apps/server/src/persistence/Migrations/137_FeatureContextDeliveries.ts
+      - apps/server/src/persistence/Migrations/138_ThreadPolicyBindings*
+      - apps/server/src/persistence/Migrations/139_ThreadPolicyCommands*
       - apps/server/src/persistence/Migrations/140_ThreadPolicyContinuations*
       - apps/server/src/persistence/OrchestrationCommandReceipts*
       - apps/server/src/orchestration-v2/CommandReceiptStore*
@@ -289,7 +289,7 @@ jobs:
           src/orchestration-v2/UserFacingErrors.test.ts
           src/mcp/threadAccess.test.ts
           src/relay/AgentAwarenessRelay.test.ts
-          src/persistence/Migrations/125_ThreadPolicyBindings.test.ts
+          src/persistence/Migrations/138_ThreadPolicyBindings.test.ts
           src/orchestration-v2/ProviderTurnStartService.test.ts
           src/orchestration-v2/ProviderTurnControlService.test.ts
           src/orchestration-v2/ContextHandoffDelivery.test.ts

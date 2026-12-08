@@ -12,7 +12,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("138_ThreadPolicyBind
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* runMigrations({ toMigrationInclusive: 124 });
+        yield* runMigrations({ toMigrationInclusive: 137 });
         const selected = {
           kind: { pluginId: "fixture.workflow", localId: "review", contractVersion: "1" },
           configVersion: 2,
@@ -32,7 +32,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("138_ThreadPolicyBind
             '2026-11-29T00:00:00.000Z', '2026-11-30T00:00:00.000Z', ${deletedAt}, ${JSON.stringify(payload)})
         `;
         }
-        yield* runMigrations();
+        yield* runMigrations({ toMigrationInclusive: 138 });
         const rows = yield* sql<{ thread_id: string; binding_json: string }>`
         SELECT thread_id, json_extract(payload_json, '$.policyBinding') AS binding_json
         FROM orchestration_v2_projection_threads ORDER BY thread_id
