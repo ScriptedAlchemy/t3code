@@ -183,6 +183,7 @@ function HostSourcePreview(props: ReadOnlySourcePreviewProps) {
     <div
       ref={wrapper}
       className="contents"
+      aria-keyshortcuts="Space Shift+Space"
       onCopy={copySelection}
       onKeyDown={selectAllSource}
       onPointerDown={(event) => {
