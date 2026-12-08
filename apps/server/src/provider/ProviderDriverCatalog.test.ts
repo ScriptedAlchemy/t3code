@@ -11,7 +11,6 @@ const driverKinds = [
   "codex",
   "claudeAgent",
   "cursor",
-  "grok",
   "fx",
   "opencode",
   "antigravity",
@@ -20,16 +19,7 @@ const driverKinds = [
   "muse",
   "acpRegistry",
 ];
-const usageKinds = [
-  "claudeAgent",
-  "codex",
-  "grok",
-  "pi",
-  "opencode",
-  "muse",
-  "antigravity",
-  "cursor",
-];
+const usageKinds = ["claudeAgent", "codex", "pi", "opencode", "muse", "antigravity", "cursor"];
 
 describe("ProviderDriverCatalog", () => {
   it.effect("keeps the built-in catalogs when federation is not configured", () =>
@@ -38,8 +28,8 @@ describe("ProviderDriverCatalog", () => {
       expect(catalog.drivers.map((driver) => driver.driverKind)).toEqual(driverKinds);
       expect(catalog.usageDrivers.map((driver) => driver.driverKind)).toEqual(usageKinds);
       expect(
-        catalog.drivers.find((driver) => driver.driverKind === "grok")?.metadata.displayName,
-      ).toBe("Grok");
+        catalog.drivers.find((driver) => driver.driverKind === "cursor")?.metadata.displayName,
+      ).toBe("Grok Build");
     }).pipe(
       Effect.provide(
         layer.pipe(

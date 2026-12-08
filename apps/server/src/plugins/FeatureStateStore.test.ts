@@ -20,7 +20,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import effectPackageJson from "effect/package.json" with { type: "json" };
 
-import migrateFeatureState from "../persistence/Migrations/121_FeaturePluginState.ts";
+import migrateFeatureState from "../persistence/Migrations/134_FeaturePluginState.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 
 const initial = {
