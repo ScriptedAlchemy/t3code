@@ -43,6 +43,7 @@ vi.mock(import("~/previewStateStore"), async (original) => ({
   useThreadPreviewState: () => ({
     snapshot: state.preview,
     sessions: state.preview ? { [state.preview.tabId]: state.preview } : {},
+    closingTabIds: new Set<string>(),
     suppressedTabIds: new Set<string>(),
     activeTabId: state.preview?.tabId ?? null,
     desktopOverlay: null,

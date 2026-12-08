@@ -124,10 +124,8 @@ function EnvironmentSecretProviders({
         ) : null}
         {entries.length === 0 ? (
           <SettingsRow
-            title={gt("No secret providers configured.")}
-            description={gt(
-              "Add an available secret provider, then pick it as the source of a provider variable.",
-            )}
+            title={gt`No secret providers configured.`}
+            description={gt`Add an available secret provider, then pick it as the source of a provider variable.`}
           />
         ) : (
           entries.map(([id, config]) => {
@@ -153,18 +151,16 @@ function EnvironmentSecretProviders({
                           <span>·</span>
                           <RedactedSensitiveText
                             value={details}
-                            ariaLabel={gt("Toggle account visibility")}
-                            revealTooltip={gt("Click to reveal account")}
-                            hideTooltip={gt("Click to hide account")}
+                            ariaLabel={gt`Toggle account visibility`}
+                            revealTooltip={gt`Click to reveal account`}
+                            hideTooltip={gt`Click to hide account`}
                             className="max-w-full truncate"
                           />
                         </>
                       ) : null}
                     </span>
                   ) : (
-                    gt("{label} is unavailable. Saved configuration and references are retained.", {
-                      label: descriptor?.label ?? config.kind,
-                    })
+                    gt`${{ label: descriptor?.label ?? config.kind }} is unavailable. Saved configuration and references are retained.`
                   )
                 }
                 control={
