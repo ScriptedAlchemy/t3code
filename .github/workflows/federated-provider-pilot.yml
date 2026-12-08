@@ -334,11 +334,11 @@ jobs:
       - name: Build the Node and browser remotes
         run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/secret-provider-lastpass --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress --filter @t3tools/plugin-host-context --filter @t3tools/plugin-pr-lens build:federation
 
-      - name: Check out the previous installed-artifact host
+      - name: Check out the previous host with the same plugin ABI
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           repository: ${{ github.repository }}
-          ref: 31d6050fce1305822c860194b7802d2494820704
+          ref: a692e772b0ed034859bb16ad0dfe98b091d13112
           path: .trusted
           sparse-checkout: |
             /*

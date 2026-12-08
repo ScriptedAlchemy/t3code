@@ -3434,8 +3434,9 @@ export const verifyWindowsPackagedRuntime = Effect.fn(
   yield* verifyPackagedBundleIsSelfContained({ asarPath, verbose: input.verbose });
 });
 
-// The native afterPack hook emits one V8 bytecode file per warmed server module.
-const MAX_WINDOWS_CACHE_MODULES = 64;
+// The refreshed bundle warms 90 server modules. Bound this separately from ordinary payload
+// files, while requiring each cached module to exist in server.asar.
+const MAX_WINDOWS_CACHE_MODULES = 128;
 const decodeWindowsCacheManifest = Schema.decodeSync(
   Schema.fromJsonString(
     Schema.Struct({
@@ -3470,7 +3471,9 @@ const countWindowsCacheFiles = Effect.fn("desktopArtifact.countWindowsCacheFiles
         files.length > MAX_WINDOWS_CACHE_MODULES + 1 ||
         files.some((file) => !file.isFile())
       ) {
-        throw new Error("Expected a flat cache with at most 64 bytecode files and one manifest.");
+        throw new Error(
+          `Expected a flat cache with at most ${MAX_WINDOWS_CACHE_MODULES} bytecode files and one manifest.`,
+        );
       }
       const manifest = decodeWindowsCacheManifest(
         await NodeFSP.readFile(path.join(cache, "manifest.json"), "utf8"),
