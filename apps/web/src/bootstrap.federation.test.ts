@@ -38,11 +38,11 @@ async function setup() {
   const original: CatalogEntry[] = clients.providerClients.definitions.map(
     ({ driverKind, label }) => [driverKind, label],
   );
-  const grok = clients.getProviderClient("grok")!;
+  const grokBuild = clients.getProviderClient("cursor")!;
   return {
     clients,
     original,
-    grok,
+    grokBuild,
     [Symbol.dispose]() {
       error.mockRestore();
       vi.unstubAllGlobals();
@@ -58,7 +58,7 @@ describe("federated provider bootstrap", () => {
     const started = Promise.withResolvers<void>();
     const remote = Promise.withResolvers<unknown>();
     const definition = {
-      ...harness.grok,
+      ...harness.grokBuild,
       driverKind: "bootstrapFixture",
       label: "Bootstrap fixture",
     };
@@ -110,6 +110,6 @@ describe("federated provider bootstrap", () => {
 
     expect(mocks.loadRemote).not.toHaveBeenCalled();
     expect(mocks.mainCatalog).toHaveBeenCalledExactlyOnceWith(harness.original);
-    expect(harness.clients.getProviderClient("grok")?.label).toBe("Grok");
+    expect(harness.clients.getProviderClient("cursor")?.label).toBe("Grok Build");
   });
 });

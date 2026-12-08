@@ -162,13 +162,15 @@ describe("provider client releases", () => {
     const selected: ProviderPluginRelease = {
       ...release,
       pluginId: "t3/builtin",
-      providers: [{ localId: "grok", driverKind: ProviderDriverKind.make("grok"), driverOrder: 3 }],
+      providers: [
+        { localId: "cursor", driverKind: ProviderDriverKind.make("cursor"), driverOrder: 2 },
+      ],
     };
     await initializeFederatedProviderClients(selectionFor(selected), async () => {
       throw new Error("Artifact unavailable");
     });
     expect(providerClients.definitions).toEqual(
-      harness.original.definitions.filter(({ driverKind }) => driverKind !== "grok"),
+      harness.original.definitions.filter(({ driverKind }) => driverKind !== "cursor"),
     );
     expect(getProviderPluginClients()[0]!.available).toBe(false);
   });
