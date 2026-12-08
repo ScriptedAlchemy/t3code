@@ -95,6 +95,7 @@ const WINDOWS_PAYLOAD_FIXTURE_VERSION = "1.2.3";
 const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(function* (input: {
   readonly copyUnpackedNatives: boolean;
   readonly serverEntrySource?: string;
+  readonly extraServerModules?: number;
   readonly wslRuntime?: "valid" | "loose-server-tree" | "missing-pty" | "bad-digest";
   readonly targetArch?: "x64" | "arm64";
   readonly ptyPrebuildArch?: "x64" | "arm64";
@@ -111,6 +112,12 @@ const makeWindowsPayloadFixture = Effect.fn("test.makeWindowsPayloadFixture")(fu
   yield* fs.makeDirectory(path.dirname(nativePath), { recursive: true });
   yield* fs.writeFileString(serverEntryPath, input.serverEntrySource ?? "console.log('server');\n");
   yield* fs.writeFileString(nativePath, "MZ native-binary");
+  for (let index = 0; index < (input.extraServerModules ?? 0); index++) {
+    yield* fs.writeFileString(
+      path.join(path.dirname(serverEntryPath), `warmed-${String(index)}.mjs`),
+      "export const warmed = true;\n",
+    );
+  }
 
   const generatedAsarPath = path.join(tempDir, WINDOWS_SERVER_ASAR_RESOURCE);
   yield* packWindowsServerAsar({ sourceDir, asarPath: generatedAsarPath, arch: "x64" });
@@ -801,7 +808,10 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
       Effect.gen(function* () {
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const fixture = yield* makeWindowsPayloadFixture({ copyUnpackedNatives: true });
+        const fixture = yield* makeWindowsPayloadFixture({
+          copyUnpackedNatives: true,
+          extraServerModules: scenario === "valid" ? 127 : 0,
+        });
         const input = {
           stageDistDir: fixture.stageDistDir,
           appExecutableName: fixture.appExecutableName,
@@ -820,27 +830,38 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
         if (scenario === "unsafe-module") entry.module = "server.asar/apps/server/dist/../bin.mjs";
         if (scenario === "unsafe-blob") entry.file = "../12345678";
         if (scenario === "absent-module") entry.module = "server.asar/apps/server/dist/missing.mjs";
+        const warmed = scenario === "valid" ? 128 : 1;
+        const entries = [
+          entry,
+          ...Array.from({ length: warmed - 1 }, (_, index) => ({
+            module: `server.asar/apps/server/dist/warmed-${String(index)}.mjs`,
+            file: (index + 1).toString(16).padStart(8, "0"),
+          })),
+        ];
         yield* fs.writeFileString(
           path.join(cache, "manifest.json"),
           yield* encodeFixtureCacheManifest({
             format: 1,
             runtime: "44.0.0-v24.0.0-win32-x64-1",
-            entries: [entry],
+            entries,
           }),
         );
-        if (scenario !== "missing")
+        if (scenario === "valid")
+          for (const cached of entries)
+            yield* fs.writeFileString(path.join(cache, cached.file), "fixture bytecode");
+        if (scenario !== "missing" && scenario !== "valid")
           yield* fs.writeFileString(path.join(cache, "12345678"), "fixture bytecode");
         if (scenario === "unlisted")
           yield* fs.writeFileString(path.join(cache, "12345679"), "undeclared");
         if (scenario === "over-budget")
-          for (let i = 0; i < 64; i++)
+          for (let i = 0; i < 128; i++)
             yield* fs.writeFileString(
               path.join(cache, i.toString(16).padStart(8, "0")),
               "overflow",
             );
         if (scenario === "valid") {
           const result = yield* validate(baseline.fileCount);
-          assert.equal(result.fileCount, baseline.fileCount + 2);
+          assert.equal(result.fileCount, baseline.fileCount + warmed + 1);
           yield* fs.writeFileString(path.join(fixture.packagedAppDir, "extra.dat"), "ordinary");
           const failure = yield* validate(baseline.fileCount).pipe(Effect.flip);
           assert.instanceOf(failure, WindowsPackagedPayloadValidationError);
@@ -850,7 +871,7 @@ it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
           assert.instanceOf(failure, WindowsPackagedPayloadValidationError);
           assert.equal(failure.reason, "compile-cache-invalid");
           if (scenario === "over-budget")
-            assert.include(failure.message, "at most 64 bytecode files");
+            assert.include(failure.message, "at most 128 bytecode files");
         }
       }).pipe(Effect.scoped),
   );
