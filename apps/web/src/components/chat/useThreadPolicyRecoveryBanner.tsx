@@ -78,10 +78,10 @@ export function useThreadPolicyRecoveryBanner(
     group: "attention",
     icon: <ShieldAlertIcon />,
     title: unavailable
-      ? gt("This thread's policy is unavailable", {
-          $context: "banner title; the thread's selected policy plugin cannot load",
-        })
-      : gt("Policy reset awaiting confirmation"),
+      ? gt({
+          context: "banner title; the thread's selected policy plugin cannot load",
+        })`This thread's policy is unavailable`
+      : gt`Policy reset awaiting confirmation`,
     ...(unavailable
       ? {
           description: (
@@ -95,8 +95,8 @@ export function useThreadPolicyRecoveryBanner(
     actions: (
       <Button size="xs" variant="ghost" disabled={busy || !canOperate} onClick={handleRecover}>
         {pending === null
-          ? gt("Reset to chat policy", { $context: "button; rebinds the thread to chat" })
-          : gt("Retry policy reset", { $context: "button; retries an unconfirmed rebind" })}
+          ? gt({ context: "button; rebinds the thread to chat" })`Reset to chat policy`
+          : gt({ context: "button; retries an unconfirmed rebind" })`Retry policy reset`}
       </Button>
     ),
   };
