@@ -13,7 +13,7 @@ import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 
-import migrateDomain from "../persistence/Migrations/122_FeatureDomainTransactions.ts";
+import migrateDomain from "../persistence/Migrations/135_FeatureDomainTransactions.ts";
 import * as DomainStore from "./DomainStore.ts";
 
 const identity = {
