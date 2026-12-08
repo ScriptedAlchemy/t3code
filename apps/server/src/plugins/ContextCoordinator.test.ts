@@ -31,9 +31,9 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import migrateContextDeliveries from "../persistence/Migrations/124_FeatureContextDeliveries.ts";
-import migrateContextHistory from "../persistence/Migrations/130_FeatureContextHistory.ts";
-import migrateDomain from "../persistence/Migrations/122_FeatureDomainTransactions.ts";
+import migrateContextDeliveries from "../persistence/Migrations/137_FeatureContextDeliveries.ts";
+import migrateDomain from "../persistence/Migrations/135_FeatureDomainTransactions.ts";
+import migrateContextHistory from "../persistence/Migrations/143_FeatureContextHistory.ts";
 import * as ContextCoordinator from "./ContextCoordinator.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import * as ContextRegistry from "./ContextRegistry.ts";

@@ -146,7 +146,7 @@ function FileResource(
   if (!held)
     return (
       <ResourceNotice>
-        {query.isPending ? gt("Loading file…") : (query.error ?? gt("File unavailable"))}
+        {query.isPending ? gt`Loading file…` : (query.error ?? gt`File unavailable`)}
       </ResourceNotice>
     );
   return (
@@ -159,7 +159,7 @@ function FileResource(
       <WorkspaceSourceSnapshot
         {...props}
         name={props.resource.path}
-        label={gt("Workspace file snapshot: {path}", { path: props.resource.path })}
+        label={gt`Workspace file snapshot: ${{ path: props.resource.path }}`}
         snapshot={held}
       />
     </>
@@ -174,7 +174,7 @@ function CommandResource(
 ) {
   const gt = useGT();
   const streaming = useCommandOutputStreaming(props.resource.environmentId as EnvironmentId);
-  const label = gt("Command output");
+  const label = gt`Command output`;
   if (!streaming) {
     return <LegacyCommandResource {...props} label={label} />;
   }
@@ -226,7 +226,7 @@ function DiffResource(
     <WorkspaceSourceSnapshot
       {...props}
       name={`${held.name}.diff`}
-      label={gt("Recorded change: {path}", { path: held.name })}
+      label={gt`Recorded change: ${{ path: held.name }}`}
       snapshot={held}
     />
   );
@@ -332,7 +332,7 @@ function BrowserResource(
     return (
       <BrowserStreamResource
         {...props}
-        label={gt("Browser frame: {url}", { url })}
+        label={gt`Browser frame: ${{ url }}`}
         serverEpoch={state.serverEpoch}
         available={session !== undefined}
       />
@@ -415,7 +415,7 @@ function DeviceResource(
       <WorkspaceMediaView
         key={known.openedAt}
         {...props}
-        label={gt("Device frame: {name}", { name: props.resource.name })}
+        label={gt`Device frame: ${{ name: props.resource.name }}`}
         sourceKey={JSON.stringify([session !== undefined, access, host?.kind])}
         source={
           session && access
@@ -466,7 +466,7 @@ function ReferenceResource(
     resource.kind === "pull-request" ? `${resource.repository} #${resource.number}` : null;
   useObservation(
     props,
-    resource.kind === "pull-request" ? gt("Pull request") : gt("URL"),
+    resource.kind === "pull-request" ? gt`Pull request` : gt`URL`,
     { text: reference ? `${reference}\n${resource.url}` : resource.url, truncated: false },
     null,
   );
@@ -572,7 +572,7 @@ export function WorkspaceResourceView(props: WorkspaceResourceViewProps) {
       </ResourceNotice>
     );
   } else if (props.resource.kind === "file" && !host.canReadFiles) {
-    content = <ResourceNotice>{gt("File unavailable")}</ResourceNotice>;
+    content = <ResourceNotice>{gt`File unavailable`}</ResourceNotice>;
   } else if (
     (props.resource.kind === "preview" || props.resource.kind === "device") &&
     !host.canReadScreens

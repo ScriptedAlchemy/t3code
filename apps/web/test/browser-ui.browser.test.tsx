@@ -133,6 +133,7 @@ const initialSession: PreviewSessionSnapshot = {
   updatedAt: "2026-12-01T00:00:00.000Z",
 };
 const desktop: DesktopPreviewOverlay = {
+  viewerSize: null,
   hasWebContents: true,
   navStatus: initialSession.navStatus,
   canGoBack: true,

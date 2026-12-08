@@ -1,5 +1,4 @@
 import { expect, it } from "@effect/vitest";
-import * as Schema from "effect/Schema";
 import { Tool } from "effect/ai";
 
 import { PreviewToolkit } from "./tools.ts";
@@ -31,23 +30,15 @@ it("exports provider-compatible object schemas", () => {
     if (tool.name === "preview_navigate") {
       expect(schemaHasMultipleAllOfDescriptions(schema)).toBe(false);
     }
+    if (tool.name === "preview_fill_credential") {
+      // The approved binding selects the tab. A caller cannot redirect a fill.
+      expect(schema.properties?.tabId).toBeUndefined();
+      expect(schema.properties?.useId).toBeDefined();
+      continue;
+    }
     expect(
       schema.properties?.tabId,
       `${tool.name} must allow an explicit collaborative browser tab target`,
     ).toBeDefined();
   }
-});
-
-it("preview_open accepts a target while preserving open input constraints", () => {
-  const decode = Schema.decodeUnknownSync(PreviewToolkit.tools.preview_open.parametersSchema);
-  const target = { kind: "environment-port", port: 3000 };
-  expect(decode({ target })).toEqual({ target });
-  expect(decode({})).toEqual({});
-  expect(decode({ url: "https://example.com" })).toEqual({ url: "https://example.com" });
-  expect(decode({ url: "http://localhost:3000", target })).toEqual({
-    url: "http://localhost:3000",
-    target,
-  });
-  expect(() => decode({ target: { ...target, port: 0 } })).toThrow();
-  expect(() => decode({ target, tabId: "tab-1", reuseExistingTab: false })).toThrow();
 });

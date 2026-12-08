@@ -1,3 +1,7 @@
+import * as CursorAgentSdk from "@t3tools/provider-cursor/server/CursorAgentSdk";
+import * as CursorSdk from "@t3tools/provider-cursor/server/CursorSdk";
+import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsageAccounts";
+import * as CursorSdkLoader from "@t3tools/provider-cursor/server/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
@@ -80,6 +84,10 @@ const providerNodeModules = {
   "@t3tools/shared/shell": Shell,
   "effect-acp/client": EffectAcpClient,
   "effect-acp/protocol": EffectAcpProtocol,
+  "@t3tools/provider-cursor/server/CursorAgentSdk": CursorAgentSdk,
+  "@t3tools/provider-cursor/server/CursorSdk": CursorSdk,
+  "@t3tools/provider-cursor/server/CursorUsageAccounts": CursorUsageAccounts,
+  "@t3tools/provider-cursor/server/sdk": CursorSdkLoader,
   "effect/Array": EffectArray,
   "effect/Cache": Cache,
   "effect/Cause": Cause,

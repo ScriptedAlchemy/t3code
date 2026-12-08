@@ -44,24 +44,24 @@ export function PluginPreviewView({
   );
   const status =
     session?.status === "ended" || image.status === "ended"
-      ? gt("Session ended")
+      ? gt`Session ended`
       : session === null || session?.status === "unavailable"
-        ? gt("Preview unavailable")
+        ? gt`Preview unavailable`
         : paused
-          ? gt("Viewing paused")
+          ? gt`Viewing paused`
           : image.status === "forbidden"
-            ? gt("Preview access denied")
+            ? gt`Preview access denied`
             : image.status === "capture-failed"
-              ? gt("Unable to capture preview")
+              ? gt`Unable to capture preview`
               : image.status === "disconnected"
                 ? image.url === null
-                  ? gt("Preview disconnected")
-                  : gt("Disconnected: last known image")
+                  ? gt`Preview disconnected`
+                  : gt`Disconnected: last known image`
                 : image.url !== null && image.url === failedUrl
-                  ? gt("Unable to display preview")
+                  ? gt`Unable to display preview`
                   : image.observation === null
-                    ? gt("Connecting...")
-                    : gt("Current observation");
+                    ? gt`Connecting...`
+                    : gt`Current observation`;
   const stopSession = async () => {
     setStopping(true);
     await stop({
@@ -77,14 +77,14 @@ export function PluginPreviewView({
   };
   return (
     <section
-      aria-label={session?.target.title ?? gt("Plugin preview")}
+      aria-label={session?.target.title ?? gt`Plugin preview`}
       className="flex size-full min-h-0 flex-col bg-background"
     >
       <div className="relative flex min-h-0 flex-1 items-center justify-center overflow-hidden bg-muted/30">
         {image.url !== null && image.url !== failedUrl ? (
           <img
             src={image.url}
-            alt={session?.target.title ?? gt("Preview")}
+            alt={session?.target.title ?? gt`Preview`}
             className="size-full object-contain"
             onError={() => setFailedUrl(image.url)}
           />
@@ -95,7 +95,7 @@ export function PluginPreviewView({
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-t px-2 py-1.5">
         <div className="min-w-0 flex-1 text-xs">
           <div className="truncate font-medium">
-            {session?.previewTitle ?? gt("Plugin preview")}
+            {session?.previewTitle ?? gt`Plugin preview`}
             {session ? ` · ${session.target.executionHostId} · ${session.target.title}` : ""}
           </div>
           <div className="text-muted-foreground" role="status">
@@ -111,7 +111,7 @@ export function PluginPreviewView({
           disabled={session?.status !== "active"}
           onClick={() => setPaused(!paused)}
         >
-          {paused ? gt("Resume viewing") : gt("Pause viewing")}
+          {paused ? gt`Resume viewing` : gt`Pause viewing`}
         </Button>
         <Button
           size="xs"
@@ -119,7 +119,7 @@ export function PluginPreviewView({
           disabled={!canStop || stopping || session == null || session.status === "ended"}
           onClick={() => void stopSession()}
         >
-          {gt("Stop")}
+          {gt`Stop`}
         </Button>
       </div>
     </section>
@@ -152,7 +152,7 @@ export function PluginPreviewPanel({
   return (
     <section
       className="flex min-h-0 flex-1 flex-col gap-3 overflow-auto p-4"
-      aria-label={gt("Preview sessions")}
+      aria-label={gt`Preview sessions`}
     >
       <h2 className="text-sm font-medium">
         <T>Preview sessions</T>
@@ -172,10 +172,10 @@ export function PluginPreviewPanel({
               <div className="text-xs text-muted-foreground">
                 {session.previewTitle} · {session.target.executionHostId} ·{" "}
                 {session.status === "active"
-                  ? gt("Active")
+                  ? gt`Active`
                   : session.status === "ended"
-                    ? gt("Session ended")
-                    : gt("Preview unavailable")}
+                    ? gt`Session ended`
+                    : gt`Preview unavailable`}
               </div>
             </div>
             <Button

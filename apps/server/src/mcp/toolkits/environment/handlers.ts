@@ -1,6 +1,5 @@
 import {
   type McpServerConfig,
-  type McpServerName,
   type McpServerProjectOverride,
   type McpServerVariable,
   OrchestratorMcpFailure,
@@ -15,6 +14,7 @@ import * as Option from "effect/Option";
 import * as Environment from "../../../environment/ServerEnvironment.ts";
 import * as HostResources from "../../../resourceTelemetry/HostResources.ts";
 import * as ThreadCommandExecutor from "../../../orchestration-v2/ThreadCommandExecutor.ts";
+import * as McpSignIn from "../../../mcpApps/McpSignIn.ts";
 import * as Project from "../../../project/ProjectService.ts";
 import * as SecretRequests from "../../../secrets/SecretRequests.ts";
 import * as Settings from "../../../serverSettings.ts";
@@ -68,7 +68,25 @@ function mcpServersView(servers: { readonly [name: string]: McpServerEntry }) {
                 args: transport.args,
                 env: values(transport.env),
               }
-            : { enabled, url: transport.url, headers: values(transport.headers) },
+            : {
+                enabled,
+                url: transport.url,
+                headers: values(transport.headers),
+                ...(transport.oauth === undefined
+                  ? {}
+                  : {
+                      oauth: {
+                        clientId: transport.oauth.clientId,
+                        ...(transport.oauth.clientSecret === undefined
+                          ? {}
+                          : {
+                              clientSecret: transport.oauth.clientSecret.sensitive
+                                ? { stored: transport.oauth.clientSecret.value !== "" }
+                                : transport.oauth.clientSecret.value,
+                            }),
+                      },
+                    }),
+              },
       ]),
     ),
   };
@@ -85,6 +103,7 @@ interface McpServerInput {
   readonly env?: { readonly [name: string]: McpValue };
   readonly url?: string;
   readonly headers?: { readonly [name: string]: McpValue };
+  readonly oauth?: { readonly clientId: string; readonly clientSecret?: McpValue };
 }
 const invalid = (message: string) =>
   new OrchestratorMcpFailure({ code: "invalid_request", message });
@@ -102,6 +121,9 @@ const mcpServerEntries = Effect.fn("EnvironmentToolkit.mcpServerEntries")(functi
   }
   if (server.url !== undefined && (server.args !== undefined || server.env !== undefined)) {
     return yield* invalid("`args` and `env` go with `command`.");
+  }
+  if (server.command !== undefined && server.oauth !== undefined) {
+    return yield* invalid("`oauth` goes with `url`.");
   }
   const entries = Object.entries(
     (server.command === undefined ? server.headers : server.env) ?? {},
@@ -124,6 +146,19 @@ const mcpServerEntries = Effect.fn("EnvironmentToolkit.mcpServerEntries")(functi
       return yield* invalid("A `secretRef` can only be used from the thread that asked for it.");
     }
   }
+  const oauthSecret = server.oauth?.clientSecret;
+  const storedOAuthSecret =
+    transport?.type === "http" &&
+    transport.oauth?.clientSecret?.sensitive === true &&
+    transport.oauth.clientSecret.value !== "";
+  if (oauthSecret !== undefined && typeof oauthSecret !== "string") {
+    if ("stored" in oauthSecret && !storedOAuthSecret) {
+      return yield* invalid("No OAuth client secret is stored for this server.");
+    }
+    if ("secretRef" in oauthSecret && projectId === undefined) {
+      return yield* invalid("A `secretRef` can only be used from the thread that asked for it.");
+    }
+  }
   return entries;
 });
 
@@ -134,6 +169,7 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
   resolved: ReadonlyMap<SecretRef, string>,
 ) {
   const entries = yield* mcpServerEntries(server, existing, projectId);
+  const oauthSecret = server.oauth?.clientSecret;
   const variables = yield* Effect.forEach(
     entries,
     ([name, value]): Effect.Effect<McpServerVariable, OrchestratorMcpFailure> => {
@@ -150,11 +186,33 @@ const mcpServerConfig = Effect.fn("EnvironmentToolkit.mcpServerConfig")(function
           });
     },
   );
+  const clientSecret =
+    oauthSecret === undefined
+      ? undefined
+      : typeof oauthSecret === "string"
+        ? { value: oauthSecret, sensitive: false }
+        : "stored" in oauthSecret
+          ? { value: "", sensitive: true, valueRedacted: true }
+          : yield* Effect.gen(function* () {
+              const secret = resolved.get(oauthSecret.secretRef);
+              if (secret === undefined)
+                return yield* invalid("The approved secret is no longer available.");
+              return { value: (oauthSecret.prefix ?? "") + secret, sensitive: true };
+            });
+  const oauth =
+    server.oauth === undefined
+      ? {}
+      : {
+          oauth: {
+            clientId: server.oauth.clientId,
+            ...(clientSecret === undefined ? {} : { clientSecret }),
+          },
+        };
   return {
     enabled: server.enabled ?? true,
     transport:
       server.command === undefined
-        ? { type: "http" as const, url: server.url!, headers: variables }
+        ? { type: "http" as const, url: server.url!, headers: variables, ...oauth }
         : {
             type: "stdio" as const,
             command: server.command,
@@ -313,17 +371,18 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
               ? server.url
               : [server.command ?? "", ...(server.args ?? [])].join(" "),
       } as const;
-      const inputs = entries.flatMap(([, value]) =>
-        typeof value === "string" || !("secretRef" in value)
-          ? []
-          : [
-              {
-                ref: value.secretRef,
-                projectId: caller!.projectId,
-                caller: scope.thread,
-                destination,
-              },
-            ],
+      const inputs = [...entries.map(([, value]) => value), server?.oauth?.clientSecret].flatMap(
+        (value) =>
+          value === undefined || typeof value === "string" || !("secretRef" in value)
+            ? []
+            : [
+                {
+                  ref: value.secretRef,
+                  projectId: caller!.projectId,
+                  caller: scope.thread,
+                  destination,
+                },
+              ],
       );
       // Vault work must not hold the lock Stop needs. Every approval stays monitored
       // through this callback, including while the final write waits for the lock.
@@ -370,13 +429,19 @@ export const layer = McpToolAccess.toLayer(EnvironmentToolkit, {
                   currentCaller?.projectId,
                   resolved,
                 );
-          const patch: { readonly [key in McpServerName]: McpServerConfig | null } = {
-            [bound.name]: config,
-          };
           yield* validate;
-          const saved = yield* settings
-            .updateSettings({ mcpServers: patch })
-            .pipe(Effect.mapError(unavailable));
+          const saved = yield* (yield* McpSignIn.McpSignIn)
+            .saveServer({ threadId: scope.thread?.threadId, name: bound.name, config })
+            .pipe(
+              Effect.mapError((error) =>
+                error._tag === "ProviderMcpSignInError"
+                  ? new OrchestratorMcpFailure({
+                      code: "orchestration_error",
+                      message: error.detail,
+                    })
+                  : unavailable(),
+              ),
+            );
           return mcpServersView(saved.mcpServers);
         });
         return scope.thread === undefined
