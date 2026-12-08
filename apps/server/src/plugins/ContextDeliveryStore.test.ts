@@ -21,7 +21,7 @@ import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 
-import migrateContextDeliveries from "../persistence/Migrations/124_FeatureContextDeliveries.ts";
+import migrateContextDeliveries from "../persistence/Migrations/137_FeatureContextDeliveries.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 
 const scope = {

@@ -99,33 +99,17 @@ const unavailableReasonCopy: Record<
   (plugin: string) => Parameters<MessageResolver>[0]
 > = {
   "definition-unavailable": (plugin) =>
-    msg("The {plugin} extension is unavailable because its plugin release could not be loaded.", {
-      plugin,
-    }),
+    msg`The ${{ plugin }} extension is unavailable because its plugin release could not be loaded.`,
   "dependency-cycle": (plugin) =>
-    msg(
-      "The {plugin} extension is unavailable because its services depend on each other in a cycle.",
-      { plugin },
-    ),
+    msg`The ${{ plugin }} extension is unavailable because its services depend on each other in a cycle.`,
   "ambiguous-service": (plugin) =>
-    msg(
-      "The {plugin} extension is unavailable because more than one plugin provides a service it needs.",
-      { plugin },
-    ),
+    msg`The ${{ plugin }} extension is unavailable because more than one plugin provides a service it needs.`,
   "missing-service": (plugin) =>
-    msg(
-      "The {plugin} extension is unavailable because no loaded plugin provides a service it needs.",
-      { plugin },
-    ),
+    msg`The ${{ plugin }} extension is unavailable because no loaded plugin provides a service it needs.`,
   "unavailable-provider": (plugin) =>
-    msg(
-      "The {plugin} extension is unavailable because a plugin providing a service it needs is unavailable.",
-      { plugin },
-    ),
+    msg`The ${{ plugin }} extension is unavailable because a plugin providing a service it needs is unavailable.`,
   "acquisition-failed": (plugin) =>
-    msg("The {plugin} extension is unavailable because a service it needs failed to start.", {
-      plugin,
-    }),
+    msg`The ${{ plugin }} extension is unavailable because a service it needs failed to start.`,
 };
 
 /**
