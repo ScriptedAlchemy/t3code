@@ -6,7 +6,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 
 import { runMigrations } from "../Migrations.ts";
 
-it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("125_ThreadPolicyBindings", (it) => {
+it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("138_ThreadPolicyBindings", (it) => {
   it.effect(
     "backfills ordinary threads while preserving selected bindings and excluding tombstones from history",
     () =>
