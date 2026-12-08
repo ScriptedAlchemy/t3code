@@ -1,6 +1,6 @@
 import type { ProviderPluginSelection } from "@t3tools/plugin-api/release";
 import { fixtureRelease } from "@t3tools/provider-fixture/release";
-import { grokPluginRelease } from "@t3tools/provider-grok/federation/release";
+import { grokPluginRelease } from "@t3tools/provider-cursor/federation/release";
 
 /** The packaged web build and each server launch select the same pair of release descriptors. */
 export const packagedProviderSelection = (

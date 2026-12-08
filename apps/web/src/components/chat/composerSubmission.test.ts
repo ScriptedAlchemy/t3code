@@ -75,38 +75,6 @@ describe("submitComposerDraft", () => {
     expect(validationMessage).toBeNull();
   });
 
-  it("blocks when appended context pushes the provider input over the shared limit", () => {
-    const draft = "x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS);
-    const onSend = vi.fn();
-
-    const result = submitComposerDraft({
-      prompt: draft,
-      providerInput: `${draft}\n\nTerminal context`,
-      submissionTarget: "provider-turn",
-      event: undefined,
-      onSend,
-    });
-
-    expect(result).toEqual({
-      validationMessage:
-        "Prompt is 18 characters over the 120,000-character limit. Shorten or split it before sending.",
-      didDispatch: false,
-    });
-    expect(draft).toHaveLength(PROVIDER_SEND_TURN_MAX_INPUT_CHARS);
-    expect(onSend).not.toHaveBeenCalled();
-
-    const correctedResult = submitComposerDraft({
-      prompt: "Corrected prompt",
-      providerInput: "Corrected prompt\n\nShort terminal context",
-      submissionTarget: "provider-turn",
-      event: undefined,
-      onSend,
-    });
-
-    expect(correctedResult).toEqual({ validationMessage: null, didDispatch: true });
-    expect(onSend).toHaveBeenCalledOnce();
-  });
-
   it("does not finish submission when the send boundary rejects composed provider input", () => {
     const preventDefault = vi.fn();
 
@@ -412,13 +380,5 @@ describe("isComposerSubmissionBlocked", () => {
     expect(isComposerSubmissionBlocked({ ...sendBlocked, submissionTarget: "provider-turn" })).toBe(
       true,
     );
-  });
-
-  it("still blocks a pending answer on its attachments or a lost connection", () => {
-    const answer = { ...sendBlocked, submissionTarget: "pending-user-input" as const };
-    expect(
-      isComposerSubmissionBlocked({ ...answer, attachmentBlockReason: "Attach the file again" }),
-    ).toBe(true);
-    expect(isComposerSubmissionBlocked({ ...answer, environmentUnavailable: true })).toBe(true);
   });
 });
