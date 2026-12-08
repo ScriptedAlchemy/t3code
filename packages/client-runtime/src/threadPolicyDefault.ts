@@ -7,8 +7,7 @@ import {
   type ThreadPolicySelection,
 } from "@t3tools/contracts";
 import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M } from "gt-i18n";
 
 export type ThreadPolicyDefaultChoice =
   | { readonly id: "builtin"; readonly value: null }
@@ -30,9 +29,10 @@ const isBuiltin = (selection: ThreadPolicySelection) =>
 
 /** The picks a person can make. `"distribution"` only where the server declares a default for it. */
 export function threadPolicyDefaultChoices(
-  config: Pick<ServerConfig, "distributionThreadPolicyDefault"> | null | undefined,
+  configs: ReadonlyArray<Pick<ServerConfig, "distributionThreadPolicyDefault"> | null | undefined>,
 ): ReadonlyArray<ThreadPolicyDefaultChoice> {
-  return config?.distributionThreadPolicyDefault === undefined
+  return configs.length === 0 ||
+    configs.some((config) => config?.distributionThreadPolicyDefault === undefined)
     ? [{ id: "builtin", value: null }]
     : [
         { id: "builtin", value: null },
@@ -61,7 +61,7 @@ export function matchingThreadPolicyDefaultChoice(
 
 export function threadPolicyDefaultLabel(
   choice: ThreadPolicyDefaultChoice,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string {
   return choice.id === "builtin"
     ? resolve(msg("Built-in chat"))
@@ -72,7 +72,7 @@ export function threadPolicyDefaultLabel(
 export function unmatchedThreadPolicyDefaultLabel(
   selection: ThreadPolicyDefaultSelection,
   choices: ReadonlyArray<ThreadPolicyDefaultChoice>,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string | null {
   if (matchingThreadPolicyDefaultChoice(choices, selection) !== undefined) return null;
   if (selection === null || selection === "distribution")
