@@ -19,6 +19,7 @@ import {
   BUILTIN_CHAT_POLICY_BINDING,
   CommandId,
   MessageId,
+  ORCHESTRATION_V2_WS_METHODS,
   ThreadId,
   EnvironmentId,
   ScheduledTaskId,
@@ -138,6 +139,7 @@ describe("command permissions", () => {
           commandRuntime,
           Atom.family((_id: EnvironmentId) => Atom.make<OrchestrationV2ShellSnapshot | null>(null)),
           Atom.family((_id: EnvironmentId) => Atom.make<EnvironmentShellStatus>("live")),
+          Atom.family(() => Atom.make(undefined)),
         );
         const read = { threadId: ThreadId.make("thread:policy"), beforeRevision: 4, limit: 10 };
         const rebind = {
