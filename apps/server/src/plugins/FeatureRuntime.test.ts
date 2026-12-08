@@ -52,7 +52,7 @@ import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
-import migrateFeatureState from "../persistence/Migrations/121_FeaturePluginState.ts";
+import migrateFeatureState from "../persistence/Migrations/134_FeaturePluginState.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import * as TaskRegistry from "./TaskRegistry.ts";
