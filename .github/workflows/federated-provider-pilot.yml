@@ -55,13 +55,14 @@ on:
       - apps/server/src/ws.test.ts
       - apps/server/src/plugins/**
       - apps/server/src/persistence/Migrations.ts
-      - apps/server/src/persistence/Migrations/121_FeaturePluginState.ts
-      - apps/server/src/persistence/Migrations/122_FeatureDomainTransactions.ts
-      - apps/server/src/persistence/Migrations/123_FeatureFinalizationContributions.ts
-      - apps/server/src/persistence/Migrations/124_FeatureContextDeliveries.ts
-      - apps/server/src/persistence/Migrations/125_ThreadPolicyBindings*
-      - apps/server/src/persistence/Migrations/126_ThreadPolicyCommands*
-      - apps/server/src/persistence/Migrations/127_ThreadPolicyContinuations*
+      - apps/server/src/persistence/Migrations/134_FeaturePluginState.ts
+      - apps/server/src/persistence/Migrations/135_FeatureDomainTransactions.ts
+      - apps/server/src/persistence/Migrations/136_FeatureFinalizationContributions.ts
+      - apps/server/src/persistence/Migrations/137_FeatureContextDeliveries.ts
+      - apps/server/src/persistence/Migrations/138_ThreadPolicyBindings*
+      - apps/server/src/persistence/Migrations/139_ThreadPolicyCommands*
+      - apps/server/src/persistence/Migrations/140_ThreadPolicyContinuations*
+      - apps/server/src/persistence/Migrations/141_ThreadPolicyWorkKeys*
       - apps/server/src/persistence/OrchestrationCommandReceipts*
       - apps/server/src/orchestration-v2/CommandReceiptStore*
       - apps/server/src/orchestration-v2/ThreadPolicyCommand*
@@ -142,7 +143,7 @@ on:
       - packages/client-runtime/src/rpc/featureSubscriptions*
       - packages/client-runtime/src/rpc/threadPolicies*
       - packages/client-runtime/src/rpc/client.ts
-      - packages/provider-grok/**
+      - packages/provider-cursor/**
       - packages/provider-fixture/**
       - packages/plugin-api/**
       - evals/mcp-tool-use/**
@@ -207,11 +208,11 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/evals...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/evals...
 
       - name: Typecheck the affected packages
         id: typecheck
-        run: vp run --concurrency-limit 1 --filter t3 --filter @t3tools/web --filter @t3tools/desktop --filter @t3tools/client-runtime --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/plugin-api --filter @t3tools/scripts --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress --filter @t3tools/contracts --filter @t3tools/evals typecheck --pretty false
+        run: vp run --concurrency-limit 1 --filter t3 --filter @t3tools/web --filter @t3tools/desktop --filter @t3tools/client-runtime --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/plugin-api --filter @t3tools/scripts --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress --filter @t3tools/contracts --filter @t3tools/evals typecheck --pretty false
 
       - name: Diagnose a failed typecheck with the pinned sibling compiler
         if: failure() && steps.typecheck.outcome == 'failure'
@@ -256,10 +257,10 @@ jobs:
           if-no-files-found: error
 
       - name: Build the Node and browser remotes
-        run: vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
+        run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
 
       - name: Stage the complete browser artifact subtree
-        run: vp run --filter @t3tools/provider-grok --filter @t3tools/provider-fixture stage:federation
+        run: vp run --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture stage:federation
 
       - name: Stage composer UI artifacts
         run: node scripts/stage-composer-federation.ts
@@ -306,7 +307,8 @@ jobs:
           src/orchestration-v2/UserFacingErrors.test.ts
           src/mcp/threadAccess.test.ts
           src/relay/AgentAwarenessRelay.test.ts
-          src/persistence/Migrations/125_ThreadPolicyBindings.test.ts
+          src/persistence/Migrations/138_ThreadPolicyBindings.test.ts
+          src/persistence/Migrations/141_ThreadPolicyWorkKeys.test.ts
           src/orchestration-v2/ProviderTurnStartService.test.ts
           src/orchestration-v2/ProviderTurnControlService.test.ts
           src/orchestration-v2/ProviderSessionManager.test.ts
@@ -487,7 +489,7 @@ jobs:
           trap 'exit 130' INT
           trap 'exit 143' TERM
 
-          node packages/provider-grok/scripts/serve-federation.ts 3101 >"$artifact_fifo" 2>&1 &
+          node packages/provider-cursor/scripts/serve-federation.ts 3101 >"$artifact_fifo" 2>&1 &
           artifact_pid=$!
           artifact_ready=false
           while IFS= read -r -t 30 artifact_line <&3; do
@@ -531,7 +533,7 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-grok... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
+          install-args: --frozen-lockfile --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts...
 
       - name: Set up Rust for packaged native helpers
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
@@ -550,8 +552,8 @@ jobs:
 
       - name: Build and stage the federation artifacts
         run: |
-          vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
-          vp run --filter @t3tools/provider-grok --filter @t3tools/provider-fixture stage:federation
+          vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress build:federation
+          vp run --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture stage:federation
           node scripts/stage-composer-federation.ts
           node scripts/stage-feature-federation.ts
 
@@ -601,7 +603,7 @@ jobs:
           trap 'exit 130' INT
           trap 'exit 143' TERM
 
-          node packages/provider-grok/scripts/serve-federation.ts 3101 >"$artifact_fifo" 2>&1 &
+          node packages/provider-cursor/scripts/serve-federation.ts 3101 >"$artifact_fifo" 2>&1 &
           artifact_pid=$!
           artifact_ready=false
           while IFS= read -r -t 30 artifact_line <&3; do
