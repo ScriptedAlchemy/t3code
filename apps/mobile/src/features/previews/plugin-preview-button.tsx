@@ -1,4 +1,4 @@
-import { Plural, T, useGT, Var } from "gt-react-native";
+import { part, plural, Plural, T, useGT, Var } from "gt-react-native";
 import { Pressable, View } from "react-native";
 
 import { AppText } from "../../components/ui/AppText";
@@ -14,10 +14,8 @@ export function PluginPreviewButton(props: {
   return (
     <Pressable
       accessibilityRole="button"
-      accessibilityLabel={gt("{count, plural, =1 {View preview} other {View {count} previews}}", {
-        count: props.count,
-      })}
-      accessibilityHint={gt("Watch the previews plugins shared from this thread")}
+      accessibilityLabel={gt`${plural({ count: props.count }, { "=1": part`View preview`, other: part`View ${{ count: props.count }} previews` })}`}
+      accessibilityHint={gt`Watch the previews plugins shared from this thread`}
       onPress={props.onPress}
       className={
         compact
@@ -34,15 +32,9 @@ export function PluginPreviewButton(props: {
       {!compact ? (
         <AppText className="font-t3-medium text-xs text-foreground">
           <T>
-            <Plural
-              n={props.count}
-              singular="One preview shared"
-              other={
-                <>
-                  <Var>{props.count}</Var> previews shared
-                </>
-              }
-            />
+            <Plural n={props.count} one="One preview shared">
+              <Var>{props.count}</Var> previews shared
+            </Plural>
           </T>
         </AppText>
       ) : props.count > 1 ? (
