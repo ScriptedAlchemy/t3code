@@ -295,6 +295,7 @@ interface ReplayRuntimeOptions {
   readonly exposeServerSettings?: boolean;
   readonly recoverOnStartup?: boolean;
   readonly continueThreadsAfterServerUpdate?: boolean;
+  readonly threadGroupsEnabled?: boolean;
   /** Lets a test hold a projection read open to order concurrent dispatches. */
   readonly wrapProjectionStore?: (
     store: ProjectionStore.ProjectionStoreV2Shape,
@@ -395,6 +396,9 @@ export function layerWithRegistry<Error>(
               ServerSettings.layerTest(
                 {
                   responseStreamingMode: "turn",
+                  ...(options.threadGroupsEnabled === undefined
+                    ? {}
+                    : { threadGroupsEnabled: options.threadGroupsEnabled }),
                   ...(options.continueThreadsAfterServerUpdate === undefined
                     ? {}
                     : {
