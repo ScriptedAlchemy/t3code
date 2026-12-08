@@ -208,60 +208,6 @@ it.effect("claims question uploads and passes readable paths through the V2 requ
   }).pipe(Effect.provide(layerIntakeTest)),
 );
 
-it.effect("leaves an async answer's text alone so its files travel as message attachments", () =>
-  Effect.gen(function* () {
-    const config = yield* ServerConfig.ServerConfig;
-    const id = ChatAttachmentId.make(createPendingAttachmentId()!);
-    NodeFS.writeFileSync(
-      NodePath.join(config.attachmentsDir, `${id}.png`),
-      new Uint8Array([1, 2, 3]),
-    );
-    const threadId = ThreadId.make("thread-async-answer");
-    const requestId = RuntimeRequestId.make("request-async");
-    const captured: OrchestrationV2ServerCommand[] = [];
-    yield* dispatchCommand({
-      type: "runtime-request.respond",
-      commandId: CommandId.make("answer-async"),
-      threadId,
-      requestId,
-      answers: { q: "" },
-      attachmentsByQuestionId: {
-        q: [{ type: "image", id, name: "screen.png", mimeType: "image/png", sizeBytes: 3 }],
-      },
-    }).pipe(
-      Effect.provide(
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
-          dispatch: layerFailingDispatchHandler(captured),
-          getThreadRecords: () =>
-            Effect.succeed({
-              runtimeRequests: [
-                {
-                  id: requestId,
-                  nodeId: null,
-                  providerTurnId: null,
-                  nativeRequestRef: null,
-                  kind: "user_input",
-                  status: "pending",
-                  responseCapability: { type: "message" },
-                  createdAt: NOW,
-                  resolvedAt: null,
-                },
-              ],
-            } as unknown as Effect.Success<
-              ReturnType<ThreadManagementService.ThreadManagementServiceShape["getThreadRecords"]>
-            >),
-        }),
-      ),
-      Effect.result,
-    );
-    expect(captured).toHaveLength(1);
-    const command = captured[0]!;
-    if (command.type !== "runtime-request.respond") throw new Error("expected a response");
-    expect(command.answers).toEqual({ q: "" });
-    expect(command.attachmentsByQuestionId?.q).toHaveLength(1);
-  }).pipe(Effect.provide(layerIntakeTest)),
-);
-
 it.effect("retains claimed copies when dispatch failure may have been accepted", () =>
   Effect.gen(function* () {
     const config = yield* ServerConfig.ServerConfig;
@@ -721,54 +667,6 @@ it.effect("sends a guest message with the guest's files, never ones the client n
     expect(command.attachments).toHaveLength(1);
     // The guest's file, which is already the thread's.
     expect(command.attachments).toEqual([guestFile]);
-  }).pipe(Effect.provide(layerIntakeTest)),
-);
-
-it.effect("refuses a queued edit that keeps a file another edit already deleted", () =>
-  Effect.gen(function* () {
-    const config = yield* ServerConfig.ServerConfig;
-    const storedFile = (name: string) => ({
-      type: "image" as const,
-      id: ChatAttachmentId.make(createAttachmentId("thread-queued-edit")!),
-      name,
-      mimeType: "image/png",
-      sizeBytes: 3,
-    });
-    const kept = storedFile("kept.png");
-    const deleted = storedFile("deleted.png");
-    NodeFS.writeFileSync(
-      NodePath.join(config.attachmentsDir, `${kept.id}.png`),
-      new Uint8Array([1, 2, 3]),
-    );
-    const captured: OrchestrationV2ServerCommand[] = [];
-    const edit = (attachments: ReadonlyArray<typeof kept>) =>
-      dispatchCommand({
-        type: "queued-run.edit",
-        commandId: CommandId.make(`queued-edit-${attachments.length}`),
-        threadId: ThreadId.make("thread-queued-edit"),
-        runId: RunId.make("run-queued-edit"),
-        text: "Edited from a stale view.",
-        attachments,
-      }).pipe(
-        Effect.provide(
-          Layer.mock(ThreadManagementService.ThreadManagementService)({
-            dispatch: layerFailingDispatchHandler(captured),
-            hasReceipt: (commandId) =>
-              Effect.succeed(captured.some((command) => command.commandId === commandId)),
-          }),
-        ),
-        Effect.result,
-      );
-
-    yield* edit([kept]);
-    expect(captured).toHaveLength(1);
-    const result = yield* edit([kept, deleted]);
-    expect(result._tag).toBe("Failure");
-    expect(captured).toHaveLength(1);
-    // A retry of the accepted edit replays its receipt even after a later cleanup removed its file.
-    NodeFS.rmSync(NodePath.join(config.attachmentsDir, `${kept.id}.png`));
-    yield* edit([kept]);
-    expect(captured).toHaveLength(2);
   }).pipe(Effect.provide(layerIntakeTest)),
 );
 

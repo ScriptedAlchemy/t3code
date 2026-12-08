@@ -3,8 +3,7 @@ import type {
   ServerConfigStreamEvent,
   ServerProviderPlugin,
 } from "@t3tools/contracts";
-import { mFallback, msg } from "gt-i18n";
-import type { MFunctionType } from "gt-i18n/types";
+import { mFallback, msg, type M } from "gt-i18n";
 
 let clientPlugins: ReadonlyArray<ServerProviderPlugin> = Object.freeze([]);
 
@@ -22,7 +21,7 @@ export function providerPluginUnavailableReason(
   driverKind: string,
   serverPlugins: ReadonlyArray<ServerProviderPlugin> | undefined,
   clients: ReadonlyArray<ServerProviderPlugin> = clientPlugins,
-  resolve: MFunctionType = mFallback,
+  resolve: M = mFallback,
 ): string | undefined {
   const remote = serverPlugins?.filter((plugin) =>
     plugin.driverKinds.some((driver) => driver === driverKind),
@@ -32,10 +31,10 @@ export function providerPluginUnavailableReason(
   );
   if (local.length === 0 && (!remote || remote.length === 0)) return undefined;
   if (local.length !== 1 || !local[0]!.available) {
-    return resolve(msg("This provider's plugin is unavailable in this client."));
+    return resolve(msg`This provider's plugin is unavailable in this client.`);
   }
   if (remote?.length !== 1 || !remote[0]!.available) {
-    return resolve(msg("This provider's plugin is unavailable on this device."));
+    return resolve(msg`This provider's plugin is unavailable on this device.`);
   }
   const selected = local[0]!;
   const announced = remote[0]!;
@@ -46,7 +45,7 @@ export function providerPluginUnavailableReason(
     selected.driverKinds.length !== announced.driverKinds.length ||
     !selected.driverKinds.every((driver) => announced.driverKinds.includes(driver))
   ) {
-    return resolve(msg("The client and device need the same provider plugin release."));
+    return resolve(msg`The client and device need the same provider plugin release.`);
   }
   return undefined;
 }
