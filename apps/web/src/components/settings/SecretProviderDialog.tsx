@@ -109,9 +109,7 @@ export function SecretProviderDialog({
       <DialogPopup className="max-w-md">
         <DialogHeader>
           <DialogTitle>
-            {existing
-              ? gt("Edit {label}", { label: existing.config.label })
-              : gt("Add a secret provider")}
+            {existing ? gt`Edit ${{ label: existing.config.label }}` : gt`Add a secret provider`}
           </DialogTitle>
           <DialogDescription>
             <T>
@@ -140,15 +138,13 @@ export function SecretProviderDialog({
                   if (kind !== null) update({ kind, fields: {} });
                 }}
               >
-                <SelectTrigger id="secret-provider-kind" aria-label={gt("Secret provider type")}>
+                <SelectTrigger id="secret-provider-kind" aria-label={gt`Secret provider type`}>
                   <SelectValue>{descriptor?.label ?? draft.kind}</SelectValue>
                 </SelectTrigger>
                 <SelectPopup>
                   {catalog.map((entry) => (
                     <SelectItem key={entry.kind} value={entry.kind} disabled={!entry.available}>
-                      {entry.available
-                        ? entry.label
-                        : gt("{label} (unavailable)", { label: entry.label })}
+                      {entry.available ? entry.label : gt`${{ label: entry.label }} (unavailable)`}
                     </SelectItem>
                   ))}
                 </SelectPopup>
@@ -165,7 +161,7 @@ export function SecretProviderDialog({
               </Label>
               <Input
                 id="secret-provider-name"
-                placeholder={gt("Personal")}
+                placeholder={gt`Personal`}
                 value={draft.name}
                 onChange={(event) => update({ name: event.target.value })}
                 maxLength={64}
@@ -242,7 +238,7 @@ export function SecretProviderDialog({
               saving || descriptor?.available !== true || (submitted && Result.isFailure(result))
             }
           >
-            {saving ? gt("Saving…") : existing ? gt("Save changes") : gt("Add provider")}
+            {saving ? gt`Saving…` : existing ? gt`Save changes` : gt`Add provider`}
           </Button>
         </DialogFooter>
       </DialogPopup>

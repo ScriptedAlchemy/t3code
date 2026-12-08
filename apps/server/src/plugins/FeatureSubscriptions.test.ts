@@ -16,7 +16,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
 import * as Stream from "effect/Stream";
 
-import migrateDomain from "../persistence/Migrations/122_FeatureDomainTransactions.ts";
+import migrateDomain from "../persistence/Migrations/135_FeatureDomainTransactions.ts";
 import type { PinnedDomainRegistration } from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
 import * as FeatureSubscriptions from "./FeatureSubscriptions.ts";
