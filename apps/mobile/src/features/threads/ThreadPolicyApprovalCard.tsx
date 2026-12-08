@@ -97,27 +97,24 @@ export function ThreadPolicyApprovalCard(props: {
             <>
               <Button
                 label={gt`Check status`}
-                size="compact"
                 tone="secondary"
                 disabled={!display.canRecover || !canRecover}
                 onPress={() => void check()}
               />
               {display.canRetry ? (
-                <Button label={gt`Retry response`} size="compact" onPress={() => void retry()} />
+                <Button label={gt`Retry response`} onPress={() => void retry()} />
               ) : null}
             </>
           ) : (
             <>
               <Button
                 label={gt`Decline`}
-                size="compact"
                 tone="secondary"
                 disabled={!display.canRespond}
                 onPress={() => void answer("decline")}
               />
               <Button
                 label={gt`Approve`}
-                size="compact"
                 disabled={!display.canRespond}
                 onPress={() => void answer("approve")}
               />
