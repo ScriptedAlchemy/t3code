@@ -1,6 +1,6 @@
 import type { PluginPageScope } from "@t3tools/plugin-api/ui";
 import { useLocation, useNavigate } from "@tanstack/react-router";
-import { decodeMsg, useGT, useMessages } from "gt-react";
+import { mFallback, useGT, useMessages } from "gt-react";
 import { SettingsIcon } from "lucide-react";
 
 import { ITEM_ICON_CLASS, type CommandPaletteActionItem } from "./CommandPalette.logic";
@@ -46,11 +46,9 @@ export function useCommandPaletteSettingsItems(
       SETTINGS_SECTION_LABELS[item.to],
       SETTINGS_NAV_LABELS[item.to],
       ...(item.searchTerms ?? []),
-    ].flatMap((term) => [messages(term), decodeMsg(term)]),
+    ].flatMap((term) => [messages(term), mFallback(term)]),
     title: messages(item.title),
-    description: gt("Settings · {section}", {
-      section: messages(SETTINGS_SECTION_LABELS[item.to]),
-    }),
+    description: gt`Settings · ${{ section: messages(SETTINGS_SECTION_LABELS[item.to]) }}`,
     ...(item.secondary ? { secondary: true } : {}),
     icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
     run: async () => {

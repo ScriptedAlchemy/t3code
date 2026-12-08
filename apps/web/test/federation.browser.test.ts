@@ -5,8 +5,8 @@ import {
 } from "@t3tools/client-runtime/provider-clients";
 import { getProviderPluginClients } from "@t3tools/client-runtime/provider-plugins";
 import { ProviderDriverKind } from "@t3tools/contracts";
-import type { grokClient } from "@t3tools/provider-grok/client";
-import { grokPluginRelease } from "@t3tools/provider-grok/federation/release";
+import type { cursorClient } from "@t3tools/provider-cursor/client";
+import { grokPluginRelease } from "@t3tools/provider-cursor/federation/release";
 import * as Schema from "effect/Schema";
 
 import { initializeFederatedProviderClients } from "../src/federation/providerClients";
@@ -14,7 +14,7 @@ import { initializeFederatedProviderClients } from "../src/federation/providerCl
 it("loads the built browser remote and uses its settings with the host Schema runtime", async () => {
   const original = providerClients;
   const plugins = getProviderPluginClients();
-  const grok = ProviderDriverKind.make("grok");
+  const grok = ProviderDriverKind.make("cursor");
   initializeProviderClients(
     original.definitions.map((definition) =>
       definition.driverKind === grok
@@ -36,7 +36,7 @@ it("loads the built browser remote and uses its settings with the host Schema ru
     ]);
 
     const remote = providerClients.get(grok);
-    expect(remote?.label).toBe("Grok");
+    expect(remote?.label).toBe("Grok Build");
     expect(providerClients.definitions.map(({ driverKind }) => driverKind)).toEqual(
       original.definitions.map(({ driverKind }) => driverKind),
     );
@@ -46,15 +46,12 @@ it("loads the built browser remote and uses its settings with the host Schema ru
       }
     }
 
-    const settings = remote!.settingsSchema as typeof grokClient.settingsSchema;
+    const settings = remote!.settingsSchema as typeof cursorClient.settingsSchema;
     expect(Schema.decodeSync(settings)({})).toEqual({
       enabled: false,
-      binaryPath: "grok",
       customModels: [],
     });
-    expect(Schema.resolveAnnotations(settings)?.providerSettingsFormSchema?.order).toEqual([
-      "binaryPath",
-    ]);
+    expect(Schema.resolveAnnotations(settings)?.providerSettingsFormSchema?.order).toEqual([]);
   } finally {
     initializeProviderClients(original.definitions, plugins);
   }
