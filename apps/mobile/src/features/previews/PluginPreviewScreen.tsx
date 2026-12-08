@@ -71,11 +71,11 @@ export function PluginPreviewScreen(props: {
         <AppBar
           leading={
             <SheetCloseButton
-              accessibilityLabel={gt("Close preview sessions")}
+              accessibilityLabel={gt`Close preview sessions`}
               onClose={props.onClose}
             />
           }
-          title={gt("Preview sessions", { $context: "screen title" })}
+          title={gt({ context: "screen title" })`Preview sessions`}
         />
       )}
       <ScrollView
@@ -85,8 +85,8 @@ export function PluginPreviewScreen(props: {
       >
         {sessions.length === 0 ? (
           <EmptyState
-            title={gt("No preview sessions in this thread.")}
-            detail={gt("A plugin preview appears here while an agent shares one from this thread.")}
+            title={gt`No preview sessions in this thread.`}
+            detail={gt`A plugin preview appears here while an agent shares one from this thread.`}
           />
         ) : (
           <View className="gap-3">
@@ -148,15 +148,15 @@ function PluginPreviewCard(props: {
 
   const status = !active
     ? session.status === "ended"
-      ? gt("Session ended")
-      : gt("Preview unavailable")
+      ? gt`Session ended`
+      : gt`Preview unavailable`
     : access.error
-      ? gt("Preview disconnected")
+      ? gt`Preview disconnected`
       : url === null
-        ? gt("Connecting...")
+        ? gt`Connecting...`
         : failed
-          ? gt("Unable to display preview")
-          : gt("Current observation");
+          ? gt`Unable to display preview`
+          : gt`Current observation`;
 
   return (
     <View className="gap-2 rounded-xl border border-border bg-card p-3">
@@ -174,7 +174,7 @@ function PluginPreviewCard(props: {
           </AppText>
         </View>
         <Button
-          label={gt("Stop", { $context: "ends a preview session" })}
+          label={gt({ context: "ends a preview session" })`Stop`}
           tone="danger"
           disabled={!canStop || stopping || !active}
           onPress={() => void stopSession()}
@@ -192,7 +192,7 @@ function PluginPreviewCard(props: {
               <AppText className="text-center text-xs text-foreground-muted">
                 {access.error}
               </AppText>
-              <Button label={gt("Retry")} tone="secondary" onPress={access.refresh} />
+              <Button label={gt`Retry`} tone="secondary" onPress={access.refresh} />
             </View>
           ) : (
             <AppActivityIndicator color={themeVariables["--color-icon"]} />

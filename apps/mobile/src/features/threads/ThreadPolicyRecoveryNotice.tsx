@@ -59,7 +59,7 @@ export function ThreadPolicyRecoveryNotice(props: {
     if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
       setError(
         thrownErrorMessage(squashAtomCommandFailure(result), messages) ??
-          gt("The policy change was refused."),
+          gt`The policy change was refused.`,
       );
     }
   };
@@ -72,7 +72,7 @@ export function ThreadPolicyRecoveryNotice(props: {
             policy that can load. Reset it to the built-in chat policy to continue.
           </T>
         ) : (
-          gt("Policy reset awaiting confirmation")
+          gt`Policy reset awaiting confirmation`
         )}
       </AppText>
       {error === null ? null : (
@@ -81,7 +81,7 @@ export function ThreadPolicyRecoveryNotice(props: {
         </AppText>
       )}
       <Button
-        label={pending === null ? gt("Reset to chat policy") : gt("Retry policy reset")}
+        label={pending === null ? gt`Reset to chat policy` : gt`Retry policy reset`}
         tone="primary"
         loading={busy}
         disabled={!canRecover}
