@@ -38,25 +38,7 @@ export interface TurnItemPositionStoreV2Shape {
 
 export class TurnItemPositionStoreV2 extends Context.Service<
   TurnItemPositionStoreV2,
-  {
-    readonly allocate: (input: {
-      readonly threadId: ThreadId;
-      readonly turnItemId: TurnItemId;
-      readonly runId: RunId | null;
-      readonly runOrdinal?: number;
-      // `run_start` takes the run's unused first slot, ahead of its items, and appends once it is taken.
-      // `thread_end` appends after all allocated history and keeps its position.
-      readonly placement?: "run_start" | "thread_end";
-      // Keep an existing position even when it lies outside the run's range.
-      readonly keepExisting?: boolean;
-      readonly moveToEnd?: boolean;
-    }) => Effect.Effect<number, TurnItemPositionStoreError>;
-    readonly normalize: (
-      item: OrchestrationV2TurnItem,
-      runOrdinal?: number,
-      moveToEnd?: boolean,
-    ) => Effect.Effect<OrchestrationV2TurnItem, TurnItemPositionStoreError>;
-  }
+  TurnItemPositionStoreV2Shape
 >()("t3/orchestration-v2/TurnItemPositionStore/TurnItemPositionStoreV2") {}
 
 export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlClient> = Layer.effect(
