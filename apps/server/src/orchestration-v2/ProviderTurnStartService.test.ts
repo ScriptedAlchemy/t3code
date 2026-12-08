@@ -1525,7 +1525,6 @@ function makeLocalCommandHarness(input: {
         }),
         Layer.mock(ProjectionStore.ProjectionStoreV2)({
           getForkSourceRunIds: () => Effect.succeed(parentRecords.runs.map((run) => run.id)),
-          getThread: (id) => getThreadRecords(id, []).pipe(Effect.map((records) => records.thread)),
           getThreadRecords,
           assertThreadPolicyWork,
           getTurnStartContext,
@@ -1773,6 +1772,9 @@ effectIt.effect.each(["ready", "stopped-during-resolution", "unloaded-before-sen
         id === parentThreadId
           ? Effect.succeed({ ...harness.projection(), thread: parent })
           : previousRead(id, sections, filter),
+      );
+      harness.getThread.mockImplementation((id) =>
+        Effect.succeed(id === parentThreadId ? parent : harness.projection().thread),
       );
       harness.assertThreadPolicyWork.mockImplementation(() =>
         admissible
