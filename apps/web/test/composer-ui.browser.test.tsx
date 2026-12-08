@@ -1,9 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import {
-  ORCHESTRATION_V2_WS_METHODS,
-  type OrchestrationV2Command,
-  WS_METHODS,
-} from "@t3tools/contracts";
+import { WS_METHODS } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
   ComposerExtensionSurface,
@@ -308,15 +304,6 @@ it("prepares independently emitted context and retains it while its required cod
     ...DEFAULT_CLIENT_SETTINGS,
     onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
   });
-  const sent = Promise.withResolvers<OrchestrationV2Command>();
-  using _dispatch = answerRpc(
-    ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
-    (command: OrchestrationV2Command) =>
-      Effect.sync(() => {
-        sent.resolve(command);
-        return { sequence: 1 };
-      }),
-  );
   const router = getRouter(
     createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
   );
@@ -339,29 +326,34 @@ it("prepares independently emitted context and retains it while its required cod
     )
     .toBeVisible();
   await expect.element(editor).toHaveTextContent("Fixture build result");
-  expect(dispatchedCommands()).toHaveLength(0);
+  expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual([]);
   await act(async () => {
     installed = await initializeFederatedUiPlugins(selection);
   });
   await page.getByRole("button", { name: "Submit message", exact: true }).click();
-  const command = await sent.promise;
-  expect(command).toMatchObject({
-    type: "message.dispatch",
-    context: {
-      version: 1,
-      records: [
-        {
-          kind: "plugin",
-          pluginId: "t3/context-codec-fixture",
-          codecId: "excerpt",
-          required: true,
-          prepared: {
-            releaseId: "v1",
-            text: "Frozen fixture build result",
-            sources: [{ sourceId: "fixture-build", sourceRevision: "sha-1" }],
-          },
+  await vi.waitFor(() =>
+    expect(
+      dispatchedCommands().filter((command) => command.type === "message.dispatch"),
+    ).toMatchObject([
+      {
+        type: "message.dispatch",
+        context: {
+          version: 1,
+          records: [
+            {
+              kind: "plugin",
+              pluginId: "t3/context-codec-fixture",
+              codecId: "excerpt",
+              required: true,
+              prepared: {
+                releaseId: "v1",
+                text: "Frozen fixture build result",
+                sources: [{ sourceId: "fixture-build", sourceRevision: "sha-1" }],
+              },
+            },
+          ],
         },
-      ],
-    },
-  });
+      },
+    ]),
+  );
 });
