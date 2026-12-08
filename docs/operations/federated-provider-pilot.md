@@ -1,6 +1,6 @@
 # Provider contribution and federation pilot
 
-This opt-in experiment selects provider plugins through one release descriptor shared by the Node host and browser build. It includes the existing Grok provider and an independent `federationFixture` driver that is absent from the built-in catalog. Run it from an isolated development checkout using the [pinned development toolchain](./00_development.md).
+This opt-in experiment selects provider plugins through one release descriptor shared by the Node host and browser build. It includes the existing Grok Build provider (`cursor`) and an independent `federationFixture` driver that is absent from the built-in catalog. Run it from an isolated development checkout using the [pinned development toolchain](./00_development.md).
 
 A plugin contributes through the public `@t3tools/plugin-api/server` and `/client` types. The host retains provider instances, scopes, settings, RPC, and the Effect runtime. API version `1` currently requires the exact host Effect version; build the host and both artifacts from the same revision. The release descriptor establishes a coordinated selection, not a promise of compatibility across arbitrary T3 releases.
 
@@ -9,14 +9,14 @@ A plugin contributes through the public `@t3tools/plugin-api/server` and `/clien
 Install dependencies with `vp install`, then build the Node and browser containers and stage both complete browser subtrees:
 
 ```sh
-vp run --concurrency-limit 1 --filter @t3tools/provider-grok --filter @t3tools/provider-fixture build:federation
-vp run --filter @t3tools/provider-grok --filter @t3tools/provider-fixture stage:federation
+vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture build:federation
+vp run --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture stage:federation
 ```
 
 In separate terminals, keep the independent Node artifact servers running before starting T3:
 
 ```sh
-vp run --filter @t3tools/provider-grok serve:federation
+vp run --filter @t3tools/provider-cursor serve:federation
 ```
 
 ```sh
@@ -34,18 +34,18 @@ vp run dev --home-dir /tmp/t3-provider-plugin-pilot
 
 Use a new directory name if that home already contains data. The selection is read by the server at startup and captured by the Vite configuration at build or development-server startup. The browser uses the derived `VITE_T3CODE_PROVIDER_PLUGINS` value; operators configure the common `T3CODE_PROVIDER_PLUGINS` input.
 
-To update an earlier Grok-only pilot checkout, rebuild and stage its Node and browser artifacts with the updated host, remove the previous Grok-specific environment settings, and keep just the `t3/builtin` entry in the selection. The provider instance ID and saved settings stay the same.
+To update an earlier Grok Build-only pilot checkout, rebuild and stage its Node and browser artifacts with the updated host, remove the previous Grok-specific environment settings, and keep just the `t3/builtin` entry in the selection. The provider instance ID and saved settings stay the same.
 
 The generated selection contains two entries:
 
 | Plugin and release                     | Contribution                                     | Node entry                               | Browser entry                          |
 | -------------------------------------- | ------------------------------------------------ | ---------------------------------------- | -------------------------------------- |
-| `t3/builtin` / `grok-v1`               | Existing `grok`, exposed as `./plugin`           | `http://127.0.0.1:3101/mf-manifest.json` | `/federation/grok/mf-manifest.json`    |
+| `t3/builtin` / `grok-build-v1`         | Grok Build (`cursor`), exposed as `./plugin`     | `http://127.0.0.1:3101/mf-manifest.json` | `/federation/grok/mf-manifest.json`    |
 | `t3/reference-provider` / `fixture-v1` | New `federationFixture`, exposed as `./provider` | `http://127.0.0.1:3102/mf-manifest.json` | `/federation/fixture/mf-manifest.json` |
 
 Each release declares its plugin ID, release ID, host API version, exact Effect version, ordered local provider declarations, and both target artifacts. The exported `providerPlugin` envelope repeats the identity, declares `target: "node"` or `"web"`, and supplies the driver or client definition for each declared local provider. The generic loader validates these declarations before publishing the contribution. A plugin cannot claim a built-in driver slot unless it uses the reserved built-in owner, and a different plugin cannot take an already owned provider ID.
 
-In Settings → Providers → Add provider, expand the provider list and choose **Federation fixture**. It has an Endpoint, Model, and Account note form supplied by the remote client schema. Save an account with a recognizable name and configuration. The fixture publishes its configured model and resolves the host's `ProviderHost` service; it is a conformance provider without chat sessions or text generation. Grok still requires the usual CLI and authentication for an actual conversation.
+In Settings → Providers → Add provider, expand the provider list and choose **Federation fixture**. It has an Endpoint, Model, and Account note form supplied by the remote client schema. Save an account with a recognizable name and configuration. The fixture publishes its configured model and resolves the host's `ProviderHost` service; it is a conformance provider without chat sessions or text generation. Grok Build still requires its usual sign-in for an actual conversation. Historical Grok ACP threads remain readable; this release does not reactivate the retired driver.
 
 ## Availability, saved accounts, and release changes
 
@@ -71,14 +71,14 @@ node apps/server/scripts/check-provider-federation.ts
 
 It creates an account through the real persisted settings service, then starts fresh settings and registry scopes against the same on-disk home in five states: selected, disabled, missing, valid Node release v2, and restored v1. Each phase verifies the saved instance ID and complete configuration, including an environment value, while unrelated settings are written. Available phases construct the independently loaded driver, read the configured model, and verify that its maintenance path came from the supplied host `ProviderHost` service. The v2 phase also proves that the second Node expose is valid before the packaged browser mismatch check uses it. The checker needs no provider account, CLI, or model API.
 
-The existing Grok artifact checker remains available while the Grok artifact server is running:
+The existing Grok Build artifact checker remains available while the Grok artifact server is running:
 
 ```sh
 vp run --filter t3 check:federation:grok \
   --entry http://127.0.0.1:3101/mf-manifest.json
 ```
 
-It loads the selected release through the Node host and verifies host service identity, the remote schema, and maintenance resolution through Node built-ins. Guards prevent CLI spawning and provider HTTP calls.
+It loads the selected release through the Node host and verifies host service identity, the remote schema, and maintenance resolution through Node built-ins. It does not sign in or make a provider request.
 
 For the actual browser artifact checks, install Chromium once and run the explicit test configuration:
 

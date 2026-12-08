@@ -44,14 +44,14 @@ export function NativePluginRouteScreen({ route }: StaticScreenProps<NativePageR
   const targetKey = target ? JSON.stringify(nativePageRouteParams(target)) : "invalid";
   const fallback = (
     <EmptyState
-      title={gt("Extension unavailable")}
-      detail={gt("This extension cannot run on this device. Your saved view is preserved.")}
+      title={gt`Extension unavailable`}
+      detail={gt`This extension cannot run on this device. Your saved view is preserved.`}
     />
   );
   return (
     <View className="flex-1 bg-screen">
       <AppBar
-        title={entry?.declaration.title ?? gt("Extensions")}
+        title={entry?.declaration.title ?? gt`Extensions`}
         leading={
           entry?.declaration.presentation === "sheet" ? (
             <SheetCloseButton onClose={back} />

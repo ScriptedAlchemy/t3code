@@ -27,11 +27,13 @@ const fixture = Effect.fn("androidProcess.fixture")(function* (
         if (!ChildProcess.isStandardCommand(command)) throw new Error("Expected one adb command.");
         commands.push([command.command, ...command.args.map(String)]);
         state.active++;
+        const exitCode = options.blocked
+          ? Effect.never
+          : Effect.succeed(ChildProcessSpawner.ExitCode(options.exitCode ?? 0));
         return ChildProcessSpawner.makeHandle({
           pid: ChildProcessSpawner.ProcessId(1),
-          exitCode: options.blocked
-            ? Effect.never
-            : Effect.succeed(ChildProcessSpawner.ExitCode(options.exitCode ?? 0)),
+          exitCode,
+          exitStatus: Effect.map(exitCode, (code) => ({ _tag: "Exited" as const, code })),
           isRunning: Effect.succeed(false),
           kill: () => Effect.void,
           unref: Effect.succeed(Effect.void),

@@ -18,7 +18,7 @@ export function NativeComposerPages(props: {
     entry.declaration.locations.includes("composer"),
   );
   if (pages.length === 0) return null;
-  const label = gt("Extensions");
+  const label = gt`Extensions`;
   const button = (
     <ComposerInlineControl
       size={props.size}
@@ -42,7 +42,7 @@ export function NativeComposerPages(props: {
         ...(entry.status === "available"
           ? {}
           : {
-              subtitle: entry.status === "loading" ? gt("Loading…") : gt("Unavailable"),
+              subtitle: entry.status === "loading" ? gt`Loading…` : gt`Unavailable`,
               attributes: { disabled: true },
             }),
       }))}

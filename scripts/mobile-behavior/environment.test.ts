@@ -1,5 +1,6 @@
-// @effect-diagnostics nodeBuiltinImport:off -- ChildProcess supplies real startup events without launching a subprocess.
-import * as NodeChildProcess from "node:child_process";
+// @effect-diagnostics nodeBuiltinImport:off -- the TCP readiness regression binds an ephemeral listener.
+import * as Deferred from "effect/Deferred";
+import { ChildProcessSpawner } from "effect/process";
 import * as NodeNet from "node:net";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -16,12 +17,17 @@ const fixture = Effect.fn("readiness.fixture")(function* (port = 5733) {
   const baseDir = yield* fs.makeTempDirectoryScoped({ prefix: "t3-server-ready-" });
   const directory = path.join(baseDir, "userdata");
   yield* fs.makeDirectory(directory);
-  // ChildProcess is only an event source here; no server or child process is launched.
-  const child = new NodeChildProcess.ChildProcess();
-  Object.defineProperty(child, "pid", { value: 4242 });
+  const status = yield* Deferred.make<ChildProcessSpawner.ExitStatus>();
+  const exit = (code: number) =>
+    Deferred.succeed(status, { _tag: "Exited", code: ChildProcessSpawner.ExitCode(code) });
+  const child = {
+    pid: ChildProcessSpawner.ProcessId(4242),
+    exitStatus: Deferred.await(status),
+    isRunning: Deferred.isDone(status).pipe(Effect.map((done) => !done)),
+  };
   const record = {
     version: 1,
-    pid: child.pid,
+    pid: 4242,
     port,
     origin: `http://127.0.0.1:${port}`,
     startedAt: "2026-01-01T00:00:00.000Z",
@@ -29,6 +35,7 @@ const fixture = Effect.fn("readiness.fixture")(function* (port = 5733) {
   };
   return {
     child,
+    exit,
     baseDir,
     port,
     publish: (overrides: Partial<typeof record> = {}) =>
@@ -86,8 +93,6 @@ it.layer(NodeServices.layer)("server readiness", (it) => {
           yield* state.publish();
           yield* Fiber.join(waiting);
           expect(ready).toBe(true);
-          expect(state.child.listenerCount("exit")).toBe(0);
-          expect(state.child.listenerCount("error")).toBe(0);
         }),
       ),
   );
@@ -97,8 +102,6 @@ it.layer(NodeServices.layer)("server readiness", (it) => {
       const state = yield* fixture();
       yield* state.publish();
       yield* waitForServerReady(state.child, state.baseDir, state.port);
-      expect(state.child.listenerCount("exit")).toBe(0);
-      expect(state.child.listenerCount("error")).toBe(0);
     }),
   );
 
@@ -115,30 +118,23 @@ it.layer(NodeServices.layer)("server readiness", (it) => {
       }),
   );
 
-  it.effect.each(["exit", "error"] as const)(
-    "fails immediately on child %s during startup",
-    (event) =>
-      Effect.gen(function* () {
-        const state = yield* fixture();
-        const waiting = yield* waitForServerReady(state.child, state.baseDir, state.port).pipe(
-          Effect.flip,
-          Effect.forkScoped({ startImmediately: true }),
-        );
-        expect(state.child.listenerCount(event)).toBe(1);
-        if (event === "exit") state.child.emit("exit", 7, null);
-        else state.child.emit("error", new Error("spawn ENOENT"));
-        const error = yield* Fiber.join(waiting);
-        expect(error.message).toContain(event === "exit" ? "code 7" : "spawn ENOENT");
-        expect(state.child.listenerCount("exit")).toBe(0);
-        expect(state.child.listenerCount("error")).toBe(0);
-      }),
+  it.effect("fails when the owned server exits during startup", () =>
+    Effect.gen(function* () {
+      const state = yield* fixture();
+      const waiting = yield* waitForServerReady(state.child, state.baseDir, state.port).pipe(
+        Effect.flip,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* state.exit(7);
+      expect((yield* Fiber.join(waiting)).message).toContain("code 7");
+    }),
   );
 
   it.effect("rejects an already-exited child even if its runtime record remains", () =>
     Effect.gen(function* () {
       const state = yield* fixture();
       yield* state.publish();
-      Object.defineProperty(state.child, "exitCode", { value: 7 });
+      yield* state.exit(7);
       const error = yield* waitForServerReady(state.child, state.baseDir, state.port).pipe(
         Effect.flip,
       );

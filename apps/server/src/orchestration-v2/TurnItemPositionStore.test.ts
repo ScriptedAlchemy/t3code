@@ -49,6 +49,7 @@ it.effect("reuses an item's position without attempting another allocation inser
     const next = yield* positions.allocate({
       ...input,
       turnItemId: TurnItemId.make("item:next"),
+      placement: "append",
     });
     assert.equal(next, first + 1);
     assert.equal(yield* positions.allocate(input), first);

@@ -24,10 +24,13 @@ import {
 } from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } from "effect/http";
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
@@ -42,7 +45,25 @@ export const uuid = Effect.flatMap(SecureRandom.SecureRandom, (random) => random
 
 export class EnvironmentError extends Schema.TaggedError<EnvironmentError>()("EnvironmentError", {
   message: Schema.String,
+  cause: Schema.optional(Schema.Defect()),
 }) {}
+
+/**
+ * Spawns `command` with its stdout and stderr written to `logPath`. The log keeps draining until
+ * the process has stopped, so its shutdown output is kept.
+ */
+export const spawnLogged = Effect.fn("environment.spawnLogged")(function* (
+  command: ChildProcess.Command,
+  logPath: string,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+  // Closes after the process's own finalizer, which was registered later.
+  const logs = yield* Scope.fork(yield* Effect.scope);
+  const handle = yield* spawner.spawn(command);
+  yield* handle.all.pipe(Stream.run(fs.sink(logPath)), Effect.ignore, Effect.forkIn(logs));
+  return handle;
+});
 
 export const freePort = () =>
   Effect.callback<number>((resume) => {
@@ -69,7 +90,7 @@ const decodeServerIdentity = Schema.decodeUnknownSync(
 
 /** The TCP listener serves startup 503s; the runtime record is published after routes activate. */
 export const waitForServerReady = Effect.fn("environment.waitForServerReady")((
-  child: NodeChildProcess.ChildProcess,
+  child: Pick<ChildProcessSpawner.ChildProcessHandle, "pid" | "exitStatus" | "isRunning">,
   baseDir: string,
   port: number,
 ) => {
@@ -77,14 +98,12 @@ export const waitForServerReady = Effect.fn("environment.waitForServerReady")((
   const statePath = NodePath.join(directory, "server-runtime.json");
   const logPath = NodePath.join(baseDir, "server.log");
   const origin = `http://127.0.0.1:${port}`;
-  return Effect.callback<void, EnvironmentError>((resume) => {
+  const published = Effect.callback<void, EnvironmentError>((resume) => {
     let finished = false;
     let watcher: NodeFS.FSWatcher | undefined;
     const cleanup = () => {
       finished = true;
       watcher?.close();
-      child.off("exit", onExit);
-      child.off("error", onError);
     };
     const finish = (result: Effect.Effect<void, EnvironmentError>) => {
       if (finished) return;
@@ -93,15 +112,8 @@ export const waitForServerReady = Effect.fn("environment.waitForServerReady")((
     };
     const fail = (message: string) =>
       finish(Effect.fail(new EnvironmentError({ message: `${message} See ${logPath}.` })));
-    const onExit = (code: number | null, signal: NodeJS.Signals | null) =>
-      fail(`The server exited before readiness (${signal ? `signal ${signal}` : `code ${code}`}).`);
-    const onError = (cause: Error) => fail(`The server failed before readiness: ${cause.message}.`);
     const check = () => {
       if (finished) return;
-      if (child.exitCode !== null || child.signalCode !== null) {
-        onExit(child.exitCode, child.signalCode);
-        return;
-      }
       try {
         const state = decodeServerIdentity(NodeFS.readFileSync(statePath, "utf8"));
         if (state.pid !== child.pid || state.port !== port || state.origin !== origin) {
@@ -114,8 +126,6 @@ export const waitForServerReady = Effect.fn("environment.waitForServerReady")((
         fail(`Reading the server readiness record failed: ${cause}.`);
       }
     };
-    child.once("exit", onExit);
-    child.once("error", onError);
     try {
       // Watch the directory before checking, including the server's atomic rename publication.
       watcher = NodeFS.watch(directory, (_event, filename) => {
@@ -127,7 +137,28 @@ export const waitForServerReady = Effect.fn("environment.waitForServerReady")((
       fail(`Watching server readiness failed: ${cause}.`);
     }
     return Effect.sync(cleanup);
-  }).pipe(
+  });
+  const stopped = child.exitStatus.pipe(
+    Effect.flatMap((status) =>
+      Effect.fail(
+        new EnvironmentError({
+          message: `The server exited before readiness (${status._tag === "Exited" ? `code ${status.code}` : `signal ${status.signal}`}). See ${logPath}.`,
+        }),
+      ),
+    ),
+  );
+  return published.pipe(
+    Effect.andThen(child.isRunning),
+    Effect.flatMap((running) => (running ? Effect.void : stopped)),
+    Effect.raceFirst(stopped),
+    Effect.mapError((cause) =>
+      cause._tag === "EnvironmentError"
+        ? cause
+        : new EnvironmentError({
+            message: `Reading the server process status failed. See ${logPath}.`,
+            cause,
+          }),
+    ),
     Effect.timeoutOrElse({
       duration: "60 seconds",
       orElse: () =>
@@ -225,34 +256,37 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
   const home = NodePath.join(input.baseDir, "home");
   NodeFS.mkdirSync(home, { recursive: true });
   const port = yield* freePort();
-  const log = NodeFS.openSync(NodePath.join(input.baseDir, "server.log"), "w");
-  const child = yield* Effect.acquireRelease(
-    Effect.sync(() =>
-      NodeChildProcess.spawn(
-        "node",
-        [
-          "apps/server/src/bin.ts",
-          "serve",
-          "--host",
-          "0.0.0.0",
-          "--port",
-          String(port),
-          "--base-dir",
-          input.baseDir,
-          "--no-browser",
-          "--log-level",
-          "warn",
-          workspace,
-        ],
-        // A scratch HOME keeps the user's own skills and config out of the app under test.
-        {
-          cwd: REPO_ROOT,
-          stdio: ["ignore", log, log],
-          env: { ...process.env, ...input.serverEnv, HOME: home },
-        },
-      ),
+  const child = yield* spawnLogged(
+    ChildProcess.make(
+      "node",
+      [
+        "apps/server/src/bin.ts",
+        "serve",
+        "--host",
+        "0.0.0.0",
+        "--port",
+        String(port),
+        "--base-dir",
+        input.baseDir,
+        "--no-browser",
+        "--log-level",
+        "warn",
+        workspace,
+      ],
+      // A scratch HOME keeps the user's own skills and config out of the app under test.
+      {
+        cwd: REPO_ROOT,
+        stdin: "ignore",
+        extendEnv: true,
+        env: { ...input.serverEnv, HOME: home },
+        forceKillAfter: "10 seconds",
+      },
     ),
-    (child) => Effect.sync(() => child.kill("SIGTERM")),
+    NodePath.join(input.baseDir, "server.log"),
+  ).pipe(
+    Effect.mapError(
+      (cause) => new EnvironmentError({ message: "Starting the server failed.", cause }),
+    ),
   );
   yield* waitForServerReady(child, input.baseDir, port);
   const origin = `http://127.0.0.1:${port}`;
@@ -469,6 +503,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
       for (const thread of threads)
         if ((yield* projection(thread.id)).runs.length) yield* settled(thread.id);
     }),
+    createEmptyThread: (title: string) => create(title),
     delivered,
     waitForPendingInput: (threadId: ThreadId) =>
       until("a pending question", threadId, (value) =>
