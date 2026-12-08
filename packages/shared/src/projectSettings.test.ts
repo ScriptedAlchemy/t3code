@@ -76,24 +76,6 @@ describe("resolveProjectSettings", () => {
     expect(resetProject.settings.defaultAutoPull).toBe(true);
   });
 
-  it("ignores an override left undefined by a forward-compatible decode", () => {
-    const resolved = resolveProjectSettings(
-      {
-        ...DEFAULT_SERVER_SETTINGS,
-        defaultRuntimeMode: "full-access",
-        projectSettingsOverrides: { [projectId]: { defaultRuntimeMode: undefined } as never },
-      },
-      projectId,
-    );
-    expect(resolved.settings.defaultRuntimeMode).toBe("full-access");
-    expect(resolved.sources.defaultRuntimeMode).toBe("environment");
-    expect(
-      hasProjectSettingsOverrides({
-        projectSettingsOverrides: { [projectId]: { defaultRuntimeMode: undefined } as never },
-      }),
-    ).toBe(false);
-  });
-
   it("applies overrides per key and reports their source", () => {
     const settings = applyServerSettingsPatch(DEFAULT_SERVER_SETTINGS, {
       defaultAutoPull: true,

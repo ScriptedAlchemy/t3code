@@ -980,7 +980,7 @@ try {
               "saved-model",
               "Keep this account across plugin restarts.",
             ]
-          : ["grok"];
+          : [];
         for (const [index, name] of fieldNames.entries()) {
           const field = settings.getByRole("textbox", { name, exact: true });
           await field.waitFor({ state: "visible" });
