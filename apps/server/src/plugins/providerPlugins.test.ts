@@ -7,7 +7,7 @@ import {
   type ProviderPluginSelection,
 } from "@t3tools/plugin-api/release";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
-import { GrokDriver } from "@t3tools/provider-grok/server";
+import { CursorDriver } from "@t3tools/provider-cursor/server";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
@@ -18,9 +18,9 @@ import { loadProviderPlugins } from "./providerPlugins.ts";
 
 const fixtureKind = ProviderDriverKind.make("fixtureProvider");
 const fixtureDriver = {
-  ...GrokDriver,
+  ...CursorDriver,
   driverKind: fixtureKind,
-  metadata: { ...GrokDriver.metadata, displayName: "Fixture provider" },
+  metadata: { ...CursorDriver.metadata, displayName: "Fixture provider" },
 };
 const driverKinds = BUILT_IN_DRIVERS.map(({ driverKind }) => driverKind);
 const usageKinds = BUILT_IN_USAGE_DRIVERS.map(({ driverKind }) => driverKind);
@@ -203,7 +203,7 @@ describe("provider plugin loading", () => {
           driverKind: fixtureKind,
           driver: {
             ...fixtureDriver,
-            usage: { ...GrokDriver.usage, provider: "undeclared-usage-provider" },
+            usage: { ...CursorDriver.usage, provider: "undeclared-usage-provider" },
           },
         },
       ]),
@@ -317,26 +317,26 @@ describe("provider plugin loading", () => {
   it.effect("replaces a selected built-in at independent provider and usage orders", () =>
     Effect.gen(function* () {
       const replacement = {
-        ...GrokDriver,
-        metadata: { ...GrokDriver.metadata, displayName: "Federated Grok" },
+        ...CursorDriver,
+        metadata: { ...CursorDriver.metadata, displayName: "Federated Grok" },
       };
       const selected = release({
         pluginId: BUILT_IN_PROVIDER_PLUGIN_ID,
         providers: [
-          { localId: "grok", driverKind: GrokDriver.driverKind, driverOrder: 3, usageOrder: 2 },
+          { localId: "cursor", driverKind: CursorDriver.driverKind, driverOrder: 2, usageOrder: 6 },
         ],
       });
       const catalog = yield* loadProviderPlugins(selection(selected), () =>
         Promise.resolve(
           remote(selected, [
-            { localId: "grok", driverKind: GrokDriver.driverKind, driver: replacement },
+            { localId: "cursor", driverKind: CursorDriver.driverKind, driver: replacement },
           ]),
         ),
       );
       expect(catalog.drivers.map(({ driverKind }) => driverKind)).toEqual(driverKinds);
       expect(catalog.usageDrivers.map(({ driverKind }) => driverKind)).toEqual(usageKinds);
-      expect(catalog.drivers[3]?.metadata.displayName).toBe("Federated Grok");
-      expect(catalog.usageDrivers[2]?.metadata.displayName).toBe("Federated Grok");
+      expect(catalog.drivers[2]?.metadata.displayName).toBe("Federated Grok");
+      expect(catalog.usageDrivers[6]?.metadata.displayName).toBe("Federated Grok");
     }),
   );
 
@@ -347,7 +347,12 @@ describe("provider plugin loading", () => {
         const selected = release({
           pluginId: BUILT_IN_PROVIDER_PLUGIN_ID,
           providers: [
-            { localId: "grok", driverKind: GrokDriver.driverKind, driverOrder: 3, usageOrder: 2 },
+            {
+              localId: "cursor",
+              driverKind: CursorDriver.driverKind,
+              driverOrder: 3,
+              usageOrder: 6,
+            },
           ],
         });
         let loaded = false;
@@ -360,10 +365,10 @@ describe("provider plugin loading", () => {
         );
         expect(loaded).toBe(false);
         expect(catalog.drivers.map(({ driverKind }) => driverKind)).toEqual(
-          driverKinds.filter((kind) => kind !== "grok"),
+          driverKinds.filter((kind) => kind !== "cursor"),
         );
         expect(catalog.usageDrivers.map(({ driverKind }) => driverKind)).toEqual(
-          usageKinds.filter((kind) => kind !== "grok"),
+          usageKinds.filter((kind) => kind !== "cursor"),
         );
         expect(catalog.providerPlugins[0]?.available).toBe(false);
       }),
