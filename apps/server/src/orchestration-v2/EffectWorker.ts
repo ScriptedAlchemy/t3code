@@ -1210,7 +1210,11 @@ const layerWorkerWithOptions = (
               : executor
                   .execute(effect, { willRetry: effect.attemptCount < attemptLimit })
                   .pipe(boundExecution(effect), Effect.as("executed" as const));
-          const exit = yield* Effect.exit(Effect.raceFirst(execution, cancellation));
+          const raced = Effect.exit(Effect.raceFirst(execution, cancellation));
+          // A deferred plugin task may already have been reclaimed under the same effect ID.
+          const exit = yield* effect.request.type === "plugin.task"
+            ? raced
+            : raced.pipe(Effect.ensuring(outbox.clearCancellation(effect.id)));
           if (Exit.isSuccess(exit) && (exit.value === "cancelled" || exit.value === "settled")) {
             return true;
           }
