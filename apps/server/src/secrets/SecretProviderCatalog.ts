@@ -32,6 +32,7 @@ import * as Tracer from "effect/Tracer";
 import { loadNodePluginArtifact, validateNodePluginArtifact } from "../plugins/nodeArtifact.ts";
 import * as ArtifactStore from "../plugins/ArtifactStore.ts";
 import { reservePluginOwnership } from "../plugins/pluginOwnership.ts";
+import { builtInSecretProviderDefinitions } from "@t3tools/secret-provider-definitions/registry";
 import { BUILT_IN_SECRET_PROVIDER_DRIVER_LIST } from "./secretProviderDefinitions.ts";
 
 export class SecretProviderPluginError extends Schema.TaggedError<SecretProviderPluginError>()(
@@ -67,9 +68,7 @@ export class SecretProviderCatalog extends Context.Reference<{
 }>("t3/secrets/SecretProviderCatalog", {
   defaultValue: () => ({
     drivers: BUILT_IN_SECRET_PROVIDER_DRIVER_LIST,
-    definitions: makeSecretProviderDefinitionRegistry(
-      BUILT_IN_SECRET_PROVIDER_DRIVER_LIST.map(({ definition }) => definition),
-    ),
+    definitions: builtInSecretProviderDefinitions,
     descriptors: builtInDescriptors,
     isAvailable: (kind) =>
       BUILT_IN_SECRET_PROVIDER_DRIVER_LIST.some((driver) => driver.kind === kind),
