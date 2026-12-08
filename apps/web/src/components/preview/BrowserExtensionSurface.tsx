@@ -100,7 +100,7 @@ function ExtensionMenuItem(props: BrowserActionButtonProps) {
   return <MenuItem {...props} />;
 }
 
-export function PreviewExtensionSlots(props: {
+function PreviewExtensionSlots(props: {
   readonly controller: BrowserController;
   readonly panelContainer?: HTMLDivElement | null | undefined;
 }) {
@@ -136,7 +136,7 @@ export function PreviewExtensionSlots(props: {
                 type="button"
                 size="icon-xs"
                 variant="ghost"
-                aria-label={gt("Browser extensions")}
+                aria-label={gt`Browser extensions`}
               />
             }
           >
@@ -150,7 +150,7 @@ export function PreviewExtensionSlots(props: {
             />
             {hasPanels ? (
               <MenuItem aria-controls={panelId} onClick={() => setPanelOpen(!panelOpen)}>
-                {panelOpen ? gt("Hide extension panels") : gt("Show extension panels")}
+                {panelOpen ? gt`Hide extension panels` : gt`Show extension panels`}
               </MenuItem>
             ) : null}
           </MenuPopup>
@@ -160,7 +160,7 @@ export function PreviewExtensionSlots(props: {
         ? createPortal(
             <section
               id={panelId}
-              aria-label={gt("Browser extension panels")}
+              aria-label={gt`Browser extension panels`}
               className="max-h-48 overflow-auto border-b border-border"
             >
               <PublicBrowserExtensionSurface

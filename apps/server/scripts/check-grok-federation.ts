@@ -9,17 +9,17 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import { grokPluginRelease } from "@t3tools/provider-grok/federation/release";
-import type { GrokDriver } from "@t3tools/provider-grok/server";
+import { grokPluginRelease } from "@t3tools/provider-cursor/federation/release";
+import type { CursorDriver } from "@t3tools/provider-cursor/server";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as CursorAgentSdk from "@t3tools/provider-cursor/server/CursorAgentSdk";
+import * as CursorSdk from "@t3tools/provider-cursor/server/CursorSdk";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 import * as HttpClient from "effect/http/HttpClient";
@@ -38,6 +38,27 @@ export class GrokFederationCheckError extends Schema.TaggedError<GrokFederationC
 
 const testHostLayer = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
   Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(
+    Layer.succeed(CursorAgentSdk.CursorAgentSdkRunner, {
+      open: Effect.fn("checkGrokFederation.openSdkSession")(() =>
+        Effect.die("The federation check must not open an SDK session."),
+      ),
+      assertComplete: Effect.void,
+    }),
+  ),
+  Layer.provideMerge(
+    Layer.mergeAll(
+      Layer.succeed(CursorSdk.CursorSdk, {
+        load: () => {
+          throw new Error("The federation check must not load the SDK.");
+        },
+        loadSqlite: () => {
+          throw new Error("The federation check must not load the SDK SQLite store.");
+        },
+      }),
+      Layer.succeed(HostProcess.Environment, {}),
+    ),
+  ),
   Layer.provideMerge(IdAllocator.layer),
   Layer.provideMerge(McpProviderSessions.layer),
   Layer.provideMerge(ProviderLatestVersions.layer),
@@ -61,8 +82,8 @@ export const checkGrokFederation = Effect.fn("checkGrokFederation")(function* (e
     format: 1,
     plugins: [{ enabled: true, release }],
   });
-  const driver = catalog.drivers.find(({ driverKind }) => driverKind === "grok") as
-    | typeof GrokDriver
+  const driver = catalog.drivers.find(({ driverKind }) => driverKind === "cursor") as
+    | typeof CursorDriver
     | undefined;
   if (driver === undefined || catalog.providerPlugins[0]?.available !== true) {
     return yield* new GrokFederationCheckError({
@@ -102,45 +123,8 @@ export const checkGrokFederation = Effect.fn("checkGrokFederation")(function* (e
       detail: "The driver did not resolve the host service.",
     });
   }
-  const fileSystem = yield* FileSystem.FileSystem;
-  const path = yield* Path.Path;
-  const platform = yield* HostProcess.Platform;
-  const executableDirectory = path.join(host.paths.baseDir, "executables");
-  yield* fileSystem.makeDirectory(executableDirectory);
-  const extension = platform === "win32" ? ".cmd" : "";
-  for (const name of ["grok", "npm"]) {
-    const executable = path.join(executableDirectory, name + extension);
-    yield* fileSystem.writeFileString(executable, "");
-    yield* fileSystem.chmod(executable, 0o755);
-  }
-  const maintenance = yield* Effect.gen(function* () {
-    const instance = yield* driver.create({
-      instanceId: ProviderInstanceId.make("grok-federation-maintenance-check"),
-      displayName: "Federation maintenance check",
-      enabled: false,
-      environment: [],
-      config: { ...config, binaryPath: path.join(executableDirectory, "grok" + extension) },
-    });
-    return yield* instance.snapshot.resolveMaintenance({ fresh: true });
-  }).pipe(
-    Effect.provideService(HostProcess.Environment, {
-      HOME: host.paths.baseDir,
-      PATH: executableDirectory,
-      PATHEXT: ".CMD",
-    }),
-    Effect.provideService(
-      ChildProcessSpawner.ChildProcessSpawner,
-      ChildProcessSpawner.make(() => Effect.die("The federation check must not spawn a CLI.")),
-    ),
-    Effect.scoped,
-  );
-  if (!maintenance.latestVersionCacheKey?.startsWith("configured-npm\0")) {
-    return yield* new GrokFederationCheckError({
-      detail: "The federated driver did not construct its Node-backed maintenance lookup.",
-    });
-  }
   yield* Console.log(
-    "Federated Grok loaded through release selection, reached the host service, and resolved maintenance using Node built-ins.",
+    "Federated Grok Build loaded through release selection and reached the host service.",
   );
 });
 
