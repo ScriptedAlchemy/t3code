@@ -30,7 +30,8 @@
   },
   "include": [
     "src",
-    "vite",
+    "rsbuild",
+    "rsbuild.config.ts",
     "vite.config.ts",
     "vercel.ts",
     "gt.config.json",

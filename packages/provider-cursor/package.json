@@ -51,6 +51,10 @@
       "types": "./src/federation/nodeShares.ts",
       "import": "./src/federation/nodeShares.ts"
     },
+    "./federation/sharedKeys": {
+      "types": "./src/federation/sharedKeys.ts",
+      "import": "./src/federation/sharedKeys.ts"
+    },
     "./federation/clientShares": {
       "types": "./src/federation/clientShares.ts",
       "import": "./src/federation/clientShares.ts"

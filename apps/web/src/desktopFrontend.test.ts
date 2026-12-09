@@ -1,47 +1,53 @@
-// @effect-diagnostics nodeBuiltinImport:off -- Run real Vite middleware with an isolated checkout and signing key.
+// @effect-diagnostics nodeBuiltinImport:off -- Run the real dev server middleware with an isolated checkout and signing key.
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
 import * as NodePath from "node:path";
 
+import { createRsbuild } from "@rsbuild/core";
 import {
   DESKTOP_FRONTEND_HEADER,
   DESKTOP_FRONTEND_KEY,
   DESKTOP_FRONTEND_PROOF,
   DESKTOP_FRONTEND_WATCH_PATH,
-  desktopViteClient,
   frontendProof,
 } from "@t3tools/shared/devProxy";
-import { createServer } from "vite-plus";
 import { expect, it } from "vite-plus/test";
 
-import { desktopFrontendPlugin } from "../vite/desktopFrontend";
+import { desktopFrontendMiddleware } from "../rsbuild/desktopFrontend";
+import { resolveHmrSocketUrl } from "../rsbuild/hmrSocketUrl";
 
-it("signs /@vite/client and streamed assets for the same desktop connection", async () => {
-  const clientPath = "/@vite/client";
+it("signs the bundled entry and streamed assets for the same desktop connection", async () => {
   await using temp = await NodeFSP.mkdtempDisposable(
     NodePath.join(NodeOS.tmpdir(), "t3-frontend-"),
   );
   const root = NodePath.join(temp.path, "web");
   await NodeFSP.mkdir(NodePath.join(root, "public"), { recursive: true });
-  await NodeFSP.writeFile(
-    NodePath.join(root, "index.html"),
-    '<script type="module">export default 1</script>',
-  );
+  await NodeFSP.mkdir(NodePath.join(root, "src"));
+  await NodeFSP.writeFile(NodePath.join(root, "src/index.js"), "export default 1;");
   const asset = NodeCrypto.randomBytes(128 * 1024);
   await NodeFSP.writeFile(NodePath.join(root, "public/asset.bin"), asset);
-  const server = await createServer({
-    configFile: false,
-    root,
-    logLevel: "silent",
-    plugins: [desktopFrontendPlugin(NodePath.join(temp.path, "keys"))],
-    optimizeDeps: { noDiscovery: true },
-    server: { host: "127.0.0.1", port: 0, watch: null },
+  const rsbuild = await createRsbuild({
+    cwd: root,
+    config: {
+      logLevel: "silent",
+      dev: { hmr: false, liveReload: false },
+      output: { filenameHash: false },
+      server: {
+        host: "127.0.0.1",
+        port: 0,
+        setup: ({ server }) => {
+          server.middlewares.use(
+            desktopFrontendMiddleware(root, () => {}, NodePath.join(temp.path, "keys")),
+          );
+        },
+      },
+    },
   });
+  const server = await rsbuild.startDevServer();
   let connection: Response | undefined;
   try {
-    await server.listen();
-    const origin = server.resolvedUrls!.local[0]!;
+    const origin = server.urls[0]!;
     const request = async (path: string) => {
       const challenge = NodeCrypto.randomBytes(16).toString("hex");
       const response = await fetch(new URL(path, origin), {
@@ -74,13 +80,21 @@ it("signs /@vite/client and streamed assets for the same desktop connection", as
       return body;
     };
     expect((await load("/asset.bin?v=1")).equals(asset)).toBe(true);
-    const client = await load(clientPath);
-    const target = new URL(clientPath, "https://dev.example.ts.net");
-    const rewritten = desktopViteClient(client.toString(), target);
-    expect(rewritten).toContain(`new URL("${target.href}")`);
-    expect(rewritten).toContain("const directSocketHost = socketHost;");
+    expect((await load("/static/js/index.js")).toString()).toContain("export default");
   } finally {
     await connection?.body?.cancel();
-    await server.close();
+    await server.server.close();
   }
+});
+
+it("points the desktop's HMR socket at the dev server and leaves browsers on their origin", () => {
+  const socket = "ws://app/rsbuild-hmr?token=abc";
+  expect(resolveHmrSocketUrl(socket, "t3code-dev:", "http://127.0.0.1:5733")).toBe(
+    "ws://127.0.0.1:5733/rsbuild-hmr?token=abc",
+  );
+  expect(resolveHmrSocketUrl(socket, "t3code:", "https://dev.example.ts.net")).toBe(
+    "wss://dev.example.ts.net/rsbuild-hmr?token=abc",
+  );
+  const shared = "wss://dev.example.ts.net/rsbuild-hmr?token=abc";
+  expect(resolveHmrSocketUrl(shared, "https:", "http://127.0.0.1:5733")).toBe(shared);
 });

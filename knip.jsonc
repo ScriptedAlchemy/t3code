@@ -105,8 +105,9 @@
       "ignoreDependencies": ["playwright-core", "electron-builder"],
     },
     "apps/web": {
-      // Evidence fixtures and the federation browser config run directly.
+      // Rsbuild loads the HMR resolver by path; evidence fixtures and the browser config run directly.
       "entry": [
+        "rsbuild/hmrSocketUrl.ts!",
         "src/epubPreviewMain.tsx!",
         "test/fixtures/**/*.mjs",
         "test/federation.vite.config.ts",
