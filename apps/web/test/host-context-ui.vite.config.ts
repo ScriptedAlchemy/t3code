@@ -58,6 +58,7 @@ export default defineConfig(async (environment) => {
         "effect/rpc/RpcClientError",
         "@t3tools/shared > @noble/curves/nist",
         "@t3tools/shared > hast-util-sanitize",
+        "@t3tools/shared > remark-math",
       ],
       exclude: [...(host.optimizeDeps?.exclude ?? []), "get-east-asian-width"],
     },
