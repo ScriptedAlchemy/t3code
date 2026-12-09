@@ -60,7 +60,6 @@
         "src/bin.ts!",
         "src/claude-history-worker.ts!",
         "scripts/cli.ts",
-        "scripts/check-federated-lastpass.ts",
         "scripts/seed-feature-scoring-smoke.ts",
         "scripts/fetch-expo-schema.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",
@@ -236,11 +235,6 @@
       "ignoreIssues": { "src/{client,client-v2,server,server-v2}.ts": ["exports"] },
     },
     "packages/secret-provider-fixture": {
-      "includeEntryExports": true,
-      "entry": ["src/server.ts!"],
-      "ignoreIssues": { "src/server.ts": ["exports"] },
-    },
-    "packages/secret-provider-lastpass": {
       "includeEntryExports": true,
       "entry": ["src/server.ts!"],
       "ignoreIssues": { "src/server.ts": ["exports"] },
