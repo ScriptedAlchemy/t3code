@@ -24691,6 +24691,38 @@
   "be748ff005091ead": "Ответ не был принят. Возможно, запрос изменился.",
   "6000065dab7815ee": "Проверить статус",
   "a223243989b0ce86": "Отправить ответ повторно",
+  "404143c662c1ff95": "This secret provider is unavailable.",
+  "151ffb2effbfae74": "Enter a name of up to 64 characters.",
+  "8fc8d35b92066614": ["Enter ", ["field"], "."],
+  "0f5a9c8bfcb0f1d9": ["Use at most ", ["count"], " characters."],
+  "a51c46df95ade69e": "Check this value.",
+  "7a7f558757613071": "Add a secret provider",
+  "f08a2066601d507f": "Secret provider type",
+  "30bc625b0f991ee2": [["label"], " (unavailable)"],
+  "3849de4ae23475eb": [
+    "Secrets are read by the selected provider on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Saved settings keep a reference to the value."
+  ],
+  "9c3cadd160139f46": "The provider was not saved. Check the settings and try again.",
+  "a4a2e0534e01bf2c": "This secret provider is unavailable. The saved reference is retained.",
+  "bb644a3fc607b175": "Add an available secret provider, then pick it as the source of a provider variable.",
+  "43c07ab78793ade7": [
+    ["label"],
+    " is unavailable. Saved configuration and references are retained."
+  ],
+  "00a4005ffdca4a10": "Использовано агентом",
+  "529c1788b5185f6f": "Истекло. Запросите заново",
+  "a21e711d7c0fed69": "Отозвано. Запросите заново",
+  "5cd5fa10c3d3d8a0": "Не удалось выполнить действие браузера",
+  "7ca37528d3a0f9e3": "Другой зритель управляет этой страницей",
+  "606a8bd515f26288": "У вас нет права управлять этим предпросмотром",
+  "c5efc735d7b2cb13": "Этот адрес нельзя открыть",
+  "9a314783c8663efd": "Предпросмотр изменился. Попробуйте снова",
+  "e6fc03b77af2e41f": "Действие браузера недоступно",
   "0a4087a49999bc9d": "Встроенный чат",
   "e924b08b4c9577cc": "По умолчанию из дистрибутива",
   "d491007c7a99a079": "По умолчанию из дистрибутива (не объявлено этим сервером)",
@@ -24728,38 +24760,6 @@
     ["plugin"],
     " extension is unavailable because a service it needs failed to start."
   ],
-  "404143c662c1ff95": "This secret provider is unavailable.",
-  "151ffb2effbfae74": "Enter a name of up to 64 characters.",
-  "8fc8d35b92066614": ["Enter ", ["field"], "."],
-  "0f5a9c8bfcb0f1d9": ["Use at most ", ["count"], " characters."],
-  "a51c46df95ade69e": "Check this value.",
-  "7a7f558757613071": "Add a secret provider",
-  "f08a2066601d507f": "Secret provider type",
-  "30bc625b0f991ee2": [["label"], " (unavailable)"],
-  "3849de4ae23475eb": [
-    "Secrets are read by the selected provider on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". Saved settings keep a reference to the value."
-  ],
-  "9c3cadd160139f46": "The provider was not saved. Check the settings and try again.",
-  "a4a2e0534e01bf2c": "This secret provider is unavailable. The saved reference is retained.",
-  "bb644a3fc607b175": "Add an available secret provider, then pick it as the source of a provider variable.",
-  "43c07ab78793ade7": [
-    ["label"],
-    " is unavailable. Saved configuration and references are retained."
-  ],
-  "00a4005ffdca4a10": "Использовано агентом",
-  "529c1788b5185f6f": "Истекло. Запросите заново",
-  "a21e711d7c0fed69": "Отозвано. Запросите заново",
-  "5cd5fa10c3d3d8a0": "Не удалось выполнить действие браузера",
-  "7ca37528d3a0f9e3": "Другой зритель управляет этой страницей",
-  "606a8bd515f26288": "У вас нет права управлять этим предпросмотром",
-  "c5efc735d7b2cb13": "Этот адрес нельзя открыть",
-  "9a314783c8663efd": "Предпросмотр изменился. Попробуйте снова",
-  "e6fc03b77af2e41f": "Действие браузера недоступно",
   "19b5de43dfdebc14": "Инструмент",
   "15f6dec3100b624a": "Checkpoint",
   "65bf4ba5070823ea": "Follow",

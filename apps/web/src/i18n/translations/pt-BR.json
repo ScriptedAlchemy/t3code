@@ -23221,6 +23221,38 @@
   "be748ff005091ead": "A resposta não foi aceita. A solicitação pode ter mudado.",
   "6000065dab7815ee": "Verificar status",
   "a223243989b0ce86": "Reenviar resposta",
+  "404143c662c1ff95": "This secret provider is unavailable.",
+  "151ffb2effbfae74": "Enter a name of up to 64 characters.",
+  "8fc8d35b92066614": ["Enter ", ["field"], "."],
+  "0f5a9c8bfcb0f1d9": ["Use at most ", ["count"], " characters."],
+  "a51c46df95ade69e": "Check this value.",
+  "7a7f558757613071": "Add a secret provider",
+  "f08a2066601d507f": "Secret provider type",
+  "30bc625b0f991ee2": [["label"], " (unavailable)"],
+  "3849de4ae23475eb": [
+    "Secrets are read by the selected provider on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Saved settings keep a reference to the value."
+  ],
+  "9c3cadd160139f46": "The provider was not saved. Check the settings and try again.",
+  "a4a2e0534e01bf2c": "This secret provider is unavailable. The saved reference is retained.",
+  "bb644a3fc607b175": "Add an available secret provider, then pick it as the source of a provider variable.",
+  "43c07ab78793ade7": [
+    ["label"],
+    " is unavailable. Saved configuration and references are retained."
+  ],
+  "00a4005ffdca4a10": "Usado pelo agente",
+  "529c1788b5185f6f": "Expirado. Peça novamente",
+  "a21e711d7c0fed69": "Revogado. Peça novamente",
+  "5cd5fa10c3d3d8a0": "Falha na ação do navegador",
+  "7ca37528d3a0f9e3": "Outro espectador está controlando esta página",
+  "606a8bd515f26288": "Você não tem permissão para controlar esta prévia",
+  "c5efc735d7b2cb13": "Este endereço não pode ser aberto",
+  "9a314783c8663efd": "Esta prévia mudou. Tente novamente",
+  "e6fc03b77af2e41f": "Ação do navegador indisponível",
   "0a4087a49999bc9d": "Chat integrado",
   "e924b08b4c9577cc": "Padrão da distribuição",
   "d491007c7a99a079": "Padrão da distribuição (não declarado por este servidor)",
@@ -23258,38 +23290,6 @@
     ["plugin"],
     " extension is unavailable because a service it needs failed to start."
   ],
-  "404143c662c1ff95": "This secret provider is unavailable.",
-  "151ffb2effbfae74": "Enter a name of up to 64 characters.",
-  "8fc8d35b92066614": ["Enter ", ["field"], "."],
-  "0f5a9c8bfcb0f1d9": ["Use at most ", ["count"], " characters."],
-  "a51c46df95ade69e": "Check this value.",
-  "7a7f558757613071": "Add a secret provider",
-  "f08a2066601d507f": "Secret provider type",
-  "30bc625b0f991ee2": [["label"], " (unavailable)"],
-  "3849de4ae23475eb": [
-    "Secrets are read by the selected provider on ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    ". Saved settings keep a reference to the value."
-  ],
-  "9c3cadd160139f46": "The provider was not saved. Check the settings and try again.",
-  "a4a2e0534e01bf2c": "This secret provider is unavailable. The saved reference is retained.",
-  "bb644a3fc607b175": "Add an available secret provider, then pick it as the source of a provider variable.",
-  "43c07ab78793ade7": [
-    ["label"],
-    " is unavailable. Saved configuration and references are retained."
-  ],
-  "00a4005ffdca4a10": "Usado pelo agente",
-  "529c1788b5185f6f": "Expirado. Peça novamente",
-  "a21e711d7c0fed69": "Revogado. Peça novamente",
-  "5cd5fa10c3d3d8a0": "Falha na ação do navegador",
-  "7ca37528d3a0f9e3": "Outro espectador está controlando esta página",
-  "606a8bd515f26288": "Você não tem permissão para controlar esta prévia",
-  "c5efc735d7b2cb13": "Este endereço não pode ser aberto",
-  "9a314783c8663efd": "Esta prévia mudou. Tente novamente",
-  "e6fc03b77af2e41f": "Ação do navegador indisponível",
   "19b5de43dfdebc14": "Ferramenta",
   "15f6dec3100b624a": "Checkpoint",
   "65bf4ba5070823ea": "Follow",
