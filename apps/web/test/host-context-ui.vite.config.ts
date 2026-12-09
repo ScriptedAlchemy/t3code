@@ -48,6 +48,7 @@ export default defineConfig(async (environment) => {
         "effect/RcMap",
         "effect/Request",
         "effect/RequestResolver",
+        "effect/SchemaParser",
         "effect/http/FetchHttpClient",
         "effect/http/Headers",
         "effect/http/UrlParams",

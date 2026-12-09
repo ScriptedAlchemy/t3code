@@ -34,6 +34,7 @@ function setup(resource: WorkspaceResource) {
   const connection = {};
   const resourceAllowed = () => true;
   const captures = createWorkspaceObservationOwner(scope);
+  const observations = vi.fn<(observation: WorkspaceObservation | null) => void>();
   return {
     resource,
     host: {
@@ -46,7 +47,14 @@ function setup(resource: WorkspaceResource) {
       canReadScreens: true,
     },
     current: { scope, connection, resourceAllowed, canAttach: true },
-    observations: vi.fn<(observation: WorkspaceObservation | null) => void>(),
+    observations,
+    nextObservation() {
+      const next = Promise.withResolvers<WorkspaceObservation>();
+      observations.mockImplementation((observation) => {
+        if (observation) next.resolve(observation);
+      });
+      return next.promise;
+    },
     access: {
       httpBase: "https://example.test/media",
       wsBase: "wss://example.test/media",
@@ -139,6 +147,7 @@ describe("workspace media observations", () => {
     });
     using _decode = vi.spyOn(globalThis, "createImageBitmap").mockReturnValueOnce(delayedDecode);
     await act(() => connections[0]!.events.onFrame(blue));
+    const firstObservation = fixture.nextObservation();
     await act(() =>
       screen
         .getByRole("img")
@@ -151,12 +160,9 @@ describe("workspace media observations", () => {
       finishDecode(delayedBitmap);
       await delayedDecode;
     });
-    await vi.waitFor(() =>
-      expect(fixture.observations.mock.calls.at(-1)?.[0]).toMatchObject({
-        resource: fixture.resource,
-      }),
-    );
-    const first = fixture.observations.mock.calls.at(-1)![0]!;
+    const first = await firstObservation;
+    expect(first.resource).toEqual(fixture.resource);
+    expect(fixture.observations.mock.calls.at(-1)?.[0]).toBe(first);
     const capture = fixture.host.captures.resolve(first, fixture.current);
     expect(capture).toHaveProperty("image");
     if ("status" in capture || !capture.image) throw new Error("Expected the frozen image");
@@ -183,14 +189,12 @@ describe("workspace media observations", () => {
     await screen.rerender(view(true, true, "ticket-two"));
     await act(() => finishCapture(capture.image!.blob));
     expect(fixture.observations.mock.calls.at(-1)?.[0]).toBeNull();
+    const latestObservation = fixture.nextObservation();
     await screen.rerender(view(false, true, "ticket-two"));
-    await vi.waitFor(() => {
-      expect(fixture.observations.mock.calls.at(-1)?.[0]).toMatchObject({
-        resource: fixture.resource,
-      });
-      expect(fixture.observations.mock.calls.at(-1)?.[0]?.id).not.toBe(first.id);
-    });
-    const latest = fixture.observations.mock.calls.at(-1)![0]!;
+    const latest = await latestObservation;
+    expect(latest.resource).toEqual(fixture.resource);
+    expect(latest.id).not.toBe(first.id);
+    expect(fixture.observations.mock.calls.at(-1)?.[0]).toBe(latest);
     expect(fixture.host.captures.resolve(latest, fixture.current)).toHaveProperty("image");
     await screen.rerender(view(false, false, "ticket-two"));
     expect(fixture.host.captures.resolve(latest, fixture.current)).toEqual({
@@ -227,6 +231,7 @@ describe("workspace media observations", () => {
       serveSimOnly: false,
       onUnauthorized: vi.fn(),
     });
+    const deviceObservation = fixture.nextObservation();
     // This observer has no navigation and needs no test router.
     await using screen = await render(
       <WorkspaceHostContext value={fixture.host}>
@@ -255,14 +260,11 @@ describe("workspace media observations", () => {
       events!.onScreen({ width: 2, height: 4, orientation: "landscape_left" });
       sink!.present(raw, 2, 4);
     });
-    await vi.waitFor(() =>
-      expect(fixture.observations.mock.calls.at(-1)?.[0]).toMatchObject({
-        resource: fixture.resource,
-      }),
-    );
+    const observation = await deviceObservation;
+    expect(observation.resource).toEqual(fixture.resource);
+    expect(fixture.observations.mock.calls.at(-1)?.[0]).toBe(observation);
     const canvas = screen.container.querySelector("canvas")!;
     expect([canvas.width, canvas.height]).toEqual([4, 2]);
-    const observation = fixture.observations.mock.calls.at(-1)![0]!;
     const capture = fixture.host.captures.resolve(observation, fixture.current);
     if ("status" in capture || !capture.image) throw new Error("Expected the frozen image");
     expect(await imagePixel(capture.image.blob, 0, 0)).toEqual([255, 0, 0, 255]);
