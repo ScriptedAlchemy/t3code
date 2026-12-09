@@ -17,6 +17,7 @@ export default defineConfig(async (environment) => {
         ...(host.optimizeDeps?.include ?? []),
         "vite-plus/test/browser",
         "@module-federation/runtime",
+        "@t3tools/shared > remark-math",
       ],
     },
     test: {
