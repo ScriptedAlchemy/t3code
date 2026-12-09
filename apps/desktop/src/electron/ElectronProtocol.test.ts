@@ -235,12 +235,10 @@ describe("ElectronProtocol", () => {
         assert.isDefined(frontend.current());
         yield* frontend.choose({ server: "http://192.168.1.2:5733" }, () => Effect.succeed(false));
         assert.deepEqual((yield* settings.get).customFrontend, { server, publicKey: pin });
-        for (const path of ["/@vite/client", "/bundledDevClient.mjs"]) {
-          const client = yield* request(path);
-          const code = yield* Effect.promise(() => client.text());
-          assert.include(code, server + path);
-          assert.notInclude(code, "127.0.0.1");
-        }
+        const viteClient = yield* request("/@vite/client");
+        const code = yield* Effect.promise(() => viteClient.text());
+        assert.include(code, server + "/@vite/client");
+        assert.notInclude(code, "127.0.0.1");
         assert.equal((yield* request("/api/health")).status, 404);
         assert.equal((yield* request("/app.js")).status, 503);
         assert.equal(netFetchMock.mock.calls.at(-1)?.[1].redirect, "error");

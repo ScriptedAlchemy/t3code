@@ -195,8 +195,7 @@ const proxySigned = Effect.fnUntraced(function* (
   if (!NodeCrypto.verify(null, proof, key, Buffer.from(signature, "base64url"))) {
     return new Response(null, { status: 503 });
   }
-  const viteClient =
-    targetUrl.pathname === "/@vite/client" || targetUrl.pathname === "/bundledDevClient.mjs";
+  const viteClient = targetUrl.pathname === "/@vite/client";
   const body =
     viteClient && response.ok
       ? desktopViteClient(new TextDecoder().decode(bytes), targetUrl)

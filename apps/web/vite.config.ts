@@ -2,6 +2,7 @@ import * as NodeZlib from "node:zlib";
 
 import { vite as gtCompiler } from "@generaltranslation/compiler";
 import react from "@vitejs/plugin-react";
+import tailwindcss from "@tailwindcss/vite";
 import { tanstackRouter } from "@tanstack/router-plugin/vite";
 import compression from "compression";
 import { playwright } from "vite-plus/test/browser-playwright";
@@ -19,8 +20,6 @@ import { loadRepoEnv } from "../../scripts/lib/public-config";
 import { resolveTaggedSourceVersion } from "../../scripts/lib/tagged-source-version";
 import { thirdPartyLicensesPlugin } from "../../scripts/lib/third-party-licenses";
 import { desktopFrontendPlugin } from "./vite/desktopFrontend";
-import { tailwindPlugins } from "./vite/tailwind";
-import { warmBundledDevPlugin } from "./vite/warmBundledDev";
 import { formatAppDisplayName, resolveWebAppStageLabel } from "./src/branding.logic";
 
 const repoEnv = loadRepoEnv();
@@ -74,11 +73,8 @@ const sourcemapEnv = process.env.T3CODE_WEB_SOURCEMAP?.trim().toLowerCase();
 // is about 2 s of each build, and nothing in that mode reads it.
 const builtDev = process.env.T3CODE_BUILT_DEV === "1";
 
-const bundledDevEnv = process.env.T3CODE_BUNDLED_DEV?.trim().toLowerCase();
-const bundledDev = bundledDevEnv === "1" || bundledDevEnv === "true";
-
-// Bundled dev and `build --watch` pass Rolldown `exclude` but not Vite's default `ignored`, so
-// they watch node_modules. Those files are pnpm-store hardlinks shared by every worktree, so each
+// `build --watch` passes Rolldown `exclude` but not Vite's default `ignored`, so it
+// watches node_modules. Those files are pnpm-store hardlinks shared by every worktree, so each
 // `vp i` or worktree removal elsewhere rebuilds every long-running server and leaks native memory.
 const rolldownWatchExclude = [/[\\/]node_modules[\\/]/];
 
@@ -352,20 +348,6 @@ function wholeCjkFontsOnlyPlugin(): Plugin {
   };
 }
 
-// Bundled dev never evicts emitted files from memory (vitejs/vite#23781), so hashed names keep
-// a copy of every changed chunk from every rebuild. Fixed names overwrite the previous copy.
-function bundledDevStableNamesPlugin(): Plugin {
-  return {
-    name: "t3code:bundled-dev-stable-names",
-    apply: "serve",
-    outputOptions: (options) => ({
-      ...options,
-      chunkFileNames: "assets/[name].js",
-      assetFileNames: "assets/[name][extname]",
-    }),
-  };
-}
-
 // Stamps index.html's title with the name branding.ts resolves once the app
 // loads, so a tab opens on the right channel instead of flashing another's.
 // Desktop swaps in its injected branding from an inline script in index.html.
@@ -436,9 +418,7 @@ export default defineConfig(({ command, mode }) => {
       // Hashes each <T> and message template before React Compiler reads the file. Builds only until generaltranslation/gt#3093: it doubles dev start, and the runtime computes the same hashes.
       { ...gtCompiler(), apply: "build" },
       react({ compiler: true }),
-      tailwindPlugins(bundledDev),
-      warmBundledDevPlugin(),
-      bundledDev ? bundledDevStableNamesPlugin() : undefined,
+      tailwindcss(),
     ],
     optimizeDeps: {
       include: [
@@ -488,20 +468,15 @@ export default defineConfig(({ command, mode }) => {
     oxc: {
       target: ["chrome111", "edge111", "firefox114", "safari16.4", "ios16.4"],
     },
-    experimental: {
-      bundledDev,
-    },
     server: {
       host,
       port,
       strictPort: true,
       allowedHosts,
       // Warm the module graph before first request to avoid serial import transforms over tailnet.
-      // Bundled dev ignores this; warmBundledDevPlugin handles it there.
       warmup: {
         clientFiles: ["./src/main.tsx"],
       },
-      watch: { exclude: rolldownWatchExclude },
       // Tests render against an in-process fake environment; a session's T3CODE_PORT would route them to a live server.
       ...(devProxyTarget && mode !== "test"
         ? {
