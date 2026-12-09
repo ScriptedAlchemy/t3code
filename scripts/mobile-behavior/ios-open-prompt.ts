@@ -5,11 +5,27 @@ import * as Schedule from "effect/Schedule";
 import { APP_ID, SCHEME, DeviceError, type AxNode, type Device } from "./device.ts";
 
 const TITLE = "Open in “T3 Code Dev”?";
-const TITLE_SELECTOR = `label=${JSON.stringify(TITLE)}`;
+
+interface AlertReading {
+  readonly message: string;
+  readonly items: ReadonlyArray<string>;
+}
+
+/** `alert get --json` answers `{ success, data }`; an absent alert is a refusal, not an empty reading. */
+const readAlert = (output: string): AlertReading => {
+  const parsed = JSON.parse(output) as { data?: Partial<AlertReading> };
+  return { message: parsed.data?.message ?? "", items: parsed.data?.items ?? [] };
+};
+
+const readNodes = (output: string) =>
+  (JSON.parse(output) as { data: { nodes: ReadonlyArray<AxNode> } }).data.nodes;
+
+/** Only a proven absence is `null`; a pool or runner failure must still fail the launch. */
+const alertAbsent = (error: DeviceError) => error.message.includes("ALERT_NOT_FOUND");
 
 /** A ready JS route can be covered by the OS confirmation, including after a public link. */
 export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(function* (
-  device: Pick<Device, "snapshotOnce" | "runOnce">,
+  device: Pick<Device, "runOnce">,
   launch: { readonly appId: string; readonly url: string },
   target?: { readonly label: string; readonly enabled: boolean },
 ) {
@@ -24,68 +40,50 @@ export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(funct
       now < deadline ? Effect.succeed(deadline - now) : Effect.fail(timeoutError()),
     ),
   );
-  const observations: Array<ReadonlyArray<AxNode>> = [];
+  const observations: Array<AlertReading | null> = [];
   let openRef: string | undefined;
   const inspect = Effect.fn("device.inspectIosLaunch")(function* () {
-    const snapshot = yield* device.snapshotOnce(yield* remaining);
-    observations.push(snapshot);
-    const alerts = snapshot.filter((node) => node.type === "Alert" || node.kind === "alert");
-    if (alerts.length > 0) {
-      const alert = alerts[0]!;
-      if (
-        alerts.length !== 1 ||
-        alert.label !== TITLE ||
-        alert.enabled !== true ||
-        alert.index === undefined
-      )
+    // The OS confirmation belongs to SpringBoard, not the stopped app, so an app-scoped snapshot
+    // answers APP_NOT_RUNNING. `alert` reads the blocking system modal instead.
+    const reading = yield* device.runOnce(["alert", "get", "--json"], yield* remaining).pipe(
+      Effect.map(readAlert),
+      Effect.catchIf(alertAbsent, () => Effect.succeed(null)),
+    );
+    observations.push(reading);
+    if (reading !== null) {
+      if (reading.message !== TITLE || reading.items.length !== 2)
         return yield* new DeviceError({
           message: "An unexpected iOS alert blocks the requested T3 Code Dev launch.",
+        });
+      if (!reading.items.includes("Cancel") || !reading.items.includes("Open"))
+        return yield* new DeviceError({
+          message: "The T3 Code Dev launch alert has unexpected or ambiguous controls.",
         });
       if (openRef !== undefined)
         return yield* new DeviceError({
           message: "The accepted iOS launch alert reappeared; Open will not be replayed.",
         });
 
-      const buttons = snapshot.filter(
-        (node) =>
-          node.parentIndex === alert.index && (node.type === "Button" || node.kind === "button"),
-      );
-      const open = buttons.filter((node) => node.label === "Open");
-      const cancel = buttons.filter((node) => node.label === "Cancel");
-      if (
-        buttons.some((node) => node.label !== "Open" && node.label !== "Cancel") ||
-        open.length > 1 ||
-        cancel.length > 1
-      )
-        return yield* new DeviceError({
-          message: "The T3 Code Dev launch alert has unexpected or ambiguous controls.",
-        });
-      if (
-        open.length !== 1 ||
-        cancel.length !== 1 ||
-        !buttons.every(
-          (node) => node.enabled === true && node.hittable === true && Boolean(node.ref),
-        )
-      )
-        return false;
-
-      openRef = open[0]!.ref!;
+      openRef = "Open";
       // A pool transport failure may follow a successful native touch. Never retry this mutation.
-      yield* device.runOnce(["press", `@${openRef}`], yield* remaining);
-      yield* device.runOnce(
-        ["wait", "absent", TITLE_SELECTOR, "15000"],
-        Math.min(20_000, yield* remaining),
+      yield* device.runOnce(["alert", "accept"], yield* remaining);
+      const after = yield* device.runOnce(["alert", "get", "--json"], yield* remaining).pipe(
+        Effect.map(readAlert),
+        Effect.catchIf(alertAbsent, () => Effect.succeed(null)),
       );
+      if (after?.message === TITLE)
+        return yield* new DeviceError({
+          message: "The accepted iOS launch alert is still on screen.",
+        });
+      // The alert is gone, so the target is readable now; re-inspect once on the next pass.
+      return false;
     }
     if (
       target &&
-      (alerts.length > 0 ||
-        !snapshot.some(
-          (node) =>
-            node.label === target.label &&
-            node.enabled === target.enabled &&
-            node.hittable === true,
-        ))
+      !readNodes(yield* device.runOnce(["snapshot", "--json"], yield* remaining)).some(
+        (node) =>
+          node.label === target.label && node.enabled === target.enabled && node.hittable === true,
+      )
     )
       return false;
     return true;
@@ -100,7 +98,7 @@ export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(funct
   return {
     decision: openRef === undefined ? ("absent" as const) : ("accepted" as const),
     openRef,
-    nodes: observations[0]!,
+    nodes: observations[0],
     observations,
   };
 });
