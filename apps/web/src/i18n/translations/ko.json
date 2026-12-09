@@ -22020,6 +22020,43 @@
   "be748ff005091ead": "응답이 수락되지 않았습니다. 요청이 변경되었을 수 있습니다.",
   "6000065dab7815ee": "상태 확인",
   "a223243989b0ce86": "응답 다시 보내기",
+  "0a4087a49999bc9d": "내장 채팅",
+  "e924b08b4c9577cc": "배포 기본값",
+  "d491007c7a99a079": "배포 기본값(이 서버에서 선언되지 않음)",
+  "bd08a6cf3676f163": "기본 스레드 유형",
+  "a2c436fb863b9cf4": "이 프로젝트에서 새 스레드가 시작되는 에이전트 스레드 유형입니다.",
+  "90648d1003b427dc": "새 스레드가 시작되는 에이전트 스레드 유형입니다. 프로젝트에서 재정의할 수 있습니다.",
+  "046e8433f80fe0e9": "기본 스레드 유형 초기화",
+  "f1b4cc4ce9a2542b": [
+    "The ",
+    ["plugin"],
+    " extension is unavailable because its plugin release could not be loaded."
+  ],
+  "7cd1851b8c4b8ac9": [
+    "The ",
+    ["plugin"],
+    " extension is unavailable because its services depend on each other in a cycle."
+  ],
+  "af830cb34848a8a6": [
+    "The ",
+    ["plugin"],
+    " extension is unavailable because more than one plugin provides a service it needs."
+  ],
+  "67476a8c4fcb9602": [
+    "The ",
+    ["plugin"],
+    " extension is unavailable because no loaded plugin provides a service it needs."
+  ],
+  "6b78c3df344af36a": [
+    "The ",
+    ["plugin"],
+    " extension is unavailable because a plugin providing a service it needs is unavailable."
+  ],
+  "e3d24166ccdb10c5": [
+    "The ",
+    ["plugin"],
+    " extension is unavailable because a service it needs failed to start."
+  ],
   "404143c662c1ff95": "This secret provider is unavailable.",
   "151ffb2effbfae74": "Enter a name of up to 64 characters.",
   "8fc8d35b92066614": ["Enter ", ["field"], "."],
@@ -22101,9 +22138,6 @@
   "5f872cd2e1cd61fa": "This resource is outside the active workspace.",
   "09f74ae97bac9030": "Approves one fill into the selected field without submitting. The website receives the value.",
   "a731337cdb37db50": "Approved for one browser fill",
-  "0a4087a49999bc9d": "내장 채팅",
-  "e924b08b4c9577cc": "배포 기본값",
-  "d491007c7a99a079": "배포 기본값(이 서버에서 선언되지 않음)",
   "d09aef94cbe78986": "미리 보기 세션",
   "12b45927a3f43219": "This context is preserved, but its saved preview is unavailable.",
   "8987117caba89938": "This context is preserved with the message. Its extension prepares it when you send.",
@@ -22113,36 +22147,6 @@
   "4f0dbce060ce5232": "The draft or its context extension changed while preparing this message. Review it and send again.",
   "4b461f6f8e7e9b19": "Remove context tied to this project before moving the draft.",
   "4505a9dcf693e33f": "Remove context item",
-  "f1b4cc4ce9a2542b": [
-    "The ",
-    ["plugin"],
-    " extension is unavailable because its plugin release could not be loaded."
-  ],
-  "7cd1851b8c4b8ac9": [
-    "The ",
-    ["plugin"],
-    " extension is unavailable because its services depend on each other in a cycle."
-  ],
-  "af830cb34848a8a6": [
-    "The ",
-    ["plugin"],
-    " extension is unavailable because more than one plugin provides a service it needs."
-  ],
-  "67476a8c4fcb9602": [
-    "The ",
-    ["plugin"],
-    " extension is unavailable because no loaded plugin provides a service it needs."
-  ],
-  "6b78c3df344af36a": [
-    "The ",
-    ["plugin"],
-    " extension is unavailable because a plugin providing a service it needs is unavailable."
-  ],
-  "e3d24166ccdb10c5": [
-    "The ",
-    ["plugin"],
-    " extension is unavailable because a service it needs failed to start."
-  ],
   "843a28ee6fe86bed": "Approve fill",
   "431eab959a9a3c95": "대상",
   "3a462e5311152b6c": "Form destination",
@@ -22166,9 +22170,5 @@
   "0325345a208bc875": "활성",
   "ca3f3e4437b1c0cb": "미리 보기 세션",
   "c9d43345aaf6bf75": "이 스레드에는 미리 보기 세션이 없습니다.",
-  "00513a3b28638818": "보기",
-  "bd08a6cf3676f163": "기본 스레드 유형",
-  "a2c436fb863b9cf4": "이 프로젝트에서 새 스레드가 시작되는 에이전트 스레드 유형입니다.",
-  "90648d1003b427dc": "새 스레드가 시작되는 에이전트 스레드 유형입니다. 프로젝트에서 재정의할 수 있습니다.",
-  "046e8433f80fe0e9": "기본 스레드 유형 초기화"
+  "00513a3b28638818": "보기"
 }

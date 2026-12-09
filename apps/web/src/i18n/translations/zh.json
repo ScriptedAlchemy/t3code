@@ -21640,6 +21640,43 @@
   "be748ff005091ead": "回复未被接受。请求可能已发生变化。",
   "6000065dab7815ee": "检查状态",
   "a223243989b0ce86": "重试回复",
+  "0a4087a49999bc9d": "内置聊天",
+  "e924b08b4c9577cc": "发行版默认值",
+  "d491007c7a99a079": "发行版默认值（此服务器未声明）",
+  "bd08a6cf3676f163": "默认线程类型",
+  "a2c436fb863b9cf4": "此项目中新线程启动时使用的智能体线程类型。",
+  "90648d1003b427dc": "新线程启动时使用的智能体线程类型。项目可以覆盖它。",
+  "046e8433f80fe0e9": "重置默认线程类型",
+  "f1b4cc4ce9a2542b": [
+    "The ",
+    ["plugin"],
+    " extension is unavailable because its plugin release could not be loaded."
+  ],
+  "7cd1851b8c4b8ac9": [
+    "The ",
+    ["plugin"],
+    " extension is unavailable because its services depend on each other in a cycle."
+  ],
+  "af830cb34848a8a6": [
+    "The ",
+    ["plugin"],
+    " extension is unavailable because more than one plugin provides a service it needs."
+  ],
+  "67476a8c4fcb9602": [
+    "The ",
+    ["plugin"],
+    " extension is unavailable because no loaded plugin provides a service it needs."
+  ],
+  "6b78c3df344af36a": [
+    "The ",
+    ["plugin"],
+    " extension is unavailable because a plugin providing a service it needs is unavailable."
+  ],
+  "e3d24166ccdb10c5": [
+    "The ",
+    ["plugin"],
+    " extension is unavailable because a service it needs failed to start."
+  ],
   "404143c662c1ff95": "This secret provider is unavailable.",
   "151ffb2effbfae74": "Enter a name of up to 64 characters.",
   "8fc8d35b92066614": ["Enter ", ["field"], "."],
@@ -21721,9 +21758,6 @@
   "5f872cd2e1cd61fa": "This resource is outside the active workspace.",
   "09f74ae97bac9030": "Approves one fill into the selected field without submitting. The website receives the value.",
   "a731337cdb37db50": "Approved for one browser fill",
-  "0a4087a49999bc9d": "内置聊天",
-  "e924b08b4c9577cc": "发行版默认值",
-  "d491007c7a99a079": "发行版默认值（此服务器未声明）",
   "d09aef94cbe78986": "预览会话",
   "12b45927a3f43219": "This context is preserved, but its saved preview is unavailable.",
   "8987117caba89938": "This context is preserved with the message. Its extension prepares it when you send.",
@@ -21733,36 +21767,6 @@
   "4f0dbce060ce5232": "The draft or its context extension changed while preparing this message. Review it and send again.",
   "4b461f6f8e7e9b19": "Remove context tied to this project before moving the draft.",
   "4505a9dcf693e33f": "Remove context item",
-  "f1b4cc4ce9a2542b": [
-    "The ",
-    ["plugin"],
-    " extension is unavailable because its plugin release could not be loaded."
-  ],
-  "7cd1851b8c4b8ac9": [
-    "The ",
-    ["plugin"],
-    " extension is unavailable because its services depend on each other in a cycle."
-  ],
-  "af830cb34848a8a6": [
-    "The ",
-    ["plugin"],
-    " extension is unavailable because more than one plugin provides a service it needs."
-  ],
-  "67476a8c4fcb9602": [
-    "The ",
-    ["plugin"],
-    " extension is unavailable because no loaded plugin provides a service it needs."
-  ],
-  "6b78c3df344af36a": [
-    "The ",
-    ["plugin"],
-    " extension is unavailable because a plugin providing a service it needs is unavailable."
-  ],
-  "e3d24166ccdb10c5": [
-    "The ",
-    ["plugin"],
-    " extension is unavailable because a service it needs failed to start."
-  ],
   "843a28ee6fe86bed": "Approve fill",
   "431eab959a9a3c95": "目标会话",
   "3a462e5311152b6c": "Form destination",
@@ -21786,9 +21790,5 @@
   "0325345a208bc875": "活动中",
   "ca3f3e4437b1c0cb": "预览会话",
   "c9d43345aaf6bf75": "此对话中没有预览会话。",
-  "00513a3b28638818": "查看",
-  "bd08a6cf3676f163": "默认线程类型",
-  "a2c436fb863b9cf4": "此项目中新线程启动时使用的智能体线程类型。",
-  "90648d1003b427dc": "新线程启动时使用的智能体线程类型。项目可以覆盖它。",
-  "046e8433f80fe0e9": "重置默认线程类型"
+  "00513a3b28638818": "查看"
 }
