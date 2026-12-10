@@ -54,21 +54,30 @@ const prettyJsonString = SchemaGetter.parseJson<string>().pipe(
 export const fromLenientJson = <S extends Schema.Top>(schema: S) =>
   Schema.String.pipe(Schema.decodeTo(schema, fromLenientJsonString));
 
+const decodeLenientUnknown = Schema.decodeExit(fromLenientJson(Schema.Unknown));
+
 export function extractJsonObject(raw: string): string {
   const trimmed = raw.trim();
   if (trimmed.length === 0) {
     return trimmed;
   }
 
-  const objectStart = trimmed.indexOf("{");
-  const arrayStart = trimmed.indexOf("[");
-  const start =
-    objectStart < 0 ? arrayStart : arrayStart < 0 ? objectStart : Math.min(objectStart, arrayStart);
+  const nextStart = (from: number) => {
+    const objectStart = trimmed.indexOf("{", from);
+    const arrayStart = trimmed.indexOf("[", from);
+    return objectStart < 0
+      ? arrayStart
+      : arrayStart < 0
+        ? objectStart
+        : Math.min(objectStart, arrayStart);
+  };
+  let start = nextStart(0);
   if (start < 0) {
     return trimmed;
   }
 
-  const closing = trimmed[start] === "{" ? "}" : "]";
+  let closing = trimmed[start] === "{" ? "}" : "]";
+  let firstObject: string | undefined;
   let depth = 0;
   let inString = false;
   let escaping = false;
@@ -98,12 +107,22 @@ export function extractJsonObject(raw: string): string {
     if (char === "}" || char === "]") {
       depth -= 1;
       if (depth === 0 && char === closing) {
-        return trimmed.slice(start, index + 1);
+        const candidate = trimmed.slice(start, index + 1);
+        if (Exit.isSuccess(decodeLenientUnknown(candidate))) {
+          return candidate;
+        }
+        firstObject ??= candidate;
+        start = nextStart(index + 1);
+        if (start < 0) {
+          break;
+        }
+        closing = trimmed[start] === "{" ? "}" : "]";
+        index = start - 1;
       }
     }
   }
 
-  return trimmed.slice(start);
+  return firstObject ?? trimmed.slice(start);
 }
 
 export const fromJsonStringPretty = <S extends Schema.Top>(schema: S) =>
