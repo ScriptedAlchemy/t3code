@@ -49,6 +49,7 @@ export function previewRelease(nodeEntry: string): FeaturePluginRelease {
         title: "Open fixture preview",
         description: "Open or observe the current thread's shared image preview fixture.",
         access: "read",
+        resultMedia: "preview-observation",
       },
     ],
     contributions: [],
