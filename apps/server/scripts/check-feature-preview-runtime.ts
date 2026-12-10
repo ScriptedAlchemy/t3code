@@ -54,6 +54,7 @@ const projectId = ProjectId.make("preview-proof-project");
 const threadId = ThreadId.make("preview-proof-thread");
 const scope = { environmentId, projectId, threadId };
 const principal = { sessionId: "preview-proof-principal", scopes: [AuthOrchestrationReadScope] };
+const decodePreviewOutput = Schema.decodeUnknownEffect(openPreview.output);
 const decodeOpenedPreview = Schema.decodeEffect(
   Schema.fromJsonString(Schema.Struct({ value: openPreview.output })),
 );
@@ -310,7 +311,7 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
         },
         principal,
       );
-      const { handle } = yield* Schema.decodeUnknownEffect(openPreview.output)(paired.value);
+      const { handle } = yield* decodePreviewOutput(paired.value);
       const selected = { ...handle, environmentId, threadId };
       const source = yield* registry.frame(selected, principal);
       yield* checkPairedViewer(selected, source.bytes, directory);
