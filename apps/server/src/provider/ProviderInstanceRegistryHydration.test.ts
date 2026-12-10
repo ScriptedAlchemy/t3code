@@ -19,7 +19,7 @@ import {
   layerSettingsWatcher,
 } from "./ProviderInstanceRegistryHydration.ts";
 import { ProviderInstanceRegistryMutator } from "./ProviderInstanceRegistryMutator.ts";
-import { replaceGrokBuildDriver } from "./ProviderDriverCatalog.ts";
+import { ProviderDriverCatalog } from "./ProviderDriverCatalog.ts";
 
 const projectId = ProjectId.make("project-a");
 const instanceId = ProviderInstanceId.make("codex_work");
@@ -39,9 +39,11 @@ describe("deriveProviderInstanceConfigMap", () => {
       config: { binaryPath: "/custom/cursor", retained: "future setting" },
     };
     const settings = settingsWith({ providerInstances: { [work]: custom } });
-    const catalog = replaceGrokBuildDriver(undefined);
+    const drivers = ProviderDriverCatalog.defaultValue().drivers.filter(
+      (driver) => driver.driverKind !== "cursor",
+    );
 
-    const merged = deriveProviderInstanceConfigMap(settings, catalog.drivers);
+    const merged = deriveProviderInstanceConfigMap(settings, drivers);
 
     expect(merged[grok]).toBeUndefined();
     expect(merged[ProviderInstanceId.make("codex")]).toEqual({ driver: "codex" });
@@ -53,9 +55,7 @@ describe("deriveProviderInstanceConfigMap", () => {
     });
     expect(deriveProviderInstanceConfigMap(settings)[grok]).toEqual({ driver: "cursor" });
     const explicitDefault = settingsWith({ providerInstances: { [grok]: custom } });
-    expect(deriveProviderInstanceConfigMap(explicitDefault, catalog.drivers)[grok]).toEqual(
-      merged[work],
-    );
+    expect(deriveProviderInstanceConfigMap(explicitDefault, drivers)[grok]).toEqual(merged[work]);
   });
 
   it("turns a machine-disabled instance on when a project enables it", () => {

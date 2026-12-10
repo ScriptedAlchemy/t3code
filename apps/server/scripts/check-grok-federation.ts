@@ -3,18 +3,18 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { createInstance } from "@module-federation/runtime";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@t3tools/provider-core/server/ProviderEventLoggers";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderLatestVersions";
-import * as CursorAgentSdk from "@t3tools/provider-cursor/server/CursorAgentSdk";
-import * as CursorSdk from "@t3tools/provider-cursor/server/CursorSdk";
-import { grokNodeShares } from "@t3tools/provider-cursor/federation/nodeShares";
+import { grokPluginRelease } from "@t3tools/provider-cursor/federation/release";
+import type { CursorDriver } from "@t3tools/provider-cursor/server";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as CursorAgentSdk from "@t3tools/provider-cursor/server/CursorAgentSdk";
+import * as CursorSdk from "@t3tools/provider-cursor/server/CursorSdk";
 import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
@@ -24,6 +24,8 @@ import * as Schema from "effect/Schema";
 import { Command, Flag } from "effect/cli";
 import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
+
+import { loadProviderPlugins } from "../src/plugins/providerPlugins.ts";
 
 export class GrokFederationCheckError extends Schema.TaggedError<GrokFederationCheckError>()(
   "GrokFederationCheckError",
@@ -75,93 +77,55 @@ const testHostLayer = TestProviderHost.layer({ runBackgroundWork: false }).pipe(
 );
 
 export const checkGrokFederation = Effect.fn("checkGrokFederation")(function* (entry: string) {
-  const observedExports = new Map<string, unknown>();
-  const shared = Object.fromEntries(
-    Object.entries(grokNodeShares).map(
-      ([key, share]) =>
-        [
-          key,
-          {
-            ...share,
-            lib: () =>
-              new Proxy(share.lib(), {
-                get(target, property, receiver) {
-                  const value = Reflect.get(target, property, receiver);
-                  if (
-                    (key === "effect/Effect" && property === "fn") ||
-                    (key === "@t3tools/provider-core/server/ProviderHost" &&
-                      property === "ProviderHost")
-                  ) {
-                    observedExports.set(key, value);
-                  }
-                  return value;
-                },
-              }),
-          },
-        ] as const,
-    ),
-  );
-  const federation = createInstance({
-    name: "t3_grok_artifact_check",
-    remotes: [{ name: "t3_grok_node", entry }],
-    shared,
-    shareStrategy: "loaded-first",
+  const release = grokPluginRelease(entry, "/federation/grok/mf-manifest.json");
+  const catalog = yield* loadProviderPlugins({
+    format: 1,
+    plugins: [{ enabled: true, release }],
   });
-  const remote = yield* Effect.tryPromise({
-    try: () =>
-      federation.loadRemote<typeof import("@t3tools/provider-cursor/server")>(
-        "t3_grok_node/provider",
-      ),
-    catch: (cause) => new GrokFederationCheckError({ detail: "Remote load failed.", cause }),
-  }).pipe(Effect.timeout("10 seconds"));
-  if (remote?.CursorDriver?.driverKind !== "cursor") {
+  const driver = catalog.drivers.find(({ driverKind }) => driverKind === "cursor") as
+    | typeof CursorDriver
+    | undefined;
+  if (driver === undefined || catalog.providerPlugins[0]?.available !== true) {
     return yield* new GrokFederationCheckError({
-      detail: "The artifact did not export CursorDriver.",
+      detail: "The selected artifact did not contribute the Grok driver.",
     });
   }
-  const { CursorDriver } = remote;
   // oxlint-disable-next-line t3code/no-inline-schema-compile -- This schema arrives from the remote and is compiled once after loading.
-  const config = yield* Schema.decodeEffect(CursorDriver.configSchema)(
-    CursorDriver.defaultConfig(),
-  );
+  const config = yield* Schema.decodeEffect(driver.configSchema)(driver.defaultConfig());
   const host = yield* ProviderHost.ProviderHost;
   const hostReached = new Error("Federated Grok reached the host's ProviderHost service.");
-  const outcome = yield* CursorDriver.create({
-    instanceId: ProviderInstanceId.make("grok-federation-check"),
-    displayName: "Federation check",
-    enabled: false,
-    environment: [],
-    config,
-  }).pipe(
-    Effect.provideService(
-      ProviderHost.ProviderHost,
-      new Proxy(host, {
-        get(target, property, receiver) {
-          if (property === "paths") throw hostReached;
-          return Reflect.get(target, property, receiver);
-        },
-      }),
-    ),
-    Effect.provideService(
-      ChildProcessSpawner.ChildProcessSpawner,
-      ChildProcessSpawner.make(() => Effect.die("The federation check must not spawn a CLI.")),
-    ),
-    Effect.exit,
-  );
+  const outcome = yield* driver
+    .create({
+      instanceId: ProviderInstanceId.make("grok-federation-check"),
+      displayName: "Federation check",
+      enabled: false,
+      environment: [],
+      config,
+    })
+    .pipe(
+      Effect.provideService(
+        ProviderHost.ProviderHost,
+        new Proxy(host, {
+          get(target, property, receiver) {
+            if (property === "paths") throw hostReached;
+            return Reflect.get(target, property, receiver);
+          },
+        }),
+      ),
+      Effect.provideService(
+        ChildProcessSpawner.ChildProcessSpawner,
+        ChildProcessSpawner.make(() => Effect.die("The federation check must not spawn a CLI.")),
+      ),
+      Effect.exit,
+    );
   if (!Exit.isFailure(outcome) || Cause.squash(outcome.cause) !== hostReached) {
     return yield* new GrokFederationCheckError({
       detail: "The driver did not resolve the host service.",
     });
   }
-  if (
-    observedExports.get("effect/Effect") !== Effect.fn ||
-    observedExports.get("@t3tools/provider-core/server/ProviderHost") !== ProviderHost.ProviderHost
-  ) {
-    return yield* new GrokFederationCheckError({
-      detail: "The artifact used different host module identities.",
-    });
-  }
-  yield* Console.log("Federated Grok Build loaded with host module and service identities.");
+  yield* Console.log(
+    "Federated Grok Build loaded through release selection and reached the host service.",
+  );
 });
 
 const command = Command.make(

@@ -223,6 +223,7 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
+import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
@@ -2437,6 +2438,8 @@ export const layerWsRpc = (
         readonly catalogDigests?: boolean;
         readonly directEndpoints?: Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
       }) {
+        const providerPlugins = (yield* ProviderDriverCatalog.ProviderDriverCatalog)
+          .providerPlugins;
         const {
           keybindingsConfig,
           currentProviders,
@@ -2497,6 +2500,7 @@ export const layerWsRpc = (
           keybindings: keybindingsConfig.keybindings,
           issues: keybindingsConfig.issues,
           providers,
+          ...(providerPlugins === undefined ? {} : { providerPlugins }),
           ...discovery,
           observability: {
             logsDirectoryPath: config.logsDir,

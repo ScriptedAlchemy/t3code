@@ -1,8 +1,9 @@
-import * as CursorAgentSdk from "../server/CursorAgentSdk.ts";
-import * as CursorSdk from "../server/CursorSdk.ts";
-import * as CursorUsageAccounts from "../server/CursorUsageAccounts.ts";
-import * as Sdk from "../server/sdk.ts";
+import * as CursorAgentSdk from "@t3tools/provider-cursor/server/CursorAgentSdk";
+import * as CursorSdk from "@t3tools/provider-cursor/server/CursorSdk";
+import * as CursorUsageAccounts from "@t3tools/provider-cursor/server/CursorUsageAccounts";
+import * as CursorSdkLoader from "@t3tools/provider-cursor/server/sdk";
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as AcpSessionRuntime from "@t3tools/provider-acp/server/AcpSessionRuntime";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderSessions";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
@@ -14,6 +15,8 @@ import * as ManagedProvider from "@t3tools/provider-core/server/managedProvider"
 import * as AgentScope from "@t3tools/shared/AgentScope";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Shell from "@t3tools/shared/shell";
+import * as EffectAcpClient from "effect-acp/client";
+import * as EffectAcpProtocol from "effect-acp/protocol";
 import * as EffectArray from "effect/Array";
 import * as Cache from "effect/Cache";
 import * as Cause from "effect/Cause";
@@ -55,12 +58,19 @@ import * as Observability from "effect/observability";
 import * as ChildProcess from "effect/process/ChildProcess";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
-import { grokClientModules } from "./clientShares.ts";
-import { grokNodeShareKeys, makeGrokHostShares } from "./sharedKeys.ts";
+import * as Contracts from "@t3tools/contracts";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as ProviderPluginRelease from "@t3tools/plugin-api/release";
+import { providerNodeShareKeys, makeProviderHostShares } from "@t3tools/plugin-api/sharing";
 
-const grokNodeModules = {
-  ...grokClientModules,
+const providerNodeModules = {
+  "@t3tools/contracts": Contracts,
+  "@t3tools/plugin-api/release": ProviderPluginRelease,
+  "effect/Effect": Effect,
+  "effect/Schema": Schema,
   "@effect/platform-node/NodeServices": NodeServices,
+  "@t3tools/provider-acp/server/AcpSessionRuntime": AcpSessionRuntime,
   "@t3tools/provider-core/server/IdAllocator": IdAllocator,
   "@t3tools/provider-core/server/McpProviderSessions": McpProviderSessions,
   "@t3tools/provider-core/server/ProviderAdapter": ProviderAdapter,
@@ -72,10 +82,12 @@ const grokNodeModules = {
   "@t3tools/shared/AgentScope": AgentScope,
   "@t3tools/shared/HostProcess": HostProcess,
   "@t3tools/shared/shell": Shell,
+  "effect-acp/client": EffectAcpClient,
+  "effect-acp/protocol": EffectAcpProtocol,
   "@t3tools/provider-cursor/server/CursorAgentSdk": CursorAgentSdk,
   "@t3tools/provider-cursor/server/CursorSdk": CursorSdk,
   "@t3tools/provider-cursor/server/CursorUsageAccounts": CursorUsageAccounts,
-  "@t3tools/provider-cursor/server/sdk": Sdk,
+  "@t3tools/provider-cursor/server/sdk": CursorSdkLoader,
   "effect/Array": EffectArray,
   "effect/Cache": Cache,
   "effect/Cause": Cause,
@@ -116,6 +128,6 @@ const grokNodeModules = {
   "effect/observability": Observability,
   "effect/process/ChildProcess": ChildProcess,
   "effect/process/ChildProcessSpawner": ChildProcessSpawner,
-} satisfies Record<(typeof grokNodeShareKeys)[number], object>;
+} satisfies Record<(typeof providerNodeShareKeys)[number], object>;
 
-export const grokNodeShares = makeGrokHostShares(grokNodeModules);
+export const providerNodeShares = makeProviderHostShares(providerNodeModules);

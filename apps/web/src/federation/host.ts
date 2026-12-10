@@ -1,33 +1,44 @@
 import { getInstance } from "@module-federation/runtime";
+import { validateManifestUrl } from "@t3tools/plugin-api/release";
 
-export async function loadRemoteModule<T>({ entry, expose }: { entry: string; expose: string }) {
-  const pageUrl = new URL(window.location.href);
-  const remoteUrl = new URL(entry, pageUrl);
-  const sameDesktopOrigin =
-    (pageUrl.protocol === "t3code:" || pageUrl.protocol === "t3code-dev:") &&
-    remoteUrl.protocol === pageUrl.protocol &&
-    remoteUrl.host === pageUrl.host;
-  if (
-    (remoteUrl.protocol !== "http:" && remoteUrl.protocol !== "https:" && !sameDesktopOrigin) ||
-    remoteUrl.username !== "" ||
-    remoteUrl.password !== ""
-  ) {
-    throw new Error(
-      "The remote must use HTTP, HTTPS, or the desktop application origin without credentials.",
-    );
-  }
+export function resolveHostRemoteEntry(entry: string, pageHref: string): string {
+  const page = new URL(pageHref);
+  const remote = new URL(entry, page);
+  // Electron serves the app from its own privileged origin, which is as trusted as the bundle.
+  const desktopOrigin =
+    (page.protocol === "t3code:" || page.protocol === "t3code-dev:") &&
+    remote.protocol === page.protocol &&
+    remote.host === page.host;
+  validateManifestUrl(remote.href, {
+    allowOrigins: desktopOrigin ? [remote.origin] : [],
+  });
+  return remote.href;
+}
+
+export async function loadHostRemote<T>({
+  entry,
+  expose,
+  pageHref = window.location.href,
+}: {
+  readonly entry: string;
+  readonly expose: string;
+  readonly pageHref?: string;
+}): Promise<T> {
+  const entryUrl = resolveHostRemoteEntry(entry, pageHref);
   const federation = getInstance((instance) => instance.name === "t3_web_host");
   if (!federation) throw new Error("The web federation host has not initialized.");
-  const name = `t3_remote_${encodeURIComponent(remoteUrl.href)}`;
-  federation.registerRemotes([{ name, entry: remoteUrl.href }]);
+  const name = `t3_remote_${encodeURIComponent(entryUrl)}`;
+  federation.registerRemotes([{ name, entry: entryUrl }]);
+
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await Promise.race([
+    const remote = await Promise.race([
       federation.loadRemote<T>(`${name}/${expose.replace(/^\.\//, "")}`),
       new Promise<never>((_, reject) => {
         timeout = setTimeout(() => reject(new Error("Remote module loading timed out.")), 10_000);
       }),
     ]);
+    return remote as T;
   } finally {
     clearTimeout(timeout);
   }

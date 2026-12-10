@@ -10,10 +10,12 @@ for (const name of ["dispose", "asyncDispose"] as const) {
   }
 }
 
-const grokRemote = import.meta.env.VITE_T3CODE_GROK_CLIENT_REMOTE?.trim();
-const main = grokRemote
-  ? import("./federation/grokClient")
-      .then(({ initializeFederatedGrokClient }) => initializeFederatedGrokClient(grokRemote))
+const providerPlugins = import.meta.env.VITE_T3CODE_PROVIDER_PLUGINS?.trim();
+const main = providerPlugins
+  ? import("./federation/providerClients")
+      .then(({ initializeFederatedProviderClients }) =>
+        initializeFederatedProviderClients(providerPlugins),
+      )
       .then(() => import("./main"))
   : import("./main");
 

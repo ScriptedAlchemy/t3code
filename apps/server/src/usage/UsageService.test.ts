@@ -2468,10 +2468,13 @@ describe("UsageService", () => {
           await NodeFSP.appendFile(transcript, claudeLine(2, 7));
         });
         const unavailable = yield* UsageService.make.pipe(
-          Effect.provideService(
-            ProviderDriverCatalog.ProviderDriverCatalog,
-            ProviderDriverCatalog.replaceGrokBuildDriver(undefined),
-          ),
+          Effect.provideService(ProviderDriverCatalog.ProviderDriverCatalog, {
+            ...ProviderDriverCatalog.ProviderDriverCatalog.defaultValue(),
+            usageDrivers:
+              ProviderDriverCatalog.ProviderDriverCatalog.defaultValue().usageDrivers.filter(
+                (driver) => driver.driverKind !== "cursor",
+              ),
+          }),
         );
         const otherProviders = yield* unavailable.readSummary(WINDOW);
         assert.strictEqual(totalOutputTokens(otherProviders), 25);

@@ -1,18 +1,11 @@
-import {
-  initializeProviderClients,
-  providerClients,
-} from "@t3tools/client-runtime/provider-clients";
-import type {
-  ProviderClientDefinition,
-  ProviderSettingsSchema,
-} from "@t3tools/provider-core/client";
+import { ProviderDriverKind } from "@t3tools/contracts";
+import type { ProviderSettingsSchema } from "@t3tools/provider-core/client";
 import * as Schema from "effect/Schema";
-import { loadRemoteModule } from "./host";
 
 const IconFill = Schema.Struct({ light: Schema.String, dark: Schema.String });
-const isGrokClient = Schema.is(
+export const isProviderClientDefinition = Schema.is(
   Schema.Struct({
-    driverKind: Schema.Literal("cursor"),
+    driverKind: ProviderDriverKind,
     label: Schema.NonEmptyString,
     settingsSchema: Schema.declare<ProviderSettingsSchema>(
       (value): value is ProviderSettingsSchema =>
@@ -63,28 +56,3 @@ const isGrokClient = Schema.is(
     ),
   }),
 );
-
-export async function initializeFederatedGrokClient(entry: string) {
-  const definitions = providerClients.definitions;
-  let replacement: ProviderClientDefinition | undefined;
-  try {
-    const remote = await loadRemoteModule<{ readonly cursorClient: ProviderClientDefinition }>({
-      entry,
-      expose: "./provider",
-    });
-    const definition = remote?.cursorClient;
-    if (!isGrokClient(definition) || definition.label.trim() === "") {
-      throw new Error("The Grok remote did not export a valid cursorClient definition.");
-    }
-    replacement = definition;
-  } catch (error) {
-    console.error("Federated Grok client is unavailable; continuing without Grok.", error);
-  }
-
-  // A timed-out load may finish later, but only this awaited startup path publishes the catalog.
-  initializeProviderClients(
-    definitions.flatMap((definition) =>
-      definition.driverKind === "cursor" ? (replacement ? [replacement] : []) : [definition],
-    ),
-  );
-}

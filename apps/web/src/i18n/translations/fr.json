@@ -23312,5 +23312,8 @@
   "ca834f7ebabb9f37": [["label"], " : ", ["used"], " % utilisé sur ", ["accounts"], " comptes"],
   "39b83a62239554fc": "Réinitialiser le sens des barres de limite d’utilisation à la valeur par défaut",
   "1d28859f957f9a4b": "Utilisé",
-  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"]
+  "4817dcff4ca87b3a": [["elapsed"], " % utilisé à ce stade"],
+  "e3f2a0550b89ab3c": "This provider's plugin is unavailable in this client.",
+  "ad9e3bd5b3efb69d": "This provider's plugin is unavailable on this device.",
+  "ed67973ad0c472b0": "The client and device need the same provider plugin release."
 }

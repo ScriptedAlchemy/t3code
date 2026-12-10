@@ -4,10 +4,7 @@ import { pluginReact } from "@rsbuild/plugin-react";
 import { pluginTailwindcss } from "@rsbuild/plugin-tailwindcss";
 import { rspack as gtCompiler } from "@generaltranslation/compiler";
 import { tanstackRouter } from "@tanstack/router-plugin/rspack";
-import {
-  grokClientShareKeys,
-  grokShareConfig,
-} from "@t3tools/provider-cursor/federation/sharedKeys";
+import { providerClientShareKeys, providerShareConfig } from "@t3tools/plugin-api/sharing";
 
 import {
   pluginPdfjsGlobRealPath,
@@ -32,8 +29,8 @@ const buildSourceMap = disabled(sourcemapEnv)
   : ({ js: sourcemapEnv === "hidden" ? "hidden-source-map" : "source-map" } as const);
 
 const hostShared = Object.fromEntries(
-  grokClientShareKeys.map((key) => {
-    const config = grokShareConfig(key);
+  providerClientShareKeys.map((key) => {
+    const config = providerShareConfig(key);
     return [key, { ...config, version: config.requiredVersion || "0.0.0" }];
   }),
 );

@@ -1,25 +1,28 @@
 import { expect, it } from "vite-plus/test";
 import { createInstance } from "@module-federation/runtime";
-import { grokClientShares } from "@t3tools/provider-cursor/federation/clientShares";
 import {
   initializeProviderClients,
   providerClients,
 } from "@t3tools/client-runtime/provider-clients";
+import { getProviderPluginClients } from "@t3tools/client-runtime/provider-plugins";
 import { ProviderDriverKind } from "@t3tools/contracts";
 import type { cursorClient } from "@t3tools/provider-cursor/client";
+import { grokPluginRelease } from "@t3tools/provider-cursor/federation/release";
 import * as Schema from "effect/Schema";
 
-import { initializeFederatedGrokClient } from "../src/federation/grokClient";
+import { initializeFederatedProviderClients } from "../src/federation/providerClients";
+import { providerClientShares } from "../src/federation/shares";
 
 it("loads the built browser remote and uses its settings with the host Schema runtime", async () => {
   // Vitest has no Rsbuild compilation to install the host share scope.
   createInstance({
     name: "t3_web_host",
     remotes: [],
-    shared: grokClientShares,
+    shared: providerClientShares,
     shareStrategy: "loaded-first",
   });
   const original = providerClients;
+  const plugins = getProviderPluginClients();
   const grok = ProviderDriverKind.make("cursor");
   initializeProviderClients(
     original.definitions.map((definition) =>
@@ -29,7 +32,17 @@ it("loads the built browser remote and uses its settings with the host Schema ru
     ),
   );
   try {
-    await initializeFederatedGrokClient("/federation/grok/mf-manifest.json");
+    const release = grokPluginRelease(
+      "http://127.0.0.1:3101/mf-manifest.json",
+      "/federation/grok/mf-manifest.json",
+    );
+    await initializeFederatedProviderClients({
+      format: 1,
+      plugins: [{ enabled: true, release }],
+    });
+    expect(getProviderPluginClients()).toMatchObject([
+      { pluginId: release.pluginId, releaseId: release.releaseId, available: true },
+    ]);
 
     const remote = providerClients.get(grok);
     expect(remote?.label).toBe("Grok Build");
@@ -49,6 +62,6 @@ it("loads the built browser remote and uses its settings with the host Schema ru
     });
     expect(Schema.resolveAnnotations(settings)?.providerSettingsFormSchema?.order).toEqual([]);
   } finally {
-    initializeProviderClients(original.definitions);
+    initializeProviderClients(original.definitions, plugins);
   }
 });
