@@ -201,6 +201,7 @@ export function PreviewView({
   const messages = useMessages();
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   const [find, setFind] = useState<{ tabId: string; requestId: number } | null>(null);
+  const [extensionPanels, setExtensionPanels] = useState<HTMLDivElement | null>(null);
   const [pickActive, setPickActive] = useState(false);
   const canSendAnnotation =
     useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope) &&
@@ -1033,6 +1034,7 @@ export function PreviewView({
         extensionActions={
           snapshot && runtimeTabId ? (
             <BrowserExtensionSurface
+              panelContainer={extensionPanels}
               threadRef={threadRef}
               session={snapshot}
               serverEpoch={previewState.serverEpoch}
@@ -1080,6 +1082,7 @@ export function PreviewView({
         }
       />
 
+      <div ref={setExtensionPanels} className="shrink-0" />
       <div ref={serverBodyRef} className="relative min-h-0 flex-1 overflow-hidden">
         {runtimeTabId && snapshot && isServerTab ? (
           <>

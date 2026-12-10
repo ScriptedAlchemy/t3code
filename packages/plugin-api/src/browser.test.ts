@@ -207,6 +207,44 @@ describe("browser controller ownership", () => {
     owner.dispose();
   });
 
+  it("keeps menu and panel registrations scoped and isolates a failed panel", async () => {
+    const surfaces: UiPluginRelease = {
+      ...release,
+      contributions: [
+        { localId: "menu", kind: "browser.menu", order: 1 },
+        { localId: "panel", kind: "browser.panel", order: 1 },
+      ],
+    };
+    const registry = createComposerUiRegistry({
+      format: 1,
+      plugins: [{ enabled: true, release: surfaces }],
+    });
+    const dispose = registry.register(surfaces, {
+      uiPlugin: {
+        ...module.uiPlugin,
+        contributions: [
+          { localId: "menu", kind: "browser.menu", Component: () => null },
+          { localId: "panel", kind: "browser.panel", Component: () => null },
+        ],
+      },
+    });
+    const { browserMenu, browserPanels, browserToolbar } = registry.getSnapshot();
+    expect(browserToolbar).toEqual([]);
+    expect(browserMenu.map((item) => item.id)).toEqual(["example/browser/menu"]);
+    expect(browserPanels.map((item) => item.id)).toEqual(["example/browser/panel"]);
+    const run = vi.fn(async () => ({ status: "dispatched" }) as const);
+    const owner = createBrowserController(snapshot, { navigate: run, reload: run });
+    const menu = scopeBrowserController(owner.controller, registry, browserMenu[0]!);
+    const panel = scopeBrowserController(owner.controller, registry, browserPanels[0]!);
+    registry.reportRenderFailure(browserPanels[0]!.id, new Error("Panel unavailable"));
+    expect(await panel.actions.reload()).toEqual({ status: "refused", reason: "inactive" });
+    expect(await menu.actions.reload()).toEqual({ status: "dispatched" });
+    dispose();
+    expect(await menu.actions.reload()).toEqual({ status: "refused", reason: "inactive" });
+    registry.dispose();
+    owner.dispose();
+  });
+
   it("does not activate disabled browser plugins and rejects cross-surface ordering", () => {
     const disabled = createComposerUiRegistry({
       format: 1,

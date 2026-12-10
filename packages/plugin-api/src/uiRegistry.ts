@@ -65,6 +65,8 @@ export interface RegisteredBrowserComponent {
 
 export interface ComposerUiRegistrySnapshot {
   readonly workspacePanels: ReadonlyArray<RegisteredWorkspacePanel>;
+  readonly browserMenu: ReadonlyArray<RegisteredBrowserComponent>;
+  readonly browserPanels: ReadonlyArray<RegisteredBrowserComponent>;
   readonly browserToolbar: ReadonlyArray<RegisteredBrowserComponent>;
   readonly toolbar: ReadonlyArray<RegisteredUiComponent>;
   readonly decorators: ReadonlyArray<RegisteredUiComponent>;
@@ -243,6 +245,8 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
   const buildSnapshot = (): ComposerUiRegistrySnapshot => {
     const toolbar: RegisteredUiComponent[] = [];
     const workspacePanels: RegisteredWorkspacePanel[] = [];
+    const browserMenu: RegisteredBrowserComponent[] = [];
+    const browserPanels: RegisteredBrowserComponent[] = [];
     const browserToolbar: RegisteredBrowserComponent[] = [];
     const decorators: RegisteredUiComponent[] = [];
     let replacement: RegisteredUiComponent | null = null;
@@ -257,8 +261,17 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
         failedRenders.has(entry.id)
       )
         continue;
-      if (contribution.kind === "browser.toolbar") {
-        browserToolbar.push(
+      if (
+        contribution.kind === "browser.toolbar" ||
+        contribution.kind === "browser.menu" ||
+        contribution.kind === "browser.panel"
+      ) {
+        const surface = {
+          "browser.toolbar": browserToolbar,
+          "browser.menu": browserMenu,
+          "browser.panel": browserPanels,
+        }[contribution.kind];
+        surface.push(
           Object.freeze({
             id: entry.id,
             pluginId: entry.release.pluginId,
@@ -305,6 +318,8 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       workspacePanels: Object.freeze(workspacePanels),
       toolbar: Object.freeze(toolbar),
       browserToolbar: Object.freeze(browserToolbar),
+      browserMenu: Object.freeze(browserMenu),
+      browserPanels: Object.freeze(browserPanels),
       decorators: Object.freeze(decorators),
       replacement,
       missingRequiredValidators: Object.freeze(missingValidators()),
