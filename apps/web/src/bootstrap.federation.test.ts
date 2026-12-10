@@ -5,8 +5,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 type CatalogEntry = [driver: string, label: string];
 
 const mocks = vi.hoisted(() => ({
-  createInstance: vi.fn(),
-  loadRemote: vi.fn<(name: string) => Promise<unknown>>(),
+  loadHostRemote: vi.fn<(input: { entry: string; expose: string }) => Promise<unknown>>(),
   mainCatalog: vi.fn<(catalog: CatalogEntry[]) => void>(),
   mainUi: vi.fn<(ids: ReadonlyArray<string>) => void>(),
   showBootError: vi.fn(),
@@ -16,15 +15,12 @@ const mocks = vi.hoisted(() => ({
   pageHref: "https://t3.example.test/",
 }));
 
-vi.mock("@module-federation/runtime", () => ({
-  createInstance: mocks.createInstance,
-}));
+vi.mock("./federation/host", () => ({ loadHostRemote: mocks.loadHostRemote }));
 vi.mock("./lib/bootError", () => ({ showBootError: mocks.showBootError }));
 
 async function setup() {
   vi.resetModules();
-  mocks.createInstance.mockReset().mockReturnValue({ loadRemote: mocks.loadRemote });
-  mocks.loadRemote.mockReset();
+  mocks.loadHostRemote.mockReset();
   mocks.fetch.mockReset();
   mocks.descriptor = undefined;
   vi.stubGlobal("fetch", mocks.fetch);
@@ -112,7 +108,7 @@ describe("federated provider bootstrap", () => {
       "VITE_T3CODE_FEATURE_PLUGINS",
       JSON.stringify({ format: 1, plugins: [{ enabled: true, release }] }),
     );
-    mocks.loadRemote.mockImplementation(() => {
+    mocks.loadHostRemote.mockImplementation(() => {
       started.resolve();
       return pending.promise;
     });
@@ -161,7 +157,7 @@ describe("federated provider bootstrap", () => {
         plugins: [{ enabled: true, release }],
       }),
     );
-    mocks.loadRemote.mockImplementation(() => {
+    mocks.loadHostRemote.mockImplementation(() => {
       started.resolve();
       return remote.promise;
     });
@@ -189,7 +185,7 @@ describe("federated provider bootstrap", () => {
     const { boot } = await import("./bootstrap");
     await boot;
 
-    expect(mocks.loadRemote).not.toHaveBeenCalled();
+    expect(mocks.loadHostRemote).not.toHaveBeenCalled();
     expect(mocks.mainCatalog).toHaveBeenCalledExactlyOnceWith(harness.original);
     expect(harness.clients.getProviderClient("cursor")?.label).toBe("Grok Build");
   });
@@ -221,7 +217,7 @@ describe("runtime UI plugin selection descriptor", () => {
     using _harness = await setup();
     mocks.descriptor = "/t3-ui-plugins.json";
     mocks.fetch.mockResolvedValue(descriptorResponse(select({ enabled: true, release })));
-    mocks.loadRemote.mockResolvedValue(remote);
+    mocks.loadHostRemote.mockResolvedValue(remote);
 
     const { boot } = await import("./bootstrap");
     await boot;
@@ -230,7 +226,7 @@ describe("runtime UI plugin selection descriptor", () => {
       "https://t3.example.test/t3-ui-plugins.json",
       expect.objectContaining({ redirect: "error" }),
     );
-    expect(mocks.loadRemote).toHaveBeenCalledOnce();
+    expect(mocks.loadHostRemote).toHaveBeenCalledOnce();
     expect(mocks.mainUi).toHaveBeenCalledExactlyOnceWith(["test/runtime-ui/action"]);
     expect(mocks.showBootError).not.toHaveBeenCalled();
   });
@@ -240,7 +236,7 @@ describe("runtime UI plugin selection descriptor", () => {
     mocks.descriptor = "/t3-ui-plugins.json";
     mocks.fetch.mockResolvedValue(descriptorResponse(select()));
     vi.stubEnv("VITE_T3CODE_UI_PLUGINS", JSON.stringify(select({ enabled: true, release })));
-    mocks.loadRemote.mockResolvedValue(remote);
+    mocks.loadHostRemote.mockResolvedValue(remote);
 
     const { boot } = await import("./bootstrap");
     await boot;
@@ -255,7 +251,7 @@ describe("runtime UI plugin selection descriptor", () => {
     await boot;
 
     expect(mocks.fetch).not.toHaveBeenCalled();
-    expect(mocks.loadRemote).not.toHaveBeenCalled();
+    expect(mocks.loadHostRemote).not.toHaveBeenCalled();
     expect(mocks.mainUi).toHaveBeenCalledExactlyOnceWith([]);
   });
 
@@ -284,13 +280,13 @@ describe("runtime UI plugin selection descriptor", () => {
         }),
       ),
     );
-    mocks.loadRemote.mockResolvedValue(remote);
+    mocks.loadHostRemote.mockResolvedValue(remote);
 
     const { boot } = await import("./bootstrap");
     await boot;
 
-    expect(mocks.createInstance).toHaveBeenCalledOnce();
-    expect(mocks.createInstance.mock.calls[0]?.[0]).toMatchObject({ remotes: [{ entry }] });
+    expect(mocks.loadHostRemote).toHaveBeenCalledOnce();
+    expect(mocks.loadHostRemote.mock.calls[0]?.[0]).toMatchObject({ entry, expose: "./ui" });
     expect(mocks.mainUi).toHaveBeenCalledExactlyOnceWith(["test/runtime-ui/action"]);
   });
 
@@ -302,7 +298,7 @@ describe("runtime UI plugin selection descriptor", () => {
     const { boot } = await import("./bootstrap");
     await boot;
 
-    expect(mocks.loadRemote).not.toHaveBeenCalled();
+    expect(mocks.loadHostRemote).not.toHaveBeenCalled();
     expect(mocks.mainUi).not.toHaveBeenCalled();
     expect(mocks.showBootError).toHaveBeenCalledOnce();
     expect(mocks.showBootError.mock.calls[0]?.[0]).toMatchObject({
@@ -322,7 +318,7 @@ describe("runtime UI plugin selection descriptor", () => {
       "https://t3.example.test/t3-ui-plugins.json",
       expect.objectContaining({ redirect: "error" }),
     );
-    expect(mocks.loadRemote).not.toHaveBeenCalled();
+    expect(mocks.loadHostRemote).not.toHaveBeenCalled();
     expect(mocks.mainUi).not.toHaveBeenCalled();
     expect(mocks.showBootError).toHaveBeenCalledOnce();
   });
@@ -335,7 +331,7 @@ describe("runtime UI plugin selection descriptor", () => {
     const { boot } = await import("./bootstrap");
     await boot;
 
-    expect(mocks.loadRemote).not.toHaveBeenCalled();
+    expect(mocks.loadHostRemote).not.toHaveBeenCalled();
     expect(mocks.mainUi).not.toHaveBeenCalled();
     expect(mocks.showBootError).toHaveBeenCalledOnce();
   });
@@ -354,7 +350,7 @@ describe("runtime UI plugin selection descriptor", () => {
     await boot;
 
     expect(mocks.fetch).not.toHaveBeenCalled();
-    expect(mocks.loadRemote).not.toHaveBeenCalled();
+    expect(mocks.loadHostRemote).not.toHaveBeenCalled();
     expect(mocks.mainUi).not.toHaveBeenCalled();
     expect(mocks.showBootError).toHaveBeenCalledOnce();
     expect(mocks.showBootError.mock.calls[0]?.[0]).toMatchObject({
@@ -367,7 +363,7 @@ describe("runtime UI plugin selection descriptor", () => {
     mocks.pageHref = "t3code://app/";
     mocks.descriptor = "/t3-ui-plugins.json";
     mocks.fetch.mockResolvedValue(descriptorResponse(select({ enabled: true, release })));
-    mocks.loadRemote.mockResolvedValue(remote);
+    mocks.loadHostRemote.mockResolvedValue(remote);
 
     const { boot } = await import("./bootstrap");
     await boot;
@@ -439,8 +435,8 @@ describe("runtime UI plugin selection descriptor with a baked feature selection"
       "VITE_T3CODE_FEATURE_PLUGINS",
       JSON.stringify({ format: 1, plugins: [{ enabled: true, release: feature }] }),
     );
-    mocks.loadRemote.mockImplementation(async (name: string) =>
-      name.startsWith("t3_ui_0/")
+    mocks.loadHostRemote.mockImplementation(async ({ entry: remoteEntry }) =>
+      remoteEntry.includes("/runtime/")
         ? remoteFor(uiRelease, [{ localId: "action", kind: "toolbar", Component: () => null }])
         : remoteFor(feature, [{ localId: "action", kind: "toolbar", Component: () => null }]),
     );
@@ -449,7 +445,7 @@ describe("runtime UI plugin selection descriptor with a baked feature selection"
     await boot;
 
     expect(mocks.fetch).toHaveBeenCalledOnce();
-    expect(mocks.loadRemote).toHaveBeenCalledTimes(2);
+    expect(mocks.loadHostRemote).toHaveBeenCalledTimes(2);
     expect(mocks.mainUi).toHaveBeenCalledExactlyOnceWith([
       "test/runtime-ui/action",
       "test/runtime-feature/action",
@@ -471,8 +467,8 @@ describe("runtime UI plugin selection descriptor with a baked feature selection"
       "VITE_T3CODE_FEATURE_PLUGINS",
       JSON.stringify({ format: 1, plugins: [{ enabled: true, release: layout }] }),
     );
-    mocks.loadRemote.mockImplementation(async (name: string) =>
-      name.startsWith("t3_ui_0/")
+    mocks.loadHostRemote.mockImplementation(async ({ entry: remoteEntry }) =>
+      remoteEntry.includes("/runtime/")
         ? remoteFor(uiRelease, [{ localId: "action", kind: "toolbar", Component: () => null }])
         : remoteFor(layout, [{ localId: "compact", kind: "replacement", Component: () => null }]),
     );
@@ -498,8 +494,8 @@ describe("runtime UI plugin selection descriptor with a baked feature selection"
       "VITE_T3CODE_FEATURE_PLUGINS",
       JSON.stringify({ format: 1, plugins: [{ enabled: true, release: feature }] }),
     );
-    mocks.loadRemote.mockImplementation(async (name: string) =>
-      name.startsWith("t3_ui_0/")
+    mocks.loadHostRemote.mockImplementation(async ({ entry: remoteEntry }) =>
+      remoteEntry.includes("/runtime/")
         ? remoteFor(uiRelease, [{ localId: "action", kind: "toolbar", Component: () => null }])
         : remoteFor(feature, [{ localId: "action", kind: "toolbar", Component: () => null }]),
     );
@@ -520,7 +516,7 @@ describe("runtime UI plugin selection descriptor with a baked feature selection"
       "VITE_T3CODE_FEATURE_PLUGINS",
       JSON.stringify({ format: 1, plugins: [{ enabled: true, release: feature }] }),
     );
-    mocks.loadRemote.mockResolvedValue(
+    mocks.loadHostRemote.mockResolvedValue(
       remoteFor(feature, [{ localId: "action", kind: "toolbar", Component: () => null }]),
     );
 
@@ -548,7 +544,7 @@ describe("runtime UI plugin selection descriptor with a baked feature selection"
     const { boot } = await import("./bootstrap");
     await boot;
 
-    expect(mocks.loadRemote).not.toHaveBeenCalled();
+    expect(mocks.loadHostRemote).not.toHaveBeenCalled();
     expect(mocks.mainUi).not.toHaveBeenCalled();
     expect(mocks.showBootError).toHaveBeenCalledOnce();
     expect(mocks.showBootError.mock.calls[0]?.[0]).toMatchObject({
