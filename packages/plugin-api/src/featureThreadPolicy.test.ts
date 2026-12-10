@@ -44,7 +44,7 @@ const decodeContinuationDecision = Schema.decodeUnknownSync(FeatureThreadContinu
 
 describe("feature thread kind admission", () => {
   it("preserves existing thread kind declarations through service-capable releases", () => {
-    for (const format of [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17]) {
+    for (const format of [7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21]) {
       const entry = { ...release, format };
       expect(decodeFeaturePluginSelection(selection(entry)).plugins[0]?.release).toEqual(entry);
     }
@@ -71,6 +71,44 @@ describe("feature thread kind admission", () => {
     ])
       expect(() => decode(invalid)).toThrow();
     expect(() => decodeContinuationDecision(decision)).toThrow();
+  });
+  it("validates direct and proposed replacements against the owned child contract", () => {
+    const decode = Schema.decodeUnknownSync(FeatureThreadRoutingDecision, {
+      onExcessProperty: "error",
+    });
+    const child = {
+      type: "related-work.create",
+      key: "work",
+      initialExecutionKey: "first",
+      task: "Review.",
+    };
+    const plan = { state: {}, events: [], jobs: [], intents: [child], result: null };
+    const proposal = {
+      type: "needs-approval",
+      replacement: true,
+      summary: "Route to reviewer.",
+      plan,
+    };
+    expect(decode({ type: "replace", plan })).toEqual({ type: "replace", plan });
+    expect(decode(proposal)).toEqual(proposal);
+    for (const intents of [
+      [],
+      [{ ...child, initialExecutionKey: undefined }],
+      [child, child],
+      [
+        child,
+        {
+          type: "related-work.cancel",
+          key: "other",
+          runId: "run",
+          target: { parentRunId: "parent", childThreadId: "child", taskId: "task", key: "work" },
+        },
+      ],
+    ]) {
+      expect(() => decode({ type: "replace", plan: { ...plan, intents } })).toThrow();
+      expect(() => decode({ ...proposal, plan: { ...plan, intents } })).toThrow();
+    }
+    expect(() => decode({ ...proposal, replacement: false })).toThrow();
   });
   it("captures one bounded ready continuation without granting approval authority", () => {
     const plan = { state: {}, events: [], intents: [], jobs: [], result: null };

@@ -93,6 +93,7 @@ it("does not treat agent or system text as a new human routing command", () => {
   for (const createdBy of ["agent", "system"] as const) {
     for (const text of [
       "test-approval",
+      "test-replace",
       "/refuse",
       "test-enqueue",
       "test-cancel",

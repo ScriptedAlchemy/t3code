@@ -394,6 +394,44 @@ describe("selected thread policy registrations", () => {
         expect(yield* ordinary.pin.routing!.decide(request)).toEqual(augment());
       }),
   );
+  it.effect.each([20, 21] as const)(
+    "gates direct and approval-bound replacement for format %s",
+    (format) =>
+      Effect.gen(function* () {
+        const plan = {
+          ...augment().plan,
+          intents: [
+            {
+              type: "related-work.create" as const,
+              key: "child",
+              initialExecutionKey: "initial",
+              task: "Review.",
+            },
+          ],
+        };
+        const request = {
+          ...routingRequest(),
+          relatedWork: [],
+          source: { createdBy: "user", creationSource: "web" } as const,
+        };
+        for (const decision of [
+          { type: "replace", plan },
+          { type: "needs-approval", summary: "Route to reviewer.", replacement: true, plan },
+        ]) {
+          const { pin } = yield* routingHarness(
+            () => decision,
+            () => true,
+            format,
+          );
+          expect(pin.supportsReplacementRouting).toBe(format === 21);
+          if (format === 21) expect(yield* pin.routing!.decide(request)).toEqual(decision);
+          else
+            expect(yield* pin.routing!.decide(request).pipe(Effect.flip)).toMatchObject({
+              reason: "invalid-decision",
+            });
+        }
+      }),
+  );
   it.effect.each([9, 10, 11, 12, 13, 14] as const)(
     "allows continuation approvals only from format 14, preserving format %s decisions",
     (format) =>

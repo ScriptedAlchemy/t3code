@@ -381,6 +381,7 @@ const make = Effect.gen(function* () {
           if (event.type === "thread.created") created.set(event.threadId, event.payload);
           if (event.type !== "run.created" && event.type !== "run.updated") continue;
           const run = event.payload;
+          if (run.routingCoordinator !== undefined) continue;
           if ((run.status !== "completed" && run.status !== "failed") || seen.has(run.id)) continue;
           // Preparation retries reuse the run and attempt IDs; no execution has finished yet.
           if (run.status === "failed" && run.startedAt === null) continue;
