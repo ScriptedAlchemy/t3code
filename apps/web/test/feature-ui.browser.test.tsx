@@ -31,6 +31,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "./fakeEnvironment";
+import { createTestFederationHost } from "./federationHost";
 import { act, render } from "./render";
 
 vi.mock("../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -52,6 +53,7 @@ function FixtureActionButton(props: ComposerActionButtonProps) {
 }
 
 it("keeps a pending context read when only composer submission status changes", async () => {
+  createTestFederationHost();
   const release = threadContextRelease("file:///unused-node-fixture/mf-manifest.json");
   const installed = await initializeFederatedFeaturePlugins(undefined, {
     format: 1,
@@ -147,6 +149,7 @@ it("keeps a pending context read when only composer submission status changes", 
 });
 
 it("keeps a focused mobile composer's pending emitted context read alive and prevents stale edits after editing, navigation and unmount", async () => {
+  createTestFederationHost();
   const previousViewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(414, 896);
   await using _viewport = {
