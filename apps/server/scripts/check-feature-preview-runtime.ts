@@ -310,7 +310,7 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
         },
         principal,
       );
-      const { handle } = yield* decodeOpenedPreview(paired.value);
+      const { handle } = yield* Schema.decodeUnknownEffect(openPreview.output)(paired.value);
       const selected = { ...handle, environmentId, threadId };
       const source = yield* registry.frame(selected, principal);
       yield* checkPairedViewer(selected, source.bytes, directory);
