@@ -1,4 +1,14 @@
-import { CommandId, IsoDateTime, NonNegativeInt, ProjectId, ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  IsoDateTime,
+  NonNegativeInt,
+  ProjectId,
+  ThreadId,
+  ThreadPolicyOperationError,
+  ThreadPolicyRebindRequest,
+  ThreadPolicyRecoveryResult,
+  type ThreadPolicyScope,
+} from "@t3tools/contracts";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as SqlSchema from "effect/sql/SqlSchema";
@@ -33,6 +43,19 @@ export type GetByCommandIdInput = typeof GetByCommandIdInput.Type;
 export class OrchestrationCommandReceiptRepository extends Context.Service<
   OrchestrationCommandReceiptRepository,
   {
+    readonly assertPolicyScope: (
+      scope: ThreadPolicyScope,
+    ) => Effect.Effect<void, ThreadPolicyOperationError>;
+    readonly getPolicyRequest: (
+      commandId: CommandId,
+    ) => Effect.Effect<Option.Option<ThreadPolicyRebindRequest>, ThreadPolicyOperationError>;
+    readonly recoverPolicyCommand: (
+      request: ThreadPolicyRebindRequest,
+    ) => Effect.Effect<ThreadPolicyRecoveryResult, ThreadPolicyOperationError>;
+    readonly recordPolicyCommand: (
+      request: ThreadPolicyRebindRequest,
+      outcome: Exclude<ThreadPolicyRecoveryResult, { status: "missing" }>,
+    ) => Effect.Effect<void, ThreadPolicyOperationError>;
     readonly insertIfAbsent: (
       receipt: OrchestrationCommandReceipt,
     ) => Effect.Effect<boolean, OrchestrationCommandReceiptRepositoryError>;
@@ -49,6 +72,15 @@ export class OrchestrationCommandReceiptRepository extends Context.Service<
     >;
   }
 >()("t3/persistence/OrchestrationCommandReceipts/OrchestrationCommandReceiptRepository") {}
+
+const policyRequestCodec = Schema.fromJsonString(ThreadPolicyRebindRequest);
+const encodePolicyRequest = Schema.encodeSync(policyRequestCodec);
+const decodePolicyRequest = Schema.decodeUnknownEffect(policyRequestCodec);
+const policyOutcomeCodec = Schema.fromJsonString(ThreadPolicyRecoveryResult);
+const encodePolicyOutcome = Schema.encodeSync(policyOutcomeCodec);
+const decodePolicyOutcome = Schema.decodeUnknownEffect(policyOutcomeCodec);
+const samePolicyRequest = Schema.toEquivalence(ThreadPolicyRebindRequest);
+const isPolicyError = Schema.is(ThreadPolicyOperationError);
 
 const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -156,7 +188,105 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
       ),
     );
 
+  const assertPolicyScope = Effect.fn("OrchestrationCommandReceipts.assertPolicyScope")(function* (
+    scope: ThreadPolicyScope,
+  ) {
+    const matches = yield* sql`
+      SELECT 1 FROM orchestration_v2_projection_threads AS thread
+      JOIN projection_projects AS project ON project.project_id = thread.project_id
+      WHERE thread.thread_id = ${scope.threadId} AND thread.project_id = ${scope.projectId}
+        AND thread.deleted_at IS NULL AND project.deleted_at IS NULL
+      LIMIT 1
+    `.pipe(Effect.mapError(() => new ThreadPolicyOperationError({ code: "internal" })));
+    if (matches.length !== 1)
+      return yield* new ThreadPolicyOperationError({ code: "invalid-scope" });
+  });
+
+  const recoverPolicyCommand = Effect.fn("OrchestrationCommandReceipts.recoverPolicyCommand")(
+    function* (request: ThreadPolicyRebindRequest) {
+      yield* assertPolicyScope(request.scope);
+      const rows = yield* sql<{
+        readonly command_type: string;
+        readonly aggregate_kind: string;
+        readonly aggregate_id: string;
+        readonly request_json: string | null;
+        readonly outcome_json: string | null;
+      }>`
+        SELECT receipt.command_type, receipt.aggregate_kind, receipt.aggregate_id,
+          policy.request_json, policy.outcome_json
+        FROM orchestration_command_receipts AS receipt
+        LEFT JOIN orchestration_v2_thread_policy_commands AS policy USING (command_id)
+        WHERE receipt.command_id = ${request.commandId}
+        LIMIT 1
+      `;
+      const row = rows[0];
+      if (row === undefined) return { status: "missing" as const, commandId: request.commandId };
+      if (
+        row.command_type !== "thread.policy.rebind" ||
+        row.aggregate_kind !== "thread" ||
+        row.aggregate_id !== request.scope.threadId ||
+        row.request_json === null ||
+        row.outcome_json === null
+      )
+        return yield* new ThreadPolicyOperationError({ code: "command-conflict" });
+      const storedRequest = yield* decodePolicyRequest(row.request_json);
+      if (!samePolicyRequest(storedRequest, request))
+        return yield* new ThreadPolicyOperationError({ code: "command-conflict" });
+      const outcome = yield* decodePolicyOutcome(row.outcome_json);
+      if (outcome.status === "missing" || outcome.commandId !== request.commandId)
+        return yield* new ThreadPolicyOperationError({ code: "internal" });
+      return outcome;
+    },
+    (effect) =>
+      sql.withTransaction(effect).pipe(
+        NodeSqliteClient.readOnly,
+        Effect.mapError((cause) =>
+          isPolicyError(cause) ? cause : new ThreadPolicyOperationError({ code: "internal" }),
+        ),
+      ),
+  );
+
+  const getPolicyRequest = Effect.fn("OrchestrationCommandReceipts.getPolicyRequest")(
+    function* (commandId: CommandId) {
+      const rows = yield* sql<{ readonly request_json: string }>`
+        SELECT request_json FROM orchestration_v2_thread_policy_commands WHERE command_id = ${commandId}
+      `;
+      const row = rows[0];
+      return row === undefined
+        ? Option.none()
+        : Option.some(yield* decodePolicyRequest(row.request_json));
+    },
+    (effect) =>
+      effect.pipe(
+        NodeSqliteClient.readOnly,
+        Effect.mapError(() => new ThreadPolicyOperationError({ code: "internal" })),
+      ),
+  );
+
+  const recordPolicyCommand = Effect.fn("OrchestrationCommandReceipts.recordPolicyCommand")(
+    function* (
+      request: ThreadPolicyRebindRequest,
+      outcome: Exclude<ThreadPolicyRecoveryResult, { status: "missing" }>,
+    ) {
+      yield* assertPolicyScope(request.scope);
+      yield* sql`
+        INSERT INTO orchestration_v2_thread_policy_commands (command_id, thread_id, request_json, outcome_json)
+        VALUES (${request.commandId}, ${request.scope.threadId}, ${encodePolicyRequest(request)}, ${encodePolicyOutcome(outcome)})
+      `;
+    },
+    (effect) =>
+      effect.pipe(
+        Effect.mapError((cause) =>
+          isPolicyError(cause) ? cause : new ThreadPolicyOperationError({ code: "internal" }),
+        ),
+      ),
+  );
+
   return {
+    assertPolicyScope,
+    getPolicyRequest,
+    recoverPolicyCommand,
+    recordPolicyCommand,
     insertIfAbsent,
     upsert,
     getByCommandId,

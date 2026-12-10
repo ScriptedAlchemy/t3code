@@ -61,6 +61,10 @@ import {
   ThreadPolicyHistoryInput,
   ThreadPolicyState,
   ThreadPolicyRefusal,
+  ThreadPolicyReadInput,
+  ThreadPolicyRebindRequest,
+  ThreadPolicyRebindResult,
+  ThreadPolicyRecoveryResult,
 } from "./threadPolicy.ts";
 import {
   OrchestrationSearchThreadsInput,
@@ -4580,6 +4584,9 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getOlderSettledThreads: "orchestration.getOlderSettledThreads",
   getThreadProjection: "orchestration.getThreadProjection",
   getThreadPolicy: "orchestration.getThreadPolicy",
+  getScopedThreadPolicy: "orchestration.getScopedThreadPolicy",
+  rebindThreadPolicy: "orchestration.rebindThreadPolicy",
+  recoverThreadPolicy: "orchestration.recoverThreadPolicy",
   getWorkflowScript: "orchestration.getWorkflowScript",
   getNativeChildWork: "orchestration.getNativeChildWork",
   stopWorkflow: "orchestration.stopWorkflow",
@@ -5366,6 +5373,9 @@ export const OrchestrationV2RpcSchemas = {
     input: ThreadPolicyHistoryInput,
     output: ThreadPolicyState,
   },
+  getScopedThreadPolicy: { input: ThreadPolicyReadInput, output: ThreadPolicyState },
+  rebindThreadPolicy: { input: ThreadPolicyRebindRequest, output: ThreadPolicyRebindResult },
+  recoverThreadPolicy: { input: ThreadPolicyRebindRequest, output: ThreadPolicyRecoveryResult },
   searchThread: {
     input: OrchestrationV2SearchThreadInput,
     output: OrchestrationV2SearchThreadResult,

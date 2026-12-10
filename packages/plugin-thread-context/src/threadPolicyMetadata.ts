@@ -21,14 +21,18 @@ export const threadPolicyDeclaration = {
   continuation: { type: "builtin", localId: "chat", contractVersion: "1" },
 } as const satisfies FeatureThreadKindDeclaration;
 
-export function threadPolicyRelease(nodeEntry: string): FeaturePluginRelease {
+export function threadPolicyRelease(nodeEntry: string, webEntry?: string): FeaturePluginRelease {
   return {
     format: 7,
     ...threadPolicyIdentity,
     ...featureHostCompatibility,
     threadKinds: [threadPolicyDeclaration],
     operations: [],
-    contributions: [],
-    artifacts: { node: { entry: nodeEntry, expose: "./thread-policy" } },
+    contributions:
+      webEntry === undefined ? [] : [{ localId: "thread-policy", kind: "toolbar", order: 46 }],
+    artifacts: {
+      node: { entry: nodeEntry, expose: "./thread-policy" },
+      ...(webEntry === undefined ? {} : { web: { entry: webEntry, expose: "./thread-policy" } }),
+    },
   };
 }

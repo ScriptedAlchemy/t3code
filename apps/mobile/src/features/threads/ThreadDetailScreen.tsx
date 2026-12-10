@@ -204,6 +204,7 @@ import { threadFeedEntryMatchesSource } from "@t3tools/client-runtime/work-log/t
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
+import { ThreadPolicyRecoveryNotice } from "./ThreadPolicyRecoveryNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
@@ -1955,6 +1956,13 @@ function ThreadDetailBody(
                           )?.supportedRuntimeModes
                         }
                         policy={props.serverConfig?.managedPolicy}
+                      />
+                    ) : null}
+                    {props.canOperateThread ? (
+                      <ThreadPolicyRecoveryNotice
+                        environmentId={props.environmentId}
+                        projectId={props.selectedThread.projectId}
+                        threadId={props.selectedThread.id}
                       />
                     ) : null}
                     {composerError !== null ? (

@@ -12937,5 +12937,10 @@
   "e3f2a0550b89ab3c": "This provider's plugin is unavailable in this client.",
   "ad9e3bd5b3efb69d": "This provider's plugin is unavailable on this device.",
   "ed67973ad0c472b0": "The client and device need the same provider plugin release.",
-  "15166c1be00d83be": "Unavailable"
+  "15166c1be00d83be": "Unavailable",
+  "9100a11cdb76a1c1": "The policy change was refused.",
+  "955f4d2c69285351": "策略重置等待确认",
+  "e833de60096162c8": "Reset to chat policy",
+  "d26f26807ad6c638": "Retry policy reset",
+  "14d32d0496a2f21e": "This thread's policy is unavailable. Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue."
 }

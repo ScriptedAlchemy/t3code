@@ -1,7 +1,11 @@
 import { assert, it } from "@effect/vitest";
 import {
   BUILTIN_CHAT_POLICY_BINDING,
+  AuthOrchestrationOperateScope,
+  AuthOrchestrationReadScope,
   CommandId,
+  EnvironmentId,
+  EventId,
   MessageId,
   ProjectId,
   ProviderDriverKind,
@@ -11,6 +15,7 @@ import {
   ThreadId,
   type OrchestrationV2Command,
   type ThreadPolicySelection,
+  type ThreadPolicyRebindRequest,
 } from "@t3tools/contracts";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import type { FeatureThreadKindDeclaration } from "@t3tools/plugin-api/feature-thread-policy";
@@ -23,15 +28,21 @@ import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
+import { planProjectCommand } from "./ProjectCommands.ts";
 import * as ProviderAdapterRegistry from "./ProviderAdapterRegistry.ts";
 import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 
@@ -78,6 +89,52 @@ const layerRuntime = (name: string) =>
     Layer.provideMerge(ThreadPolicyRegistry.layer),
   );
 
+const policyEnvironmentId = EnvironmentId.make("scoped-thread-policy-environment");
+const policyScopes = [AuthOrchestrationReadScope, AuthOrchestrationOperateScope];
+const layerScopedRuntime = (name: string) => {
+  const database = SqlitePersistence.layerMemory;
+  return ProviderReplayHarness.layerWithRegistry({ name }, providerLayer, {
+    runEffectWorker: false,
+    databaseLayer: database,
+  }).pipe(
+    Layer.provideMerge(ThreadPolicyRegistry.layer),
+    Layer.provideMerge(database),
+    Layer.provideMerge(
+      Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+        getEnvironmentId: Effect.succeed(policyEnvironmentId),
+      }),
+    ),
+  );
+};
+
+const createPolicyProject = Effect.gen(function* () {
+  const sink = yield* EventSink.EventSinkV2;
+  const now = yield* DateTime.now;
+  const projectId = ProjectId.make("thread-policy-project");
+  const commandId = CommandId.make("scoped-policy:project");
+  const event = Result.getOrThrow(
+    planProjectCommand({
+      command: {
+        type: "project.create",
+        commandId,
+        projectId,
+        title: "Scoped policy",
+        workspaceRoot: "/fixture",
+      },
+      state: { project: undefined, workspaceOwner: undefined },
+      eventId: EventId.make("scoped-policy:project"),
+      now,
+    }),
+  );
+  yield* sink.commitProjectCommand({
+    commandId,
+    projectId,
+    commandType: "project.create",
+    acceptedAt: now,
+    event,
+  });
+});
+
 const register = Effect.fn("ThreadPolicy.integration.register")(function* (
   kind: FeatureThreadKindDeclaration,
 ) {
@@ -90,7 +147,10 @@ const register = Effect.fn("ThreadPolicy.integration.register")(function* (
       pluginId: release.pluginId,
       releaseId: release.releaseId,
       generation: "generation-1",
-      implementation: { declaration: kind, config: Schema.Struct({ label: Schema.String }) },
+      implementation: {
+        declaration: kind,
+        config: Schema.Struct({ label: Schema.String, threshold: Schema.optional(Schema.Number) }),
+      },
       isCurrent: () => true,
     })
     .pipe(Scope.provide(scope));
@@ -123,6 +183,218 @@ const create = (
   worktreePath: null,
   ...(policySelection === undefined ? {} : { policySelection }),
 });
+
+it.effect(
+  "scoped controls recover the original command after later rebinding, compaction and plugin unload",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const sql = yield* SqlClient.SqlClient;
+      const pluginScope = yield* activate();
+      yield* createPolicyProject;
+      const created = create("policy-scoped");
+      yield* orchestrator.dispatch(created);
+      const request: ThreadPolicyRebindRequest = {
+        scope: {
+          environmentId: policyEnvironmentId,
+          projectId: created.projectId,
+          threadId: created.threadId,
+        },
+        commandId: CommandId.make("policy-scoped:rebind"),
+        expectedBindingRevision: 1,
+        selection: { ...selection, config: { label: "Review", threshold: 4 } },
+      };
+
+      const before = yield* orchestrator.getThreadEventSequence(created.threadId);
+      yield* sql`CREATE TRIGGER fail_policy_command BEFORE INSERT ON orchestration_v2_thread_policy_commands
+        BEGIN SELECT RAISE(FAIL, 'policy receipt persistence failed'); END`;
+      assert.strictEqual(
+        (yield* orchestrator.rebindThreadPolicy(request, policyScopes).pipe(Effect.flip)).code,
+        "internal",
+      );
+      assert.strictEqual(yield* orchestrator.getThreadEventSequence(created.threadId), before);
+      assert.deepEqual(
+        (yield* orchestrator.getScopedThreadPolicy(
+          { scope: request.scope },
+          policyScopes,
+        )).history.entries.map((entry) => entry.binding.revision),
+        [1],
+      );
+      assert.deepEqual(yield* orchestrator.recoverThreadPolicy(request, policyScopes), {
+        status: "missing",
+        commandId: request.commandId,
+      });
+      yield* sql`DROP TRIGGER fail_policy_command`;
+      const first = yield* orchestrator.rebindThreadPolicy(request, policyScopes);
+      assert.isFalse(first.replayed);
+      assert.deepEqual(first.binding, { ...request.selection, revision: 2 });
+      yield* orchestrator.rebindThreadPolicy(
+        {
+          ...request,
+          commandId: CommandId.make("policy-scoped:later"),
+          expectedBindingRevision: 2,
+          selection: { ...selection, config: { label: "Later" } },
+        },
+        policyScopes,
+      );
+      yield* sql`DELETE FROM orchestration_events WHERE command_id = ${request.commandId}`;
+      yield* Scope.close(pluginScope, Exit.void);
+      const read = yield* orchestrator.getScopedThreadPolicy(
+        { scope: request.scope, limit: 2 },
+        policyScopes,
+      );
+      assert.strictEqual(read.binding.revision, 3);
+      assert.deepEqual(read.availability, { available: false, reason: "unavailable" });
+      assert.deepEqual(
+        read.history.entries.map((entry) => entry.binding.revision),
+        [3, 2],
+      );
+      assert.strictEqual(read.history.nextBeforeRevision, 2);
+      const recovered = yield* orchestrator.recoverThreadPolicy(
+        {
+          ...request,
+          selection: { ...selection, config: { threshold: 4, label: "Review" } },
+        },
+        policyScopes,
+      );
+      assert.deepEqual(recovered, {
+        status: "committed",
+        commandId: request.commandId,
+        binding: {
+          kind: selection.kind,
+          configVersion: 1,
+          config: { label: "Review", threshold: 4 },
+          revision: 2,
+        },
+        sequence: first.sequence,
+      });
+      assert.deepEqual(yield* orchestrator.rebindThreadPolicy(request, policyScopes), {
+        ...first,
+        replayed: true,
+      });
+      const changed = {
+        ...request,
+        selection: { ...selection, config: { label: "Changed request" } },
+      };
+      assert.strictEqual(
+        (yield* orchestrator.recoverThreadPolicy(changed, policyScopes).pipe(Effect.flip)).code,
+        "command-conflict",
+      );
+      assert.strictEqual(
+        (yield* orchestrator.rebindThreadPolicy(changed, policyScopes).pipe(Effect.flip)).code,
+        "command-conflict",
+      );
+      assert.strictEqual(
+        (yield* orchestrator
+          .recoverThreadPolicy({ ...request, commandId: created.commandId }, policyScopes)
+          .pipe(Effect.flip)).code,
+        "command-conflict",
+      );
+      const raw = yield* orchestrator
+        .dispatch({
+          type: "thread.policy.rebind",
+          threadId: created.threadId,
+          commandId: request.commandId,
+          expectedBindingRevision: 1,
+          selection: changed.selection,
+        })
+        .pipe(Effect.flip);
+      assert.strictEqual(raw._tag, "ThreadPolicyOperationError");
+    }).pipe(Effect.provide(layerScopedRuntime("thread-policy-scoped-recovery")), Effect.scoped),
+);
+
+it.effect(
+  "scoped controls enforce authority and persist exact terminal refusals without retrying",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* activate();
+      yield* createPolicyProject;
+      const created = create("policy-scoped-refusal");
+      yield* orchestrator.dispatch(created);
+      const request: ThreadPolicyRebindRequest = {
+        scope: {
+          environmentId: policyEnvironmentId,
+          projectId: created.projectId,
+          threadId: created.threadId,
+        },
+        commandId: CommandId.make("policy-scoped-refusal:rebind"),
+        expectedBindingRevision: 2,
+        selection,
+      };
+      assert.strictEqual(
+        (yield* orchestrator.getScopedThreadPolicy({ scope: request.scope }, []).pipe(Effect.flip))
+          .code,
+        "forbidden",
+      );
+      assert.strictEqual(
+        (yield* orchestrator
+          .rebindThreadPolicy(request, [AuthOrchestrationReadScope])
+          .pipe(Effect.flip)).code,
+        "forbidden",
+      );
+      assert.strictEqual(
+        (yield* orchestrator
+          .recoverThreadPolicy(request, [AuthOrchestrationReadScope])
+          .pipe(Effect.flip)).code,
+        "forbidden",
+      );
+      for (const scope of [
+        { ...request.scope, environmentId: EnvironmentId.make("other-environment") },
+        { ...request.scope, projectId: ProjectId.make("other-project") },
+        { ...request.scope, threadId: ThreadId.make("missing-thread") },
+      ]) {
+        assert.strictEqual(
+          (yield* orchestrator.getScopedThreadPolicy({ scope }, policyScopes).pipe(Effect.flip))
+            .code,
+          "invalid-scope",
+        );
+        assert.strictEqual(
+          (yield* orchestrator
+            .rebindThreadPolicy({ ...request, scope }, policyScopes)
+            .pipe(Effect.flip)).code,
+          "invalid-scope",
+        );
+        assert.strictEqual(
+          (yield* orchestrator
+            .recoverThreadPolicy({ ...request, scope }, policyScopes)
+            .pipe(Effect.flip)).code,
+          "invalid-scope",
+        );
+      }
+      const error = yield* orchestrator.rebindThreadPolicy(request, policyScopes).pipe(Effect.flip);
+      assert.strictEqual(error.code, "refused");
+      assert.strictEqual(error.refusal?.reason, "stale-binding");
+      const recovered = yield* orchestrator.recoverThreadPolicy(request, policyScopes);
+      assert.strictEqual(recovered.status, "rejected");
+      if (recovered.status === "rejected")
+        assert.strictEqual(recovered.refusal?.reason, "stale-binding");
+      assert.strictEqual(
+        (yield* orchestrator.rebindThreadPolicy(request, policyScopes).pipe(Effect.flip)).code,
+        "refused",
+      );
+      assert.strictEqual(
+        (yield* orchestrator
+          .rebindThreadPolicy({ ...request, expectedBindingRevision: 1 }, policyScopes)
+          .pipe(Effect.flip)).code,
+        "command-conflict",
+      );
+      assert.strictEqual(
+        (yield* orchestrator.getScopedThreadPolicy({ scope: request.scope }, policyScopes)).binding
+          .revision,
+        1,
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.delete",
+        commandId: CommandId.make("policy-scoped-refusal:delete"),
+        threadId: created.threadId,
+      });
+      assert.strictEqual(
+        (yield* orchestrator.recoverThreadPolicy(request, policyScopes).pipe(Effect.flip)).code,
+        "invalid-scope",
+      );
+    }).pipe(Effect.provide(layerScopedRuntime("thread-policy-scoped-refusal")), Effect.scoped),
+);
 
 it.effect(
   "keeps selected kinds stable and retains replay, history and Stop when their code unloads",

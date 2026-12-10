@@ -1,6 +1,8 @@
 import {
   ThreadPolicyRefusal,
   ThreadPolicyBinding,
+  ThreadPolicyOperationError,
+  type ThreadPolicyRebindRequest,
   threadPolicyBindingOf,
   CommandId,
   type OrchestrationV2Run,
@@ -231,6 +233,7 @@ export interface EventSinkV2Shape {
     EventSinkV2Error
   >;
   readonly commitCommand: (input: {
+    readonly policyRequest?: ThreadPolicyRebindRequest;
     /** Host-owned registration fences; no plugin callback executes in the transaction. */
     readonly threadPolicyPins?: ReadonlyArray<{
       readonly threadId: ThreadId;
@@ -259,6 +262,8 @@ export interface EventSinkV2Shape {
     EventSinkV2Error
   >;
   readonly commitRejectedCommand: (input: {
+    readonly policyRequest?: ThreadPolicyRebindRequest;
+    readonly policyRefusal?: ThreadPolicyRefusal;
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
     readonly commandType: string;
@@ -930,12 +935,31 @@ const layerBase: Layer.Layer<
         return { receipt: existing.value, storedEvents };
       });
 
+    // A policy request only authorizes the one rebind command it was issued for.
+    const admitPolicyRequest = Effect.fn("EventSink.admitPolicyRequest")(function* (input: {
+      readonly policyRequest?: ThreadPolicyRebindRequest;
+      readonly commandId: CommandId;
+      readonly threadId: ThreadId;
+      readonly commandType: string;
+    }) {
+      const request = input.policyRequest;
+      if (request === undefined) return;
+      if (
+        input.commandType !== "thread.policy.rebind" ||
+        input.commandId !== request.commandId ||
+        input.threadId !== request.scope.threadId
+      )
+        return yield* new ThreadPolicyOperationError({ code: "command-conflict" });
+      yield* commandReceipts.assertPolicyScope(request.scope);
+    });
+
     const commitCommandEffect = Effect.fn("orchestrationV2.EventSink.commitCommand")(function* (
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
     ) {
       const result = yield* commitThenPublish(
         [input.threadId, ...projectedThreadIds(input.events)],
         Effect.gen(function* () {
+          yield* admitPolicyRequest(input);
           const reserved = yield* commandReceipts.insertIfAbsent({
             commandId: input.commandId,
             threadId: input.threadId,
@@ -946,6 +970,8 @@ const layerBase: Layer.Layer<
             error: null,
           });
           if (!reserved) {
+            if (input.policyRequest !== undefined)
+              yield* commandReceipts.recoverPolicyCommand(input.policyRequest);
             const existing = yield* existingCommandResult(input.commandId);
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
@@ -1035,6 +1061,20 @@ const layerBase: Layer.Layer<
             error: null,
           };
           yield* commandReceipts.upsert(receipt);
+          if (input.policyRequest !== undefined) {
+            const policyEvent = input.events.find((event) => event.type === "thread.policy-bound");
+            if (
+              policyEvent?.type !== "thread.policy-bound" ||
+              policyEvent.threadId !== input.threadId
+            )
+              return yield* new ThreadPolicyOperationError({ code: "internal" });
+            yield* commandReceipts.recordPolicyCommand(input.policyRequest, {
+              status: "committed",
+              commandId: input.commandId,
+              binding: policyEvent.payload.binding,
+              sequence,
+            });
+          }
           const cancelledEffectIds = [
             ...featureCancelled,
             ...(input.cancelUnsettledEffects === undefined
@@ -1202,10 +1242,19 @@ const layerBase: Layer.Layer<
             status: "rejected",
             error: input.error,
           };
+          yield* admitPolicyRequest(input);
           const inserted = yield* commandReceipts.insertIfAbsent(receipt);
           if (inserted) {
+            if (input.policyRequest !== undefined)
+              yield* commandReceipts.recordPolicyCommand(input.policyRequest, {
+                status: "rejected",
+                commandId: input.commandId,
+                ...(input.policyRefusal === undefined ? {} : { refusal: input.policyRefusal }),
+              });
             return receipt;
           }
+          if (input.policyRequest !== undefined)
+            yield* commandReceipts.recoverPolicyCommand(input.policyRequest);
           const existing = yield* commandReceipts.getByCommandId(input.commandId);
           return Option.getOrElse(existing, () => receipt);
         }),
