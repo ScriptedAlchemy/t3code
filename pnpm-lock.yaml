@@ -385,6 +385,7 @@ overrides:
   '@tailwindcss/node': 4.3.3
   '@tailwindcss/oxide': 4.3.3
   '@tailwindcss/vite': 4.3.3
+  '@tailwindcss/webpack': 4.3.3
   '@types/node': 24.12.4
   effect: 4.2.0
   '@opencode/protocol>effect': 4.2.0
@@ -1584,6 +1585,18 @@ importers:
       '@t3tools/secret-provider-fixture':
         specifier: workspace:*
         version: link:../../packages/secret-provider-fixture
+      '@module-federation/rsbuild-plugin':
+        specifier: 2.9.4
+        version: 2.9.4(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0))(@rspack/core@2.3.4(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24))(typescript@6.0.3)
+      '@rsbuild/core':
+        specifier: 2.3.8
+        version: 2.3.8(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0)
+      '@rsbuild/plugin-react':
+        specifier: 2.1.1
+        version: 2.1.1(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0))(@rspack/core@2.3.4(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24))
+      '@rsbuild/plugin-tailwindcss':
+        specifier: 2.0.3
+        version: 2.0.3(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0))(@rspack/core@2.3.4(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24))
       '@tailwindcss/vite':
         specifier: 4.3.3
         version: 4.3.3(@voidzero-dev/vite-plus-core@8.4.0(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0))
@@ -3417,6 +3430,10 @@ packages:
         optional: true
       vitest:
         optional: true
+
+  '@alloc/quick-lru@5.3.0':
+    resolution: {integrity: sha512-U4+70Pc5ZS9osnCBCE5Jha/ciHM+Yp+CNMNC/7HvYbNRk1Ldd+f7qO65W5qfhu/TCv+/ozljlXXe9Nj8419DMA==}
+    engines: {node: '>=10'}
 
   '@antfu/install-pkg@2.1.0':
     resolution: {integrity: sha512-sdg9NxU3zR4Mnawfbc/x6GB5Wf17WYud5qOuEuxXjaKpYpMkISSJEjItGebXJ2bQ4DIcly4NYH23mtkGJjvKUw==}
@@ -7923,6 +7940,22 @@ packages:
       core-js:
         optional: true
 
+  '@rsbuild/plugin-react@2.1.1':
+    resolution: {integrity: sha512-tLtUedsRtTLS6M4VtwzI6aakFLOFdgl9Sh1ZNBWvxb0Te3EnHrppaE7UiYEmDUXQDJ50gfr6yyirtxY5N6moyg==}
+    peerDependencies:
+      '@rsbuild/core': ^2.0.0
+    peerDependenciesMeta:
+      '@rsbuild/core':
+        optional: true
+
+  '@rsbuild/plugin-tailwindcss@2.0.3':
+    resolution: {integrity: sha512-sl7mN0fyoP0W+zEyFR2xEMVAS2cZPlOAqsXwI8Ei9tUSvV7V4G8Xw2WBVCOQ/B4KEFfJ6H1+TEuPlAzHLEfc4g==}
+    peerDependencies:
+      '@rsbuild/core': ^2.0.0
+    peerDependenciesMeta:
+      '@rsbuild/core':
+        optional: true
+
   '@rslib/core@1.1.0':
     resolution: {integrity: sha512-/CGyNPUBDYcofKufH51iZvb44gJ40fAZH5amC0PJdp/UDcbiHEDjUqX6Hov0EVKDgdrSN8PQ95JEY9WgTrfw/Q==}
     engines: {node: ^20.19.0 || >=22.12.0}
@@ -8026,6 +8059,15 @@ packages:
       '@module-federation/runtime-tools':
         optional: true
       '@swc/helpers':
+        optional: true
+
+  '@rspack/plugin-react-refresh@2.0.4':
+    resolution: {integrity: sha512-YBr4Wdy0CKNVkvCXGd64QP5upiTU3TM5uSQIIGk4E+YHwmSE2IJnKdMG4/l1XTBU+YtXVGU9SO21f/ZP0mN5pQ==}
+    peerDependencies:
+      '@rspack/core': 2.3.4
+      react-refresh: '>=0.10.0 <1.0.0'
+    peerDependenciesMeta:
+      '@rspack/core':
         optional: true
 
   '@scalar/astro@0.4.45':
@@ -8375,6 +8417,17 @@ packages:
     resolution: {integrity: sha512-yYU8cogLeSh/ms2jh8Fj7jaba/EWa7Ja6GoUqYZaraEuCI5YS6ms6ObZgjjedm+jm6XZjdNRWBpPP6Z86oOxcw==}
     peerDependencies:
       vite: ^5.2.0 || ^6 || ^7 || ^8
+
+  '@tailwindcss/webpack@4.3.3':
+    resolution: {integrity: sha512-e7A7ubt+D+MzXAlQcOaDaHMD5oYzxULVdZVjLzGVStIXebGfD4RcVHxBSRP7xE+G8sS3o691zyfIbhm/veOLjQ==}
+    peerDependencies:
+      '@rspack/core': 2.3.4
+      webpack: ^5.0.0
+    peerDependenciesMeta:
+      '@rspack/core':
+        optional: true
+      webpack:
+        optional: true
 
   '@takumi-rs/core-darwin-arm64@2.17.1':
     resolution: {integrity: sha512-fobI/Js9Dw7w2w8ZoDytcH0yLs1/s33U0O1R99jETquG7eJWMZ7IZbIO+nVwGGhEv/rQNokNlXp8HZ60rXdN5A==}
@@ -11842,6 +11895,7 @@ packages:
   glob@13.0.7:
     resolution: {integrity: sha512-wfsFgXQ8A3SEI9XGf7Nl3Y9l7ffSrGh7SUCT7vU/2CzYPep9kjxAn1S40F9OPKxAMGCVl7HtNlJhrCJUeUq83g==}
     engines: {node: 18 || 20 || >=22}
+    deprecated: Old versions of glob are not supported, and contain widely publicized security vulnerabilities, which have been fixed in the current version. Please update. Support for old versions may be purchased (at exorbitant rates) by contacting i@izs.me
 
   glob@14.0.7:
     resolution: {integrity: sha512-ob8P0VbyEjcLG2ycNYmzYhZj65kkcN5b7tt5moGhTq3rkXtuU8MB+i0GIzPtLnSHVF2DkK4M+nQRojDvsOGVJw==}
@@ -15785,6 +15839,8 @@ snapshots:
     transitivePeerDependencies:
       - bufferutil
       - utf-8-validate
+
+  '@alloc/quick-lru@5.3.0': {}
 
   '@antfu/install-pkg@2.1.0':
     dependencies:
@@ -19861,6 +19917,24 @@ snapshots:
     transitivePeerDependencies:
       - '@module-federation/runtime-tools'
 
+  '@rsbuild/plugin-react@2.1.1(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0))(@rspack/core@2.3.4(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24))':
+    dependencies:
+      '@rspack/plugin-react-refresh': 2.0.4(@rspack/core@2.3.4(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24))(react-refresh@0.19.0)
+      react-refresh: 0.19.0
+    optionalDependencies:
+      '@rsbuild/core': 2.3.8(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0)
+    transitivePeerDependencies:
+      - '@rspack/core'
+
+  '@rsbuild/plugin-tailwindcss@2.0.3(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0))(@rspack/core@2.3.4(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24))':
+    dependencies:
+      '@tailwindcss/webpack': 4.3.3(@rspack/core@2.3.4(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24))
+    optionalDependencies:
+      '@rsbuild/core': 2.3.8(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0)
+    transitivePeerDependencies:
+      - '@rspack/core'
+      - webpack
+
   '@rslib/core@1.1.0(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0)(typescript@6.0.3)':
     dependencies:
       '@rsbuild/core': 2.3.8(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0)
@@ -19941,6 +20015,12 @@ snapshots:
     optionalDependencies:
       '@module-federation/runtime-tools': 2.9.4
       '@swc/helpers': 0.5.24
+
+  '@rspack/plugin-react-refresh@2.0.4(@rspack/core@2.3.4(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24))(react-refresh@0.19.0)':
+    dependencies:
+      react-refresh: 0.19.0
+    optionalDependencies:
+      '@rspack/core': 2.3.4(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24)
 
   '@scalar/astro@0.4.45(astro@7.3.5(@types/node@24.12.4)(@vercel/functions@3.12.0(ws@8.22.0))(@volar/typescript@2.4.28(typescript@6.0.3))(aws4fetch@1.0.20)(jiti@2.7.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0))':
     dependencies:
@@ -20252,6 +20332,15 @@ snapshots:
       '@tailwindcss/oxide': 4.3.3
       tailwindcss: 4.3.3
       vite: '@voidzero-dev/vite-plus-core@8.4.0(@types/node@24.12.4)(@volar/typescript@2.4.28(typescript@6.0.3))(esbuild@0.28.2)(jiti@2.7.0)(terser@5.48.0)(tsrs@7.1.0-beta.tsrs7)(typescript@6.0.3)(yaml@2.9.0)'
+
+  '@tailwindcss/webpack@4.3.3(@rspack/core@2.3.4(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24))':
+    dependencies:
+      '@alloc/quick-lru': 5.3.0
+      '@tailwindcss/node': 4.3.3
+      '@tailwindcss/oxide': 4.3.3
+      tailwindcss: 4.3.3
+    optionalDependencies:
+      '@rspack/core': 2.3.4(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24)
 
   '@takumi-rs/core-darwin-arm64@2.17.1':
     optional: true
