@@ -5,6 +5,8 @@ import {
   AuthOrchestrationReadScope,
   CommandId,
   EventId,
+  MessageId,
+  TurnItemId,
   type RunId,
   type ThreadId,
 } from "@t3tools/contracts";
@@ -116,9 +118,11 @@ it.effect.each(["completed", "failed"] as const)(
       const database = path.join(root, "state.sqlite");
       const starts: Array<{ threadId: ThreadId; runId: RunId }> = [];
       const provider = yield* makeControlledProvider(providerInstanceId, {
-        beforeStart: ({ threadId, runId }) =>
+        beforeStart: ({ threadId, runId, message }) =>
           Effect.sync(() => {
             starts.push({ threadId, runId });
+            if (starts.length === 2)
+              assert.include(message.text, "Apply the fixture recommendation.");
           }),
       });
       const { parent, source } = makeSource("replace-" + status);
@@ -181,6 +185,41 @@ it.effect.each(["completed", "failed"] as const)(
         yield* TestClock.adjust("31 seconds");
         yield* worker.drain();
         yield* awaitProviderTurn(accepted.childId, accepted.childRunId);
+        if (status === "completed") {
+          const sink = yield* EventSink.EventSinkV2;
+          const now = yield* DateTime.now;
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make("replacement-answer-event"),
+                type: "turn-item.updated",
+                threadId: accepted.childId,
+                runId: accepted.childRunId,
+                occurredAt: now,
+                payload: {
+                  id: TurnItemId.make("replacement-answer"),
+                  type: "assistant_message",
+                  threadId: accepted.childId,
+                  runId: accepted.childRunId,
+                  ordinal: 100,
+                  nodeId: null,
+                  providerThreadId: null,
+                  providerTurnId: null,
+                  nativeItemRef: null,
+                  parentItemId: null,
+                  status: "completed",
+                  title: null,
+                  messageId: MessageId.make("replacement-answer"),
+                  text: "Apply the fixture recommendation.",
+                  streaming: false,
+                  startedAt: now,
+                  completedAt: now,
+                  updatedAt: now,
+                },
+              },
+            ],
+          });
+        }
         yield* provider.finish(accepted.childRunId, status);
         yield* awaitRunStatus(parent.threadId, accepted.run.id, status, 0);
         yield* worker.drain();
@@ -244,6 +283,18 @@ it.effect.each(["completed", "failed"] as const)(
         );
         assert.strictEqual(finalParent.subagents[0]?.status, status);
         assert.deepEqual(starts, [{ threadId: accepted.childId, runId: accepted.childRunId }]);
+        if (status === "completed") {
+          yield* activate(() => ({ type: "augment", plan: plan(2, []) }), undefined, 21);
+          const request = send(
+            parent.threadId,
+            "after-replacement",
+            "Implement the recommendations.",
+          );
+          yield* orchestrator.dispatch(request);
+          yield* worker.drain();
+          assert.strictEqual(starts[1]?.threadId, parent.threadId);
+          assert.lengthOf(starts, 2);
+        }
       }).pipe(Effect.provide(runtime()), Effect.scoped);
     }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );
