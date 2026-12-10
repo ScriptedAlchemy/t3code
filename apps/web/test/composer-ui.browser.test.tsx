@@ -158,6 +158,7 @@ it("contains a suspended contribution and resumes it against the retained compos
 });
 
 it("retains the live draft when a federated editor is unloaded", async () => {
+  createTestFederationHost();
   const installed = await initializeFederatedUiPlugins({
     format: 1,
     selectedEditor: "t3/composer-layout/plain-editor",
