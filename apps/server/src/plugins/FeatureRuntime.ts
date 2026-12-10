@@ -21,6 +21,7 @@ import {
   validateServerFeaturePluginIdentity,
   type FeatureOperationHandler,
 } from "@t3tools/plugin-api/feature-server";
+import { FeatureState, type FeatureStateSnapshot } from "@t3tools/plugin-api/feature-state";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -39,6 +40,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
 import { loadNodePluginArtifact, validateNodePluginArtifact } from "./nodeArtifact.ts";
+import * as FeatureStateStore from "./FeatureStateStore.ts";
 
 export const FEATURE_PLUGIN_STARTUP_TIMEOUT_MS = 10_000;
 
@@ -114,6 +116,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     try: () => decodeFeaturePluginSelection(input),
     catch: (cause) => new FeaturePluginSelectionError({ cause }),
   });
+  const stateStore = yield* FeatureStateStore.FeatureStateStore;
+  yield* stateStore.reserve(selected);
   const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const threads = yield* ProjectionStore.ProjectionStoreV2;
@@ -178,8 +182,18 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         catch: (cause) => new FeatureActivationError({ cause }),
       });
       if (closed) return yield* new FeatureActivationError({ cause: "Feature host closed." });
+      const state =
+        plugin.state === undefined
+          ? {
+              get snapshot(): FeatureStateSnapshot {
+                throw new Error("A stateless feature has no state capability.");
+              },
+            }
+          : { snapshot: yield* stateStore.prepare(release, plugin.state) };
+      if (closed) return yield* new FeatureActivationError({ cause: "Feature host closed." });
       // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- A remote failure is unknown until the host wraps it at this boundary.
       const handlers = yield* plugin.activate.pipe(
+        Effect.provideService(FeatureState, state),
         Scope.provide(scope),
         Effect.mapError((cause) => new FeatureActivationError({ cause })),
       );
@@ -358,4 +372,4 @@ export const layer = Layer.unwrap(
       : { format: 1, plugins: [] };
     return layerFromSelection(selection, loadRemote, providerCatalog.providerPlugins ?? []);
   }),
-);
+).pipe(Layer.provide(FeatureStateStore.layer));

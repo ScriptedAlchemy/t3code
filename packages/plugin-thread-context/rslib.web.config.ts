@@ -23,7 +23,7 @@ export default defineConfig({
     pluginModuleFederation({
       name: "t3_thread_context_web",
       filename: "remoteEntry.js",
-      exposes: { "./ui": "./src/client.tsx" },
+      exposes: { "./ui": "./src/client.tsx", "./ui-state-v1": "./src/client-state-v1.tsx" },
       dts: false,
       shared: threadContextProducerShares(featureClientShareKeys),
     }),

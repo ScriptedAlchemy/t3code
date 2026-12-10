@@ -1,4 +1,5 @@
 import { useFeatureClient } from "@t3tools/plugin-api/feature-client";
+import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import {
   ComposerParts,
   useComposerController,
@@ -11,7 +12,7 @@ import { threadContextIdentity } from "./identity.ts";
 import { threadContextOperation } from "./operation.ts";
 import styles from "./thread-context.module.css";
 
-function InsertThreadContext() {
+function InsertThreadContext({ identity }: { readonly identity: FeaturePluginIdentity }) {
   const client = useFeatureClient();
   const { controller, snapshot, actions } = useComposerController();
   const pending = useRef<AbortController | null>(null);
@@ -32,9 +33,7 @@ function InsertThreadContext() {
           threadId: snapshot.threadId,
         };
   const availability =
-    scope === null
-      ? null
-      : client.availability(threadContextIdentity, threadContextOperation, scope);
+    scope === null ? null : client.availability(identity, threadContextOperation, scope);
   const available = availability?.available === true;
   const message =
     availability !== null && !availability.available
@@ -85,7 +84,7 @@ function InsertThreadContext() {
     });
     try {
       const result = await client.invoke(
-        threadContextIdentity,
+        identity,
         threadContextOperation,
         {},
         {
@@ -100,7 +99,7 @@ function InsertThreadContext() {
       if (abort.signal.aborted || !mounted.current || !unchanged()) return;
       if (result.ok) {
         const inserted = actions.appendText(
-          `Project: ${result.value.projectTitle}\nThread: ${result.value.threadTitle}`,
+          `${result.value.projectLabel ?? "Project"}: ${result.value.projectTitle}\n${result.value.threadLabel ?? "Thread"}: ${result.value.threadTitle}`,
         );
         if (inserted !== false)
           setFeedback({ owner: controller, message: "Thread context inserted." });
@@ -144,10 +143,22 @@ function InsertThreadContext() {
   );
 }
 
-export const uiPlugin = {
-  ...threadContextIdentity,
-  target: "web",
-  contributions: [{ localId: "context", kind: "toolbar", Component: InsertThreadContext }],
-} satisfies UiPlugin;
+export function createThreadContextUiPlugin(identity: FeaturePluginIdentity): UiPlugin {
+  return {
+    ...identity,
+    target: "web",
+    contributions: [
+      {
+        localId: "context",
+        kind: "toolbar",
+        Component: function ThreadContextAction() {
+          return <InsertThreadContext identity={identity} />;
+        },
+      },
+    ],
+  };
+}
+
+export const uiPlugin = createThreadContextUiPlugin(threadContextIdentity);
 
 export const runtimeIdentity = { useState, useComposerController, ComposerParts, useFeatureClient };

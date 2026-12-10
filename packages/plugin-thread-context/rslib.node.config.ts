@@ -24,7 +24,11 @@ export default defineConfig({
       {
         name: "t3_thread_context_node",
         filename: "remoteEntry.js",
-        exposes: { "./feature": "./src/server.ts", "./feature-v2": "./src/server-v2.ts" },
+        exposes: {
+          "./feature": "./src/server.ts",
+          "./feature-v2": "./src/server-v2.ts",
+          "./feature-state-v1": "./src/server-state-v1.ts",
+        },
         dts: false,
         shared: threadContextProducerShares(featureNodeShareKeys),
       },

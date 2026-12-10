@@ -8,6 +8,7 @@ on:
         codex/federated-provider-pilot,
         codex/provider-contributions-release-selection,
         codex/federated-composer-ui,
+        codex/federated-feature-runtime,
       ]
     paths:
       - .github/workflows/federated-provider-pilot.yml
@@ -31,6 +32,8 @@ on:
       - apps/server/src/observability/RpcInstrumentation*
       - apps/server/src/ws.test.ts
       - apps/server/src/plugins/**
+      - apps/server/src/persistence/Migrations.ts
+      - apps/server/src/persistence/Migrations/121_FeaturePluginState.ts
       - apps/server/src/provider/**
       - apps/server/src/usage/**
       - apps/server/src/server.ts
@@ -78,6 +81,7 @@ on:
       - packages/effect-acp/**
       - packages/contracts/**
       - packages/shared/src/HostProcess.ts
+      - packages/shared/src/nodeSqliteClient.ts
       - scripts/package.json
       - scripts/tsconfig.json
       - scripts/lib/**
@@ -168,6 +172,7 @@ jobs:
           src/plugins/providerPlugins.test.ts
           src/plugins/providerOwnership.test.ts
           src/plugins/FeatureRuntime.test.ts
+          src/plugins/FeatureStateStore.test.ts
           src/plugins/nodeArtifact.test.ts
           src/auth/RpcAuthorization.test.ts
           src/observability/RpcInstrumentation.test.ts
@@ -238,7 +243,7 @@ jobs:
           vp test run --config test/feature-ui.vite.config.ts test/feature-ui.browser.test.tsx
           vp test run --config test/feature-ui.vite.config.ts test/feature-layout.browser.test.tsx
 
-      - name: Load the real feature Node artifact and verify its activation lifetime
+      - name: Verify real feature artifacts, state upgrades, adoption, and retained data
         timeout-minutes: 3
         run: node apps/server/scripts/check-feature-federation.ts
 
