@@ -443,7 +443,7 @@ it("opens independent draft pages, searches their source, and retains thread sco
     environmentId: ENVIRONMENT_ID,
     threadId: thread.id,
   });
-  await vi.waitFor(() => expect(document.body.innerText).toContain("Show draft example"));
+  await expect.element(page.getByRole("checkbox", { name: "Show draft example" })).toBeVisible();
   await expect
     .element(page.getByRole("heading", { name: "Draft guide preferences" }))
     .toBeVisible();
