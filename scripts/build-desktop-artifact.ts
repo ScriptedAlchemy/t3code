@@ -1885,6 +1885,7 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
   repoRoot: string,
   appVersion: string,
   verbose: boolean,
+  pluginTarget?: { readonly platform: string; readonly arch: string },
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -1910,7 +1911,15 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
           ChildProcess.make(spawnCommand.command, spawnCommand.args, {
             cwd: repoRoot,
             shell: spawnCommand.shell,
-            env: { APP_VERSION: appVersion },
+            env: {
+              APP_VERSION: appVersion,
+              ...(pluginTarget === undefined
+                ? {}
+                : {
+                    T3CODE_PLUGIN_ARTIFACT_TARGET_PLATFORM: pluginTarget.platform,
+                    T3CODE_PLUGIN_ARTIFACT_TARGET_ARCH: pluginTarget.arch,
+                  }),
+            },
             extendEnv: true,
           }),
           { label: "vp run build:desktop", verbose },
@@ -3997,10 +4006,15 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     serverDist: path.join(repoRoot, "apps/server/dist"),
   };
   const bundledClientEntry = path.join(distDirs.serverDist, "client/index.html");
+  const pluginTarget = {
+    platform:
+      options.platform === "mac" ? "darwin" : options.platform === "win" ? "win32" : "linux",
+    arch: options.arch,
+  };
 
   if (!options.skipBuild) {
     yield* Effect.log("[desktop-artifact] Building desktop/server/web artifacts...");
-    yield* buildDesktopBundlesUnlocked(repoRoot, appVersion, options.verbose);
+    yield* buildDesktopBundlesUnlocked(repoRoot, appVersion, options.verbose, pluginTarget);
   }
 
   const requiredBuildInputs = [
@@ -4091,8 +4105,8 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       stageInstalledPluginStore(
         path.join(stageResourcesDir, "plugin-artifacts"),
         artifactEnvironment,
-        options.platform === "mac" ? "darwin" : options.platform === "win" ? "win32" : "linux",
-        options.arch,
+        pluginTarget.platform,
+        pluginTarget.arch,
       ),
     catch: (cause) => new DesktopPluginArtifactStagingError({ cause }),
   });

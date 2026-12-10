@@ -28,9 +28,14 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as Command from "effect/cli/Command";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+// oxlint-disable-next-line t3code/no-raw-mcp-registration -- The proof only calls tools registered by McpHttpServer.
+import { McpSchema, McpServer } from "effect/ai";
+import * as Context from "effect/Context";
 import * as SqlClient from "effect/sql/SqlClient";
 import { acquirePreviewArtifacts } from "../../../packages/plugin-thread-context/scripts/artifacts.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
+import * as McpHttpServer from "../src/mcp/McpHttpServer.ts";
+import * as McpInvocationContext from "../src/mcp/McpInvocationContext.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
@@ -49,7 +54,9 @@ const projectId = ProjectId.make("preview-proof-project");
 const threadId = ThreadId.make("preview-proof-thread");
 const scope = { environmentId, projectId, threadId };
 const principal = { sessionId: "preview-proof-principal", scopes: [AuthOrchestrationReadScope] };
-const decodeOpenedPreview = Schema.decodeEffect(openPreview.output);
+const decodeOpenedPreview = Schema.decodeEffect(
+  Schema.fromJsonString(Schema.Struct({ value: openPreview.output })),
+);
 const now = DateTime.makeUnsafe("2026-12-01T00:00:00.000Z");
 class PreviewProofError extends Schema.TaggedError<PreviewProofError>()("PreviewProofError", {
   stage: Schema.String,
@@ -188,17 +195,47 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       NodeAssert.equal(features.tools.length, 1);
       NodeAssert.equal(features.tools[0]?.isCurrent(), true);
     });
-    const result = yield* features.invokeTool(
-      {
-        name: features.tools[0]!.name,
-        environmentId,
-        threadId,
-        requestId: "preview-proof-open",
-        input: { sourceSessionId: "preview-proof-source" },
-      },
-      principal,
+    const mcp = yield* Layer.build(
+      McpHttpServer.layerFeatureToolkit.pipe(
+        McpHttpServer.withFeatureRuntime,
+        Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+      ),
     );
-    const opened = yield* decodeOpenedPreview(result.value);
+    const clientInfo = { name: "preview-proof", version: "1" };
+    const result = yield* Context.get(mcp, McpServer.McpServer)
+      .callTool({
+        name: features.tools[0]!.name,
+        arguments: { threadId, input: { sourceSessionId: "preview-proof-source" } },
+      })
+      .pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          environmentId,
+          capabilities: new Set(["orchestration"] as const),
+          issuedAt: 0,
+          requestNamespace: "preview-proof",
+          thread: undefined,
+          client: { sessionId: principal.sessionId, label: "Preview proof", access: "read-only" },
+        }),
+        Effect.provideService(
+          McpSchema.McpServerClient,
+          McpSchema.McpServerClient.of({
+            clientId: 1,
+            protocolVersion: "2025-06-18",
+            clientCapabilities: {},
+            clientInfo,
+            initializePayload: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo },
+            getClient: Effect.die("The preview proof does not send client requests."),
+          }),
+        ),
+      );
+    const [text, image] = result.content;
+    if (text?.type !== "text" || image?.type !== "image") {
+      return yield* new PreviewProofError({
+        stage: "mcp-image",
+        cause: { isError: result.isError, contentTypes: result.content.map((block) => block.type) },
+      });
+    }
+    const { value: opened } = yield* decodeOpenedPreview(text.text);
     const input = { ...opened.handle, environmentId, threadId };
     const frame = yield* registry.frame(input, principal);
     const snapshot = Option.getOrThrow(
@@ -209,6 +246,8 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
     }>`SELECT COUNT(*) AS count FROM orchestration_v2_events`;
     yield* assert("same-image-and-metadata-boundary", () => {
       NodeAssert.deepStrictEqual(frame.observation, opened.observation);
+      NodeAssert.equal(image.mimeType, frame.contentType);
+      NodeAssert.deepStrictEqual(image.data, frame.bytes);
       NodeAssert.equal(frame.bytes[0], 137);
       if (peekabooWindow === undefined) {
         NodeAssert.equal(frame.observation.width, 640);

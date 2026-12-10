@@ -3,6 +3,8 @@ import {
   PLUGIN_OPERATION_DEFAULT_DEADLINE_MS,
   PluginOperationError,
   PluginPreviewError,
+  PluginPreviewHandle,
+  PluginPreviewObservation,
   PluginOperationInput,
   PluginOperationJson,
   PluginSubscriptionError,
@@ -98,6 +100,17 @@ interface FeatureToolInput {
   readonly input: unknown;
 }
 
+interface FeatureToolResult extends PluginOperationResult {
+  readonly image?: {
+    readonly bytes: Uint8Array;
+    readonly mimeType: "image/png" | "image/jpeg";
+  };
+}
+
+const decodePreviewToolResult = Schema.decodeUnknownEffect(
+  Schema.Struct({ handle: PluginPreviewHandle, observation: PluginPreviewObservation }),
+);
+
 export class FeaturePluginSelectionError extends Schema.TaggedError<FeaturePluginSelectionError>()(
   "FeaturePluginSelectionError",
   { cause: Schema.Defect() },
@@ -130,7 +143,7 @@ export class FeatureRuntime extends Context.Service<
     readonly invokeTool: (
       input: FeatureToolInput,
       principal: FeaturePrincipal,
-    ) => Effect.Effect<PluginOperationResult, PluginOperationError>;
+    ) => Effect.Effect<FeatureToolResult, PluginOperationError>;
   }
 >()("t3/plugins/FeatureRuntime") {}
 
@@ -511,7 +524,10 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             })
             .pipe(Scope.provide(scope));
           yield* domainServices.tasks
-            .register({ ...registration, isCurrent: () => ready && registration.isCurrent() })
+            .register(
+              { ...registration, isCurrent: () => ready && registration.isCurrent() },
+              serviceBindings,
+            )
             .pipe(Scope.provide(scope));
         }
       }
@@ -993,7 +1009,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     const value = yield* decodeJson(input.input).pipe(
       Effect.mapError(() => failure("invalid-input")),
     );
-    return yield* invoke(
+    const result = yield* invoke(
       {
         pluginId: tool.pluginId,
         releaseId: tool.releaseId,
@@ -1006,6 +1022,24 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       },
       principal,
     );
+    if (tool.declaration.resultMedia !== "preview-observation") return result;
+    if (previews === undefined) return yield* failure("unavailable");
+    const { handle, observation } = yield* decodePreviewToolResult(result.value).pipe(
+      Effect.mapError(() => failure("internal")),
+    );
+    const frame = yield* previews
+      .agentFrame(
+        {
+          session: { ...handle, environmentId, threadId: thread.id },
+          pluginId: tool.pluginId,
+          generation: tool.generation,
+          requestId,
+          mediaId: observation.mediaId,
+        },
+        principal,
+      )
+      .pipe(Effect.mapError(() => failure("unavailable")));
+    return { ...result, image: { bytes: frame.bytes, mimeType: frame.contentType } };
   });
   return FeatureRuntime.of({
     catalog: Object.freeze(
