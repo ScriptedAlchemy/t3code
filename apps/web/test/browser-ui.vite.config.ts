@@ -6,8 +6,8 @@ import "vite-plus/test/config";
 import webConfig from "../vite.config.ts";
 
 // Opt-in: these checks consume independently built and staged UI artifacts.
-export default defineConfig(async (environment) => {
-  const host = await (typeof webConfig === "function" ? webConfig(environment) : webConfig);
+export default defineConfig(() => {
+  const host = webConfig;
   return {
     ...host,
     root: NodeURL.fileURLToPath(new URL("..", import.meta.url)),
