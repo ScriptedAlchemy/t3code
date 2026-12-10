@@ -50,7 +50,8 @@ export const layer = Layer.unwrap(
       );
     }
     // A newer host must not adopt an account ID reserved by an absent plugin.
-    yield* reserveProviderOwnership({ format: 1, plugins: [] });
+    const owners = yield* reserveProviderOwnership({ format: 1, plugins: [] });
+    restoreProviderSecretFields(owners);
     return Layer.succeed(ProviderDriverCatalog, ProviderDriverCatalog.defaultValue());
   }),
 );
