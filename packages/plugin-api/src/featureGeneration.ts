@@ -4,9 +4,14 @@ import type * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
 export const FeatureGenerationPolicy = Schema.Struct({
+  /** Read-only tools can request a subset of workspaceFiles by index. Requires read-only
+   * workspace access. The host executes at most one selection and splits the token budget
+   * across selection and output. No provider shell or MCP access is granted.
+   */
   tools: Schema.Literals(["none", "read-only"]),
   history: Schema.Literals(["isolated", "thread"]),
   workspace: Schema.Literals(["none", "read-only"]),
+  /** Inherit only instructions the user saved on this exact configured text generator. */
   userInstructions: Schema.optionalKey(Schema.Literals(["none", "inherit"])),
 });
 export type FeatureGenerationPolicy = typeof FeatureGenerationPolicy.Type;
@@ -44,6 +49,11 @@ export interface FeatureGenerationRequest<Output> {
   readonly prompt: string;
   readonly output: Schema.Codec<Output, unknown>;
   readonly policy: FeatureGenerationPolicy;
+  /** With read-only workspace access, request up to four UTF-8 text files at the
+   * task checkout's current Git commit. Each relative path must identify an ordinary
+   * file of at most 16 KiB. Untracked files and working-tree edits are excluded.
+   */
+  readonly workspaceFiles?: ReadonlyArray<string>;
   /** Attribution only; never imported from a thread's coding instructions or history. */
   readonly purpose?: string;
   /** Provider-enforced completion budget, including reasoning tokens where the provider counts them. */

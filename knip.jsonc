@@ -33,6 +33,8 @@
       "entry": [
         // These fixture scripts are injected into a browser page by path.
         "fixtures/*/*.js",
+        "fixtures/expo-federation/{host,remote}/{index,metro.config}.js",
+        "fixtures/expo-federation/remote/{Panel,label}.js",
         // The Follow pilot's opt-in selection is invoked directly from the runbook.
         "follow-plugin-smoke-selection.ts",
         "knip-schemas.ts",
@@ -43,6 +45,7 @@
         // e2e loads its config and the scenarios by path, and starts the app script.
         "e2e.config.ts",
         "prove-scenario.ts",
+        "review-queue-selection.ts",
         "scenarios/*.ts",
         "setup-worktree.ts",
         "sign-macos.ts",
@@ -116,6 +119,7 @@
         "test/fixtures/**/*.mjs",
         "test/federation.vite.config.ts",
         "test/composer-ui.vite.config.ts",
+        "test/host-context-ui.vite.config.ts",
         "test/browser-ui.vite.config.ts",
         "test/follow-ui.vite.config.ts",
         "test/feature-ui.vite.config.ts",
@@ -211,6 +215,7 @@
       "includeEntryExports": true,
       "entry": [
         "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer,scoringClient,scoringServer,contextNotesServer,contextPolicyServer,threadPolicyClient,contextCodecClient}.{ts,tsx}!",
+        "src/searchFixture.tsx!",
       ],
       "ignoreIssues": {
         "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer,scoringClient,scoringServer,contextNotesServer,contextPolicyServer,threadPolicyClient,contextCodecClient}.{ts,tsx}": [
@@ -220,19 +225,29 @@
     },
     "packages/plugin-draft-action": {
       "includeEntryExports": true,
-      "entry": ["src/client.tsx!"],
-      "ignoreIssues": { "src/client.tsx": ["exports"] },
+      "entry": ["src/client.tsx!", "src/pages.tsx!"],
+      "ignoreIssues": { "src/client.tsx": ["exports"], "src/pages.tsx": ["exports"] },
     },
     "packages/plugin-index-progress": {
       "includeEntryExports": true,
       "entry": ["src/{client,server}.{ts,tsx}!"],
       "ignoreIssues": { "src/{client,server}.{ts,tsx}": ["exports"] },
     },
+    "packages/plugin-review-queue": {
+      "includeEntryExports": true,
+      "entry": ["src/client.tsx!"],
+      "ignoreIssues": { "src/client.tsx": ["exports"] },
+    },
+    "packages/plugin-pr-lens": {
+      "includeEntryExports": true,
+      "entry": ["src/client.tsx!"],
+      "ignoreIssues": { "src/client.tsx": ["exports"] },
+    },
     "packages/provider-fixture": {
       "includeEntryExports": true,
       // These module envelopes are consumed from independently built federation artifacts.
-      "entry": ["src/{client,server,server-v2}.ts!"],
-      "ignoreIssues": { "src/{client,server,server-v2}.ts": ["exports"] },
+      "entry": ["src/{client,client-v2,server,server-v2}.ts!"],
+      "ignoreIssues": { "src/{client,client-v2,server,server-v2}.ts": ["exports"] },
     },
     "packages/secret-provider-fixture": {
       "includeEntryExports": true,

@@ -15,6 +15,10 @@ export function createPluginPreviewEnvironmentAtoms<R, E>(
       tag: WS_METHODS.pluginsPreviewWatch,
       idleTtlMs: 0,
     }),
+    click: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:plugin-preview:click",
+      tag: WS_METHODS.pluginsPreviewClick,
+    }),
     stop: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:plugin-preview:stop",
       tag: WS_METHODS.pluginsPreviewStop,

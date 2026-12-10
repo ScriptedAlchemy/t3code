@@ -57,16 +57,14 @@ it("supplies the public feature client to real browser and workspace contributio
     ...browserActionRelease(),
     contributions: [
       { localId: "browser", kind: "browser.toolbar", order: 0 },
+      { localId: "menu", kind: "browser.menu", order: 0 },
+      { localId: "panel", kind: "browser.panel", order: 0 },
       { localId: "workspace", kind: "workspace.panel", title: "Test workspace", order: 0 },
     ],
   };
-  function Browser() {
+  function ClientProbe({ surface }: { surface: string }) {
     const client = useFeatureClient();
-    return <span data-testid="browser-feature-client">{typeof client.invoke}</span>;
-  }
-  function Workspace() {
-    const client = useFeatureClient();
-    return <span data-testid="workspace-feature-client">{typeof client.invoke}</span>;
+    return <span data-testid={surface}>{typeof client.invoke}</span>;
   }
   const installed = await initializeFederatedUiPlugins(
     { format: 1, plugins: [{ enabled: true, release }] },
@@ -77,8 +75,26 @@ it("supplies the public feature client to real browser and workspace contributio
         hostApiVersion: release.hostApiVersion,
         target: "web",
         contributions: [
-          { localId: "browser", kind: "browser.toolbar", Component: Browser },
-          { localId: "workspace", kind: "workspace.panel", Component: Workspace },
+          {
+            localId: "browser",
+            kind: "browser.toolbar",
+            Component: () => <ClientProbe surface="browser-feature-client" />,
+          },
+          {
+            localId: "menu",
+            kind: "browser.menu",
+            Component: () => <ClientProbe surface="menu-feature-client" />,
+          },
+          {
+            localId: "panel",
+            kind: "browser.panel",
+            Component: () => <ClientProbe surface="panel-feature-client" />,
+          },
+          {
+            localId: "workspace",
+            kind: "workspace.panel",
+            Component: () => <ClientProbe surface="workspace-feature-client" />,
+          },
         ],
       } satisfies UiPlugin,
     }),
@@ -99,22 +115,31 @@ it("supplies the public feature client to real browser and workspace contributio
   await expect
     .element(screen.getByTestId("workspace-feature-client"))
     .toHaveTextContent("function");
+  await userEvent.click(screen.getByRole("button", { name: "Browser extensions" }));
+  await expect.element(page.getByTestId("menu-feature-client")).toHaveTextContent("function");
+  await userEvent.click(page.getByRole("menuitem", { name: "Show extension panels" }));
+  await expect.element(screen.getByTestId("panel-feature-client")).toHaveTextContent("function");
 });
 
 function DirectSurface() {
+  const [panelContainer, setPanelContainer] = useState<HTMLDivElement | null>(null);
   const ref = useRef<ServerBrowserHandle>(null);
   return (
-    <BrowserExtensionSurface
-      threadRef={threadRef}
-      session={initialSession}
-      serverEpoch="scoped-fixture"
-      desktopOverlay={desktop}
-      renderer="native"
-      streamControl="none"
-      followActiveTab={false}
-      visible
-      serverSurfaceRef={ref}
-    />
+    <>
+      <div ref={setPanelContainer} />
+      <BrowserExtensionSurface
+        panelContainer={panelContainer}
+        threadRef={threadRef}
+        session={initialSession}
+        serverEpoch="scoped-fixture"
+        desktopOverlay={desktop}
+        renderer="native"
+        streamControl="none"
+        followActiveTab={false}
+        visible
+        serverSurfaceRef={ref}
+      />
+    </>
   );
 }
 
@@ -225,6 +250,7 @@ function PreviewFixture(props: {
   const state = useThreadPreviewState(threadRef);
   const session = state.activeTabId ? state.sessions[state.activeTabId] : undefined;
   const input = useRef<HTMLInputElement | null>(null);
+  const [panelContainer, setPanelContainer] = useState<HTMLDivElement | null>(null);
   const stream = useRef<ServerBrowserHandle | null>({
     navigate: mocks.streamNavigate,
     reload: mocks.streamReload,
@@ -255,6 +281,7 @@ function PreviewFixture(props: {
         extensionActions={
           session ? (
             <BrowserExtensionSurface
+              panelContainer={panelContainer}
               threadRef={threadRef}
               session={session}
               serverEpoch={state.serverEpoch}
@@ -270,6 +297,7 @@ function PreviewFixture(props: {
           ) : null
         }
       />
+      <div ref={setPanelContainer} />
       <div className="grid min-h-48 place-items-center p-8">Browser contribution fixture</div>
     </div>
   );
@@ -328,7 +356,11 @@ it("loads an independent browser action into the real preview chrome and revokes
     previewRuntimeTabId(threadRef, "epoch-a", initialSession.tabId),
     "https://example.com/federated-browser",
   );
-  await userEvent.click(screen.getByRole("button", { name: "Reload", exact: true }));
+  await userEvent.click(screen.getByRole("button", { name: "Browser extensions" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Show extension panels" }));
+  await expect.element(screen.getByTestId("browser-panel-title")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Browser extensions" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Reload", exact: true }));
   expect(mocks.reload).toHaveBeenCalledTimes(1);
   await expect.element(screen.getByRole("button", { name: "Refresh", exact: true })).toBeVisible();
   await expect
@@ -339,6 +371,11 @@ it("loads an independent browser action into the real preview chrome and revokes
   const retained = remote?.runtimeIdentity.getRetainedController();
   if (!retained) throw new Error("expected the emitted fixture's host controller");
 
+  expect(await retained.actions.navigate("https://blocked.example/private")).toEqual({
+    status: "refused",
+    reason: "navigation-policy",
+  });
+  expect(mocks.navigate).toHaveBeenCalledTimes(1);
   mocks.canOperate = false;
   expect(await retained.actions.reload()).toEqual({
     status: "refused",
@@ -388,7 +425,10 @@ it("loads an independent browser action into the real preview chrome and revokes
 });
 
 it("follows a replacement controller on the same public browser surface", async () => {
-  const release = browserActionRelease();
+  const release: UiPluginRelease = {
+    ...browserActionRelease(),
+    contributions: [{ localId: "navigate", kind: "browser.toolbar", order: 10 }],
+  };
   const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
   registry.register(release, {
     uiPlugin: {

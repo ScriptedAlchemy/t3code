@@ -1,3 +1,4 @@
+import type { RegisteredPluginPage } from "@t3tools/plugin-api/ui-registry";
 import {
   lazy,
   Suspense,
@@ -69,6 +70,9 @@ import {
 } from "./useAvailableSettingsSearchItems";
 import { handleSettingsSectionKeyDown } from "./settingsSectionNavigation";
 import { workspaceAreaProps } from "../../lib/workspaceFocus";
+
+import { usePluginPages } from "../plugins/PluginPageSurface";
+import { pluginPageLink } from "../plugins/pluginPageNavigation";
 
 const SnapShotIcon = createLucideIcon("snap-shot", [
   [
@@ -152,11 +156,21 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
   const [activeResultIndex, setActiveResultIndex] = useState(0);
   const [scrollActiveResult, setScrollActiveResult] = useState(true);
   const searchableItems = useAvailableSettingsSearchItems();
+  const pluginSettings = usePluginPages().filter((page) => page.kind === "settings.page");
   const navGroups = settingsNavGroups(
     useHasSecretProvidersEnvironment(),
     useHasMcpGatewayEnvironment(),
   );
-  const results = searchSettings(query, searchableItems, m);
+  const queryTokens = query.trim().toLocaleLowerCase().split(/\s+/);
+  const results: ReadonlyArray<SettingsSearchItem | RegisteredPluginPage> = [
+    ...searchSettings(query, searchableItems, m),
+    ...(query.trim()
+      ? pluginSettings.filter((page) => {
+          const terms = [page.title, ...page.searchTerms].map((term) => term.toLocaleLowerCase());
+          return queryTokens.every((token) => terms.some((term) => term.includes(token)));
+        })
+      : []),
+  ];
   const isSearching = query.trim().length > 0;
   const hasResults = results.length > 0;
   const maxResultIndex = Math.max(results.length - 1, 0);
@@ -225,9 +239,13 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
     setScrollActiveResult(true);
     setActiveResultIndex(0);
   };
-  const handleSearchResultClick = (item: SettingsSearchItem) => {
+  const handleSearchResultClick = (item: SettingsSearchItem | RegisteredPluginPage) => {
     clearSearch();
     setCompactSearchOpen(false);
+    if ("Component" in item) {
+      void navigate(pluginPageLink(item));
+      return;
+    }
     const targetId = item.targetId ?? item.id;
     revealSettingsSearchTarget(targetId);
     if (pathname === item.to && currentHash.replace(/^#/, "") === targetId) {
@@ -258,7 +276,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       setScrollActiveResult(true);
       setActiveResultIndex(next);
       const result = results[next];
-      if (result) preloadSection(result.to);
+      if (result && "to" in result) preloadSection(result.to);
       return;
     }
     if (event.key === "ArrowUp") {
@@ -267,7 +285,7 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
       setScrollActiveResult(true);
       setActiveResultIndex(next);
       const result = results[next];
-      if (result) preloadSection(result.to);
+      if (result && "to" in result) preloadSection(result.to);
       return;
     }
     if (event.key === "Enter") {
@@ -380,19 +398,23 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                         setScrollActiveResult(false);
                         setActiveResultIndex(index);
                       }}
-                      onPointerEnter={() => preloadSection(item.to)}
+                      onPointerEnter={() => {
+                        if ("to" in item) preloadSection(item.to);
+                      }}
                       onClick={() => handleSearchResultClick(item)}
                     >
                       <PickerRowContent
-                        icon={<SettingsSectionIcon to={item.to} />}
+                        icon={
+                          "to" in item ? <SettingsSectionIcon to={item.to} /> : <Settings2Icon />
+                        }
                         title={
                           <span className="truncate text-sm font-medium text-sidebar-foreground">
-                            {m(item.title)}
+                            {"to" in item ? m(item.title) : item.title}
                           </span>
                         }
                         description={
                           <span className="truncate text-2xs text-sidebar-muted-foreground/75">
-                            {m(SETTINGS_SECTION_LABELS[item.to])}
+                            {"to" in item ? m(SETTINGS_SECTION_LABELS[item.to]) : gt`Settings`}
                           </span>
                         }
                       />
@@ -415,6 +437,21 @@ export function SettingsSidebarNav({ pathname }: { pathname: string }) {
                   </SidebarMenu>
                 )}
                 <div onKeyDown={handleSettingsSectionKeyDown} className="flex flex-col gap-4">
+                  {pluginSettings.length > 0 && (
+                    <SidebarMenu>
+                      {pluginSettings.map((page) => (
+                        <SidebarMenuItem key={page.id}>
+                          <SidebarMenuButton
+                            data-settings-section={page.id}
+                            onClick={() => void navigate(pluginPageLink(page))}
+                          >
+                            <Settings2Icon />
+                            <span>{page.title}</span>
+                          </SidebarMenuButton>
+                        </SidebarMenuItem>
+                      ))}
+                    </SidebarMenu>
+                  )}
                   {navGroups.map((group, index) => (
                     <div
                       key={group.heading}
