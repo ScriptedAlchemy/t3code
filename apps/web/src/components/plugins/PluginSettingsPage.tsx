@@ -18,6 +18,7 @@ import {
 export function PluginSettingsPage({
   page,
   scope,
+  resultKey,
   openPluginView,
 }: PluginPageProps & { page: RegisteredPluginPage }) {
   const context = useSettingsScope();
@@ -93,5 +94,12 @@ export function PluginSettingsPage({
     set: write,
     reset: (id) => write(id, null),
   };
-  return <page.Component scope={scope} openPluginView={openPluginView} settings={settings} />;
+  return (
+    <page.Component
+      scope={scope}
+      openPluginView={openPluginView}
+      settings={settings}
+      {...(resultKey && { resultKey })}
+    />
+  );
 }
