@@ -2,7 +2,9 @@ import * as NodeAssert from "node:assert/strict";
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeHttp from "node:http";
+import * as NodeModule from "node:module";
 import * as NodeTimersPromises from "node:timers/promises";
+import * as NodeURL from "node:url";
 
 const ios = process.argv.includes("--ios");
 const nonce = NodeCrypto.randomUUID();
@@ -13,17 +15,7 @@ const children = [];
 function start(role, port) {
   const child = NodeChildProcess.spawn(
     "./node_modules/.bin/expo",
-    [
-      "start",
-      "--go",
-      "--localhost",
-      "--port",
-      String(port),
-      "--no-dev",
-      "--max-workers",
-      "2",
-      ...(ios && role === "host" ? ["--ios"] : []),
-    ],
+    ["start", "--go", "--localhost", "--port", String(port), "--no-dev", "--max-workers", "2"],
     {
       cwd: new URL(role + "/", import.meta.url),
       env: { ...process.env, CI: "1", EXPO_NO_TELEMETRY: "1", EXPO_PUBLIC_T3_PROOF_NONCE: nonce },
@@ -33,6 +25,33 @@ function start(role, port) {
   );
   children.push(child);
   return child;
+}
+
+async function launchExpoGo() {
+  const host = new URL("host/", import.meta.url);
+  const require = NodeModule.createRequire(new URL("package.json", host));
+  const {
+    AppleDeviceManager,
+  } = require("@expo/cli/build/src/start/platforms/ios/AppleDeviceManager");
+  const { exp } = require("expo/config").getConfig(NodeURL.fileURLToPath(host));
+  const simulator = await AppleDeviceManager.resolveAsync({
+    device: { osType: "iOS", udid: process.env.EXPO_PROOF_SIMULATOR_UDID },
+  });
+  await simulator.ensureExpoGoAsync(exp.sdkVersion);
+  // Expo Go reads --initialUrl at launch, avoiding SpringBoard's interactive URL opener in CI.
+  NodeChildProcess.execFileSync(
+    "xcrun",
+    [
+      "simctl",
+      "launch",
+      "--terminate-running-process",
+      simulator.identifier,
+      simulator.getExpoGoAppId(),
+      "--initialUrl",
+      "exp://127.0.0.1:8081",
+    ],
+    { stdio: "inherit" },
+  );
 }
 
 async function waitForMetro(port, process) {
@@ -109,6 +128,7 @@ try {
   NodeAssert.ok(!shell.includes("Federated preview panel"));
   console.log("Expo built an iOS host bundle and an independent Metro remote.");
   if (ios) {
+    await launchExpoGo();
     const timeout = setTimeout(
       () => nativeResult.reject(Error("No remote React Native layout arrived from the simulator.")),
       240_000,
