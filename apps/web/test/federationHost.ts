@@ -3,6 +3,7 @@ import * as Contracts from "@t3tools/contracts";
 import * as PluginFeature from "@t3tools/plugin-api/feature";
 import * as PluginFeatureClient from "@t3tools/plugin-api/feature-client";
 import * as PluginFeatureDomain from "@t3tools/plugin-api/feature-domain";
+import * as PluginFeatureServices from "@t3tools/plugin-api/feature-services";
 import { featureClientShareKeys, makeFeatureHostShares } from "@t3tools/plugin-api/feature-sharing";
 import * as PluginUi from "@t3tools/plugin-api/ui";
 import {
@@ -12,7 +13,10 @@ import {
   uiHostContextShareKeys,
 } from "@t3tools/plugin-api/ui-sharing";
 import * as ReactRouter from "@tanstack/react-router";
+import * as EffectContext from "effect/Context";
+import * as EffectEffect from "effect/Effect";
 import * as EffectSchema from "effect/Schema";
+import * as EffectScope from "effect/Scope";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as GtReact from "gt-react";
 import * as JsxDevRuntime from "react/jsx-dev-runtime";
@@ -29,7 +33,11 @@ const featureModules = {
   "@t3tools/plugin-api/feature": PluginFeature,
   "@t3tools/plugin-api/feature-client": PluginFeatureClient,
   "@t3tools/plugin-api/feature-domain": PluginFeatureDomain,
+  "@t3tools/plugin-api/feature-services": PluginFeatureServices,
+  "effect/Context": EffectContext,
+  "effect/Effect": EffectEffect,
   "effect/Schema": EffectSchema,
+  "effect/Scope": EffectScope,
   "effect/crypto/SecureRandom": SecureRandom,
 } satisfies Record<
   Exclude<(typeof featureClientShareKeys)[number], (typeof uiClientShareKeys)[number]>,
