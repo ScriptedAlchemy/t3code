@@ -1,4 +1,3 @@
-import { createInstance } from "@module-federation/runtime";
 import {
   initializeProviderClients,
   providerClients,
@@ -16,23 +15,15 @@ import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 
 import { isProviderClientDefinition } from "./clientDefinition";
-import { providerClientShares } from "./shares";
+import { loadHostRemote } from "./host";
 
 type RemoteLoader = (release: ProviderPluginRelease, index: number) => Promise<unknown>;
 
-import { pluginBrowserEntry } from "./browserEntry";
-
-const loadRemoteProvider: RemoteLoader = async (release, index) => {
-  const name = `t3_provider_${index}`;
-  const federation = createInstance({
-    name: `t3_web_provider_host_${index}`,
-    remotes: [
-      { name, entry: pluginBrowserEntry(release.artifacts.web.entry, window.location.href) },
-    ],
-    shared: providerClientShares,
-    shareStrategy: "loaded-first",
+const loadRemoteProvider: RemoteLoader = async (release, _index) => {
+  return loadHostRemote({
+    entry: release.artifacts.web.entry,
+    expose: release.artifacts.web.expose,
   });
-  return federation.loadRemote(`${name}/${release.artifacts.web.expose.slice(2)}`);
 };
 
 async function loadProviderClients(

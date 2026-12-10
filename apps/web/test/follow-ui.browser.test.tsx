@@ -1,4 +1,3 @@
-import { createInstance } from "@module-federation/runtime";
 import {
   WorkspacePanelSurface,
   createActivityController,
@@ -21,9 +20,9 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp, page } from "vite-plus/test/browser";
 
 import { Button } from "~/components/ui/button";
-import { uiClientShares } from "~/federation/uiShares";
 import "~/index.css";
 import { act, render } from "./render";
+import { createTestFederationHost } from "./federationHost";
 
 const labels: WorkspaceLabels = {
   agents: "Agents",
@@ -61,12 +60,10 @@ interface FollowModule {
 async function loadFollow(index: number) {
   const release = followRelease();
   const name = `follow_fixture_${index}`;
-  const runtime = createInstance({
-    name: `follow_fixture_host_${index}`,
-    remotes: [{ name, entry: new URL(release.artifacts.web.entry, window.location.href).href }],
-    shared: uiClientShares,
-    shareStrategy: "loaded-first",
-  });
+  const runtime = createTestFederationHost();
+  runtime.registerRemotes([
+    { name, entry: new URL(release.artifacts.web.entry, window.location.href).href },
+  ]);
   const module = await runtime.loadRemote<FollowModule>(`${name}/ui`);
   expect(module?.runtimeIdentity.useState).toBe(useState);
   expect(module?.runtimeIdentity.useSyncExternalStore).toBe(useSyncExternalStore);

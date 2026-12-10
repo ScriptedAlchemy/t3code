@@ -2,24 +2,29 @@ import * as NodeURL from "node:url";
 
 import { pluginModuleFederation } from "@module-federation/rsbuild-plugin";
 import { defineConfig } from "@rslib/core";
-import { secretProviderShareConfig } from "@t3tools/plugin-api/secret-provider-sharing";
+import {
+  type secretProviderNodeShareKeys,
+  secretProviderShareConfig,
+} from "@t3tools/plugin-api/secret-provider-sharing";
 
 const shared = Object.fromEntries(
-  [
-    "@t3tools/contracts",
-    "@t3tools/plugin-api/secret-provider-release",
-    "@t3tools/provider-core/server/snapshotProbe",
-    "@t3tools/secret-provider-core/server/driver",
-    "@t3tools/secret-provider-core/shared/definition",
-    "effect/Duration",
-    "effect/Effect",
-    "effect/FileSystem",
-    "effect/Option",
-    "effect/Schema",
-    "effect/Stream",
-    "effect/crypto/SecureRandom",
-    "effect/process/ChildProcess",
-  ].flatMap((key) => {
+  (
+    [
+      "@t3tools/contracts",
+      "@t3tools/plugin-api/secret-provider-release",
+      "@t3tools/provider-core/server/snapshotProbe",
+      "@t3tools/secret-provider-core/server/driver",
+      "@t3tools/secret-provider-core/shared/definition",
+      "effect/Duration",
+      "effect/Effect",
+      "effect/FileSystem",
+      "effect/Option",
+      "effect/Schema",
+      "effect/Stream",
+      "effect/crypto/SecureRandom",
+      "effect/process/ChildProcess",
+    ] satisfies ReadonlyArray<(typeof secretProviderNodeShareKeys)[number]>
+  ).flatMap((key) => {
     const config = { ...secretProviderShareConfig(key), shareKey: key, import: false as const };
     return [
       [key, config],
