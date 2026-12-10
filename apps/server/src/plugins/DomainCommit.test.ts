@@ -1343,9 +1343,9 @@ describe("durable domain tasks", () => {
               execute: () => Effect.void,
             }),
           ),
+          Layer.provideMerge(testLayer()),
         ),
       ),
-      Effect.provide(testLayer()),
       Effect.scoped,
     ),
   );
@@ -1519,6 +1519,76 @@ describe("durable domain tasks", () => {
         requiredServices: [{ ...declaration, providers: [provider.pluginId] }],
       };
       const seen: Array<FeatureServiceInvocation["Service"]> = [];
+      const workerLayer = EffectWorker.layerWithTasksAndOptions().pipe(
+        Layer.provide(
+          Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
+            execute: () => Effect.void,
+          }),
+        ),
+      );
+      const runtimeLayer = FeatureRuntime.layerFromSelectionWithDomains(
+        {
+          format: 1,
+          plugins: [consumer, provider].map((release) => ({ enabled: true, release })),
+        },
+        async (release) => ({
+          featurePlugin:
+            release.pluginId === provider.pluginId
+              ? {
+                  ...provider,
+                  target: "node",
+                  activate: Effect.succeed([]),
+                  providedServices: [
+                    implementFeatureService({
+                      localId: declaration.localId,
+                      definition: service,
+                      acquire: Effect.succeed((text: string) =>
+                        Effect.gen(function* () {
+                          seen.push(yield* FeatureServiceInvocation);
+                          return text;
+                        }),
+                      ),
+                    }),
+                  ],
+                }
+              : {
+                  ...consumer,
+                  target: "node",
+                  activate: Effect.succeed([]),
+                  domains: [
+                    {
+                      ...original,
+                      tasks: [
+                        defineFeatureTask({
+                          ...taskDeclaration,
+                          payload: Schema.Struct({ text: Schema.String }),
+                          error: Schema.Unknown,
+                          run: ({ text }) =>
+                            Effect.gen(function* () {
+                              const binding = yield* resolveFeatureService(
+                                declaration.localId,
+                                service,
+                              );
+                              if (binding.status === "absent")
+                                return yield* Effect.die("Missing required service.");
+                              const result = yield* binding.invoke(text);
+                              const { snapshot } = yield* FeatureTaskContext;
+                              return completionPlan(snapshot, result);
+                            }),
+                        }),
+                      ],
+                    },
+                  ],
+                },
+        }),
+      ).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            SecureRandom.layerWebCrypto,
+            Layer.mock(FeatureStateStore.FeatureStateStore)({ reserve: () => Effect.void }),
+          ),
+        ),
+      );
       yield* Effect.gen(function* () {
         yield* seedThreads;
         const commits = yield* DomainCommit.DomainCommit;
@@ -1538,82 +1608,7 @@ describe("durable domain tasks", () => {
             principal: { taskId: task!.id, commandId: request.commandId },
           },
         ]);
-      }).pipe(
-        Effect.provide(
-          EffectWorker.layerWithTasksAndOptions().pipe(
-            Layer.provide(
-              Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
-                execute: () => Effect.void,
-              }),
-            ),
-          ),
-        ),
-        Effect.provide(
-          FeatureRuntime.layerFromSelectionWithDomains(
-            {
-              format: 1,
-              plugins: [consumer, provider].map((release) => ({ enabled: true, release })),
-            },
-            async (release) => ({
-              featurePlugin:
-                release.pluginId === provider.pluginId
-                  ? {
-                      ...provider,
-                      target: "node",
-                      activate: Effect.succeed([]),
-                      providedServices: [
-                        implementFeatureService({
-                          localId: declaration.localId,
-                          definition: service,
-                          acquire: Effect.succeed((text: string) =>
-                            Effect.gen(function* () {
-                              seen.push(yield* FeatureServiceInvocation);
-                              return text;
-                            }),
-                          ),
-                        }),
-                      ],
-                    }
-                  : {
-                      ...consumer,
-                      target: "node",
-                      activate: Effect.succeed([]),
-                      domains: [
-                        {
-                          ...original,
-                          tasks: [
-                            defineFeatureTask({
-                              ...taskDeclaration,
-                              payload: Schema.Struct({ text: Schema.String }),
-                              error: Schema.Unknown,
-                              run: ({ text }) =>
-                                Effect.gen(function* () {
-                                  const binding = yield* resolveFeatureService(
-                                    declaration.localId,
-                                    service,
-                                  );
-                                  if (binding.status === "absent")
-                                    return yield* Effect.die("Missing required service.");
-                                  const result = yield* binding.invoke(text);
-                                  const { snapshot } = yield* FeatureTaskContext;
-                                  return completionPlan(snapshot, result);
-                                }),
-                            }),
-                          ],
-                        },
-                      ],
-                    },
-            }),
-          ).pipe(
-            Layer.provide(
-              Layer.mergeAll(
-                SecureRandom.layerWebCrypto,
-                Layer.mock(FeatureStateStore.FeatureStateStore)({ reserve: () => Effect.void }),
-              ),
-            ),
-          ),
-        ),
-      );
+      }).pipe(Effect.provide(workerLayer.pipe(Layer.provideMerge(runtimeLayer))));
     }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
   it.effect(
