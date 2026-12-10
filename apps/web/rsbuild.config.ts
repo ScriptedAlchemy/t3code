@@ -13,6 +13,7 @@ import {
 } from "./rsbuild/assets";
 import { devServerConfig } from "./rsbuild/devServer";
 import { pluginHtml } from "./rsbuild/html";
+import { pluginProvideHostShares } from "./rsbuild/hostShares";
 import { pluginThirdPartyLicenses } from "./rsbuild/licenses";
 import { builtDev, publicEnvDefine } from "./rsbuild/publicEnv";
 import { pluginReactCompiler } from "./rsbuild/reactCompiler";
@@ -27,11 +28,19 @@ const buildSourceMap = disabled(sourcemapEnv)
   ? false
   : ({ js: sourcemapEnv === "hidden" ? "hidden-source-map" : "source-map" } as const);
 
+const hostShared = Object.fromEntries(
+  providerClientShareKeys.map((key) => {
+    const config = providerShareConfig(key);
+    return [key, { ...config, version: config.requiredVersion || "0.0.0" }];
+  }),
+);
+
 export default defineConfig(({ command }) => {
   const isBuild = command === "build";
   return {
     root,
     plugins: [
+      pluginProvideHostShares(root, Object.keys(hostShared)),
       pluginHtml(),
       pluginQueryImports(),
       pluginWholeCjkFontsOnly(),
@@ -45,12 +54,7 @@ export default defineConfig(({ command }) => {
         manifest: false,
         shareStrategy: "loaded-first",
         experiments: { asyncStartup: true },
-        shared: Object.fromEntries(
-          providerClientShareKeys.map((key) => {
-            const config = providerShareConfig(key);
-            return [key, { ...config, version: config.requiredVersion || "0.0.0" }];
-          }),
-        ),
+        shared: hostShared,
       }),
       ...(builtDev ? [] : [pluginThirdPartyLicenses()]),
     ],
