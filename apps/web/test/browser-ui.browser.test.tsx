@@ -57,16 +57,14 @@ it("supplies the public feature client to real browser and workspace contributio
     ...browserActionRelease(),
     contributions: [
       { localId: "browser", kind: "browser.toolbar", order: 0 },
+      { localId: "menu", kind: "browser.menu", order: 0 },
+      { localId: "panel", kind: "browser.panel", order: 0 },
       { localId: "workspace", kind: "workspace.panel", title: "Test workspace", order: 0 },
     ],
   };
-  function Browser() {
+  function ClientProbe({ surface }: { surface: string }) {
     const client = useFeatureClient();
-    return <span data-testid="browser-feature-client">{typeof client.invoke}</span>;
-  }
-  function Workspace() {
-    const client = useFeatureClient();
-    return <span data-testid="workspace-feature-client">{typeof client.invoke}</span>;
+    return <span data-testid={surface}>{typeof client.invoke}</span>;
   }
   const installed = await initializeFederatedUiPlugins(
     { format: 1, plugins: [{ enabled: true, release }] },
@@ -77,8 +75,26 @@ it("supplies the public feature client to real browser and workspace contributio
         hostApiVersion: release.hostApiVersion,
         target: "web",
         contributions: [
-          { localId: "browser", kind: "browser.toolbar", Component: Browser },
-          { localId: "workspace", kind: "workspace.panel", Component: Workspace },
+          {
+            localId: "browser",
+            kind: "browser.toolbar",
+            Component: () => <ClientProbe surface="browser-feature-client" />,
+          },
+          {
+            localId: "menu",
+            kind: "browser.menu",
+            Component: () => <ClientProbe surface="menu-feature-client" />,
+          },
+          {
+            localId: "panel",
+            kind: "browser.panel",
+            Component: () => <ClientProbe surface="panel-feature-client" />,
+          },
+          {
+            localId: "workspace",
+            kind: "workspace.panel",
+            Component: () => <ClientProbe surface="workspace-feature-client" />,
+          },
         ],
       } satisfies UiPlugin,
     }),
@@ -99,22 +115,31 @@ it("supplies the public feature client to real browser and workspace contributio
   await expect
     .element(screen.getByTestId("workspace-feature-client"))
     .toHaveTextContent("function");
+  await userEvent.click(screen.getByRole("button", { name: "Browser extensions" }));
+  await expect.element(page.getByTestId("menu-feature-client")).toHaveTextContent("function");
+  await userEvent.click(page.getByRole("menuitem", { name: "Show extension panels" }));
+  await expect.element(screen.getByTestId("panel-feature-client")).toHaveTextContent("function");
 });
 
 function DirectSurface() {
+  const [panelContainer, setPanelContainer] = useState<HTMLDivElement | null>(null);
   const ref = useRef<ServerBrowserHandle>(null);
   return (
-    <BrowserExtensionSurface
-      threadRef={threadRef}
-      session={initialSession}
-      serverEpoch="scoped-fixture"
-      desktopOverlay={desktop}
-      renderer="native"
-      streamControl="none"
-      followActiveTab={false}
-      visible
-      serverSurfaceRef={ref}
-    />
+    <>
+      <div ref={setPanelContainer} />
+      <BrowserExtensionSurface
+        panelContainer={panelContainer}
+        threadRef={threadRef}
+        session={initialSession}
+        serverEpoch="scoped-fixture"
+        desktopOverlay={desktop}
+        renderer="native"
+        streamControl="none"
+        followActiveTab={false}
+        visible
+        serverSurfaceRef={ref}
+      />
+    </>
   );
 }
 
