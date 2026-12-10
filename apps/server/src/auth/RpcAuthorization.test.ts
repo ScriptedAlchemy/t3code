@@ -44,6 +44,59 @@ describe("RPC authorization scopes", () => {
     expect(new Set(Object.keys(RPC_REQUIRED_SCOPES))).toEqual(new Set(WsRpcGroup.requests.keys()));
   });
 
+  it.effect("requires read permission before dispatching a plugin operation", () =>
+    Effect.gen(function* () {
+      const dispatched: string[] = [];
+      const group = WsRpcGroup.omit(
+        ...[...WsRpcGroup.requests.keys()].filter(
+          (
+            tag,
+          ): tag is Exclude<keyof typeof RPC_REQUIRED_SCOPES, typeof WS_METHODS.pluginsInvoke> =>
+            tag !== WS_METHODS.pluginsInvoke,
+        ),
+      );
+      const handlers = group.toLayer({
+        [WS_METHODS.pluginsInvoke]: ({ requestId }) =>
+          Effect.sync(() => {
+            dispatched.push(requestId);
+            return { requestId, value: "Thread context" };
+          }),
+      });
+      const input = {
+        pluginId: "example/context",
+        releaseId: "v1",
+        generation: "generation",
+        operationId: "read-context",
+        operationVersion: "1",
+        requestId: "request:scope",
+        scope: {
+          environmentId: EnvironmentId.make("environment:scope"),
+          projectId: ProjectId.make("project:scope"),
+          threadId: ThreadId.make("thread:scope"),
+        },
+        input: {},
+      };
+      const denied = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthSettingsWriteScope]))),
+      );
+      const error = yield* denied[WS_METHODS.pluginsInvoke](input).pipe(Effect.flip);
+      expect(error).toMatchObject({
+        _tag: "EnvironmentAuthorizationError",
+        requiredPermission: AuthOrchestrationReadScope,
+      });
+      expect(dispatched).toEqual([]);
+
+      const allowed = yield* RpcTest.makeClient(group).pipe(
+        Effect.provide(Layer.merge(handlers, RpcAuthorization.layer([AuthOrchestrationReadScope]))),
+      );
+      expect(yield* allowed[WS_METHODS.pluginsInvoke](input)).toEqual({
+        requestId: "request:scope",
+        value: "Thread context",
+      });
+      expect(dispatched).toEqual(["request:scope"]);
+    }).pipe(Effect.scoped),
+  );
+
   it("keeps webhook delivery logs, which hold request bodies, behind operate scope", () => {
     for (const method of [
       WS_METHODS.scheduledTasksListWebhookDeliveries,

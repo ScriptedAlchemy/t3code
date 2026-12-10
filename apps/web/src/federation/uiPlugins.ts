@@ -20,8 +20,13 @@ const loadRemoteUi: RemoteLoader = (release) =>
     expose: release.artifacts.web.expose,
   });
 
-async function loadUi(release: UiRelease, loadRemote: RemoteLoader) {
+async function loadUi(
+  release: UiRelease,
+  loadRemote: RemoteLoader,
+  validateRelease?: (release: UiRelease) => void,
+) {
   validateUiReleaseCompatibility(release, uiHostCompatibility);
+  validateRelease?.(release);
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     const module = await Promise.race([
@@ -40,6 +45,7 @@ async function loadUi(release: UiRelease, loadRemote: RemoteLoader) {
 export async function initializeFederatedUiPlugins(
   input: unknown,
   loadRemote: RemoteLoader = loadRemoteUi,
+  validateRelease?: (release: UiRelease) => void,
 ) {
   const selection = decodeUiPluginSelection(typeof input === "string" ? JSON.parse(input) : input);
   const registry = createComposerUiRegistry(selection);
@@ -49,7 +55,7 @@ export async function initializeFederatedUiPlugins(
     selection.plugins.map(async ({ enabled, release }) => {
       if (!enabled) return { release };
       try {
-        return { release, module: await loadUi(release, loadRemote) };
+        return { release, module: await loadUi(release, loadRemote, validateRelease) };
       } catch (error) {
         return { release, error };
       }

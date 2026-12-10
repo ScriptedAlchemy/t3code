@@ -609,6 +609,7 @@ export function installFakeEnvironment(
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
+    readonly featurePlugins?: ServerConfig["featurePlugins"];
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
   },
@@ -622,6 +623,7 @@ export function installFakeEnvironment(
       options?.scratchWorkspaceRoot,
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+    ...(options?.featurePlugins === undefined ? {} : { featurePlugins: options.featurePlugins }),
   };
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;

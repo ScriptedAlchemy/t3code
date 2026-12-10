@@ -48,6 +48,7 @@ const intent = (): ComposerIntent => ({
   dispatchMode: "auto",
   snapshot: {
     environmentId: "environment-a",
+    projectId: "project-a",
     threadId: "thread-a",
     draftKey: "draft-a",
     revision: 1,

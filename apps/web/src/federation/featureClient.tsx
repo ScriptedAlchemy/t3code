@@ -1,0 +1,111 @@
+import { useAtomValue } from "@effect/atom-react";
+import { EnvironmentRegistry } from "@t3tools/client-runtime/connection";
+import {
+  invokeFeatureOperation,
+  resolveFeatureOperation,
+} from "@t3tools/client-runtime/rpc/feature-operations";
+import type { RpcSession } from "@t3tools/client-runtime/rpc";
+import {
+  environmentConnectionAtom,
+  provideAtomRuntime,
+} from "@t3tools/client-runtime/state/runtime";
+import { AuthOrchestrationReadScope, EnvironmentId, type ServerConfig } from "@t3tools/contracts";
+import {
+  FeatureClientProvider,
+  type FeatureClient,
+  type FeatureScope,
+} from "@t3tools/plugin-api/feature-client";
+import type { ComposerSnapshot } from "@t3tools/plugin-api/ui";
+import * as Cause from "effect/Cause";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Option from "effect/Option";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import { AsyncResult } from "effect/reactivity";
+import { useLayoutEffect, useState, type ReactNode } from "react";
+
+import { connectionAtomRuntime } from "../connection/runtime";
+import { appAtomRegistry } from "../rpc/atomRegistry";
+import { environmentSession, useEnvironmentScope } from "../state/session";
+import { createFeatureClientLifetime } from "./featureClientLifetime";
+
+function createHostFeatureClient(
+  owner: Pick<ComposerSnapshot, "environmentId" | "projectId" | "threadId">,
+  session: RpcSession | null,
+  config: ServerConfig | null,
+  canRead: boolean,
+  lifetime: ReturnType<typeof createFeatureClientLifetime>,
+): FeatureClient {
+  const ownsScope = (scope: FeatureScope) =>
+    scope.environmentId === owner.environmentId &&
+    scope.projectId === owner.projectId &&
+    scope.threadId === owner.threadId;
+  const availability: FeatureClient["availability"] = (identity, operation, scope) => {
+    if (!ownsScope(scope)) return { available: false, code: "invalid-scope" };
+    if (session === null) return { available: false, code: "unavailable" };
+    if (!canRead) return { available: false, code: "forbidden" };
+    return resolveFeatureOperation(config, identity, operation, scope);
+  };
+  const invoke: FeatureClient["invoke"] = async (identity, operation, input, options) => {
+    if (options.signal?.aborted) return { ok: false, code: "cancelled", retryable: false };
+    const available = availability(identity, operation, options.scope);
+    if (!available.available || session === null) {
+      return {
+        ok: false,
+        code: available.available ? "unavailable" : available.code,
+        retryable: false,
+      };
+    }
+    const selected = resolveFeatureOperation(config, identity, operation, options.scope);
+    if (!selected.available) return { ok: false, code: selected.code, retryable: false };
+    const lifetimeRequest = lifetime.begin(options.signal);
+    if (lifetimeRequest === null) return { ok: false, code: "cancelled", retryable: false };
+    const request = EnvironmentRegistry.EnvironmentRegistry.pipe(
+      Effect.flatMap((registry) =>
+        registry.run(
+          EnvironmentId.make(owner.environmentId),
+          invokeFeatureOperation(identity, operation, input, {
+            scope: options.scope,
+            requestId: SecureRandom.uuidV4Unsafe(),
+            expectedSession: session,
+            expectedGeneration: selected.generation,
+            ...(options.deadlineMs === undefined ? {} : { deadlineMs: options.deadlineMs }),
+          }),
+        ),
+      ),
+      provideAtomRuntime(appAtomRegistry, connectionAtomRuntime),
+    );
+    const result = await Effect.runPromiseExit(request, { signal: lifetimeRequest.signal });
+    lifetimeRequest.release();
+    if (lifetimeRequest.signal.aborted) return { ok: false, code: "cancelled", retryable: false };
+    if (Exit.isSuccess(result)) return result.value;
+    return {
+      ok: false,
+      code: Cause.hasInterrupts(result.cause) ? "cancelled" : "unavailable",
+      retryable: false,
+    };
+  };
+  return { availability, invoke };
+}
+
+export function HostFeatureClientProvider(props: {
+  readonly snapshot: ComposerSnapshot;
+  readonly children?: ReactNode;
+}) {
+  const [lifetime] = useState(createFeatureClientLifetime);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns invocation admission and cancellation across surface disposal and Strict Mode reconnects
+  useLayoutEffect(() => {
+    lifetime.resume();
+    return lifetime.dispose;
+  }, [lifetime]);
+  const environmentId = EnvironmentId.make(props.snapshot.environmentId);
+  const connection = useAtomValue(
+    environmentConnectionAtom(connectionAtomRuntime, environmentId),
+    (value) => AsyncResult.getOrElse(value, () => null),
+  );
+  const config = useAtomValue(environmentSession.initialConfigValueAtom(environmentId));
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const session = connection?.[0].phase === "connected" ? Option.getOrNull(connection[1]) : null;
+  const client = createHostFeatureClient(props.snapshot, session, config, canRead, lifetime);
+  return <FeatureClientProvider client={client}>{props.children}</FeatureClientProvider>;
+}

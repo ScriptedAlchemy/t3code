@@ -4,6 +4,7 @@ import { pluginReact } from "@rsbuild/plugin-react";
 import { pluginTailwindcss } from "@rsbuild/plugin-tailwindcss";
 import { rspack as gtCompiler } from "@generaltranslation/compiler";
 import { tanstackRouter } from "@tanstack/router-plugin/rspack";
+import { featureClientShareKeys, featureShareConfig } from "@t3tools/plugin-api/feature-sharing";
 import { providerClientShareKeys, providerShareConfig } from "@t3tools/plugin-api/sharing";
 import { uiClientShareKeys, uiShareConfig } from "@t3tools/plugin-api/ui-sharing";
 
@@ -35,16 +36,25 @@ const providerShareConfigs = Object.fromEntries(
 const uiShareConfigs = Object.fromEntries(
   uiClientShareKeys.map((key) => [key, uiShareConfig(key)]),
 );
+const featureShareConfigs = Object.fromEntries(
+  featureClientShareKeys.map((key) => [key, featureShareConfig(key)]),
+);
 const hostShared = Object.fromEntries(
-  [...new Set([...providerClientShareKeys, ...uiClientShareKeys])].map((key) => {
-    const providerConfig = providerShareConfigs[key as keyof typeof providerShareConfigs];
-    const uiConfig = uiShareConfigs[key as keyof typeof uiShareConfigs];
-    if (providerConfig && uiConfig && JSON.stringify(providerConfig) !== JSON.stringify(uiConfig)) {
-      throw new Error(`Federation share config mismatch for ${key}`);
-    }
-    const config = providerConfig ?? uiConfig!;
-    return [key, { ...config, version: config.requiredVersion || "0.0.0" }];
-  }),
+  [...new Set([...providerClientShareKeys, ...uiClientShareKeys, ...featureClientShareKeys])].map(
+    (key) => {
+      const providerConfig = providerShareConfigs[key as keyof typeof providerShareConfigs];
+      const uiConfig = uiShareConfigs[key as keyof typeof uiShareConfigs];
+      const featureConfig = featureShareConfigs[key as keyof typeof featureShareConfigs];
+      const configs = [providerConfig, uiConfig, featureConfig].filter(
+        (config): config is NonNullable<typeof config> => config !== undefined,
+      );
+      if (configs.some((config) => JSON.stringify(config) !== JSON.stringify(configs[0]))) {
+        throw new Error(`Federation share config mismatch for ${key}`);
+      }
+      const config = providerConfig ?? uiConfig ?? featureConfig!;
+      return [key, { ...config, version: config.requiredVersion || "0.0.0" }];
+    },
+  ),
 );
 
 export default defineConfig(({ command }) => {
