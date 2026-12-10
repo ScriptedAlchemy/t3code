@@ -283,6 +283,28 @@ describe("shared feature preview sessions", () => {
     }),
   );
 
+  it.effect("revokes an escaped facade without revoking the next invocation", () =>
+    Effect.gen(function* () {
+      const f = yield* start();
+      const binding = {
+        pluginId: "fixture",
+        generation: "generation",
+        scope,
+        operationId: "escaped",
+      };
+      const escaped = yield* Effect.scoped(f.registry.bind(binding));
+      const current = yield* f.registry.bind({ ...binding, operationId: "current" });
+
+      expect((yield* Effect.flip(escaped.open("screen", target))).code).toBe("ended");
+      expect((yield* Effect.flip(escaped.observe(f.handle))).code).toBe("ended");
+      expect((yield* Effect.flip(escaped.end(f.handle))).code).toBe("ended");
+      expect(yield* current.open("screen", target)).toEqual(f.handle);
+      expect(yield* current.observe(f.handle)).toMatchObject({
+        image: { bytes: captured.bytes },
+      });
+    }).pipe(Effect.provide(layer()), Effect.scoped),
+  );
+
   it.effect("holds cancellation state only while an invocation is bound", () =>
     Effect.gen(function* () {
       const registry = yield* FeaturePreviews.FeaturePreviews;
@@ -304,7 +326,7 @@ describe("shared feature preview sessions", () => {
       for (let i = 0; i < 3; i++) yield* registry.stopThread(threadId);
       expect(registry.boundThreadCount()).toBe(0);
       // A bound invocation holds one entry for its thread, and releases it when its scope closes.
-      yield* Effect.scoped(
+      const escaped = yield* Effect.scoped(
         Effect.gen(function* () {
           const bound = yield* registry.bind({
             pluginId: "fixture",
@@ -317,9 +339,11 @@ describe("shared feature preview sessions", () => {
           expect(registry.boundThreadCount()).toBe(1);
           // Stop after binding fences the invocation that was bound before it.
           expect((yield* Effect.flip(bound.open("screen", target))).code).toBe("ended");
+          return bound;
         }),
       );
       expect(registry.boundThreadCount()).toBe(0);
+      expect((yield* Effect.flip(escaped.open("screen", target))).code).toBe("ended");
       // A fresh invocation after the old one closed is admitted again.
       const fresh = yield* registry.bind({
         pluginId: "fixture",
