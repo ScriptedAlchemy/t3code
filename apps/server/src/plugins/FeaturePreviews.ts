@@ -59,6 +59,9 @@ interface Session {
   readonly cancelled: Deferred.Deferred<void>;
   frame: Frame | undefined;
   capturedAt: number;
+  input:
+    | { readonly mediaId: string; readonly receipt: string; readonly capturedAt: number }
+    | undefined;
   clicking: boolean;
   pending: Deferred.Deferred<Frame, PluginPreviewError> | undefined;
 }
@@ -191,6 +194,7 @@ const make = Effect.gen(function* () {
     status: "ended" | "unavailable",
   ) {
     clearFrame(session);
+    session.input = undefined;
     session.snapshot = Object.freeze({ ...session.snapshot, status, observation: null });
     const pending = session.pending;
     yield* Deferred.succeed(session.cancelled, undefined);
@@ -291,6 +295,12 @@ const make = Effect.gen(function* () {
             session.frame = frame;
             mediaBytes += frame.bytes.byteLength;
             session.capturedAt = clock.currentTimeMillisUnsafe();
+            if (purpose === "agent") {
+              session.input =
+                image.receipt === undefined
+                  ? undefined
+                  : { mediaId, receipt: image.receipt, capturedAt: session.capturedAt };
+            }
             session.snapshot = Object.freeze({ ...session.snapshot, observation });
             yield* publish();
             if (!current(session)) return yield* new PluginPreviewError({ code: "ended" });
@@ -345,8 +355,10 @@ const make = Effect.gen(function* () {
       const epoch = record?.epoch ?? 0;
       if (record === undefined) epochs.set(threadId, { epoch, binds: 1 });
       else record.binds++;
+      let live = true;
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
+          live = false;
           const current = epochs.get(threadId);
           if (current === undefined || --current.binds > 0) return;
           epochs.delete(threadId);
@@ -355,6 +367,7 @@ const make = Effect.gen(function* () {
       const owned = Effect.fn("FeaturePreviews.owned")(function* (
         inputHandle: PluginPreviewHandle,
       ) {
+        if (!live) return yield* new PluginPreviewError({ code: "ended" });
         const handle = yield* decodeHandle(inputHandle).pipe(
           Effect.mapError(() => new PluginPreviewError({ code: "invalid-input" })),
         );
@@ -370,15 +383,18 @@ const make = Effect.gen(function* () {
         )
           return yield* new PluginPreviewError({ code: "invalid-scope" });
         yield* validateScope(session.snapshot.scope);
+        if (!live) return yield* new PluginPreviewError({ code: "ended" });
         return session;
       });
       return PublicFeaturePreviews.of({
         open: Effect.fn("FeaturePreviews.open")(function* (previewId, target) {
+          if (!live) return yield* new PluginPreviewError({ code: "ended" });
           const registration = registrations.get(keyOf(input.pluginId, previewId));
           if (!registration?.isCurrent() || registration.generation !== input.generation)
             return yield* new PluginPreviewError({ code: "unavailable" });
           if (epoch !== epochOf(threadId)) return yield* new PluginPreviewError({ code: "ended" });
           const admitted = () =>
+            live &&
             registration.isCurrent() &&
             registrations.get(keyOf(input.pluginId, previewId)) === registration &&
             epoch === epochOf(threadId);
@@ -441,6 +457,7 @@ const make = Effect.gen(function* () {
             cancelled: Deferred.makeUnsafe<void>(),
             frame: undefined,
             capturedAt: 0,
+            input: undefined,
             clicking: false,
             pending: undefined,
           });
@@ -474,6 +491,7 @@ const make = Effect.gen(function* () {
     );
     for (const session of affected) {
       clearFrame(session);
+      session.input = undefined;
       session.snapshot = Object.freeze({ ...session.snapshot, status: "ended", observation: null });
       if (deleted) sessions.delete(session.snapshot.sessionId);
     }
@@ -522,22 +540,21 @@ const make = Effect.gen(function* () {
       const request = yield* decodeClick(input).pipe(
         Effect.mapError(() => new PluginPreviewError({ code: "invalid-input" })),
       );
-      const frame = session.frame;
+      const observation = session.input;
       const click = session.registration.implementation.click;
       if (
         !current(session) ||
         session.clicking ||
         session.pending !== undefined ||
-        frame?.observation.mediaId !== request.mediaId ||
-        frame.observation.purpose !== "agent" ||
-        clock.currentTimeMillisUnsafe() - session.capturedAt > 10_000 ||
-        frame.image.receipt === undefined ||
+        observation?.mediaId !== request.mediaId ||
+        clock.currentTimeMillisUnsafe() - observation.capturedAt > 10_000 ||
         click === undefined
       )
         return yield* new PluginPreviewError({ code: "unavailable" });
-      const receipt = frame.image.receipt;
+      const receipt = observation.receipt;
       // Claim synchronously before yielding to adapter code. Reconnects and retries cannot reuse the frame.
       clearFrame(session);
+      session.input = undefined;
       session.clicking = true;
       return yield* Effect.raceFirst(
         Effect.suspend(() => {
