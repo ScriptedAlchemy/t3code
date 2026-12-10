@@ -935,8 +935,20 @@ export const layer: Layer.Layer<
       const handoffs = projection.contextHandoffs.filter(
         (handoff) =>
           !isSideChatHandoff(handoff) &&
-          (handoff.transferId == null || !subagentResultTransfers.has(handoff.transferId)) &&
-          isPendingForRun(handoff),
+          (handoff.transferId != null && subagentResultTransfers.has(handoff.transferId)
+            ? handoff.strategy === "manual_context" &&
+              handoff.status === "ready" &&
+              (handoff.delivery === undefined || handoff.delivery.status === "pending") &&
+              run.freshContext !== true &&
+              projection.runs.some(
+                (source) =>
+                  source.id === handoff.targetRunId &&
+                  source.routingCoordinator !== undefined &&
+                  source.ordinal < run.ordinal &&
+                  source.ordinal >= contextBoundary &&
+                  source.status !== "rolled_back",
+              )
+            : isPendingForRun(handoff)),
       );
       // Carried forward until a provider turn accepts them, also after a provider switch. A fresh
       // session starts without them, and an unscheduled fresh run retires them. A schedule's fresh

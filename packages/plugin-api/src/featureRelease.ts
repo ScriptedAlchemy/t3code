@@ -38,6 +38,7 @@ export const FeatureToolDeclaration = Schema.Struct({
     Schema.isMaxLength(1024),
   ),
   access: Schema.Literal("read"),
+  resultMedia: Schema.optionalKey(Schema.Literal("preview-observation")),
 });
 export type FeatureToolDeclaration = typeof FeatureToolDeclaration.Type;
 
