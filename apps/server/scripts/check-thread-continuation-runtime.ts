@@ -1,94 +1,55 @@
 #!/usr/bin/env node
 
 import * as NodeAssert from "node:assert/strict";
-
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   CommandId,
-  EnvironmentId,
-  EventId,
-  MessageId,
-  ProjectId,
-  ProviderInstanceId,
   ThreadId,
-  type OrchestrationV2Command,
   type RunId,
   type ThreadPolicyApprovalRespondRequest,
-  type ThreadPolicyBinding,
 } from "@t3tools/contracts";
-import { FeatureDomainPlan } from "@t3tools/plugin-api/feature-domain";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
+import { FeatureDomainPlan } from "@t3tools/plugin-api/feature-domain";
 import { FeatureThreadContinuationInput } from "@t3tools/plugin-api/feature-thread-policy";
 import {
-  threadContinuationDeclaration,
   threadContinuationDomain,
   threadContinuationIdentity,
   threadContinuationRelease,
 } from "@t3tools/plugin-thread-context/thread-continuation-metadata";
 import * as Console from "effect/Console";
-import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
-import * as Result from "effect/Result";
 import * as Path from "effect/Path";
-import * as Schema from "effect/Schema";
 import * as Command from "effect/cli/Command";
-import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import { acquireThreadContinuationArtifacts } from "../../../packages/plugin-thread-context/scripts/artifacts.ts";
-import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as EffectWorker from "../src/orchestration-v2/EffectWorker.ts";
-import * as EventSink from "../src/orchestration-v2/EventSink.ts";
 import * as Orchestrator from "../src/orchestration-v2/Orchestrator.ts";
-import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
-import { planProjectCommand } from "../src/orchestration-v2/ProjectCommands.ts";
-import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as ThreadPolicyContinuationWorker from "../src/orchestration-v2/ThreadPolicyContinuationWorker.ts";
 import * as PolicyProviderFixture from "../src/orchestration-v2/testkit/PolicyProviderFixture.ts";
-import * as ProviderReplayHarness from "../src/orchestration-v2/testkit/ProviderReplayHarness.ts";
-import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
-import * as DomainRegistry from "../src/plugins/DomainRegistry.ts";
 import * as DomainStore from "../src/plugins/DomainStore.ts";
 import * as FeatureRuntime from "../src/plugins/FeatureRuntime.ts";
-import * as FeatureStateStore from "../src/plugins/FeatureStateStore.ts";
-import * as TaskRegistry from "../src/plugins/TaskRegistry.ts";
-import * as ThreadPolicyContinuation from "../src/plugins/ThreadPolicyContinuation.ts";
 import * as ThreadPolicyContinuationStore from "../src/plugins/ThreadPolicyContinuationStore.ts";
-import * as ThreadPolicyRegistry from "../src/plugins/ThreadPolicyRegistry.ts";
-import * as ThreadPolicyRouting from "../src/plugins/ThreadPolicyRouting.ts";
 import { featureNodeShares } from "../src/plugins/featureShares.ts";
 import { loadNodePluginArtifact } from "../src/plugins/nodeArtifact.ts";
+import {
+  PluginPolicyProofError,
+  approvalScopes,
+  assert,
+  environmentId,
+  projectId,
+  modelSelection,
+  runtimeLayer as policyRuntimeLayer,
+  seedProject,
+  seedThread,
+} from "./plugin-policy-proof.ts";
 
-class ThreadContinuationProofError extends Schema.TaggedError<
-  ThreadContinuationProofError,
-  { readonly brand: unique symbol }
->()("ThreadContinuationProofError", { stage: Schema.String, cause: Schema.Defect() }) {}
-
-const assert = (stage: string, check: () => void) =>
-  Effect.try({ try: check, catch: (cause) => new ThreadContinuationProofError({ stage, cause }) });
-
-const environmentId = EnvironmentId.make("thread-continuation-proof-environment");
-const projectId = ProjectId.make("thread-continuation-proof-project");
 const threadId = ThreadId.make("thread-continuation-proof-thread");
 const stoppedThreadId = ThreadId.make("thread-continuation-proof-stopped");
-const providerInstanceId = ProviderInstanceId.make("thread-continuation-proof-provider");
-const modelSelection = { instanceId: providerInstanceId, model: "fixture" };
-const policyScopes = ["orchestration:read", "orchestration:operate"];
 const approvalPrincipal = "continuation-proof-user";
-const binding: ThreadPolicyBinding = {
-  kind: {
-    pluginId: threadContinuationIdentity.pluginId,
-    localId: threadContinuationDeclaration.localId,
-    contractVersion: threadContinuationDeclaration.contractVersion,
-  },
-  configVersion: 1,
-  config: { followups: 1 },
-  revision: 1,
-};
 const domainIdentity = {
   pluginId: threadContinuationIdentity.pluginId,
   domainId: threadContinuationDomain.localId,
@@ -97,114 +58,16 @@ const domainIdentity = {
 
 function runtimeLayer(
   filename: string,
-  release: FeaturePluginRelease,
+  releases: ReadonlyArray<FeaturePluginRelease>,
   loader: FeatureRuntime.FeatureRemoteLoader,
 ) {
-  const database = SqlitePersistence.layerFromPath(filename).pipe(
-    Layer.provide(NodeServices.layer),
-  );
-  const stores = Layer.mergeAll(
-    DomainStore.layer,
-    FeatureStateStore.layer,
-    ProjectStore.layer,
-    ProjectionStore.layer,
-  ).pipe(Layer.provide(Layer.merge(database, NodeCrypto.layer)));
-  const base = Layer.mergeAll(
-    stores,
-    DomainRegistry.layer,
-    TaskRegistry.layer,
-    ThreadPolicyRegistry.layer,
-    Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
-      getEnvironmentId: Effect.succeed(environmentId),
-    }),
-  );
-  const continuations = ThreadPolicyContinuationStore.layer.pipe(
-    Layer.provide(Layer.merge(base, database)),
-    Layer.provide(SecureRandom.layerWebCrypto),
-  );
-  const infrastructure = Layer.merge(base, continuations);
-  const feature = FeatureRuntime.layerFromSelectionWithDomains(
-    { format: 1, plugins: [{ enabled: true, release }] },
+  return policyRuntimeLayer(
+    filename,
+    releases,
     loader,
-  ).pipe(Layer.provideMerge(infrastructure), Layer.provide(SecureRandom.layerWebCrypto));
-  const routing = ThreadPolicyRouting.layer.pipe(Layer.provide(infrastructure));
-  const continuation = ThreadPolicyContinuation.layer.pipe(Layer.provide(infrastructure));
-  return ProviderReplayHarness.layerWithRegistry(
-    { name: "emitted-thread-continuation" },
-    PolicyProviderFixture.layerProvider(providerInstanceId),
-    { databaseLayer: database, runEffectWorker: false, runContinuationWorker: false },
-  ).pipe(
-    Layer.provideMerge(
-      Layer.mergeAll(feature, routing, continuation, PolicyProviderFixture.startedTurnsLayer),
-    ),
-  );
+    PolicyProviderFixture.layerProvider(modelSelection.instanceId),
+  ).pipe(Layer.provideMerge(PolicyProviderFixture.startedTurnsLayer));
 }
-
-const seedProject = Effect.gen(function* () {
-  const sink = yield* EventSink.EventSinkV2;
-  const now = yield* DateTime.now;
-  const commandId = CommandId.make("thread-continuation-proof:create-project");
-  yield* sink.commitProjectCommand({
-    commandId,
-    projectId,
-    commandType: "project.create",
-    acceptedAt: now,
-    event: Result.getOrThrow(
-      planProjectCommand({
-        command: {
-          type: "project.create",
-          commandId,
-          projectId,
-          title: "Thread continuation proof",
-          workspaceRoot: "/fixture",
-        },
-        state: { project: undefined, workspaceOwner: undefined },
-        eventId: EventId.make("thread-continuation-proof:project-created"),
-        now,
-      }),
-    ),
-  });
-});
-
-const seedThread = Effect.fn("ThreadContinuationProof.seedThread")(function* (
-  id: ThreadId,
-  requireApproval = false,
-) {
-  const orchestrator = yield* Orchestrator.OrchestratorV2;
-  yield* orchestrator.dispatch({
-    type: "thread.create",
-    commandId: CommandId.make(`${id}:create`),
-    threadId: id,
-    projectId,
-    createdBy: "user",
-    creationSource: "web",
-    title: "Federated continuation",
-    modelSelection,
-    runtimeMode: "approval-required",
-    interactionMode: "default",
-    branch: null,
-    worktreePath: null,
-    policySelection: requireApproval
-      ? { ...binding, config: { followups: 1, requireApproval: true } }
-      : binding,
-  });
-  yield* orchestrator.dispatch({
-    type: "message.dispatch",
-    commandId: CommandId.make(`${id}:send`),
-    threadId: id,
-    messageId: MessageId.make(`${id}:message`),
-    createdBy: "user",
-    creationSource: "web",
-    text: "Complete this controlled fixture step.",
-    attachments: [],
-    dispatchMode: { type: "start_immediately" },
-  } satisfies OrchestrationV2Command);
-  const projection = yield* orchestrator.getThreadProjection(id);
-  const run = projection.runs[0];
-  if (run === undefined)
-    return yield* new ThreadContinuationProofError({ stage: "seed-run", cause: "Missing run." });
-  return run.id;
-});
 
 const settleRun = Effect.fn("ThreadContinuationProof.settleRun")(function* (
   id: ThreadId,
@@ -231,7 +94,7 @@ const proposeContinuation = Effect.fn("ThreadContinuationProof.proposeContinuati
   const domains = yield* DomainStore.DomainStore;
   const source = yield* ledger.findByRun(id, runId);
   if (source === null)
-    return yield* new ThreadContinuationProofError({
+    return yield* new PluginPolicyProofError({
       stage: "approval-source",
       cause: "Missing observation.",
     });
@@ -240,7 +103,7 @@ const proposeContinuation = Effect.fn("ThreadContinuationProof.proposeContinuati
     workerId: "emitted-continuation-approval",
   });
   if (claim === null)
-    return yield* new ThreadContinuationProofError({
+    return yield* new PluginPolicyProofError({
       stage: "approval-claim",
       cause: "Missing claim.",
     });
@@ -250,10 +113,10 @@ const proposeContinuation = Effect.fn("ThreadContinuationProof.proposeContinuati
   const beforeState = yield* domains.inspect(identity);
   const beforeProjection = yield* orchestrator.getThreadProjection(id);
   yield* orchestrator.processThreadContinuation(claim);
-  const proposals = yield* orchestrator.listThreadPolicyApprovals({ scope }, policyScopes);
+  const proposals = yield* orchestrator.listThreadPolicyApprovals({ scope }, approvalScopes);
   const proposal = proposals.find((entry) => entry.sourceCommandId === source.commandId);
   if (proposal === undefined)
-    return yield* new ThreadContinuationProofError({
+    return yield* new PluginPolicyProofError({
       stage: "approval-capture",
       cause: "Missing proposal.",
     });
@@ -303,7 +166,7 @@ const approveContinuation = Effect.fn("ThreadContinuationProof.approveContinuati
   const before = invocations();
   const accepted = yield* orchestrator.respondThreadPolicyApproval(
     review.response,
-    policyScopes,
+    approvalScopes,
     approvalPrincipal,
   );
   const source = yield* ledger.get(review.source.observation.observationId);
@@ -314,12 +177,12 @@ const approveContinuation = Effect.fn("ThreadContinuationProof.approveContinuati
   const committed = events.find((entry) => entry.commandId === review.source.commandId);
   const replay = yield* orchestrator.respondThreadPolicyApproval(
     review.response,
-    policyScopes,
+    approvalScopes,
     approvalPrincipal,
   );
   const recovered = yield* orchestrator.recoverThreadPolicyApproval(
     review.response,
-    policyScopes,
+    approvalScopes,
     approvalPrincipal,
   );
   const unchanged = yield* domains.inspect(identity);
@@ -393,12 +256,12 @@ const checkThreadContinuationRuntime = Effect.gen(function* () {
       NodeAssert.equal(record?.observation.resultText, "The controlled fixture step is complete.");
     });
     if (record === null)
-      return yield* new ThreadContinuationProofError({
+      return yield* new PluginPolicyProofError({
         stage: "capture",
         cause: "Missing observation.",
       });
     return { runId, stoppedRunId, observationId: record.observation.observationId };
-  }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, release, loader))), Effect.scoped);
+  }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, [release], loader))), Effect.scoped);
 
   yield* Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -423,7 +286,7 @@ const checkThreadContinuationRuntime = Effect.gen(function* () {
   }).pipe(
     Effect.provide(
       Layer.fresh(
-        runtimeLayer(filename, release, async () => {
+        runtimeLayer(filename, [release], async () => {
           throw new Error("The proof intentionally makes continuation code unavailable.");
         }),
       ),
@@ -440,7 +303,7 @@ const checkThreadContinuationRuntime = Effect.gen(function* () {
       workerId: "emitted-continuation-restored",
     });
     if (claim === null)
-      return yield* new ThreadContinuationProofError({ stage: "claim", cause: "Missing claim." });
+      return yield* new PluginPolicyProofError({ stage: "claim", cause: "Missing claim." });
     yield* orchestrator.processThreadContinuation(claim);
     const accepted = yield* ledger.get(source.observationId);
     const projection = yield* orchestrator.getThreadProjection(threadId);
@@ -462,7 +325,7 @@ const checkThreadContinuationRuntime = Effect.gen(function* () {
       NodeAssert.deepStrictEqual(unchanged, domain);
     });
     if (followupRunId === undefined)
-      return yield* new ThreadContinuationProofError({
+      return yield* new PluginPolicyProofError({
         stage: "followup",
         cause: "Missing followup.",
       });
@@ -484,7 +347,7 @@ const checkThreadContinuationRuntime = Effect.gen(function* () {
       NodeAssert.equal(finalProjection.runs.length, 2);
       NodeAssert.deepStrictEqual(final?.state, { routed: 1, continued: 1, completed: 1 });
     });
-  }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, release, loader))), Effect.scoped);
+  }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, [release], loader))), Effect.scoped);
 
   yield* Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -500,7 +363,7 @@ const checkThreadContinuationRuntime = Effect.gen(function* () {
       NodeAssert.deepStrictEqual(state?.state, { routed: 1, continued: 1, completed: 1 });
       NodeAssert.equal(stopped?.status, "cancelled");
     });
-  }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, release, loader))), Effect.scoped);
+  }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, [release], loader))), Effect.scoped);
 
   const invocations: PolicyInvocations = () =>
     remote?.policyInvocations() ?? { routing: -1, continuation: -1 };
@@ -518,17 +381,17 @@ const checkThreadContinuationRuntime = Effect.gen(function* () {
       declined: yield* propose(declinedId),
       stopped: yield* propose(stoppedId),
     };
-  }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, release, loader))), Effect.scoped);
+  }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, [release], loader))), Effect.scoped);
 
   yield* Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const before = invocations();
     const missing = yield* orchestrator
-      .respondThreadPolicyApproval(pending.restored.response, policyScopes, approvalPrincipal)
+      .respondThreadPolicyApproval(pending.restored.response, approvalScopes, approvalPrincipal)
       .pipe(Effect.flip);
     const retained = yield* orchestrator.listThreadPolicyApprovals(
       { scope: pending.restored.scope },
-      policyScopes,
+      approvalScopes,
     );
     const declined = yield* orchestrator.respondThreadPolicyApproval(
       {
@@ -536,7 +399,7 @@ const checkThreadContinuationRuntime = Effect.gen(function* () {
         commandId: CommandId.make(`${pending.declined.source.commandId}:decline`),
         decision: "decline",
       },
-      policyScopes,
+      approvalScopes,
       approvalPrincipal,
     );
     yield* orchestrator.dispatch({
@@ -546,7 +409,7 @@ const checkThreadContinuationRuntime = Effect.gen(function* () {
     });
     const stopped = yield* orchestrator.respondThreadPolicyApproval(
       pending.stopped.response,
-      policyScopes,
+      approvalScopes,
       approvalPrincipal,
     );
     const declinedProjection = yield* orchestrator.getThreadProjection(
@@ -577,7 +440,7 @@ const checkThreadContinuationRuntime = Effect.gen(function* () {
   }).pipe(
     Effect.provide(
       Layer.fresh(
-        runtimeLayer(filename, release, async () => {
+        runtimeLayer(filename, [release], async () => {
           throw new Error("The proof intentionally removes code while approval is pending.");
         }),
       ),
@@ -596,7 +459,7 @@ const checkThreadContinuationRuntime = Effect.gen(function* () {
     });
     const followupRunId = yield* approveContinuation(pending.restored, "continue", invocations);
     if (followupRunId === undefined)
-      return yield* new ThreadContinuationProofError({
+      return yield* new PluginPolicyProofError({
         stage: "approved-followup",
         cause: "Missing followup.",
       });
@@ -616,7 +479,7 @@ const checkThreadContinuationRuntime = Effect.gen(function* () {
       invocations,
     );
     yield* approveContinuation(completion, "complete", invocations);
-  }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, release, loader))), Effect.scoped);
+  }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, [release], loader))), Effect.scoped);
 
   yield* Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -624,7 +487,7 @@ const checkThreadContinuationRuntime = Effect.gen(function* () {
     const before = invocations();
     const recovered = yield* orchestrator.recoverThreadPolicyApproval(
       pending.restored.response,
-      policyScopes,
+      approvalScopes,
       approvalPrincipal,
     );
     const scanned = yield* ThreadPolicyContinuationWorker.processOnce("emitted-approved-reopen");
@@ -639,7 +502,7 @@ const checkThreadContinuationRuntime = Effect.gen(function* () {
       NodeAssert.deepStrictEqual(state?.state, { routed: 1, continued: 1, completed: 1 });
       NodeAssert.deepStrictEqual(invocations(), before);
     });
-  }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, release, loader))), Effect.scoped);
+  }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, [release], loader))), Effect.scoped);
 
   yield* Console.log(
     "Emitted format 14 continuation artifact passed ordinary continuation, approval capture and recovery, missing-code decline and Stop, restored lineage, and SQLite reopen checks. A fixture provider drove terminal events through orchestration without network or model calls.",
