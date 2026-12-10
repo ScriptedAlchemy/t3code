@@ -1,4 +1,3 @@
-import { createInstance } from "@module-federation/runtime";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import {
   decodeUiPluginSelection,
@@ -7,34 +6,26 @@ import {
 } from "@t3tools/plugin-api/ui-release";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 
-import { pluginBrowserEntry } from "./browserEntry";
+import { loadHostRemote } from "./host";
 import { installUiComposition } from "./uiComposition";
-import { uiClientShares } from "./uiShares";
 
 type UiRelease = ReturnType<typeof decodeUiPluginSelection>["plugins"][number]["release"];
-type RemoteLoader = (release: UiRelease, index: number) => Promise<unknown>;
+type RemoteLoader = (release: UiRelease) => Promise<unknown>;
 
 let initialization = 0;
 
-const loadRemoteUi: RemoteLoader = async (release, index) => {
-  const name = `t3_ui_${index}`;
-  const federation = createInstance({
-    name: `t3_web_ui_host_${index}`,
-    remotes: [
-      { name, entry: pluginBrowserEntry(release.artifacts.web.entry, window.location.href) },
-    ],
-    shared: uiClientShares,
-    shareStrategy: "loaded-first",
+const loadRemoteUi: RemoteLoader = (release) =>
+  loadHostRemote({
+    entry: release.artifacts.web.entry,
+    expose: release.artifacts.web.expose,
   });
-  return federation.loadRemote(`${name}/${release.artifacts.web.expose.slice(2)}`);
-};
 
-async function loadUi(release: UiRelease, index: number, loadRemote: RemoteLoader) {
+async function loadUi(release: UiRelease, loadRemote: RemoteLoader) {
   validateUiReleaseCompatibility(release, uiHostCompatibility);
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     const module = await Promise.race([
-      loadRemote(release, index),
+      loadRemote(release),
       new Promise<never>((_, reject) => {
         timeout = setTimeout(() => reject(new Error("UI artifact loading timed out.")), 10_000);
       }),
@@ -55,10 +46,10 @@ export async function initializeFederatedUiPlugins(
   const generation = ++initialization;
   let dispose = () => registry.dispose();
   const loaded = await Promise.all(
-    selection.plugins.map(async ({ enabled, release }, index) => {
+    selection.plugins.map(async ({ enabled, release }) => {
       if (!enabled) return { release };
       try {
-        return { release, module: await loadUi(release, index, loadRemote) };
+        return { release, module: await loadUi(release, loadRemote) };
       } catch (error) {
         return { release, error };
       }

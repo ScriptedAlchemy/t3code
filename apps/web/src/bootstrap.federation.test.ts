@@ -3,19 +3,17 @@ import { describe, expect, it, vi } from "vite-plus/test";
 type CatalogEntry = [driver: string, label: string];
 
 const mocks = vi.hoisted(() => ({
-  loadRemote: vi.fn<() => Promise<unknown>>(),
+  loadHostRemote: vi.fn<() => Promise<unknown>>(),
   mainCatalog: vi.fn<(catalog: CatalogEntry[]) => void>(),
   showBootError: vi.fn(),
 }));
 
-vi.mock("@module-federation/runtime", () => ({
-  createInstance: () => ({ loadRemote: mocks.loadRemote }),
-}));
+vi.mock("./federation/host", () => ({ loadHostRemote: mocks.loadHostRemote }));
 vi.mock("./lib/bootError", () => ({ showBootError: mocks.showBootError }));
 
 async function setup() {
   vi.resetModules();
-  mocks.loadRemote.mockReset();
+  mocks.loadHostRemote.mockReset();
   mocks.mainCatalog.mockClear();
   mocks.showBootError.mockClear();
   vi.doMock("./main", async () => {
@@ -80,7 +78,7 @@ describe("federated provider bootstrap", () => {
         plugins: [{ enabled: true, release }],
       }),
     );
-    mocks.loadRemote.mockImplementation(() => {
+    mocks.loadHostRemote.mockImplementation(() => {
       started.resolve();
       return remote.promise;
     });
@@ -108,7 +106,7 @@ describe("federated provider bootstrap", () => {
     const { boot } = await import("./bootstrap");
     await boot;
 
-    expect(mocks.loadRemote).not.toHaveBeenCalled();
+    expect(mocks.loadHostRemote).not.toHaveBeenCalled();
     expect(mocks.mainCatalog).toHaveBeenCalledExactlyOnceWith(harness.original);
     expect(harness.clients.getProviderClient("cursor")?.label).toBe("Grok Build");
   });
