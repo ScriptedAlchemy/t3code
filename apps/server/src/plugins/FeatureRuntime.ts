@@ -511,7 +511,10 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             })
             .pipe(Scope.provide(scope));
           yield* domainServices.tasks
-            .register({ ...registration, isCurrent: () => ready && registration.isCurrent() })
+            .register(
+              { ...registration, isCurrent: () => ready && registration.isCurrent() },
+              serviceBindings,
+            )
             .pipe(Scope.provide(scope));
         }
       }
