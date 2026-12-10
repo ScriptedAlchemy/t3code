@@ -27,6 +27,7 @@ import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderL
 import { FixtureDriver } from "@t3tools/provider-fixture/server";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import { defineSecretProviderDriver } from "@t3tools/secret-provider-core/server/driver";
 import { onePasswordRelease } from "@t3tools/secret-provider-onepassword/release";
 import { definition } from "@t3tools/secret-provider-onepassword/shared/definition";
 import * as HostProcess from "@t3tools/shared/HostProcess";
@@ -51,6 +52,8 @@ import * as SessionStore from "../src/auth/SessionStore.ts";
 import * as ServerConfig from "../src/config.ts";
 import * as Threads from "../src/orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
+import { loadNodePluginArtifact } from "../src/plugins/nodeArtifact.ts";
+import { secretProviderNodeShares } from "../src/plugins/secretProviderShares.ts";
 import * as ManagedPolicy from "../src/policy/ManagedPolicy.ts";
 import * as ModelManifest from "../src/provider/ModelManifest.ts";
 import * as Instances from "../src/provider/ProviderInstanceRegistry.ts";
@@ -60,6 +63,17 @@ import * as Approved from "../src/secrets/ApprovedSecretUse.ts";
 import * as SecretCheck from "../src/secrets/SecretCheck.ts";
 import * as Catalog from "../src/secrets/SecretProviderCatalog.ts";
 import * as ServerSettings from "../src/serverSettings.ts";
+
+class OnePasswordFederationProofError extends Schema.TaggedError<OnePasswordFederationProofError>()(
+  "OnePasswordFederationProofError",
+  { cause: Schema.Defect() },
+) {}
+
+const check = (assertion: () => void) =>
+  Effect.try({
+    try: assertion,
+    catch: (cause) => new OnePasswordFederationProofError({ cause }),
+  });
 
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeArgv = Schema.decodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
@@ -305,6 +319,24 @@ const checkFederatedOnePassword = Effect.gen(function* () {
   const incompatible = yield* acquireSecretFixtureArtifacts();
   const missingEntry = new URL("missing/mf-manifest.json", artifact.entry).href;
   const release = onePasswordRelease(artifact.entry);
+  const loaded = yield* Effect.tryPromise({
+    try: () =>
+      loadNodePluginArtifact(
+        {
+          pluginId: release.pluginId,
+          releaseId: release.releaseId,
+          artifact: release.artifacts.node,
+        },
+        secretProviderNodeShares,
+      ),
+    catch: (cause) => new OnePasswordFederationProofError({ cause }),
+  });
+  const { runtimeIdentity } =
+    loaded as typeof import("../../../packages/secret-provider-onepassword/src/server.ts");
+  yield* check(() => {
+    NodeAssert.equal(runtimeIdentity.effectGen, Effect.gen);
+    NodeAssert.equal(runtimeIdentity.defineSecretProviderDriver, defineSecretProviderDriver);
+  });
 
   const presentation = yield* Effect.gen(function* () {
     const settings = yield* ServerSettings.ServerSettingsService;
