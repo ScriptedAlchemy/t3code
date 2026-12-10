@@ -34,13 +34,14 @@ export function PluginPageSurface({
   scope,
 }: {
   id: string | undefined;
-  scope: PluginPageScope;
+  scope: PluginPageScope & { readonly resultKey?: string };
   kind: RegisteredPluginPage["kind"];
 }) {
   const registry = getUiComposition();
   const navigate = useNavigate();
   const router = useRouter();
   const href = useLocation({ select: (location) => location.href });
+  const { resultKey, ...pageScope } = scope;
   const page = usePluginPages().find((entry) => entry.id === id && entry.kind === kind);
   if (!page)
     return (
@@ -58,7 +59,7 @@ export function PluginPageSurface({
       return false;
     const target = activePages.find((entry) => entry.id === qualifiedPageId);
     if (!target) return false;
-    await navigate(pluginPageLink(target, scope));
+    await navigate(pluginPageLink(target, pageScope));
     return true;
   };
   return (
@@ -68,9 +69,18 @@ export function PluginPageSurface({
     >
       <Suspense>
         {page.kind === "settings.page" ? (
-          <PluginSettingsPage page={page} scope={scope} openPluginView={openPluginView} />
+          <PluginSettingsPage
+            page={page}
+            scope={pageScope}
+            openPluginView={openPluginView}
+            {...(resultKey && { resultKey })}
+          />
         ) : (
-          <page.Component scope={scope} openPluginView={openPluginView} />
+          <page.Component
+            scope={pageScope}
+            openPluginView={openPluginView}
+            {...(resultKey && { resultKey })}
+          />
         )}
       </Suspense>
     </PageBoundary>

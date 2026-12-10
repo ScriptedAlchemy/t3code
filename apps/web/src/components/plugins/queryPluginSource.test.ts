@@ -65,8 +65,9 @@ describe("extension search source", () => {
     await expect(
       queryPluginSource(
         async ({ signal }) => {
-          expect(signal).toBe(controller.signal);
+          expect(signal.aborted).toBe(false);
           controller.abort();
+          expect(signal.aborted).toBe(true);
           return { results: [row("late")] };
         },
         "q",

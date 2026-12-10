@@ -77,6 +77,7 @@ export interface RegisteredPullRequestCodeView {
 
 export interface RegisteredPluginPage {
   readonly id: string;
+  readonly pluginId: string;
   readonly instanceId: number;
   readonly kind: "navigation.page" | "settings.page";
   readonly title: string;
@@ -88,6 +89,7 @@ export interface RegisteredPluginPage {
 export interface RegisteredPluginSearch {
   readonly id: string;
   readonly instanceId: number;
+  readonly identity: FeaturePluginIdentity;
   readonly search: PluginSearch;
 }
 
@@ -319,6 +321,11 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
           Object.freeze({
             id: entry.id,
             instanceId: registration.instanceId,
+            identity: {
+              pluginId: entry.release.pluginId,
+              releaseId: entry.release.releaseId,
+              hostApiVersion: entry.release.hostApiVersion,
+            },
             search: contribution.search,
           }),
         );
@@ -332,6 +339,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
             id: entry.id,
             instanceId: registration.instanceId,
             kind: contribution.kind,
+            pluginId: entry.release.pluginId,
             title: declaration.title,
             fields: freezeContextData(
               structuredClone(
@@ -682,3 +690,4 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
     },
   });
 }
+import type { FeaturePluginIdentity } from "./feature.ts";
