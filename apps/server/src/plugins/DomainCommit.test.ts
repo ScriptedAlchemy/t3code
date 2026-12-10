@@ -1263,6 +1263,82 @@ describe("mutable domain state migrations", () => {
 });
 
 describe("durable domain tasks", () => {
+  it.effect("commits a coalescing task and queues its successor in the same group", () =>
+    Effect.gen(function* () {
+      const commits = yield* DomainCommit.DomainCommit;
+      const registry = yield* TaskRegistry.TaskRegistry;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const original = domain();
+      const policy = { ...taskDeclaration, coalescing: "latest" as const };
+      yield* registry.register(
+        yield* register({
+          ...original,
+          declaration: { ...original.declaration, tasks: [policy] },
+          commands: original.commands.map((handler) => ({
+            ...handler,
+            decide: (input) =>
+              Result.map(handler.decide(input), (plan) => ({
+                ...plan,
+                jobs: plan.jobs.map((job) => ({ ...job, coalescingKey: "counter" })),
+              })),
+          })),
+          tasks: [
+            defineFeatureTask({
+              ...policy,
+              payload: Schema.Struct({ text: Schema.String }),
+              error: Schema.Never,
+              run: ({ text }) =>
+                Effect.gen(function* () {
+                  const task = yield* FeatureTaskContext;
+                  const plan = completionPlan(task.snapshot, text);
+                  return text === "Follow-on"
+                    ? plan
+                    : {
+                        ...plan,
+                        jobs: [
+                          {
+                            localId: policy.localId,
+                            version: policy.version,
+                            key: task.allocatedIds[0]!,
+                            serializationKey: "counter-maintenance",
+                            coalescingKey: "counter",
+                            payload: { text: "Follow-on" },
+                          },
+                        ],
+                      };
+                }),
+            }),
+          ],
+        }),
+      );
+      yield* seedThreads;
+      yield* commits.execute(command("older"), principal);
+      yield* commits.execute(command("newer"), principal);
+      const [older] = yield* outbox.listByCommandId(CommandId.make("older"));
+      const [newer] = yield* outbox.listByCommandId(CommandId.make("newer"));
+      expect(older?.status).toBe("cancelled");
+      expect(yield* worker.drain()).toBe(2);
+      expect(Option.getOrThrow(yield* outbox.get(newer!.id)).status).toBe("succeeded");
+      expect(yield* commits.snapshot({ pluginId, domainId, scope })).toMatchObject({
+        revision: 4,
+        state: { count: 4 },
+      });
+    }).pipe(
+      Effect.provide(
+        EffectWorker.layerWithTasksAndOptions().pipe(
+          Layer.provide(
+            Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
+              execute: () => Effect.void,
+            }),
+          ),
+        ),
+      ),
+      Effect.provide(testLayer()),
+      Effect.scoped,
+    ),
+  );
+
   it.effect(
     "cancels obsolete source revisions before execution and atomically refuses a stale in-flight result",
     () =>

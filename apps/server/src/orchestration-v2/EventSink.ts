@@ -2289,10 +2289,10 @@ const layerBase: Layer.Layer<
             input.taskClaim?.taskId,
           );
           const receipt = yield* featureDomains.persist(input.write, coreSequence);
-          yield* effectOutbox.enqueue(input.effects);
           if (fence !== undefined && !(yield* effectOutbox.succeedFenced(fence))) {
             return yield* new DomainStore.DomainError({ operation: "commit", reason: "stale" });
           }
+          yield* effectOutbox.enqueue(input.effects);
           if (!input.isCurrent()) {
             return yield* new DomainStore.DomainError({ operation: "commit", reason: "stale" });
           }
