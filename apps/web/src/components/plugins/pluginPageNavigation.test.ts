@@ -5,6 +5,10 @@ import {
   createRouter,
 } from "@tanstack/react-router";
 import { describe, expect, it } from "vite-plus/test";
+import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
+import type { PluginSearchQuery, PluginSearchResult } from "@t3tools/plugin-api/ui";
+import * as Schema from "effect/Schema";
+import { queryPluginSource } from "./queryPluginSource";
 import { pluginPageLink, validatePluginPageSearch } from "./pluginPageNavigation";
 
 describe("plugin page navigation", () => {
@@ -59,5 +63,82 @@ describe("plugin page navigation", () => {
     expect(
       validatePluginPageSearch({ environmentId: "work", projectId: "x".repeat(257), threadId: [] }),
     ).toEqual({ environmentId: "work" });
+  });
+
+  it("navigates independently queried matches to distinct validated keys on the same page", async () => {
+    const lookup = defineFeatureOperation({
+      localId: "lookup",
+      version: "1",
+      scope: "thread",
+      access: "read",
+      input: Schema.String,
+      output: Schema.Array(Schema.String),
+      error: Schema.String,
+    });
+    const results: PluginSearchResult[] = [];
+    let escaped: PluginSearchQuery | undefined;
+    const scope = validatePluginPageSearch({
+      environmentId: "linked",
+      projectId: "project",
+      threadId: "thread",
+    });
+    const destinationPage = "tools/catalog/search";
+    const backend = async (query: string) =>
+      query === "two" ? ["symbol:alpha", "symbol:beta", "../wrong"] : [];
+    await queryPluginSource(
+      async ({ query, invoke, scope: owned }) => {
+        expect(owned).toEqual(scope);
+        escaped = invoke;
+        const output = await invoke(lookup, query);
+        return {
+          results: output.ok
+            ? output.value.map((resultKey) => ({
+                id: resultKey,
+                title: resultKey,
+                destination: { pageId: destinationPage, resultKey },
+              }))
+            : [],
+        };
+      },
+      "two",
+      scope,
+      new AbortController().signal,
+      (page) => results.push(...page),
+      async (operation, query, signal) => {
+        expect(operation).toBe(lookup);
+        expect(signal.aborted).toBe(false);
+        const value = await backend(String(query));
+        const decode = Schema.decodeSync(operation.output);
+        return { ok: true, value: decode(value) };
+      },
+    );
+    expect(await escaped?.(lookup, "two")).toMatchObject({ ok: false, code: "cancelled" });
+    const root = createRootRoute();
+    const router = createRouter({
+      routeTree: root.addChildren([
+        createRoute({
+          getParentRoute: () => root,
+          path: "extensions/$",
+          validateSearch: validatePluginPageSearch,
+        }),
+      ]),
+      history: createMemoryHistory(),
+    });
+    const visited = [];
+    for (const match of results) {
+      if (!match.destination) throw new Error("Expected a semantic destination");
+      await router.navigate(
+        pluginPageLink(
+          { id: match.destination.pageId, kind: "navigation.page" },
+          scope,
+          match.destination.resultKey,
+        ),
+      );
+      visited.push(router.state.location.search);
+    }
+    expect(visited).toEqual([
+      { ...scope, resultKey: "symbol:alpha" },
+      { ...scope, resultKey: "symbol:beta" },
+    ]);
   });
 });

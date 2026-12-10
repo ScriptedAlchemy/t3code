@@ -95,6 +95,8 @@ export {
 } from "./browser.ts";
 
 import type { FeatureServiceImplementation } from "./featureServices.ts";
+import type { FeatureOperation } from "./feature.ts";
+import type { FeatureResult } from "./featureClient.ts";
 import type {
   EnvironmentId,
   ExtensionSettingValue,
@@ -211,15 +213,26 @@ export interface PluginPageSettings {
 export interface PluginPageProps {
   readonly settings?: PluginPageSettings;
   readonly scope: PluginPageScope;
+  readonly resultKey?: string;
   /** Opens another active view in this scope. Returns false after revocation or for unknown IDs. */
   readonly openPluginView: (qualifiedPageId: string) => Promise<boolean>;
 }
 
-export interface PluginSearchResult {
+export type PluginSearchResult = {
   readonly id: string;
   readonly title: string;
-  readonly pageId: string;
-}
+} & (
+  | { readonly pageId: string; readonly destination?: never }
+  | {
+      readonly pageId?: never;
+      readonly destination: { readonly pageId: string; readonly resultKey: string };
+    }
+);
+
+export type PluginSearchQuery = <Input, Output, Error>(
+  operation: FeatureOperation<Input, Output, Error>,
+  input: Input,
+) => Promise<FeatureResult<Output, Error>>;
 
 export interface PluginSearchRequest {
   readonly query: string;
@@ -227,6 +240,7 @@ export interface PluginSearchRequest {
   readonly cursor?: string;
   readonly limit: number;
   readonly signal: AbortSignal;
+  readonly invoke: PluginSearchQuery;
 }
 
 export interface PluginSearchPage {

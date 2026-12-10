@@ -29,6 +29,7 @@ import { useLayoutEffect, useState } from "react";
 
 import { isWebUrl } from "~/browser/webUrl";
 import { useComposerDraftStore, type DraftId } from "~/composerDraftStore";
+import { HostFeatureClientProvider } from "~/federation/featureClient";
 import { getUiComposition } from "~/federation/uiComposition";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { randomUUID } from "~/lib/utils";
@@ -384,12 +385,14 @@ function WorkspacePanelInstance(props: {
         resourceAllowed,
       }}
     >
-      <WorkspacePanelSurface
-        registry={getUiComposition()}
-        contributionId={props.contributionId}
-        panelProps={panelProps}
-        fallback={<PanelUnavailable />}
-      />
+      <HostFeatureClientProvider scope={scope}>
+        <WorkspacePanelSurface
+          registry={getUiComposition()}
+          contributionId={props.contributionId}
+          panelProps={panelProps}
+          fallback={<PanelUnavailable />}
+        />
+      </HostFeatureClientProvider>
     </WorkspaceHostContext>
   );
 }

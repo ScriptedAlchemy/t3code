@@ -17,14 +17,17 @@ import { FeatureState } from "@t3tools/plugin-api/feature-state";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
-import * as Scope from "effect/Scope";
+import * as Schema from "effect/Schema";
 import * as PartitionedSemaphore from "effect/PartitionedSemaphore";
+import * as Scope from "effect/Scope";
+import type { RpcSession } from "@t3tools/client-runtime/rpc";
 
 /** The client lifetime a web service is bound to. */
 export interface WebServiceOwner {
   readonly environmentId: EnvironmentId;
   readonly projectId: ProjectId | null;
   readonly threadId: ThreadId | null;
+  readonly session?: RpcSession;
 }
 
 export interface WebServicePlanEntry {
@@ -49,6 +52,13 @@ interface ActivatedWebService {
   readonly services: ReadonlyMap<string, ActivatedWebServiceHandle>;
 }
 
+class WebServiceHandlerError extends Schema.TaggedError<
+  WebServiceHandlerError,
+  { readonly brand: unique symbol }
+>()("WebServiceHandlerError", { cause: Schema.Defect() }) {}
+
+const isFeatureServiceError = Schema.is(FeatureServiceError);
+
 export interface ScopedWebServices {
   readonly owner: WebServiceOwner;
   readonly activations: ReadonlyMap<string, ActivatedWebService>;
@@ -64,15 +74,13 @@ export interface WebServiceContainer {
   readonly bind: (scoped: ScopedWebServices, pluginId: string) => FeatureServices["Service"];
   /** Releases an acquired owner and runs provider finalizers in reverse order. Resolves when they finish. */
   readonly release: (scoped: ScopedWebServices) => Promise<void>;
+  readonly retain: (owner: WebServiceOwner) => () => void;
   readonly forOwner: (owner: WebServiceOwner) => ScopedWebServices | undefined;
   /** Every owner that is currently acquired. */
   readonly acquired: () => ReadonlyArray<ScopedWebServices>;
   /** Releases every acquired owner. Plugin unload calls this so no provider outlives its release. */
   readonly dispose: () => Promise<void>;
 }
-
-const ownerKey = (owner: WebServiceOwner) =>
-  JSON.stringify([owner.environmentId, owner.projectId, owner.threadId]);
 
 function scopeFor(token: FeatureServiceToken, owner: WebServiceOwner): FeatureServiceScope | null {
   switch (token.scope) {
@@ -107,6 +115,14 @@ export function createWebServiceContainer(input: {
   readonly implementations: ReadonlyMap<string, ReadonlyArray<FeatureServiceImplementation>>;
   readonly releaseIds: ReadonlyMap<string, string>;
 }): WebServiceContainer {
+  const sessionIds = new WeakMap<RpcSession, number>();
+  let nextSessionId = 0;
+  const ownerKey = (owner: WebServiceOwner) => {
+    const session = owner.session;
+    let id = session === undefined ? undefined : sessionIds.get(session);
+    if (session !== undefined && id === undefined) sessionIds.set(session, (id = nextSessionId++));
+    return JSON.stringify([owner.environmentId, owner.projectId, owner.threadId, id]);
+  };
   const plan = planFeatureDependencies(input.definitions, input.loaded, "web");
   const planned = new Map(plan.plugins.map((entry) => [entry.pluginId, entry]));
   const exposedPlan: WebServicePlan = Object.freeze({
@@ -147,6 +163,9 @@ export function createWebServiceContainer(input: {
           (entry.scoped === current || entry.leases.has(current))
         );
       };
+      const decodeInput = Schema.decodeUnknownEffect(service.definition.input);
+      const encodeOutput = Schema.encodeEffect(service.definition.output);
+      const encodeError = Schema.encodeEffect(service.definition.error);
       return Object.freeze({
         status: "bound" as const,
         provider: Object.freeze({ pluginId: identity.pluginId, releaseId: provider.releaseId }),
@@ -157,19 +176,39 @@ export function createWebServiceContainer(input: {
             return yield* new FeatureServiceError({ reason: "unavailable" });
           const narrowed = scopeFor(binding.token, current.owner);
           if (narrowed === null) return yield* new FeatureServiceError({ reason: "incompatible" });
-          // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- A remote handler failure is wrapped at this boundary.
-          return yield* Effect.suspend(() => service.handle(value)).pipe(
+          const decoded = yield* decodeInput(value).pipe(
+            Effect.mapError(() => new FeatureServiceError({ reason: "invalid-input" })),
+          );
+          if (!isCurrent()) return yield* new FeatureServiceError({ reason: "unavailable" });
+          // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The provider's declared error is encoded at this boundary.
+          const result = yield* Effect.suspend(() => service.handle(decoded)).pipe(
+            Effect.mapError((cause) => new WebServiceHandlerError({ cause })),
             Effect.provideService(FeatureServiceInvocation, {
               scope: narrowed,
               principal: invocation.principal,
               pluginId: identity.pluginId,
               consumerPluginId: pluginId,
             }),
-            Effect.mapError(
-              (cause) => new FeatureServiceError({ reason: "provider-error", encodedError: cause }),
-            ),
+            Effect.catchTags({
+              WebServiceHandlerError: ({ cause }) =>
+                isFeatureServiceError(cause)
+                  ? Effect.fail(cause)
+                  : encodeError(cause).pipe(
+                      Effect.mapError(() => new FeatureServiceError({ reason: "internal" })),
+                      Effect.flatMap((encodedError) =>
+                        Effect.fail(
+                          new FeatureServiceError({ reason: "provider-error", encodedError }),
+                        ),
+                      ),
+                    ),
+            }),
             Effect.scoped,
           );
+          const encoded = yield* encodeOutput(result).pipe(
+            Effect.mapError(() => new FeatureServiceError({ reason: "invalid-output" })),
+          );
+          if (!isCurrent()) return yield* new FeatureServiceError({ reason: "unavailable" });
+          return encoded;
         }),
       });
     }),
@@ -246,8 +285,45 @@ export function createWebServiceContainer(input: {
   const acquired: WebServiceContainer["acquired"] = () =>
     [...live.values()].map(({ scoped }) => scoped);
 
+  const leases = new Map<
+    string,
+    { count: number; controller: AbortController; scoped?: ScopedWebServices }
+  >();
+  const retain: WebServiceContainer["retain"] = (owner) => {
+    const key = ownerKey(owner);
+    let lease = leases.get(key);
+    if (lease === undefined) {
+      lease = { count: 0, controller: new AbortController() };
+      leases.set(key, lease);
+      const record = lease;
+      void Effect.runPromiseExit(
+        acquire(owner).pipe(
+          Effect.tap((scoped) =>
+            Effect.sync(() => {
+              record.scoped = scoped;
+            }),
+          ),
+        ),
+        { signal: record.controller.signal },
+      );
+    }
+    const held = lease;
+    held.count++;
+    let released = false;
+    return () => {
+      if (released) return;
+      released = true;
+      if (leases.get(key) !== held || --held.count > 0) return;
+      leases.delete(key);
+      held.controller.abort();
+      if (held.scoped !== undefined) void release(held.scoped);
+    };
+  };
+
   const dispose: WebServiceContainer["dispose"] = async () => {
     disposed = true;
+    for (const lease of leases.values()) lease.controller.abort();
+    leases.clear();
     const closeables = [...opening, ...[...live.values()].map((entry) => entry.closeable)];
     live.clear();
     await Promise.all(
@@ -256,5 +332,14 @@ export function createWebServiceContainer(input: {
   };
 
   const forOwner = (owner: WebServiceOwner) => live.get(ownerKey(owner))?.scoped;
-  return Object.freeze({ plan: exposedPlan, acquire, bind, release, forOwner, acquired, dispose });
+  return Object.freeze({
+    plan: exposedPlan,
+    acquire,
+    bind,
+    release,
+    retain,
+    forOwner,
+    acquired,
+    dispose,
+  });
 }

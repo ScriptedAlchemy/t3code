@@ -237,6 +237,7 @@
       "entry": [
         "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer,scoringClient,scoringServer,contextNotesServer,contextPolicyServer,threadPolicyClient,contextCodecClient}.{ts,tsx}!",
         "src/webServiceViews.tsx!",
+        "src/searchFixture.tsx!",
       ],
       "ignoreIssues": {
         "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer,scoringClient,scoringServer,contextNotesServer,contextPolicyServer,threadPolicyClient,contextCodecClient}.{ts,tsx}": [

@@ -9,9 +9,10 @@ import {
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
-import * as Schema from "effect/Schema";
-import * as Deferred from "effect/Deferred";
 import * as Fiber from "effect/Fiber";
+import * as Deferred from "effect/Deferred";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 
 import {
   createWebServiceContainer,
@@ -24,9 +25,9 @@ const threadLabel = defineFeatureService({
   version: "1",
   scope: "thread",
   target: "web",
-  input: Schema.String,
-  output: Schema.Struct({ label: Schema.String, threadId: ThreadId }),
-  error: Schema.Struct({ reason: Schema.Literal("empty") }),
+  input: Schema.NumberFromString,
+  output: Schema.Struct({ next: Schema.NumberFromString, threadId: ThreadId }),
+  error: Schema.NumberFromString,
 });
 const token = {
   id: threadLabel.id,
@@ -35,7 +36,7 @@ const token = {
   target: threadLabel.target,
 };
 
-function fixture(wait: Effect.Effect<void> = Effect.void) {
+function fixture(onAcquire: Effect.Effect<void, never, Scope.Scope> = Effect.void) {
   const events: string[] = [];
   const provider = implementFeatureService({
     localId: "label",
@@ -43,14 +44,15 @@ function fixture(wait: Effect.Effect<void> = Effect.void) {
     acquire: Effect.gen(function* () {
       events.push("acquire");
       yield* Effect.addFinalizer(() => Effect.sync(() => events.push("dispose")));
-      yield* wait;
-      return (text: string) =>
+      yield* onAcquire;
+      return (value: number) =>
         Effect.gen(function* () {
           const invocation = yield* FeatureServiceInvocation;
           if (invocation.scope.type !== "thread")
             return yield* new FeatureServiceError({ reason: "incompatible" });
           events.push("call");
-          return { label: "Thread: " + text, threadId: invocation.scope.threadId };
+          if (value === 0) return yield* Effect.fail(42);
+          return { next: value + 1, threadId: invocation.scope.threadId };
         });
     }),
   });
@@ -76,11 +78,11 @@ const owner = (threadId: string): WebServiceOwner => ({
 });
 
 // A consumer resolves through the public SDK and invokes inside a scope, exactly as a mounted contribution does.
-const invokeAs = (scoped: ScopedWebServices) =>
+const invokeAs = (scoped: ScopedWebServices, value = 41) =>
   Effect.gen(function* () {
     const binding = yield* resolveFeatureService("label", threadLabel);
     if (binding.status !== "bound") return binding.status;
-    return yield* binding.invoke("hello").pipe(
+    return yield* binding.invoke(value).pipe(
       Effect.provideService(FeatureServiceInvocation, {
         scope: {
           type: "thread",
@@ -105,7 +107,7 @@ it.effect(
       const { events, container } = fixture();
       const scoped = yield* container.acquire(owner("thread-a"));
       const result = yield* invokeAs(scoped).pipe(consumer(scoped, container));
-      expect(result).toEqual({ label: "Thread: hello", threadId: "thread-a" });
+      expect(result).toEqual({ next: 42, threadId: "thread-a" });
       expect(events).toEqual(["acquire", "call"]);
       yield* Effect.promise(() => container.release(scoped));
       expect(events).toEqual(["acquire", "call", "dispose"]);
@@ -122,9 +124,39 @@ it.effect(
       yield* Effect.promise(() => container.release(first));
       const second = yield* container.acquire(owner("thread-b"));
       const result = yield* invokeAs(second).pipe(consumer(second, container));
-      expect(result).toEqual({ label: "Thread: hello", threadId: "thread-b" });
+      expect(result).toEqual({ next: 42, threadId: "thread-b" });
       expect(events).toEqual(["acquire", "call", "dispose", "acquire", "call"]);
     }),
+);
+
+it.effect("returns encoded provider errors through the consumer codec", () =>
+  Effect.gen(function* () {
+    const { container } = fixture();
+    const scoped = yield* container.acquire(owner("thread-a"));
+    expect(yield* invokeAs(scoped, 0).pipe(consumer(scoped, container), Effect.flip)).toBe(42);
+    yield* Effect.promise(() => container.release(scoped));
+  }),
+);
+
+it.effect("interrupts the factory only when its last mounted owner leaves", () =>
+  Effect.gen(function* () {
+    const entered = yield* Deferred.make<void>();
+    const finalized = yield* Deferred.make<void>();
+    const { container } = fixture(
+      Effect.addFinalizer(() => Deferred.succeed(finalized, undefined)).pipe(
+        Effect.andThen(Deferred.succeed(entered, undefined)),
+        Effect.andThen(Effect.never),
+      ),
+    );
+    const first = container.retain(owner("thread-a"));
+    const second = container.retain(owner("thread-a"));
+    yield* Deferred.await(entered);
+    first();
+    expect(yield* Deferred.isDone(finalized)).toBe(false);
+    second();
+    yield* Deferred.await(finalized);
+    expect(container.acquired()).toEqual([]);
+  }),
 );
 
 it.effect("leases one provider instance across concurrent views until the last view leaves", () =>

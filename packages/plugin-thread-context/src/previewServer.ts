@@ -28,6 +28,7 @@ class PeekabooCaptureError extends Schema.TaggedError<PeekabooCaptureError>()(
 ) {}
 
 let captures = 0;
+let fixtureReceipt: string | undefined;
 let clicks = 0;
 let peekabooWindow: PeekabooWindow | undefined;
 
@@ -48,9 +49,10 @@ const preview = {
       if (
         input.target.executionHostId !== "fixture-host" ||
         input.target.targetId !== "fixture-screen" ||
-        input.receipt !== "fixture-observation:" + captures
+        input.receipt !== fixtureReceipt
       )
         return yield* new PeekabooCaptureError({ cause: "Unavailable fixture observation" });
+      fixtureReceipt = undefined;
       clicks++;
       return;
     }
@@ -82,13 +84,15 @@ const preview = {
         capturedAt: DateTime.formatIso(yield* DateTime.now),
       };
     }
+    const receipt =
+      input.purpose === "agent" ? (fixtureReceipt = "fixture-observation:" + captures) : undefined;
     return {
       bytes: image.slice(),
       contentType: "image/png" as const,
       width: 640,
       height: 360,
       capturedAt: DateTime.formatIso(yield* DateTime.now),
-      receipt: "fixture-observation:" + captures,
+      ...(receipt === undefined ? {} : { receipt }),
       geometry: {
         coordinateSystem: "viewport" as const,
         origin: { x: 0, y: 0 },
