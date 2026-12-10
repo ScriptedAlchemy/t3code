@@ -33,7 +33,7 @@ export const UiContributionDeclaration = Schema.Union([
   }),
   Schema.Struct({
     ...orderFields,
-    kind: Schema.Literals(["toolbar", "decorator", "browser.toolbar"]),
+    kind: Schema.Literals(["toolbar", "decorator", "browser.toolbar", "composer.editor"]),
   }),
   Schema.Struct({
     ...orderFields,
@@ -72,6 +72,7 @@ export const UiPluginSelection = Schema.Struct({
   format: Schema.Literal(1),
   plugins: Schema.Array(Schema.Struct({ enabled: Schema.Boolean, release: UiPluginRelease })),
   selectedReplacement: Schema.optionalKey(ContributionId),
+  selectedEditor: Schema.optionalKey(ContributionId),
 });
 export type UiPluginSelection = typeof UiPluginSelection.Type;
 

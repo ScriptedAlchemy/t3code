@@ -69,6 +69,24 @@ const policyRelease = () =>
   });
 
 describe("composer UI composition registry", () => {
+  it("mounts only the selected editor and restores the original after failure or removal", () => {
+    const first = release({
+      contributions: [{ localId: "text", kind: "composer.editor", order: 0 }],
+    });
+    const other = { ...first, pluginId: "example/other" };
+    const id = "example/action/text";
+    const registry = createComposerUiRegistry({ ...selection([first, other]), selectedEditor: id });
+    registry.register(other, moduleFor(other));
+    expect(registry.getSnapshot().editor).toBeNull();
+    const remove = registry.register(first, moduleFor(first));
+    expect(registry.getSnapshot().editor?.id).toBe(id);
+    registry.reportRenderFailure(id, new Error("editor failed"));
+    expect(registry.getSnapshot().editor).toBeNull();
+    remove();
+    registry.register(first, moduleFor(first))();
+    expect(registry.getSnapshot().editor).toBeNull();
+  });
+
   it("resolves constraints before activation and keeps ordering independent of load completion", () => {
     const first = release({
       pluginId: "example/a",
