@@ -97,6 +97,16 @@ describe("provider ownership", () => {
     expect(planProviderOwnership(selection([replacement]), [], [grokDriver])).toEqual([
       { pluginId: BUILT_IN_PROVIDER_PLUGIN_ID, localId: "grok", driverKind: grokDriver },
     ]);
+    const retained = {
+      pluginId: BUILT_IN_PROVIDER_PLUGIN_ID,
+      localId: "grok",
+      driverKind: grokDriver,
+      secretFields: ["replacementCredential"],
+    };
+    expect(planProviderOwnership(selection([replacement]), [retained], [grokDriver])).toEqual([
+      retained,
+    ]);
+    expect(planProviderOwnership(selection([]), [retained], [grokDriver])).toEqual([retained]);
   });
 
   it("rejects claims to built-in IDs and spoofed built-in local identities", () => {
