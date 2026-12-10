@@ -21790,5 +21790,6 @@
   "1931bc876b7377f1": "Field",
   "5183108833b08ea1": "Browser host",
   "cb44d2034b41e74d": "Allow vault prompts on the connected server",
-  "04f856d8f2621c4c": "Remove extension context before answering this question."
+  "04f856d8f2621c4c": "Remove extension context before answering this question.",
+  "558a5467eef0a94e": "提供给请求指令的插件的指令（可选）"
 }

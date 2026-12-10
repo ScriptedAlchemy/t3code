@@ -2,6 +2,8 @@ import { assert, it } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
+  type OrchestrationV2ThreadShell,
+  type OrchestrationV2ProjectedTurnItem,
   ProjectId,
   ProviderInstanceId,
   TextGenerationError,
@@ -25,6 +27,9 @@ import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
@@ -111,6 +116,7 @@ it.effect(
   "uses the exact configured HTTP model with only supplied evidence and structured output",
   () =>
     Effect.gen(function* () {
+      let inherits = false;
       const upstream = vi.fn<typeof fetch>(async (url, init) => {
         assert.equal(String(url), "https://generation.test/v1/chat/completions");
         assert.equal(init?.redirect, "error");
@@ -124,7 +130,13 @@ it.effect(
         assert.equal(body.messages[0].role, "user");
         assert.match(
           body.messages[0].content,
-          /^Score only the checkpoint evidence supplied here\./,
+          inherits
+            ? /^User instructions for this generator:\nUse the saved scoring convention/
+            : /^Score only the checkpoint evidence supplied here\./,
+        );
+        assert.equal(
+          body.messages[0].content.includes("Use the saved scoring convention"),
+          inherits,
         );
         assert.match(body.messages[0].content, /"score"/);
         return Response.json({
@@ -138,6 +150,7 @@ it.effect(
               [account]: {
                 kind: "openaiCompatible",
                 baseUrl: "https://generation.test/v1",
+                featureInstructions: "Use the saved scoring convention",
                 apiKey: "",
                 enabled: true,
               },
@@ -159,7 +172,7 @@ it.effect(
           tools: ["none"],
           history: ["isolated"],
           workspace: ["none"],
-          userInstructions: ["none"],
+          userInstructions: ["none", "inherit"],
           maxOutputTokens: 16_384,
           maxTimeoutMs: 30_000,
           maxPromptBytes: 65_536,
@@ -179,6 +192,13 @@ it.effect(
           .pipe(Effect.flip);
         assert.equal(unsupported.code, "unsupported");
         assert.equal(upstream.mock.calls.length, 1);
+        inherits = true;
+        yield* capability.generate({
+          ...request,
+          maxOutputTokens: 512,
+          policy: { ...request.policy, userInstructions: "inherit" },
+        });
+        assert.equal(upstream.mock.calls.length, 2);
         upstream.mockResolvedValueOnce(
           Response.json({ choices: [{ message: { content: "private invalid output" } }] }),
         );
@@ -460,3 +480,167 @@ it.effect("accepts a top-level JSON array of objects as structured output", () =
     ]);
   }).pipe(Effect.provide(mockLayer(run)), Effect.scoped);
 });
+
+it.effect(
+  "includes only completed message text from the claimed thread in chronological order",
+  () => {
+    let projectId = scope.projectId;
+    let moveDuringRead = false;
+    let reads = 0;
+    const prompts: string[] = [];
+    const runner: TextGenerationOperations.Runner = (input) => {
+      prompts.push(input.prompt);
+      return TextGenerationOperations.decodeJsonReply(input, "fixture", '{"score":1}');
+    };
+    const projection = Layer.mock(ProjectionStore.ProjectionStoreV2)({
+      getThreadShell: (id) => {
+        assert.equal(id, scope.threadId);
+        return Effect.succeed({ projectId, deletedAt: null } as OrchestrationV2ThreadShell);
+      },
+      getTimelinePage: (id, options) => {
+        reads++;
+        if (moveDuringRead) projectId = ProjectId.make("other-project");
+        assert.equal(id, scope.threadId);
+        assert.equal(options.view, "messages");
+        assert.equal(options.limit, 24);
+        const items = [
+          { type: "user_message", text: "first", context: "private metadata" },
+          { type: "assistant_message", text: "draft", streaming: true },
+          { type: "reasoning", text: "private reasoning" },
+          { type: "assistant_message", text: "last", streaming: false },
+        ].map((item) => ({ item }) as OrchestrationV2ProjectedTurnItem);
+        return Effect.succeed({
+          items,
+          totalItems: items.length,
+          hasMore: false,
+          hasEarlier: false,
+        });
+      },
+    });
+    return Effect.gen(function* () {
+      const port = yield* GenerationPort.GenerationPort;
+      const claim = yield* claimTask();
+      const capability = yield* port.forTask({ claim, isCurrent: () => true });
+      assert.deepEqual((yield* capability.capabilities(request.modelSelection)).history, [
+        "isolated",
+        "thread",
+      ]);
+      yield* capability.generate(request);
+      assert.equal(reads, 0);
+      const withHistory = { ...request, policy: { ...request.policy, history: "thread" as const } };
+      yield* capability.generate(withHistory);
+      assert.equal(reads, 1);
+      assert.match(prompts[1]!, /"text":"first"[^]*"text":"last"/);
+      assert.notMatch(prompts[1]!, /draft|private/);
+      projectId = ProjectId.make("other-project");
+      assert.equal((yield* capability.generate(withHistory).pipe(Effect.flip)).code, "stale");
+      assert.equal(reads, 1);
+      assert.equal(prompts.length, 2);
+      projectId = scope.projectId;
+      moveDuringRead = true;
+      assert.equal((yield* capability.generate(withHistory).pipe(Effect.flip)).code, "stale");
+      assert.equal(reads, 2);
+      assert.equal(prompts.length, 2);
+    }).pipe(Effect.provide(mockLayer(runner).pipe(Layer.provide(projection))), Effect.scoped);
+  },
+);
+
+it.effect(
+  "resolves the workspace from the task's project and worktree and passes only file text to the model",
+  () => {
+    const prompts: string[] = [];
+    const budgets: Array<number | undefined> = [];
+    let selectedFiles = "[0]";
+    const runner: TextGenerationOperations.Runner = (input) => {
+      prompts.push(input.prompt);
+      budgets.push(input.maxOutputTokens);
+      assert.equal(input.cwd, "");
+      return TextGenerationOperations.decodeJsonReply(
+        input,
+        "fixture",
+        input.prompt.includes("Select workspace files")
+          ? '{"readWorkspaceFiles":' + selectedFiles + "}"
+          : '{"score":1}',
+      );
+    };
+    const worktree = "/claimed-worktree";
+    const id = "a".repeat(40);
+    const services = Layer.mergeAll(
+      Layer.mock(ProjectionStore.ProjectionStoreV2)({
+        getThreadShell: (id) => {
+          assert.equal(id, scope.threadId);
+          return Effect.succeed({
+            projectId: scope.projectId,
+            deletedAt: null,
+            worktreePath: worktree,
+          } as OrchestrationV2ThreadShell);
+        },
+      }),
+      Layer.mock(ProjectStore.ProjectStoreV2)({
+        get: (id) => {
+          assert.equal(id, scope.projectId);
+          return Effect.succeedSome({ workspaceRoot: "/project" } as ProjectStore.ProjectRow);
+        },
+      }),
+      Layer.mock(VcsProcess.VcsProcess)({
+        run: (input) => {
+          assert.equal(input.cwd, worktree);
+          const stdout = input.args.includes("rev-parse")
+            ? id
+            : input.args.includes("ls-tree")
+              ? "100644 blob " + id
+              : "host-supplied";
+          return Effect.succeed({
+            stdout,
+            stderr: "",
+            exitCode: 0 as VcsProcess.VcsProcessOutput["exitCode"],
+            stderrTruncated: false,
+            stdoutTruncated: false,
+          });
+        },
+      }),
+    );
+    return Effect.gen(function* () {
+      const port = yield* GenerationPort.GenerationPort;
+      const claim = yield* claimTask();
+      const capability = yield* port.forTask({ claim, isCurrent: () => true });
+      assert.deepEqual((yield* capability.capabilities(request.modelSelection)).workspace, [
+        "none",
+        "read-only",
+      ]);
+      const policy = { ...request.policy, workspace: "read-only" as const };
+      const withFile = { ...request, policy, workspaceFiles: ["README.md"] };
+      assert.equal(
+        (yield* capability.generate({ ...withFile, policy: request.policy }).pipe(Effect.flip))
+          .code,
+        "invalid-input",
+      );
+      assert.equal(
+        (yield* capability.generate({ ...request, policy }).pipe(Effect.flip)).code,
+        "invalid-input",
+      );
+      yield* capability.generate(withFile);
+      assert.equal(prompts.length, 1);
+      assert.include(prompts[0]!, "host-supplied");
+      assert.notInclude(prompts[0]!, worktree);
+      const toolRequest = {
+        ...withFile,
+        policy: { ...policy, tools: "read-only" as const },
+        maxOutputTokens: 64,
+      };
+      yield* capability.generate(toolRequest);
+      assert.deepEqual(budgets.slice(-2), [32, 32]);
+      assert.notInclude(prompts.at(-2)!, "host-supplied");
+      assert.include(prompts.at(-1)!, "host-supplied");
+      selectedFiles = "[]";
+      yield* capability.generate(toolRequest);
+      assert.notInclude(prompts.at(-1)!, "host-supplied");
+      selectedFiles = "[3]";
+      assert.equal(
+        (yield* capability.generate(toolRequest).pipe(Effect.flip)).code,
+        "invalid-output",
+      );
+      assert.equal(prompts.length, 6);
+    }).pipe(Effect.provide(mockLayer(runner).pipe(Layer.provide(services))), Effect.scoped);
+  },
+);
