@@ -143,12 +143,16 @@ export async function stageInstalledPluginWebArtifacts(
   const lock = JSON.parse(
     configured || (await NodeFSP.readFile(NodePath.join(root, "lock.json"), "utf8")),
   );
-  const store = new ArtifactFiles(root, lock, platform, architecture);
-  try {
-    for (const release of selectedReleases(environment))
-      if (release.artifacts.web !== undefined) await store.stageWeb(release, publicRoot);
-  } finally {
-    await store.close();
+  const releases = selectedReleases(environment).filter(
+    (release) => release.artifacts.web !== undefined,
+  );
+  for (const arch of architecture === "universal" ? ["x64", "arm64"] : [architecture]) {
+    const store = new ArtifactFiles(root, lock, platform, arch);
+    try {
+      for (const release of releases) await store.stageWeb(release, publicRoot);
+    } finally {
+      await store.close();
+    }
   }
 }
 
