@@ -1343,9 +1343,9 @@ describe("durable domain tasks", () => {
               execute: () => Effect.void,
             }),
           ),
+          Layer.provideMerge(testLayer()),
         ),
       ),
-      Effect.provide(testLayer()),
       Effect.scoped,
     ),
   );
