@@ -34,6 +34,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "./fakeEnvironment";
+import { createTestFederationHost } from "./federationHost";
 import { act, render } from "./render";
 
 vi.mock("../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -188,6 +189,7 @@ it("retains the live draft when a federated editor is unloaded", async () => {
 });
 
 it("composes independent UI artifacts around the real composer without replacing its draft or send owner", async () => {
+  createTestFederationHost();
   const installed = await initializeFederatedUiPlugins({
     format: 1,
     selectedReplacement: "t3/composer-layout/compact",
