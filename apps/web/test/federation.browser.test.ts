@@ -10,8 +10,11 @@ import { grokPluginRelease } from "@t3tools/provider-cursor/federation/release";
 import * as Schema from "effect/Schema";
 
 import { initializeFederatedProviderClients } from "../src/federation/providerClients";
+import { createTestFederationHost } from "./federationHost";
 
 it("loads the built browser remote and uses its settings with the host Schema runtime", async () => {
+  // Vitest has no Rsbuild compilation to install the host share scope.
+  createTestFederationHost();
   const original = providerClients;
   const plugins = getProviderPluginClients();
   const grok = ProviderDriverKind.make("cursor");
