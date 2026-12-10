@@ -103,6 +103,17 @@ describe("1Password driver", () => {
     }).pipe(Effect.provide(op.layer));
   });
 
+  it.effect("keeps invalid references out of op and preserves result positions", () => {
+    const op = fakeOp(() => ({ stdout: "sk-live" }));
+    return Effect.gen(function* () {
+      const reference = "op://Private/OpenAI/credential";
+      const values = yield* driver.read({ account }, ["--help", reference, "https://example.test"]);
+      assert.deepStrictEqual(values, [undefined, "sk-live", undefined]);
+      assert.strictEqual(op.invocations.length, 1);
+      assert.strictEqual(op.invocations[0]?.at(-1), reference);
+    }).pipe(Effect.provide(op.layer));
+  });
+
   it.effect("reads every reference in a single call", () => {
     const op = fakeOp(
       injectFrom({
