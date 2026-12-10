@@ -522,11 +522,15 @@ import {
   PluginCommandError,
   PluginCommandInput,
   PluginCommandResult,
+  PluginSubscriptionError,
+  PluginSubscriptionInput,
+  PluginSubscriptionFrame,
 } from "./plugins.ts";
 
 export const WS_METHODS = {
   pluginsInvoke: "plugins.invoke",
   pluginsCommand: "plugins.command",
+  pluginsSubscribe: "plugins.subscribe",
   projectsListEntries: "projects.listEntries",
   projectsListIgnoredFiles: "projects.listIgnoredFiles",
   projectsReadFile: "projects.readFile",
@@ -2706,6 +2710,12 @@ export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthori
 ) {}
 
 export const WsRpcGroup = RpcGroup.make(
+  Rpc.make(WS_METHODS.pluginsSubscribe, {
+    payload: PluginSubscriptionInput,
+    success: PluginSubscriptionFrame,
+    error: Schema.Union([PluginSubscriptionError, EnvironmentAuthorizationError]),
+    stream: true,
+  }),
   Rpc.make(WS_METHODS.pluginsCommand, {
     payload: PluginCommandInput,
     success: PluginCommandResult,

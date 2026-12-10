@@ -9,6 +9,10 @@ import {
   resolveFeatureCommand,
   createFeatureCommandTransport,
 } from "@t3tools/client-runtime/rpc/feature-commands";
+import {
+  resolveFeatureSubscription,
+  watchFeatureSubscription,
+} from "@t3tools/client-runtime/rpc/feature-subscriptions";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 import {
   environmentConnectionAtom,
@@ -156,7 +160,50 @@ function createHostFeatureClient(
     if (Exit.isSuccess(result)) return result.value;
     return failure(Cause.hasInterrupts(result.cause) ? "cancelled" : "unavailable", true);
   };
-  return { availability, invoke, commandAvailability, command };
+  const subscriptionAvailability: FeatureClient["subscriptionAvailability"] = (
+    identity,
+    subscription,
+    scope,
+  ) => {
+    if (!ownsScope(scope)) return { available: false, code: "invalid-scope" };
+    if (!canRead) return { available: false, code: "forbidden" };
+    if (session === null) return { available: false, code: "unavailable" };
+    return resolveFeatureSubscription(config, identity, subscription, scope);
+  };
+  const watch: FeatureClient["watch"] = async (identity, subscription, options) => {
+    if (options.signal?.aborted) return { ok: false, code: "cancelled", retryable: false };
+    if (!ownsScope(options.scope)) return { ok: false, code: "invalid-scope", retryable: false };
+    if (!canRead) return { ok: false, code: "forbidden", retryable: false };
+    const lifetimeRequest = lifetime.begin(options.signal);
+    if (lifetimeRequest === null) return { ok: false, code: "cancelled", retryable: false };
+    const request = EnvironmentRegistry.EnvironmentRegistry.pipe(
+      Effect.flatMap((registry) =>
+        registry.run(
+          EnvironmentId.make(owner.environmentId),
+          watchFeatureSubscription(identity, subscription, {
+            scope: options.scope,
+            createRequestId: SecureRandom.uuidV4Unsafe,
+            onUpdate: options.onUpdate,
+            ...(options.cursor === undefined ? {} : { cursor: options.cursor }),
+          }),
+        ),
+      ),
+      provideAtomRuntime(appAtomRegistry, connectionAtomRuntime),
+    );
+    try {
+      const result = await Effect.runPromiseExit(request, { signal: lifetimeRequest.signal });
+      if (lifetimeRequest.signal.aborted) return { ok: false, code: "cancelled", retryable: false };
+      if (Exit.isSuccess(result)) return result.value;
+      return {
+        ok: false,
+        code: Cause.hasInterrupts(result.cause) ? "cancelled" : "unavailable",
+        retryable: false,
+      };
+    } finally {
+      lifetimeRequest.release();
+    }
+  };
+  return { availability, invoke, commandAvailability, command, subscriptionAvailability, watch };
 }
 
 export function HostFeatureClientProvider(props: {
@@ -169,7 +216,8 @@ export function HostFeatureClientProvider(props: {
     lifetime.resume();
     return lifetime.dispose;
   }, [lifetime]);
-  const environmentId = EnvironmentId.make(props.snapshot.environmentId);
+  const { environmentId: ownerEnvironmentId, projectId, threadId } = props.snapshot;
+  const environmentId = EnvironmentId.make(ownerEnvironmentId);
   const connection = useAtomValue(
     environmentConnectionAtom(connectionAtomRuntime, environmentId),
     (value) => AsyncResult.getOrElse(value, () => null),
@@ -178,13 +226,7 @@ export function HostFeatureClientProvider(props: {
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canOperate = useAtomValue(featureCommandTransport.permissionAtom(environmentId));
   const session = connection?.[0].phase === "connected" ? Option.getOrNull(connection[1]) : null;
-  const client = createHostFeatureClient(
-    props.snapshot,
-    session,
-    config,
-    canRead,
-    canOperate,
-    lifetime,
-  );
+  const owner = { environmentId: ownerEnvironmentId, projectId, threadId };
+  const client = createHostFeatureClient(owner, session, config, canRead, canOperate, lifetime);
   return <FeatureClientProvider client={client}>{props.children}</FeatureClientProvider>;
 }

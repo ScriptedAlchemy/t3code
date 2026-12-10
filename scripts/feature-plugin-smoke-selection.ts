@@ -3,6 +3,7 @@
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { FeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
+import { indexRelease } from "@t3tools/plugin-index-progress/metadata";
 import { threadContextRelease } from "@t3tools/plugin-thread-context/release";
 import { transactionRelease } from "@t3tools/plugin-thread-context/transaction-metadata";
 import { scoringRelease } from "@t3tools/plugin-thread-context/scoring-metadata";
@@ -20,6 +21,8 @@ export function featurePluginSmokeSelection(
     readonly transactionNodeEntry?: string;
     readonly scoring?: boolean;
     readonly scoringNodeEntry?: string;
+    readonly index?: boolean;
+    readonly indexNodeEntry?: string;
   } = {},
 ): FeaturePluginSelection {
   const release = threadContextRelease(nodeEntry);
@@ -59,6 +62,16 @@ export function featurePluginSmokeSelection(
             },
           ]
         : []),
+      ...(options.index
+        ? [
+            {
+              enabled: true,
+              release: indexRelease(
+                options.indexNodeEntry ?? "http://127.0.0.1:3107/mf-manifest.json",
+              ),
+            },
+          ]
+        : []),
     ],
   };
 }
@@ -68,9 +81,12 @@ const command = Command.make(
   {
     transaction: Flag.Boolean("transaction"),
     scoring: Flag.Boolean("scoring"),
+    index: Flag.Boolean("index"),
   },
-  ({ transaction, scoring }) =>
-    Console.log(JSON.stringify(featurePluginSmokeSelection(undefined, { transaction, scoring }))),
+  ({ transaction, scoring, index }) =>
+    Console.log(
+      JSON.stringify(featurePluginSmokeSelection(undefined, { transaction, scoring, index })),
+    ),
 );
 
 if (import.meta.main) {

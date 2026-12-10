@@ -9,6 +9,7 @@
     "**/*.ts",
     "../packages/provider-fixture/scripts/artifacts.ts",
     "../packages/plugin-thread-context/scripts/artifacts.ts",
+    "../packages/plugin-index-progress/scripts/artifacts.ts",
     "../packages/plugin-thread-context/scripts/scoring-model.ts",
     "../packages/plugin-thread-context/src/scoringMetadata.ts"
   ]

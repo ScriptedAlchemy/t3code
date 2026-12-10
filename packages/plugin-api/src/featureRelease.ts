@@ -1,10 +1,11 @@
-import { PluginOperationDeclaration } from "@t3tools/contracts";
+import { PluginOperationDeclaration, PluginSubscriptionDeclaration } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
 import { ProviderPluginRelease } from "./release.ts";
 import { FeatureStateDeclaration, validateFeatureStateDeclaration } from "./featureState.ts";
 import { FeatureDomainDeclaration, validateFeatureDomainDeclaration } from "./featureDomain.ts";
 import { FeatureFinalizationDeclaration } from "./featureFinalization.ts";
+import { FeatureResourceDeclaration, assertFeatureResourcePaths } from "./featureResources.ts";
 import {
   UiContributionDeclaration,
   decodeUiPluginSelection,
@@ -27,7 +28,7 @@ export const FeatureToolDeclaration = Schema.Struct({
 export type FeatureToolDeclaration = typeof FeatureToolDeclaration.Type;
 
 export const FeaturePluginRelease = Schema.Struct({
-  format: Schema.Literals([1, 2, 3, 4]),
+  format: Schema.Literals([1, 2, 3, 4, 5]),
   pluginId: ProviderPluginRelease.fields.pluginId,
   releaseId: ProviderPluginRelease.fields.releaseId,
   hostApiVersion: ProviderPluginRelease.fields.hostApiVersion,
@@ -45,6 +46,12 @@ export const FeaturePluginRelease = Schema.Struct({
   ),
   finalizations: Schema.optionalKey(
     Schema.NonEmptyArray(FeatureFinalizationDeclaration).check(Schema.isMaxLength(32)),
+  ),
+  subscriptions: Schema.optionalKey(
+    Schema.NonEmptyArray(PluginSubscriptionDeclaration).check(Schema.isMaxLength(32)),
+  ),
+  resources: Schema.optionalKey(
+    Schema.NonEmptyArray(FeatureResourceDeclaration).check(Schema.isMaxLength(32)),
   ),
 });
 export type FeaturePluginRelease = typeof FeaturePluginRelease.Type;
@@ -99,8 +106,32 @@ export function decodeFeaturePluginSelection(input: unknown): FeaturePluginSelec
 }
 
 export function validateFeatureReleaseState(release: FeaturePluginRelease): void {
+  if (release.subscriptions !== undefined || release.resources !== undefined) {
+    if (release.format !== 5) {
+      throw new Error("Feature subscriptions and resources require manifest format 5.");
+    }
+    const subscriptions = new Set<string>();
+    for (const subscription of release.subscriptions ?? []) {
+      if (
+        subscriptions.has(subscription.localId) ||
+        !release.domains?.some((domain) => domain.localId === subscription.domainId)
+      ) {
+        throw new Error("A feature subscription declares a duplicate or unavailable domain.");
+      }
+      subscriptions.add(subscription.localId);
+    }
+    const resources = new Set<string>();
+    for (const resource of release.resources ?? []) {
+      if (resources.has(resource.localId)) {
+        throw new Error("A feature release declares a resource more than once.");
+      }
+      resources.add(resource.localId);
+    }
+    assertFeatureResourcePaths(release.resources ?? []);
+  }
   if (release.finalizations !== undefined) {
-    if (release.format !== 4) throw new Error("Feature finalizations require manifest format 4.");
+    if (release.format < 4)
+      throw new Error("Feature finalizations require manifest format 4 or later.");
     const ids = new Set<string>();
     for (const finalization of release.finalizations) {
       const domain = release.domains?.find((entry) => entry.localId === finalization.domainId);
@@ -117,7 +148,7 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     }
   }
   if (release.tools !== undefined) {
-    if (release.format !== 4) throw new Error("Feature tools require manifest format 4.");
+    if (release.format < 4) throw new Error("Feature tools require manifest format 4 or later.");
     const ids = new Set<string>();
     for (const tool of release.tools) {
       const operation = release.operations.find((entry) => entry.localId === tool.operationId);
@@ -127,7 +158,7 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
       ids.add(tool.localId);
     }
   }
-  if (release.format === 3 || release.format === 4) {
+  if (release.format >= 3) {
     if (release.format === 3 && (release.domains === undefined || release.domains.length === 0)) {
       throw new Error("Feature release format 3 requires domain declarations.");
     }

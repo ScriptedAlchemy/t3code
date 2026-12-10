@@ -14,9 +14,10 @@ import {
   transactionIdentity,
 } from "./transactionMetadata.ts";
 import styles from "./thread-context.module.css";
+import { createCommandRecovery } from "./commandRecovery.ts";
 
 // Navigation must retain an uncertain command's identity until its receipt is recovered.
-const outstanding = new Map<string, string>();
+const outstanding = createCommandRecovery(SecureRandom.uuidV4Unsafe);
 
 function PublishNotice() {
   const client = useFeatureClient();
@@ -88,16 +89,15 @@ function PublishNotice() {
       capturedScope.projectId,
       capturedScope.threadId,
     ]);
-    const previousId = outstanding.get(ownerKey);
-    if (previousId === undefined && outstanding.size >= 128) {
+    const attempt = outstanding.begin(ownerKey);
+    if (attempt === null) {
       setFeedback({
         owner: controller,
         message: "Confirm pending notices before publishing another.",
       });
       return;
     }
-    const commandId = previousId ?? SecureRandom.uuidV4Unsafe();
-    outstanding.set(ownerKey, commandId);
+    const { commandId } = attempt;
     const abort = new AbortController();
     pending.current = abort;
     setBusyOwner(controller);
@@ -125,7 +125,7 @@ function PublishNotice() {
           signal: abort.signal,
         },
       );
-      if (result.ok || !result.uncertain) outstanding.delete(ownerKey);
+      outstanding.settle(ownerKey, attempt, result);
       if (abort.signal.aborted || !mounted.current || !ownsResult()) return;
       setFeedback({
         owner: controller,

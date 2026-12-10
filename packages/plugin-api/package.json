@@ -70,6 +70,14 @@
     "./feature-finalization": {
       "types": "./src/featureFinalization.ts",
       "import": "./src/featureFinalization.ts"
+    },
+    "./feature-resources": {
+      "types": "./src/featureResources.ts",
+      "import": "./src/featureResources.ts"
+    },
+    "./feature-subscription": {
+      "types": "./src/featureSubscription.ts",
+      "import": "./src/featureSubscription.ts"
     }
   },
   "scripts": {
