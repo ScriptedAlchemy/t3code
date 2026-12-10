@@ -31,7 +31,7 @@ export const projectLabelService = defineFeatureService({
     }),
     providerPluginId: Schema.String,
     consumerPluginId: Schema.String,
-    sessionId: Schema.String,
+    sessionId: Schema.optionalKey(Schema.String),
   }),
   error: FeatureServiceError,
 });

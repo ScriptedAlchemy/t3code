@@ -25,6 +25,14 @@ import {
   type FeatureDomainSnapshot,
   type FeatureTaskClaim,
 } from "@t3tools/plugin-api/feature-domain";
+import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
+import {
+  defineFeatureService,
+  FeatureServiceInvocation,
+  implementFeatureService,
+  resolveFeatureService,
+} from "@t3tools/plugin-api/feature-services";
+import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -39,6 +47,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
@@ -56,6 +65,8 @@ import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainPlanner from "./DomainPlanner.ts";
 import * as DomainStore from "./DomainStore.ts";
 import * as TaskRegistry from "./TaskRegistry.ts";
+import * as FeatureRuntime from "./FeatureRuntime.ts";
+import * as FeatureStateStore from "./FeatureStateStore.ts";
 
 const environmentId = EnvironmentId.make("environment:domain-commands");
 const projectId = ProjectId.make("project:domain-commands");
@@ -1262,6 +1273,82 @@ describe("mutable domain state migrations", () => {
 });
 
 describe("durable domain tasks", () => {
+  it.effect("commits a coalescing task and queues its successor in the same group", () =>
+    Effect.gen(function* () {
+      const commits = yield* DomainCommit.DomainCommit;
+      const registry = yield* TaskRegistry.TaskRegistry;
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const original = domain();
+      const policy = { ...taskDeclaration, coalescing: "latest" as const };
+      yield* registry.register(
+        yield* register({
+          ...original,
+          declaration: { ...original.declaration, tasks: [policy] },
+          commands: original.commands.map((handler) => ({
+            ...handler,
+            decide: (input) =>
+              Result.map(handler.decide(input), (plan) => ({
+                ...plan,
+                jobs: plan.jobs.map((job) => ({ ...job, coalescingKey: "counter" })),
+              })),
+          })),
+          tasks: [
+            defineFeatureTask({
+              ...policy,
+              payload: Schema.Struct({ text: Schema.String }),
+              error: Schema.Never,
+              run: ({ text }) =>
+                Effect.gen(function* () {
+                  const task = yield* FeatureTaskContext;
+                  const plan = completionPlan(task.snapshot, text);
+                  return text === "Follow-on"
+                    ? plan
+                    : {
+                        ...plan,
+                        jobs: [
+                          {
+                            localId: policy.localId,
+                            version: policy.version,
+                            key: task.allocatedIds[0]!,
+                            serializationKey: "counter-maintenance",
+                            coalescingKey: "counter",
+                            payload: { text: "Follow-on" },
+                          },
+                        ],
+                      };
+                }),
+            }),
+          ],
+        }),
+      );
+      yield* seedThreads;
+      yield* commits.execute(command("older"), principal);
+      yield* commits.execute(command("newer"), principal);
+      const [older] = yield* outbox.listByCommandId(CommandId.make("older"));
+      const [newer] = yield* outbox.listByCommandId(CommandId.make("newer"));
+      expect(older?.status).toBe("cancelled");
+      expect(yield* worker.drain()).toBe(2);
+      expect(Option.getOrThrow(yield* outbox.get(newer!.id)).status).toBe("succeeded");
+      expect(yield* commits.snapshot({ pluginId, domainId, scope })).toMatchObject({
+        revision: 4,
+        state: { count: 4 },
+      });
+    }).pipe(
+      Effect.provide(
+        EffectWorker.layerWithTasksAndOptions().pipe(
+          Layer.provide(
+            Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
+              execute: () => Effect.void,
+            }),
+          ),
+        ),
+      ),
+      Effect.provide(testLayer()),
+      Effect.scoped,
+    ),
+  );
+
   it.effect(
     "cancels obsolete source revisions before execution and atomically refuses a stale in-flight result",
     () =>
@@ -1395,6 +1482,139 @@ describe("durable domain tasks", () => {
     }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
 
+  it.effect("calls an admitted feature service from a durable task with a task principal", () =>
+    Effect.gen(function* () {
+      const service = defineFeatureService({
+        id: "test/counter-service",
+        version: "1",
+        scope: "project",
+        target: "node",
+        input: Schema.String,
+        output: Schema.String,
+        error: Schema.Never,
+      });
+      const { id, version, target, scope: serviceScope } = service;
+      const declaration = {
+        localId: "counter",
+        token: { id, version, scope: serviceScope, target },
+      };
+      const runtimeRelease = (pluginId: string) =>
+        ({
+          format: 17,
+          pluginId,
+          releaseId: "domain-v1",
+          ...featureHostCompatibility,
+          operations: [],
+          contributions: [],
+          artifacts: {
+            node: { entry: "https://example.test/mf-manifest.json", expose: "./feature" },
+          },
+        }) satisfies FeaturePluginRelease;
+      const original = domain();
+      const provider = { ...runtimeRelease("example/service"), providedServices: [declaration] };
+      const consumer = {
+        ...runtimeRelease(pluginId),
+        domains: [original.declaration],
+        requiredServices: [{ ...declaration, providers: [provider.pluginId] }],
+      };
+      const seen: Array<FeatureServiceInvocation["Service"]> = [];
+      yield* Effect.gen(function* () {
+        yield* seedThreads;
+        const commits = yield* DomainCommit.DomainCommit;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const registration = (yield* DomainRegistry.DomainRegistry).get(pluginId, domainId)!;
+        const request = command("invoke-service", {}, { generation: registration.generation });
+        yield* commits.execute(request, principal);
+        const [task] = yield* outbox.listByCommandId(request.commandId);
+        expect(yield* worker.runOnce()).toBe(true);
+        expect(Option.getOrThrow(yield* outbox.get(task!.id)).status).toBe("succeeded");
+        expect(seen).toEqual([
+          {
+            scope: { type: "project", environmentId, projectId },
+            pluginId: provider.pluginId,
+            consumerPluginId: pluginId,
+            principal: { taskId: task!.id, commandId: request.commandId },
+          },
+        ]);
+      }).pipe(
+        Effect.provide(
+          EffectWorker.layerWithTasksAndOptions().pipe(
+            Layer.provide(
+              Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
+                execute: () => Effect.void,
+              }),
+            ),
+          ),
+        ),
+        Effect.provide(
+          FeatureRuntime.layerFromSelectionWithDomains(
+            {
+              format: 1,
+              plugins: [consumer, provider].map((release) => ({ enabled: true, release })),
+            },
+            async (release) => ({
+              featurePlugin:
+                release.pluginId === provider.pluginId
+                  ? {
+                      ...provider,
+                      target: "node",
+                      activate: Effect.succeed([]),
+                      providedServices: [
+                        implementFeatureService({
+                          localId: declaration.localId,
+                          definition: service,
+                          acquire: Effect.succeed((text: string) =>
+                            Effect.gen(function* () {
+                              seen.push(yield* FeatureServiceInvocation);
+                              return text;
+                            }),
+                          ),
+                        }),
+                      ],
+                    }
+                  : {
+                      ...consumer,
+                      target: "node",
+                      activate: Effect.succeed([]),
+                      domains: [
+                        {
+                          ...original,
+                          tasks: [
+                            defineFeatureTask({
+                              ...taskDeclaration,
+                              payload: Schema.Struct({ text: Schema.String }),
+                              error: Schema.Unknown,
+                              run: ({ text }) =>
+                                Effect.gen(function* () {
+                                  const binding = yield* resolveFeatureService(
+                                    declaration.localId,
+                                    service,
+                                  );
+                                  if (binding.status === "absent")
+                                    return yield* Effect.die("Missing required service.");
+                                  const result = yield* binding.invoke(text);
+                                  const { snapshot } = yield* FeatureTaskContext;
+                                  return completionPlan(snapshot, result);
+                                }),
+                            }),
+                          ],
+                        },
+                      ],
+                    },
+            }),
+          ).pipe(
+            Layer.provide(
+              Layer.mergeAll(
+                SecureRandom.layerWebCrypto,
+                Layer.mock(FeatureStateStore.FeatureStateStore)({ reserve: () => Effect.void }),
+              ),
+            ),
+          ),
+        ),
+      );
+    }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
   it.effect(
     "reopens receipts and observations without deciders, parks unavailable tasks, and restores the real worker",
     () =>
