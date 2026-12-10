@@ -41,7 +41,6 @@ import { openCommandPalette } from "~/commandPaletteBus";
 import "~/index.css";
 // Transform the real composer before the test's timeout starts.
 import "~/components/ChatView";
-import { openCommandPalette } from "~/commandPaletteBus";
 import { isCommandPaletteMounted } from "~/commandPaletteStore";
 import { ComposerControl } from "~/components/chat/ComposerControl";
 import { ComposerExtensionProvider } from "~/components/chat/ComposerExtensionSurface";
