@@ -23304,5 +23304,35 @@
   "bd08a6cf3676f163": "Standard-Thread-Typ",
   "a2c436fb863b9cf4": "Die Art von Agent-Thread, mit der neue Threads in diesem Projekt starten.",
   "90648d1003b427dc": "Die Art von Agent-Thread, mit der neue Threads starten. Projekte können sie überschreiben.",
-  "046e8433f80fe0e9": "Standard-Thread-Typ zurücksetzen"
+  "046e8433f80fe0e9": "Standard-Thread-Typ zurücksetzen",
+  "f1b4cc4ce9a2542b": [
+    "The ",
+    ["plugin"],
+    " extension is unavailable because its plugin release could not be loaded."
+  ],
+  "7cd1851b8c4b8ac9": [
+    "The ",
+    ["plugin"],
+    " extension is unavailable because its services depend on each other in a cycle."
+  ],
+  "af830cb34848a8a6": [
+    "The ",
+    ["plugin"],
+    " extension is unavailable because more than one plugin provides a service it needs."
+  ],
+  "67476a8c4fcb9602": [
+    "The ",
+    ["plugin"],
+    " extension is unavailable because no loaded plugin provides a service it needs."
+  ],
+  "6b78c3df344af36a": [
+    "The ",
+    ["plugin"],
+    " extension is unavailable because a plugin providing a service it needs is unavailable."
+  ],
+  "e3d24166ccdb10c5": [
+    "The ",
+    ["plugin"],
+    " extension is unavailable because a service it needs failed to start."
+  ]
 }

@@ -16,6 +16,11 @@ import {
   type FeaturePluginRelease,
 } from "@t3tools/plugin-api/feature-release";
 import { FeatureState, type FeatureStateJson } from "@t3tools/plugin-api/feature-state";
+import {
+  FeatureServiceError,
+  FeatureServiceInvocation,
+  FeatureServices,
+} from "@t3tools/plugin-api/feature-services";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import {
   threadContextRelease,
@@ -132,6 +137,9 @@ const verifyRelease = Effect.fn("FeatureFederationCheck.verifyRelease")(function
     // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The external ABI erases plugin errors; the checker translates them at its boundary.
     const active = yield* plugin.activate.pipe(
       Effect.provideService(FeatureState, { snapshot }),
+      Effect.provideService(FeatureServices, {
+        resolve: () => Effect.fail(new FeatureServiceError({ reason: "undeclared" })),
+      }),
       Effect.mapError((cause) => new FeatureFederationCheckError({ stage: "activation", cause })),
     );
     const handlers = yield* Effect.try({
@@ -146,6 +154,12 @@ const verifyRelease = Effect.fn("FeatureFederationCheck.verifyRelease")(function
     );
     // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- External operation errors are translated to the checker's typed failure.
     const result = yield* handlers[0]!.handle({}).pipe(
+      Effect.provideService(FeatureServiceInvocation, {
+        scope: { type: "thread", ...scope },
+        principal: { sessionId: "feature-proof-session" },
+        pluginId: release.pluginId,
+        consumerPluginId: release.pluginId,
+      }),
       Effect.provideService(FeatureInvocation, {
         scope,
         principal: { sessionId: "feature-proof-session" },

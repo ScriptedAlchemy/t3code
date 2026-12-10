@@ -451,3 +451,38 @@ This is a controlled-provider proof in packaged Linux Electron. It does not clai
 ## Remaining limits
 
 The existing stack proofs cover Node, HTTP Chromium, and packaged Linux Electron. The context, routing and continuation fixtures have emitted Node and SQLite proofs, plus the packaged composition scenario above. The combined policy checks add cold load-order comparison and abrupt host-process recovery at the boundaries described above. Standalone SEA, macOS, Windows, and native/Expo targets still need their own runtime evidence. The provider contribution supplies metadata and settings schemas, with opt-in controlled execution for conformance checks; the UI fixtures prove a bounded composer footer and client draft hook; the paired features prove scoped activation, a read-only unary query, environment-owned state with migration and adoption, thread-scoped transactional commands with durable maintenance work, checkpoint-triggered HTTP generation, read-only MCP adapters, resumable committed domain feeds and declared Node helper resources. The context slice adds coordinated provider context preparation and delivery receipts. Persisted thread kinds add explicit and environment/project default selection, opt-in distribution inheritance, configuration, binding history and admission fences. Format-8 routing augments the host message plan and can create owned delegated work; format-9 continuation durably decides one same-thread follow-up or completion; format 10 enqueues and exactly cancels policy-owned queued child executions; format 11 requests interruption of one captured active execution on a precise adapter; format 12 explicitly owns an opted-in original child execution. Formats 13 and 14 retain inert routing and continuation approvals with host-owned response recovery, expiry and Stop. Full editor replacement and draft codecs, broader streaming APIs, broader generation policies, mutating tool adapters, replacement routing, policy-owned restart, child-source continuation and native UI composition remain separate increments. This pilot does not add plugin installation or updates, signatures, offline artifact management, code isolation, or a marketplace.
+
+## Declared feature service dependencies
+
+Feature release format `17` adds `providedServices`, `requiredServices`, and `optionalServices` to the existing feature runtime. Each declaration names a local alias and an exact token `{ id, version, scope, target }`. Dependencies also name the permitted provider plugin IDs. The host admits exactly one matching provider; it does not choose a winner by selection order. Missing or incompatible required services, ambiguous bindings, cycles (including present optional edges), and failed provider acquisition make the dependent feature unavailable. Optional dependencies whose provider is unavailable resolve to `{ status: "absent" }`.
+
+Authors define codecs with `defineFeatureService`, export factories with `implementFeatureService`, and capture declared dependencies with `resolveFeatureService` during activation or service acquisition. Factories own their resources in the plugin's activation scope. Each call receives a host-created `FeatureServiceInvocation`: `environment`, `project`, or `thread` limits which scope identifiers the handler receives. A nested call can narrow that context further, but cannot widen it. Service tokens use exact version matching; the host does not infer codec compatibility or negotiate semantic-version ranges.
+
+Node extensions execute as trusted code in the host process and can deliberately replace public Effect contexts. Scoped service calls follow that cooperation contract. Remote request authorization remains at the generic operation transport.
+
+The runtime loads and validates definitions before freezing the dependency plan. Providers activate before consumers, workers remain parked until all registry finalization completes, and captured service bindings refuse calls before readiness or after shutdown. Teardown closes consumers before providers. A consumer never imports another plugin's private remote exports. Calls within the Node host use the resolved binding; a web service that needs server data continues through the generic authorized operation and stream transport.
+
+The pure planner lives in `@t3tools/plugin-api/feature-dependency-plan` so the Node host and the web client plan with the same ordering, cycle detection, missing-provider and duplicate rules. Each host validates exported factories against its own target, so a `web` dependency is satisfied only by a `web` provider and a `node` factory is never admitted in the browser. A provided service must ship an artifact for its own target.
+
+`native`-target services are refused at admission. This is platform policy, not missing code: React Native has no Module Federation loader, and App Store guideline 2.5.2 and Google Play policy forbid downloading code that changes app behavior. The mobile app does not load web plugins, so it runs neither web nor native service factories.
+
+The independently built fixture containers in `@t3tools/plugin-thread-context` demonstrate the boundary. Build the package with its existing `build:federation` task, then run the following commands in separate processes so each order starts with a cold federation cache:
+
+```sh
+node apps/server/scripts/check-feature-services-runtime.ts --order forward
+node apps/server/scripts/check-feature-services-runtime.ts --order reverse
+```
+
+These checks serve two distinct emitted artifact directories, verify shared SDK and Effect identity, refuse activation-time calls, resolve an explicitly absent optional service, and invoke the required service through the normal operation authorization path against a temporary SQLite database. They check project scope narrowing, caller identity, required-service absence and version mismatch, retained canonical project/thread reads, and dependent-before-provider cleanup. Focused planner and runtime tests also cover ambiguous providers, cycles, failed acquisition cleanup, nested typed service composition, and a blocked registry-finalization window.
+
+### Web services
+
+A feature release's `web` artifact exports its `web` service implementations next to its UI contributions, and a service-only release needs no contribution. The web client plans with the shared planner and acquires each provider inside an Effect scope owned by the mounted owner: `environment` maps to the connected environment, `project` to the active project route, and `thread` to the mounted thread. Provider finalizers run in reverse when the owner changes, on disconnect, and on plugin unload. A contribution reaches its resolved services through `useFeatureClient().service(pluginId, localId, definition, input)`, where `localId` is the alias the plugin declared.
+
+If a provider is missing, the graph has a cycle, or acquisition fails, the consuming contribution is withheld and the composer names it with a translated reason while the rest of the app keeps working. Web and the desktop Electron renderer share this runtime. Build the fixtures with `build:federation`, stage them with `node scripts/stage-feature-federation.ts`, then run the browser proof from `apps/web`:
+
+```sh
+vp test run --config test/feature-web-services.vite.config.ts
+```
+
+It proves the consumer calls its provider through the scoped service, that the thread-scoped service is finalized and re-acquired on thread switch, and that a missing provider withholds the consumer with a visible reason. This fixture does not exercise native service execution or a live provider conversation.

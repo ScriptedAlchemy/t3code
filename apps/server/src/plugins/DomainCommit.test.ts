@@ -25,6 +25,14 @@ import {
   type FeatureDomainSnapshot,
   type FeatureTaskClaim,
 } from "@t3tools/plugin-api/feature-domain";
+import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
+import {
+  defineFeatureService,
+  FeatureServiceInvocation,
+  implementFeatureService,
+  resolveFeatureService,
+} from "@t3tools/plugin-api/feature-services";
+import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -40,6 +48,7 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
@@ -57,6 +66,8 @@ import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainPlanner from "./DomainPlanner.ts";
 import * as DomainStore from "./DomainStore.ts";
 import * as TaskRegistry from "./TaskRegistry.ts";
+import * as FeatureRuntime from "./FeatureRuntime.ts";
+import * as FeatureStateStore from "./FeatureStateStore.ts";
 
 const environmentId = EnvironmentId.make("environment:domain-commands");
 const projectId = ProjectId.make("project:domain-commands");
@@ -1151,6 +1162,134 @@ describe("domain command transactions", () => {
 });
 
 describe("durable domain tasks", () => {
+  it.effect("calls an admitted feature service from a durable task with a task principal", () =>
+    Effect.gen(function* () {
+      const service = defineFeatureService({
+        id: "test/counter-service",
+        version: "1",
+        scope: "project",
+        target: "node",
+        input: Schema.String,
+        output: Schema.String,
+        error: Schema.Never,
+      });
+      const { id, version, target, scope: serviceScope } = service;
+      const declaration = {
+        localId: "counter",
+        token: { id, version, scope: serviceScope, target },
+      };
+      const runtimeRelease = (pluginId: string) =>
+        ({
+          format: 17,
+          pluginId,
+          releaseId: "domain-v1",
+          ...featureHostCompatibility,
+          operations: [],
+          contributions: [],
+          artifacts: {
+            node: { entry: "https://example.test/mf-manifest.json", expose: "./feature" },
+          },
+        }) satisfies FeaturePluginRelease;
+      const original = domain();
+      const provider = { ...runtimeRelease("example/service"), providedServices: [declaration] };
+      const consumer = {
+        ...runtimeRelease(pluginId),
+        domains: [original.declaration],
+        requiredServices: [{ ...declaration, providers: [provider.pluginId] }],
+      };
+      const seen: Array<FeatureServiceInvocation["Service"]> = [];
+      const workerLayer = EffectWorker.layerWithTasksAndOptions().pipe(
+        Layer.provide(
+          Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
+            execute: () => Effect.void,
+          }),
+        ),
+      );
+      const runtimeLayer = FeatureRuntime.layerFromSelectionWithDomains(
+        {
+          format: 1,
+          plugins: [consumer, provider].map((release) => ({ enabled: true, release })),
+        },
+        async (release) => ({
+          featurePlugin:
+            release.pluginId === provider.pluginId
+              ? {
+                  ...provider,
+                  target: "node",
+                  activate: Effect.succeed([]),
+                  providedServices: [
+                    implementFeatureService({
+                      localId: declaration.localId,
+                      definition: service,
+                      acquire: Effect.succeed((text: string) =>
+                        Effect.gen(function* () {
+                          seen.push(yield* FeatureServiceInvocation);
+                          return text;
+                        }),
+                      ),
+                    }),
+                  ],
+                }
+              : {
+                  ...consumer,
+                  target: "node",
+                  activate: Effect.succeed([]),
+                  domains: [
+                    {
+                      ...original,
+                      tasks: [
+                        defineFeatureTask({
+                          ...taskDeclaration,
+                          payload: Schema.Struct({ text: Schema.String }),
+                          error: Schema.Unknown,
+                          run: ({ text }) =>
+                            Effect.gen(function* () {
+                              const binding = yield* resolveFeatureService(
+                                declaration.localId,
+                                service,
+                              );
+                              if (binding.status === "absent")
+                                return yield* Effect.die("Missing required service.");
+                              const result = yield* binding.invoke(text);
+                              const { snapshot } = yield* FeatureTaskContext;
+                              return completionPlan(snapshot, result);
+                            }),
+                        }),
+                      ],
+                    },
+                  ],
+                },
+        }),
+      ).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            SecureRandom.layerWebCrypto,
+            Layer.mock(FeatureStateStore.FeatureStateStore)({ reserve: () => Effect.void }),
+          ),
+        ),
+      );
+      yield* Effect.gen(function* () {
+        yield* seedThreads;
+        const commits = yield* DomainCommit.DomainCommit;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const registration = (yield* DomainRegistry.DomainRegistry).get(pluginId, domainId)!;
+        const request = command("invoke-service", {}, { generation: registration.generation });
+        yield* commits.execute(request, principal);
+        const [task] = yield* outbox.listByCommandId(request.commandId);
+        expect(yield* worker.runOnce()).toBe(true);
+        expect(Option.getOrThrow(yield* outbox.get(task!.id)).status).toBe("succeeded");
+        expect(seen).toEqual([
+          {
+            scope: { type: "project", environmentId, projectId },
+            pluginId: provider.pluginId,
+            consumerPluginId: pluginId,
+            principal: { taskId: task!.id, commandId: request.commandId },
+          },
+        ]);
+      }).pipe(Effect.provide(workerLayer.pipe(Layer.provideMerge(runtimeLayer))));
+    }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
   it.effect(
     "reopens receipts and observations without deciders, parks unavailable tasks, and restores the real worker",
     () =>
