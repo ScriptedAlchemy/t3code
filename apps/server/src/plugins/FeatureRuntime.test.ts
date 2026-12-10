@@ -3,6 +3,7 @@ import {
   AuthOrchestrationReadScope,
   EnvironmentId,
   PLUGIN_OPERATION_MAX_BYTES,
+  PluginPreviewError,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -932,6 +933,21 @@ describe("feature activation and operations", () => {
       const error = yield* typedError.invoke(request(typedError), principal).pipe(Effect.flip);
       expect(error).toMatchObject({ code: "plugin-error", pluginError: { code: "not-ready" } });
       expect(error.pluginError).not.toHaveProperty("privateDetail");
+      for (const [code, expected, retryable] of [
+        ["ended", "cancelled", false],
+        ["capture", "unavailable", true],
+      ] as const) {
+        const previewFailure = yield* build(
+          fixture({
+            activate: Effect.succeed([
+              { ...readContext, handle: () => Effect.fail(new PluginPreviewError({ code })) },
+            ]),
+          }),
+        );
+        expect(
+          yield* previewFailure.invoke(request(previewFailure), principal).pipe(Effect.flip),
+        ).toMatchObject({ code: expected, retryable });
+      }
     }).pipe(Effect.scoped),
   );
 

@@ -14163,5 +14163,43 @@
   "0a4087a49999bc9d": "Integrierter Chat",
   "e924b08b4c9577cc": "Standard der Distribution",
   "d491007c7a99a079": "Standard der Distribution (von diesem Server nicht deklariert)",
-  "bd08a6cf3676f163": "Standard-Thread-Typ"
+  "bd08a6cf3676f163": "Standard-Thread-Typ",
+  "a6ac50c39421b909": "Vorschau-Sitzungen schließen",
+  "d4c04d023c4ba0cf": "Vorschau-Sitzungen",
+  "137f33e57951d96e": "Keine Vorschau-Sitzungen in diesem Thread.",
+  "e60c9d2ed4ebc778": "Eine Plugin-Vorschau erscheint hier, während ein Agent eine aus diesem Thread teilt.",
+  "1e0fe338f70056cc": "Sitzung beendet",
+  "8e24e6c7d9263a57": "Verbindung zur Vorschau unterbrochen",
+  "15a6159cfaa28817": "Vorschau kann nicht angezeigt werden",
+  "a2f37a9a5a32ee82": "Aktuelle Aufnahme",
+  "12a13afce1d1dffe": "Stoppen",
+  "f0c47536adb7c64e": "Tippe auf das Bild, um es erneut zu versuchen.",
+  "932344cf5ade5251": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Vorschau ansehen",
+        "other": [["count"], " Vorschauen ansehen"]
+      }
+    ]
+  ],
+  "56ca96f12fa752cc": "Vorschauen ansehen, die Plugins aus diesem Thread geteilt haben",
+  "cbec8c95b1805455": {
+    "t": "Plural",
+    "i": 1,
+    "d": {
+      "b": {
+        "one": "Eine Vorschau geteilt",
+        "other": [
+          {
+            "i": 2,
+            "v": "v"
+          },
+          " Vorschauen geteilt"
+        ]
+      },
+      "t": "p"
+    }
+  }
 }

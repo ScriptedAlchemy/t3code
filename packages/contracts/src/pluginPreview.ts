@@ -1,0 +1,91 @@
+import * as Schema from "effect/Schema";
+
+import { EnvironmentId, IsoDateTime, ThreadId } from "./baseSchemas.ts";
+import { PluginOperationScope } from "./plugins.ts";
+
+const Identifier = Schema.String.check(
+  Schema.isNonEmpty(),
+  Schema.isTrimmed(),
+  Schema.isMaxLength(128),
+);
+const Label = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(256));
+const Dimension = Schema.Int.check(Schema.isGreaterThan(0), Schema.isLessThanOrEqualTo(8192));
+
+export const PLUGIN_PREVIEW_MEDIA_PATH = "/api/plugin-preview";
+export const PLUGIN_PREVIEW_OBSERVATION_HEADER = "x-t3-preview-observation";
+export const PLUGIN_PREVIEW_MAX_FRAME_BYTES = 4_194_304;
+
+export const PluginPreviewDeclaration = Schema.Struct({
+  localId: Identifier.check(Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9._-]*$/)),
+  version: Identifier,
+  title: Label,
+});
+export type PluginPreviewDeclaration = typeof PluginPreviewDeclaration.Type;
+
+export const PluginPreviewTarget = Schema.Struct({
+  executionHostId: Identifier,
+  sourceSessionId: Identifier,
+  targetId: Identifier,
+  title: Label,
+});
+export type PluginPreviewTarget = typeof PluginPreviewTarget.Type;
+
+export const PluginPreviewHandle = Schema.Struct({
+  sessionId: Identifier,
+  incarnation: Identifier,
+});
+export type PluginPreviewHandle = typeof PluginPreviewHandle.Type;
+
+export const PluginPreviewObservation = Schema.Struct({
+  mediaId: Identifier,
+  sequence: Schema.Int.check(Schema.isGreaterThan(0)),
+  capturedAt: IsoDateTime,
+  width: Dimension,
+  height: Dimension,
+  purpose: Schema.Literals(["agent", "viewer"]),
+  operationId: Schema.optionalKey(Identifier),
+});
+export type PluginPreviewObservation = typeof PluginPreviewObservation.Type;
+
+export const PluginPreviewSession = Schema.Struct({
+  ...PluginPreviewHandle.fields,
+  scope: PluginOperationScope,
+  pluginId: Identifier,
+  releaseId: Identifier,
+  generation: Identifier,
+  previewId: Identifier,
+  previewTitle: Label,
+  target: PluginPreviewTarget,
+  status: Schema.Literals(["active", "unavailable", "ended"]),
+  observation: Schema.NullOr(PluginPreviewObservation),
+});
+export type PluginPreviewSession = typeof PluginPreviewSession.Type;
+
+export const PluginPreviewWatchInput = Schema.Struct({ environmentId: EnvironmentId });
+export const PluginPreviewSnapshot = Schema.Struct({
+  sessions: Schema.Array(PluginPreviewSession).check(Schema.isMaxLength(128)),
+});
+export type PluginPreviewSnapshot = typeof PluginPreviewSnapshot.Type;
+
+export const PluginPreviewSessionInput = Schema.Struct({
+  ...PluginPreviewHandle.fields,
+  environmentId: EnvironmentId,
+  threadId: ThreadId,
+});
+export type PluginPreviewSessionInput = typeof PluginPreviewSessionInput.Type;
+
+export class PluginPreviewError extends Schema.TaggedError<PluginPreviewError>()(
+  "PluginPreviewError",
+  {
+    code: Schema.Literals([
+      "unavailable",
+      "invalid-input",
+      "invalid-scope",
+      "forbidden",
+      "ended",
+      "limit",
+      "capture",
+      "internal",
+    ]),
+  },
+) {}

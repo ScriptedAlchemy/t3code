@@ -1522,13 +1522,17 @@ const provideRegistrationServices = <Services>() =>
 export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, RX>(
   toolkit: Toolkit.Toolkit<Tools>,
   handlers: McpToolAccess.HandlersLayer<Tools, EX, RX>,
+  options?: Parameters<typeof McpServer.registerToolkit<Tools>>[1],
 ) =>
   Layer.effectDiscard(
     withToolAnalytics(
       withToolResultCapture(
         withToolSpans(
           withClientInput(
-            withAdvertisedSchemas(toolkit, McpServer.registerToolkit(decodeAsAdvertised(toolkit))),
+            withAdvertisedSchemas(
+              toolkit,
+              McpServer.registerToolkit(decodeAsAdvertised(toolkit), options),
+            ),
           ),
         ),
       ),
@@ -1581,8 +1585,8 @@ export const layerFeatureToolkit = Layer.unwrap(
   Effect.serviceOption(FeatureRuntime.FeatureRuntime).pipe(
     Effect.map((runtime) => {
       if (Option.isNone(runtime)) return Layer.empty;
-      const { toolkit, handlers } = FeatureToolkit.make(runtime.value.tools);
-      return toolkitRegistration(toolkit, handlers).pipe(
+      const { toolkit, handlers, content } = FeatureToolkit.make(runtime.value.tools);
+      return toolkitRegistration(toolkit, handlers, { content }).pipe(
         Layer.provide(Layer.succeed(FeatureRuntime.FeatureRuntime, runtime.value)),
       );
     }),

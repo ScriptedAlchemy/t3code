@@ -4,7 +4,8 @@ import * as NodeAssert from "node:assert/strict";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, PluginPreviewError, ProjectId, ThreadId } from "@t3tools/contracts";
+import { FeaturePreviews } from "@t3tools/plugin-api/feature-preview";
 import {
   FeatureDomainReadError,
   FeatureInvocation,
@@ -146,6 +147,17 @@ const verifyRelease = Effect.fn("FeatureFederationCheck.verifyRelease")(function
     );
     // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- External operation errors are translated to the checker's typed failure.
     const result = yield* handlers[0]!.handle({}).pipe(
+      Effect.provideService(FeaturePreviews, {
+        open: Effect.fn("checkFeatureFederation.previewOpen")(() =>
+          Effect.fail(new PluginPreviewError({ code: "unavailable" })),
+        ),
+        observe: Effect.fn("checkFeatureFederation.previewObserve")(() =>
+          Effect.fail(new PluginPreviewError({ code: "unavailable" })),
+        ),
+        end: Effect.fn("checkFeatureFederation.previewEnd")(() =>
+          Effect.fail(new PluginPreviewError({ code: "unavailable" })),
+        ),
+      }),
       Effect.provideService(FeatureInvocation, {
         scope,
         principal: { sessionId: "feature-proof-session" },

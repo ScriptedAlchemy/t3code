@@ -15212,5 +15212,43 @@
   "0a4087a49999bc9d": "Wbudowany czat",
   "e924b08b4c9577cc": "Domyślna dystrybucji",
   "d491007c7a99a079": "Domyślna dystrybucji (nie zadeklarowana przez ten serwer)",
-  "bd08a6cf3676f163": "Domyślny typ wątku"
+  "bd08a6cf3676f163": "Domyślny typ wątku",
+  "a6ac50c39421b909": "Zamknij sesje podglądu",
+  "d4c04d023c4ba0cf": "Sesje podglądu",
+  "137f33e57951d96e": "Brak sesji podglądu w tym wątku.",
+  "e60c9d2ed4ebc778": "Podgląd wtyczki pojawia się tutaj, gdy agent udostępnia go z tego wątku.",
+  "1e0fe338f70056cc": "Sesja zakończona",
+  "8e24e6c7d9263a57": "Podgląd rozłączony",
+  "15a6159cfaa28817": "Nie można wyświetlić podglądu",
+  "a2f37a9a5a32ee82": "Bieżący obraz",
+  "12a13afce1d1dffe": "Zatrzymaj",
+  "f0c47536adb7c64e": "Dotknij obrazu, aby spróbować ponownie.",
+  "932344cf5ade5251": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "Pokaż podgląd",
+        "other": ["Pokaż podglądy (", ["count"], ")"]
+      }
+    ]
+  ],
+  "56ca96f12fa752cc": "Obejrzyj podglądy udostępnione przez wtyczki z tego wątku",
+  "cbec8c95b1805455": {
+    "t": "Plural",
+    "i": 1,
+    "d": {
+      "b": {
+        "one": "Udostępniono jeden podgląd",
+        "other": [
+          {
+            "i": 2,
+            "v": "v"
+          },
+          " udostępnione podglądy"
+        ]
+      },
+      "t": "p"
+    }
+  }
 }

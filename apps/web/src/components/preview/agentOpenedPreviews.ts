@@ -7,6 +7,7 @@ import type {
   DeviceServiceState,
   EnvironmentId,
   PreviewSessionSnapshot,
+  PluginPreviewSnapshot,
   ScopedThreadRef,
   ServerConfig,
   ThreadId,
@@ -35,6 +36,7 @@ import {
 import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "../../rightPanelLayout";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { deviceEnvironment } from "../../state/device";
+import { pluginPreviewSnapshotAtom } from "../../state/pluginPreviews";
 import { readEnvironmentSupportsServerBrowser } from "../../state/entities";
 import { environmentSummaries } from "../../state/presentation";
 import { environmentServerConfigsAtom } from "../../state/server";
@@ -267,6 +269,56 @@ export function applyDeviceSnapshot(
   }
 }
 
+const pluginSessionBaselines = new Map<EnvironmentId, ReadonlySet<string>>();
+const pluginSessionKey = (session: { readonly sessionId: string; readonly incarnation: string }) =>
+  JSON.stringify([session.sessionId, session.incarnation]);
+
+export function applyPluginPreviewSnapshot(
+  environmentId: EnvironmentId,
+  state: PluginPreviewSnapshot,
+  options: { readonly sheetLayout: boolean; readonly autoShowFloatingPreview: boolean },
+): void {
+  const sessions = state.sessions.filter(
+    (session) => session.scope.environmentId === environmentId,
+  );
+  const keys = new Set(sessions.map(pluginSessionKey));
+  const miniPlayer = usePreviewMiniPlayerStore.getState();
+  for (const [threadKey, entry] of Object.entries(miniPlayer.byThreadKey)) {
+    if (entry.source.kind !== "plugin") continue;
+    const ref = parseScopedThreadKey(threadKey);
+    const target = entry.source.target;
+    const ownerThreadId = entry.source.ownerThreadId ?? ref?.threadId;
+    if (
+      ref?.environmentId === environmentId &&
+      !sessions.some(
+        (session) =>
+          session.scope.threadId === ownerThreadId &&
+          pluginSessionKey(session) === pluginSessionKey(target),
+      )
+    )
+      miniPlayer.close(ref);
+  }
+  const previous = pluginSessionBaselines.get(environmentId);
+  pluginSessionBaselines.set(environmentId, keys);
+  if (previous === undefined || options.sheetLayout) return;
+  for (const session of sessions) {
+    if (session.status !== "active" || previous.has(pluginSessionKey(session))) continue;
+    const threadRef = scopeThreadRef(environmentId, session.scope.threadId);
+    const target = { sessionId: session.sessionId, incarnation: session.incarnation };
+    if (options.autoShowFloatingPreview)
+      miniPlayer.open(threadRef, {
+        kind: "plugin",
+        target,
+        title: session.target.title,
+        ownerThreadId: threadRef.threadId,
+      });
+    else
+      useRightPanelStore
+        .getState()
+        .openPluginPreview(threadRef, target, session.target.title, true);
+  }
+}
+
 /**
  * Floats a device panel tab over chat. A tab whose device session already
  * ended has nothing to stream, so it only closes the panel. Before the first
@@ -295,11 +347,19 @@ function floatBrowserSurface(
 /** The floating source a panel tab would become: its browser or device, if it has one. */
 export function panelSurfaceMiniPlayerSource(
   surface: RightPanelSurface | null,
+  threadId: ThreadId,
 ): PreviewMiniPlayerSource | null {
   if (surface?.kind === "preview" && surface.resourceId) {
     return browserMiniPlayerSource(surface.resourceId);
   }
   if (surface?.kind === "device" && surface.target) return { kind: "device", ...surface.target };
+  if (surface?.kind === "plugin-preview" && surface.target)
+    return {
+      kind: "plugin",
+      target: surface.target,
+      title: surface.title,
+      ownerThreadId: surface.ownerThreadId ?? threadId,
+    };
   return null;
 }
 
@@ -310,6 +370,7 @@ export function dockFloatingPreviewInPanel(threadRef: ScopedThreadRef): void {
   if (!floating) return;
   const docked = panelSurfaceMiniPlayerSource(
     selectActiveRightPanelSurface(useRightPanelStore.getState().byThreadKey, threadRef),
+    threadRef.threadId,
   );
   if (docked && previewMiniPlayerSourceKey(docked) === previewMiniPlayerSourceKey(floating)) {
     miniPlayer.close(threadRef);
@@ -329,13 +390,16 @@ export function floatPanelSurfaceOnClose(
   if (!options.autoShowFloatingPreview) return;
   if (source.kind === "browser") {
     floatBrowserSurface(threadRef, source.tabId, options.previewState);
-  } else {
+  } else if (source.kind === "device") {
     floatDeviceSurface(threadRef, source, options.deviceState);
+  } else {
+    usePreviewMiniPlayerStore.getState().open(threadRef, source);
   }
 }
 
 export function resetDeviceSessionBaselinesForTests(): void {
   deviceSessionBaselines.clear();
+  pluginSessionBaselines.clear();
   userDeviceOpens.clear();
 }
 
@@ -482,9 +546,41 @@ export function startAgentOpenedPreviews(): () => void {
     serverConfigsAtom: environmentServerConfigsAtom,
     watchEnvironment: watchEnvironmentDevices,
   });
+  const watchedEnvironments = new Map<EnvironmentId, () => void>();
+  const watchConnectedEnvironments = (environmentIds: ReadonlyArray<EnvironmentId>) => {
+    for (const [environmentId, stop] of watchedEnvironments) {
+      if (environmentIds.includes(environmentId)) continue;
+      stop();
+      watchedEnvironments.delete(environmentId);
+    }
+    for (const environmentId of environmentIds) {
+      if (!watchedEnvironments.has(environmentId)) {
+        const stopPlugins = appAtomRegistry.subscribe(
+          pluginPreviewSnapshotAtom(environmentId),
+          (result) => {
+            const state = AsyncResult.getOrElse(result, () => null);
+            if (state !== null)
+              applyPluginPreviewSnapshot(environmentId, state, {
+                sheetLayout: window.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches,
+                autoShowFloatingPreview: getClientSettings().browserAutoShowFloatingPreview,
+              });
+          },
+          { immediate: true },
+        );
+        watchedEnvironments.set(environmentId, stopPlugins);
+      }
+    }
+  };
+  const stopEnvironments = appAtomRegistry.subscribe(
+    environmentSummaries.connectedEnvironmentIdsAtom,
+    watchConnectedEnvironments,
+    { immediate: true },
+  );
   return () => {
     stopIndex();
     stopDeviceWatches();
+    stopEnvironments();
+    for (const stop of watchedEnvironments.values()) stop();
     for (const stop of followed.values()) stop();
   };
 }

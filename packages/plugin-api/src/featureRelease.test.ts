@@ -44,6 +44,48 @@ const release: FeaturePluginRelease = {
 };
 
 describe("paired feature release admission", () => {
+  it("admits a Node-only preview at format 16 and binds its exact implementation", () => {
+    const declaration = { localId: "screen", version: "1", title: "Screen" };
+    const previewRelease = {
+      ...release,
+      format: 16,
+      operations: [],
+      contributions: [],
+      previews: [declaration],
+      artifacts: { node: release.artifacts.node },
+    } satisfies FeaturePluginRelease;
+    const decode = (value: unknown) =>
+      decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release: value }] });
+    expect(decode(previewRelease).plugins[0]?.release).toEqual(previewRelease);
+    const plugin = {
+      pluginId: release.pluginId,
+      releaseId: release.releaseId,
+      hostApiVersion: release.hostApiVersion,
+      target: "node",
+      activate: Effect.succeed([]),
+      previews: [{ declaration, capture: () => Effect.die("Unused admission fixture") }],
+    };
+    expect(
+      validateServerFeaturePluginIdentity({ featurePlugin: plugin }, previewRelease).previews,
+    ).toHaveLength(1);
+    for (const invalid of [
+      { ...previewRelease, format: 15 },
+      { ...previewRelease, previews: [declaration, declaration] },
+    ])
+      expect(() => decode(invalid)).toThrow();
+    for (const previews of [
+      [],
+      [{ ...plugin.previews[0], declaration: { ...declaration, version: "2" } }],
+      [{ declaration, capture: null }],
+    ])
+      expect(() =>
+        validateServerFeaturePluginIdentity(
+          { featurePlugin: { ...plugin, previews } },
+          previewRelease,
+        ),
+      ).toThrow();
+  });
+
   it("requires an explicit selection version and an enabled compatible distribution default", () => {
     const kind = {
       localId: "review",

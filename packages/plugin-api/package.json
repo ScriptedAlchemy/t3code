@@ -86,6 +86,10 @@
     "./feature-subscription": {
       "types": "./src/featureSubscription.ts",
       "import": "./src/featureSubscription.ts"
+    },
+    "./feature-preview": {
+      "types": "./src/featurePreview.ts",
+      "import": "./src/featurePreview.ts"
     }
   },
   "scripts": {
