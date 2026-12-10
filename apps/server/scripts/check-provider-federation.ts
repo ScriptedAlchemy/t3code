@@ -29,6 +29,11 @@ import {
   FIXTURE_PROVIDER_EVIDENCE_PREFIX,
   FixtureProviderEvidence,
 } from "@t3tools/provider-fixture/conformance-evidence";
+import {
+  ConformanceDeliveryFault,
+  DELIVERY_FAULT_JOURNAL,
+  LOST_START_ACK,
+} from "@t3tools/provider-fixture/conformance-faults";
 import { fixtureRelease } from "@t3tools/provider-fixture/release";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
@@ -39,6 +44,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -91,6 +97,10 @@ const settingsLayer = (baseDir: string) =>
 
 const isOpenSessionError = Schema.is(ProviderAdapter.ProviderAdapterOpenSessionError);
 const isCapabilitiesError = Schema.is(ProviderAdapter.ProviderAdapterCapabilitiesError);
+const isTurnStartError = Schema.is(ProviderAdapter.ProviderAdapterTurnStartError);
+const decodeDeliveryFault = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(ConformanceDeliveryFault),
+);
 const decodeEvidence = Schema.decodeUnknownEffect(FixtureProviderEvidence);
 const runtimePolicy = {
   runtimeMode: "approval-required",
@@ -277,7 +287,7 @@ const checkConformance = Effect.fn("checkProviderFederation.conformance")(functi
   const ordinary = turnInput(
     first.providerThread,
     1,
-    "Earlier context quotes [fixture:hold].\n\nUser message:\nComplete normally.",
+    `Earlier context quotes [fixture:hold] and ${LOST_START_ACK}.\n\nUser message:\nComplete normally.`,
   );
   yield* first.session.startTurn(ordinary);
   const completed = yield* readUntil(first.session, (event) => event.type === "turn.terminal");
@@ -514,8 +524,86 @@ const checkConformance = Effect.fn("checkProviderFederation.conformance")(functi
     NodeAssert.ok(Exit.isFailure(closedEvents) && Cause.hasInterruptsOnly(closedEvents.cause));
     NodeAssert.equal(first.session.canResumeAfterRestart, false);
   }, "Unsupported operations or scope closure changed the fixture's lifecycle contract.");
+
+  const lost = yield* open(adapter, "fixture-session-lost-ack");
+  const consumed = turnInput(
+    lost.providerThread,
+    1,
+    `Required context: preserve the exact request.\n\nUser message:\n${LOST_START_ACK}`,
+  );
+  const ambiguous = yield* lost.session.startTurn(consumed).pipe(Effect.flip);
+  const nativeSnapshot = yield* lost.session.readThreadSnapshot(lost);
+  const host = yield* ProviderHost.ProviderHost;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const journal = yield* fs.readFileString(path.join(host.paths.stateDir, DELIVERY_FAULT_JOURNAL));
+  const records = yield* Effect.forEach(journal.split("\n").filter(Boolean), (line) =>
+    decodeDeliveryFault(line),
+  );
+  const delivery = records.filter((record) => record.sessionId === lost.session.providerSessionId);
+  const accepted = delivery.find((record) => record.stage === "accepted");
+  if (accepted?.providerTurnId === undefined)
+    return yield* new ProviderFederationCheckError({
+      detail: "The consumed input omitted its native turn identity.",
+    });
+  yield* assert(() => {
+    NodeAssert.ok(isTurnStartError(ambiguous));
+    if (isTurnStartError(ambiguous)) NodeAssert.notEqual(ambiguous.refusedBeforePrompt, true);
+    NodeAssert.deepStrictEqual(
+      nativeSnapshot.messages
+        .filter((message) => message.role === "user")
+        .map(({ id, text }) => ({ id, text })),
+      [{ id: consumed.message.messageId, text: consumed.message.text }],
+    );
+    NodeAssert.equal(nativeSnapshot.providerThread.status, "active");
+    NodeAssert.deepStrictEqual(delivery, [
+      {
+        stage: "attempted",
+        instanceId,
+        sessionId: lost.session.providerSessionId,
+        threadId: consumed.threadId,
+        runId: consumed.runId,
+        attemptId: consumed.attemptId,
+        providerThreadId: lost.providerThread.id,
+        messageId: consumed.message.messageId,
+        messageText: consumed.message.text,
+        appContext: consumed.appContext,
+      },
+      {
+        stage: "accepted",
+        instanceId,
+        sessionId: lost.session.providerSessionId,
+        threadId: consumed.threadId,
+        runId: consumed.runId,
+        attemptId: consumed.attemptId,
+        providerThreadId: lost.providerThread.id,
+        providerTurnId: accepted.providerTurnId,
+        messageId: consumed.message.messageId,
+        messageText: consumed.message.text,
+        appContext: consumed.appContext,
+      },
+    ]);
+  }, "The lost acknowledgement did not follow exactly one consumed native input.");
+  yield* lost.session.interruptTurn({
+    providerThread: lost.providerThread,
+    providerTurnId: accepted.providerTurnId,
+  });
+  const drained = yield* readUntil(lost.session, (event) => event.type === "turn.terminal");
+  yield* assertTerminal(drained, accepted.providerTurnId, "interrupted");
+  yield* assert(() => {
+    NodeAssert.deepStrictEqual(
+      drained.map((event) => event.type),
+      ["provider_turn.updated", "provider_thread.updated", "turn.terminal"],
+    );
+    NodeAssert.ok(
+      drained.every(
+        (event) =>
+          event.type !== "provider_turn.updated" || event.providerTurn.status === "interrupted",
+      ),
+    );
+  }, "The consumed turn leaked an acceptance frame before its explicit interruption.");
   yield* Console.log(
-    "Independent provider: opt-in sessions, exact context evidence, steering, Stop, and isolation verified.",
+    "Independent provider: sessions, exact context, steering, Stop, isolation, and consumed-input acknowledgement loss verified.",
   );
 });
 

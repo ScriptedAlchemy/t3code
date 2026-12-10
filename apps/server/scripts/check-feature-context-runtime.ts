@@ -60,6 +60,7 @@ import * as FeatureStateStore from "../src/plugins/FeatureStateStore.ts";
 import * as TaskRegistry from "../src/plugins/TaskRegistry.ts";
 import { featureNodeShares } from "../src/plugins/featureShares.ts";
 import { loadNodePluginArtifact } from "../src/plugins/nodeArtifact.ts";
+import { checkConsumedProviderContext } from "./feature-provider-delivery-proof.ts";
 
 class ContextProofError extends Schema.TaggedError<
   ContextProofError,
@@ -276,6 +277,8 @@ const checkFeatureContextRuntime = Effect.gen(function* () {
       NodeAssert.equal(bounded, policyBlock);
       NodeAssert.equal(bounded.includes("Project note:"), false);
     });
+
+    yield* checkConsumedProviderContext(scope);
 
     const notes = contexts.get(contextNotesIdentity.pluginId, "notes")!;
     const request = { ...orderedInput.turn, scope };
@@ -507,7 +510,7 @@ const checkFeatureContextRuntime = Effect.gen(function* () {
   );
 
   yield* Console.log(
-    "Two independent context artifacts: exact host bindings, Node-only activation, deterministic shared budgeting, source-deletion revalidation, required-source and missing-code blocking, accepted/uncertain receipts, scoped opaque receipt reads, replay prevention, steering, reopened SQLite and environment isolation passed.",
+    "Two independent context artifacts and a controlled provider: exact host bindings, Node-only activation, shared budgeting, source-deletion revalidation, required-source and missing-code blocking, consumed native input with lost acknowledgement, accepted/uncertain receipts, scoped receipt reads, replay prevention, steering, reopened SQLite and environment isolation passed.",
   );
 });
 

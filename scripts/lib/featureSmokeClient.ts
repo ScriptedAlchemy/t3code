@@ -1,5 +1,5 @@
 import * as NodeWS from "@effect/platform-node/NodeWS";
-import { ORCHESTRATION_PROTOCOL_VERSION, WsRpcGroup } from "@t3tools/contracts";
+import { EnvironmentId, ORCHESTRATION_PROTOCOL_VERSION, WsRpcGroup } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -29,6 +29,26 @@ class FeatureSmokeClientError extends Schema.TaggedError<FeatureSmokeClientError
 
 const RuntimeState = Schema.fromJsonString(Schema.Struct({ origin: Schema.String }));
 const decodeRuntimeState = Schema.decodeUnknownEffect(RuntimeState);
+
+export const readFeatureSmokeEnvironmentId = Effect.fn("FeatureSmokeClient.environmentId")(
+  function* (t3Home: string) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const { origin } = yield* decodeRuntimeState(
+      yield* fs.readFileString(path.join(t3Home, "userdata/server-runtime.json")),
+    );
+    const descriptor = yield* HttpClient.execute(
+      HttpClientRequest.get(`${origin}/.well-known/t3/environment`),
+    ).pipe(
+      Effect.flatMap(HttpClientResponse.filterStatusOk),
+      Effect.flatMap(
+        HttpClientResponse.schemaBodyJson(Schema.Struct({ environmentId: EnvironmentId })),
+      ),
+      Effect.provide(FetchHttpClient.layer),
+    );
+    return descriptor.environmentId;
+  },
+);
 
 export const acquireFeatureSmokeClient = Effect.fn("FeatureSmokeClient.acquire")(function* (
   t3Home: string,
