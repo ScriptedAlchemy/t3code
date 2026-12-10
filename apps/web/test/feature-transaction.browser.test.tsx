@@ -27,6 +27,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "./fakeEnvironment";
+import { createTestFederationHost } from "./federationHost";
 import { act, render } from "./render";
 
 vi.mock("../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -44,6 +45,7 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 }));
 
 it("confirms an uncertain command with the original ID and preserves the draft", async () => {
+  createTestFederationHost();
   const release = transactionRelease("file:///unused-node-fixture/mf-manifest.json");
   const installed = await initializeFederatedFeaturePlugins(undefined, {
     format: 1,
