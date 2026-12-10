@@ -4,6 +4,7 @@ import remarkParse from "remark-parse";
 import { unified } from "unified";
 
 import { maskMarkdownFrontmatter } from "./markdownFrontmatter.ts";
+import { markdownLinkDestinationScanner } from "./markdownLinks.ts";
 import { parseMarkdownWithMath } from "./markdownMath.ts";
 
 // About one screen of rendered Markdown; parsing costs up to ~40 ms per KB with tables and math.
@@ -54,6 +55,7 @@ const HTML_STANDALONE_TAG = new RegExp(`^ {0,3}${INLINE_HTML_TAG.source}[ \t]*\r
 const BLANK_LINE = /^[ \t]*\r?$/;
 // A tab after `>` is left in the content, so tab-indented quote lines never count as headings.
 const QUOTE_MARKERS = /^(?: {0,3}> ?)+/;
+const INDENTED_CODE = /^(?: {4}| {0,3}\t)/;
 const QUOTED_FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*\r?$/;
 const QUOTED_BLANK_LINE = /^(?: {0,3}>)+[ \t]*\r?$/;
 const closesAtBlankLine = (next: string) => BLANK_LINE.test(next);
@@ -397,27 +399,6 @@ function opensFootnoteParagraph(content: string, math: boolean): boolean {
   return block !== "" && !interruptsFootnoteDefinition(block, math, true);
 }
 
-/** End of a link destination's `)` from `start`, or -1 for titles and nested parentheses. */
-function linkDestinationEnd(text: string, start: number): number {
-  // Every scan stops at the next `(`, so the scans of one paragraph do not overlap.
-  let j = start;
-  if (text[j] === "<") {
-    for (j++; j < text.length && text[j] !== ">"; j++) {
-      if (text[j] === "<" || text[j] === "\n") return -1;
-      if (text[j] === "\\") j++;
-    }
-    return text[j + 1] === ")" ? j + 1 : -1;
-  }
-  for (; j < text.length; j++) {
-    const c = text[j]!;
-    if (c === ")") return j;
-    // Parsing turns NUL into U+FFFD, which a destination may contain.
-    if (c === "(" || /[\x01-\x20\x7f]/.test(c)) return -1;
-    if (c === "\\") j++;
-  }
-  return -1;
-}
-
 // Mirrors micromark's normalizeIdentifier so chunks match footnotes exactly as one render would.
 function footnoteLabelKey(label: string): string {
   return label
@@ -432,8 +413,15 @@ function readContainedFootnotes(lines: readonly string[], start: number) {
   const found = new Map<number, number>();
   let tree;
   try {
-    // Parse as the preview does, so quoted display math stays math.
-    tree = parseMarkdownWithMath(lines.join("\n"));
+    // Parse with math so quoted display math stays math, as in the preview. remark-math ends a
+    // note at `$$x$$ text`, which the preview keeps in it, so that line's first `$` is masked.
+    const parsed = lines.map((line) => {
+      const content = containedContent(line);
+      return INLINE_MATH_LINE.test(content)
+        ? line.slice(0, line.length - content.length) + content.replace("$", "x")
+        : line;
+    });
+    tree = parseMarkdownWithMath(parsed.join("\n"));
   } catch {
     // Deeply nested containers can exhaust the parser's stack; those definitions stay local.
     return found;
@@ -858,6 +846,7 @@ function extractFootnoteRefs(
   let lastCloseAngle: number | undefined;
   // Unmatched `[`; a `](` without one is literal text, not the start of a destination.
   let openBrackets = 0;
+  let scanLink: ReturnType<typeof markdownLinkDestinationScanner> | undefined;
   for (let i = 0; i < text.length; i++) {
     const ch = text[i];
     if (ch === "\\") {
@@ -940,9 +929,9 @@ function extractFootnoteRefs(
     if (ch === "[" && text[i + 1] !== "^") openBrackets++;
     if (ch === "]" && openBrackets > 0) {
       openBrackets--;
-      const end = text[i + 1] === "(" ? linkDestinationEnd(text, i + 2) : -1;
-      if (end !== -1) {
-        i = end;
+      const dst = text[i + 1] === "(" && (scanLink ??= markdownLinkDestinationScanner(text))(i + 1);
+      if (dst && (text[dst.hrefStart] !== "<" || text.slice(dst.hrefStart, dst.hrefEnd) === "<>")) {
+        i = dst.end - 1;
         continue;
       }
     }
@@ -1045,6 +1034,12 @@ function splitMarkdownBlocks(
   let afterQuote = false;
   // A quoted heading, break or fence leaves no paragraph for the next line to continue.
   let afterClosedQuoteLeaf = false;
+  // The quote depth of the previous line when it was quoted paragraph text a setext underline can end.
+  let afterQuotedTextDepth = 0;
+  // List items inside a quote own its later lines, so their underlines are not quoted headings.
+  let afterQuotedList = false;
+  // A quoted paragraph that opens with a link definition never becomes setext heading content.
+  let afterQuotedDefinition = false;
   // A `$$` inside a quoted fence is code; a shallower quote line ends the fence with its quote.
   let quotedFence: { marker: string; depth: number } | undefined;
   // Remark-math's quoted `$$` can turn the quoted lines after it into paragraph text.
@@ -1156,7 +1151,12 @@ function splitMarkdownBlocks(
       const nextLine = sourceLines[next];
       if (nextLine === undefined) break;
       if (next === end) {
-        if (!CONTAINER_MARKERS.test(nextLine) && opensNonParagraph(nextLine, math)) break;
+        if (
+          !CONTAINER_MARKERS.test(nextLine) &&
+          !INLINE_MATH_LINE.test(nextLine) &&
+          opensNonParagraph(nextLine, math)
+        )
+          break;
       } else if (!(CONTAINER_MARKERS.test(nextLine) || /^[ \t]/.test(nextLine))) {
         // After blank lines only indented or container lines can continue it.
         break;
@@ -1241,6 +1241,9 @@ function splitMarkdownBlocks(
     let closedBlock = false;
     let plainProse = false;
     let closedQuoteLeaf = false;
+    let quotedTextDepth = 0;
+    let quotedList = false;
+    let quotedDefinition = false;
     let setextHeading = false;
 
     // A block at the margin after a blank line closes every quote and list.
@@ -1704,6 +1707,7 @@ function splitMarkdownBlocks(
           const quoted = QUOTE_MARKERS.exec(line)?.[0];
           const quotedContent = quoted === undefined ? "" : line.slice(quoted.length);
           const depth = quoted?.split(">").length ?? 0;
+          const inQuotedFence = quotedFence?.depth === depth;
           if (quotedFence?.depth === depth) {
             const closer = QUOTED_FENCE_CLOSE.exec(quotedContent)?.[1];
             if (
@@ -1721,12 +1725,46 @@ function splitMarkdownBlocks(
             quotedFence = marker === undefined ? undefined : { marker, depth };
             quotedMath ||= math && DISPLAY_MATH_OPEN.test(quotedContent);
           }
+          const quotedProse =
+            quoted !== undefined &&
+            !inQuotedFence &&
+            !quotedMath &&
+            !BLANK_LINE.test(quotedContent);
           closedQuoteLeaf =
             quoted !== undefined &&
             !quotedMath &&
             (ATX_HEADING.test(quotedContent) ||
               THEMATIC_BREAK.test(quotedContent) ||
-              FENCE_OPEN.test(quotedContent));
+              FENCE_OPEN.test(quotedContent) ||
+              (quotedProse &&
+                depth === afterQuotedTextDepth &&
+                SETEXT_UNDERLINE.test(quotedContent)));
+          const lazyQuoteLine =
+            quoted === undefined &&
+            afterQuote &&
+            !BLANK_LINE.test(line) &&
+            !LIST_ITEM.test(line) &&
+            !opensNonParagraph(line, math);
+          quotedList =
+            quoted === undefined
+              ? lazyQuoteLine && afterQuotedList
+              : afterQuotedList || LIST_ITEM.test(quotedContent);
+          const quotedParagraphLine =
+            quotedProse &&
+            !closedQuoteLeaf &&
+            !quotedList &&
+            (depth === afterQuotedTextDepth || !INDENTED_CODE.test(quotedContent)) &&
+            !opensNonParagraph(quotedContent, math);
+          quotedDefinition =
+            (quotedParagraphLine &&
+              (afterQuotedDefinition ||
+                (depth !== afterQuotedTextDepth && LINK_DEFINITION_START.test(quotedContent)))) ||
+            (lazyQuoteLine && afterQuotedDefinition);
+          if (quotedParagraphLine && !quotedDefinition) {
+            quotedTextDepth = depth;
+          } else if (lazyQuoteLine) {
+            quotedTextDepth = afterQuotedTextDepth;
+          }
           const containedFootnote =
             listContentIndent !== Infinity &&
             indent >= listContentIndent &&
@@ -1778,6 +1816,9 @@ function splitMarkdownBlocks(
       resetFlow(lineIndex + 1, false);
     }
     afterClosedQuoteLeaf = closedQuoteLeaf;
+    afterQuotedTextDepth = quotedTextDepth;
+    afterQuotedList = quotedList;
+    afterQuotedDefinition = quotedDefinition;
     afterHeading =
       !handledAsFootnote &&
       closes === null &&
