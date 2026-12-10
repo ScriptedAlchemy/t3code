@@ -6,6 +6,7 @@ import {
   RuntimeMode,
   RunId,
   ThreadId,
+  ThreadPolicyActiveExecution,
   ThreadPolicyWorkTarget,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -117,6 +118,13 @@ export const FeatureHostIntent = Schema.Union([
     target: ThreadPolicyWorkTarget,
     key: FeatureDomainIdentifier,
     runId: RunId,
+  }),
+  Schema.Struct({
+    type: Schema.Literal("related-work.interrupt"),
+    target: ThreadPolicyWorkTarget,
+    key: FeatureDomainIdentifier,
+    runId: RunId,
+    ...ThreadPolicyActiveExecution.fields,
   }),
 ]);
 export type FeatureHostIntent = typeof FeatureHostIntent.Type;

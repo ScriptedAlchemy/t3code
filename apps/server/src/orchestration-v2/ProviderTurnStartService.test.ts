@@ -1632,6 +1632,7 @@ effectIt.effect.each(["ready", "missing-code", "unloaded", "rebound"] as const)(
             releaseId: "review-1",
             generation: "review-generation-1",
             supportsRelatedWork: false,
+            supportsRelatedWorkInterrupts: false,
             isCurrent: () => live,
           }),
       });
@@ -1689,6 +1690,7 @@ effectIt.effect.each(["ready", "stopped-during-resolution", "unloaded-before-sen
         releaseId: "review-1",
         generation: "review-generation-1",
         supportsRelatedWork: true,
+        supportsRelatedWorkInterrupts: false,
         isCurrent: () => ownerLive,
         routing: {
           declaration: {
@@ -1716,6 +1718,7 @@ effectIt.effect.each(["ready", "stopped-during-resolution", "unloaded-before-sen
               releaseId: "builtin",
               generation: "builtin",
               supportsRelatedWork: false,
+              supportsRelatedWorkInterrupts: false,
               isCurrent: () => true,
             };
           }),

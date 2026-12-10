@@ -8,6 +8,9 @@ import {
   NonNegativeInt,
   PositiveInt,
   ProjectId,
+  ProviderThreadId,
+  ProviderTurnId,
+  RunAttemptId,
   RunId,
   ThreadId,
 } from "./baseSchemas.ts";
@@ -82,6 +85,21 @@ export const ThreadPolicyWorkTarget = Schema.Struct({
   key: ThreadPolicyWorkOwner.fields.key,
 });
 export type ThreadPolicyWorkTarget = typeof ThreadPolicyWorkTarget.Type;
+
+export const ThreadPolicyActiveExecution = Schema.Struct({
+  attemptId: RunAttemptId,
+  providerThreadId: ProviderThreadId,
+  providerTurnId: ProviderTurnId,
+});
+export type ThreadPolicyActiveExecution = typeof ThreadPolicyActiveExecution.Type;
+
+/** A durable host control request; its notice ID identifies the exact owned execution operation. */
+export const ThreadPolicyInterruptMarker = Schema.Struct({
+  sourceCommandId: CommandId,
+  runId: RunId,
+  ...ThreadPolicyActiveExecution.fields,
+});
+export type ThreadPolicyInterruptMarker = typeof ThreadPolicyInterruptMarker.Type;
 
 /** The host stamps the queued run; plugins cannot claim ownership of arbitrary child work. */
 export const ThreadPolicyRunWork = Schema.Struct({

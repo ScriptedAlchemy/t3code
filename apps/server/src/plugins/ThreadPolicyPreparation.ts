@@ -111,6 +111,7 @@ export const make = Effect.gen(function* () {
           binding: pin.binding,
           domainId,
           coreRevisions: [...revisions.values()],
+          supportsRelatedWorkInterrupts: pin.supportsRelatedWorkInterrupts,
         }).pipe(
           Effect.provideService(DomainStore.DomainStore, store),
           Effect.provideService(ProjectionStore.ProjectionStoreV2, projections),

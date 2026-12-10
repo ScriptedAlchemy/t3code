@@ -39,12 +39,62 @@ const implementation = {
 const selection = (entry: unknown) => ({ format: 1, plugins: [{ enabled: true, release: entry }] });
 
 describe("feature thread kind admission", () => {
-  it("admits format 10 without changing older release declarations", () => {
-    for (const format of [7, 8, 9, 10]) {
+  it("admits format 11 without changing older release declarations", () => {
+    for (const format of [7, 8, 9, 10, 11]) {
       const entry = { ...release, format };
       expect(decodeFeaturePluginSelection(selection(entry)).plugins[0]?.release).toEqual(entry);
     }
-    expect(() => decodeFeaturePluginSelection(selection({ ...release, format: 11 }))).toThrow();
+    expect(() => decodeFeaturePluginSelection(selection({ ...release, format: 12 }))).toThrow();
+  });
+  it("requires the complete active execution identity without admitting provider-session authority", () => {
+    const target = { parentRunId: "parent", taskId: "task", childThreadId: "child", key: "review" };
+    const active = {
+      attemptId: "attempt",
+      providerThreadId: "provider-thread",
+      providerTurnId: "turn",
+    };
+    const execution = {
+      key: "follow-up",
+      runId: "run",
+      messageId: "message",
+      status: "running",
+      active,
+    };
+    const interrupt = {
+      type: "related-work.interrupt",
+      target,
+      key: execution.key,
+      runId: execution.runId,
+      ...active,
+    };
+    const decodeIntent = Schema.decodeUnknownSync(FeatureHostIntent, { onExcessProperty: "error" });
+    const decodeWork = Schema.decodeUnknownSync(FeatureThreadRelatedWorkSnapshot, {
+      onExcessProperty: "error",
+    });
+    expect(decodeIntent(interrupt)).toEqual(interrupt);
+    expect(decodeWork([{ target, status: "running", executions: [execution] }])).toEqual([
+      { target, status: "running", executions: [execution] },
+    ]);
+    for (const invalid of [
+      { ...interrupt, attemptId: undefined },
+      { ...interrupt, providerThreadId: undefined },
+      { ...interrupt, providerTurnId: undefined },
+      { ...interrupt, providerSessionId: "chosen-session" },
+      { ...interrupt, requestRuntimeRestart: true },
+      { ...interrupt, sourceCommandId: "chosen-command" },
+    ])
+      expect(() => decodeIntent(invalid)).toThrow();
+    expect(() =>
+      decodeWork([
+        {
+          target,
+          status: "running",
+          executions: [
+            { ...execution, active: { ...active, providerSessionId: "hidden-session" } },
+          ],
+        },
+      ]),
+    ).toThrow();
   });
 
   it("bounds owned child snapshots and admits only precise queued-work controls", () => {

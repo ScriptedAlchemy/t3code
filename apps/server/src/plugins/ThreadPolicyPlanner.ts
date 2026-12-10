@@ -6,6 +6,7 @@ import {
   type RunId,
   type ThreadId,
   type ThreadPolicyBinding,
+  type ThreadPolicyActiveExecution,
   type ThreadPolicyWorkOwner,
   type ThreadPolicyRunWork,
 } from "@t3tools/contracts";
@@ -37,7 +38,16 @@ export type PreparedRelatedWorkOperation =
       readonly owner: ThreadPolicyWorkOwner;
       readonly runId: RunId;
       readonly messageId: MessageId;
-    };
+    }
+  | ({
+      readonly type: "interrupt";
+      readonly intent: Extract<FeatureHostIntent, { readonly type: "related-work.interrupt" }>;
+      readonly commandId: CommandId;
+      readonly sourceCommandId: CommandId;
+      readonly owner: ThreadPolicyWorkOwner;
+      readonly runId: RunId;
+      readonly messageId: MessageId;
+    } & ThreadPolicyActiveExecution);
 
 function workOwner(
   binding: ThreadPolicyBinding,
@@ -62,14 +72,24 @@ export function prepareRelatedWorkOperations(input: {
   readonly intents: ReadonlyArray<FeatureHostIntent>;
   readonly relatedWork: FeatureThreadRelatedWorkSnapshot;
   readonly supportsRelatedWork: boolean;
+  readonly supportsRelatedWorkInterrupts: boolean;
 }): ReadonlyArray<PreparedRelatedWorkOperation> {
   const operations: PreparedRelatedWorkOperation[] = [];
   const keys = new Set<string>();
   for (const intent of input.intents) {
-    if (intent.type !== "related-work.enqueue" && intent.type !== "related-work.cancel") continue;
+    if (
+      intent.type !== "related-work.enqueue" &&
+      intent.type !== "related-work.cancel" &&
+      intent.type !== "related-work.interrupt"
+    )
+      continue;
     const { target } = intent;
     const key = JSON.stringify([target.taskId, intent.key]);
-    if (!input.supportsRelatedWork || keys.has(key))
+    if (
+      !input.supportsRelatedWork ||
+      (intent.type === "related-work.interrupt" && !input.supportsRelatedWorkInterrupts) ||
+      keys.has(key)
+    )
       throw new ThreadPolicyRefusal({ threadId: input.threadId, reason: "invalid-decision" });
     keys.add(key);
     const matches = input.relatedWork.filter(
@@ -100,6 +120,9 @@ export function prepareRelatedWorkOperations(input: {
         String(owner.bindingRevision),
         owner.key,
         intent.key,
+        ...(intent.type === "related-work.interrupt"
+          ? [intent.runId, intent.attemptId, intent.providerThreadId, intent.providerTurnId]
+          : []),
       ),
     );
     const executions = work.executions.filter((execution) => execution.key === intent.key);
@@ -124,6 +147,27 @@ export function prepareRelatedWorkOperations(input: {
     const execution = executions[0];
     if (executions.length !== 1 || execution === undefined || execution.runId !== intent.runId)
       throw new ThreadPolicyRefusal({ threadId: input.threadId, reason: "invalid-decision" });
+    if (intent.type === "related-work.interrupt") {
+      if (execution.status !== "running" || execution.active === undefined)
+        throw new ThreadPolicyRefusal({ threadId: input.threadId, reason: "busy" });
+      if (
+        execution.active.attemptId !== intent.attemptId ||
+        execution.active.providerThreadId !== intent.providerThreadId ||
+        execution.active.providerTurnId !== intent.providerTurnId
+      )
+        throw new ThreadPolicyRefusal({ threadId: input.threadId, reason: "invalid-decision" });
+      operations.push({
+        type: "interrupt",
+        intent,
+        commandId,
+        sourceCommandId: input.commandId,
+        owner,
+        runId: execution.runId,
+        messageId: execution.messageId,
+        ...execution.active,
+      });
+      continue;
+    }
     if (execution.status !== "queued")
       throw new ThreadPolicyRefusal({ threadId: input.threadId, reason: "busy" });
     operations.push({

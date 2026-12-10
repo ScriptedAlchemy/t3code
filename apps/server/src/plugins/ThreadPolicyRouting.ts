@@ -157,6 +157,7 @@ const make = Effect.gen(function* () {
           intents: plan.write.plan.intents,
           relatedWork: relatedWork ?? [],
           supportsRelatedWork: pin.supportsRelatedWork,
+          supportsRelatedWorkInterrupts: pin.supportsRelatedWorkInterrupts,
         }),
       catch: (error) => (isThreadPolicyRefusal(error) ? error : refusal("invalid-decision")),
     });

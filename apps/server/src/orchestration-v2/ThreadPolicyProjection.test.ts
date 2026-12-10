@@ -403,6 +403,7 @@ it.layer(layerTest)("thread policy persistence", (it) => {
                     releaseId: "fixture-v1",
                     generation: "first",
                     supportsRelatedWork: false,
+                    supportsRelatedWorkInterrupts: false,
                     isCurrent: () => current,
                   },
                 },
