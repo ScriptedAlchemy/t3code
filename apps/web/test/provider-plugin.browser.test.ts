@@ -1,3 +1,4 @@
+import { createInstance } from "@module-federation/runtime";
 import {
   initializeProviderClients,
   providerClients,
@@ -9,6 +10,7 @@ import * as Schema from "effect/Schema";
 import { expect, it } from "vite-plus/test";
 
 import { initializeFederatedProviderClients } from "../src/federation/providerClients";
+import { providerClientShares } from "../src/federation/shares";
 
 const FixtureSettings = Schema.Struct({
   endpoint: Schema.String,
@@ -17,6 +19,13 @@ const FixtureSettings = Schema.Struct({
 });
 
 it("loads an independently built unknown provider through the generic browser adapter", async () => {
+  // Vitest has no Rsbuild compilation to install the host share scope.
+  createInstance({
+    name: "t3_web_host",
+    remotes: [],
+    shared: providerClientShares,
+    shareStrategy: "loaded-first",
+  });
   const original = providerClients;
   const plugins = getProviderPluginClients();
   const driver = ProviderDriverKind.make("federationFixture");

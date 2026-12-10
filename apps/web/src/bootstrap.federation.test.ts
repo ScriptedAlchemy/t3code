@@ -3,18 +3,23 @@ import { describe, expect, it, vi } from "vite-plus/test";
 type CatalogEntry = [driver: string, label: string];
 
 const mocks = vi.hoisted(() => ({
+  registerRemotes: vi.fn(),
   loadRemote: vi.fn<() => Promise<unknown>>(),
   mainCatalog: vi.fn<(catalog: CatalogEntry[]) => void>(),
   showBootError: vi.fn(),
 }));
 
 vi.mock("@module-federation/runtime", () => ({
-  createInstance: () => ({ loadRemote: mocks.loadRemote }),
+  getInstance: (find: (instance: { name: string }) => boolean) =>
+    find({ name: "t3_web_host" })
+      ? { loadRemote: mocks.loadRemote, registerRemotes: mocks.registerRemotes }
+      : null,
 }));
 vi.mock("./lib/bootError", () => ({ showBootError: mocks.showBootError }));
 
 async function setup() {
   vi.resetModules();
+  mocks.registerRemotes.mockClear();
   mocks.loadRemote.mockReset();
   mocks.mainCatalog.mockClear();
   mocks.showBootError.mockClear();

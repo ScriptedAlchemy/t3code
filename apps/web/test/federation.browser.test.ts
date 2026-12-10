@@ -1,4 +1,5 @@
 import { expect, it } from "vite-plus/test";
+import { createInstance } from "@module-federation/runtime";
 import {
   initializeProviderClients,
   providerClients,
@@ -10,8 +11,16 @@ import { grokPluginRelease } from "@t3tools/provider-cursor/federation/release";
 import * as Schema from "effect/Schema";
 
 import { initializeFederatedProviderClients } from "../src/federation/providerClients";
+import { providerClientShares } from "../src/federation/shares";
 
 it("loads the built browser remote and uses its settings with the host Schema runtime", async () => {
+  // Vitest has no Rsbuild compilation to install the host share scope.
+  createInstance({
+    name: "t3_web_host",
+    remotes: [],
+    shared: providerClientShares,
+    shareStrategy: "loaded-first",
+  });
   const original = providerClients;
   const plugins = getProviderPluginClients();
   const grok = ProviderDriverKind.make("cursor");

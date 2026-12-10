@@ -25,6 +25,9 @@ interface ImportMeta {
 }
 
 declare global {
+  interface ImportMeta {
+    readonly webpackHot?: { dispose(callback: () => void): void };
+  }
   interface Window {
     desktopBridge?: DesktopBridge;
     /** Dev builds only, from DevReplayHost. Agents call these from the browser console. */

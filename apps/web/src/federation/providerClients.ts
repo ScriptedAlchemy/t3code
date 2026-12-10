@@ -1,4 +1,3 @@
-import { createInstance } from "@module-federation/runtime";
 import {
   initializeProviderClients,
   providerClients,
@@ -8,7 +7,6 @@ import type { ClientProviderPlugin } from "@t3tools/plugin-api/client";
 import {
   decodeProviderPluginSelection,
   planProviderOwnership,
-  validateManifestUrl,
   validateProviderPluginIdentity,
   validateProviderReleaseCompatibility,
   type ProviderPluginRelease,
@@ -17,35 +15,19 @@ import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 
 import { isProviderClientDefinition } from "./clientDefinition";
-import { providerClientShares } from "./shares";
+import { loadHostRemote, resolveHostRemoteEntry } from "./host";
 
 type RemoteLoader = (release: ProviderPluginRelease, index: number) => Promise<unknown>;
 
 export function providerBrowserEntry(entry: string, pageHref: string): string {
-  const page = new URL(pageHref);
-  const remote = new URL(entry, page);
-  // Electron serves the app from its own privileged origin, which is as trusted as the bundle.
-  const desktopOrigin =
-    (page.protocol === "t3code:" || page.protocol === "t3code-dev:") &&
-    remote.protocol === page.protocol &&
-    remote.host === page.host;
-  validateManifestUrl(remote.href, {
-    allowOrigins: desktopOrigin ? [remote.origin] : [],
-  });
-  return remote.href;
+  return resolveHostRemoteEntry(entry, pageHref);
 }
 
-const loadRemoteProvider: RemoteLoader = async (release, index) => {
-  const name = `t3_provider_${index}`;
-  const federation = createInstance({
-    name: `t3_web_provider_host_${index}`,
-    remotes: [
-      { name, entry: providerBrowserEntry(release.artifacts.web.entry, window.location.href) },
-    ],
-    shared: providerClientShares,
-    shareStrategy: "loaded-first",
+const loadRemoteProvider: RemoteLoader = async (release, _index) => {
+  return loadHostRemote({
+    entry: release.artifacts.web.entry,
+    expose: release.artifacts.web.expose,
   });
-  return federation.loadRemote(`${name}/${release.artifacts.web.expose.slice(2)}`);
 };
 
 async function loadProviderClients(
