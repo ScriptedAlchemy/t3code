@@ -41,7 +41,8 @@ import { openCommandPalette } from "~/commandPaletteBus";
 import "~/index.css";
 // Transform the real composer before the test's timeout starts.
 import "~/components/ChatView";
-import { dispatchCommandPalette } from "~/commandPaletteStore";
+import { openCommandPalette } from "~/commandPaletteBus";
+import { isCommandPaletteMounted } from "~/commandPaletteStore";
 import { ComposerControl } from "~/components/chat/ComposerControl";
 import { ComposerExtensionProvider } from "~/components/chat/ComposerExtensionSurface";
 import { RightPanelSurfaceContent } from "~/components/chat/RightPanelSurfaceContent";
@@ -116,9 +117,8 @@ it("queries the mounted palette's backend scope and opens two distinct result de
   await router.load();
   await using _app = await render(<AppRoot router={router} />, { router: false });
   for (const resultKey of ["fact:one", "symbol:two"]) {
-    await expect.element(page.getByTestId("composer-editor")).toBeVisible();
-    await act(() => dispatchCommandPalette({ _tag: "SetOpen", open: true }));
-    await page.getByTestId("command-palette").getByRole("combobox").fill("lookup");
+    await expect.poll(isCommandPaletteMounted).toBe(true);
+    openCommandPalette({ query: "lookup" });
     await page.getByText(`Lookup ${resultKey}`, { exact: true }).click();
     await expect.element(page.getByTestId("selected-lookup-result")).toHaveTextContent(resultKey);
     expect(router.state.location.search).toMatchObject({ ...scope, resultKey });
