@@ -85,6 +85,7 @@ jobs:
           node scripts/build-desktop-artifact.ts --platform ${{ matrix.platform }}
           --arch ${{ matrix.arch }} --target dir --output-dir "$RUNNER_TEMP/federation-desktop"
       - name: Launch the packaged provider with matching and mismatched releases
+        id: launch
         timeout-minutes: 15
         run: |
           artifact_root="$RUNNER_TEMP/federation-desktop"
@@ -132,3 +133,15 @@ jobs:
           name: federated-provider-${{ matrix.platform }}-${{ matrix.arch }}
           path: ${{ runner.temp }}/federation-check
           if-no-files-found: ignore
+      - name: Retain the Windows renderer when the packaged launch fails
+        if: failure() && runner.os == 'Windows' && steps.launch.outcome == 'failure'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: federated-renderer-win-x64
+          path: |
+            apps/server/dist/client/index.html
+            apps/server/dist/client/assets/*.js
+            apps/server/dist/client/assets/*.js.map
+            apps/server/dist/client/federation/
+          retention-days: 1
+          if-no-files-found: error
