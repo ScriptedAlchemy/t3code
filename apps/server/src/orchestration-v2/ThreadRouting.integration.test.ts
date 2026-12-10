@@ -122,7 +122,8 @@ const providerLayer = ProviderAdapterRegistry.layerFromAdaptersEffect(
 );
 
 function layerRuntime(name: string) {
-  const database = Layer.fresh(SqlitePersistence.layerMemory);
+  // Share one connection inside the graph; Effect.provide isolates each test.
+  const database = SqlitePersistence.layerMemory;
   const environment = Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
     getEnvironmentId: Effect.succeed(environmentId),
   });
@@ -401,7 +402,7 @@ it.effect("refuses owned work during preparation, then commits it with a ready p
 );
 
 it.effect(
-  "refuses an invalid related-work plan atomically and retries the same uncommitted command",
+  "refuses invalid routing intents atomically and retries the same uncommitted command",
   () =>
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -409,7 +410,14 @@ it.effect(
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const receipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
       const outbox = yield* EffectOutbox.EffectOutboxV2;
-      let invalid: "duplicate" | "elevated-mode" | "missing-provider" | undefined = "duplicate";
+      const invalidCases = [
+        "duplicate",
+        "elevated-mode",
+        "missing-provider",
+        "self-relation",
+      ] as const;
+      const command = { ...create("routing-invalid"), runtimeMode: "approval-required" as const };
+      let invalid: (typeof invalidCases)[number] | undefined = "duplicate";
       let decisions = 0;
       yield* activate(() => {
         decisions += 1;
@@ -436,6 +444,15 @@ it.effect(
               ...(invalid === "duplicate"
                 ? [{ type: "related-work.create" as const, key: "review", task: "Duplicate" }]
                 : []),
+              ...(invalid === "self-relation"
+                ? [
+                    {
+                      type: "relation.put" as const,
+                      localId: "related",
+                      targetThreadId: command.threadId,
+                    },
+                  ]
+                : []),
             ],
             jobs: [],
             result: null,
@@ -443,8 +460,7 @@ it.effect(
         };
       });
       yield* createProject;
-      const command = { ...create("routing-invalid"), runtimeMode: "approval-required" as const };
-      for (const reason of ["duplicate", "elevated-mode", "missing-provider"] as const) {
+      for (const reason of invalidCases) {
         invalid = reason;
         const refusal = yield* orchestrator.dispatch(command).pipe(Effect.flip);
         assert.strictEqual(refusal._tag, "ThreadPolicyRefusal");
@@ -457,7 +473,7 @@ it.effect(
       }
       invalid = undefined;
       yield* orchestrator.dispatch(command);
-      assert.strictEqual(decisions, 4);
+      assert.strictEqual(decisions, invalidCases.length + 1);
       assert.strictEqual(
         (yield* orchestrator.getThreadProjection(command.threadId)).subagents.length,
         1,

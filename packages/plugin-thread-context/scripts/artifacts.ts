@@ -95,6 +95,9 @@ export const acquireThreadPolicyArtifacts = (port = 3109) =>
 export const acquireThreadRoutingArtifacts = (port = 3110) =>
   acquireArtifacts(port, "../dist/federation/thread-routing-node");
 
+export const acquireThreadContinuationArtifacts = (port = 3111) =>
+  acquireArtifacts(port, "../dist/federation/thread-continuation-node");
+
 /** Promise adapter for the existing packaged-app script; every server resource belongs to this scope. */
 export async function serveThreadContextArtifacts(port = 3103) {
   const scope = await Effect.runPromise(Scope.make());
