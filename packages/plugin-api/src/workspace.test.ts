@@ -1,0 +1,246 @@
+import { describe, expect, it, vi } from "vite-plus/test";
+
+import { createActivityController } from "./activity.ts";
+import { createComposerUiRegistry } from "./uiRegistry.ts";
+import type { UiPluginRelease } from "./uiRelease.ts";
+import {
+  scopeWorkspacePanelProps,
+  type WorkspaceActionResult,
+  type WorkspaceLabels,
+  type WorkspacePanelProps,
+} from "./workspace.ts";
+
+const release: UiPluginRelease = {
+  format: 1,
+  pluginId: "example/workspace",
+  releaseId: "v1",
+  hostApiVersion: "1",
+  reactVersion: "19.3.0",
+  contributions: [{ kind: "workspace.panel", localId: "pane", title: "Inspection", order: 0 }],
+  artifacts: { web: { entry: "/plugins/workspace/mf-manifest.json", expose: "./ui" } },
+};
+
+const module = {
+  uiPlugin: {
+    pluginId: release.pluginId,
+    releaseId: release.releaseId,
+    hostApiVersion: release.hostApiVersion,
+    target: "web",
+    contributions: [{ kind: "workspace.panel", localId: "pane", Component: () => null }],
+  },
+};
+
+const labels: WorkspaceLabels = {
+  agents: "Agents",
+  activity: "Activity",
+  follow: "Follow",
+  following: "Following",
+  pause: "Pause",
+  paused: "Paused",
+  resume: "Resume",
+  pin: "Pin",
+  pinned: "Pinned",
+  unpin: "Unpin",
+  attach: "Attach",
+  attached: "Attached",
+  attachUnavailable: "Unavailable",
+  open: "Open",
+  loading: "Loading",
+  unavailable: "Unavailable",
+  disconnected: "Disconnected",
+  waiting: "Waiting",
+  noTarget: "No target",
+  truncated: "More history",
+  newActivity: "New activity",
+};
+
+describe("workspace contribution lifetimes", () => {
+  it.each(["unregister", "unavailable", "dispose"] as const)(
+    "revokes retained actions before %s cleanup and preserves a reentrant replacement",
+    (operation) => {
+      const registry = createComposerUiRegistry({
+        format: 1,
+        plugins: [{ enabled: true, release }],
+      });
+      const scope = { environmentId: "env-a", projectId: "project-a", threadId: "thread-a" };
+      const owner = createActivityController({
+        scope,
+        status: "live",
+        sequence: 1,
+        actors: [],
+        entries: [],
+        truncated: false,
+      });
+      const attach = vi.fn(() => ({ status: "completed" as const }));
+      const open = vi.fn(() => ({ status: "completed" as const }));
+      const props: WorkspacePanelProps = {
+        scope,
+        activity: owner.controller,
+        parts: { ResourceView: () => null, ActionButton: () => null },
+        actions: { attachObservation: attach, openResource: open },
+        labels,
+      };
+      const observation = {
+        id: "capture-a",
+        label: "File",
+        resource: { ...scope, kind: "file" as const, path: "src/a.ts" },
+      };
+      let retained: WorkspacePanelProps;
+      const cleanupResults: WorkspaceActionResult[] = [];
+      const cleanupStatuses: string[] = [];
+      let replacementInstance: number | undefined;
+      const unregister = registry.register(release, {
+        uiPlugin: {
+          ...module.uiPlugin,
+          activate: (onCleanup: (cleanup: () => void) => void) => {
+            onCleanup(() => {
+              cleanupResults.push(
+                retained.actions.attachObservation(observation),
+                retained.actions.openResource(observation.resource),
+              );
+              cleanupStatuses.push(retained.activity.getSnapshot().status);
+              if (operation !== "dispose") {
+                registry.register(release, module);
+                replacementInstance = registry.getSnapshot().workspacePanels[0]!.instanceId;
+                cleanupResults.push(retained.actions.openResource(observation.resource));
+              }
+            });
+          },
+        },
+      });
+      const original = registry.getSnapshot().workspacePanels[0]!;
+      retained = scopeWorkspacePanelProps(props, registry, original);
+      if (operation === "unregister") unregister();
+      else if (operation === "unavailable")
+        registry.markUnavailable(release.pluginId, new Error("missing"));
+      else registry.dispose();
+
+      expect(cleanupStatuses).toEqual(["deleted"]);
+      expect(cleanupResults).toEqual(
+        Array.from({ length: operation === "dispose" ? 2 : 3 }, () => ({
+          status: "refused",
+          reason: "inactive",
+        })),
+      );
+      expect(attach).not.toHaveBeenCalled();
+      expect(open).not.toHaveBeenCalled();
+      if (operation !== "dispose") {
+        expect(replacementInstance).not.toBe(original.instanceId);
+        unregister();
+        expect(registry.getSnapshot().workspacePanels[0]?.instanceId).toBe(replacementInstance);
+        expect(registry.getSnapshot().diagnostics).toEqual([]);
+        const replacement = scopeWorkspacePanelProps(
+          props,
+          registry,
+          registry.getSnapshot().workspacePanels[0]!,
+        );
+        expect(replacement.actions.openResource(observation.resource)).toEqual({
+          status: "completed",
+        });
+      }
+      registry.dispose();
+      owner.dispose();
+    },
+  );
+
+  it("fences retained actions and activity across unload and same-release registration", () => {
+    const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
+    const unregister = registry.register(release, module);
+    const scope = { environmentId: "env-a", projectId: "project-a", threadId: "thread-a" };
+    const owner = createActivityController({
+      scope,
+      status: "live",
+      sequence: 1,
+      actors: [
+        {
+          id: "actor-a",
+          label: "Agent",
+          environmentId: scope.environmentId,
+          sourceThreadId: scope.threadId,
+        },
+      ],
+      entries: [],
+      truncated: false,
+    });
+    const attach = vi.fn(() => ({ status: "completed" as const }));
+    const open = vi.fn(() => ({ status: "completed" as const }));
+    const props: WorkspacePanelProps = {
+      scope,
+      activity: owner.controller,
+      parts: { ResourceView: () => null, ActionButton: () => null },
+      actions: { attachObservation: attach, openResource: open },
+      labels,
+    };
+    const first = registry.getSnapshot().workspacePanels[0]!;
+    const scoped = scopeWorkspacePanelProps(props, registry, first);
+    const observation = {
+      id: "capture-a",
+      label: "File",
+      resource: { ...scope, kind: "file" as const, path: "src/a.ts" },
+    };
+    expect(scoped.actions.attachObservation(observation)).toEqual({ status: "completed" });
+    const notified = vi.fn();
+    const unwatch = scoped.activity.subscribe(notified);
+    unregister();
+    expect(notified).toHaveBeenCalledTimes(1);
+    expect(scoped.activity.getSnapshot()).toMatchObject({
+      status: "deleted",
+      actors: [],
+      entries: [],
+    });
+    expect(scoped.activity.getSnapshot()).toBe(scoped.activity.getSnapshot());
+    registry.register(release, module);
+    expect(registry.getSnapshot().workspacePanels[0]!.instanceId).not.toBe(first.instanceId);
+    expect(scoped.actions.attachObservation(observation)).toEqual({
+      status: "refused",
+      reason: "inactive",
+    });
+    expect(scoped.actions.openResource(observation.resource)).toEqual({
+      status: "refused",
+      reason: "inactive",
+    });
+    expect(scoped.actions.canOpenResource?.(observation.resource)).toBe(false);
+    expect(attach).toHaveBeenCalledTimes(1);
+    expect(open).not.toHaveBeenCalled();
+    const replacement = scopeWorkspacePanelProps(
+      props,
+      registry,
+      registry.getSnapshot().workspacePanels[0]!,
+    );
+    expect(replacement.actions.openResource(observation.resource)).toEqual({ status: "completed" });
+    unwatch();
+    registry.dispose();
+    owner.dispose();
+    expect(replacement.actions.openResource(observation.resource)).toEqual({
+      status: "refused",
+      reason: "inactive",
+    });
+  });
+
+  it("isolates a failed pane without removing other contribution kinds", () => {
+    const selected: UiPluginRelease = {
+      ...release,
+      contributions: [
+        ...release.contributions,
+        { kind: "browser.toolbar", localId: "browser", order: 0 },
+      ],
+    };
+    const registry = createComposerUiRegistry({
+      format: 1,
+      plugins: [{ enabled: true, release: selected }],
+    });
+    registry.register(selected, {
+      uiPlugin: {
+        ...module.uiPlugin,
+        contributions: [
+          ...module.uiPlugin.contributions,
+          { kind: "browser.toolbar", localId: "browser", Component: () => null },
+        ],
+      },
+    });
+    registry.reportRenderFailure("example/workspace/pane", new Error("pane failed"));
+    expect(registry.getSnapshot().workspacePanels).toEqual([]);
+    expect(registry.getSnapshot().browserToolbar).toHaveLength(1);
+    registry.dispose();
+  });
+});

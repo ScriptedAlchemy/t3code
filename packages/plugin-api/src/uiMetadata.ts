@@ -22,6 +22,11 @@ const orderFields = {
 export const UiContributionDeclaration = Schema.Union([
   Schema.Struct({
     ...orderFields,
+    kind: Schema.Literal("workspace.panel"),
+    title: Schema.String.check(Schema.isPattern(/\S/), Schema.isMaxLength(120)),
+  }),
+  Schema.Struct({
+    ...orderFields,
     kind: Schema.Literals(["toolbar", "decorator", "browser.toolbar"]),
   }),
   Schema.Struct({

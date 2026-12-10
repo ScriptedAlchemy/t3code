@@ -298,4 +298,13 @@ export class SourceSelection {
     if (!whole && start >= mounted.start && end <= mounted.end) return undefined;
     return text.slice(start, end);
   }
+
+  selectedText(root: ShadowRoot, text: string): string | null {
+    this.#use(text);
+    this.#read(root, false);
+    if (!this.#ends) return null;
+    const start = Math.min(this.#ends.anchor, this.#ends.focus);
+    const end = Math.max(this.#ends.anchor, this.#ends.focus);
+    return start === end ? null : text.slice(start, end);
+  }
 }

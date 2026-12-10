@@ -62,6 +62,13 @@ describe("UI release selection", () => {
     { pluginId: "../layout" },
     { contributions: [{ localId: "bad/id", kind: "toolbar", order: 0 }] },
     { contributions: [{ localId: "toolbar", kind: "toolbar", order: Infinity }] },
+    { contributions: [{ localId: "pane", kind: "workspace.panel", order: 0 }] },
+    { contributions: [{ localId: "pane", kind: "workspace.panel", order: 0, title: "   " }] },
+    {
+      contributions: [
+        { localId: "pane", kind: "workspace.panel", order: 0, title: "x".repeat(121) },
+      ],
+    },
     { contributions: [{ localId: "compact", kind: "replacement", order: 0, slots: ["toolbar"] }] },
     {
       contributions: [

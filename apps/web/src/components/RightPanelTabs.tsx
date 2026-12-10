@@ -29,8 +29,10 @@ import type {
   ProjectId,
   PullRequestState,
   ResolvedKeybindingsConfig,
+  ScopedThreadRef,
   ThreadId,
 } from "@t3tools/contracts";
+import { useWorkspacePanels } from "@t3tools/plugin-api/ui";
 import { getTerminalLabel } from "@t3tools/shared/terminalLabelsCopy";
 import { formatSubagentDisplayTitle } from "@t3tools/client-runtime/state/subagent-display";
 import {
@@ -61,6 +63,7 @@ import {
   Globe2,
   MessagesSquare,
   Plus,
+  Puzzle,
   TerminalSquare,
   Volume2Icon,
   VolumeOffIcon,
@@ -84,7 +87,12 @@ import {
 import { isElectron } from "~/env";
 import type { DesktopPreviewOverlay } from "~/previewStateStore";
 import { linkedThreadTitle } from "~/linkedThreadSurface";
-import { isPreviewFileSurface, type RightPanelSurface } from "~/rightPanelStore";
+import {
+  isPreviewFileSurface,
+  useRightPanelStore,
+  type RightPanelSurface,
+} from "~/rightPanelStore";
+import { getUiComposition } from "~/federation/uiComposition";
 import { cn } from "~/lib/utils";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
 import { issueEnvironment } from "~/state/issues";
@@ -149,6 +157,7 @@ export interface RightPanelTabsProps {
   inlineSize?: PreviewPanelInlineSize;
   layoutControls?: ReactNode;
   selectionScope?: string | null;
+  pluginThreadRef?: ScopedThreadRef | undefined;
   surfaces: readonly RightPanelSurface[];
   environmentId: EnvironmentId | null;
   activeSurfaceId: string | null;
@@ -366,6 +375,11 @@ function SurfaceMenuItem(props: {
 }
 
 function RightPanelEmptyState(props: {
+  pluginPanels: ReadonlyArray<{
+    readonly id: string;
+    readonly title: string;
+    readonly onOpen: () => void;
+  }>;
   open: boolean;
   onAddBrowser: () => void;
   onAddBrowserInProfile: (profileId: string) => void;
@@ -643,6 +657,12 @@ function RightPanelEmptyState(props: {
               />
             ),
           )}
+          {props.pluginPanels.map((panel) => (
+            <Button key={panel.id} variant="ghost" size="sm" onClick={panel.onOpen}>
+              <Puzzle />
+              {panel.title}
+            </Button>
+          ))}
         </div>
       </div>
     </div>
@@ -656,6 +676,8 @@ function surfaceTitle(
   resolve: MessageResolver = m,
 ): string {
   switch (surface.kind) {
+    case "plugin-panel":
+      return surface.title;
     case "diff":
       return resolve(msg("Diff"));
     case "files":
@@ -750,6 +772,8 @@ function SurfaceIcon({
   subagentsStatus?: "approval" | "user_input" | "running" | null | undefined;
 }) {
   switch (surface.kind) {
+    case "plugin-panel":
+      return <Puzzle className="size-3 shrink-0" />;
     case "preview":
       return <PreviewFavicon capturedUrl={previewCapturedUrl} url={previewUrl} />;
     case "diff":
@@ -1284,6 +1308,19 @@ function RightPanelTab(
 export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const gt = useGT();
   const messages = useMessages();
+  const registeredPanels = useWorkspacePanels(getUiComposition());
+  const pluginPanels = props.pluginThreadRef
+    ? registeredPanels.map((panel) => ({
+        id: panel.id,
+        title: panel.title,
+        onOpen: () => {
+          if (props.pluginThreadRef)
+            useRightPanelStore
+              .getState()
+              .openPluginPanel(props.pluginThreadRef, panel.id, panel.title);
+        },
+      }))
+    : [];
   const focusedSurface = props.surfaces.find((surface) => surface.id === props.activeSurfaceId);
   const ownsDesktopTitleBar = isElectron && props.mode === "inline";
   const browserProfiles = useBrowserDefaults().profiles;
@@ -1443,7 +1480,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
         ]
       : []),
   ] as const;
-  const canAddSurface = addSurfaceActions.some((action) => action.available);
+  const canAddSurface =
+    pluginPanels.length > 0 || addSurfaceActions.some((action) => action.available);
 
   if ((props.open === false || !canAddSurface) && addSurfaceMenuOpen) setAddSurfaceMenuOpen(false);
 
@@ -1881,6 +1919,12 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
                         </SurfaceMenuItem>
                       );
                     })}
+                    {pluginPanels.map((panel) => (
+                      <MenuItem key={panel.id} onClick={panel.onOpen}>
+                        <Puzzle />
+                        {panel.title}
+                      </MenuItem>
+                    ))}
                   </MenuPopup>
                 </Menu>
               ) : null}
@@ -1949,6 +1993,7 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       <div className="flex min-h-0 flex-1 flex-col" data-right-panel-surface-content>
         {props.activeSurfaceId === null ? (
           <RightPanelEmptyState
+            pluginPanels={pluginPanels}
             open={props.open ?? true}
             onAddBrowser={props.onAddBrowser}
             onAddBrowserInProfile={props.onAddBrowserInProfile}

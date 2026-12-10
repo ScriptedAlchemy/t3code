@@ -87,6 +87,31 @@ describe("orchestration V2 wire projection", () => {
     expect(item.summary).toBe("PRIVATE_HANDOFF_TRANSCRIPT");
   });
 
+  it("retains PR request scope before a large input is summarized and through repeated wire projection", () => {
+    const projected = projectTurnItemForWire({
+      ...base,
+      toolName: "pull_request_read",
+      input: {
+        environmentId: "remote",
+        threadId: "other-project-thread",
+        body: "x".repeat(20_000),
+      },
+      output: {
+        host: "github.com",
+        repository: "acme/app",
+        number: 42,
+        url: "https://github.com/acme/app/pull/42",
+      },
+    });
+    expect(projected).toMatchObject({
+      input: { truncated: true },
+      output: {
+        activityRequestScope: { environmentId: "remote", threadId: "other-project-thread" },
+      },
+    });
+    expect(projectTurnItemForWire(projected)).toEqual(projected);
+  });
+
   it("keeps transcript bodies out of shell rows", () => {
     const now = DateTime.makeUnsafe("2026-08-13T00:00:00.000Z");
     const threadId = ThreadId.make("thread-shell-budget");

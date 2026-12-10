@@ -298,7 +298,7 @@ function createHostFeatureClient(
 }
 
 export function HostFeatureClientProvider(props: {
-  readonly snapshot: ComposerSnapshot;
+  readonly snapshot: Pick<ComposerSnapshot, "environmentId" | "projectId" | "threadId">;
   readonly children?: ReactNode;
 }) {
   const [lifetime] = useState(createFeatureClientLifetime);
