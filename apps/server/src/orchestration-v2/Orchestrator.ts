@@ -17321,6 +17321,49 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         updatedAt: now,
         consumedAt: now,
       };
+      const replacementHandoff =
+        parentRun?.routingCoordinator?.taskId === task.id &&
+        parentRun.providerThreadId !== null &&
+        result.turnItemId !== null &&
+        result.text !== null
+          ? ({
+              id: yield* idAllocator.allocate.contextHandoff({
+                threadId: parentThreadId,
+                fromProviderInstanceId: childRun.providerInstanceId,
+                toProviderInstanceId: parentRun.providerInstanceId,
+              }),
+              transferId: resultTransferId,
+              threadId: parentThreadId,
+              targetRunId: parentRun.id,
+              fromProviderThreadIds:
+                childRun.providerThreadId === null ? [] : [childRun.providerThreadId],
+              toProviderThreadId: parentRun.providerThreadId,
+              coveredRunOrdinals: { from: childRun.ordinal, to: childRun.ordinal },
+              strategy: "manual_context",
+              status: "ready",
+              summaryMessageId: null,
+              summaryText: result.text,
+              history: {
+                messages: [
+                  {
+                    role: "assistant",
+                    text: result.text,
+                    threadId: childThreadId,
+                    runId: childRun.id,
+                    itemId: result.turnItemId,
+                    providerThreadId: childRun.providerThreadId,
+                    status: terminalStatus,
+                    kind: "assistant_message",
+                  },
+                ],
+                coverage: `Replacement result from thread ${childThreadId}, run ${childRun.id}.`,
+                omittedItems: 0,
+              },
+              createdByProviderInstanceId: null,
+              createdAt: now,
+              updatedAt: now,
+            } satisfies OrchestrationV2ContextHandoff)
+          : undefined;
 
       const completionEvents: ReadonlyArray<Omit<OrchestrationV2DomainEvent, "id">> = [
         {
@@ -17383,6 +17426,17 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           occurredAt: now,
           payload: resultTransfer,
         },
+        ...(replacementHandoff === undefined
+          ? []
+          : [
+              {
+                type: "context-handoff.updated" as const,
+                threadId: parentThreadId,
+                runId: replacementHandoff.targetRunId,
+                occurredAt: now,
+                payload: replacementHandoff,
+              },
+            ]),
       ];
       yield* writeSystemEvents(completionEvents, [], { updateDelegatedCompletionOnly: true });
       yield* releaseFinishedDelegateSessions(childThreadId, childRun.id, task.id);
