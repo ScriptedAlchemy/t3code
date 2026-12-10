@@ -135,7 +135,10 @@ export function planProviderOwnership(
     if (previousDriver && ownershipKey(previousDriver) !== key) {
       throw new Error(`Provider driver '${owner.driverKind}' is already owned by another plugin.`);
     }
-    const retained = previousOwner ?? Object.freeze({ ...owner });
+    const retained =
+      previousOwner && owner.secretFields === undefined
+        ? previousOwner
+        : Object.freeze({ ...owner });
     byOwner.set(key, retained);
     byDriver.set(owner.driverKind, retained);
   };
