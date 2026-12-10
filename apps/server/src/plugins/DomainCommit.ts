@@ -396,7 +396,9 @@ export const layer = Layer.effect(
       return {
         snapshot,
         logicalTime: DateTime.formatIso(yield* DateTime.now),
-        allocatedIds: DomainPlanner.allocateIds(claim.taskId),
+        allocatedIds: DomainPlanner.allocateIds(
+          DomainPlanner.stableId(claim.taskId, claim.commandId),
+        ),
         coreRevisions: yield* readSet(claim.scope, snapshot),
       };
     });
