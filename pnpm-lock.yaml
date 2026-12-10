@@ -1410,9 +1410,6 @@ importers:
       '@t3tools/secret-provider-definitions':
         specifier: workspace:*
         version: link:../../packages/secret-provider-definitions
-      '@t3tools/secret-provider-onepassword':
-        specifier: workspace:*
-        version: link:../../packages/secret-provider-onepassword
       '@t3tools/shared':
         specifier: workspace:*
         version: link:../../packages/shared
@@ -1582,6 +1579,9 @@ importers:
       '@t3tools/plugin-thread-context':
         specifier: workspace:*
         version: link:../../packages/plugin-thread-context
+      '@t3tools/secret-provider-fixture':
+        specifier: workspace:*
+        version: link:../../packages/secret-provider-fixture
       '@module-federation/rsbuild-plugin':
         specifier: 2.9.4
         version: 2.9.4(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0))(@rspack/core@2.3.4(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24))(typescript@6.0.3)
@@ -2042,6 +2042,9 @@ importers:
       '@t3tools/provider-core':
         specifier: workspace:*
         version: link:../provider-core
+      '@t3tools/secret-provider-core':
+        specifier: workspace:*
+        version: link:../secret-provider-core
       effect:
         specifier: 4.2.0
         version: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
@@ -2575,6 +2578,34 @@ importers:
       '@t3tools/secret-provider-onepassword':
         specifier: workspace:*
         version: link:../secret-provider-onepassword
+
+  packages/secret-provider-fixture:
+    dependencies:
+      '@effect/platform-node':
+        specifier: 4.2.0
+        version: 4.2.0(effect@4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca))(redis@6.2.1)
+      '@t3tools/contracts':
+        specifier: workspace:*
+        version: link:../contracts
+      '@t3tools/plugin-api':
+        specifier: workspace:*
+        version: link:../plugin-api
+      '@t3tools/secret-provider-core':
+        specifier: workspace:*
+        version: link:../secret-provider-core
+      effect:
+        specifier: 4.2.0
+        version: 4.2.0(patch_hash=15c9b2ba13f36064f7632ed935b162b6be2d9ac11b85ad81bcd5cef3b667e8ca)
+    devDependencies:
+      '@module-federation/rsbuild-plugin':
+        specifier: 2.9.4
+        version: 2.9.4(@rsbuild/core@2.3.8(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0))(@rspack/core@2.3.4(@module-federation/runtime-tools@2.9.4)(@swc/helpers@0.5.24))(typescript@6.0.3)
+      '@rslib/core':
+        specifier: 1.1.0
+        version: 1.1.0(@module-federation/runtime-tools@2.9.4)(core-js@3.47.0)(typescript@6.0.3)
+      '@types/node':
+        specifier: 24.12.4
+        version: 24.12.4
 
   packages/secret-provider-onepassword:
     dependencies:

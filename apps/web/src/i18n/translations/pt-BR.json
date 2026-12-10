@@ -18817,23 +18817,11 @@
   "a8fad08ceff4e04f": "Tarefas desativadas continuam salvas, mas não são executadas.",
   "defe064067aaf23a": "Segredo armazenado, informe um novo valor para substituir",
   "baae238d32303934": "Não definido",
-  "7b421fa00833aeca": "Informe um nome.",
-  "ee817488b5716bc0": "Informe a conta do 1Password.",
   "75302d75e5939d6a": "Já existe um provedor de segredos com este nome.",
   "96f46fc6fb6f61f4": ["Editar ", ["label"]],
-  "a6163bffd6001d73": "Adicionar um provedor 1Password",
   "bb3d45845cb2f870": "Pessoal",
   "bfea440b9c1f4c9d": "Salvar alterações",
-  "8fce5b783b71ed3f": [
-    "As variáveis de provedor em ",
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " podem ler valores dele pelo nome. Os valores são lidos com o CLI op nesse servidor quando um provedor inicia."
-  ],
   "daf8daec701f0863": "Conta",
-  "c3d6c8494c7d4b8f": "O atalho da conta, o endereço de login sem https:// ou o ID que op account list mostra.",
   "455cb08bf8dff9c6": "Valor",
   "d80eb0fbe8db13df": ["Origem de ", ["label"]],
   "d9f3b43b0caae8f3": "Não foi possível acessar o servidor",
@@ -18847,9 +18835,7 @@
   "7b4a7b001b62dc5e": ["Verificar ", ["label"]],
   "5207923ffaa3ba45": ["Voz · ", ["provider"]],
   "f4c41486b4a774b1": "Nenhum provedor de segredos configurado.",
-  "64f4418aeb64d5dc": "Adicione uma conta do 1Password e escolha-a como origem de uma variável de provedor.",
   "89f807b5e63060fe": "Alternar visibilidade da conta",
-  "c65abbd37077ac5b": ["Provedor sem suporte (", ["kind"], ")"],
   "4894cdf29cd39a41": [
     "Atualize o T3 Code em ",
     {
@@ -23234,5 +23220,28 @@
   "5fa3e146fc9bf087": "Esta conexão não pode aprovar nem recusar esta solicitação.",
   "be748ff005091ead": "A resposta não foi aceita. A solicitação pode ter mudado.",
   "6000065dab7815ee": "Verificar status",
-  "a223243989b0ce86": "Reenviar resposta"
+  "a223243989b0ce86": "Reenviar resposta",
+  "404143c662c1ff95": "This secret provider is unavailable.",
+  "151ffb2effbfae74": "Enter a name of up to 64 characters.",
+  "8fc8d35b92066614": ["Enter ", ["field"], "."],
+  "0f5a9c8bfcb0f1d9": ["Use at most ", ["count"], " characters."],
+  "a51c46df95ade69e": "Check this value.",
+  "7a7f558757613071": "Add a secret provider",
+  "f08a2066601d507f": "Secret provider type",
+  "30bc625b0f991ee2": [["label"], " (unavailable)"],
+  "3849de4ae23475eb": [
+    "Secrets are read by the selected provider on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Saved settings keep a reference to the value."
+  ],
+  "9c3cadd160139f46": "The provider was not saved. Check the settings and try again.",
+  "a4a2e0534e01bf2c": "This secret provider is unavailable. The saved reference is retained.",
+  "bb644a3fc607b175": "Add an available secret provider, then pick it as the source of a provider variable.",
+  "43c07ab78793ade7": [
+    ["label"],
+    " is unavailable. Saved configuration and references are retained."
+  ]
 }

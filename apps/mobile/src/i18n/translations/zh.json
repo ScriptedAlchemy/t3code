@@ -12954,5 +12954,6 @@
   "be748ff005091ead": "回复未被接受。请求可能已发生变化。",
   "8926cd2b89fd6a50": "检查状态",
   "33747ce479f9f30c": "重试回复",
-  "b3b64259d6648e1d": "拒绝"
+  "b3b64259d6648e1d": "拒绝",
+  "5f6aaaac8ca19fe2": "Enter a valid secret reference."
 }

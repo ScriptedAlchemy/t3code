@@ -14125,5 +14125,6 @@
   "be748ff005091ead": "La respuesta no fue aceptada. Es posible que la solicitud haya cambiado.",
   "8926cd2b89fd6a50": "Comprobar estado",
   "33747ce479f9f30c": "Reintentar respuesta",
-  "b3b64259d6648e1d": "Rechazar"
+  "b3b64259d6648e1d": "Rechazar",
+  "5f6aaaac8ca19fe2": "Enter a valid secret reference."
 }

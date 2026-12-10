@@ -446,10 +446,31 @@ This is a controlled-provider proof in packaged Linux Electron. It does not clai
 
 ## Browser and secret provider extension boundary
 
+The pilot loads independent Node secret-provider artifacts through Module Federation before
+settings validation and provider hydration. Set `T3CODE_SECRET_PROVIDER_PLUGINS` to a format-1
+secret-provider selection for the owning server. Its selected release supplies public field and
+reference metadata; its Node artifact supplies the driver. Settings and client configuration use
+the existing transport, and the resolver calls the loaded driver directly. The configured provider
+IDs and references keep their existing format. Selection changes take effect on server restart.
+
+Build and exercise the independent vault fixture with:
+
+```bash
+vp run --filter @t3tools/secret-provider-fixture build:federation
+node apps/server/scripts/check-federated-secret-provider.ts
+```
+
+The checker uses synthetic credentials, persistent isolated settings and the real provider
+instance registry. It checks selected, disabled, missing, incompatible and restored artifacts;
+retained ownership/configuration/references; public configuration redaction; existing local
+credentials and 1Password configuration; and refusal to reuse a closed catalog's cached value.
+The fixture has no private host imports. The generic Settings browser test configures the fixture,
+retains a failed save, selects its reference and preserves that reference across unavailability.
+
 The pilot's `web` artifacts contribute to T3's React interface. The embedded browser and the
-statically registered 1Password driver use separate host APIs. Loading that 1Password driver as a
-federated vault, and browser action slots, require the proposed host capabilities. See the
-[architecture](../internals/01_architecture.md#browser-and-secret-provider-extension-boundary).
+statically registered 1Password driver use separate host APIs. Loading 1Password as a federated
+vault, browser action slots and approved browser credential filling remain separate capabilities.
+This read-only catalog leaves writable credential stores and existing credentials in place.
 
 Prove browser fill with an independently built vault artifact and the actual desktop and server
 browser paths. Cover preview behavior, target changes during approval, one-use consumption, lost

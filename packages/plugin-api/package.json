@@ -3,6 +3,18 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./secret-provider-release": {
+      "types": "./src/secretProviderRelease.ts",
+      "import": "./src/secretProviderRelease.ts"
+    },
+    "./secret-provider-server": {
+      "types": "./src/secretProviderServer.ts",
+      "import": "./src/secretProviderServer.ts"
+    },
+    "./secret-provider-sharing": {
+      "types": "./src/secretProviderSharing.ts",
+      "import": "./src/secretProviderSharing.ts"
+    },
     "./feature-thread-policy": {
       "types": "./src/featureThreadPolicy.ts",
       "import": "./src/featureThreadPolicy.ts"
@@ -95,6 +107,7 @@
   "dependencies": {
     "@t3tools/contracts": "workspace:*",
     "@t3tools/provider-core": "workspace:*",
+    "@t3tools/secret-provider-core": "workspace:*",
     "effect": "catalog:",
     "react": "catalog:"
   },

@@ -17489,22 +17489,11 @@
   "a8fad08ceff4e04f": "已停用的任务仍会保存，但不会运行。",
   "defe064067aaf23a": "已保存凭据，输入新值可替换",
   "baae238d32303934": "未设置",
-  "7b421fa00833aeca": "请输入名称。",
-  "ee817488b5716bc0": "请输入 1Password 账户。",
   "75302d75e5939d6a": "已有同名凭据提供方。",
   "96f46fc6fb6f61f4": ["编辑 ", ["label"]],
-  "a6163bffd6001d73": "添加 1Password 提供方",
   "bb3d45845cb2f870": "个人",
   "bfea440b9c1f4c9d": "保存更改",
-  "8fce5b783b71ed3f": [
-    {
-      "i": 1,
-      "v": "v"
-    },
-    " 上的提供方变量可以按名称从中读取值。提供方启动时，会在该服务器上使用 op CLI 读取值。"
-  ],
   "daf8daec701f0863": "账户",
-  "c3d6c8494c7d4b8f": "填写 op account list 显示的账户简称、登录地址（不含 https://）或 ID。",
   "455cb08bf8dff9c6": "值",
   "d80eb0fbe8db13df": [["label"], " 来源"],
   "d9f3b43b0caae8f3": "无法连接服务器",
@@ -17518,9 +17507,7 @@
   "7b4a7b001b62dc5e": ["检查 ", ["label"]],
   "5207923ffaa3ba45": ["语音 · ", ["provider"]],
   "f4c41486b4a774b1": "尚未配置凭据提供方。",
-  "64f4418aeb64d5dc": "添加一个 1Password 账户，然后将它选为提供方变量的来源。",
   "89f807b5e63060fe": "切换账户可见性",
-  "c65abbd37077ac5b": ["不支持的提供方（", ["kind"], "）"],
   "4894cdf29cd39a41": [
     "更新 ",
     {
@@ -21652,5 +21639,28 @@
   "5fa3e146fc9bf087": "此连接无法批准或拒绝此请求。",
   "be748ff005091ead": "回复未被接受。请求可能已发生变化。",
   "6000065dab7815ee": "检查状态",
-  "a223243989b0ce86": "重试回复"
+  "a223243989b0ce86": "重试回复",
+  "404143c662c1ff95": "This secret provider is unavailable.",
+  "151ffb2effbfae74": "Enter a name of up to 64 characters.",
+  "8fc8d35b92066614": ["Enter ", ["field"], "."],
+  "0f5a9c8bfcb0f1d9": ["Use at most ", ["count"], " characters."],
+  "a51c46df95ade69e": "Check this value.",
+  "7a7f558757613071": "Add a secret provider",
+  "f08a2066601d507f": "Secret provider type",
+  "30bc625b0f991ee2": [["label"], " (unavailable)"],
+  "3849de4ae23475eb": [
+    "Secrets are read by the selected provider on ",
+    {
+      "i": 1,
+      "v": "v"
+    },
+    ". Saved settings keep a reference to the value."
+  ],
+  "9c3cadd160139f46": "The provider was not saved. Check the settings and try again.",
+  "a4a2e0534e01bf2c": "This secret provider is unavailable. The saved reference is retained.",
+  "bb644a3fc607b175": "Add an available secret provider, then pick it as the source of a provider variable.",
+  "43c07ab78793ade7": [
+    ["label"],
+    " is unavailable. Saved configuration and references are retained."
+  ]
 }
