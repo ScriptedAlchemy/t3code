@@ -47,6 +47,10 @@
       "types": "./src/sharing.ts",
       "import": "./src/sharing.ts"
     },
+    "./browser-host-policy": {
+      "types": "./src/browserHostPolicy.ts",
+      "import": "./src/browserHostPolicy.ts"
+    },
     "./ui": {
       "types": "./src/ui.ts",
       "import": "./src/ui.ts"
