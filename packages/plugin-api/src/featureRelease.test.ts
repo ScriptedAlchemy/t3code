@@ -15,6 +15,8 @@ import {
   validateServerFeaturePluginIdentity,
 } from "./featureServer.ts";
 import type { FeatureStateDeclaration, FeatureStateImplementation } from "./featureState.ts";
+import { defineFeatureDomainCommand, type FeatureDomainImplementation } from "./featureDomain.ts";
+import * as Result from "effect/Result";
 
 const operation = defineFeatureOperation({
   localId: "summary",
@@ -42,6 +44,121 @@ const release: FeaturePluginRelease = {
 };
 
 describe("paired feature release admission", () => {
+  it("requires the domain manifest format and exact versioned server capabilities", () => {
+    const declaration = {
+      localId: "counter",
+      stateVersion: 1,
+      commands: [{ localId: "record", version: "1" }],
+      events: [],
+      tasks: [],
+    } as const;
+    const domain: FeatureDomainImplementation = {
+      declaration,
+      state: Schema.Struct({ count: Schema.Int }),
+      initialState: { count: 0 },
+      commands: [
+        defineFeatureDomainCommand({
+          localId: "record",
+          version: "1",
+          input: Schema.Struct({}),
+          output: Schema.Null,
+          error: Schema.Never,
+          decide: () =>
+            Result.succeed({
+              state: { count: 1 },
+              events: [],
+              intents: [],
+              jobs: [],
+              result: null,
+            }),
+        }),
+      ],
+      events: [],
+      tasks: [],
+    };
+    const task = {
+      localId: "task",
+      version: 1,
+      lane: "maintenance",
+      recovery: "replay-safe",
+      maxAttempts: 1,
+      timeoutMs: 30_000,
+      retryDelayMs: 0,
+    } as const;
+    const transactional: FeaturePluginRelease = { ...release, format: 3, domains: [declaration] };
+    const featurePlugin = {
+      ...release,
+      target: "node",
+      domains: [domain],
+      activate: Effect.succeed([]),
+    };
+    expect(
+      decodeFeaturePluginSelection({
+        format: 1,
+        plugins: [{ enabled: true, release: transactional }],
+      }).plugins[0]?.release.domains,
+    ).toEqual([declaration]);
+    expect(
+      validateServerFeaturePluginIdentity({ featurePlugin }, transactional).domains?.map(
+        ({ declaration }) => declaration,
+      ),
+    ).toEqual([
+      {
+        localId: "counter",
+        stateVersion: 1,
+        commands: [{ localId: "record", version: "1" }],
+        events: [],
+        tasks: [],
+      },
+    ]);
+    expect(
+      decodeFeaturePluginSelection({
+        format: 1,
+        plugins: [
+          {
+            enabled: true,
+            release: {
+              ...transactional,
+              domains: [{ ...declaration, tasks: [task] }],
+            },
+          },
+        ],
+      }).plugins[0]?.release.domains?.[0]?.tasks,
+    ).toEqual([task]);
+    for (const invalid of [
+      { ...release, domains: [declaration] },
+      { ...release, format: 3 },
+      { ...transactional, domains: [declaration, declaration] },
+      {
+        ...transactional,
+        domains: [{ ...declaration, commands: [...declaration.commands, ...declaration.commands] }],
+      },
+      ...[
+        { ...task, maxAttempts: 0 },
+        { ...task, timeoutMs: 30_001 },
+      ].map((invalidTask) => ({
+        ...transactional,
+        domains: [{ ...declaration, tasks: [invalidTask] }],
+      })),
+    ]) {
+      expect(() =>
+        decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release: invalid }] }),
+      ).toThrow();
+    }
+    for (const invalid of [
+      { ...featurePlugin, domains: undefined },
+      { ...featurePlugin, domains: [{ ...domain, commands: [] }] },
+      {
+        ...featurePlugin,
+        domains: [{ ...domain, declaration: { ...declaration, stateVersion: 2 } }],
+      },
+    ])
+      expect(() =>
+        validateServerFeaturePluginIdentity({ featurePlugin: invalid }, transactional),
+      ).toThrow();
+    expect(() => validateServerFeaturePluginIdentity({ featurePlugin }, release)).toThrow();
+  });
+
   it("requires the state manifest format before loading while preserving the UI contract", () => {
     const state: FeatureStateDeclaration = {
       scope: "environment",

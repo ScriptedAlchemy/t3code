@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 
 import { ProviderPluginRelease } from "./release.ts";
 import { FeatureStateDeclaration, validateFeatureStateDeclaration } from "./featureState.ts";
+import { FeatureDomainDeclaration, validateFeatureDomainDeclaration } from "./featureDomain.ts";
 import {
   UiContributionDeclaration,
   decodeUiPluginSelection,
@@ -12,7 +13,7 @@ import {
 export const FEATURE_PLUGIN_API_VERSION = "1";
 
 export const FeaturePluginRelease = Schema.Struct({
-  format: Schema.Literals([1, 2]),
+  format: Schema.Literals([1, 2, 3]),
   pluginId: ProviderPluginRelease.fields.pluginId,
   releaseId: ProviderPluginRelease.fields.releaseId,
   hostApiVersion: ProviderPluginRelease.fields.hostApiVersion,
@@ -22,6 +23,9 @@ export const FeaturePluginRelease = Schema.Struct({
   contributions: Schema.NonEmptyArray(UiContributionDeclaration),
   artifacts: ProviderPluginRelease.fields.artifacts,
   state: Schema.optionalKey(FeatureStateDeclaration),
+  domains: Schema.optionalKey(
+    Schema.NonEmptyArray(FeatureDomainDeclaration).check(Schema.isMaxLength(32)),
+  ),
 });
 export type FeaturePluginRelease = typeof FeaturePluginRelease.Type;
 
@@ -75,6 +79,22 @@ export function decodeFeaturePluginSelection(input: unknown): FeaturePluginSelec
 }
 
 export function validateFeatureReleaseState(release: FeaturePluginRelease): void {
+  if (release.format === 3) {
+    if (release.domains === undefined || release.domains.length === 0) {
+      throw new Error("Feature release format 3 requires domain declarations.");
+    }
+    const ids = new Set<string>();
+    for (const domain of release.domains) {
+      validateFeatureDomainDeclaration(domain);
+      if (ids.has(domain.localId)) throw new Error("A feature release declares a domain twice.");
+      ids.add(domain.localId);
+    }
+    if (release.state !== undefined) validateFeatureStateDeclaration(release.state);
+    return;
+  }
+  if (release.domains !== undefined) {
+    throw new Error("Feature domains require manifest format 3.");
+  }
   if (release.format === 1) {
     if (release.state !== undefined) {
       throw new Error("Stateful feature releases require manifest format 2.");
