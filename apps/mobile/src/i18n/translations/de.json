@@ -14147,5 +14147,17 @@
   "955f4d2c69285351": "Bestätigung für das Zurücksetzen der Richtlinie steht aus",
   "e833de60096162c8": "Reset to chat policy",
   "d26f26807ad6c638": "Retry policy reset",
-  "14d32d0496a2f21e": "This thread's policy is unavailable. Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue."
+  "14d32d0496a2f21e": "This thread's policy is unavailable. Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
+  "b18e3e588eda37c4": "Genehmigt",
+  "3b920b9d4a91546f": "Abgelaufen",
+  "e0d88cd2b1394a36": "Nicht mehr verfügbar",
+  "b807e170981d616a": "Öffne den ursprünglichen Thread, um zu antworten.",
+  "48e82534e6f6302b": "Es wurde keine gespeicherte Antwort gefunden. Sende diese Antwort erneut oder prüfe ihren Status noch einmal.",
+  "09dd3187126d4915": "Die Antwort wurde möglicherweise gespeichert. Prüfe ihren Status, bevor du erneut antwortest.",
+  "35d467ce9a3ccdbe": "Antwort wird gespeichert…",
+  "5fa3e146fc9bf087": "Diese Verbindung darf diese Anfrage weder genehmigen noch ablehnen.",
+  "be748ff005091ead": "Die Antwort wurde nicht angenommen. Die Anfrage hat sich möglicherweise geändert.",
+  "8926cd2b89fd6a50": "Status prüfen",
+  "33747ce479f9f30c": "Antwort erneut senden",
+  "b3b64259d6648e1d": "Ablehnen"
 }

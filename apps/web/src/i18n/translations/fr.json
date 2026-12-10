@@ -23323,5 +23323,15 @@
   "955f4d2c69285351": "Réinitialisation de la politique en attente de confirmation",
   "cd11b36d7f1d24b5": "Reset to chat policy",
   "912dbcd44925f489": "Retry policy reset",
-  "746f7a1706f8c734": "Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue."
+  "746f7a1706f8c734": "Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
+  "b18e3e588eda37c4": "Approuvée",
+  "e0d88cd2b1394a36": "N’est plus disponible",
+  "b807e170981d616a": "Ouvrez le fil d’origine pour répondre.",
+  "48e82534e6f6302b": "Aucune réponse enregistrée n’a été trouvée. Renvoyez cette réponse ou vérifiez à nouveau son statut.",
+  "09dd3187126d4915": "La réponse a peut-être été enregistrée. Vérifiez son statut avant de répondre à nouveau.",
+  "35d467ce9a3ccdbe": "Enregistrement de la réponse…",
+  "5fa3e146fc9bf087": "Cette connexion ne permet pas d’approuver ni de refuser cette demande.",
+  "be748ff005091ead": "La réponse n’a pas été acceptée. La demande a peut-être changé.",
+  "6000065dab7815ee": "Vérifier le statut",
+  "a223243989b0ce86": "Renvoyer la réponse"
 }

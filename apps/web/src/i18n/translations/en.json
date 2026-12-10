@@ -22915,5 +22915,15 @@
   "955f4d2c69285351": "Policy reset awaiting confirmation",
   "cd11b36d7f1d24b5": "Reset to chat policy",
   "912dbcd44925f489": "Retry policy reset",
-  "746f7a1706f8c734": "Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue."
+  "746f7a1706f8c734": "Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
+  "b18e3e588eda37c4": "Approved",
+  "e0d88cd2b1394a36": "No longer available",
+  "b807e170981d616a": "Open the original thread to respond.",
+  "48e82534e6f6302b": "No saved response was found. Retry this response or check its status again.",
+  "09dd3187126d4915": "The response may have been saved. Check its status before responding again.",
+  "35d467ce9a3ccdbe": "Saving response…",
+  "5fa3e146fc9bf087": "This connection cannot approve or decline this request.",
+  "be748ff005091ead": "The response was not accepted. The request may have changed.",
+  "6000065dab7815ee": "Check status",
+  "a223243989b0ce86": "Retry response"
 }

@@ -24694,5 +24694,15 @@
   "955f4d2c69285351": "Сброс политики ожидает подтверждения",
   "cd11b36d7f1d24b5": "Reset to chat policy",
   "912dbcd44925f489": "Retry policy reset",
-  "746f7a1706f8c734": "Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue."
+  "746f7a1706f8c734": "Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
+  "b18e3e588eda37c4": "Одобрено",
+  "e0d88cd2b1394a36": "Больше недоступно",
+  "b807e170981d616a": "Чтобы ответить, откройте исходную ветку.",
+  "48e82534e6f6302b": "Сохранённый ответ не найден. Отправьте этот же ответ повторно или ещё раз проверьте его статус.",
+  "09dd3187126d4915": "Возможно, ответ был сохранён. Проверьте его статус, прежде чем отвечать снова.",
+  "35d467ce9a3ccdbe": "Сохранение ответа…",
+  "5fa3e146fc9bf087": "Это подключение не позволяет одобрить или отклонить этот запрос.",
+  "be748ff005091ead": "Ответ не был принят. Возможно, запрос изменился.",
+  "6000065dab7815ee": "Проверить статус",
+  "a223243989b0ce86": "Отправить ответ повторно"
 }

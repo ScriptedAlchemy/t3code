@@ -15196,5 +15196,17 @@
   "955f4d2c69285351": "Reset zasad oczekuje na potwierdzenie",
   "e833de60096162c8": "Reset to chat policy",
   "d26f26807ad6c638": "Retry policy reset",
-  "14d32d0496a2f21e": "This thread's policy is unavailable. Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue."
+  "14d32d0496a2f21e": "This thread's policy is unavailable. Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
+  "b18e3e588eda37c4": "Zatwierdzono",
+  "3b920b9d4a91546f": "Wygasło",
+  "e0d88cd2b1394a36": "Już niedostępne",
+  "b807e170981d616a": "Otwórz oryginalny wątek, aby odpowiedzieć.",
+  "48e82534e6f6302b": "Nie znaleziono zapisanej odpowiedzi. Wyślij tę samą odpowiedź ponownie lub jeszcze raz sprawdź jej stan.",
+  "09dd3187126d4915": "Odpowiedź mogła zostać zapisana. Sprawdź jej stan przed ponownym udzieleniem odpowiedzi.",
+  "35d467ce9a3ccdbe": "Zapisywanie odpowiedzi…",
+  "5fa3e146fc9bf087": "To połączenie nie pozwala zatwierdzić ani odrzucić tej prośby.",
+  "be748ff005091ead": "Odpowiedź nie została przyjęta. Prośba mogła się zmienić.",
+  "8926cd2b89fd6a50": "Sprawdź stan",
+  "33747ce479f9f30c": "Wyślij odpowiedź ponownie",
+  "b3b64259d6648e1d": "Odrzuć"
 }

@@ -14093,5 +14093,17 @@
   "955f4d2c69285351": "Redefinição da política aguardando confirmação",
   "e833de60096162c8": "Reset to chat policy",
   "d26f26807ad6c638": "Retry policy reset",
-  "14d32d0496a2f21e": "This thread's policy is unavailable. Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue."
+  "14d32d0496a2f21e": "This thread's policy is unavailable. Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
+  "b18e3e588eda37c4": "Aprovada",
+  "3b920b9d4a91546f": "Expirada",
+  "e0d88cd2b1394a36": "Não está mais disponível",
+  "b807e170981d616a": "Abra a conversa original para responder.",
+  "48e82534e6f6302b": "Nenhuma resposta salva foi encontrada. Reenvie esta resposta ou verifique o status novamente.",
+  "09dd3187126d4915": "A resposta pode ter sido salva. Verifique o status antes de responder novamente.",
+  "35d467ce9a3ccdbe": "Salvando resposta…",
+  "5fa3e146fc9bf087": "Esta conexão não pode aprovar nem recusar esta solicitação.",
+  "be748ff005091ead": "A resposta não foi aceita. A solicitação pode ter mudado.",
+  "8926cd2b89fd6a50": "Verificar status",
+  "33747ce479f9f30c": "Reenviar resposta",
+  "b3b64259d6648e1d": "Recusar"
 }

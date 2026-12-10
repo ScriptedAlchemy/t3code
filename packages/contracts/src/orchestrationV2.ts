@@ -68,6 +68,11 @@ import {
   ThreadPolicyWorkOwner,
   ThreadPolicyRunWork,
   ThreadPolicyInterruptMarker,
+  ThreadPolicyApproval,
+  ThreadPolicyApprovalListInput,
+  ThreadPolicyApprovalRespondRequest,
+  ThreadPolicyApprovalRespondResult,
+  ThreadPolicyApprovalRecoveryResult,
 } from "./threadPolicy.ts";
 import {
   OrchestrationSearchThreadsInput,
@@ -2258,6 +2263,7 @@ export const OrchestrationV2TurnItem = Schema.Union([
     type: Schema.Literal("system_notice"),
     message: Schema.String,
     policyInterrupt: Schema.optionalKey(ThreadPolicyInterruptMarker),
+    policyApproval: Schema.optionalKey(ThreadPolicyApproval),
     level: Schema.optional(OrchestrationV2SystemNoticeLevel),
     mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
   }),
@@ -3327,6 +3333,7 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     type: Schema.Literal("system_notice"),
     message: Schema.String,
     policyInterrupt: Schema.optionalKey(ThreadPolicyInterruptMarker),
+    policyApproval: Schema.optionalKey(ThreadPolicyApproval),
     level: Schema.optional(OrchestrationV2SystemNoticeLevel),
     mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
   }),
@@ -4612,6 +4619,9 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getScopedThreadPolicy: "orchestration.getScopedThreadPolicy",
   rebindThreadPolicy: "orchestration.rebindThreadPolicy",
   recoverThreadPolicy: "orchestration.recoverThreadPolicy",
+  listThreadPolicyApprovals: "orchestration.listThreadPolicyApprovals",
+  respondThreadPolicyApproval: "orchestration.respondThreadPolicyApproval",
+  recoverThreadPolicyApproval: "orchestration.recoverThreadPolicyApproval",
   getWorkflowScript: "orchestration.getWorkflowScript",
   getNativeChildWork: "orchestration.getNativeChildWork",
   stopWorkflow: "orchestration.stopWorkflow",
@@ -5401,6 +5411,18 @@ export const OrchestrationV2RpcSchemas = {
   getScopedThreadPolicy: { input: ThreadPolicyReadInput, output: ThreadPolicyState },
   rebindThreadPolicy: { input: ThreadPolicyRebindRequest, output: ThreadPolicyRebindResult },
   recoverThreadPolicy: { input: ThreadPolicyRebindRequest, output: ThreadPolicyRecoveryResult },
+  listThreadPolicyApprovals: {
+    input: ThreadPolicyApprovalListInput,
+    output: Schema.Array(ThreadPolicyApproval),
+  },
+  respondThreadPolicyApproval: {
+    input: ThreadPolicyApprovalRespondRequest,
+    output: ThreadPolicyApprovalRespondResult,
+  },
+  recoverThreadPolicyApproval: {
+    input: ThreadPolicyApprovalRespondRequest,
+    output: ThreadPolicyApprovalRecoveryResult,
+  },
   searchThread: {
     input: OrchestrationV2SearchThreadInput,
     output: OrchestrationV2SearchThreadResult,

@@ -12942,5 +12942,17 @@
   "955f4d2c69285351": "策略重置等待确认",
   "e833de60096162c8": "Reset to chat policy",
   "d26f26807ad6c638": "Retry policy reset",
-  "14d32d0496a2f21e": "This thread's policy is unavailable. Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue."
+  "14d32d0496a2f21e": "This thread's policy is unavailable. Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
+  "b18e3e588eda37c4": "已批准",
+  "3b920b9d4a91546f": "已过期",
+  "e0d88cd2b1394a36": "不再可用",
+  "b807e170981d616a": "请打开原始会话进行回复。",
+  "48e82534e6f6302b": "未找到已保存的回复。请重试此次回复，或再次检查其状态。",
+  "09dd3187126d4915": "回复可能已保存。再次回复前，请先检查其状态。",
+  "35d467ce9a3ccdbe": "正在保存回复…",
+  "5fa3e146fc9bf087": "此连接无法批准或拒绝此请求。",
+  "be748ff005091ead": "回复未被接受。请求可能已发生变化。",
+  "8926cd2b89fd6a50": "检查状态",
+  "33747ce479f9f30c": "重试回复",
+  "b3b64259d6648e1d": "拒绝"
 }

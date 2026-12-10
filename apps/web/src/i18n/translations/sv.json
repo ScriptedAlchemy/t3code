@@ -23057,5 +23057,15 @@
   "955f4d2c69285351": "Återställningen av policyn väntar på bekräftelse",
   "cd11b36d7f1d24b5": "Reset to chat policy",
   "912dbcd44925f489": "Retry policy reset",
-  "746f7a1706f8c734": "Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue."
+  "746f7a1706f8c734": "Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
+  "b18e3e588eda37c4": "Godkänt",
+  "e0d88cd2b1394a36": "Inte längre tillgängligt",
+  "b807e170981d616a": "Öppna den ursprungliga tråden för att svara.",
+  "48e82534e6f6302b": "Inget sparat svar hittades. Skicka samma svar igen eller kontrollera dess status på nytt.",
+  "09dd3187126d4915": "Svaret kan ha sparats. Kontrollera dess status innan du svarar igen.",
+  "35d467ce9a3ccdbe": "Sparar svar…",
+  "5fa3e146fc9bf087": "Den här anslutningen kan inte godkänna eller avslå begäran.",
+  "be748ff005091ead": "Svaret accepterades inte. Begäran kan ha ändrats.",
+  "6000065dab7815ee": "Kontrollera status",
+  "a223243989b0ce86": "Skicka svaret igen"
 }

@@ -22022,5 +22022,15 @@
   "955f4d2c69285351": "정책 초기화 확인 대기 중",
   "cd11b36d7f1d24b5": "Reset to chat policy",
   "912dbcd44925f489": "Retry policy reset",
-  "746f7a1706f8c734": "Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue."
+  "746f7a1706f8c734": "Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
+  "b18e3e588eda37c4": "승인됨",
+  "e0d88cd2b1394a36": "더 이상 사용할 수 없음",
+  "b807e170981d616a": "응답하려면 원래 스레드를 여세요.",
+  "48e82534e6f6302b": "저장된 응답을 찾지 못했습니다. 같은 응답을 다시 보내거나 상태를 다시 확인하세요.",
+  "09dd3187126d4915": "응답이 저장되었을 수 있습니다. 다시 응답하기 전에 상태를 확인하세요.",
+  "35d467ce9a3ccdbe": "응답 저장 중…",
+  "5fa3e146fc9bf087": "이 연결에서는 이 요청을 승인하거나 거절할 수 없습니다.",
+  "be748ff005091ead": "응답이 수락되지 않았습니다. 요청이 변경되었을 수 있습니다.",
+  "6000065dab7815ee": "상태 확인",
+  "a223243989b0ce86": "응답 다시 보내기"
 }

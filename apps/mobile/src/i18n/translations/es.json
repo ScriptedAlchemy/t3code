@@ -14113,5 +14113,17 @@
   "955f4d2c69285351": "Restablecimiento de la política pendiente de confirmación",
   "e833de60096162c8": "Reset to chat policy",
   "d26f26807ad6c638": "Retry policy reset",
-  "14d32d0496a2f21e": "This thread's policy is unavailable. Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue."
+  "14d32d0496a2f21e": "This thread's policy is unavailable. Messages can't be sent until this thread uses a policy that can load. Reset it to the built-in chat policy to continue.",
+  "b18e3e588eda37c4": "Aprobada",
+  "3b920b9d4a91546f": "Caducada",
+  "e0d88cd2b1394a36": "Ya no está disponible",
+  "b807e170981d616a": "Abre el hilo original para responder.",
+  "48e82534e6f6302b": "No se encontró ninguna respuesta guardada. Reintenta esta respuesta o comprueba su estado de nuevo.",
+  "09dd3187126d4915": "Es posible que la respuesta se haya guardado. Comprueba su estado antes de responder de nuevo.",
+  "35d467ce9a3ccdbe": "Guardando respuesta…",
+  "5fa3e146fc9bf087": "Esta conexión no puede aprobar ni rechazar esta solicitud.",
+  "be748ff005091ead": "La respuesta no fue aceptada. Es posible que la solicitud haya cambiado.",
+  "8926cd2b89fd6a50": "Comprobar estado",
+  "33747ce479f9f30c": "Reintentar respuesta",
+  "b3b64259d6648e1d": "Rechazar"
 }
