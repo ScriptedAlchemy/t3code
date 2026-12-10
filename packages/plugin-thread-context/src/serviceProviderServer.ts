@@ -38,7 +38,9 @@ export const featurePlugin = {
               scope: invocation.scope,
               providerPluginId: invocation.pluginId,
               consumerPluginId: invocation.consumerPluginId,
-              sessionId: invocation.principal.sessionId,
+              ...("sessionId" in invocation.principal
+                ? { sessionId: invocation.principal.sessionId }
+                : {}),
             };
           });
       }),
