@@ -262,6 +262,8 @@ import {
   PullRequestChecks,
   PullRequestDiffFileContentsInput,
   PullRequestDiffFileContentsResult,
+  PullRequestRevisionFileInput,
+  PullRequestRevisionFileResult,
   PullRequestFilesViewedResult,
   PullRequestInvalidateInput,
   PullRequestRefreshSignal,
@@ -738,6 +740,7 @@ export const WS_METHODS = {
   pullRequestsGenerateReviewGuide: "pullRequests.generateReviewGuide",
   pullRequestsThreadComments: "pullRequests.threadComments",
   pullRequestsDiffFileContents: "pullRequests.diffFileContents",
+  pullRequestsReadRevisionFile: "pullRequests.readRevisionFile",
   pullRequestsFilesViewed: "pullRequests.filesViewed",
   pullRequestsChangeBreakdown: "pullRequests.changeBreakdown",
   pullRequestsSetFilesViewed: "pullRequests.setFilesViewed",
@@ -1462,6 +1465,12 @@ const WsPullRequestsThreadCommentsRpc = Rpc.make(WS_METHODS.pullRequestsThreadCo
 const WsPullRequestsDiffFileContentsRpc = Rpc.make(WS_METHODS.pullRequestsDiffFileContents, {
   payload: PullRequestDiffFileContentsInput,
   success: PullRequestDiffFileContentsResult,
+  error: PullRequestRpcError,
+});
+
+const WsPullRequestsReadRevisionFileRpc = Rpc.make(WS_METHODS.pullRequestsReadRevisionFile, {
+  payload: PullRequestRevisionFileInput,
+  success: PullRequestRevisionFileResult,
   error: PullRequestRpcError,
 });
 
@@ -2910,6 +2919,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPullRequestsGenerateReviewGuideRpc,
   WsPullRequestsThreadCommentsRpc,
   WsPullRequestsDiffFileContentsRpc,
+  WsPullRequestsReadRevisionFileRpc,
   WsPullRequestsFilesViewedRpc,
   WsPullRequestsChangeBreakdownRpc,
   WsPullRequestsSetFilesViewedRpc,

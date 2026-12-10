@@ -106,6 +106,7 @@
   },
   "dependencies": {
     "@t3tools/contracts": "workspace:*",
+    "@t3tools/pr-review-plugin-api": "workspace:*",
     "@t3tools/provider-core": "workspace:*",
     "@t3tools/secret-provider-core": "workspace:*",
     "effect": "catalog:",
