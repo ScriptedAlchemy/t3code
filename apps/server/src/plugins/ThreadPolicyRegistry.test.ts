@@ -1,7 +1,22 @@
 import { describe, expect, it } from "@effect/vitest";
-import { BUILTIN_CHAT_POLICY_BINDING, type ThreadPolicyBinding } from "@t3tools/contracts";
+import {
+  BUILTIN_CHAT_POLICY_BINDING,
+  CommandId,
+  EnvironmentId,
+  MessageId,
+  NodeId,
+  ProjectId,
+  RunId,
+  ThreadId,
+  type ThreadPolicyBinding,
+} from "@t3tools/contracts";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
-import type { FeatureThreadKindDeclaration } from "@t3tools/plugin-api/feature-thread-policy";
+import {
+  validateFeatureThreadKindImplementation,
+  type FeatureThreadKindDeclaration,
+  type FeatureThreadRoutingInput,
+  type FeatureThreadRoutingRequest,
+} from "@t3tools/plugin-api/feature-thread-policy";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -65,6 +80,92 @@ const install = Effect.fn("ThreadPolicyRegistry.test.install")(function* (
     })
     .pipe(Scope.provide(scope));
   return scope;
+});
+
+const routingRequest = (): FeatureThreadRoutingRequest => ({
+  phase: "after-message-plan",
+  command: {
+    commandId: CommandId.make("routing-command"),
+    messageId: MessageId.make("routing-message"),
+    text: "Review this change.",
+  },
+  parent: {
+    threadId: ThreadId.make("routing-thread"),
+    runId: RunId.make("routing-run"),
+    nodeId: NodeId.make("routing-node"),
+    status: "running",
+  },
+  snapshot: {
+    pluginId: release.pluginId,
+    domainId: "reviews",
+    scope: {
+      environmentId: EnvironmentId.make("routing-environment"),
+      projectId: ProjectId.make("routing-project"),
+      threadId: ThreadId.make("routing-thread"),
+    },
+    stateVersion: 1,
+    revision: 0,
+    state: { routed: 0 },
+    relations: [],
+  },
+  revisions: [{ threadId: ThreadId.make("routing-thread"), revision: 5 }],
+  logicalTime: "2026-11-30T00:00:00.000Z",
+  allocatedIds: ["routing-owned-work"],
+});
+
+const augment = () => ({
+  type: "augment" as const,
+  plan: { state: { routed: 1 }, events: [], intents: [], jobs: [], result: null },
+});
+
+const routingHarness = Effect.fn("ThreadPolicyRegistry.test.routingHarness")(function* (
+  routing: (input: FeatureThreadRoutingInput) => unknown,
+  isCurrent: () => boolean = () => true,
+) {
+  const services = yield* Layer.build(ThreadPolicyRegistry.layer.pipe(Layer.fresh));
+  const registry = Context.get(services, ThreadPolicyRegistry.ThreadPolicyRegistry);
+  const customDeclaration: FeatureThreadKindDeclaration = {
+    ...declaration,
+    routing: {
+      type: "plugin",
+      localId: "review-message",
+      contractVersion: "1",
+      domainId: "reviews",
+    },
+  };
+  const implementation = validateFeatureThreadKindImplementation(
+    { declaration: customDeclaration, config: Schema.Struct({ label: Schema.String }), routing },
+    customDeclaration,
+  );
+  yield* registry.configure({
+    format: 1,
+    plugins: [
+      {
+        enabled: true,
+        release: {
+          ...release,
+          format: 8,
+          threadKinds: [customDeclaration],
+          domains: [{ localId: "reviews", stateVersion: 1, commands: [], events: [], tasks: [] }],
+        },
+      },
+    ],
+  });
+  yield* registry.finish;
+  const scope = yield* Effect.acquireRelease(Scope.make(), (owned) =>
+    Scope.close(owned, Exit.void),
+  );
+  yield* registry
+    .register({
+      pluginId: release.pluginId,
+      releaseId: release.releaseId,
+      generation: "routing-generation",
+      implementation,
+      isCurrent,
+    })
+    .pipe(Scope.provide(scope));
+  const pin = yield* registry.resolve(binding);
+  return { registry, scope, pin };
 });
 
 describe("selected thread policy registrations", () => {
@@ -183,5 +284,96 @@ describe("selected thread policy registrations", () => {
         const result = yield* Effect.result(registry.resolve(binding));
         expect(Result.isFailure(result) && result.failure.reason).toBe("invalid-config");
       }).pipe(Effect.scoped),
+  );
+
+  it.effect(
+    "passes host identity to routing and isolates its input and decision from later mutations",
+    () =>
+      Effect.gen(function* () {
+        const request = routingRequest();
+        let observed: FeatureThreadRoutingInput | undefined;
+        const plan = augment();
+        const { pin } = yield* routingHarness((input) => {
+          observed = input;
+          return plan;
+        });
+        const decision = yield* pin.routing!.decide(request);
+        expect(observed).toEqual({ ...request, binding });
+        Reflect.set(request.snapshot.state as object, "routed", 9);
+        plan.plan.state.routed = 2;
+        expect(observed?.snapshot.state).toEqual({ routed: 0 });
+        expect(decision).toMatchObject({ type: "augment", plan: { state: { routed: 1 } } });
+      }).pipe(Effect.scoped),
+  );
+
+  it.effect.each([
+    { name: "async", decide: () => Promise.resolve(augment()) },
+    { name: "rejected async", decide: () => Promise.reject(new Error("private-async-failure")) },
+    { name: "effect", decide: () => Effect.succeed(augment()) },
+    {
+      name: "throw",
+      decide: () => {
+        throw new Error("private-routing-failure");
+      },
+    },
+    {
+      name: "unknown intent",
+      decide: () => ({
+        ...augment(),
+        plan: { ...augment().plan, intents: [{ type: "core-event" }] },
+      }),
+    },
+    {
+      name: "too many intents",
+      decide: () => ({
+        ...augment(),
+        plan: {
+          ...augment().plan,
+          intents: Array.from({ length: 33 }, () => ({ type: "notice.publish", text: "notice" })),
+        },
+      }),
+    },
+  ])("rejects $name decisions through a fixed typed failure", ({ decide }) =>
+    Effect.gen(function* () {
+      const { pin } = yield* routingHarness(decide);
+      const result = yield* Effect.result(pin.routing!.decide(routingRequest()));
+      expect(Result.isFailure(result) && result.failure.reason).toBe("invalid-decision");
+      expect(Result.isFailure(result) && result.failure.message).not.toContain("private");
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("refuses stale activation and mismatched snapshots before or after a decision", () =>
+    Effect.gen(function* () {
+      let live = true;
+      let calls = 0;
+      const { pin, scope } = yield* routingHarness(
+        () => {
+          calls++;
+          live = false;
+          return augment();
+        },
+        () => live,
+      );
+      const request = routingRequest();
+      const invalidInputs = [
+        { ...request, snapshot: { ...request.snapshot, pluginId: "different" } },
+        { ...request, snapshot: { ...request.snapshot, domainId: "different" } },
+        { ...request, parent: { ...request.parent, threadId: ThreadId.make("different") } },
+        { ...request, revisions: [] },
+        { ...request, revisions: [...request.revisions, ...request.revisions] },
+      ];
+      for (const invalid of invalidInputs) {
+        const result = yield* Effect.result(pin.routing!.decide(invalid));
+        expect(Result.isFailure(result) && result.failure.reason).toBe("invalid-input");
+      }
+      expect(calls).toBe(0);
+      const invalidated = yield* Effect.result(pin.routing!.decide(request));
+      expect(Result.isFailure(invalidated) && invalidated.failure.reason).toBe("unavailable");
+      expect(calls).toBe(1);
+      yield* Scope.close(scope, Exit.void);
+      const closed = yield* Effect.result(pin.routing!.decide(request));
+      expect(Result.isFailure(closed) && closed.failure.reason).toBe("unavailable");
+      expect(calls).toBe(1);
+    }).pipe(Effect.scoped),
   );
 });

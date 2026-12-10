@@ -126,10 +126,17 @@ export interface DomainPlanInput {
   readonly logicalTime: string;
   readonly plan: FeatureDomainPlan;
   readonly taskClaim?: FeatureTaskClaim;
+  readonly allowRelatedWork?: boolean;
 }
 
 export function compile(input: DomainPlanInput): CompiledDomainPlan {
   const { plan, registration, snapshot } = input;
+  if (
+    input.allowRelatedWork !== true &&
+    plan.intents.some((intent) => intent.type.startsWith("related-work."))
+  ) {
+    throw new Error("Related work requires a host thread-policy planner.");
+  }
   const implementation = registration.domain;
   const validate = validatorsFor(implementation);
   validate.state(plan.state);
