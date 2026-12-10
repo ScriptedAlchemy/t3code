@@ -32,7 +32,7 @@ export T3CODE_PROVIDER_PLUGINS="$(node scripts/provider-plugin-smoke-selection.t
 vp run dev --home-dir /tmp/t3-provider-plugin-pilot
 ```
 
-Use a new directory name if that home already contains data. The selection is read by the server at startup and captured by the Vite configuration at build or development-server startup. The browser uses the derived `VITE_T3CODE_PROVIDER_PLUGINS` value; operators configure the common `T3CODE_PROVIDER_PLUGINS` input.
+Use a new directory name if that home already contains data. The selection is read by the server at startup and captured by the Rsbuild configuration at build or development-server startup. The browser uses the derived `VITE_T3CODE_PROVIDER_PLUGINS` value; operators configure the common `T3CODE_PROVIDER_PLUGINS` input.
 
 To update an earlier Grok Build-only pilot checkout, rebuild and stage its Node and browser artifacts with the updated host, remove the previous Grok-specific environment settings, and keep just the `t3/builtin` entry in the selection. The provider instance ID and saved settings stay the same.
 
