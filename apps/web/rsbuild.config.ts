@@ -16,6 +16,7 @@ import {
 import { devServerConfig } from "./rsbuild/devServer";
 import { pluginHtml } from "./rsbuild/html";
 import { pluginInstalledPluginArtifacts } from "./rsbuild/installedPlugins";
+import { pluginProvideHostShares } from "./rsbuild/hostShares";
 import { pluginThirdPartyLicenses } from "./rsbuild/licenses";
 import { builtDev, publicEnvDefine } from "./rsbuild/publicEnv";
 import { pluginReactCompiler } from "./rsbuild/reactCompiler";
@@ -62,6 +63,7 @@ export default defineConfig(({ command }) => {
   return {
     root,
     plugins: [
+      pluginProvideHostShares(root, Object.keys(hostShared)),
       pluginInstalledPluginArtifacts(),
       pluginHtml(),
       pluginQueryImports(),
