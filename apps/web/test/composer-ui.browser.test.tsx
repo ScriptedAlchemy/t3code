@@ -67,6 +67,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "./fakeEnvironment";
+import { createTestFederationHost } from "./federationHost";
 import { act, fakeTimers, render } from "./render";
 
 vi.mock("../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -368,6 +369,7 @@ it("contains a suspended contribution and resumes it against the retained compos
 
 it("composes the complete host parts with one draft owner and restores them after unload", async () => {
   await using _viewport = await desktopViewport();
+  createTestFederationHost();
   const installed = await initializeFederatedUiPlugins({
     format: 1,
     selectedEditor: "t3/composer-layout/plain-editor",
@@ -415,6 +417,7 @@ it.each(["omit", "duplicate", "crash"])(
   "falls back without losing the draft when the emitted full layout requests %s",
   async (failure) => {
     await using _viewport = await desktopViewport();
+    createTestFederationHost();
     const installed = await initializeFederatedUiPlugins({
       format: 1,
       selectedEditor: "t3/composer-layout/plain-editor",
@@ -452,6 +455,7 @@ it.each(["omit", "duplicate", "crash"])(
 
 it("composes independent UI artifacts around the real composer without replacing its draft or send owner", async () => {
   await using _viewport = await desktopViewport();
+  createTestFederationHost();
   const installed = await initializeFederatedUiPlugins({
     format: 1,
     selectedLayout: "t3/composer-layout/complete",
@@ -643,6 +647,7 @@ it("waits for a held image before preparing the real composer intent and retains
   await using _viewport = {
     [Symbol.asyncDispose]: () => page.viewport(previousViewport.width, previousViewport.height),
   };
+  createTestFederationHost();
   const installed = await initializeFederatedUiPlugins({
     format: 1,
     plugins: [
@@ -720,6 +725,7 @@ it.each([false, true])(
       [Symbol.asyncDispose]: () => page.viewport(previousViewport.width, previousViewport.height),
     };
     vi.mocked(RightPanelSurfaceContent).mockClear();
+    createTestFederationHost();
     const installed = await initializeFederatedUiPlugins({
       format: 1,
       plugins: [
@@ -815,6 +821,7 @@ it.each(["ordinary", "deferred", "annotation"] as const)(
     await using _viewport = {
       [Symbol.asyncDispose]: () => page.viewport(previousViewport.width, previousViewport.height),
     };
+    createTestFederationHost();
     const installed = await initializeFederatedUiPlugins({
       format: 1,
       plugins: [
@@ -993,6 +1000,7 @@ it("prepares independently emitted context and retains it while its required cod
       { enabled: true, release: composerLayoutRelease() },
     ],
   };
+  createTestFederationHost();
   let installed = await initializeFederatedUiPlugins(selection);
   using _plugins = { [Symbol.dispose]: () => installed.dispose() };
   const thread = threadWithHistory("composer-context-codec", 1);
@@ -1025,6 +1033,7 @@ it("prepares independently emitted context and retains it while its required cod
   await expect.element(editor).toHaveTextContent("Fixture build result");
   expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual([]);
   await act(async () => {
+    createTestFederationHost();
     installed = await initializeFederatedUiPlugins(selection);
   });
   await page.getByRole("button", { name: "Submit message", exact: true }).click();
@@ -1057,6 +1066,7 @@ it("prepares independently emitted context and retains it while its required cod
 
 it("opens independent draft pages, searches their source, and retains thread scope in settings", async () => {
   await using _viewport = await desktopViewport();
+  createTestFederationHost();
   const installed = await initializeFederatedUiPlugins({
     format: 1,
     plugins: [{ enabled: true, release: draftPagesRelease() }],

@@ -20,6 +20,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import "~/index.css";
 
 import { initializeFederatedUiPlugins } from "~/federation/uiPlugins";
+import { createTestFederationHost } from "./federationHost";
 import { render } from "./render";
 import { HostViewSurface } from "~/components/plugins/HostViewSurface";
 import ReadOnlySourcePreview from "~/components/files/ReadOnlySourcePreview";
@@ -45,6 +46,7 @@ function FederatedTargetRoute() {
 }
 
 it("lets an independently built remote navigate the host router and observe the host locale", async () => {
+  createTestFederationHost();
   const release = hostContextRelease();
   const installed = await initializeFederatedUiPlugins({
     format: 1,

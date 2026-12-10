@@ -37,6 +37,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "./fakeEnvironment";
+import { createTestFederationHost } from "./federationHost";
 import { act, render } from "./render";
 
 vi.mock("../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -64,6 +65,7 @@ const resetEvents = () => {
 /** A missing provider means it is not selected at all, so nothing provides the consumer's service. */
 async function boot(options: { readonly missingProvider?: boolean } = {}) {
   resetEvents();
+  createTestFederationHost();
   const consumer = webServiceConsumerRelease(CONSUMER_ENTRY, options);
   const installed = await initializeFederatedFeaturePlugins(undefined, {
     format: 1,
@@ -144,6 +146,7 @@ function ScopedViews({
 it("gives emitted views and pages scoped clients, leases shared services, and revokes removed views without borrowing a device-settings environment", async () => {
   resetEvents();
   globalThis.__t3WebServiceViewProbes = {};
+  createTestFederationHost();
   const release = webServiceViewsRelease(CONSUMER_ENTRY);
   const installed = await initializeFederatedFeaturePlugins(undefined, {
     format: 1,

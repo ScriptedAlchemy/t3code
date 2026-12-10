@@ -5,9 +5,11 @@ import { userEvent } from "vite-plus/test/browser";
 import selection from "../../../packages/plugin-pr-lens/examples/selection.json";
 import graph from "../../../packages/plugin-pr-lens/examples/review.graph.json";
 import { initializeFederatedUiPlugins } from "~/federation/uiPlugins";
+import { createTestFederationHost } from "./federationHost";
 import { render } from "./render";
 
 it("opens a head line and a base file directly from an independently built diagram", async () => {
+  createTestFederationHost();
   const installed = await initializeFederatedUiPlugins(selection);
   using _plugins = { [Symbol.dispose]: installed.dispose };
   const view = installed.registry.getSnapshot().pullRequestCodeViews[0];
@@ -46,6 +48,7 @@ async function openLens(
   revealLocation: PullRequestCodeViewProps["revealLocation"],
   hostHead = graph.provenance.head.sha,
 ) {
+  createTestFederationHost();
   const installed = await initializeFederatedUiPlugins(selection);
   using _plugins = { [Symbol.dispose]: installed.dispose };
   const view = installed.registry.getSnapshot().pullRequestCodeViews[0];

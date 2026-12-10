@@ -22,6 +22,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "./fakeEnvironment";
+import { createTestFederationHost } from "./federationHost";
 import { render } from "./render";
 import "~/index.css";
 
@@ -48,6 +49,7 @@ it.each(["native", "complete"] as const)(
     await using _viewport = {
       [Symbol.asyncDispose]: () => page.viewport(previousViewport.width, previousViewport.height),
     };
+    createTestFederationHost();
     const installed = await initializeFederatedFeaturePlugins(
       {
         format: 1,

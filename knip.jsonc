@@ -114,11 +114,10 @@
       "ignoreDependencies": ["playwright-core", "electron-builder"],
     },
     "apps/web": {
-      // Worktree setup (scripts/setup-worktree.ts) runs this directly, and evidence
-      // fixtures and the federation browser config run directly.
+      // Rsbuild loads the HMR resolver by path; evidence fixtures and the browser config run directly.
       "entry": [
+        "rsbuild/hmrSocketUrl.ts!",
         "src/epubPreviewMain.tsx!",
-        "scripts/warm-dep-cache.ts",
         "test/fixtures/**/*.mjs",
         "test/federation.vite.config.ts",
         "test/composer-ui.vite.config.ts",
