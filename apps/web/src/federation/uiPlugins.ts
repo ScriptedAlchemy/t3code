@@ -82,7 +82,7 @@ export async function initializeFederatedUiPlugins(
           registry.markUnavailable(result.release.pluginId, error);
         }
       } else if ("error" in result) {
-        registry.markUnavailable(result.release.pluginId, error);
+        registry.markUnavailable(result.release.pluginId, result.error);
       }
     }
     const services = createWebServiceContainer({

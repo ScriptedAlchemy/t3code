@@ -1,4 +1,3 @@
-import { createInstance } from "@module-federation/runtime";
 import { EnvironmentId, ThreadId, type PreviewSessionSnapshot } from "@t3tools/contracts";
 import { browserActionRelease } from "@t3tools/plugin-browser-action/release";
 import {
@@ -33,8 +32,8 @@ import {
 } from "~/previewStateStore";
 import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
 import { initializeFederatedUiPlugins } from "~/federation/uiPlugins";
-import { uiClientShares } from "~/federation/uiShares";
 import { act, render } from "./render";
+import { createTestFederationHost } from "./federationHost";
 
 const mocks = vi.hoisted(() => ({
   connection: {},
@@ -103,14 +102,12 @@ function ControllerSwapAction() {
 }
 
 let remote: FixtureModule | null = null;
-async function loadFixture(release: UiPluginRelease, index: number) {
-  const name = "browser_fixture_" + index;
-  const runtime = createInstance({
-    name: "browser_fixture_host_" + index,
-    remotes: [{ name, entry: new URL(release.artifacts.web.entry, window.location.href).href }],
-    shared: uiClientShares,
-    shareStrategy: "loaded-first",
-  });
+async function loadFixture(release: UiPluginRelease) {
+  const name = `browser_fixture_${release.pluginId.replace(/[^a-zA-Z0-9_]/g, "_")}`;
+  const runtime = createTestFederationHost();
+  runtime.registerRemotes([
+    { name, entry: new URL(release.artifacts.web.entry, window.location.href).href },
+  ]);
   const loaded = await runtime.loadRemote<FixtureModule>(name + "/ui");
   expect(loaded?.runtimeIdentity.useState).toBe(useState);
   expect(loaded?.runtimeIdentity.useBrowserController).toBe(useBrowserController);
