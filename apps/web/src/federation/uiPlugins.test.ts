@@ -1,6 +1,12 @@
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import type { ComposerIntent } from "@t3tools/plugin-api/ui";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
+import {
+  defineFeatureService,
+  implementFeatureService,
+} from "@t3tools/plugin-api/feature-services";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { resolveHostRemoteEntry } from "./host";
@@ -64,6 +70,74 @@ const intent: ComposerIntent = {
 };
 
 describe("UI release startup", () => {
+  it.each(["missing", "failed", "ready"] as const)(
+    "only activates a consumer after its required provider is ready (%s)",
+    async (state) => {
+      const token = {
+        id: "example/service",
+        version: "1",
+        target: "web",
+        scope: "thread",
+      } as const;
+      const definition = defineFeatureService({
+        ...token,
+        input: Schema.String,
+        output: Schema.String,
+        error: Schema.String,
+      });
+      const provider: UiPluginRelease = {
+        ...release,
+        pluginId: "example/provider",
+        providedServices: [{ localId: "service", token }],
+      };
+      const consumer: UiPluginRelease = {
+        ...release,
+        requiredServices: [{ localId: "required", token, providers: [provider.pluginId] }],
+      };
+      const plugins = [consumer, ...(state === "missing" ? [] : [provider])];
+      const events: string[] = [];
+      const loaded = await initializeFederatedUiPlugins(
+        { format: 1, plugins: plugins.map((release) => ({ enabled: true, release })) },
+        async (selected) => {
+          if (selected.pluginId === consumer.pluginId)
+            return moduleFor(consumer, () => {
+              events.push("consumer");
+            });
+          const module = moduleFor(provider, () => {
+            events.push("provider");
+            if (state === "failed") throw new Error("Activation failed");
+          });
+          return {
+            uiPlugin: {
+              ...module.uiPlugin,
+              providedServices: [
+                implementFeatureService({
+                  localId: "service",
+                  definition,
+                  acquire: Effect.succeed((value: string) => Effect.succeed(value)),
+                }),
+              ],
+            },
+          };
+        },
+      );
+      try {
+        expect(events).toEqual(
+          state === "ready" ? ["provider", "consumer"] : state === "failed" ? ["provider"] : [],
+        );
+        if (state !== "ready")
+          expect(loaded.registry.getSnapshot().diagnostics).toContainEqual(
+            expect.objectContaining({
+              pluginId: consumer.pluginId,
+              message:
+                state === "missing" ? "missing-service:required" : "unavailable-provider:required",
+            }),
+          );
+      } finally {
+        loaded.dispose();
+      }
+    },
+  );
   it.each([
     "http://plugins.example.test/draft/mf-manifest.json",
     "http://192.168.1.20:3111/draft/mf-manifest.json",
