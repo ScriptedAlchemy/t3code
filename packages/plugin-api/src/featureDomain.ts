@@ -19,6 +19,7 @@ import type * as Scope from "effect/Scope";
 import { FeatureStateJson, FeatureStateMigrationDeclaration } from "./featureState.ts";
 import type { FeatureGeneration } from "./featureGeneration.ts";
 import type { FeatureResources } from "./featureResources.ts";
+import type { FeatureServiceInvocation, FeatureServices } from "./featureServices.ts";
 
 export const FeatureDomainIdentifier = Schema.String.check(
   Schema.isNonEmpty(),
@@ -269,7 +270,12 @@ export interface FeatureTaskDefinition<Input, Error> extends FeatureTaskDeclarat
   ) => Effect.Effect<
     FeatureDomainPlan,
     Error,
-    FeatureTaskContext | FeatureGeneration | FeatureResources | Scope.Scope
+    | FeatureTaskContext
+    | FeatureGeneration
+    | FeatureResources
+    | FeatureServices
+    | FeatureServiceInvocation
+    | Scope.Scope
   >;
 }
 
@@ -281,7 +287,12 @@ export interface FeatureTaskHandler extends FeatureTaskDeclaration {
   ) => Effect.Effect<
     FeatureDomainPlan,
     unknown,
-    FeatureTaskContext | FeatureGeneration | FeatureResources | Scope.Scope
+    | FeatureTaskContext
+    | FeatureGeneration
+    | FeatureResources
+    | FeatureServices
+    | FeatureServiceInvocation
+    | Scope.Scope
   >;
 }
 
