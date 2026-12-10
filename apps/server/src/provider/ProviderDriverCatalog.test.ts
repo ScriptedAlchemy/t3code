@@ -62,8 +62,11 @@ describe("ProviderDriverCatalog", () => {
           fixtureCredential: SECRET_REDACTED,
         });
       }).pipe(
-        Effect.provide(ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-ledger-" })),
-        Effect.provide(NodeServices.layer),
+        Effect.provide(
+          ServerConfig.layerTest(process.cwd(), { prefix: "t3-provider-ledger-" }).pipe(
+            Layer.provideMerge(NodeServices.layer),
+          ),
+        ),
         Effect.provideService(HostProcess.Environment, { T3CODE_PROVIDER_PLUGINS }),
       ),
   );
