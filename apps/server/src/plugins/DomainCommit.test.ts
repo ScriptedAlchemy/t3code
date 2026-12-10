@@ -35,7 +35,6 @@ import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
-import * as SqlClient from "effect/sql/SqlClient";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
@@ -1308,24 +1307,46 @@ describe("durable domain tasks", () => {
         const commits = yield* DomainCommit.DomainCommit;
         const registry = yield* TaskRegistry.TaskRegistry;
         const outbox = yield* EffectOutbox.EffectOutboxV2;
-        const sql = yield* SqlClient.SqlClient;
         yield* registry.register(yield* register());
         yield* seedThreads;
         yield* commits.execute(command("first"), principal);
         const firstClaim = yield* claimTask();
         const firstPreparation = yield* commits.prepareTask(firstClaim);
+        expect((yield* commits.prepareTask(firstClaim)).allocatedIds).toEqual(
+          firstPreparation.allocatedIds,
+        );
+        const followOn = (key: string) => ({
+          localId: taskDeclaration.localId,
+          version: taskDeclaration.version,
+          key,
+          serializationKey: "counter-maintenance",
+          payload: { text: "Follow-on" },
+        });
         expect(
           yield* commits.completeTask({
             ...firstPreparation,
             claim: firstClaim,
-            plan: completionPlan(firstPreparation.snapshot, "First run"),
+            plan: {
+              ...completionPlan(firstPreparation.snapshot, "First run"),
+              jobs: [followOn(firstPreparation.allocatedIds[0]!)],
+            },
           }),
         ).toBe(true);
         expect(Option.getOrThrow(yield* outbox.get(firstClaim.taskId)).status).toBe("succeeded");
 
-        // Settled effects are pruned once their retention elapses.
-        yield* sql`DELETE FROM orchestration_v2_effect_outbox WHERE effect_id = ${firstClaim.taskId}`;
+        yield* TestClock.adjust("1 day");
+        const firstChild = yield* claimTask();
+        expect(
+          yield* outbox.succeedFenced({
+            effectId: firstChild.taskId,
+            workerId: firstChild.workerId,
+            attemptCount: firstChild.attempt,
+          }),
+        ).toBe(true);
+        yield* TestClock.adjust("145 hours");
+        expect(yield* outbox.pruneSettled).toBe(1);
         expect(Option.isNone(yield* outbox.get(firstClaim.taskId))).toBe(true);
+        expect(Option.getOrThrow(yield* outbox.get(firstChild.taskId)).status).toBe("succeeded");
 
         yield* commits.execute(command("second", { taskKey: "first" }), principal);
         const secondClaim = yield* claimTask();
@@ -1335,9 +1356,14 @@ describe("durable domain tasks", () => {
           yield* commits.completeTask({
             ...secondPreparation,
             claim: secondClaim,
-            plan: completionPlan(secondPreparation.snapshot, "Second run"),
+            plan: {
+              ...completionPlan(secondPreparation.snapshot, "Second run"),
+              jobs: [followOn(secondPreparation.allocatedIds[0]!)],
+            },
           }),
         ).toBe(true);
+        const secondChild = yield* claimTask();
+        expect(secondChild.taskId).not.toBe(firstChild.taskId);
         const afterSecond = yield* readOutcome("first", "second");
         const notices = afterSecond.events
           .map(({ event }) => event)
