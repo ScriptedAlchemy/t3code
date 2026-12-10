@@ -22171,6 +22171,7 @@
   "5183108833b08ea1": "Browser host",
   "cb44d2034b41e74d": "Allow vault prompts on the connected server",
   "04f856d8f2621c4c": "Remove extension context before answering this question.",
+  "558a5467eef0a94e": "지침을 요청하는 플러그인에 제공할 지침(선택 사항)",
   "163a08d07bb2ce3e": "This extension page is unavailable.",
   "65a048caa6108aa4": "Browser extensions",
   "5199bc8a488fdb07": "Hide extension panels",
@@ -22178,6 +22179,5 @@
   "81498197e5bcc520": "Browser extension panels",
   "55da23b7e98fe30c": "브라우저 확장 프로그램이 이 주소를 차단했습니다",
   "844629d372502c4d": "A browser extension blocked this address",
-  "a2c460d09df7da77": "리뷰 레이아웃",
-  "558a5467eef0a94e": "지침을 요청하는 플러그인에 제공할 지침(선택 사항)"
+  "a2c460d09df7da77": "리뷰 레이아웃"
 }

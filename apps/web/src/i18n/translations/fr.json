@@ -23471,6 +23471,7 @@
   "5183108833b08ea1": "Browser host",
   "cb44d2034b41e74d": "Allow vault prompts on the connected server",
   "04f856d8f2621c4c": "Remove extension context before answering this question.",
+  "558a5467eef0a94e": "Instructions pour les plugins qui les demandent (facultatif)",
   "163a08d07bb2ce3e": "This extension page is unavailable.",
   "65a048caa6108aa4": "Browser extensions",
   "5199bc8a488fdb07": "Hide extension panels",
@@ -23478,6 +23479,5 @@
   "81498197e5bcc520": "Browser extension panels",
   "55da23b7e98fe30c": "Une extension du navigateur a bloqué cette adresse",
   "844629d372502c4d": "A browser extension blocked this address",
-  "a2c460d09df7da77": "Disposition de la revue",
-  "558a5467eef0a94e": "Instructions pour les plugins qui les demandent (facultatif)"
+  "a2c460d09df7da77": "Disposition de la revue"
 }
