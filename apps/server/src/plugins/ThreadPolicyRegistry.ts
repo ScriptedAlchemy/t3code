@@ -14,6 +14,7 @@ import {
   FeatureThreadRoutingInput,
   validateFeatureThreadKindImplementation,
   type FeatureThreadContinuationRequest,
+  type FeatureThreadContinuationReadyDecision,
   type FeatureThreadRoutingRequest,
   type FeatureThreadKindDeclaration,
   type FeatureThreadKindImplementation,
@@ -36,6 +37,7 @@ export interface ThreadPolicyPin {
   readonly supportsRelatedWorkInterrupts: boolean;
   readonly supportsInitialRelatedWork: boolean;
   readonly supportsApprovals?: boolean;
+  readonly supportsContinuationApprovals?: boolean;
   readonly isCurrent: () => boolean;
   readonly routing?: {
     readonly declaration: Extract<
@@ -88,6 +90,7 @@ interface ThreadKindDeclaration {
   readonly supportsRelatedWorkInterrupts: boolean;
   readonly supportsInitialRelatedWork: boolean;
   readonly supportsApprovals: boolean;
+  readonly supportsContinuationApprovals: boolean;
 }
 
 export class ThreadPolicyResolutionError extends Schema.TaggedError<
@@ -214,7 +217,7 @@ const requestForRelease = (
 
 // A refusal carries no plan. Each control needs the release format that introduced it.
 const requestsUnsupportedWork = (
-  decision: FeatureThreadRoutingDecision | FeatureThreadContinuationDecision,
+  decision: FeatureThreadRoutingDecision | FeatureThreadContinuationReadyDecision,
   supportsRelatedWork: boolean,
   supportsRelatedWorkInterrupts: boolean,
   supportsInitialRelatedWork: boolean,
@@ -340,6 +343,7 @@ const resolveBuiltin = Effect.fn("ThreadPolicyRegistry.resolveBuiltin")(function
     supportsRelatedWorkInterrupts: false,
     supportsInitialRelatedWork: false,
     supportsApprovals: false,
+    supportsContinuationApprovals: false,
     isCurrent: () => true,
   });
 });
@@ -390,6 +394,7 @@ const make = Effect.gen(function* () {
     const supportsRelatedWorkInterrupts = declared.supportsRelatedWorkInterrupts;
     const supportsInitialRelatedWork = declared.supportsInitialRelatedWork;
     const supportsApprovals = declared.supportsApprovals;
+    const supportsContinuationApprovals = declared.supportsContinuationApprovals;
     const routingDeclaration = registration.implementation.declaration.routing;
     const routing =
       routingDeclaration.type === "builtin"
@@ -501,21 +506,27 @@ const make = Effect.gen(function* () {
                       Result.flatMap(encodeContinuationDecision),
                       Result.flatMap(decodeContinuationDecisionJson),
                     ),
-                  isDecisionValid: (decision, input) =>
-                    !requestsUnsupportedWork(
-                      decision,
-                      supportsRelatedWork,
-                      supportsRelatedWorkInterrupts,
-                      supportsInitialRelatedWork,
-                    ) &&
-                    !(
-                      decision.type === "continue" &&
-                      input.observation.lineage.depth >=
-                        Math.min(
-                          input.observation.lineage.maxContinuations,
-                          continuationDeclaration.maxContinuations,
-                        )
-                    ),
+                  isDecisionValid: (decision, input) => {
+                    if (decision.type === "needs-approval" && !supportsContinuationApprovals)
+                      return false;
+                    const ready = decision.type === "needs-approval" ? decision.decision : decision;
+                    return (
+                      !requestsUnsupportedWork(
+                        ready,
+                        supportsRelatedWork,
+                        supportsRelatedWorkInterrupts,
+                        supportsInitialRelatedWork,
+                      ) &&
+                      !(
+                        ready.type === "continue" &&
+                        input.observation.lineage.depth >=
+                          Math.min(
+                            input.observation.lineage.maxContinuations,
+                            continuationDeclaration.maxContinuations,
+                          )
+                      )
+                    );
+                  },
                 }),
             ),
           });
@@ -527,6 +538,7 @@ const make = Effect.gen(function* () {
       supportsRelatedWorkInterrupts,
       supportsInitialRelatedWork,
       supportsApprovals,
+      supportsContinuationApprovals,
       isCurrent: registration.isCurrent,
       ...(routing === undefined ? {} : { routing }),
       ...(continuation === undefined ? {} : { continuation }),
@@ -550,6 +562,7 @@ const make = Effect.gen(function* () {
               supportsRelatedWorkInterrupts: release.format >= 11,
               supportsInitialRelatedWork: release.format >= 12,
               supportsApprovals: release.format >= 13,
+              supportsContinuationApprovals: release.format >= 14,
               declaration: copyDeclaration(declaration),
             }),
           );

@@ -101,7 +101,7 @@ export type FeatureThreadRoutingInput = typeof FeatureThreadRoutingInput.Type;
 
 /**
  * Format 13 adds a host-owned approval proposal for ordinary existing-thread messages.
- * The host supplies expiry and approval authority; continuation decisions remain unchanged.
+ * The host supplies expiry and approval authority.
  */
 export const FeatureThreadRoutingDecision = Schema.Union([
   Schema.Struct({ type: Schema.Literal("augment"), plan: FeatureDomainPlan }),
@@ -162,7 +162,7 @@ export const FeatureThreadContinuationInput = Schema.Struct({
 export type FeatureThreadContinuationInput = typeof FeatureThreadContinuationInput.Type;
 
 /** A follow-up uses the host's message planner without invoking inbound routing again. */
-export const FeatureThreadContinuationDecision = Schema.Union([
+export const FeatureThreadContinuationReadyDecision = Schema.Union([
   Schema.Struct({ type: Schema.Literal("complete"), plan: FeatureDomainPlan }),
   Schema.Struct({
     type: Schema.Literal("continue"),
@@ -174,6 +174,18 @@ export const FeatureThreadContinuationDecision = Schema.Union([
         Schema.isMaxLength(65_536),
       ),
     }),
+  }),
+]);
+export type FeatureThreadContinuationReadyDecision =
+  typeof FeatureThreadContinuationReadyDecision.Type;
+
+/** Format 14 can defer a complete or continue decision to host-owned approval. */
+export const FeatureThreadContinuationDecision = Schema.Union([
+  FeatureThreadContinuationReadyDecision,
+  Schema.Struct({
+    type: Schema.Literal("needs-approval"),
+    summary: Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxLength(1000)),
+    decision: FeatureThreadContinuationReadyDecision,
   }),
   Schema.Struct({
     type: Schema.Literal("refused"),

@@ -38,15 +38,17 @@ const implementation = {
   config: Schema.Struct({ label: Schema.String }),
 };
 const selection = (entry: unknown) => ({ format: 1, plugins: [{ enabled: true, release: entry }] });
-const decodeContinuationDecision = Schema.decodeUnknownSync(FeatureThreadContinuationDecision);
+const decodeContinuationDecision = Schema.decodeUnknownSync(FeatureThreadContinuationDecision, {
+  onExcessProperty: "error",
+});
 
 describe("feature thread kind admission", () => {
-  it("admits format 13 without changing older release declarations", () => {
-    for (const format of [7, 8, 9, 10, 11, 12, 13]) {
+  it("admits format 14 without changing older release declarations", () => {
+    for (const format of [7, 8, 9, 10, 11, 12, 13, 14]) {
       const entry = { ...release, format };
       expect(decodeFeaturePluginSelection(selection(entry)).plugins[0]?.release).toEqual(entry);
     }
-    expect(() => decodeFeaturePluginSelection(selection({ ...release, format: 14 }))).toThrow();
+    expect(() => decodeFeaturePluginSelection(selection({ ...release, format: 15 }))).toThrow();
   });
   it("admits a bounded routing proposal without plugin approval authority", () => {
     const decode = Schema.decodeUnknownSync(FeatureThreadRoutingDecision, {
@@ -70,6 +72,47 @@ describe("feature thread kind admission", () => {
     ])
       expect(() => decode(invalid)).toThrow();
     expect(() => decodeContinuationDecision(decision)).toThrow();
+  });
+  it("captures one bounded ready continuation without granting approval authority", () => {
+    const plan = { state: {}, events: [], intents: [], jobs: [], result: null };
+    for (const ready of [
+      { type: "complete", plan },
+      { type: "continue", plan, message: { text: "Review the result." } },
+    ]) {
+      const proposal = {
+        type: "needs-approval",
+        summary: "Review before continuing.",
+        decision: ready,
+      };
+      expect(decodeContinuationDecision(ready)).toEqual(ready);
+      expect(decodeContinuationDecision(proposal)).toEqual(proposal);
+      expect(decodeContinuationDecision({ ...proposal, summary: "x".repeat(1000) })).toEqual({
+        ...proposal,
+        summary: "x".repeat(1000),
+      });
+      for (const invalid of [
+        { ...proposal, summary: "" },
+        { ...proposal, summary: " untrimmed " },
+        { ...proposal, summary: "x".repeat(1001) },
+        { ...proposal, approved: true },
+        { ...proposal, principal: "user" },
+        { ...proposal, expiresAt: "2099-01-01T00:00:00.000Z" },
+        { ...proposal, digest: "chosen-digest" },
+        { ...proposal, decision: { type: "refused", reason: "unsupported" } },
+        { ...proposal, decision: proposal },
+        { ...proposal, decision: { ...ready, commandId: "chosen-command" } },
+        { ...proposal, decision: { type: "continue", plan, message: { text: "" } } },
+        {
+          ...proposal,
+          decision: { type: "continue", plan, message: { text: "x".repeat(65_537) } },
+        },
+        {
+          ...proposal,
+          decision: { type: "continue", plan, message: { text: "Review.", threadId: "other" } },
+        },
+      ])
+        expect(() => decodeContinuationDecision(invalid)).toThrow();
+    }
   });
   it("admits an explicit initial execution key without accepting host ownership fields", () => {
     const decodeIntent = Schema.decodeUnknownSync(FeatureHostIntent, { onExcessProperty: "error" });

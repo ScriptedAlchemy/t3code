@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  CheckpointScopeId,
   CommandId,
   EnvironmentId,
   EventId,
@@ -27,11 +28,13 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
 import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import { runMigrations } from "../persistence/Migrations.ts";
+import * as ApprovalStore from "./ThreadPolicyApprovalStore.ts";
 import * as Store from "./ThreadPolicyContinuationStore.ts";
 
 const environmentId = EnvironmentId.make("environment:continuation-store");
@@ -103,6 +106,7 @@ function testLayer(filename = ":memory:") {
   );
   const dependencies = Layer.mergeAll(
     EventStore.layer,
+    EffectOutbox.layer,
     ProjectStore.layer,
     ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
     Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
@@ -111,7 +115,9 @@ function testLayer(filename = ":memory:") {
     SecureRandom.layerWebCrypto,
   ).pipe(Layer.provideMerge(database));
   return EventSink.layer.pipe(
-    Layer.provideMerge(Store.layer.pipe(Layer.provideMerge(dependencies))),
+    Layer.provideMerge(
+      Layer.merge(Store.layer, ApprovalStore.layer).pipe(Layer.provideMerge(dependencies)),
+    ),
   );
 }
 
@@ -205,6 +211,12 @@ const claimFirst = Effect.fn("ContinuationStore.test.claimFirst")(function* (
   });
   expect(claim).not.toBeNull();
   return claim!;
+});
+
+const approvalIdentity = (claim: Store.ContinuationClaim): Store.ContinuationApprovalIdentity => ({
+  observationId: claim.observation.observationId,
+  commandId: claim.commandId,
+  proposalId: `approval:${claim.observation.runId}`,
 });
 
 describe("durable thread policy observations", () => {
@@ -620,6 +632,324 @@ describe("durable thread policy observations", () => {
         expect(
           yield* projections.assertThreadPolicyRebindAllowed(threadId, binding.revision),
         ).toEqual(binding);
+      }).pipe(Effect.provide(testLayer())),
+  );
+
+  it.effect(
+    "persists an approval handoff across reopen and finalizes its exact followup atomically",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({
+          prefix: "thread-policy-approval-handoff-",
+        });
+        const filename = path.join(root, "state.sqlite");
+        const original = yield* Effect.gen(function* () {
+          yield* seed;
+          yield* commitEvents([runEvent()]);
+          const sql = yield* SqlClient.SqlClient;
+          const store = yield* Store.ThreadPolicyContinuationStore;
+          const claim = yield* claimFirst();
+          const identity = approvalIdentity(claim);
+          const transfer = {
+            proposalId: identity.proposalId,
+            resultSequence: claim.observation.sourceSequence,
+          };
+          expect(
+            yield* sql
+              .withTransaction(
+                Effect.gen(function* () {
+                  expect(yield* store.transferApproval(claim, transfer)).toBe(true);
+                  return yield* Effect.fail("rollback-handoff");
+                }),
+              )
+              .pipe(Effect.flip),
+          ).toBe("rollback-handoff");
+          expect(yield* store.isClaimCurrent(claim)).toBe(true);
+          expect(yield* store.transferApproval(claim, transfer)).toBe(true);
+          expect(yield* store.transferApproval(claim, transfer)).toBe(false);
+          expect(yield* store.park(claim, "unavailable")).toBe(false);
+          expect(yield* store.get(identity.observationId)).toMatchObject({
+            status: "processed",
+            leaseExpiresAt: null,
+            receipt: { outcome: "approval", commandId: claim.commandId, ...transfer },
+          });
+          return claim;
+        }).pipe(Effect.provide(testLayer(filename)));
+        yield* TestClock.adjust(Store.LEASE_MS * 2);
+        yield* Effect.gen(function* () {
+          const sql = yield* SqlClient.SqlClient;
+          const store = yield* Store.ThreadPolicyContinuationStore;
+          const projections = yield* ProjectionStore.ProjectionStoreV2;
+          const identity = approvalIdentity(original);
+          expect(yield* store.listReady()).toEqual([]);
+          expect(
+            yield* store.claim({ observationId: identity.observationId, workerId: "after-reopen" }),
+          ).toBeNull();
+          expect(yield* store.isClaimCurrent(original)).toBe(false);
+          expect(yield* store.checkApproval(identity)).toBe("ready");
+          expect(yield* store.checkApproval({ ...identity, proposalId: "another-proposal" })).toBe(
+            "stale",
+          );
+          expect(
+            yield* store.checkApproval({
+              ...identity,
+              commandId: CommandId.make("another-source"),
+            }),
+          ).toBe("stale");
+
+          const finish = Effect.gen(function* () {
+            expect(yield* store.checkApproval(identity)).toBe("ready");
+            const events = yield* commitEvents([runEvent(2, "running")]);
+            const receipt = {
+              outcome: "continue" as const,
+              commandId: original.commandId,
+              resultSequence: events[0]!.sequence,
+              followupRunId: run(2).id,
+            };
+            expect(yield* store.completeApproval(identity, receipt)).toBe(true);
+            return receipt;
+          });
+          expect(
+            yield* sql
+              .withTransaction(finish.pipe(Effect.andThen(Effect.fail("rollback-followup"))))
+              .pipe(Effect.flip),
+          ).toBe("rollback-followup");
+          expect(yield* store.checkApproval(identity)).toBe("ready");
+          expect((yield* projections.getThreadRecords(threadId, ["runs"])).runs).toHaveLength(1);
+
+          const receipt = yield* sql.withTransaction(finish);
+          expect(yield* store.completeApproval(identity, receipt)).toBe(false);
+          expect(yield* store.get(identity.observationId)).toMatchObject({
+            commandId: original.commandId,
+            observation: original.observation,
+            status: "processed",
+            receipt,
+          });
+          yield* commitEvents([runEvent(2)]);
+          const next = yield* claimFirst();
+          expect(next.observation.lineage).toMatchObject({
+            originRunId: run().id,
+            depth: 1,
+            maxContinuations: 2,
+          });
+        }).pipe(Effect.provide(testLayer(filename)));
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
+  it.effect.each(["lease-expired", "newer-run", "stop"] as const)(
+    "refuses a continuation handoff after %s invalidates its live claim",
+    (change) =>
+      Effect.gen(function* () {
+        yield* seed;
+        yield* commitEvents([runEvent()]);
+        const store = yield* Store.ThreadPolicyContinuationStore;
+        const claim = yield* claimFirst();
+        if (change === "lease-expired") yield* TestClock.adjust(Store.LEASE_MS);
+        else if (change === "newer-run") yield* commitEvents([runEvent(2, "running")]);
+        else yield* store.cancelThread(threadId, "stopped");
+        expect(
+          yield* store.transferApproval(claim, {
+            proposalId: approvalIdentity(claim).proposalId,
+            resultSequence: claim.observation.sourceSequence,
+          }),
+        ).toBe(false);
+        expect((yield* store.get(claim.observation.observationId))?.receipt).toBeNull();
+      }).pipe(Effect.provide(testLayer())),
+  );
+
+  it.effect("preserves a transferred proposal through temporary blockers and fences Stop", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      yield* commitEvents([runEvent()]);
+      const outbox = yield* EffectOutbox.EffectOutboxV2;
+      const store = yield* Store.ThreadPolicyContinuationStore;
+      const claim = yield* claimFirst();
+      const identity = approvalIdentity(claim);
+      expect(
+        yield* store.transferApproval(claim, {
+          proposalId: identity.proposalId,
+          resultSequence: claim.observation.sourceSequence,
+        }),
+      ).toBe(true);
+      yield* commitEvents([
+        {
+          id: EventId.make("continuation-store:archive"),
+          type: "thread.archived",
+          threadId,
+          occurredAt: now,
+          payload: { ...thread, archivedAt: now },
+        },
+      ]);
+      expect(yield* store.checkApproval(identity)).toBe("blocked");
+      yield* store.reconcile;
+      yield* commitEvents([
+        {
+          id: EventId.make("continuation-store:unarchive"),
+          type: "thread.unarchived",
+          threadId,
+          occurredAt: now,
+          payload: thread,
+        },
+      ]);
+      expect(yield* store.checkApproval(identity)).toBe("ready");
+      yield* outbox.enqueue([
+        {
+          id: "checkpoint:approval",
+          commandId: CommandId.make("checkpoint:approval"),
+          threadId,
+          request: {
+            type: "checkpoint.capture",
+            runId: run().id,
+            scopeId: CheckpointScopeId.make("checkpoint:approval"),
+          },
+        },
+      ]);
+      expect(yield* store.checkApproval(identity)).toBe("blocked");
+      yield* store.reconcile;
+      yield* outbox.cancelUnsettled({
+        threadId,
+        effectTypes: ["checkpoint.capture"],
+        reason: "The pending checkpoint was cancelled.",
+      });
+      expect(yield* store.checkApproval(identity)).toBe("ready");
+      yield* store.cancelThread(threadId, "stopped");
+      expect(yield* store.checkApproval(identity)).toBe("stale");
+      expect(
+        yield* store.completeApproval(identity, {
+          outcome: "complete",
+          commandId: identity.commandId,
+          resultSequence: claim.observation.sourceSequence,
+        }),
+      ).toBe(false);
+      yield* TestClock.adjust(Store.LEASE_MS * 2);
+      expect(yield* store.listReady()).toEqual([]);
+      expect(yield* store.get(identity.observationId)).toMatchObject({
+        status: "processed",
+        receipt: { outcome: "approval", proposalId: identity.proposalId },
+      });
+    }).pipe(Effect.provide(testLayer())),
+  );
+
+  it.effect("preserves the captured continuation ceiling through approved handoffs", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      yield* commitEvents([runEvent()]);
+      const sql = yield* SqlClient.SqlClient;
+      const store = yield* Store.ThreadPolicyContinuationStore;
+      for (let ordinal = 1; ordinal <= 2; ordinal++) {
+        const claim = yield* claimFirst();
+        const identity = approvalIdentity(claim);
+        expect(
+          yield* store.transferApproval(claim, {
+            proposalId: identity.proposalId,
+            resultSequence: claim.observation.sourceSequence,
+          }),
+        ).toBe(true);
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            expect(yield* store.checkApproval(identity)).toBe("ready");
+            yield* commitEvents([runEvent(ordinal + 1, "running")]);
+            expect(
+              yield* store.completeApproval(identity, {
+                outcome: "continue",
+                commandId: identity.commandId,
+                resultSequence: claim.observation.sourceSequence,
+                followupRunId: run(ordinal + 1).id,
+              }),
+            ).toBe(true);
+          }),
+        );
+        yield* commitEvents([runEvent(ordinal + 1)]);
+      }
+      const claim = yield* claimFirst();
+      expect(claim.observation.lineage).toMatchObject({ depth: 2, maxContinuations: 2 });
+      const identity = approvalIdentity(claim);
+      expect(
+        yield* store.transferApproval(claim, {
+          proposalId: identity.proposalId,
+          resultSequence: claim.observation.sourceSequence,
+        }),
+      ).toBe(true);
+      expect(
+        yield* store
+          .completeApproval(identity, {
+            outcome: "continue",
+            commandId: identity.commandId,
+            resultSequence: claim.observation.sourceSequence,
+            followupRunId: run(4).id,
+          })
+          .pipe(Effect.flip),
+      ).toMatchObject({ reason: "invalid-input" });
+      expect(
+        yield* store.completeApproval(identity, {
+          outcome: "complete",
+          commandId: identity.commandId,
+          resultSequence: claim.observation.sourceSequence,
+        }),
+      ).toBe(true);
+    }).pipe(Effect.provide(testLayer())),
+  );
+
+  it.effect.each(["declined", "elapsed"] as const)(
+    "blocks policy rebind only until a transferred proposal is %s",
+    (resolution) =>
+      Effect.gen(function* () {
+        yield* seed;
+        yield* commitEvents([runEvent()]);
+        const sql = yield* SqlClient.SqlClient;
+        const store = yield* Store.ThreadPolicyContinuationStore;
+        const approvals = yield* ApprovalStore.ThreadPolicyApprovalStore;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const claim = yield* claimFirst();
+        const identity = approvalIdentity(claim);
+        const clock = yield* DateTime.now;
+        const scope = { environmentId, projectId, threadId };
+        yield* sql.withTransaction(
+          Effect.gen(function* () {
+            yield* approvals.insert({
+              id: identity.proposalId,
+              scope,
+              sourceCommandId: identity.commandId,
+              digest: "continuation-approval-rebind",
+              binding,
+              summary: "Continue after approval",
+              requestedAt: DateTime.formatIso(clock),
+              expiresAt: DateTime.formatIso(DateTime.add(clock, { hours: 24 })),
+              status: "pending",
+              payload: {},
+              requestingPrincipal: "host",
+            });
+            expect(
+              yield* store.transferApproval(claim, {
+                proposalId: identity.proposalId,
+                resultSequence: claim.observation.sourceSequence,
+              }),
+            ).toBe(true);
+          }),
+        );
+        expect(
+          yield* projections
+            .assertThreadPolicyRebindAllowed(threadId, binding.revision)
+            .pipe(Effect.flip),
+        ).toMatchObject({ reason: "busy" });
+        if (resolution === "elapsed") yield* TestClock.adjust(24 * 60 * 60 * 1_000);
+        else
+          expect(
+            yield* approvals.finalize({
+              proposalId: identity.proposalId,
+              scope,
+              digest: "continuation-approval-rebind",
+              status: "declined",
+              resolvedAt: DateTime.formatIso(clock),
+              resultSequence: claim.observation.sourceSequence,
+            }),
+          ).not.toBeNull();
+        expect(
+          yield* projections.assertThreadPolicyRebindAllowed(threadId, binding.revision),
+        ).toEqual(binding);
+        expect(yield* store.listReady()).toEqual([]);
       }).pipe(Effect.provide(testLayer())),
   );
 });

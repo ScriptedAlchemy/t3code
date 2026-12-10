@@ -218,6 +218,8 @@ it.effect.each(["raw", "captured"] as const)(
         const original = captured.get(ThreadId.make(ids[0]!))!;
         const proposal = original.approvalProposal!;
         const payload = PolicyApproval.readPayload(proposal.record);
+        if (!("routing" in payload))
+          return yield* Effect.die("Expected a captured routing proposal.");
         const capturedSource = payload.command;
         if (capturedSource.type !== "message.dispatch")
           return yield* Effect.die("Expected a captured message source.");
@@ -380,7 +382,10 @@ it.effect(
         SELECT record_json FROM plugin_thread_policy_approvals WHERE source_command_id = ${source.commandId}
       `;
         const record = decodeStored(records[0]!.record_json);
-        const capturedSource = PolicyApproval.readPayload(record).command;
+        const payload = PolicyApproval.readPayload(record);
+        if (!("routing" in payload))
+          return yield* Effect.die("Expected a captured routing proposal.");
+        const capturedSource = payload.command;
         if (capturedSource.type !== "message.dispatch")
           return yield* Effect.die("Expected a captured message.");
         const owned = capturedSource.attachments.at(-1)!;
