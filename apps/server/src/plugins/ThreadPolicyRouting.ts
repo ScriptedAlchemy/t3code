@@ -18,6 +18,7 @@ import * as DomainStore from "./DomainStore.ts";
 import * as ThreadPolicyPreparation from "./ThreadPolicyPreparation.ts";
 import {
   prepareRelatedWorkOperations,
+  referencedRelatedWork,
   type PreparedRelatedWorkOperation,
 } from "./ThreadPolicyPlanner.ts";
 import type * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
@@ -172,7 +173,10 @@ const make = Effect.gen(function* () {
     );
     if (
       approved !== undefined &&
-      (!sameJson(approved.request.relatedWork, relatedWork) ||
+      (!sameJson(
+        referencedRelatedWork(approved.plan.intents, approved.request.relatedWork),
+        referencedRelatedWork(approved.plan.intents, relatedWork),
+      ) ||
         !sameJson(approved.request.allocatedIds, allocatedIds))
     )
       return yield* refusal("stale-decision");

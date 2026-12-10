@@ -12,7 +12,11 @@ import {
 } from "@t3tools/contracts";
 import type { FeatureThreadRelatedWork } from "@t3tools/plugin-api/feature-thread-policy";
 
-import { prepareRelatedWork, prepareRelatedWorkOperations } from "./ThreadPolicyPlanner.ts";
+import {
+  prepareRelatedWork,
+  prepareRelatedWorkOperations,
+  referencedRelatedWork,
+} from "./ThreadPolicyPlanner.ts";
 
 const binding: ThreadPolicyBinding = {
   kind: { pluginId: "fixture.policy", localId: "review", contractVersion: "1" },
@@ -232,6 +236,46 @@ describe("thread policy related-work planning", () => {
           relatedWork: [{ ...work, executions: [{ ...execution, status }] }],
         }),
       ).toThrowError(expect.objectContaining({ _tag: "ThreadPolicyRefusal", reason: "busy" }));
+  });
+
+  it("keeps a proposal valid while unrelated children settle and stale only for a targeted child", () => {
+    const sibling = {
+      target: {
+        ...target,
+        taskId: NodeId.make("sibling-task"),
+        childThreadId: ThreadId.make("sibling-child"),
+      },
+      status: "running" as const,
+      executions: [],
+    };
+    const captured = [sibling, { ...work, executions: [] }];
+    const settled = [
+      { ...sibling, status: "completed" as const },
+      { ...work, executions: [] },
+    ];
+    const create = [{ type: "related-work.create", key: "review", task: "Review." }] as const;
+    expect(referencedRelatedWork(create, captured)).toEqual([]);
+    expect(referencedRelatedWork(create, settled)).toEqual([]);
+    const enqueueIntent = { ...enqueue, key: "revision-one" };
+    const referenced = referencedRelatedWork([enqueueIntent], captured);
+    expect(referenced).toEqual([{ ...work, executions: [] }]);
+    expect(referencedRelatedWork([enqueueIntent], settled)).toEqual(referenced);
+    const targetedChange = [
+      sibling,
+      {
+        ...work,
+        executions: [
+          {
+            key: "revision-one",
+            runId: RunId.make("queued-run"),
+            messageId: MessageId.make("queued-message"),
+            status: "queued" as const,
+          },
+        ],
+      },
+    ];
+    expect(referencedRelatedWork([enqueueIntent], targetedChange)).not.toEqual(referenced);
+    expect(referencedRelatedWork([enqueueIntent], undefined)).toEqual([]);
   });
 
   it("binds interruption to the captured active attempt and keeps its operation stable across decisions", () => {
