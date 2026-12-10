@@ -15,9 +15,14 @@ import { featurePlugin } from "./threadRoutingServer.ts";
 const decodeRoutingInput = Schema.decodeUnknownSync(FeatureThreadRoutingInput);
 const decodeRelatedWork = Schema.decodeSync(FeatureThreadRelatedWorkSnapshot);
 
-function routingInput(text: string, state: unknown = { routed: 0 }) {
+function routingInput(
+  text: string,
+  state: unknown = { routed: 0 },
+  source: FeatureThreadRoutingInput["source"] = { createdBy: "user", creationSource: "web" },
+) {
   return decodeRoutingInput({
     phase: "after-message-plan",
+    ...(source === undefined ? {} : { source }),
     binding: {
       kind: {
         pluginId: threadRoutingIdentity.pluginId,
@@ -62,7 +67,9 @@ it("bounds automatic review delegation after an approved request across completi
 
   let state = proposal.plan.state;
   for (const text of ["The delegated review completed.", "Resume the parent after recovery."]) {
-    const completion = route(routingInput(text, state));
+    const completion = route(
+      routingInput(text, state, { createdBy: "agent", creationSource: "server" }),
+    );
     assert(completion.type === "augment");
     expect(
       completion.plan.intents.filter((intent) => intent.type.startsWith("related-work.")),
@@ -71,7 +78,48 @@ it("bounds automatic review delegation after an approved request across completi
   }
 });
 
-it("keeps explicit controls for the existing owned review after automatic delegation is spent", () => {
+it("allows another human request after a delegated completion without reopening its child", () => {
+  const route = featurePlugin.threadKinds[0]!.routing;
+  const next = route(routingInput("Review another request.", { routed: 4 }));
+  assert(next.type === "augment");
+  expect(next.plan.state).toEqual({ routed: 5 });
+  expect(next.plan.intents.filter((intent) => intent.type === "related-work.create")).toHaveLength(
+    1,
+  );
+});
+
+it("does not treat agent or system text as a new human routing command", () => {
+  const route = featurePlugin.threadKinds[0]!.routing;
+  for (const createdBy of ["agent", "system"] as const) {
+    for (const text of [
+      "test-approval",
+      "/refuse",
+      "test-enqueue",
+      "test-cancel",
+      "test-interrupt",
+      "test-interrupt-initial",
+    ]) {
+      const result = route(
+        routingInput(text, { routed: 0 }, { createdBy, creationSource: "server" }),
+      );
+      assert(result.type === "augment");
+      expect(
+        result.plan.intents.filter((intent) => intent.type.startsWith("related-work.")),
+      ).toEqual([]);
+    }
+  }
+});
+
+it("never infers human authorship from an older request without source metadata", () => {
+  const { source: _source, ...legacy } = routingInput("test-approval");
+  const result = featurePlugin.threadKinds[0]!.routing(legacy);
+  assert(result.type === "augment");
+  expect(result.plan.intents.filter((intent) => intent.type.startsWith("related-work."))).toEqual(
+    [],
+  );
+});
+
+it("keeps explicit human controls for the existing owned review after earlier requests", () => {
   const target = {
     parentRunId: "source-run",
     taskId: "review-task",

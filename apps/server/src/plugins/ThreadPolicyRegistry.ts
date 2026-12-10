@@ -95,6 +95,7 @@ interface ThreadKindDeclaration {
   readonly supportsInitialRelatedWork: boolean;
   readonly supportsApprovals: boolean;
   readonly supportsContinuationApprovals: boolean;
+  readonly supportsRoutingSource: boolean;
 }
 
 export class ThreadPolicyResolutionError extends Schema.TaggedError<
@@ -201,8 +202,14 @@ const requestForRelease = (
   supportsRelatedWork: boolean,
   supportsRelatedWorkInterrupts: boolean,
   supportsInitialRelatedWork: boolean,
+  supportsRoutingSource = false,
 ) => {
-  const { relatedWork, ...legacyRequest } = request;
+  let supportedRequest = request;
+  if (request.phase === "after-message-plan" && !supportsRoutingSource) {
+    const { source: _source, ...legacy } = request;
+    supportedRequest = legacy;
+  }
+  const { relatedWork, ...legacyRequest } = supportedRequest;
   if (!supportsRelatedWork || relatedWork === undefined) return legacyRequest;
   const supportedWork = supportsInitialRelatedWork
     ? relatedWork
@@ -406,6 +413,7 @@ const make = Effect.gen(function* () {
     const supportsInitialRelatedWork = declared.supportsInitialRelatedWork;
     const supportsApprovals = declared.supportsApprovals;
     const supportsContinuationApprovals = declared.supportsContinuationApprovals;
+    const supportsRoutingSource = declared.supportsRoutingSource;
     const routingDeclaration = registration.implementation.declaration.routing;
     const routing =
       routingDeclaration.type === "builtin"
@@ -423,6 +431,7 @@ const make = Effect.gen(function* () {
                         supportsRelatedWork,
                         supportsRelatedWorkInterrupts,
                         supportsInitialRelatedWork,
+                        supportsRoutingSource,
                       ),
                       binding,
                     }).pipe(
@@ -430,6 +439,7 @@ const make = Effect.gen(function* () {
                       Result.flatMap(decodeRoutingInputJson),
                     ),
                   isInputValid: (input) =>
+                    (!supportsRoutingSource || input.source !== undefined) &&
                     input.parent.threadId === input.snapshot.scope.threadId &&
                     input.snapshot.pluginId === binding.kind.pluginId &&
                     input.snapshot.domainId === routingDeclaration.domainId &&
@@ -584,6 +594,7 @@ const make = Effect.gen(function* () {
               supportsInitialRelatedWork: release.format >= 12,
               supportsApprovals: release.format >= 13,
               supportsContinuationApprovals: release.format >= 14,
+              supportsRoutingSource: release.format >= 15,
               declaration: copyDeclaration(declaration),
             }),
           );
