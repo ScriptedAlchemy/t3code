@@ -20,7 +20,10 @@ import {
 } from "@t3tools/contracts";
 import { FeatureDomainPlan } from "@t3tools/plugin-api/feature-domain";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
-import { FeatureThreadRoutingInput } from "@t3tools/plugin-api/feature-thread-policy";
+import {
+  FeatureThreadRelatedWorkSnapshot,
+  FeatureThreadRoutingInput,
+} from "@t3tools/plugin-api/feature-thread-policy";
 import {
   threadRoutingDeclaration,
   threadRoutingDomain,
@@ -214,7 +217,7 @@ const checkThreadRoutingRuntime = Effect.gen(function* () {
     return loaded;
   };
 
-  const childThreadId = yield* Effect.gen(function* () {
+  const owned = yield* Effect.gen(function* () {
     const runtime = yield* FeatureRuntime.FeatureRuntime;
     const orchestrator = yield* Orchestrator.OrchestratorV2;
     const domains = yield* DomainStore.DomainStore;
@@ -225,6 +228,10 @@ const checkThreadRoutingRuntime = Effect.gen(function* () {
         FeatureThreadRoutingInput,
       );
       NodeAssert.equal(remote?.runtimeIdentity.FeatureDomainPlan, FeatureDomainPlan);
+      NodeAssert.equal(
+        remote?.runtimeIdentity.FeatureThreadRelatedWorkSnapshot,
+        FeatureThreadRelatedWorkSnapshot,
+      );
       NodeAssert.equal(remote?.runtimeIdentity.effectGen, Effect.gen);
     });
     yield* seed;
@@ -281,7 +288,85 @@ const checkThreadRoutingRuntime = Effect.gen(function* () {
       NodeAssert.equal(afterRefusal.runs.length, beforeRefusal.runs.length);
       NodeAssert.deepStrictEqual(unchanged, state);
     });
-    return task.childThreadId;
+    const userMessageId = MessageId.make("thread-routing-proof:child-user-message");
+    yield* orchestrator.dispatch({
+      ...message,
+      commandId: CommandId.make("thread-routing-proof:child-user-send"),
+      threadId: task.childThreadId,
+      messageId: userMessageId,
+      text: "Keep this independently queued user request.",
+      dispatchMode: { type: "queue_after_active" },
+    });
+    const enqueue = {
+      ...message,
+      commandId: CommandId.make("thread-routing-proof:enqueue"),
+      messageId: MessageId.make("thread-routing-proof:enqueue"),
+      text: "test-enqueue",
+      dispatchMode: { type: "queue_after_active" },
+    } as const satisfies OrchestrationV2Command;
+    const enqueued = yield* orchestrator.dispatch(enqueue);
+    const withPolicyWork = yield* orchestrator.getThreadProjection(task.childThreadId);
+    const policyRun = withPolicyWork.runs.find((run) => run.policyWork?.key === "follow-up");
+    const userRun = withPolicyWork.runs.find((run) => run.userMessageId === userMessageId);
+    const afterEnqueue = yield* domains.inspect(domainIdentity);
+    const enqueueObservations = yield* domains.readCommitted(domainIdentity);
+    yield* assert("exact-child-enqueue-commits-with-domain", () => {
+      NodeAssert.equal(withPolicyWork.runs.length, 3);
+      NodeAssert.equal(policyRun?.status, "queued");
+      NodeAssert.equal(policyRun?.delegatedTaskId, task.id);
+      NodeAssert.equal(policyRun?.policyWork?.parentThreadId, threadId);
+      NodeAssert.equal(policyRun?.policyWork?.parentRunId, task.runId);
+      NodeAssert.equal(policyRun?.policyWork?.taskId, task.id);
+      NodeAssert.deepStrictEqual(policyRun?.policyWork?.owner, task.policyOwnership);
+      NodeAssert.equal(policyRun?.policyWork?.commandId, enqueue.commandId);
+      NodeAssert.equal(policyRun?.policyWork?.queuedOrdinal, policyRun?.ordinal);
+      NodeAssert.equal(userRun?.status, "queued");
+      NodeAssert.equal(userRun?.policyWork, undefined);
+      NodeAssert.deepStrictEqual(afterEnqueue?.state, { routed: 2 });
+      NodeAssert.equal(enqueueObservations.at(-1)?.coreSequence, enqueued.sequence);
+    });
+    if (policyRun === undefined || userRun === undefined)
+      return yield* new ThreadRoutingProofError({
+        stage: "queued-executions",
+        cause: "The exact policy and user runs must both exist.",
+      });
+    const cancel = {
+      ...enqueue,
+      commandId: CommandId.make("thread-routing-proof:cancel"),
+      messageId: MessageId.make("thread-routing-proof:cancel"),
+      text: "test-cancel",
+    } as const satisfies OrchestrationV2Command;
+    const cancelled = yield* orchestrator.dispatch(cancel);
+    const afterCancel = yield* orchestrator.getThreadProjection(task.childThreadId);
+    const cancelledState = yield* domains.inspect(domainIdentity);
+    const replayEnqueue = yield* orchestrator.dispatch(enqueue);
+    const replayCancel = yield* orchestrator.dispatch(cancel);
+    const afterControlReplay = yield* orchestrator.getThreadProjection(task.childThreadId);
+    yield* assert("cancel-preserves-unrelated-work-and-replay-never-resurrects", () => {
+      NodeAssert.equal(
+        afterCancel.runs.find((run) => run.id === policyRun.id)?.status,
+        "cancelled",
+      );
+      NodeAssert.deepStrictEqual(
+        afterCancel.runs.find((run) => run.id === userRun.id),
+        userRun,
+      );
+      NodeAssert.equal(afterCancel.runs[0]?.status, child.runs[0]?.status);
+      NodeAssert.deepStrictEqual(cancelledState?.state, { routed: 3 });
+      NodeAssert.equal(replayEnqueue.replayed, true);
+      NodeAssert.equal(replayEnqueue.sequence, enqueued.sequence);
+      NodeAssert.equal(replayCancel.replayed, true);
+      NodeAssert.equal(replayCancel.sequence, cancelled.sequence);
+      NodeAssert.deepStrictEqual(afterControlReplay, afterCancel);
+    });
+    return {
+      childThreadId: task.childThreadId,
+      policyRunId: policyRun.id,
+      policyWork: policyRun.policyWork,
+      userRunId: userRun.id,
+      enqueue,
+      cancel,
+    };
   }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, release, loader))), Effect.scoped);
 
   yield* Effect.gen(function* () {
@@ -289,8 +374,10 @@ const checkThreadRoutingRuntime = Effect.gen(function* () {
     const domains = yield* DomainStore.DomainStore;
     const policy = yield* orchestrator.getThreadPolicy({ threadId });
     const parent = yield* orchestrator.getThreadProjection(threadId);
-    const child = yield* orchestrator.getThreadProjection(childThreadId);
+    const child = yield* orchestrator.getThreadProjection(owned.childThreadId);
     const replay = yield* orchestrator.dispatch(message);
+    const enqueueReplay = yield* orchestrator.dispatch(owned.enqueue);
+    const cancelReplay = yield* orchestrator.dispatch(owned.cancel);
     const stopped = yield* orchestrator.dispatch({
       type: "thread.stop",
       commandId: CommandId.make("thread-routing-proof:stop"),
@@ -301,8 +388,16 @@ const checkThreadRoutingRuntime = Effect.gen(function* () {
       NodeAssert.deepStrictEqual(policy.availability, { available: false, reason: "unavailable" });
       NodeAssert.equal(parent.subagents[0]?.childThreadId, child.thread.id);
       NodeAssert.equal(replay.replayed, true);
+      NodeAssert.equal(enqueueReplay.replayed, true);
+      NodeAssert.equal(cancelReplay.replayed, true);
+      NodeAssert.deepStrictEqual(
+        child.runs.find((run) => run.id === owned.policyRunId)?.policyWork,
+        owned.policyWork,
+      );
+      NodeAssert.equal(child.runs.find((run) => run.id === owned.policyRunId)?.status, "cancelled");
+      NodeAssert.equal(child.runs.find((run) => run.id === owned.userRunId)?.status, "queued");
       NodeAssert.notEqual(stopped.replayed, true);
-      NodeAssert.deepStrictEqual(state?.state, { routed: 1 });
+      NodeAssert.deepStrictEqual(state?.state, { routed: 3 });
     });
   }).pipe(
     Effect.provide(
@@ -323,12 +418,12 @@ const checkThreadRoutingRuntime = Effect.gen(function* () {
     yield* assert("restored-code-retains-domain-history", () => {
       NodeAssert.equal(pin.routing?.declaration.localId, "review");
       NodeAssert.equal(pin.isCurrent(), true);
-      NodeAssert.deepStrictEqual(state?.state, { routed: 1 });
+      NodeAssert.deepStrictEqual(state?.state, { routed: 3 });
     });
   }).pipe(Effect.provide(Layer.fresh(runtimeLayer(filename, release, loader))), Effect.scoped);
 
   yield* Console.log(
-    "Emitted routing artifact: actual public SDK/Effect identity, pure routing augmentation through Orchestrator, atomic domain state and host-owned delegated creation, built-in child binding, accepted receipt replay, refused-plan rollback, and missing-code reads/replay/core Stop across reopened SQLite passed. Provider and continuation workers were disabled; no provider or model call was made.",
+    "Emitted format 10 routing artifact: public SDK/Effect identity, atomic owned-child creation and exact queued follow-up, cancellation preserving unrelated user work, replay without resurrection, refused-plan rollback, durable execution ownership, and missing-code reads/replay/core Stop across reopened SQLite passed. Provider and continuation workers were disabled; no provider or model call was made.",
   );
 });
 

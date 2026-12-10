@@ -1,6 +1,9 @@
-import { FeatureDomainPlan } from "@t3tools/plugin-api/feature-domain";
+import { FeatureDomainPlan, type FeatureHostIntent } from "@t3tools/plugin-api/feature-domain";
 import type { ServerFeaturePlugin } from "@t3tools/plugin-api/feature-server";
-import { FeatureThreadRoutingInput } from "@t3tools/plugin-api/feature-thread-policy";
+import {
+  FeatureThreadRelatedWorkSnapshot,
+  FeatureThreadRoutingInput,
+} from "@t3tools/plugin-api/feature-thread-policy";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 
@@ -38,6 +41,40 @@ export const featurePlugin = {
         const config = decodeConfig(input.binding.config);
         const state = decodeState(input.snapshot.state);
         const count = state.routed + 1;
+        const work = input.relatedWork?.find((entry) => entry.target.key === "review");
+        let relatedWork: FeatureHostIntent[] = [];
+        if (input.command.text === "test-enqueue") {
+          if (work === undefined) return { type: "refused", reason: "invalid-request" };
+          relatedWork = [
+            {
+              type: "related-work.enqueue",
+              target: work.target,
+              key: "follow-up",
+              text: "Review the follow-up through the same owned child.",
+            },
+          ];
+        } else if (input.command.text === "test-cancel") {
+          const execution = work?.executions.find((entry) => entry.key === "follow-up");
+          if (work === undefined || execution === undefined)
+            return { type: "refused", reason: "invalid-request" };
+          relatedWork = [
+            {
+              type: "related-work.cancel",
+              target: work.target,
+              key: execution.key,
+              runId: execution.runId,
+            },
+          ];
+        } else if (config.delegate && input.parent.nodeId !== null) {
+          relatedWork = [
+            {
+              type: "related-work.create",
+              key: "review",
+              title: "Federated review",
+              task: `Review the parent request: ${input.command.text.slice(0, 16_000)}`,
+            },
+          ];
+        }
         return {
           type: "augment",
           plan: {
@@ -55,16 +92,7 @@ export const featurePlugin = {
             ],
             intents: [
               { type: "notice.publish", text: `Federated routing accepted request ${count}.` },
-              ...(config.delegate && input.parent.nodeId !== null
-                ? [
-                    {
-                      type: "related-work.create" as const,
-                      key: "review",
-                      title: "Federated review",
-                      task: `Review the parent request: ${input.command.text.slice(0, 16_000)}`,
-                    },
-                  ]
-                : []),
+              ...relatedWork,
             ],
             jobs: [],
             result: { count },
@@ -78,6 +106,7 @@ export const featurePlugin = {
 
 export const runtimeIdentity = {
   FeatureThreadRoutingInput,
+  FeatureThreadRelatedWorkSnapshot,
   FeatureDomainPlan,
   effectGen: Effect.gen,
 };

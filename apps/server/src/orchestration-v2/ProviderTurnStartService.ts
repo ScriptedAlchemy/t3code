@@ -453,6 +453,7 @@ export const layer: Layer.Layer<
       function* (input: {
         readonly threadId: ThreadId;
         readonly policy: ThreadPolicyRegistry.ThreadPolicyPin;
+        readonly run: OrchestrationV2Run;
       }) {
         const { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
         if (
@@ -461,12 +462,45 @@ export const layer: Layer.Layer<
           !input.policy.isCurrent()
         )
           return yield* new ThreadPolicyRegistry.ThreadPolicyResolutionError({ reason: "stale" });
+        if (input.run.policyWork === undefined) return;
+        const selectedParent = yield* projectionStore
+          .getThread(input.run.policyWork.parentThreadId)
+          .pipe(
+            Effect.mapError(
+              () => new ThreadPolicyRegistry.ThreadPolicyResolutionError({ reason: "unavailable" }),
+            ),
+          );
+        const ownerPolicy = yield* ThreadPolicyRegistry.resolveThreadPolicy(
+          threadPolicyBindingOf(selectedParent),
+          Option.getOrUndefined(threadPolicies),
+        );
+        const parent = yield* projectionStore.assertThreadPolicyWork(input.run, thread).pipe(
+          Effect.mapError(
+            (refusal) =>
+              new ThreadPolicyRegistry.ThreadPolicyResolutionError({
+                reason: refusal.reason === "unavailable" ? "unavailable" : "stale",
+              }),
+          ),
+        );
+        if (parent === undefined)
+          return yield* new ThreadPolicyRegistry.ThreadPolicyResolutionError({ reason: "stale" });
+        if (
+          !input.policy.isCurrent() ||
+          !ownerPolicy.isCurrent() ||
+          !sameThreadPolicyBinding(threadPolicyBindingOf(parent), ownerPolicy.binding) ||
+          !ThreadPolicyRegistry.threadPolicyPinMatchesWorkOwner(
+            ownerPolicy,
+            input.run.policyWork.owner,
+          )
+        )
+          return yield* new ThreadPolicyRegistry.ThreadPolicyResolutionError({ reason: "stale" });
       },
     );
     const checkProviderThreadPolicy = Effect.fn("ProviderTurnStartService.assertProviderPolicy")(
       (input: {
         readonly threadId: ThreadId;
         readonly policy: ThreadPolicyRegistry.ThreadPolicyPin;
+        readonly run: OrchestrationV2Run;
         readonly runId: RunId;
         readonly providerThreadId: OrchestrationV2ProviderThread["id"];
         readonly driver: OrchestrationV2ProviderThread["driver"];
@@ -766,7 +800,7 @@ export const layer: Layer.Layer<
         return;
       }
       captureStartingRun(run);
-      const assertPolicy = checkThreadPolicy({ threadId, policy });
+      const assertPolicy = checkThreadPolicy({ threadId, policy, run });
       yield* assertPolicy;
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
@@ -2879,6 +2913,8 @@ export const layer: Layer.Layer<
                       const currentMessage = current.messages.find(
                         (entry) => entry.id === message.id,
                       );
+                      if (currentRun?.policyWork !== undefined)
+                        yield* checkThreadPolicy({ threadId, policy, run: currentRun });
                       return (
                         current.thread.deletedAt === null &&
                         sameThreadPolicyBinding(
@@ -3099,6 +3135,7 @@ export const layer: Layer.Layer<
           providerThreadId: providerThread.id,
           runId,
           policy,
+          run,
         }),
       );
       return runExecution.startRootRun({

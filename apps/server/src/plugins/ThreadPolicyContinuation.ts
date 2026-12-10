@@ -1,4 +1,5 @@
 import {
+  CommandId,
   ThreadPolicyRefusal,
   threadPolicyBindingOf,
   type OrchestrationV2AppThread,
@@ -8,11 +9,20 @@ import type { FeatureThreadContinuationObservation } from "@t3tools/plugin-api/f
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
+import * as Schema from "effect/Schema";
 
 import * as DomainPlanner from "./DomainPlanner.ts";
 import * as DomainStore from "./DomainStore.ts";
 import * as ThreadPolicyPreparation from "./ThreadPolicyPreparation.ts";
+import {
+  prepareRelatedWorkOperations,
+  type PreparedRelatedWorkOperation,
+} from "./ThreadPolicyPlanner.ts";
 import type * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
+
+type PreparedContinuationPlan = DomainPlanner.CompiledDomainPlan & {
+  readonly relatedWorkOperations: ReadonlyArray<PreparedRelatedWorkOperation>;
+};
 
 export type ContinuationReadSet = Pick<
   DomainStore.DomainWrite,
@@ -25,11 +35,11 @@ export type PreparedContinuation =
       readonly isCurrent: () => boolean;
       readonly readSet: ContinuationReadSet;
     }
-  | { readonly type: "complete"; readonly plan: DomainPlanner.CompiledDomainPlan }
+  | { readonly type: "complete"; readonly plan: PreparedContinuationPlan }
   | {
       readonly type: "continue";
       readonly text: string;
-      readonly plan: DomainPlanner.CompiledDomainPlan;
+      readonly plan: PreparedContinuationPlan;
     };
 
 export class ThreadPolicyContinuation extends Context.Service<
@@ -47,6 +57,8 @@ export class ThreadPolicyContinuation extends Context.Service<
     }) => Effect.Effect<PreparedContinuation, ThreadPolicyRefusal>;
   }
 >()("t3/plugins/ThreadPolicyContinuation") {}
+
+const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
 
 export const layer = Layer.effect(
   ThreadPolicyContinuation,
@@ -96,19 +108,27 @@ export const layer = Layer.effect(
           // undecidable by the current handler and must end rather than be parked forever.
           return yield* refusal("invalid-decision");
 
-        const { registration, scope, snapshot, isCurrent, getCoreRevisions, includePlanTargets } =
-          yield* prepareDomain({
-            pin,
-            thread,
-            domainId: continuation.declaration.domainId,
-            coreRevisions: input.coreRevisions,
-          });
+        const {
+          registration,
+          scope,
+          snapshot,
+          isCurrent,
+          getCoreRevisions,
+          includePlanTargets,
+          relatedWork,
+        } = yield* prepareDomain({
+          pin,
+          thread,
+          domainId: continuation.declaration.domainId,
+          coreRevisions: input.coreRevisions,
+        });
         if (!isCurrent()) return yield* refusal("unavailable");
         const decision = yield* continuation
           .decide({
             phase: "after-run-settled",
             observation,
             snapshot,
+            ...(relatedWork === undefined ? {} : { relatedWork }),
             revisions: getCoreRevisions(),
             logicalTime: observation.occurredAt,
             allocatedIds: DomainPlanner.allocateIds(input.commandId),
@@ -150,11 +170,25 @@ export const layer = Layer.effect(
               }),
               logicalTime: observation.occurredAt,
               plan: decision.plan,
+              allowRelatedWorkControls: pin.supportsRelatedWork,
             }),
           catch: () => refusal("invalid-decision"),
         });
+        const relatedWorkOperations = yield* Effect.try({
+          try: () =>
+            prepareRelatedWorkOperations({
+              binding: pin.binding,
+              domainId: continuation.declaration.domainId,
+              threadId: thread.id,
+              commandId: CommandId.make(input.commandId),
+              intents: plan.write.plan.intents,
+              relatedWork: relatedWork ?? [],
+              supportsRelatedWork: pin.supportsRelatedWork,
+            }),
+          catch: (error) => (isThreadPolicyRefusal(error) ? error : refusal("invalid-decision")),
+        });
         if (!isCurrent()) return yield* refusal("unavailable");
-        const compiled = { ...plan, isCurrent };
+        const compiled = { ...plan, isCurrent, relatedWorkOperations };
         return decision.type === "continue"
           ? { type: "continue", text: decision.message.text, plan: compiled }
           : { type: "complete", plan: compiled };
