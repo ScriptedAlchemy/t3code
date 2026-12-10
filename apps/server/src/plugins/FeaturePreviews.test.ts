@@ -201,12 +201,36 @@ describe("shared feature preview sessions", () => {
         ).toBe("unavailable");
         const { observation } = yield* f.bound.observe(f.handle);
         const request = click(observation.mediaId);
+        yield* TestClock.adjust(1_001);
+        const refreshed = yield* f.registry.frame(f.input, reader);
+        expect(refreshed.observation).toMatchObject({ purpose: "viewer" });
+        expect(refreshed.observation.mediaId).not.toBe(observation.mediaId);
+        expect(
+          (yield* Effect.flip(f.registry.click(click(refreshed.observation.mediaId), authorized)))
+            .code,
+        ).toBe("unavailable");
         expect((yield* Effect.flip(f.registry.click(request, operator))).code).toBe("forbidden");
         yield* f.registry.click(request, authorized);
         expect((yield* Effect.flip(f.registry.click(request, authorized))).code).toBe(
           "unavailable",
         );
         expect(attempts).toBe(1);
+
+        const expired = yield* f.bound.observe(f.handle);
+        yield* TestClock.adjust(10_001);
+        yield* f.registry.frame(f.input, reader);
+        expect(
+          (yield* Effect.flip(f.registry.click(click(expired.observation.mediaId), authorized)))
+            .code,
+        ).toBe("unavailable");
+        const replaced = yield* f.bound.observe(f.handle);
+        const replacement = yield* f.bound.observe(f.handle);
+        expect(
+          (yield* Effect.flip(f.registry.click(click(replaced.observation.mediaId), authorized)))
+            .code,
+        ).toBe("unavailable");
+        yield* f.registry.click(click(replacement.observation.mediaId), authorized);
+        expect(attempts).toBe(2);
       }).pipe(Effect.provide(layer()), Effect.scoped),
   );
 
