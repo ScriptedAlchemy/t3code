@@ -23363,5 +23363,6 @@
   "1931bc876b7377f1": "Field",
   "5183108833b08ea1": "Browser host",
   "cb44d2034b41e74d": "Allow vault prompts on the connected server",
-  "04f856d8f2621c4c": "Remove extension context before answering this question."
+  "04f856d8f2621c4c": "Remove extension context before answering this question.",
+  "163a08d07bb2ce3e": "This extension page is unavailable."
 }

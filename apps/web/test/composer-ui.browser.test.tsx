@@ -1,5 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
-import { WS_METHODS } from "@t3tools/contracts";
+import { WS_METHODS, type PluginOperationInput } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
   ComposerExtensionSurface,
@@ -17,17 +17,24 @@ import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 
 import { composerLayoutRelease } from "@t3tools/plugin-composer-layout/release";
-import { contextCodecRelease } from "@t3tools/plugin-thread-context/release";
-import { draftActionRelease } from "@t3tools/plugin-draft-action/release";
+import {
+  contextCodecRelease,
+  threadContextSearchRelease,
+} from "@t3tools/plugin-thread-context/release";
+import { draftActionRelease, draftPagesRelease } from "@t3tools/plugin-draft-action/release";
 import { AppRoot } from "~/AppRoot";
 // Transform the real composer before the test's timeout starts.
 import "~/components/ChatView";
+import { openCommandPalette } from "~/commandPaletteBus";
+import { isCommandPaletteMounted } from "~/commandPaletteStore";
 import { ComposerControl } from "~/components/chat/ComposerControl";
 import { initializeFederatedUiPlugins } from "~/federation/uiPlugins";
+import { initializeFederatedFeaturePlugins } from "~/federation/featurePlugins";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
+  PROJECT_ID,
   answerRpc,
   dispatchedCommands,
   installFakeEnvironment,
@@ -36,6 +43,64 @@ import {
 } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
 import { act, render } from "./render";
+
+it("queries the mounted palette's backend scope and opens two distinct result destinations", async () => {
+  createTestFederationHost();
+  const release = threadContextSearchRelease();
+  const installed = await initializeFederatedFeaturePlugins(undefined, {
+    format: 1,
+    plugins: [{ enabled: true, release }],
+  });
+  using _plugins = { [Symbol.dispose]: installed.dispose };
+  const thread = threadWithHistory("lookup-owner", 1);
+  using _environment = installFakeEnvironment([thread], {
+    featurePlugins: [
+      {
+        pluginId: release.pluginId,
+        releaseId: release.releaseId,
+        hostApiVersion: release.hostApiVersion,
+        available: true,
+        generation: "lookup-live",
+        operations: release.operations,
+      },
+    ],
+  });
+  const scope = { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID, threadId: thread.id };
+  const received: PluginOperationInput[] = [];
+  using _backend = answerRpc(WS_METHODS.pluginsInvoke, (request: PluginOperationInput) => {
+    received.push(request);
+    return Effect.succeed({
+      requestId: request.requestId,
+      value: { ...request.scope, projectTitle: "fact:one", threadTitle: "symbol:two" },
+    });
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const source = `/${ENVIRONMENT_ID}/${thread.id}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [source] }));
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  for (const resultKey of ["fact:one", "symbol:two"]) {
+    await expect.poll(isCommandPaletteMounted).toBe(true);
+    openCommandPalette({ query: "lookup" });
+    await page.getByText(`Lookup ${resultKey}`, { exact: true }).click();
+    await expect.element(page.getByTestId("selected-lookup-result")).toHaveTextContent(resultKey);
+    expect(router.state.location.search).toMatchObject({ ...scope, resultKey });
+    await act(() => router.navigate({ to: source }));
+  }
+  expect(received).toHaveLength(2);
+  expect(
+    received.every(
+      (request) =>
+        request.scope.projectId === scope.projectId &&
+        request.scope.threadId === scope.threadId &&
+        request.scope.environmentId === scope.environmentId &&
+        request.pluginId === release.pluginId,
+    ),
+  ).toBe(true);
+});
 
 vi.mock("../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
@@ -327,4 +392,64 @@ it("prepares independently emitted context and retains it while its required cod
       },
     ]),
   );
+});
+
+it("opens independent draft pages, searches their source, and retains thread scope in settings", async () => {
+  const installed = await initializeFederatedUiPlugins({
+    format: 1,
+    plugins: [{ enabled: true, release: draftPagesRelease() }],
+  });
+  using _plugins = { [Symbol.dispose]: () => installed.dispose() };
+  const thread = threadWithHistory("draft-guide", 1);
+  using _environment = installFakeEnvironment([thread], { acceptCommands: true });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const source = installed.registry.getSnapshot().searchSources[0];
+  expect(source).toBeDefined();
+  const result = await source!.search({
+    query: "blocked",
+    scope: { environmentId: ENVIRONMENT_ID, threadId: thread.id },
+    signal: new AbortController().signal,
+    limit: 10,
+    invoke: async () => ({ ok: false, code: "unavailable", retryable: false }),
+  });
+  expect(result.results[0]?.pageId).toBe("t3/draft-pages-fixture/guide");
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, { router: false });
+  await expect.element(page.getByTestId("composer-editor")).toBeVisible();
+  await act(() =>
+    router.navigate({
+      to: "/extensions/$",
+      params: { _splat: "t3/draft-pages-fixture/guide" },
+      search: { environmentId: ENVIRONMENT_ID, threadId: thread.id },
+    }),
+  );
+  await expect.element(page.getByRole("heading", { name: "Draft validation guide" })).toBeVisible();
+  await expect
+    .element(page.getByRole("paragraph").filter({ hasText: "Thread " + thread.id }))
+    .toBeVisible();
+  await page.getByRole("button", { name: "Draft guide preferences", exact: true }).click();
+  await vi.waitFor(() =>
+    expect(router.state.location.pathname).toBe(
+      "/settings/extensions/t3/draft-pages-fixture/preferences",
+    ),
+  );
+  expect(router.state.location.search).toMatchObject({
+    environmentId: ENVIRONMENT_ID,
+    threadId: thread.id,
+  });
+  await expect.element(page.getByRole("checkbox", { name: "Show draft example" })).toBeVisible();
+  await expect
+    .element(page.getByRole("heading", { name: "Draft guide preferences" }))
+    .toBeVisible();
+  expect(router.state.location.search.threadId).toBe(thread.id);
+  await act(() =>
+    installed.registry.markUnavailable("t3/draft-pages-fixture", new Error("fixture unloaded")),
+  );
+  await expect.element(page.getByText("This extension page is unavailable.")).toBeVisible();
 });

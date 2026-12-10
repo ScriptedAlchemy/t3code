@@ -28,7 +28,7 @@ import {
 import { canonicalJsonDigest } from "./canonicalDigest.ts";
 import { UsageLimitSourceId } from "./usageLimitSourceId.ts";
 import { UsageModelFilter } from "./usage.ts";
-import { SecretProviderId, SecretProviderSlug } from "./secretReference.ts";
+import { SecretProviderId, SecretProviderSlug, SecretReference } from "./secretReference.ts";
 import { containsSecretReference, SettingsSecretValue } from "./settingsSecretValue.ts";
 import {
   EnvironmentMachineKind,
@@ -1451,7 +1451,19 @@ export const CloudSpeechCredentials = Schema.Struct({
   elevenlabs: CloudSpeechCredential,
 });
 
+export const ExtensionSettingValue = Schema.Union([
+  Schema.Boolean,
+  Schema.Number.check(Schema.isFinite()),
+  Schema.String.check(Schema.isMaxLength(4096)),
+  SecretReference,
+]);
+export type ExtensionSettingValue = typeof ExtensionSettingValue.Type;
+const ExtensionSettingKey = TrimmedNonEmptyString.check(Schema.isMaxLength(1536));
+
 export const ServerSettings = Schema.Struct({
+  extensionSettings: Schema.Record(ExtensionSettingKey, ExtensionSettingValue).pipe(
+    Schema.withDecodingDefault(Effect.succeed({})),
+  ),
   // Null means unmigrated; empty is authoritative and must not resurrect cleared preferences.
   favorites: Schema.NullOr(ModelFavorites).pipe(Schema.withDecodingDefault(Effect.succeed(null))),
   providerModelPreferences: Schema.NullOr(ProviderModelPreferences).pipe(
@@ -2172,6 +2184,9 @@ const ModelSelectionPatch = Schema.Struct({
 });
 
 export const ServerSettingsPatch = Schema.Struct({
+  extensionSettings: Schema.optionalKey(
+    Schema.Record(ExtensionSettingKey, Schema.NullOr(ExtensionSettingValue)),
+  ),
   setModelFavorites: Schema.optionalKey(
     Schema.Array(Schema.Struct({ ...ModelFavorite.fields, favorite: Schema.Boolean })),
   ),
