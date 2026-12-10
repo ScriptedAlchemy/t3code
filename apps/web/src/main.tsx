@@ -13,7 +13,7 @@ import { whenLocaleReady } from "./i18n/runtime";
 import { chunkLoadState } from "./lib/chunkReloadGuard";
 
 const stopTrackingKeyboardLayout = trackKeyboardLayout();
-import.meta.hot?.dispose(stopTrackingKeyboardLayout);
+import.meta.webpackHot?.dispose(stopTrackingKeyboardLayout);
 
 const router = startAppServices();
 
