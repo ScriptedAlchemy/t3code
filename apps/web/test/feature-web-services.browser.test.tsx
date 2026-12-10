@@ -1,9 +1,15 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import { EnvironmentId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom } from "effect/reactivity";
+import type { RpcSession } from "@t3tools/client-runtime/rpc";
+import { useFeatureClient, type FeatureClient } from "@t3tools/plugin-api/feature-client";
 import {
   webServiceConsumerRelease,
   webServiceProviderRelease,
+  webThreadLabelService,
   type WebServiceEvent,
 } from "@t3tools/plugin-thread-context/web-service-metadata";
 import { expect, it, vi } from "vite-plus/test";
@@ -12,6 +18,8 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { initializeFederatedFeaturePlugins } from "~/federation/featurePlugins";
+import { HostFeatureClientProvider } from "~/federation/featureClient";
+import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import {
@@ -36,6 +44,22 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   ...(await original()),
   trackRpcRequestSent: () => {},
 }));
+
+const lifecycle = vi.hoisted(() => ({ environment: "service-lifecycle" }));
+type ConnectionValue = AsyncResult.AsyncResult<
+  readonly [{ readonly phase: "connected" }, Option.Option<RpcSession>] | null
+>;
+const lifecycleConnection = Atom.make<ConnectionValue>(AsyncResult.success(null));
+vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => {
+  const runtime = await original();
+  return {
+    ...runtime,
+    environmentConnectionAtom: (...args) =>
+      args[1] === lifecycle.environment
+        ? (lifecycleConnection as ReturnType<typeof runtime.environmentConnectionAtom>)
+        : runtime.environmentConnectionAtom(...args),
+  };
+});
 
 const PROVIDER_ENTRY = "/federation/web-service-provider-fixture/mf-manifest.json";
 const CONSUMER_ENTRY = "/federation/web-service-consumer-fixture/mf-manifest.json";
@@ -75,6 +99,78 @@ function mount(threads: ReturnType<typeof threadWithHistory>[]) {
   );
   return router;
 }
+
+it("releases a mounted web service on disconnect and revokes the old client on replacement", async () => {
+  const plugins = await boot();
+  using _plugins = { [Symbol.dispose]: plugins.dispose };
+  using _reset = {
+    [Symbol.dispose]: () => appAtomRegistry.set(lifecycleConnection, AsyncResult.success(null)),
+  };
+  const owner = {
+    environmentId: EnvironmentId.make(lifecycle.environment),
+    projectId: "owned-project",
+    threadId: "owned-thread",
+    draftKey: "owned-thread",
+    revision: 0,
+    text: "",
+    attachmentCount: 0,
+    canEdit: false,
+    canSubmit: false,
+    disabledReason: null,
+    isRunning: false,
+  };
+  const setSession = (session: RpcSession | null) =>
+    act(() =>
+      appAtomRegistry.set(
+        lifecycleConnection,
+        AsyncResult.success(
+          session === null ? null : [{ phase: "connected" }, Option.some(session)],
+        ),
+      ),
+    );
+  let current: FeatureClient | undefined;
+  function Probe() {
+    const client = useFeatureClient();
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          current = client;
+        }}
+      >
+        Capture client
+      </button>
+    );
+  }
+  const call = (client: FeatureClient) =>
+    client.service(plugins.consumer.pluginId, "label", webThreadLabelService, "from probe");
+  using _connectionAtom = { [Symbol.dispose]: appAtomRegistry.mount(lifecycleConnection) };
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <HostFeatureClientProvider snapshot={owner}>
+        <Probe />
+      </HostFeatureClientProvider>
+    </AppAtomRegistryProvider>,
+  );
+  await setSession(Object.freeze({}) as RpcSession);
+  await screen.getByRole("button", { name: "Capture client" }).click();
+  const first = current!;
+  await expect(call(first)).resolves.toMatchObject({ ok: true });
+  await setSession(null);
+  expect(events().map(({ phase }) => phase)).toEqual(["acquire", "call", "dispose"]);
+  await expect(call(first)).resolves.toMatchObject({ ok: false });
+  await setSession(Object.freeze({}) as RpcSession);
+  await screen.getByRole("button", { name: "Capture client" }).click();
+  await expect(call(current!)).resolves.toMatchObject({ ok: true });
+  await expect(call(first)).resolves.toMatchObject({ ok: false });
+  expect(events().map(({ phase }) => phase)).toEqual([
+    "acquire",
+    "call",
+    "dispose",
+    "acquire",
+    "call",
+  ]);
+});
 
 it("a web contribution calls its provider through the scoped service and the service follows the mounted thread", async () => {
   const first = threadWithHistory("web-service-first", 1);
