@@ -1,5 +1,11 @@
-import { EnvironmentId, ThreadId, type PreviewSessionSnapshot } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProjectId,
+  ThreadId,
+  type PreviewSessionSnapshot,
+} from "@t3tools/contracts";
 import { browserActionRelease } from "@t3tools/plugin-browser-action/release";
+import { useFeatureClient } from "@t3tools/plugin-api/feature-client";
 import {
   BrowserParts,
   useBrowserController,
@@ -21,6 +27,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 
 import "~/index.css";
 import { BrowserExtensionSurface } from "~/components/preview/BrowserExtensionSurface";
+import { HostWorkspacePanel } from "~/components/plugins/HostWorkspacePanel";
 import { PreviewChromeRow } from "~/components/preview/PreviewChromeRow";
 import { previewRuntimeTabId } from "~/browser/previewRuntimeTabId";
 import type { ServerBrowserHandle } from "~/browser/ServerBrowserSurface";
@@ -44,6 +51,72 @@ const mocks = vi.hoisted(() => ({
   streamReload: vi.fn(() => true),
   streamTakeControl: vi.fn(() => true),
 }));
+
+it("supplies the public feature client to real browser and workspace contributions", async () => {
+  const release: UiPluginRelease = {
+    ...browserActionRelease(),
+    contributions: [
+      { localId: "browser", kind: "browser.toolbar", order: 0 },
+      { localId: "workspace", kind: "workspace.panel", title: "Test workspace", order: 0 },
+    ],
+  };
+  function Browser() {
+    const client = useFeatureClient();
+    return <span data-testid="browser-feature-client">{typeof client.invoke}</span>;
+  }
+  function Workspace() {
+    const client = useFeatureClient();
+    return <span data-testid="workspace-feature-client">{typeof client.invoke}</span>;
+  }
+  const installed = await initializeFederatedUiPlugins(
+    { format: 1, plugins: [{ enabled: true, release }] },
+    async () => ({
+      uiPlugin: {
+        pluginId: release.pluginId,
+        releaseId: release.releaseId,
+        hostApiVersion: release.hostApiVersion,
+        target: "web",
+        contributions: [
+          { localId: "browser", kind: "browser.toolbar", Component: Browser },
+          { localId: "workspace", kind: "workspace.panel", Component: Workspace },
+        ],
+      } satisfies UiPlugin,
+    }),
+  );
+  using _plugins = { [Symbol.dispose]: installed.dispose };
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <DirectSurface />
+      <HostWorkspacePanel
+        contributionId={`${release.pluginId}/workspace`}
+        threadRef={threadRef}
+        projectId={ProjectId.make("owned-project")}
+        composerDraftTarget={threadRef}
+      />
+    </AppAtomRegistryProvider>,
+  );
+  await expect.element(screen.getByTestId("browser-feature-client")).toHaveTextContent("function");
+  await expect
+    .element(screen.getByTestId("workspace-feature-client"))
+    .toHaveTextContent("function");
+});
+
+function DirectSurface() {
+  const ref = useRef<ServerBrowserHandle>(null);
+  return (
+    <BrowserExtensionSurface
+      threadRef={threadRef}
+      session={initialSession}
+      serverEpoch="scoped-fixture"
+      desktopOverlay={desktop}
+      renderer="native"
+      streamControl="none"
+      followActiveTab={false}
+      visible
+      serverSurfaceRef={ref}
+    />
+  );
+}
 
 vi.mock(import("~/state/session"), async (original) => {
   const base = await original();

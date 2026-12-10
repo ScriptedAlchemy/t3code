@@ -345,8 +345,10 @@ const make = Effect.gen(function* () {
       const epoch = record?.epoch ?? 0;
       if (record === undefined) epochs.set(threadId, { epoch, binds: 1 });
       else record.binds++;
+      let live = true;
       yield* Effect.addFinalizer(() =>
         Effect.sync(() => {
+          live = false;
           const current = epochs.get(threadId);
           if (current === undefined || --current.binds > 0) return;
           epochs.delete(threadId);
@@ -355,6 +357,7 @@ const make = Effect.gen(function* () {
       const owned = Effect.fn("FeaturePreviews.owned")(function* (
         inputHandle: PluginPreviewHandle,
       ) {
+        if (!live) return yield* new PluginPreviewError({ code: "ended" });
         const handle = yield* decodeHandle(inputHandle).pipe(
           Effect.mapError(() => new PluginPreviewError({ code: "invalid-input" })),
         );
@@ -370,15 +373,18 @@ const make = Effect.gen(function* () {
         )
           return yield* new PluginPreviewError({ code: "invalid-scope" });
         yield* validateScope(session.snapshot.scope);
+        if (!live) return yield* new PluginPreviewError({ code: "ended" });
         return session;
       });
       return PublicFeaturePreviews.of({
         open: Effect.fn("FeaturePreviews.open")(function* (previewId, target) {
+          if (!live) return yield* new PluginPreviewError({ code: "ended" });
           const registration = registrations.get(keyOf(input.pluginId, previewId));
           if (!registration?.isCurrent() || registration.generation !== input.generation)
             return yield* new PluginPreviewError({ code: "unavailable" });
           if (epoch !== epochOf(threadId)) return yield* new PluginPreviewError({ code: "ended" });
           const admitted = () =>
+            live &&
             registration.isCurrent() &&
             registrations.get(keyOf(input.pluginId, previewId)) === registration &&
             epoch === epochOf(threadId);
