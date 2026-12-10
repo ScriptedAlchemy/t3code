@@ -80,6 +80,16 @@ export class FeaturePreviews extends Context.Service<
       input: PluginPreviewSessionInput,
       principal: Principal,
     ) => Effect.Effect<Frame, PluginPreviewError>;
+    readonly agentFrame: (
+      input: {
+        readonly session: PluginPreviewSessionInput;
+        readonly pluginId: string;
+        readonly generation: string;
+        readonly requestId: string;
+        readonly mediaId: string;
+      },
+      principal: Principal,
+    ) => Effect.Effect<Frame, PluginPreviewError>;
     readonly stop: (
       input: PluginPreviewSessionInput,
       principal: Principal,
@@ -512,6 +522,20 @@ const make = Effect.gen(function* () {
       yield* lookup(input, principal, AuthOrchestrationReadScope);
       if (!current(session)) return yield* new PluginPreviewError({ code: "ended" });
       return result;
+    }),
+    agentFrame: Effect.fn("FeaturePreviews.agentFrame")(function* (input, principal) {
+      const session = yield* lookup(input.session, principal, AuthOrchestrationReadScope);
+      const frame = session.frame;
+      if (
+        !current(session) ||
+        session.registration.pluginId !== input.pluginId ||
+        session.registration.generation !== input.generation ||
+        frame?.observation.purpose !== "agent" ||
+        frame.observation.operationId !== input.requestId ||
+        frame.observation.mediaId !== input.mediaId
+      )
+        return yield* new PluginPreviewError({ code: "invalid-scope" });
+      return frame;
     }),
     stop: Effect.fn("FeaturePreviews.stop")(function* (input, principal) {
       const session = yield* lookup(input, principal, AuthPreviewOperateScope);

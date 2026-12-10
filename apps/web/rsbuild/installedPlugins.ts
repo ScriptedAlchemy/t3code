@@ -12,9 +12,9 @@ export function pluginInstalledPluginArtifacts(): RsbuildPlugin {
       NodeURL.fileURLToPath(new URL("../public", import.meta.url)),
       process.env,
       // oxlint-disable-next-line t3code/no-global-process-runtime -- Rsbuild hooks have no Effect runtime.
-      NodeOS.platform(),
+      process.env.T3CODE_PLUGIN_ARTIFACT_TARGET_PLATFORM ?? NodeOS.platform(),
       // oxlint-disable-next-line t3code/no-global-process-runtime -- Rsbuild hooks have no Effect runtime.
-      NodeOS.arch(),
+      process.env.T3CODE_PLUGIN_ARTIFACT_TARGET_ARCH ?? NodeOS.arch(),
     );
   return {
     name: "t3code:installed-plugin-artifacts",
