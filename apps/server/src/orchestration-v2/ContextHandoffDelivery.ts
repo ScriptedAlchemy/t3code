@@ -1,5 +1,6 @@
 import type {
   OrchestrationV2ContextHandoff,
+  OrchestrationV2ConversationMessage,
   OrchestrationV2ProviderThread,
   RunId,
 } from "@t3tools/contracts";
@@ -29,6 +30,34 @@ export const isSlashCommandMessage = (message: {
 export const withInlineContext = (context: string, userText: string): string =>
   context === "" ? userText : `${context}\n\nUser message:\n${userText}`;
 
+// Preserve raw forward-compatible payloads and their order without schema transformations.
+const encodeMessageFingerprint = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+export const contextMessageFingerprint = Effect.fn("orchestrationV2.contextMessageFingerprint")(
+  (
+    message: Pick<
+      OrchestrationV2ConversationMessage,
+      | "context"
+      | "attachments"
+      | "delegatedCompletion"
+      | "createdBy"
+      | "creationSource"
+      | "scheduledTaskId"
+      | "senderThreadId"
+      | "linkedSender"
+    >,
+  ) =>
+    encodeMessageFingerprint([
+      message.context ?? null,
+      message.attachments,
+      message.delegatedCompletion ?? null,
+      message.createdBy,
+      message.creationSource,
+      message.scheduledTaskId ?? null,
+      message.senderThreadId ?? null,
+      message.linkedSender ?? null,
+    ]),
+);
+
 /** Persist around injection; ambiguous delivery requires a fresh native thread. Call unsent if refused before prompt consumption. */
 export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextHandoffs")(
   function* <InjectError = never, PersistError = never, BudgetError = never>(input: {
@@ -51,7 +80,13 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         handoff.delivery.status === "pending",
     );
     if (pending.length === 0 || (input.deferInline && input.inject === undefined))
-      return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
+      return {
+        context: "",
+        consumedBytes: 0,
+        delivered: Effect.void,
+        unsent: Effect.void,
+        inlineHandoffs: [],
+      };
     const budget = typeof input.budget === "number" ? input.budget : yield* input.budget;
     let coverage = pending
       .map(
@@ -94,7 +129,13 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     });
     if (historyCost(selected.messages, selected.context) > budget) {
       if (input.deferInline)
-        return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
+        return {
+          context: "",
+          consumedBytes: 0,
+          delivered: Effect.void,
+          unsent: Effect.void,
+          inlineHandoffs: [],
+        };
       return yield* new ContextHandoffBudgetError();
     }
     const omittedItemIds = new Set(selected.omittedItemIds);
@@ -146,7 +187,13 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       });
       if (injected) {
         yield* persist("injected");
-        return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
+        return {
+          context: "",
+          consumedBytes: historyCost(selected.messages, selected.context),
+          delivered: Effect.void,
+          unsent: Effect.void,
+          inlineHandoffs: [],
+        };
       }
     } else {
       yield* persist("pending");
@@ -154,10 +201,20 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     if (input.deferInline) {
       // Compaction cannot carry inline transcripts; retain for the next turn if native injection is unsupported.
       yield* Effect.forEach(pending, input.persist, { discard: true });
-      return { context: "", delivered: Effect.void, unsent: Effect.void, inlineHandoffs: [] };
+      return {
+        context: "",
+        consumedBytes: 0,
+        delivered: Effect.void,
+        unsent: Effect.void,
+        inlineHandoffs: [],
+      };
     }
     return {
       context: renderHistory(selected.messages, selected.context),
+      consumedBytes: Math.max(
+        historyCost(selected.messages, selected.context),
+        Buffer.byteLength(renderHistory(selected.messages, selected.context)),
+      ),
       delivered: persist("inline"),
       unsent: Effect.forEach(pending, input.persist, { discard: true }),
       inlineHandoffs: pending,

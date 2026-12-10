@@ -76,6 +76,9 @@ import * as DomainRegistry from "../plugins/DomainRegistry.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 import * as TaskRegistry from "../plugins/TaskRegistry.ts";
 import * as FinalizationContributions from "../plugins/FinalizationContributions.ts";
+import * as ContextRegistry from "../plugins/ContextRegistry.ts";
+import * as ContextDeliveryStore from "../plugins/ContextDeliveryStore.ts";
+import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
 import * as GenerationPort from "../plugins/GenerationPort.ts";
 
 export const layerEventInfrastructure = Layer.mergeAll(
@@ -112,6 +115,11 @@ const layerStores = Layer.mergeAll(
 
 // Reuse these layer objects for admission, command execution, and task dispatch.
 export const layerFeatureDomainRegistries = Layer.merge(DomainRegistry.layer, TaskRegistry.layer);
+export const layerFeatureContextRegistry = ContextRegistry.layer;
+export const layerFeatureContextDeliveries = ContextDeliveryStore.layer;
+const layerFeatureContext = ContextCoordinator.layer.pipe(
+  Layer.provide(Layer.merge(layerFeatureContextRegistry, layerFeatureContextDeliveries)),
+);
 export const layerFeatureFinalizations = FinalizationContributions.layer.pipe(
   Layer.provide(layerStores),
 );
@@ -210,6 +218,7 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
   Layer.provide(
     Layer.mergeAll(
       layerContextHandoffServiceProvided,
+      layerFeatureContext,
       layerEventSink,
       IdAllocator.layer,
       ProjectionStore.layer,
@@ -228,6 +237,7 @@ const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer
     Layer.mergeAll(
       layerEventSink,
       McpAppModelContext.layer,
+      layerFeatureContext,
       ProjectionStore.layer,
       layerProviderSessionManagerProvided,
     ),

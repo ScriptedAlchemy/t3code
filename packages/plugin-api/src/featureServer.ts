@@ -6,6 +6,10 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
 import type { FeatureOperation, FeaturePluginIdentity } from "./feature.ts";
+import {
+  validateFeatureContextImplementation,
+  type FeatureContextImplementation,
+} from "./featureContext.ts";
 import { FeaturePluginRelease } from "./featureRelease.ts";
 import {
   validateFeatureDomainImplementation,
@@ -66,6 +70,7 @@ export interface ServerFeaturePlugin extends FeaturePluginIdentity {
   readonly target: "node";
   readonly state?: FeatureStateImplementation;
   readonly domains?: ReadonlyArray<FeatureDomainImplementation>;
+  readonly contexts?: ReadonlyArray<FeatureContextImplementation>;
   readonly activate: Effect.Effect<
     ReadonlyArray<FeatureOperationHandler>,
     unknown,
@@ -81,6 +86,7 @@ const ServerFeatureModule = Schema.Struct({
     target: Schema.Literal("node"),
     state: Schema.optionalKey(Schema.Unknown),
     domains: Schema.optionalKey(Schema.Array(Schema.Unknown)),
+    contexts: Schema.optionalKey(Schema.Array(Schema.Unknown)),
     activate: Schema.declare((value): value is ServerFeaturePlugin["activate"] =>
       Effect.isEffect(value),
     ),
@@ -100,7 +106,12 @@ export function validateServerFeaturePluginIdentity(
   ) {
     throw new Error(`Feature plugin '${release.pluginId}' exported a different release.`);
   }
-  const { domains: exportedDomains, ...base } = featurePlugin;
+  const { domains: exportedDomains, contexts: exportedContexts, ...base } = featurePlugin;
+  if ((release.contexts?.length ?? 0) !== (exportedContexts?.length ?? 0))
+    throw new Error("A feature exported a different context catalog.");
+  const contexts = release.contexts?.map((declaration, index) =>
+    validateFeatureContextImplementation(exportedContexts![index], declaration),
+  );
   if (release.domains === undefined && exportedDomains !== undefined) {
     throw new Error("A feature exported undeclared domains.");
   }
@@ -110,7 +121,11 @@ export function validateServerFeaturePluginIdentity(
   const domains = release.domains?.map((declaration, index) =>
     validateFeatureDomainImplementation(exportedDomains![index], declaration),
   );
-  const validated = { ...base, ...(domains === undefined ? {} : { domains }) };
+  const validated = {
+    ...base,
+    ...(domains === undefined ? {} : { domains }),
+    ...(contexts === undefined ? {} : { contexts }),
+  };
   if (release.state === undefined) {
     if (featurePlugin.state !== undefined) {
       throw new Error("A stateless release exported an undeclared state implementation.");
