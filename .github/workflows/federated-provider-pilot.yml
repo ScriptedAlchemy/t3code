@@ -23,7 +23,6 @@ on:
       - apps/server/scripts/check-provider-federation.ts
       - apps/server/scripts/check-federated-secret-provider.ts
       - apps/server/scripts/check-federated-onepassword.ts
-      - apps/server/scripts/check-federated-lastpass.ts
       - apps/server/scripts/check-live-vault.ts
       - apps/server/scripts/check-browser-credential.ts
       - apps/server/scripts/check-feature-federation.ts
@@ -265,7 +264,7 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=@t3tools/oxlint-plugin-t3code... --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/secret-provider-onepassword... --filter=@t3tools/secret-provider-lastpass... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-browser-action... --filter=@t3tools/plugin-follow... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/evals... --filter=@t3tools/plugin-pr-lens...
+          install-args: --frozen-lockfile --filter=@t3tools/oxlint-plugin-t3code... --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/secret-provider-onepassword... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-browser-action... --filter=@t3tools/plugin-follow... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/evals... --filter=@t3tools/plugin-pr-lens...
 
       - name: Check formatting and lint for changed sources
         shell: bash
@@ -296,7 +295,7 @@ jobs:
 
       - name: Typecheck the affected packages
         id: typecheck
-        run: vp run --concurrency-limit 1 --filter t3 --filter @t3tools/web --filter @t3tools/desktop --filter @t3tools/client-runtime --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/secret-provider-lastpass --filter @t3tools/plugin-api --filter @t3tools/scripts --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress --filter @t3tools/contracts --filter @t3tools/evals --filter @t3tools/plugin-host-context --filter @t3tools/plugin-pr-lens typecheck --pretty false
+        run: vp run --concurrency-limit 1 --filter t3 --filter @t3tools/web --filter @t3tools/desktop --filter @t3tools/client-runtime --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/plugin-api --filter @t3tools/scripts --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress --filter @t3tools/contracts --filter @t3tools/evals --filter @t3tools/plugin-host-context --filter @t3tools/plugin-pr-lens typecheck --pretty false
 
       - name: Diagnose a failed typecheck with the pinned sibling compiler
         if: failure() && steps.typecheck.outcome == 'failure'
@@ -341,7 +340,7 @@ jobs:
           if-no-files-found: error
 
       - name: Build the Node and browser remotes
-        run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/secret-provider-lastpass --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress --filter @t3tools/plugin-host-context --filter @t3tools/plugin-pr-lens build:federation
+        run: vp run --concurrency-limit 1 --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture --filter @t3tools/secret-provider-fixture --filter @t3tools/secret-provider-onepassword --filter @t3tools/plugin-composer-layout --filter @t3tools/plugin-draft-action --filter @t3tools/plugin-browser-action --filter @t3tools/plugin-follow --filter @t3tools/plugin-thread-context --filter @t3tools/plugin-index-progress --filter @t3tools/plugin-host-context --filter @t3tools/plugin-pr-lens build:federation
 
       - name: Check out the previous host with the same plugin ABI
         uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
@@ -421,10 +420,6 @@ jobs:
 
       - name: Test the 1Password CLI driver and reference validation
         working-directory: packages/secret-provider-onepassword
-        run: vp test run --config ../../vite.config.ts --dir . --maxWorkers=1
-
-      - name: Test LastPass provider
-        working-directory: packages/secret-provider-lastpass
         run: vp test run --config ../../vite.config.ts --dir . --maxWorkers=1
 
       - name: Test project settings and compact tool destinations
@@ -702,9 +697,6 @@ jobs:
           fi
           grep -Fq 'The vault did not return the designated public canary' "$proof_bin/mismatch.log"
           if grep -Fq 'unexpected-marker' "$proof_bin/mismatch.log"; then exit 1; fi
-
-      - name: Verify independently emitted LastPass provider
-        run: node apps/server/scripts/check-federated-lastpass.ts
 
       - name: Verify installed artifacts across offline host restart
         run: vp run plugins:check-installed

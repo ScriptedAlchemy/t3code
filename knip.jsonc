@@ -63,7 +63,6 @@
         "src/bin.ts!",
         "src/claude-history-worker.ts!",
         "scripts/cli.ts",
-        "scripts/check-federated-lastpass.ts",
         "scripts/check-peekaboo-window.ts",
         // The federation workflow and opt-in acceptance commands run these by path.
         "scripts/check-{browser-credential,feature-context-runtime,feature-domain-runtime,feature-federation,feature-index-runtime,feature-scoring-runtime,federated-onepassword,federated-secret-provider,live-vault,peekaboo-window,plugin-composition-runtime,plugin-process-recovery,provider-federation,thread-policy-defaults-runtime}.ts",
@@ -273,11 +272,6 @@
       "ignoreIssues": { "src/{client,client-v2,server,server-v2}.ts": ["exports"] },
     },
     "packages/secret-provider-fixture": {
-      "includeEntryExports": true,
-      "entry": ["src/server.ts!"],
-      "ignoreIssues": { "src/server.ts": ["exports"] },
-    },
-    "packages/secret-provider-lastpass": {
       "includeEntryExports": true,
       "entry": ["src/server.ts!"],
       "ignoreIssues": { "src/server.ts": ["exports"] },
