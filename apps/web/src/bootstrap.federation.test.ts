@@ -3,16 +3,17 @@ import { describe, expect, it, vi } from "vite-plus/test";
 type CatalogEntry = [driver: string, label: string];
 
 const mocks = vi.hoisted(() => ({
-  createInstance: vi.fn(),
+  registerRemotes: vi.fn(),
   loadRemote: vi.fn<() => Promise<unknown>>(),
   mainCatalog: vi.fn<(catalog: CatalogEntry[]) => void>(),
   showBootError: vi.fn(),
 }));
 
 vi.mock("@module-federation/runtime", () => ({
-  createInstance: (options: unknown) => {
-    mocks.createInstance(options);
-    return { loadRemote: mocks.loadRemote };
+  getInstance: (find: (instance: { name: string }) => boolean) => {
+    return find({ name: "t3_web_host" })
+      ? { loadRemote: mocks.loadRemote, registerRemotes: mocks.registerRemotes }
+      : null;
   },
 }));
 vi.mock("./lib/bootError", () => ({ showBootError: mocks.showBootError }));
@@ -22,7 +23,7 @@ async function setup(
   pageUrl = "https://t3.example.test/",
 ) {
   vi.resetModules();
-  mocks.createInstance.mockClear();
+  mocks.registerRemotes.mockClear();
   mocks.loadRemote.mockReset();
   mocks.mainCatalog.mockClear();
   mocks.showBootError.mockClear();
@@ -137,9 +138,9 @@ describe("federated provider bootstrap", () => {
     const { boot } = await import("./bootstrap");
     await boot;
 
-    expect(mocks.createInstance).toHaveBeenCalledWith(
-      expect.objectContaining({ remotes: [expect.objectContaining({ entry: resolvedEntry })] }),
-    );
+    expect(mocks.registerRemotes).toHaveBeenCalledWith([
+      expect.objectContaining({ entry: resolvedEntry }),
+    ]);
     expect(harness.clients.getProviderClient("cursor")?.label).toBe("Installed Grok");
   });
 
