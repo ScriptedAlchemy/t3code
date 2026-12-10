@@ -51,3 +51,6 @@ node_modules/
 .pnpm-store/
 
 /packages/ssh/.ssh-launcher-test-*/
+
+/apps/web/public/federation/grok/
+/apps/web/public/federation/.grok-stage-*/

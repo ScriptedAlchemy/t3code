@@ -100,6 +100,7 @@ import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
+import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
 import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as TerminalManager from "./terminal/Manager.ts";
@@ -571,8 +572,13 @@ const layerPortScanner = PortScanner.layer.pipe(
   Layer.provide(layerBackground),
 );
 
-const layerTerminal = TerminalManager.layer(
-  ProviderInstanceRegistryHydration.deriveProviderInstanceConfigMap,
+const layerTerminal = Layer.unwrap(
+  Effect.gen(function* () {
+    const { drivers } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
+    return TerminalManager.layer((settings) =>
+      ProviderInstanceRegistryHydration.deriveProviderInstanceConfigMap(settings, drivers),
+    );
+  }),
 ).pipe(
   Layer.provide(layerPtyAdapter),
   Layer.provide(layerPortScanner),
@@ -906,6 +912,7 @@ const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
 
 const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(layerUsage),
+  Layer.provideMerge(ProviderDriverCatalog.layer),
   Layer.provideMerge(layerBackground),
   // The same layer the event sink uses; memoized, subscriptions and batch ranking share it.
   Layer.provideMerge(ThreadViewers.layer),
