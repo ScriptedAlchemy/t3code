@@ -1,4 +1,3 @@
-import { createInstance } from "@module-federation/runtime";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   BUILTIN_CHAT_POLICY_BINDING,
@@ -27,7 +26,6 @@ import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { initializeFederatedFeaturePlugins } from "~/federation/featurePlugins";
-import { uiClientShares } from "~/federation/uiShares";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import {
@@ -37,6 +35,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "./fakeEnvironment";
+import { createTestFederationHost } from "./federationHost";
 import { act, render } from "./render";
 
 vi.mock("../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -64,17 +63,13 @@ interface FixtureModule {
 }
 
 async function loadFixture(release: UiPluginRelease) {
-  const runtime = createInstance({
-    name: "thread_policy_browser_test_host",
-    remotes: [
-      {
-        name: "thread_policy_browser_test",
-        entry: new URL(release.artifacts.web.entry, window.location.href).href,
-      },
-    ],
-    shared: uiClientShares,
-    shareStrategy: "loaded-first",
-  });
+  const runtime = createTestFederationHost();
+  runtime.registerRemotes([
+    {
+      name: "thread_policy_browser_test",
+      entry: new URL(release.artifacts.web.entry, window.location.href).href,
+    },
+  ]);
   const remote = await runtime.loadRemote<FixtureModule>(
     "thread_policy_browser_test/thread-policy",
   );
