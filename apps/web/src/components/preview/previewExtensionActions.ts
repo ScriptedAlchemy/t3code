@@ -28,6 +28,7 @@ interface PreviewExtensionRoutes {
     /** Claims the server's control lease; false when another viewer holds it. */
     readonly takeControl: () => boolean;
   } | null;
+  readonly deniesNavigation: (url: string) => boolean;
   readonly onNavigate: (url: string) => void;
 }
 
@@ -88,6 +89,8 @@ export function createPreviewExtensionActions(
       return { status: "refused", reason: "stale-target" };
     const disabled = previewExtensionDisabledReason(state);
     if (disabled !== null) return { status: "refused", reason: disabled };
+    if (url !== null && routes.deniesNavigation(url))
+      return { status: "refused", reason: "navigation-policy" };
     if (input.type === "reload" && !state.hasPage)
       return { status: "refused", reason: "unavailable" };
     try {

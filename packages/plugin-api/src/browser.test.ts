@@ -245,6 +245,52 @@ describe("browser controller ownership", () => {
     owner.dispose();
   });
 
+  it("uses exact selected origins for preview navigation even before a remote loads", () => {
+    const policy: UiPluginRelease = {
+      ...release,
+      contributions: [
+        {
+          localId: "gate",
+          kind: "browser.navigation.deny",
+          order: 0,
+          origins: ["https://blocked.example"],
+        },
+      ],
+    };
+    const select = (enabled: boolean, item = policy) =>
+      createComposerUiRegistry({ format: 1, plugins: [{ enabled, release: item }] });
+    const registry = select(true);
+    expect(
+      registry.deniesPreviewNavigation("https://BLOCKED.example:443/private?token=redacted"),
+    ).toBe(true);
+    for (const url of [
+      "http://blocked.example/",
+      "https://blocked.example:444/",
+      "https://blocked.example.other/",
+    ]) {
+      expect(registry.deniesPreviewNavigation(url)).toBe(false);
+    }
+    registry.markUnavailable(policy.pluginId, new Error("remote unavailable"));
+    expect(registry.deniesPreviewNavigation("https://blocked.example/")).toBe(true);
+    const disabled = select(false);
+    expect(disabled.deniesPreviewNavigation("https://blocked.example/")).toBe(false);
+    expect(() =>
+      select(true, {
+        ...policy,
+        contributions: [
+          {
+            localId: "bad",
+            kind: "browser.navigation.deny",
+            order: 0,
+            origins: ["https://blocked.example/a"],
+          },
+        ],
+      }),
+    ).toThrow("canonical");
+    registry.dispose();
+    disabled.dispose();
+  });
+
   it("does not activate disabled browser plugins and rejects cross-surface ordering", () => {
     const disabled = createComposerUiRegistry({
       format: 1,

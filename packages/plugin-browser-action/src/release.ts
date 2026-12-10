@@ -11,6 +11,12 @@ export function browserActionRelease(
     ...browserActionIdentity,
     reactVersion: reactPackageJson.version,
     contributions: [
+      {
+        localId: "example-policy",
+        kind: "browser.navigation.deny",
+        origins: ["https://blocked.example"],
+        order: 0,
+      },
       { localId: "navigate", kind: "browser.toolbar", order: 10 },
       { localId: "menu-reload", kind: "browser.menu", order: 10 },
       { localId: "page-title", kind: "browser.panel", order: 10 },

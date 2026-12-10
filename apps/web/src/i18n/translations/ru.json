@@ -24845,5 +24845,7 @@
   "65a048caa6108aa4": "Browser extensions",
   "5199bc8a488fdb07": "Hide extension panels",
   "8775ad5c9c02aa75": "Show extension panels",
-  "81498197e5bcc520": "Browser extension panels"
+  "81498197e5bcc520": "Browser extension panels",
+  "55da23b7e98fe30c": "Расширение браузера заблокировало этот адрес",
+  "844629d372502c4d": "A browser extension blocked this address"
 }

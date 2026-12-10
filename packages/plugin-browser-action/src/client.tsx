@@ -68,6 +68,7 @@ export const uiPlugin = {
   ...browserActionIdentity,
   target: "web",
   contributions: [
+    { localId: "example-policy", kind: "browser.navigation.deny" },
     { localId: "navigate", kind: "browser.toolbar", Component: BrowserAction },
     { localId: "menu-reload", kind: "browser.menu", Component: BrowserMenuAction },
     { localId: "page-title", kind: "browser.panel", Component: BrowserPageTitle },
