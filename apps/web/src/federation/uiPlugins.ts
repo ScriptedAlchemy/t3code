@@ -1,4 +1,3 @@
-import { createInstance } from "@module-federation/runtime";
 import { featureDependencyUnavailableKind } from "@t3tools/plugin-api/feature-dependency-plan";
 import type { FeatureServiceImplementation } from "@t3tools/plugin-api/feature-services";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
@@ -9,38 +8,23 @@ import {
 } from "@t3tools/plugin-api/ui-release";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 
-import { pluginBrowserEntry } from "./browserEntry";
+import { loadHostRemote } from "./host";
 import { installUiComposition } from "./uiComposition";
-import { uiClientShares } from "./uiShares";
 import { createWebServiceContainer } from "./webServices";
 
 type UiRelease = ReturnType<typeof decodeUiPluginSelection>["plugins"][number]["release"];
-type RemoteLoader = (release: UiRelease, index: number) => Promise<unknown>;
+type RemoteLoader = (release: UiRelease) => Promise<unknown>;
 
 let initialization = 0;
 
-// Module Federation caches containers by name on the page, so the name must identify the plugin,
-// not its position in the selection; otherwise a re-initialization at another index reuses a
-// stale container and asks it for an expose it does not have.
-const containerName = (release: UiRelease) =>
-  `t3_ui_${release.pluginId.replace(/[^a-zA-Z0-9_]/g, "_")}`;
-
-const loadRemoteUi: RemoteLoader = async (release) => {
-  const name = containerName(release);
-  const federation = createInstance({
-    name: `t3_web_ui_host_${name}`,
-    remotes: [
-      { name, entry: pluginBrowserEntry(release.artifacts.web.entry, window.location.href) },
-    ],
-    shared: uiClientShares,
-    shareStrategy: "loaded-first",
+const loadRemoteUi: RemoteLoader = (release) =>
+  loadHostRemote({
+    entry: release.artifacts.web.entry,
+    expose: release.artifacts.web.expose,
   });
-  return federation.loadRemote(`${name}/${release.artifacts.web.expose.slice(2)}`);
-};
 
 async function loadUi(
   release: UiRelease,
-  index: number,
   loadRemote: RemoteLoader,
   validateRelease?: (release: UiRelease) => void,
 ) {
@@ -49,7 +33,7 @@ async function loadUi(
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     const module = await Promise.race([
-      loadRemote(release, index),
+      loadRemote(release),
       new Promise<never>((_, reject) => {
         timeout = setTimeout(() => reject(new Error("UI artifact loading timed out.")), 10_000);
       }),
@@ -71,10 +55,10 @@ export async function initializeFederatedUiPlugins(
   const generation = ++initialization;
   let dispose = () => registry.dispose();
   const loaded = await Promise.all(
-    selection.plugins.map(async ({ enabled, release }, index) => {
+    selection.plugins.map(async ({ enabled, release }) => {
       if (!enabled) return { release };
       try {
-        return { release, module: await loadUi(release, index, loadRemote, validateRelease) };
+        return { release, module: await loadUi(release, loadRemote, validateRelease) };
       } catch (error) {
         return { release, error };
       }
@@ -98,7 +82,7 @@ export async function initializeFederatedUiPlugins(
           registry.markUnavailable(result.release.pluginId, error);
         }
       } else if ("error" in result) {
-        registry.markUnavailable(result.release.pluginId, result.error);
+        registry.markUnavailable(result.release.pluginId, error);
       }
     }
     const services = createWebServiceContainer({
