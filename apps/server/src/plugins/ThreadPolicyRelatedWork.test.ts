@@ -249,6 +249,128 @@ it.layer(layerTest)("policy child work persistence", (it) => {
       }),
   );
 
+  it.effect("preserves creation origin without adding it to previously recorded runs", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const { child, execution } = yield* seed("initial-provenance");
+      const initial = {
+        ...execution,
+        id: RunId.make("initial-provenance:initial-run"),
+        ordinal: 1,
+        userMessageId: MessageId.make("initial-provenance:initial-message"),
+        policyWork: {
+          ...execution.policyWork,
+          key: "initial",
+          commandId: CommandId.make("initial-provenance:create"),
+          queuedOrdinal: 1,
+          origin: "create",
+        },
+      } satisfies OrchestrationV2Run;
+      yield* projections.apply(runEvent(initial));
+      const beforeChild = yield* projections.getThreadProjection(child.id);
+      const { origin: _origin, ...withoutOrigin } = initial.policyWork;
+      const staleInitialEvent = runEvent({
+        ...initial,
+        status: "starting",
+        policyWork: withoutOrigin,
+      });
+      yield* projections.apply(staleInitialEvent);
+      const promoted = yield* projections.getRun(child.id, initial.id);
+      assert.strictEqual(promoted?.status, "starting");
+      assert.deepEqual(promoted?.policyWork, initial.policyWork);
+      assert.deepEqual(
+        ProjectionStore.applyToProjection(beforeChild, staleInitialEvent).runs.find(
+          (run) => run.id === initial.id,
+        )?.policyWork,
+        initial.policyWork,
+      );
+
+      const forgedOriginEvent = runEvent({
+        ...execution,
+        policyWork: { ...execution.policyWork, origin: "create" },
+      });
+      yield* projections.apply(forgedOriginEvent);
+      assert.deepEqual(
+        (yield* projections.getRun(child.id, execution.id))?.policyWork,
+        execution.policyWork,
+      );
+      assert.deepEqual(
+        ProjectionStore.applyToProjection(beforeChild, forgedOriginEvent).runs.find(
+          (run) => run.id === execution.id,
+        )?.policyWork,
+        execution.policyWork,
+      );
+
+      const { policyWork: _policyWork, ...unowned } = execution;
+      const legacy = {
+        ...unowned,
+        id: RunId.make("initial-provenance:legacy-run"),
+        ordinal: 3,
+        userMessageId: MessageId.make("initial-provenance:legacy-message"),
+      };
+      yield* projections.apply(runEvent(legacy));
+      const beforeLegacy = yield* projections.getThreadProjection(child.id);
+      const adoptionEvent = runEvent({ ...legacy, policyWork: initial.policyWork });
+      yield* projections.apply(adoptionEvent);
+      const retained = yield* projections.getRun(child.id, legacy.id);
+      assert.strictEqual(retained?.id, legacy.id);
+      assert.isUndefined(retained?.policyWork);
+      assert.isUndefined(
+        ProjectionStore.applyToProjection(beforeLegacy, adoptionEvent).runs.find(
+          (run) => run.id === legacy.id,
+        )?.policyWork,
+      );
+    }),
+  );
+
+  it.effect("includes creation executions only for format 12 snapshots", () =>
+    Effect.gen(function* () {
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const domains = yield* DomainStore.DomainStore;
+      const { parent, execution } = yield* seed("initial-snapshot");
+      const initial = {
+        ...execution,
+        id: RunId.make("initial-snapshot:initial-run"),
+        ordinal: 1,
+        userMessageId: MessageId.make("initial-snapshot:initial-message"),
+        policyWork: {
+          ...execution.policyWork,
+          key: "initial",
+          queuedOrdinal: 1,
+          origin: "create",
+        },
+      } satisfies OrchestrationV2Run;
+      yield* projections.apply(runEvent(initial));
+      const input = {
+        thread: parent,
+        binding,
+        domainId: owner.domainId,
+        coreRevisions: yield* domains.coreRevisions([parent.id]),
+        supportsRelatedWorkInterrupts: false,
+        supportsInitialRelatedWork: false,
+      };
+      const followUp = {
+        key: execution.policyWork.key,
+        runId: execution.id,
+        messageId: execution.userMessageId,
+        status: execution.status,
+      };
+      const legacy = yield* captureRelatedWork(input);
+      assert.deepEqual(legacy.relatedWork[0]?.executions, [followUp]);
+      const current = yield* captureRelatedWork({ ...input, supportsInitialRelatedWork: true });
+      assert.deepEqual(current.relatedWork[0]?.executions, [
+        {
+          key: initial.policyWork.key,
+          runId: initial.id,
+          messageId: initial.userMessageId,
+          status: initial.status,
+          origin: "create",
+        },
+        followUp,
+      ]);
+    }),
+  );
+
   it.effect("captures an exact running attempt and turn only for format 11", () =>
     Effect.gen(function* () {
       const projections = yield* ProjectionStore.ProjectionStoreV2;
@@ -338,6 +460,7 @@ it.layer(layerTest)("policy child work persistence", (it) => {
         domainId: owner.domainId,
         coreRevisions: yield* domains.coreRevisions([parent.id]),
         supportsRelatedWorkInterrupts: true,
+        supportsInitialRelatedWork: false,
       };
       const captured = yield* captureRelatedWork(input);
       const expectedActive = { attemptId, providerThreadId, providerTurnId };
@@ -447,6 +570,7 @@ it.layer(layerTest)("policy child work persistence", (it) => {
           domainId: owner.domainId,
           coreRevisions: yield* domains.coreRevisions([parent.id]),
           supportsRelatedWorkInterrupts: false,
+          supportsInitialRelatedWork: false,
         };
         const captured = yield* captureRelatedWork(input);
         assert.deepEqual(captured.relatedWork, [
@@ -536,6 +660,7 @@ it.layer(layerTest)("policy child work persistence", (it) => {
         domainId: owner.domainId,
         coreRevisions: yield* domains.coreRevisions([parent.id]),
         supportsRelatedWorkInterrupts: false,
+        supportsInitialRelatedWork: false,
       };
       for (let index = 0; index < 255; index++)
         yield* projections.apply(
@@ -552,6 +677,28 @@ it.layer(layerTest)("policy child work persistence", (it) => {
           }),
         );
       assert.lengthOf((yield* captureRelatedWork(input)).relatedWork[0]?.executions ?? [], 256);
+      yield* projections.apply(
+        runEvent({
+          ...execution,
+          id: RunId.make("budget:initial"),
+          ordinal: 1,
+          userMessageId: MessageId.make("budget:initial-message"),
+          policyWork: {
+            ...execution.policyWork,
+            key: "initial",
+            queuedOrdinal: 1,
+            origin: "create",
+          },
+        }),
+      );
+      assert.lengthOf((yield* captureRelatedWork(input)).relatedWork[0]?.executions ?? [], 256);
+      const withInitial = yield* captureRelatedWork({
+        ...input,
+        supportsInitialRelatedWork: true,
+      }).pipe(Effect.result);
+      assert.isTrue(Result.isFailure(withInitial));
+      if (Result.isFailure(withInitial))
+        assert.strictEqual(withInitial.failure.reason, "invalid-decision");
       yield* projections.apply(
         runEvent({
           ...execution,

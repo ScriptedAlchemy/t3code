@@ -30,7 +30,7 @@ export const FeatureToolDeclaration = Schema.Struct({
 export type FeatureToolDeclaration = typeof FeatureToolDeclaration.Type;
 
 export const FeaturePluginRelease = Schema.Struct({
-  format: Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]),
+  format: Schema.Literals([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]),
   pluginId: ProviderPluginRelease.fields.pluginId,
   releaseId: ProviderPluginRelease.fields.releaseId,
   hostApiVersion: ProviderPluginRelease.fields.hostApiVersion,

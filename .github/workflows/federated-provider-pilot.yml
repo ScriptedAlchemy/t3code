@@ -60,6 +60,7 @@ on:
       - apps/server/src/persistence/Migrations/138_ThreadPolicyBindings*
       - apps/server/src/persistence/Migrations/139_ThreadPolicyCommands*
       - apps/server/src/persistence/Migrations/140_ThreadPolicyContinuations*
+      - apps/server/src/persistence/Migrations/141_ThreadPolicyWorkKeys*
       - apps/server/src/persistence/OrchestrationCommandReceipts*
       - apps/server/src/orchestration-v2/CommandReceiptStore*
       - apps/server/src/orchestration-v2/ThreadPolicyCommand*
@@ -298,6 +299,7 @@ jobs:
           src/mcp/threadAccess.test.ts
           src/relay/AgentAwarenessRelay.test.ts
           src/persistence/Migrations/138_ThreadPolicyBindings.test.ts
+          src/persistence/Migrations/141_ThreadPolicyWorkKeys.test.ts
           src/orchestration-v2/ProviderTurnStartService.test.ts
           src/orchestration-v2/ProviderTurnControlService.test.ts
           src/orchestration-v2/ProviderSessionManager.test.ts

@@ -99,6 +99,7 @@ export const FeatureHostIntent = Schema.Union([
   Schema.Struct({
     type: Schema.Literal("related-work.create"),
     key: FeatureDomainIdentifier,
+    initialExecutionKey: Schema.optionalKey(FeatureDomainIdentifier),
     task: Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxLength(65_536)),
     title: Schema.optionalKey(
       Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxLength(256)),

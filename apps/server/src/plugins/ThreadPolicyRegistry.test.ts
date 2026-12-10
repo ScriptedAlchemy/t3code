@@ -277,6 +277,107 @@ const continuationHarness = Effect.fn("ThreadPolicyRegistry.test.continuationHar
 });
 
 describe("selected thread policy registrations", () => {
+  it.effect.each([8, 9, 10, 11, 12] as const)(
+    "gates initial execution ownership and preserves the callback shape for format %s",
+    (format) =>
+      Effect.gen(function* () {
+        const target = {
+          parentRunId: RunId.make("initial-owner-parent"),
+          taskId: NodeId.make("initial-owner-task"),
+          childThreadId: ThreadId.make("initial-owner-child"),
+          key: "review",
+        };
+        const active = {
+          attemptId: RunAttemptId.make("followup-attempt"),
+          providerThreadId: ProviderThreadId.make("followup-provider-thread"),
+          providerTurnId: ProviderTurnId.make("followup-provider-turn"),
+        };
+        const followup = {
+          key: "follow-up",
+          runId: RunId.make("followup-run"),
+          messageId: MessageId.make("followup-message"),
+          status: "running" as const,
+        };
+        const initial = {
+          key: "initial",
+          runId: RunId.make("initial-run"),
+          messageId: MessageId.make("initial-message"),
+          status: "queued" as const,
+          origin: "create" as const,
+        };
+        const relatedWork: FeatureThreadRelatedWorkSnapshot = [
+          {
+            target,
+            status: "running",
+            executions: [initial, { ...followup, active }],
+          },
+        ];
+        const expected =
+          format < 10
+            ? undefined
+            : [
+                {
+                  target,
+                  status: "running",
+                  executions:
+                    format >= 12
+                      ? [initial, { ...followup, active }]
+                      : [format >= 11 ? { ...followup, active } : followup],
+                },
+              ];
+        const create = {
+          type: "related-work.create",
+          key: "another-review",
+          initialExecutionKey: "first",
+          task: "Review the next change.",
+        } as const;
+        const routed = { ...augment(), plan: { ...augment().plan, intents: [create] } };
+        const harness = yield* routingHarness(
+          (input) => {
+            expect(input.relatedWork).toEqual(expected);
+            if (format >= 12) {
+              expect(Object.isFrozen(input.relatedWork?.[0]?.executions[0])).toBe(true);
+            }
+            return routed;
+          },
+          () => true,
+          format,
+        );
+        const route = routingRequest();
+        const revisions = [...route.revisions, { threadId: target.childThreadId, revision: 1 }];
+        const result = yield* Effect.result(
+          harness.pin.routing!.decide({ ...route, relatedWork, revisions }),
+        );
+        if (format >= 12) {
+          expect(Result.isSuccess(result) && result.success).toEqual(routed);
+        } else {
+          expect(Result.isFailure(result) && result.failure.reason).toBe("invalid-decision");
+        }
+        if (format >= 9) {
+          const continuation = yield* continuationHarness(
+            (input) => {
+              expect(input.relatedWork).toEqual(expected);
+              return complete();
+            },
+            () => true,
+            3,
+            format,
+          );
+          const request = { ...continuationRequest(), relatedWork, revisions };
+          expect(yield* continuation.pin.continuation!.decide(request)).toEqual(complete());
+          if (format < 12) {
+            const invalid = yield* continuationHarness(
+              () => ({ ...complete(), plan: routed.plan }),
+              () => true,
+              3,
+              format,
+            );
+            const refused = yield* Effect.result(invalid.pin.continuation!.decide(request));
+            expect(Result.isFailure(refused) && refused.failure.reason).toBe("invalid-decision");
+          }
+        }
+      }).pipe(Effect.scoped),
+  );
   it.effect(
     "gates exact active interruption on format 11 and strips its input from format 10",
     () =>
