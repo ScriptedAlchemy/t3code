@@ -819,6 +819,40 @@ describe("feature activation and operations", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("publishes the distribution's declared thread policy default for clients", () =>
+    Effect.gen(function* () {
+      const kindRelease: FeaturePluginRelease = {
+        ...release,
+        format: 7,
+        threadKinds: [
+          {
+            localId: "review",
+            contractVersion: "1",
+            configVersion: 1,
+            routing: { type: "builtin", localId: "chat", contractVersion: "1" },
+            continuation: { type: "builtin", localId: "chat", contractVersion: "1" },
+          },
+        ],
+      };
+      const declared = {
+        kind: { pluginId: release.pluginId, localId: "review", contractVersion: "1" },
+        configVersion: 1,
+        config: { mode: "thorough" },
+      };
+      const runtime = yield* build(
+        fixture({
+          selected: {
+            format: 2,
+            plugins: [{ enabled: true, release: kindRelease }],
+            defaultThreadPolicySelection: declared,
+          },
+        }),
+      );
+      expect(runtime.distributionThreadPolicyDefault).toEqual(declared);
+      expect((yield* build(fixture())).distributionThreadPolicyDefault).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
   it.effect.each([
     "environment",
     "project",

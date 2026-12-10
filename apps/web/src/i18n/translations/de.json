@@ -23297,5 +23297,12 @@
   "5fa3e146fc9bf087": "Diese Verbindung darf diese Anfrage weder genehmigen noch ablehnen.",
   "be748ff005091ead": "Die Antwort wurde nicht angenommen. Die Anfrage hat sich möglicherweise geändert.",
   "6000065dab7815ee": "Status prüfen",
-  "a223243989b0ce86": "Antwort erneut senden"
+  "a223243989b0ce86": "Antwort erneut senden",
+  "0a4087a49999bc9d": "Integrierter Chat",
+  "e924b08b4c9577cc": "Standard der Distribution",
+  "d491007c7a99a079": "Standard der Distribution (von diesem Server nicht deklariert)",
+  "bd08a6cf3676f163": "Standard-Thread-Typ",
+  "a2c436fb863b9cf4": "Die Art von Agent-Thread, mit der neue Threads in diesem Projekt starten.",
+  "90648d1003b427dc": "Die Art von Agent-Thread, mit der neue Threads starten. Projekte können sie überschreiben.",
+  "046e8433f80fe0e9": "Standard-Thread-Typ zurücksetzen"
 }

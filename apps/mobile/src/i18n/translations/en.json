@@ -13902,5 +13902,9 @@
   "be748ff005091ead": "The response was not accepted. The request may have changed.",
   "8926cd2b89fd6a50": "Check status",
   "33747ce479f9f30c": "Retry response",
-  "b3b64259d6648e1d": "Decline"
+  "b3b64259d6648e1d": "Decline",
+  "0a4087a49999bc9d": "Built-in chat",
+  "e924b08b4c9577cc": "Distribution default",
+  "d491007c7a99a079": "Distribution default (not declared by this server)",
+  "bd08a6cf3676f163": "Default thread type"
 }

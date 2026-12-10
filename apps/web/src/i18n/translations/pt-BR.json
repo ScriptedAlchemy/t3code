@@ -23234,5 +23234,12 @@
   "5fa3e146fc9bf087": "Esta conexão não pode aprovar nem recusar esta solicitação.",
   "be748ff005091ead": "A resposta não foi aceita. A solicitação pode ter mudado.",
   "6000065dab7815ee": "Verificar status",
-  "a223243989b0ce86": "Reenviar resposta"
+  "a223243989b0ce86": "Reenviar resposta",
+  "0a4087a49999bc9d": "Chat integrado",
+  "e924b08b4c9577cc": "Padrão da distribuição",
+  "d491007c7a99a079": "Padrão da distribuição (não declarado por este servidor)",
+  "bd08a6cf3676f163": "Tipo de thread padrão",
+  "a2c436fb863b9cf4": "O tipo de thread de agente com o qual novas threads neste projeto começam.",
+  "90648d1003b427dc": "O tipo de thread de agente com o qual novas threads começam. Os projetos podem substituí-lo.",
+  "046e8433f80fe0e9": "Redefinir tipo de thread padrão"
 }

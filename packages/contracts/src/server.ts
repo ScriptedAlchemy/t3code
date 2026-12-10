@@ -42,6 +42,7 @@ import {
 } from "./settings.ts";
 import { DesktopUpdateChannelSchema } from "./ipc.ts";
 import { ServerFeaturePlugin } from "./plugins.ts";
+import { ThreadPolicySelection } from "./threadPolicy.ts";
 
 const KeybindingsMalformedConfigIssue = Schema.Struct({
   kind: Schema.Literal("keybindings.malformed-config"),
@@ -1104,6 +1105,8 @@ export const ServerConfig = Schema.Struct({
   providers: ServerProviders,
   providerPlugins: Schema.optionalKey(Schema.Array(ServerProviderPlugin)),
   featurePlugins: Schema.optionalKey(Schema.Array(ServerFeaturePlugin)),
+  /** The kind a `defaultThreadPolicySelection` of `"distribution"` resolves to; absent when none is declared. */
+  distributionThreadPolicyDefault: Schema.optionalKey(ThreadPolicySelection),
   availableEditors: ForwardCompatibleArray(EditorId),
   remoteOpenTargets: Schema.optionalKey(ForwardCompatibleArray(RemoteOpenTarget)),
   /** Hints only; verify each address answers as this environment. */

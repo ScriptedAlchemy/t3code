@@ -23067,5 +23067,12 @@
   "5fa3e146fc9bf087": "Den här anslutningen kan inte godkänna eller avslå begäran.",
   "be748ff005091ead": "Svaret accepterades inte. Begäran kan ha ändrats.",
   "6000065dab7815ee": "Kontrollera status",
-  "a223243989b0ce86": "Skicka svaret igen"
+  "a223243989b0ce86": "Skicka svaret igen",
+  "0a4087a49999bc9d": "Inbyggd chatt",
+  "e924b08b4c9577cc": "Distributionens standard",
+  "d491007c7a99a079": "Distributionens standard (inte deklarerad av den här servern)",
+  "bd08a6cf3676f163": "Standardtrådtyp",
+  "a2c436fb863b9cf4": "Den typ av agenttråd som nya trådar i det här projektet startar som.",
+  "90648d1003b427dc": "Den typ av agenttråd som nya trådar startar som. Projekt kan åsidosätta den.",
+  "046e8433f80fe0e9": "Återställ standardtrådtyp"
 }

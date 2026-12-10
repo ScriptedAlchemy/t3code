@@ -1090,6 +1090,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           const sink = yield* EventSink.EventSinkV2;
           return Layer.mock(ThreadManagementService.ThreadManagementService)({
             ensureLegacyTranscript: () => Effect.void,
+            hasReceipt: () => Effect.succeed(false),
             dispatch: (command) => {
               if (command.type === "message.dispatch") {
                 const providerInstanceId = ProviderInstanceId.make(CODEX_PROVIDER);
@@ -1383,7 +1384,11 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(DomainCommit.DomainCommit)({}),
-        Layer.mock(FeatureRuntime.FeatureRuntime)({ catalog: [], tools: [] }),
+        Layer.mock(FeatureRuntime.FeatureRuntime)({
+          catalog: [],
+          tools: [],
+          distributionThreadPolicyDefault: undefined,
+        }),
         Layer.mock(FeedbackStore.FeedbackStore)({}),
         Layer.mock(SecretResolver.SecretResolver)({}),
         Layer.mock(GuestShareService.GuestShareService)({}),

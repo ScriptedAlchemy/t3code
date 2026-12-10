@@ -24859,5 +24859,12 @@
   "5fa3e146fc9bf087": "To połączenie nie pozwala zatwierdzić ani odrzucić tej prośby.",
   "be748ff005091ead": "Odpowiedź nie została przyjęta. Prośba mogła się zmienić.",
   "6000065dab7815ee": "Sprawdź stan",
-  "a223243989b0ce86": "Wyślij odpowiedź ponownie"
+  "a223243989b0ce86": "Wyślij odpowiedź ponownie",
+  "0a4087a49999bc9d": "Wbudowany czat",
+  "e924b08b4c9577cc": "Domyślna dystrybucji",
+  "d491007c7a99a079": "Domyślna dystrybucji (nie zadeklarowana przez ten serwer)",
+  "bd08a6cf3676f163": "Domyślny typ wątku",
+  "a2c436fb863b9cf4": "Rodzaj wątku agenta, od którego zaczynają się nowe wątki w tym projekcie.",
+  "90648d1003b427dc": "Rodzaj wątku agenta, od którego zaczynają się nowe wątki. Projekty mogą go zastąpić.",
+  "046e8433f80fe0e9": "Zresetuj domyślny typ wątku"
 }
