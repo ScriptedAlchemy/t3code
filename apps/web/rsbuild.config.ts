@@ -6,7 +6,16 @@ import { rspack as gtCompiler } from "@generaltranslation/compiler";
 import { tanstackRouter } from "@tanstack/router-plugin/rspack";
 import { featureClientShareKeys, featureShareConfig } from "@t3tools/plugin-api/feature-sharing";
 import { providerClientShareKeys, providerShareConfig } from "@t3tools/plugin-api/sharing";
-import { uiClientShareKeys, uiShareConfig } from "@t3tools/plugin-api/ui-sharing";
+import {
+  makeUiHostContextShares,
+  uiClientShareKeys,
+  uiHostContextShareKeys,
+  uiShareConfig,
+} from "@t3tools/plugin-api/ui-sharing";
+import reactRouterPackageJson from "@tanstack/react-router/package.json" with { type: "json" };
+import * as ReactRouter from "@tanstack/react-router";
+import * as GtReact from "gt-react";
+import webPackageJson from "./package.json" with { type: "json" };
 
 import {
   pluginPdfjsGlobRealPath,
@@ -37,25 +46,51 @@ const providerShareConfigs = Object.fromEntries(
 const uiShareConfigs = Object.fromEntries(
   uiClientShareKeys.map((key) => [key, uiShareConfig(key)]),
 );
+const gtReactVersion = webPackageJson.dependencies["gt-react"]!;
+if (!/^\d+\.\d+\.\d+([-+][0-9A-Za-z.-]+)?$/.test(gtReactVersion))
+  throw new Error(`gt-react must be pinned to an exact version, found '${gtReactVersion}'.`);
+const uiHostContextShares = makeUiHostContextShares(
+  {
+    "@tanstack/react-router": ReactRouter,
+    "gt-react": GtReact,
+  },
+  {
+    reactRouter: reactRouterPackageJson.version,
+    gtReact: gtReactVersion,
+  },
+);
 const featureShareConfigs = Object.fromEntries(
   featureClientShareKeys.map((key) => [key, featureShareConfig(key)]),
 );
 const hostShared = Object.fromEntries(
-  [...new Set([...providerClientShareKeys, ...uiClientShareKeys, ...featureClientShareKeys])].map(
-    (key) => {
-      const providerConfig = providerShareConfigs[key as keyof typeof providerShareConfigs];
-      const uiConfig = uiShareConfigs[key as keyof typeof uiShareConfigs];
-      const featureConfig = featureShareConfigs[key as keyof typeof featureShareConfigs];
-      const configs = [providerConfig, uiConfig, featureConfig].filter(
-        (config): config is NonNullable<typeof config> => config !== undefined,
-      );
-      if (configs.some((config) => JSON.stringify(config) !== JSON.stringify(configs[0]))) {
-        throw new Error(`Federation share config mismatch for ${key}`);
-      }
-      const config = providerConfig ?? uiConfig ?? featureConfig!;
-      return [key, { ...config, version: config.requiredVersion || "0.0.0" }];
-    },
-  ),
+  [
+    ...new Set([
+      ...providerClientShareKeys,
+      ...uiClientShareKeys,
+      ...uiHostContextShareKeys,
+      ...featureClientShareKeys,
+    ]),
+  ].map((key) => {
+    const providerConfig = providerShareConfigs[key as keyof typeof providerShareConfigs];
+    const uiConfig = uiShareConfigs[key as keyof typeof uiShareConfigs];
+    const uiContextShare = uiHostContextShares[key as keyof typeof uiHostContextShares];
+    const featureConfig = featureShareConfigs[key as keyof typeof featureShareConfigs];
+    const uiContextConfig = uiContextShare?.shareConfig;
+    const configs = [providerConfig, uiConfig, uiContextConfig, featureConfig].filter(
+      (config): config is NonNullable<typeof config> => config !== undefined,
+    );
+    if (configs.some((config) => JSON.stringify(config) !== JSON.stringify(configs[0]))) {
+      throw new Error(`Federation share config mismatch for ${key}`);
+    }
+    const config = providerConfig ?? uiConfig ?? uiContextConfig ?? featureConfig!;
+    return [
+      key,
+      {
+        ...config,
+        version: uiContextShare?.version ?? (config.requiredVersion || "0.0.0"),
+      },
+    ];
+  }),
 );
 
 export default defineConfig(({ command }) => {
