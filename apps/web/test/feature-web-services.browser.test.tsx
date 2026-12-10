@@ -21,6 +21,10 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { HostViewSurface } from "~/components/plugins/HostViewSurface";
+import { WorkspaceResourceView } from "~/components/plugins/WorkspaceResourceView";
+import { WorkspaceHostContext } from "~/components/plugins/workspaceHostContext";
+import { createWorkspaceObservationOwner } from "~/components/plugins/workspaceObservations";
+import { AttachmentFilePreview } from "~/components/files/AttachmentFilePreview";
 import { PluginPageSurface } from "~/components/plugins/PluginPageSurface";
 import { SettingsScopeProvider } from "~/components/settings/SettingsScopeContext";
 import { initializeFederatedFeaturePlugins } from "~/federation/featurePlugins";
@@ -108,9 +112,9 @@ function ScopedViews({
     <I18nProvider>
       <AppAtomRegistryProvider>
         <HostViewSurface
-          surface="file.preview"
+          surface="timeline.message"
           scope={scope}
-          data={{ path: "README.md", text: "Host preview", initialLine: null }}
+          data={{ messageId: "host", role: "assistant", text: "Host preview", streaming: false }}
         >
           <span data-testid="host-only-preview">Host preview</span>
         </HostViewSurface>
@@ -142,6 +146,62 @@ function ScopedViews({
     </I18nProvider>
   );
 }
+
+it("invokes a thread service from workspace and attachment previews owned by that thread", async () => {
+  resetEvents();
+  createTestFederationHost();
+  const release = webServiceViewsRelease(CONSUMER_ENTRY);
+  const installed = await initializeFederatedFeaturePlugins(undefined, {
+    format: 1,
+    plugins: [
+      { enabled: true, release: webServiceProviderRelease(PROVIDER_ENTRY) },
+      { enabled: true, release },
+    ],
+  });
+  using _plugins = { [Symbol.dispose]: () => installed.dispose() };
+  const thread = threadWithHistory("file-service-owner", 1);
+  using _environment = installFakeEnvironment([thread]);
+  using _file = answerRpc(WS_METHODS.projectsReadFile, (_input) =>
+    Effect.succeed({
+      relativePath: "workspace.txt",
+      contents: "workspace",
+      byteLength: 9,
+      truncated: false,
+    }),
+  );
+  const threadRef = { environmentId: ENVIRONMENT_ID, threadId: thread.id };
+  const scope = { ...threadRef, projectId: PROJECT_ID };
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <WorkspaceHostContext
+        value={{
+          scope,
+          connection: null,
+          captures: createWorkspaceObservationOwner(scope),
+          canCapture: false,
+          canReadFiles: true,
+          canReadScreens: false,
+          resourceAllowed: () => true,
+        }}
+      >
+        <WorkspaceResourceView resource={{ kind: "file", ...threadRef, path: "workspace.txt" }} />
+      </WorkspaceHostContext>
+      <AttachmentFilePreview
+        name="attachment.txt"
+        mimeType="text/plain"
+        sizeBytes={10}
+        file={new Blob(["attachment"])}
+        threadRef={threadRef}
+      />
+    </AppAtomRegistryProvider>,
+  );
+  for (const name of ["workspace.txt", "attachment.txt"]) {
+    await screen.getByTestId(`scoped-service-${name}`).click();
+    await expect
+      .element(screen.getByTestId(`scoped-feature-status-${name}`))
+      .toHaveTextContent(`Web: ${name} (${thread.id})`);
+  }
+});
 
 it("gives emitted views and pages scoped clients, leases shared services, and revokes removed views without borrowing a device-settings environment", async () => {
   resetEvents();

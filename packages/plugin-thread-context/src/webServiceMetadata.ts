@@ -121,6 +121,7 @@ export function webServiceViewsRelease(webEntry: string): FeaturePluginRelease {
     operations: [{ localId: "thread-context", version: "1", scope: "thread", access: "read" }],
     contributions: [
       { localId: "view", kind: "view.contribution", surface: "timeline.actions", order: 0 },
+      { localId: "file", kind: "view.contribution", surface: "file.preview", order: 0 },
       { localId: "page", kind: "navigation.page", title: "Scoped feature page", order: 0 },
       { localId: "settings", kind: "settings.page", title: "Scoped feature settings", order: 0 },
     ],

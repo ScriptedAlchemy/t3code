@@ -44,6 +44,7 @@ import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipb
 import { useClientSettings } from "~/hooks/useSettings";
 import { useFileContextMenu } from "~/fileContextMenu";
 import { cn } from "~/lib/utils";
+import { useQuietThreadShell } from "~/state/entities";
 
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { localFileUrl } from "./archiveImageUrl";
@@ -141,6 +142,7 @@ export function AttachmentFilePreview(props: {
   actionsTarget?: HTMLElement | null | undefined;
 }) {
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(props.asset?.environmentId ?? null));
+  const owningThread = useQuietThreadShell(props.threadRef ?? null);
   const isLocalFile = !!props.file || isClientHost;
   const embedded = props.actionsTarget !== undefined;
   const kind = filePreviewKind(props);
@@ -420,7 +422,11 @@ export function AttachmentFilePreview(props: {
         name={props.name}
         text={content.text}
         wordWrap={wordWrap}
-        viewScope={props.threadRef ?? { environmentId: props.asset?.environmentId ?? null }}
+        viewScope={
+          props.threadRef
+            ? { ...props.threadRef, projectId: owningThread?.projectId ?? null }
+            : { environmentId: props.asset?.environmentId ?? null }
+        }
       />
     )
   ) : kind === "archive" || kind === "sqlite" ? (
