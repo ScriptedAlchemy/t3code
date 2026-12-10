@@ -10,6 +10,7 @@ import { FeaturePluginRelease } from "./featureRelease.ts";
 import {
   validateFeatureDomainImplementation,
   type FeatureDomainImplementation,
+  type FeatureDomainSnapshot,
 } from "./featureDomain.ts";
 import {
   validateFeatureStateImplementation,
@@ -22,12 +23,22 @@ export interface FeatureThreadContext extends PluginOperationScope {
   readonly threadTitle: string;
 }
 
+export class FeatureDomainReadError extends Schema.TaggedError<
+  FeatureDomainReadError,
+  { readonly brand: unique symbol }
+>()("FeatureDomainReadError", {
+  reason: Schema.Literals(["unavailable", "incompatible", "internal"]),
+}) {}
+
 export class FeatureInvocation extends Context.Service<
   FeatureInvocation,
   {
     readonly scope: PluginOperationScope;
     readonly principal: { readonly sessionId: string };
     readonly readThreadContext: Effect.Effect<FeatureThreadContext>;
+    readonly readDomainSnapshot: (
+      domainId: string,
+    ) => Effect.Effect<FeatureDomainSnapshot, FeatureDomainReadError>;
   }
 >()("@t3tools/plugin-api/featureServer/FeatureInvocation") {}
 
@@ -40,7 +51,9 @@ export interface FeatureOperationHandler {
 
 export function implementFeatureOperation<Input, Output, Error>(
   definition: FeatureOperation<Input, Output, Error>,
-  handle: (input: Input) => Effect.Effect<Output, Error, FeatureInvocation | Scope.Scope>,
+  handle: (
+    input: Input,
+  ) => Effect.Effect<Output, Error | FeatureDomainReadError, FeatureInvocation | Scope.Scope>,
 ): FeatureOperationHandler {
   return Object.freeze({
     definition,

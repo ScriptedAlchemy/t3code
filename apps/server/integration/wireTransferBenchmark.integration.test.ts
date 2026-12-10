@@ -1383,7 +1383,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
         Layer.mock(SecretRequests.SecretRequests)({}),
         Layer.mock(DomainCommit.DomainCommit)({}),
-        Layer.mock(FeatureRuntime.FeatureRuntime)({ catalog: [] }),
+        Layer.mock(FeatureRuntime.FeatureRuntime)({ catalog: [], tools: [] }),
         Layer.mock(FeedbackStore.FeedbackStore)({}),
         Layer.mock(SecretResolver.SecretResolver)({}),
         Layer.mock(GuestShareService.GuestShareService)({}),

@@ -26,11 +26,19 @@
     "./transaction-server": {
       "types": "./src/transactionServer.ts",
       "import": "./src/transactionServer.ts"
+    },
+    "./scoring-metadata": {
+      "types": "./src/scoringMetadata.ts",
+      "import": "./src/scoringMetadata.ts"
+    },
+    "./scoring-server": {
+      "types": "./src/scoringServer.ts",
+      "import": "./src/scoringServer.ts"
     }
   },
   "scripts": {
     "typecheck": "effect-tsgo tsrs --noEmit",
-    "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts && rslib build --config rslib.transaction-node.config.ts && rslib build --config rslib.transaction-web.config.ts",
+    "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts && rslib build --config rslib.transaction-node.config.ts && rslib build --config rslib.transaction-web.config.ts && rslib build --config rslib.scoring-node.config.ts && rslib build --config rslib.scoring-web.config.ts",
     "serve:federation": "node scripts/serve-federation.ts"
   },
   "dependencies": {

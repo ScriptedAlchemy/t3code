@@ -21,6 +21,7 @@ export const stageFeatureFederation = Effect.fn("stageFeatureFederation")(functi
   for (const [artifact, name] of [
     ["web", "thread-context"],
     ["transaction-web", "transaction-fixture"],
+    ["scoring-web", "result-scoring-fixture"],
   ] as const) {
     const source = path.join(root, "packages/plugin-thread-context/dist/federation", artifact);
     yield* fs.stat(path.join(source, "mf-manifest.json"));

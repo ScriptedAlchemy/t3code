@@ -62,11 +62,21 @@ export function extractJsonObject(raw: string): string {
     return trimmed;
   }
 
-  let start = trimmed.indexOf("{");
+  const nextStart = (from: number) => {
+    const objectStart = trimmed.indexOf("{", from);
+    const arrayStart = trimmed.indexOf("[", from);
+    return objectStart < 0
+      ? arrayStart
+      : arrayStart < 0
+        ? objectStart
+        : Math.min(objectStart, arrayStart);
+  };
+  let start = nextStart(0);
   if (start < 0) {
     return trimmed;
   }
 
+  let closing = trimmed[start] === "{" ? "}" : "]";
   let firstObject: string | undefined;
   let depth = 0;
   let inString = false;
@@ -89,23 +99,24 @@ export function extractJsonObject(raw: string): string {
       continue;
     }
 
-    if (char === "{") {
+    if (char === "{" || char === "[") {
       depth += 1;
       continue;
     }
 
-    if (char === "}") {
+    if (char === "}" || char === "]") {
       depth -= 1;
-      if (depth === 0) {
+      if (depth === 0 && char === closing) {
         const candidate = trimmed.slice(start, index + 1);
         if (Exit.isSuccess(decodeLenientUnknown(candidate))) {
           return candidate;
         }
         firstObject ??= candidate;
-        start = trimmed.indexOf("{", index + 1);
+        start = nextStart(index + 1);
         if (start < 0) {
           break;
         }
+        closing = trimmed[start] === "{" ? "}" : "]";
         index = start - 1;
       }
     }

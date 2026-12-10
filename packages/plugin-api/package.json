@@ -62,6 +62,14 @@
     "./feature-sharing": {
       "types": "./src/featureSharing.ts",
       "import": "./src/featureSharing.ts"
+    },
+    "./feature-generation": {
+      "types": "./src/featureGeneration.ts",
+      "import": "./src/featureGeneration.ts"
+    },
+    "./feature-finalization": {
+      "types": "./src/featureFinalization.ts",
+      "import": "./src/featureFinalization.ts"
     }
   },
   "scripts": {

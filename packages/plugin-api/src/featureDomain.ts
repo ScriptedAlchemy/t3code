@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
 import { FeatureStateJson } from "./featureState.ts";
+import type { FeatureGeneration } from "./featureGeneration.ts";
 
 export const FeatureDomainIdentifier = Schema.String.check(
   Schema.isNonEmpty(),
@@ -203,7 +204,11 @@ export interface FeatureTaskDefinition<Input, Error> extends FeatureTaskDeclarat
   readonly error: Schema.Codec<Error, unknown>;
   readonly run: (
     payload: Input,
-  ) => Effect.Effect<FeatureDomainPlan, Error, FeatureTaskContext | Scope.Scope>;
+  ) => Effect.Effect<
+    FeatureDomainPlan,
+    Error,
+    FeatureTaskContext | FeatureGeneration | Scope.Scope
+  >;
 }
 
 export interface FeatureTaskHandler extends FeatureTaskDeclaration {
@@ -211,7 +216,11 @@ export interface FeatureTaskHandler extends FeatureTaskDeclaration {
   readonly error: Schema.Codec<unknown, unknown>;
   readonly run: (
     payload: unknown,
-  ) => Effect.Effect<FeatureDomainPlan, unknown, FeatureTaskContext | Scope.Scope>;
+  ) => Effect.Effect<
+    FeatureDomainPlan,
+    unknown,
+    FeatureTaskContext | FeatureGeneration | Scope.Scope
+  >;
 }
 
 export function defineFeatureTask<Input, Error>(

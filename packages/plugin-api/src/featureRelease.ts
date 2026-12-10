@@ -4,6 +4,7 @@ import * as Schema from "effect/Schema";
 import { ProviderPluginRelease } from "./release.ts";
 import { FeatureStateDeclaration, validateFeatureStateDeclaration } from "./featureState.ts";
 import { FeatureDomainDeclaration, validateFeatureDomainDeclaration } from "./featureDomain.ts";
+import { FeatureFinalizationDeclaration } from "./featureFinalization.ts";
 import {
   UiContributionDeclaration,
   decodeUiPluginSelection,
@@ -12,8 +13,21 @@ import {
 
 export const FEATURE_PLUGIN_API_VERSION = "1";
 
+export const FeatureToolDeclaration = Schema.Struct({
+  localId: PluginOperationDeclaration.fields.localId.check(Schema.isMaxLength(32)),
+  operationId: PluginOperationDeclaration.fields.localId,
+  title: Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxLength(128)),
+  description: Schema.String.check(
+    Schema.isNonEmpty(),
+    Schema.isTrimmed(),
+    Schema.isMaxLength(1024),
+  ),
+  access: Schema.Literal("read"),
+});
+export type FeatureToolDeclaration = typeof FeatureToolDeclaration.Type;
+
 export const FeaturePluginRelease = Schema.Struct({
-  format: Schema.Literals([1, 2, 3]),
+  format: Schema.Literals([1, 2, 3, 4]),
   pluginId: ProviderPluginRelease.fields.pluginId,
   releaseId: ProviderPluginRelease.fields.releaseId,
   hostApiVersion: ProviderPluginRelease.fields.hostApiVersion,
@@ -25,6 +39,12 @@ export const FeaturePluginRelease = Schema.Struct({
   state: Schema.optionalKey(FeatureStateDeclaration),
   domains: Schema.optionalKey(
     Schema.NonEmptyArray(FeatureDomainDeclaration).check(Schema.isMaxLength(32)),
+  ),
+  tools: Schema.optionalKey(
+    Schema.NonEmptyArray(FeatureToolDeclaration).check(Schema.isMaxLength(32)),
+  ),
+  finalizations: Schema.optionalKey(
+    Schema.NonEmptyArray(FeatureFinalizationDeclaration).check(Schema.isMaxLength(32)),
   ),
 });
 export type FeaturePluginRelease = typeof FeaturePluginRelease.Type;
@@ -79,12 +99,40 @@ export function decodeFeaturePluginSelection(input: unknown): FeaturePluginSelec
 }
 
 export function validateFeatureReleaseState(release: FeaturePluginRelease): void {
-  if (release.format === 3) {
-    if (release.domains === undefined || release.domains.length === 0) {
+  if (release.finalizations !== undefined) {
+    if (release.format !== 4) throw new Error("Feature finalizations require manifest format 4.");
+    const ids = new Set<string>();
+    for (const finalization of release.finalizations) {
+      const domain = release.domains?.find((entry) => entry.localId === finalization.domainId);
+      const task = domain?.tasks.find((entry) => entry.localId === finalization.taskId);
+      if (
+        ids.has(finalization.localId) ||
+        task === undefined ||
+        task.version !== finalization.taskVersion ||
+        new Set(finalization.statuses).size !== finalization.statuses.length
+      ) {
+        throw new Error("A feature finalization declares a duplicate or unavailable task.");
+      }
+      ids.add(finalization.localId);
+    }
+  }
+  if (release.tools !== undefined) {
+    if (release.format !== 4) throw new Error("Feature tools require manifest format 4.");
+    const ids = new Set<string>();
+    for (const tool of release.tools) {
+      const operation = release.operations.find((entry) => entry.localId === tool.operationId);
+      if (ids.has(tool.localId) || operation === undefined || operation.access !== tool.access) {
+        throw new Error("A feature tool declares a duplicate or unavailable operation.");
+      }
+      ids.add(tool.localId);
+    }
+  }
+  if (release.format === 3 || release.format === 4) {
+    if (release.format === 3 && (release.domains === undefined || release.domains.length === 0)) {
       throw new Error("Feature release format 3 requires domain declarations.");
     }
     const ids = new Set<string>();
-    for (const domain of release.domains) {
+    for (const domain of release.domains ?? []) {
       validateFeatureDomainDeclaration(domain);
       if (ids.has(domain.localId)) throw new Error("A feature release declares a domain twice.");
       ids.add(domain.localId);
