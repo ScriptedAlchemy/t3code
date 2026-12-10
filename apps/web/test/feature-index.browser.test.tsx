@@ -1,4 +1,3 @@
-import { createInstance } from "@module-federation/runtime";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   WS_METHODS,
@@ -31,7 +30,6 @@ import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { initializeFederatedFeaturePlugins } from "~/federation/featurePlugins";
-import { uiClientShares } from "~/federation/uiShares";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
 import {
@@ -41,6 +39,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "./fakeEnvironment";
+import { createTestFederationHost } from "./federationHost";
 import { act, render } from "./render";
 
 vi.mock("../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -56,14 +55,12 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   trackRpcRequestSent: () => {},
 }));
 
-async function loadFixture(release: UiPluginRelease, index: number) {
-  const name = `index_browser_remote_${index}`;
-  const runtime = createInstance({
-    name: `index_browser_host_${index}`,
-    remotes: [{ name, entry: new URL(release.artifacts.web.entry, window.location.href).href }],
-    shared: uiClientShares,
-    shareStrategy: "loaded-first",
-  });
+async function loadFixture(release: UiPluginRelease) {
+  const name = "index_browser_remote";
+  const runtime = createTestFederationHost();
+  runtime.registerRemotes([
+    { name, entry: new URL(release.artifacts.web.entry, window.location.href).href },
+  ]);
   return runtime.loadRemote<{ readonly uiPlugin: UiPlugin }>(
     `${name}/${release.artifacts.web.expose.slice(2)}`,
   );

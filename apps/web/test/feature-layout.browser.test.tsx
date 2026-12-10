@@ -18,6 +18,7 @@ import {
   threadWithHistory,
   type FakeDriver,
 } from "./fakeEnvironment";
+import { createTestFederationHost } from "./federationHost";
 import { render } from "./render";
 
 vi.mock("../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
@@ -36,6 +37,7 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
 
 // A separate module gives this unavailable-server scenario its own connection runtime/session.
 it("keeps all federated composer controls separate when the feature backend is unavailable", async () => {
+  createTestFederationHost();
   const previousViewport = { width: window.innerWidth, height: window.innerHeight };
   await page.viewport(1100, 780);
   await using _viewport = {
