@@ -7,20 +7,40 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  CheckpointId,
+  MessageId,
+  NodeId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
+  ProviderSessionId,
+  ProviderTurnId,
+  RunAttemptId,
+  RunId,
+  RuntimeRequestId,
+  ThreadId,
+  type OrchestrationV2ProviderThread,
   type ProviderInstanceConfig,
 } from "@t3tools/contracts";
 import type { ProviderOwnership, ProviderPluginRelease } from "@t3tools/plugin-api/release";
+import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
+import {
+  FIXTURE_PROVIDER_EVIDENCE_PREFIX,
+  FixtureProviderEvidence,
+} from "@t3tools/provider-fixture/conformance-evidence";
 import { fixtureRelease } from "@t3tools/provider-fixture/release";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
 import { serveFixtureArtifacts } from "../../../packages/provider-fixture/scripts/artifacts.ts";
 import * as ServerSecretStore from "../src/auth/ServerSecretStore.ts";
@@ -68,6 +88,436 @@ const settingsLayer = (baseDir: string) =>
     Layer.provideMerge(Layer.fresh(SqlitePersistence.layerMemory)),
     Layer.provideMerge(Layer.fresh(ServerConfig.layerTest(process.cwd(), baseDir))),
   );
+
+const isOpenSessionError = Schema.is(ProviderAdapter.ProviderAdapterOpenSessionError);
+const isCapabilitiesError = Schema.is(ProviderAdapter.ProviderAdapterCapabilitiesError);
+const decodeEvidence = Schema.decodeUnknownEffect(FixtureProviderEvidence);
+const runtimePolicy = {
+  runtimeMode: "approval-required",
+  interactionMode: "default",
+  cwd: "/fixture",
+} as const;
+const conformanceThreadId = ThreadId.make("fixture-conformance-thread");
+const sessionInput = (providerInstanceId: ProviderInstanceId, session: string) => ({
+  threadId: conformanceThreadId,
+  providerSessionId: ProviderSessionId.make(session),
+  modelSelection: { instanceId: providerInstanceId, model: "saved-model" },
+  runtimePolicy,
+});
+const turnInput = (
+  providerThread: OrchestrationV2ProviderThread,
+  ordinal: number,
+  text: string,
+): ProviderAdapter.ProviderAdapterV2TurnInput => {
+  const modelSelection = { instanceId: providerThread.providerInstanceId, model: "saved-model" };
+  const now = providerThread.createdAt;
+  const key = `${providerThread.providerInstanceId}:${providerThread.providerSessionId}:${ordinal}`;
+  return {
+    appThread: {
+      id: conformanceThreadId,
+      projectId: ProjectId.make("fixture-conformance-project"),
+      title: "Fixture conformance",
+      createdBy: "user",
+      creationSource: "web",
+      providerInstanceId: providerThread.providerInstanceId,
+      modelSelection,
+      runtimeMode: runtimePolicy.runtimeMode,
+      interactionMode: runtimePolicy.interactionMode,
+      branch: null,
+      worktreePath: null,
+      activeProviderThreadId: providerThread.id,
+      lineage: {
+        parentThreadId: null,
+        relationshipToParent: null,
+        rootThreadId: conformanceThreadId,
+      },
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+      archivedAt: null,
+      deletedAt: null,
+      settledOverride: null,
+      settledAt: null,
+      lastVisitedAt: null,
+    },
+    threadId: conformanceThreadId,
+    runId: RunId.make(`run:${key}`),
+    runOrdinal: ordinal,
+    providerTurnOrdinal: ordinal,
+    attemptId: RunAttemptId.make(`attempt:${key}`),
+    rootNodeId: NodeId.make(`node:${key}`),
+    providerThread,
+    message: {
+      messageId: MessageId.make(`message:${key}`),
+      text,
+      attachments: [],
+      createdBy: "user",
+      creationSource: "web",
+    },
+    modelSelection,
+    runtimePolicy,
+    appContext: [
+      { key: "fixture-note", text: `Context for ${key}.`, updatedAt: DateTime.formatIso(now) },
+    ],
+  };
+};
+const readUntil = (
+  session: ProviderAdapter.ProviderAdapterV2SessionRuntime,
+  predicate: (event: ProviderAdapter.ProviderAdapterV2Event) => boolean,
+) => Stream.runCollect(session.events.pipe(Stream.takeUntil(predicate)));
+const evidenceFrom = Effect.fn("checkProviderFederation.evidence")(function* (
+  events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+) {
+  const message = events.find((event) => event.type === "message.updated")?.message;
+  if (message === undefined || !message.text.startsWith(FIXTURE_PROVIDER_EVIDENCE_PREFIX))
+    return yield* new ProviderFederationCheckError({
+      detail: "The remote emitted no conformance evidence.",
+    });
+  yield* assert(() => {
+    const item = events.find((event) => event.type === "turn_item.updated")?.turnItem;
+    NodeAssert.equal(item?.type, "assistant_message");
+    if (item?.type === "assistant_message") {
+      NodeAssert.equal(item.messageId, message.id);
+      NodeAssert.equal(item.text, message.text);
+      NodeAssert.equal(item.streaming, false);
+    }
+    NodeAssert.equal(
+      events.find((event) => event.type === "node.updated")?.node.id,
+      message.nodeId,
+    );
+  }, "The remote did not emit matching assistant transcript records.");
+  return yield* decodeEvidence(message.text.slice(FIXTURE_PROVIDER_EVIDENCE_PREFIX.length)).pipe(
+    Effect.mapError(
+      (cause) => new ProviderFederationCheckError({ detail: "Invalid remote evidence.", cause }),
+    ),
+  );
+});
+const assertTerminal = (
+  events: ReadonlyArray<ProviderAdapter.ProviderAdapterV2Event>,
+  turnId: ProviderTurnId,
+  status: "completed" | "interrupted",
+) =>
+  assert(() => {
+    const terminals = events.filter((event) => event.type === "turn.terminal");
+    NodeAssert.equal(terminals.length, 1);
+    NodeAssert.equal(terminals[0]?.providerTurnId, turnId);
+    NodeAssert.equal(terminals[0]?.status, status);
+    const settled = events.find(
+      (event) => event.type === "provider_turn.updated" && event.providerTurn.status === status,
+    );
+    NodeAssert.equal(
+      settled?.type === "provider_turn.updated" ? settled.providerTurn.id : undefined,
+      turnId,
+    );
+  }, "The remote did not settle exactly the selected provider turn.");
+
+const checkConformance = Effect.fn("checkProviderFederation.conformance")(function* (
+  drivers: ReadonlyArray<
+    Omit<typeof import("@t3tools/provider-fixture/server").FixtureDriver, "usage">
+  >,
+) {
+  const otherInstanceId = ProviderInstanceId.make("federation_fixture_other");
+  const referenceInstanceId = ProviderInstanceId.make("federation_fixture_reference");
+  const nearMatchInstanceId = ProviderInstanceId.make("federation_fixture_near_match");
+  const configured = (endpoint: string): ProviderInstanceConfig => ({
+    ...savedAccount,
+    config: { endpoint, model: "saved-model", note: "Deterministic conformance." },
+  });
+  const { registry } = yield* makeProviderInstanceRegistry<ProviderHost.ProviderHost>({
+    drivers,
+    configMap: {
+      [instanceId]: configured("fixture://conformance"),
+      [otherInstanceId]: configured("fixture://conformance"),
+      [referenceInstanceId]: configured("fixture://reference"),
+      [nearMatchInstanceId]: configured("fixture://conformance/"),
+    },
+  });
+  const primary = yield* registry.getInstance(instanceId);
+  const other = yield* registry.getInstance(otherInstanceId);
+  if (primary === undefined || other === undefined)
+    return yield* new ProviderFederationCheckError({
+      detail: "The conformance instances are unavailable.",
+    });
+  for (const id of [referenceInstanceId, nearMatchInstanceId]) {
+    const catalogOnly = yield* registry.getInstance(id);
+    if (catalogOnly === undefined)
+      return yield* new ProviderFederationCheckError({
+        detail: "The catalog-only fixture is unavailable.",
+      });
+    const error = yield* catalogOnly.orchestrationAdapter
+      .openSession(sessionInput(id, `catalog:${id}`))
+      .pipe(Effect.flip);
+    yield* assert(
+      () => NodeAssert.ok(isOpenSessionError(error)),
+      "A non-conformance endpoint unexpectedly opened a session.",
+    );
+  }
+  const adapter = primary.orchestrationAdapter;
+  const advertised = yield* adapter.getCapabilities();
+  yield* assert(() => {
+    NodeAssert.equal(advertised.turns.supportsActiveSteering, true);
+    NodeAssert.equal(advertised.turns.supportsInterrupt, true);
+    NodeAssert.equal(advertised.threads.canForkThread, false);
+    NodeAssert.equal(advertised.threads.canRollbackThread, false);
+    NodeAssert.equal(advertised.tools.supportsMcpTools, false);
+  }, "The remote advertised capabilities outside its deterministic lifecycle.");
+  const open = Effect.fn("checkProviderFederation.open")(function* (
+    target: ProviderAdapter.ProviderAdapterV2["Service"],
+    id: string,
+  ) {
+    const input = sessionInput(target.instanceId, id);
+    const session = yield* target.openSession(input);
+    const providerThread = yield* session.ensureThread(input);
+    return { session, providerThread };
+  });
+  const first = yield* open(adapter, "fixture-session-one");
+  const sibling = yield* open(adapter, "fixture-session-two");
+  const separate = yield* open(other.orchestrationAdapter, "fixture-session-other");
+
+  const ordinary = turnInput(
+    first.providerThread,
+    1,
+    "Earlier context quotes [fixture:hold].\n\nUser message:\nComplete normally.",
+  );
+  yield* first.session.startTurn(ordinary);
+  const completed = yield* readUntil(first.session, (event) => event.type === "turn.terminal");
+  const initial = yield* evidenceFrom(completed);
+  const running = completed.find(
+    (event) => event.type === "provider_turn.updated" && event.providerTurn.status === "running",
+  );
+  yield* assert(() => {
+    NodeAssert.ok(running?.type === "provider_turn.updated");
+    NodeAssert.deepStrictEqual(initial, {
+      phase: "start",
+      instanceId,
+      sessionId: first.session.providerSessionId,
+      threadId: ordinary.threadId,
+      runId: ordinary.runId,
+      providerTurnId: running.providerTurn.id,
+      messageId: ordinary.message.messageId,
+      messageText: ordinary.message.text,
+      appContext: ordinary.appContext,
+    });
+  }, "The emitted adapter did not observe the original prompt and context on its running turn.");
+  yield* assertTerminal(completed, initial.providerTurnId, "completed");
+
+  const held = turnInput(first.providerThread, 2, "Wait for steering. [fixture:hold]");
+  const siblingTurn = turnInput(sibling.providerThread, 1, "Independent session. [fixture:hold]");
+  const separateTurn = turnInput(separate.providerThread, 1, "Independent account. [fixture:hold]");
+  const heldEvidence = [];
+  const nativeTurns = new Map<ProviderTurnId, string>();
+  for (const [opened, turn] of [
+    [first, held],
+    [sibling, siblingTurn],
+    [separate, separateTurn],
+  ] as const) {
+    yield* opened.session.startTurn(turn);
+    const started = yield* readUntil(opened.session, (event) => event.type === "message.updated");
+    const evidence = yield* evidenceFrom(started);
+    heldEvidence.push(evidence);
+    const running = started.find((event) => event.type === "provider_turn.updated")?.providerTurn;
+    const nativeTurnId = running?.nativeTurnRef?.nativeId;
+    if (running === undefined || nativeTurnId == null)
+      return yield* new ProviderFederationCheckError({
+        detail: "The running fixture turn omitted its native identity.",
+      });
+    nativeTurns.set(running.id, nativeTurnId);
+    yield* assert(() => {
+      NodeAssert.equal(evidence.sessionId, opened.session.providerSessionId);
+      NodeAssert.equal(evidence.instanceId, opened.session.instanceId);
+      NodeAssert.equal(evidence.runId, turn.runId);
+      NodeAssert.equal(
+        started.some((event) => event.type === "turn.terminal"),
+        false,
+      );
+    }, "Conformance sessions or accounts shared execution state.");
+  }
+  const [heldReply, siblingReply, separateReply] = heldEvidence;
+  if (heldReply === undefined || siblingReply === undefined || separateReply === undefined)
+    return yield* new ProviderFederationCheckError({ detail: "A held turn produced no evidence." });
+  const steer = (text: string, suffix: string): ProviderAdapter.ProviderAdapterV2SteerInput => ({
+    threadId: held.threadId,
+    runId: held.runId,
+    providerThread: first.providerThread,
+    providerTurnId: heldReply.providerTurnId,
+    message: { ...held.message, messageId: MessageId.make(`steer:${suffix}`), text },
+    appContext: [{ key: "fixture-note", text: `Updated context: ${suffix}.` }],
+  });
+  const busy = yield* first.session
+    .startTurn(turnInput(first.providerThread, 3, "Must not start."))
+    .pipe(Effect.flip);
+  const wrongRun = yield* first.session
+    .steerTurn({ ...steer("Must not steer.", "wrong"), runId: ordinary.runId })
+    .pipe(Effect.flip);
+  const crossSession = yield* sibling.session
+    .interruptTurn({
+      providerThread: first.providerThread,
+      providerTurnId: heldReply.providerTurnId,
+    })
+    .pipe(Effect.flip);
+  const crossInstance = yield* separate.session
+    .readThreadSnapshot({ providerThread: first.providerThread })
+    .pipe(Effect.flip);
+  yield* assert(() => {
+    NodeAssert.equal(busy._tag, "ProviderAdapterTurnStartError");
+    NodeAssert.equal(wrongRun._tag, "ProviderAdapterSteerDeclinedError");
+    NodeAssert.equal(crossSession._tag, "ProviderAdapterInterruptError");
+    NodeAssert.equal(crossInstance._tag, "ProviderAdapterReadThreadSnapshotError");
+  }, "A busy, stale, or foreign session operation was accepted.");
+
+  const continued = steer(
+    "Earlier context quotes [fixture:complete].\n\nUser message:\nKeep waiting.",
+    "continue",
+  );
+  yield* first.session.steerTurn(continued);
+  const steered = yield* readUntil(first.session, (event) => event.type === "steer.updated");
+  const steerEvidence = yield* evidenceFrom(steered);
+  const activeSnapshot = yield* first.session.readThreadSnapshot(first);
+  yield* assert(() => {
+    NodeAssert.equal(steerEvidence.phase, "steer");
+    NodeAssert.equal(steerEvidence.messageText, continued.message.text);
+    NodeAssert.deepStrictEqual(steerEvidence.appContext, continued.appContext);
+    NodeAssert.equal(steerEvidence.runId, held.runId);
+    NodeAssert.equal(steerEvidence.providerTurnId, heldReply.providerTurnId);
+    NodeAssert.equal(
+      steered.some((event) => event.type === "turn.terminal"),
+      false,
+    );
+    NodeAssert.equal(activeSnapshot.providerThread.status, "active");
+    NodeAssert.deepStrictEqual(
+      activeSnapshot.messages
+        .filter((message) => message.role === "user")
+        .map((message) => message.text),
+      [ordinary.message.text, held.message.text, continued.message.text],
+    );
+  }, "Steering changed execution identity, lost context, or completed from a quoted control.");
+  const finish = steer("Finish this turn. [fixture:complete]", "complete");
+  yield* first.session.steerTurn(finish);
+  const steeredEnd = yield* readUntil(first.session, (event) => event.type === "turn.terminal");
+  yield* assertTerminal(steeredEnd, heldReply.providerTurnId, "completed");
+  const last = turnInput(first.providerThread, 3, "Stop this new turn. [fixture:hold]");
+  yield* first.session.startTurn(last);
+  const lastEvidence = yield* evidenceFrom(
+    yield* readUntil(first.session, (event) => event.type === "message.updated"),
+  );
+  const stale = yield* first.session
+    .interruptTurn({
+      providerThread: first.providerThread,
+      providerTurnId: heldReply.providerTurnId,
+    })
+    .pipe(Effect.flip);
+  yield* assert(
+    () => NodeAssert.equal(stale._tag, "ProviderAdapterInterruptError"),
+    "A stale Stop retargeted a newer turn.",
+  );
+  yield* first.session.interruptTurn({
+    providerThread: first.providerThread,
+    providerTurnId: lastEvidence.providerTurnId,
+  });
+  yield* assertTerminal(
+    yield* readUntil(first.session, (event) => event.type === "turn.terminal"),
+    lastEvidence.providerTurnId,
+    "interrupted",
+  );
+  yield* sibling.session.interruptTurn({
+    providerThread: sibling.providerThread,
+    providerTurnId: siblingReply.providerTurnId,
+  });
+  yield* assertTerminal(
+    yield* readUntil(sibling.session, (event) => event.type === "turn.terminal"),
+    siblingReply.providerTurnId,
+    "interrupted",
+  );
+
+  const nativeThreadId = separate.providerThread.nativeThreadRef?.nativeId;
+  const exactInterrupt = separate.session.exactInterrupt;
+  if (exactInterrupt === undefined || nativeThreadId == null)
+    return yield* new ProviderFederationCheckError({
+      detail: "The fixture omitted precise interruption.",
+    });
+  const nativeTurnId = nativeTurns.get(separateReply.providerTurnId);
+  if (nativeTurnId === undefined)
+    return yield* new ProviderFederationCheckError({
+      detail: "The fixture omitted its native turn identity.",
+    });
+  const exact = {
+    threadId: separateTurn.threadId,
+    runId: separateTurn.runId,
+    attemptId: separateTurn.attemptId,
+    providerThread: separate.providerThread,
+    providerTurnId: separateReply.providerTurnId,
+    nativeThreadId,
+    nativeTurnId,
+    isCurrent: Effect.succeed(false),
+  };
+  const canInterrupt = yield* exactInterrupt.canInterrupt(exact);
+  const lostAuthority = yield* exactInterrupt.interrupt(exact);
+  const precise = yield* exactInterrupt.interrupt({
+    ...exact,
+    isCurrent: Effect.succeed(true),
+  });
+  yield* assert(() => {
+    NodeAssert.equal(canInterrupt, true);
+    NodeAssert.equal(lostAuthority, "stale");
+    NodeAssert.equal(precise, "interrupted");
+  }, "Precise interruption did not honor the current-execution guard.");
+  yield* assertTerminal(
+    yield* readUntil(separate.session, (event) => event.type === "turn.terminal"),
+    separateReply.providerTurnId,
+    "interrupted",
+  );
+
+  const rollback = yield* first.session
+    .rollbackThread({
+      providerThread: first.providerThread,
+      target: {
+        type: "thread_start",
+        checkpointId: CheckpointId.make("fixture-checkpoint"),
+        appRunOrdinal: 0,
+      },
+      providerThreadTurns: [],
+    })
+    .pipe(Effect.flip);
+  const fork = yield* first.session
+    .forkThread({
+      sourceProviderThread: first.providerThread,
+      targetThreadId: ThreadId.make("fixture-fork"),
+    })
+    .pipe(Effect.flip);
+  const response = yield* first.session
+    .respondToRuntimeRequest({ requestId: RuntimeRequestId.make("fixture-request") })
+    .pipe(Effect.flip);
+  const snapshot = yield* first.session.readThreadSnapshot(first);
+  const ended = yield* adapter
+    .openSession(sessionInput(instanceId, "fixture-closed"))
+    .pipe(Effect.scoped);
+  const closed = yield* ended
+    .ensureThread(sessionInput(instanceId, "fixture-closed"))
+    .pipe(Effect.flip);
+  const closedEvents = yield* Effect.exit(Stream.runCollect(ended.events));
+  yield* assert(() => {
+    NodeAssert.equal(rollback._tag, "ProviderAdapterRollbackThreadError");
+    NodeAssert.equal(fork._tag, "ProviderAdapterForkThreadError");
+    NodeAssert.equal(response._tag, "ProviderAdapterRuntimeRequestResponseError");
+    NodeAssert.equal(snapshot.providerThread.status, "idle");
+    NodeAssert.deepStrictEqual(
+      snapshot.messages.filter((message) => message.role === "user").map((message) => message.text),
+      [
+        ordinary.message.text,
+        held.message.text,
+        continued.message.text,
+        finish.message.text,
+        last.message.text,
+      ],
+    );
+    NodeAssert.equal(closed._tag, "ProviderAdapterSessionStoppedError");
+    NodeAssert.ok(Exit.isFailure(closedEvents) && Cause.hasInterruptsOnly(closedEvents.cause));
+    NodeAssert.equal(first.session.canResumeAfterRestart, false);
+  }, "Unsupported operations or scope closure changed the fixture's lifecycle contract.");
+  yield* Console.log(
+    "Independent provider: opt-in sessions, exact context evidence, steering, Stop, and isolation verified.",
+  );
+});
 
 const checkRestart = Effect.fn("checkProviderFederation.restart")(function* (input: {
   readonly release: ProviderPluginRelease;
@@ -145,7 +595,13 @@ const checkRestart = Effect.fn("checkProviderFederation.restart")(function* (inp
       NodeAssert.equal(snapshot.displayName, savedAccount.displayName);
       NodeAssert.equal(maintenance.latestVersionCacheKey, host.paths.baseDir);
     }, "The real remote did not consume the restored settings and the host's ProviderHost service.");
+    const unsupported = yield* instance.orchestrationAdapter.getCapabilities().pipe(Effect.flip);
+    yield* assert(
+      () => NodeAssert.ok(isCapabilitiesError(unsupported)),
+      "The saved catalog-only account unexpectedly acquired session capabilities.",
+    );
   }
+  if (input.save) yield* checkConformance(drivers);
   return catalog.owners;
 });
 

@@ -23,7 +23,8 @@ export interface TurnItemPositionStoreV2Shape {
     readonly runId: RunId | null;
     readonly runOrdinal?: number;
     // `run_start` takes the run's unused first slot, ahead of its items, and appends once it is taken.
-    readonly placement?: "append" | "run_start";
+    // `thread_end` appends after all allocated history and keeps its position.
+    readonly placement?: "append" | "run_start" | "thread_end";
     // Keep an existing position even when it lies outside the run's range.
     readonly keepExisting?: boolean;
     readonly moveToEnd?: boolean;
@@ -45,7 +46,7 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
 
-    const allocate: TurnItemPositionStoreV2Shape["allocate"] =
+    const allocate: TurnItemPositionStoreV2["Service"]["allocate"] =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(
         function* ({
@@ -53,7 +54,7 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           turnItemId,
           runId,
           runOrdinal: suppliedRunOrdinal,
-          placement = "append",
+          placement,
           keepExisting = false,
           moveToEnd = false,
         }) {
@@ -63,16 +64,19 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           WHERE thread_id = ${threadId} AND turn_item_id = ${turnItemId}
           LIMIT 1
         `;
-          const runRows =
-            runId === null || suppliedRunOrdinal !== undefined
-              ? []
-              : yield* sql<{ readonly ordinal: number }>`
+          let runOrdinal: number | null = null;
+          if (placement !== "thread_end") {
+            runOrdinal = suppliedRunOrdinal ?? null;
+            if (suppliedRunOrdinal === undefined && runId !== null) {
+              const runRows = yield* sql<{ readonly ordinal: number }>`
                 SELECT ordinal
                 FROM orchestration_v2_projection_runs
                 WHERE thread_id = ${threadId} AND run_id = ${runId}
                 LIMIT 1
               `;
-          const runOrdinal = suppliedRunOrdinal ?? runRows[0]?.ordinal ?? null;
+              runOrdinal = runRows[0]?.ordinal ?? null;
+            }
+          }
           const lowerBound = runOrdinal === null ? 0 : runOrdinal * 1_000_000;
           const upperBound = runOrdinal === null ? 999_999 : lowerBound + 999_999;
           const nextPosition =
@@ -113,8 +117,11 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
               ${nextPosition}
             FROM orchestration_v2_turn_item_positions
             WHERE thread_id = ${threadId}
-              AND ordinal >= ${lowerBound}
-              AND ordinal <= ${upperBound}
+              ${
+                placement === "thread_end"
+                  ? sql``
+                  : sql`AND ordinal >= ${lowerBound} AND ordinal <= ${upperBound}`
+              }
             ON CONFLICT(thread_id, turn_item_id) DO NOTHING
           `;
           }
@@ -154,6 +161,11 @@ export const layer: Layer.Layer<TurnItemPositionStoreV2, never, SqlClient.SqlCli
           runId: item.runId,
           // Queued steers keep their submission order until their run starts (see Orchestrator).
           keepExisting: item.status === "pending",
+          // Policy approvals have no owning run, but a new request must follow existing history
+          // so live clients do not mistake it for an unloaded historical item.
+          ...(item.type === "system_notice" && item.policyApproval !== undefined
+            ? { placement: "thread_end" as const }
+            : {}),
           moveToEnd,
           ...(runOrdinal === undefined ? {} : { runOrdinal }),
         }).pipe(Effect.map((ordinal) => (item.ordinal === ordinal ? item : { ...item, ordinal })));

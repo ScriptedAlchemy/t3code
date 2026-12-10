@@ -7,6 +7,10 @@ import { indexRelease } from "@t3tools/plugin-index-progress/metadata";
 import { threadContextRelease } from "@t3tools/plugin-thread-context/release";
 import { transactionRelease } from "@t3tools/plugin-thread-context/transaction-metadata";
 import { scoringRelease } from "@t3tools/plugin-thread-context/scoring-metadata";
+import { contextNotesRelease } from "@t3tools/plugin-thread-context/context-notes-metadata";
+import { contextPolicyRelease } from "@t3tools/plugin-thread-context/context-policy-metadata";
+import { threadRoutingRelease } from "@t3tools/plugin-thread-context/thread-routing-metadata";
+import { threadContinuationRelease } from "@t3tools/plugin-thread-context/thread-continuation-metadata";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
 import * as Command from "effect/cli/Command";
@@ -23,6 +27,11 @@ export function featurePluginSmokeSelection(
     readonly scoringNodeEntry?: string;
     readonly index?: boolean;
     readonly indexNodeEntry?: string;
+    readonly composition?: boolean;
+    readonly contextNotesNodeEntry?: string;
+    readonly contextPolicyNodeEntry?: string;
+    readonly threadRoutingNodeEntry?: string;
+    readonly threadContinuationNodeEntry?: string;
   } = {},
 ): FeaturePluginSelection {
   const release = threadContextRelease(nodeEntry);
@@ -72,6 +81,22 @@ export function featurePluginSmokeSelection(
             },
           ]
         : []),
+      ...(options.composition
+        ? [
+            contextNotesRelease(
+              options.contextNotesNodeEntry ?? "http://127.0.0.1:3108/mf-manifest.json",
+            ),
+            contextPolicyRelease(
+              options.contextPolicyNodeEntry ?? "http://127.0.0.1:3109/mf-manifest.json",
+            ),
+            threadRoutingRelease(
+              options.threadRoutingNodeEntry ?? "http://127.0.0.1:3110/mf-manifest.json",
+            ),
+            threadContinuationRelease(
+              options.threadContinuationNodeEntry ?? "http://127.0.0.1:3111/mf-manifest.json",
+            ),
+          ].map((release) => ({ enabled: true, release }))
+        : []),
     ],
   };
 }
@@ -79,13 +104,16 @@ export function featurePluginSmokeSelection(
 const command = Command.make(
   "feature-plugin-smoke-selection",
   {
-    transaction: Flag.Boolean("transaction"),
-    scoring: Flag.Boolean("scoring"),
-    index: Flag.Boolean("index"),
+    transaction: Flag.Boolean("transaction").pipe(Flag.withDefault(false)),
+    scoring: Flag.Boolean("scoring").pipe(Flag.withDefault(false)),
+    index: Flag.Boolean("index").pipe(Flag.withDefault(false)),
+    composition: Flag.Boolean("composition").pipe(Flag.withDefault(false)),
   },
-  ({ transaction, scoring, index }) =>
+  ({ transaction, scoring, index, composition }) =>
     Console.log(
-      JSON.stringify(featurePluginSmokeSelection(undefined, { transaction, scoring, index })),
+      JSON.stringify(
+        featurePluginSmokeSelection(undefined, { transaction, scoring, index, composition }),
+      ),
     ),
 );
 

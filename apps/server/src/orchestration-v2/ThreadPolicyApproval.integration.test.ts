@@ -672,6 +672,99 @@ it.effect(
     }).pipe(Effect.provide(layerRuntime("approval-atomic")), Effect.scoped),
 );
 
+it.effect(
+  "places later routing policy approvals after prior run history and keeps status updates anchored",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* activate(
+        (input) =>
+          input.command.text === "seed"
+            ? { type: "augment", plan: plan(decodeState(input.snapshot.state).count + 1, []) }
+            : {
+                type: "needs-approval",
+                summary: "Review the later routing request.",
+                plan: plan(decodeState(input.snapshot.state).count + 1, []),
+              },
+        undefined,
+        13,
+      );
+      yield* createProject();
+      const { initialMessage: _initialMessage, ...thread } = create("approval-later-routing");
+      yield* orchestrator.dispatch(thread);
+      yield* orchestrator.dispatch(send(thread.threadId, "approval-later-routing:seed", "seed"));
+      const initial = yield* orchestrator.getThreadProjection(thread.threadId);
+      yield* settleRun(thread.threadId, initial.runs[0]!.id);
+      const getProjection = () => orchestrator.getThreadProjection(thread.threadId);
+      const before = yield* getProjection();
+      const history = before.visibleTurnItems.map(({ sourceItemId }) => sourceItemId);
+      assert.isNotEmpty(history);
+
+      yield* orchestrator.dispatch(
+        send(thread.threadId, "approval-later-routing:proposal", "review"),
+      );
+      const scope = identity(thread.threadId).scope;
+      const [approval] = yield* orchestrator.listThreadPolicyApprovals({ scope }, scopes);
+      assert(approval !== undefined);
+      const pending = yield* getProjection();
+      const notice = pending.visibleTurnItems.at(-1)?.item;
+      assert(notice?.type === "system_notice");
+      assert.deepInclude(notice.policyApproval, { id: approval.id, status: "pending" });
+      assert.deepEqual(
+        pending.visibleTurnItems.map(({ sourceItemId }) => sourceItemId),
+        [...history, notice.id],
+      );
+      assert.lengthOf(pending.runs, 1);
+
+      yield* orchestrator.respondThreadPolicyApproval(
+        response(approval, "decline"),
+        scopes,
+        principal,
+      );
+      yield* orchestrator.dispatch(send(thread.threadId, "approval-later-routing:next", "seed"));
+      const next = yield* getProjection();
+      yield* settleRun(thread.threadId, next.runs.at(-1)!.id);
+      const settled = yield* getProjection();
+      const settledHistory = settled.visibleTurnItems.map(({ sourceItemId }) => sourceItemId);
+
+      yield* orchestrator.dispatch(
+        send(thread.threadId, "approval-later-routing:cancelled-proposal", "review"),
+      );
+      const latest = yield* getProjection();
+      const cancelNotice = latest.visibleTurnItems.at(-1)?.item;
+      assert(cancelNotice?.type === "system_notice");
+      assert.strictEqual(cancelNotice.policyApproval?.status, "pending");
+      assert.deepEqual(
+        latest.visibleTurnItems.map(({ sourceItemId }) => sourceItemId),
+        [...settledHistory, cancelNotice.id],
+      );
+      yield* orchestrator.dispatch({
+        type: "thread.stop",
+        commandId: CommandId.make("approval-later-routing:stop"),
+        threadId: thread.threadId,
+      });
+      const stopped = yield* getProjection();
+      const latestIds = latest.visibleTurnItems.map(({ sourceItemId }) => sourceItemId);
+      assert.deepEqual(
+        stopped.visibleTurnItems
+          .map(({ sourceItemId }) => sourceItemId)
+          .filter((id) => latestIds.includes(id)),
+        latestIds,
+      );
+      assert.deepEqual(
+        stopped.visibleTurnItems.flatMap(({ item }) =>
+          item.type === "system_notice" && item.policyApproval
+            ? [[item.id, item.policyApproval.status]]
+            : [],
+        ),
+        [
+          [notice.id, "declined"],
+          [cancelNotice.id, "cancelled"],
+        ],
+      );
+    }).pipe(Effect.provide(layerRuntime("approval-later-routing")), Effect.scoped),
+);
+
 it.effect("allows a presentation-only title change before recompiling the captured plan", () =>
   Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
