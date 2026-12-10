@@ -1,4 +1,7 @@
 import {
+  ThreadPolicyRefusal,
+  ThreadPolicyBinding,
+  threadPolicyBindingOf,
   CommandId,
   type OrchestrationV2Run,
   OrchestrationV2DomainEvent,
@@ -14,6 +17,7 @@ import {
   type ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
+import type { ThreadPolicyPin } from "../plugins/ThreadPolicyRegistry.ts";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
@@ -75,8 +79,12 @@ export class EventSinkStreamError extends Schema.TaggedError<EventSinkStreamErro
 export const EventSinkV2Error = Schema.Union([EventSinkWriteError, EventSinkStreamError]);
 export type EventSinkV2Error = typeof EventSinkV2Error.Type;
 
+// These synchronous checks are host-owned; plugin callbacks never run at admission.
+type CommitAdmissionRefusal = ThreadPolicyRefusal | DomainStore.DomainError | EventSinkWriteError;
+
 interface ProviderBatchPublication {
   readonly publish: Array<Effect.Effect<void>>;
+  readonly finalAdmission: Array<() => CommitAdmissionRefusal | undefined>;
   readonly projection: ProjectionStore.ProviderBatchProjection;
   /** The projection high-water mark, recorded once before the batch commits. */
   projectedSequence: number | undefined;
@@ -133,6 +141,10 @@ export interface EventSinkV2Shape {
     readonly moveTurnItemToEnd?: OrchestrationV2TurnItem["id"];
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
   readonly writeWithEffects: (input: {
+    readonly threadPolicyPins?: ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly pin: ThreadPolicyPin;
+    }>;
     /**
      * Rebuilds each run.updated from the stored row with only its delegatedCompletion replaced.
      * The batch must not also change that run's lifecycle.
@@ -219,6 +231,11 @@ export interface EventSinkV2Shape {
     EventSinkV2Error
   >;
   readonly commitCommand: (input: {
+    /** Host-owned registration fences; no plugin callback executes in the transaction. */
+    readonly threadPolicyPins?: ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly pin: ThreadPolicyPin;
+    }>;
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
     readonly commandType: string;
@@ -228,6 +245,7 @@ export interface EventSinkV2Shape {
     readonly cancelUnsettledEffects?: {
       readonly effectTypes: ReadonlyArray<EffectOutbox.OrchestrationEffectRequestV2["type"]>;
       readonly reason: string;
+      readonly deferredOnly?: true;
     };
     /** Like writeWithEffects' updateDelegatedCompletionOnly, for this run's run.updated only. */
     readonly updateDelegatedCompletionOnlyRunId?: RunId;
@@ -356,9 +374,10 @@ const layerBase: Layer.Layer<
 
     // Serialize commit and publish; reordered publication makes clients drop earlier sequences.
     const publishLane = yield* Semaphore.make(1);
-    const commitThenPublishNow = <A, E, R>(
+    const commitThenPublishNow = <A, E, R, E2 extends CommitAdmissionRefusal = never>(
       transaction: Effect.Effect<A, E, R>,
       publish: (committed: A) => Effect.Effect<void>,
+      finalAdmission?: (committed: A) => E2 | undefined,
     ) =>
       Effect.uninterruptibleMask((restore) => {
         let holdsLane = false;
@@ -374,7 +393,22 @@ const layerBase: Layer.Layer<
         // every subscriber must hear about it before this writer can exit.
         // Otherwise a failed child run can leave its parent's task running.
         return sql
-          .withTransaction(Effect.tap(restore(transaction), () => takeLane))
+          .withTransaction(
+            Effect.tap(restore(transaction), (committed) =>
+              finalAdmission === undefined
+                ? takeLane
+                : takeLane.pipe(
+                    Effect.andThen(
+                      Effect.suspend(() => {
+                        // Waiting for publication can outlive a selected generation.
+                        // This is the last host admission point before SQL COMMIT.
+                        const refusal = finalAdmission(committed);
+                        return refusal === undefined ? Effect.void : Effect.fail(refusal);
+                      }),
+                    ),
+                  ),
+            ),
+          )
           .pipe(
             Effect.tap(publish),
             Effect.ensuring(
@@ -527,6 +561,65 @@ const layerBase: Layer.Layer<
       );
     });
 
+    const bindingsEqual = Schema.toEquivalence(ThreadPolicyBinding);
+    const threadPolicyGenerationRefusal = (input: {
+      readonly threadPolicyPins?: ReadonlyArray<{
+        readonly threadId: ThreadId;
+        readonly pin: ThreadPolicyPin;
+      }>;
+    }): ThreadPolicyRefusal | undefined => {
+      for (const { threadId, pin } of input.threadPolicyPins ?? []) {
+        if (!pin.isCurrent()) return new ThreadPolicyRefusal({ threadId, reason: "unavailable" });
+      }
+      return undefined;
+    };
+    const checkThreadPolicyPins = Effect.fn("EventSink.checkThreadPolicyPins")(function* (
+      input: {
+        readonly threadPolicyPins?: ReadonlyArray<{
+          readonly threadId: ThreadId;
+          readonly pin: ThreadPolicyPin;
+        }>;
+        readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
+      },
+      applied = false,
+    ) {
+      for (const { threadId, pin } of input.threadPolicyPins ?? []) {
+        if (!pin.isCurrent())
+          return yield* new ThreadPolicyRefusal({ threadId, reason: "unavailable" });
+        const creation = input.events.find(
+          (event) => event.type === "thread.created" && event.threadId === threadId,
+        );
+        if (!applied && creation?.type === "thread.created") {
+          if (!bindingsEqual(threadPolicyBindingOf(creation.payload), pin.binding))
+            return yield* new ThreadPolicyRefusal({ threadId, reason: "stale-binding" });
+          continue;
+        }
+        const rebind = input.events.find(
+          (event) => event.type === "thread.policy-bound" && event.threadId === threadId,
+        );
+        const expected =
+          !applied && rebind?.type === "thread.policy-bound"
+            ? rebind.payload.previousBinding
+            : pin.binding;
+        const thread = yield* projectionStore.findThread(threadId);
+        if (
+          thread === null ||
+          thread.deletedAt !== null ||
+          !bindingsEqual(threadPolicyBindingOf(thread), expected)
+        )
+          return yield* new ThreadPolicyRefusal({
+            threadId,
+            reason: "stale-binding",
+            expectedRevision: expected.revision,
+            ...(thread === null ? {} : { actualRevision: threadPolicyBindingOf(thread).revision }),
+          });
+      }
+      // Reads can yield while another activation closes. Recheck every generation
+      // after the last read, without another asynchronous boundary in this fence.
+      const refusal = threadPolicyGenerationRefusal(input);
+      if (refusal !== undefined) return yield* refusal;
+    });
+
     const writeEffect = Effect.fn("orchestrationV2.EventSink.write")(function* (
       input: Parameters<EventSinkV2Shape["writeWithEffects"]>[0] &
         Pick<Parameters<EventSinkV2Shape["write"]>[0], "moveTurnItemToEnd">,
@@ -545,6 +638,7 @@ const layerBase: Layer.Layer<
           if (input.onlyIf !== undefined && !(yield* input.onlyIf)) {
             return { committed: [], outcomes: [] };
           }
+          yield* checkThreadPolicyPins(input);
           // Check ownership in the same transaction that claims the native session.
           const imported = input.unlessNativeThreadOwned;
           if (imported?.nativeThreadRef != null) {
@@ -576,6 +670,7 @@ const layerBase: Layer.Layer<
           });
           const outcomes = yield* applyStoredEvents(committed);
           yield* effectOutbox.enqueue(input.effects);
+          yield* checkThreadPolicyPins(input, true);
           return { committed, outcomes };
         }).pipe(Effect.withTracerEnabled(false)),
         ({ committed, outcomes }) =>
@@ -585,6 +680,9 @@ const layerBase: Layer.Layer<
             }
             yield* publishStoredEvents(committed, outcomes);
           }),
+        input.threadPolicyPins === undefined
+          ? undefined
+          : () => threadPolicyGenerationRefusal(input),
       );
       return committed;
     });
@@ -852,6 +950,17 @@ const layerBase: Layer.Layer<
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
           }
 
+          yield* checkThreadPolicyPins(input);
+          // Domain task commits do not hold the orchestrator's thread lock. Recheck
+          // owned work in this transaction before a binding change can commit.
+          for (const event of input.events) {
+            if (event.type === "thread.policy-bound")
+              yield* projectionStore.assertThreadPolicyRebindAllowed(
+                event.threadId,
+                event.payload.previousBinding.revision,
+              );
+          }
+
           // Planning does not lock the source. Once deletion commits, maintenance
           // can remove its checkpoints, so a new fork must not revive that history.
           if (input.commandType === "thread.fork") {
@@ -935,6 +1044,7 @@ const layerBase: Layer.Layer<
                   ...input.cancelUnsettledEffects,
                 })),
           ];
+          yield* checkThreadPolicyPins(input, true);
           return { receipt, storedEvents, outcomes, committed: true as const, cancelledEffectIds };
         }),
         (result) =>
@@ -945,6 +1055,9 @@ const layerBase: Layer.Layer<
             }
             if (result.committed) yield* publishStoredEvents(result.storedEvents, result.outcomes);
           }),
+        input.threadPolicyPins === undefined
+          ? undefined
+          : (result) => (result.committed ? threadPolicyGenerationRefusal(input) : undefined),
       );
       return {
         receipt: result.receipt,
@@ -1060,6 +1173,10 @@ const layerBase: Layer.Layer<
               yield* publishStoredEvents(committed.events, committed.outcomes);
             }
           }),
+        (committed) =>
+          committed.replayed || input.isCurrent()
+            ? undefined
+            : new DomainStore.DomainError({ operation: "commit", reason: "stale" }),
       ).pipe(
         Effect.mapError((cause) =>
           isDomainError(cause)
@@ -1268,21 +1385,27 @@ const layerBase: Layer.Layer<
     };
 
     // Waits only for queued provider snapshots of `threadIds`, the threads this write touches.
-    const commitThenPublish = <A, E, R>(
+    const commitThenPublish = <A, E, R, E2 extends CommitAdmissionRefusal = never>(
       threadIds: ReadonlyArray<ThreadId>,
       transaction: Effect.Effect<A, E, R>,
       publish: (committed: A) => Effect.Effect<void>,
+      finalAdmission?: (committed: A) => E2 | undefined,
     ) =>
       Effect.flatMap(CurrentProviderBatch, (batch) =>
         batch === undefined
           ? Effect.flatMap(Effect.serviceOption(sql.transactionService), (existing) =>
               Option.isSome(existing)
-                ? commitThenPublishNow(transaction, publish)
-                : coordinator.barrier(commitThenPublishNow(transaction, publish), threadIds),
+                ? commitThenPublishNow(transaction, publish, finalAdmission)
+                : coordinator.barrier(
+                    commitThenPublishNow(transaction, publish, finalAdmission),
+                    threadIds,
+                  ),
             )
           : transaction.pipe(
               Effect.tap((committed) =>
                 Effect.sync(() => {
+                  if (finalAdmission !== undefined)
+                    batch.finalAdmission.push(() => finalAdmission(committed));
                   batch.publish.push(publish(committed));
                 }),
               ),
@@ -1295,6 +1418,7 @@ const layerBase: Layer.Layer<
       if ((yield* CurrentProviderBatch) !== undefined) return yield* effect;
       const batch: ProviderBatchPublication = {
         publish: [],
+        finalAdmission: [],
         eventCount: 0,
         projection: { nodeReads: new Map(), threadTouches: new Map() },
         projectedSequence: undefined,
@@ -1321,6 +1445,14 @@ const layerBase: Layer.Layer<
           ),
         ),
         () => Effect.forEach(batch.publish, (publish) => publish, { discard: true }),
+        () => {
+          for (const admit of batch.finalAdmission) {
+            const cause = admit();
+            if (cause !== undefined)
+              return new EventSinkWriteError({ eventCount: batch.eventCount, cause });
+          }
+          return undefined;
+        },
       ).pipe(
         // Normalization mutates run-local state, so only retry before its transaction body starts.
         Effect.retry({
@@ -1357,6 +1489,7 @@ const layerBase: Layer.Layer<
       ) {
         const batch = yield* CurrentProviderBatch;
         const publicationCount = batch?.publish.length ?? 0;
+        const admissionCount = batch?.finalAdmission.length ?? 0;
         const eventCount = batch?.eventCount ?? 0;
         const projectedSequence = batch?.projectedSequence;
         const threadTouches = new Map(batch?.projection.threadTouches);
@@ -1365,6 +1498,7 @@ const layerBase: Layer.Layer<
             Effect.sync(() => {
               if (batch !== undefined) {
                 batch.publish.length = publicationCount;
+                batch.finalAdmission.length = admissionCount;
                 batch.eventCount = eventCount;
                 batch.projectedSequence = projectedSequence;
                 batch.projection.nodeReads.clear();

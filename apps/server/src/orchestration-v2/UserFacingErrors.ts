@@ -1,6 +1,25 @@
-import { PROVIDER_DISPLAY_NAMES, type ProviderDriverKind } from "@t3tools/contracts";
+import {
+  PROVIDER_DISPLAY_NAMES,
+  ThreadPolicyRefusal,
+  type ProviderDriverKind,
+} from "@t3tools/contracts";
 import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
 import * as SqlError from "effect/sql/SqlError";
+
+const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
+
+const THREAD_POLICY_REFUSAL_MESSAGES: Readonly<Record<ThreadPolicyRefusal["reason"], string>> = {
+  unavailable:
+    "The selected thread policy is unavailable. Restore its plugin before sending another message. Thread history and Stop remain available.",
+  incompatible:
+    "The selected thread policy requires a compatible plugin version. Thread history and Stop remain available.",
+  "invalid-config":
+    "The selected thread policy configuration is invalid. Correct it before sending another message. Thread history and Stop remain available.",
+  "stale-binding":
+    "The thread policy changed before this command committed. Refresh the thread and retry with its current selection.",
+  busy: "The thread policy cannot change while this thread has unfinished work. Finish or cancel queued and active work, and resolve pending approvals before trying again.",
+};
 
 const GENERIC_ERROR_PREFIXES = [
   "Failed to dispatch orchestration V2 command",
@@ -122,6 +141,8 @@ function collectErrorMessages(value: unknown, seen: Set<unknown>): ReadonlyArray
 
   const databaseMessage = databaseErrorMessage(value);
   if (databaseMessage !== undefined) return [databaseMessage];
+  // This is an expected refusal; nested plugin diagnostics must not replace it.
+  if (isThreadPolicyRefusal(value)) return [THREAD_POLICY_REFUSAL_MESSAGES[value.reason]];
 
   const message = messageFrom(value);
   if (!Predicate.isObject(value)) {
