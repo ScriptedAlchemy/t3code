@@ -255,10 +255,13 @@ import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as WorkflowForge from "./workflows/WorkflowForge.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
+import * as FeaturePreviewHttp from "./plugins/FeaturePreviewHttp.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
 import * as DomainStore from "./plugins/DomainStore.ts";
 import * as FeatureSubscriptions from "./plugins/FeatureSubscriptions.ts";
 import * as FeatureResources from "./plugins/FeatureResources.ts";
+import * as ArtifactStore from "./plugins/ArtifactStore.ts";
+import * as BrowserCredentialTargets from "./preview/BrowserCredentialTargets.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
 import * as ThreadSettlementService from "./orchestration-v2/ThreadSettlementService.ts";
@@ -449,6 +452,7 @@ const layerHttpServer = Layer.unwrap(
 );
 
 const layerPlatformServices = DocumentText.layer.pipe(
+  Layer.provideMerge(ArtifactStore.layer),
   Layer.provideMerge(ProcessLauncher.layerServer),
   Layer.provideMerge(
     Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerSpawner, layerFileSystem),
@@ -783,6 +787,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
         RuntimeLayer.layerFeatureDomainRegistries,
         RuntimeLayer.layerFeatureFinalizations,
         RuntimeLayer.layerFeatureContextRegistry,
+        RuntimeLayer.layerFeaturePreviews,
         RuntimeLayer.layerThreadPolicyRegistry,
         RuntimeLayer.layerThreadPolicyContinuations,
         RuntimeLayer.layerFeatureContextDeliveries,
@@ -887,6 +892,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
 );
 
 const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
+  Layer.provideMerge(BrowserCredentialTargets.layer),
+  Layer.provideMerge(RuntimeLayer.layerFeaturePreviews),
   Layer.provideMerge(layerPtyAdapter),
   Layer.provideMerge(AcpRegistrySupport.layerFromHost.pipe(Layer.provide(ProviderHostLive.layer))),
   Layer.provideMerge(
@@ -985,6 +992,7 @@ const layerMakeRoutes = Layer.mergeAll(
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
+    FeaturePreviewHttp.layer,
     PreviewTunnel.routeLayer,
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer,

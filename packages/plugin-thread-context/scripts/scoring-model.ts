@@ -16,6 +16,7 @@ import { GeneratedScore, scoringModelSelection } from "../src/scoringMetadata.ts
 
 const ModelRequest = Schema.Struct({
   model: Schema.Literal(scoringModelSelection.model),
+  max_completion_tokens: Schema.Literal(512),
   messages: Schema.Tuple([Schema.Struct({ role: Schema.Literal("user"), content: Schema.String })]),
 });
 type ModelRequest = typeof ModelRequest.Type;

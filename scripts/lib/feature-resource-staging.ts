@@ -31,8 +31,10 @@ export const stageSelectedFeatureResources = Effect.fn("stageSelectedFeatureReso
   const configured = yield* Config.all({
     selection: Config.String("T3CODE_FEATURE_PLUGINS").pipe(Config.option),
     root: Config.String("T3CODE_PLUGIN_RESOURCE_ROOT").pipe(Config.option),
+    artifactStore: Config.String("T3CODE_PLUGIN_ARTIFACT_STORE").pipe(Config.option),
   });
   yield* fs.makeDirectory(destination, { recursive: true });
+  if (Option.getOrUndefined(configured.artifactStore)?.trim()) return;
   const selectionText = Option.getOrUndefined(configured.selection)?.trim();
   if (!selectionText) return;
   const input = yield* decodeSelectionJson(selectionText).pipe(

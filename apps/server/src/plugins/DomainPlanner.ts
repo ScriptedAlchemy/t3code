@@ -160,6 +160,17 @@ export function compile(input: DomainPlanInput): CompiledDomainPlan {
     const policy = implementation.declaration.tasks.find(
       (candidate) => candidate.localId === task.localId && candidate.version === task.version,
     )!;
+    if ((task.coalescingKey !== undefined) !== (policy.coalescing === "latest"))
+      throw new Error("A task's coalescing key must match its declared scheduling policy.");
+    if ((task.cancellationRoot !== undefined) !== (policy.cancellation === "root"))
+      throw new Error("A task's cancellation root must match its declared cancellation policy.");
+    if ((task.sources !== undefined) !== (policy.sources === "domain-revisions"))
+      throw new Error("A task's source references must match its declared source fencing policy.");
+    if (
+      new Set(task.sources?.map((source) => source.domainId) ?? []).size !==
+      (task.sources?.length ?? 0)
+    )
+      throw new Error("A task supplied a source domain twice.");
     return {
       id: stableId(
         registration.pluginId,
@@ -241,6 +252,7 @@ export function compile(input: DomainPlanInput): CompiledDomainPlan {
       stateVersion: implementation.declaration.stateVersion,
       expectedRevision: snapshot.revision,
       coreRevisions: input.coreRevisions,
+      ...(input.taskClaim?.sources === undefined ? {} : { sources: input.taskClaim.sources }),
       logicalTime: input.logicalTime,
       eventIds: plan.events.map((_, index) =>
         stableId(input.commandId, registration.pluginId, snapshot.domainId, "event", String(index)),

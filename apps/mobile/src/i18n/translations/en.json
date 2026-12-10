@@ -13903,8 +13903,59 @@
   "8926cd2b89fd6a50": "Check status",
   "33747ce479f9f30c": "Retry response",
   "b3b64259d6648e1d": "Decline",
+  "0a4087a49999bc9d": "Built-in chat",
+  "e924b08b4c9577cc": "Distribution default",
+  "d491007c7a99a079": "Distribution default (not declared by this server)",
+  "bd08a6cf3676f163": "Default thread type",
+  "a6ac50c39421b909": "Close preview sessions",
+  "d4c04d023c4ba0cf": "Preview sessions",
+  "137f33e57951d96e": "No preview sessions in this thread.",
+  "e60c9d2ed4ebc778": "A plugin preview appears here while an agent shares one from this thread.",
+  "1e0fe338f70056cc": "Session ended",
+  "8e24e6c7d9263a57": "Preview disconnected",
+  "15a6159cfaa28817": "Unable to display preview",
+  "a2f37a9a5a32ee82": "Current observation",
+  "12a13afce1d1dffe": "Stop",
+  "f0c47536adb7c64e": "Tap the image to retry.",
+  "932344cf5ade5251": [
+    [
+      "count",
+      "plural",
+      {
+        "=1": "View preview",
+        "other": ["View ", ["count"], " previews"]
+      }
+    ]
+  ],
+  "56ca96f12fa752cc": "Watch the previews plugins shared from this thread",
+  "cbec8c95b1805455": {
+    "t": "Plural",
+    "i": 1,
+    "d": {
+      "b": {
+        "one": "One preview shared",
+        "other": [
+          {
+            "i": 2,
+            "v": "v"
+          },
+          " previews shared"
+        ]
+      },
+      "t": "p"
+    }
+  },
   "5f6aaaac8ca19fe2": "Enter a valid secret reference.",
   "00a4005ffdca4a10": "Used by the agent",
   "529c1788b5185f6f": "Expired. Ask again for a fresh one",
-  "a21e711d7c0fed69": "Revoked. Ask again for a fresh one"
+  "a21e711d7c0fed69": "Revoked. Ask again for a fresh one",
+  "09f74ae97bac9030": "Approves one fill into the selected field without submitting. The website receives the value.",
+  "a731337cdb37db50": "Approved for one browser fill",
+  "d08413bf8b5bbd1d": "A context item is unavailable. Restore it on a supported device or remove it before sending.",
+  "1e3538ab558283f2": "A required context extension is unavailable on this device. Restore it on a supported device or remove its context item before sending.",
+  "43495b150789cfda": "Form destination",
+  "78a026eb571e68e5": "Field",
+  "9e5e322767f8285a": "Browser host",
+  "d06038bc71c84ba2": "Allow vault prompts on the connected server",
+  "985c46316bd863b9": "Approve fill"
 }

@@ -52,11 +52,13 @@ import type { DelegatedStopScope, PolicyWorkStopTarget } from "./PolicyWorkStop.
 import { isBeforeProviderStart } from "./ProviderStartEvidence.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import * as FeaturePreviews from "../plugins/FeaturePreviews.ts";
 import * as DomainStore from "../plugins/DomainStore.ts";
 import * as DomainPlanner from "../plugins/DomainPlanner.ts";
 import * as FinalizationContributions from "../plugins/FinalizationContributions.ts";
 import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
 import * as ThreadPolicyApprovalStore from "../plugins/ThreadPolicyApprovalStore.ts";
+import * as ContextDeliveryStore from "../plugins/ContextDeliveryStore.ts";
 import * as PolicyApproval from "./PolicyApproval.ts";
 import type {
   CapturedContinuationApproval,
@@ -381,6 +383,12 @@ const layerBase: Layer.Layer<
     const approvals = Option.getOrUndefined(
       yield* Effect.serviceOption(ThreadPolicyApprovalStore.ThreadPolicyApprovalStore),
     );
+    const previews = Option.getOrUndefined(
+      yield* Effect.serviceOption(FeaturePreviews.FeaturePreviews),
+    );
+    const contextDeliveries = Option.getOrUndefined(
+      yield* Effect.serviceOption(ContextDeliveryStore.ContextDeliveryStore),
+    );
     const threadViewers = yield* ThreadViewers.ThreadViewers;
     const commandReceipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
     const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
@@ -605,6 +613,8 @@ const layerBase: Layer.Layer<
         yield* Effect.forEach(storedEvents, (stored) => projectionStore.apply(stored.event), {
           concurrency: 1,
         });
+        if (contextDeliveries !== undefined)
+          yield* contextDeliveries.recordHostEvents(storedEvents);
         for (const starting of startingPolicyRuns) {
           const run = yield* projectionStore.getRun(starting.threadId, starting.id);
           if (run !== undefined && ["preparing", "starting", "running"].includes(run.status)) {
@@ -2134,6 +2144,19 @@ const layerBase: Layer.Layer<
         }),
         (result) =>
           Effect.gen(function* () {
+            if (
+              result.committed &&
+              previews !== undefined &&
+              (input.commandType === "thread.stop" ||
+                input.commandType === "run.interrupt" ||
+                input.commandType === "thread.delete")
+            ) {
+              yield* previews.stopThread(input.threadId, input.commandType === "thread.delete");
+              for (const { event } of result.storedEvents) {
+                if (event.type === "thread.deleted" && event.threadId !== input.threadId)
+                  yield* previews.stopThread(event.threadId, true);
+              }
+            }
             yield* effectOutbox.signalCancellations(result.cancelledEffectIds);
             if (result.committed && input.effects.length > 0) {
               yield* effectOutbox.notifyAvailable(input.effects.length);
@@ -2266,10 +2289,10 @@ const layerBase: Layer.Layer<
             input.taskClaim?.taskId,
           );
           const receipt = yield* featureDomains.persist(input.write, coreSequence);
-          yield* effectOutbox.enqueue(input.effects);
           if (fence !== undefined && !(yield* effectOutbox.succeedFenced(fence))) {
             return yield* new DomainStore.DomainError({ operation: "commit", reason: "stale" });
           }
+          yield* effectOutbox.enqueue(input.effects);
           if (!input.isCurrent()) {
             return yield* new DomainStore.DomainError({ operation: "commit", reason: "stale" });
           }
@@ -2786,6 +2809,9 @@ export const layerFromStoresWithDomains = Layer.unwrap(
     const continuations = yield* Effect.serviceOption(
       ThreadPolicyContinuationStore.ThreadPolicyContinuationStore,
     );
+    const contextDeliveries = yield* Effect.serviceOption(
+      ContextDeliveryStore.ContextDeliveryStore,
+    );
     return layerBase.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -2796,6 +2822,9 @@ export const layerFromStoresWithDomains = Layer.unwrap(
                 ThreadPolicyContinuationStore.ThreadPolicyContinuationStore,
                 continuations.value,
               ),
+          Option.isNone(contextDeliveries)
+            ? Layer.empty
+            : Layer.succeed(ContextDeliveryStore.ContextDeliveryStore, contextDeliveries.value),
         ),
       ),
     );
@@ -2809,6 +2838,9 @@ export const layerFromStoresWithFeatures = Layer.unwrap(
     const continuations = yield* Effect.serviceOption(
       ThreadPolicyContinuationStore.ThreadPolicyContinuationStore,
     );
+    const contextDeliveries = yield* Effect.serviceOption(
+      ContextDeliveryStore.ContextDeliveryStore,
+    );
     return layerBase.pipe(
       Layer.provide(
         Layer.mergeAll(
@@ -2820,6 +2852,9 @@ export const layerFromStoresWithFeatures = Layer.unwrap(
                 ThreadPolicyContinuationStore.ThreadPolicyContinuationStore,
                 continuations.value,
               ),
+          Option.isNone(contextDeliveries)
+            ? Layer.empty
+            : Layer.succeed(ContextDeliveryStore.ContextDeliveryStore, contextDeliveries.value),
         ),
       ),
     );

@@ -47,6 +47,17 @@ export {
   type BrowserTarget,
 } from "./browser.ts";
 
+import type { FeatureServiceImplementation } from "./featureServices.ts";
+import type { ExtensionContextRecord } from "@t3tools/contracts";
+import { freezeContextData } from "./composerContext.ts";
+import type { ComposerContextCodec } from "./composerContext.ts";
+export {
+  defineComposerContextCodec,
+  type ComposerContextCodec,
+  type ComposerContextFailure,
+  type ComposerContextPreparation,
+  type ComposerContextValue,
+} from "./composerContext.ts";
 import type {
   ComposerUiRegistry,
   ComposerUiRegistrySnapshot,
@@ -65,12 +76,15 @@ export interface ComposerSnapshot {
   readonly canSubmit: boolean;
   readonly disabledReason: string | null;
   readonly isRunning: boolean;
+  readonly extensionContexts?: ReadonlyArray<ExtensionContextRecord>;
 }
 
 export interface ComposerActions {
   readonly appendText: (text: string) => boolean | void;
   readonly replaceText: (text: string) => boolean | void;
   readonly requestSubmit: () => boolean | void;
+  readonly addContext: (record: ExtensionContextRecord) => boolean | void;
+  readonly removeContext: (contextId: string) => boolean | void;
 }
 
 export interface ComposerController {
@@ -105,6 +119,11 @@ export interface ComposerSurfaceProps {
 export type UiContribution =
   | {
       readonly localId: string;
+      readonly kind: "composer.context.codec";
+      readonly codec: ComposerContextCodec;
+    }
+  | {
+      readonly localId: string;
       readonly kind: "workspace.panel";
       readonly Component: ComponentType<WorkspacePanelProps>;
     }
@@ -131,14 +150,24 @@ export interface UiPlugin {
   readonly hostApiVersion: string;
   readonly target: "web";
   readonly contributions: ReadonlyArray<UiContribution>;
+  readonly providedServices?: ReadonlyArray<FeatureServiceImplementation>;
   readonly activate?: (onCleanup: (cleanup: () => void) => void) => void;
 }
 
 export function createComposerController(
   initialSnapshot: ComposerSnapshot,
-  actions: ComposerActions,
+  actions: Pick<ComposerActions, "appendText" | "replaceText" | "requestSubmit"> &
+    Partial<Pick<ComposerActions, "addContext" | "removeContext">>,
 ) {
-  let snapshot = Object.freeze({ ...initialSnapshot });
+  const freezeSnapshot = (value: ComposerSnapshot) =>
+    Object.freeze({
+      ...value,
+      ...(value.extensionContexts
+        ? { extensionContexts: freezeContextData(structuredClone(value.extensionContexts)) }
+        : {}),
+    });
+  let sourceSnapshot = initialSnapshot;
+  let snapshot = freezeSnapshot(initialSnapshot);
   let active = true;
   const listeners = new Set<() => void>();
   const controller: ComposerController = Object.freeze({
@@ -153,6 +182,10 @@ export function createComposerController(
       appendText: (text: string) => active && actions.appendText(text),
       replaceText: (text: string) => active && actions.replaceText(text),
       requestSubmit: () => active && actions.requestSubmit(),
+      addContext: (record: ExtensionContextRecord) =>
+        active && (actions.addContext ? actions.addContext(record) : false),
+      removeContext: (contextId: string) =>
+        active && (actions.removeContext ? actions.removeContext(contextId) : false),
     }),
   });
   return Object.freeze({
@@ -162,12 +195,15 @@ export function createComposerController(
         throw new Error("A composer controller cannot change its draft or environment.");
       }
       if (
-        Object.keys(snapshot).every(
-          (key) => snapshot[key as keyof ComposerSnapshot] === next[key as keyof ComposerSnapshot],
+        Object.keys(sourceSnapshot).length === Object.keys(next).length &&
+        Object.keys(sourceSnapshot).every(
+          (key) =>
+            sourceSnapshot[key as keyof ComposerSnapshot] === next[key as keyof ComposerSnapshot],
         )
       )
         return;
-      snapshot = Object.freeze({ ...next });
+      sourceSnapshot = next;
+      snapshot = freezeSnapshot(next);
       for (const listener of listeners) listener();
     },
     resume: () => {

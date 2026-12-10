@@ -47,6 +47,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 import {
+  ExtensionContextRecord,
   EnvironmentRequestInvalidError,
   AuthOrchestrationOperateScope,
   AuthProvidersManageScope,
@@ -87,7 +88,9 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  useSyncExternalStore,
 } from "react";
+import { MessageCircleIcon } from "lucide-react";
 import { msg, T, useGT, useMessages, Var, plural, part } from "gt-react";
 import { flushSync } from "react-dom";
 import {
@@ -252,6 +255,7 @@ import {
   useComposerExtensionSnapshot,
   type ComposerExtensionOrigin,
 } from "./ComposerExtensionSurface";
+import { composerContextFailureMessage } from "../../federation/composerContext";
 import { getUiComposition } from "../../federation/uiComposition";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
 import { resolveComposerMenuActiveItemId } from "./composerMenuHighlight";
@@ -360,6 +364,9 @@ function consumePasteAsTextShortcut(deadline: { current: number }): boolean {
   return armed;
 }
 
+const isExtensionContextRecord = Schema.is(ExtensionContextRecord);
+const EMPTY_EXTENSION_CONTEXTS: ReadonlyArray<ExtensionContextRecord> = Object.freeze([]);
+
 export interface ChatComposerHandle {
   focusAtEnd: () => void;
   focusAt: (cursor: number) => void;
@@ -424,6 +431,7 @@ export interface ChatComposerHandle {
     reviewComments: ReviewCommentContext[];
     threadContexts: ThreadContextRecord[];
     environmentContexts: EnvironmentContextRecord[];
+    extensionContexts?: ReadonlyArray<ExtensionContextRecord>;
     selectedPromptEffort: string | null;
     selectedModelSelection: ModelSelection;
     multipleModelSelections: ReadonlyArray<ModelSelection> | null;
@@ -854,6 +862,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const composerReviewComments = composerDraft.reviewComments;
   const composerThreadContexts = attachmentDraft.threadContexts;
   const composerEnvironmentContexts = composerDraft.environmentContexts;
+  const composerExtensionContexts =
+    (questionAttachmentTarget ? attachmentDraft : composerDraft).extensionContexts ??
+    EMPTY_EXTENSION_CONTEXTS;
   const {
     pendingSnapShotAnimations,
     pendingSnapShotIds,
@@ -949,6 +960,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     previewAnnotations: composerPreviewAnnotations,
     threadContexts: composerThreadContexts,
     environmentContexts: composerEnvironmentContexts,
+    extensionContexts: composerExtensionContexts,
     images: composerImages,
     files: composerFiles,
     existingAttachments: activeEditingQueuedAttachments ?? undefined,
@@ -1339,7 +1351,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerPreviewAnnotations.length +
       composerReviewComments.length +
       composerThreadContexts.length +
-      composerEnvironmentContexts.length,
+      composerEnvironmentContexts.length +
+      composerExtensionContexts.length,
   });
   const composerTriggerKind = composerTrigger?.kind ?? null;
   const compactSlashCommandAvailable =
@@ -1552,6 +1565,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         .map(terminalContextRecord),
       ...composerThreadContexts.filter((record) => wanted.has(record.contextId)),
       ...composerEnvironmentContexts.filter((record) => wanted.has(record.contextId)),
+      ...composerExtensionContexts.filter((record) => wanted.has(record.contextId)),
       ...composerReviewComments
         .filter((c) => wanted.has(reviewCommentContextId(c.id)))
         .map(reviewCommentContextRecord),
@@ -1895,7 +1909,30 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onTypingGuardDraftChange();
     if (textChanged) pendingPromptHistoryRef.current = null;
     promptRef.current = nextPrompt;
-    setPrompt(nextPrompt);
+    const referenced = new Set(contextIds);
+    const retained = retainedContextPayloads;
+    const currentExtensions =
+      useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.extensionContexts ??
+      EMPTY_EXTENSION_CONTEXTS;
+    const liveExtensions = new Set(currentExtensions.map((record) => record.contextId));
+    const nextExtensions = [
+      ...currentExtensions.filter((record) => referenced.has(record.contextId)),
+      ...[...referenced].flatMap((contextId) => {
+        const record = retained.extensions.get(contextId);
+        return record && !liveExtensions.has(record.contextId) ? [record] : [];
+      }),
+    ];
+    for (const record of currentExtensions) {
+      if (!referenced.has(record.contextId)) retained.extensions.set(record.contextId, record);
+    }
+    if (currentExtensions.length > 0 || nextExtensions.length > 0) {
+      useComposerDraftStore.getState().setExtensionContexts(composerDraftTarget, nextExtensions, {
+        prompt: nextPrompt,
+        appendReference: false,
+      });
+    } else {
+      setPrompt(nextPrompt);
+    }
     if (promptHistoryPositionRef.current?.position.recalled !== nextPrompt) {
       promptHistoryPositionRef.current = null;
     }
@@ -1905,9 +1942,6 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     setComposerCursor(nextCursor);
     updateTrigger(trigger);
     if (contextIds.length === 0 && composerContextRecords.size === 0) return;
-    const referenced = new Set(contextIds);
-    const retained = retainedContextPayloads;
-
     const liveTerminalIds = new Set<string>(
       composerTerminalContexts.map((context) => terminalContextReference(context).contextId),
     );
@@ -2248,6 +2282,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       (hasMessageToSend || voiceInputActive || Boolean(pendingPrimaryAction?.canAdvance)),
     disabledReason: primaryActionSendDisabledReason,
     isRunning: phase === "running" || phase === "connecting",
+    extensionContexts: composerExtensionContexts,
   });
   const dictationShortcutLabel = useDictationShortcut({
     keybindings,
@@ -2573,6 +2608,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
               ? {
                   ...capturedExtension.snapshot,
                   attachmentCount: latestDraft.images.length + latestDraft.files.length,
+                  extensionContexts: latestDraft.extensionContexts ?? EMPTY_EXTENSION_CONTEXTS,
                 }
               : capturedExtension.snapshot,
           },
@@ -2590,6 +2626,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       reviewComments: latestDraft.reviewComments,
                       threadContexts: latestDraft.threadContexts,
                       environmentContexts: latestDraft.environmentContexts,
+                      extensionContexts: latestDraft.extensionContexts ?? EMPTY_EXTENSION_CONTEXTS,
                     }
                   : {}),
                 prompt: transcribedText,
@@ -2678,6 +2715,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const draft = useComposerDraftStore.getState().getComposerDraft(attachmentDraftTarget);
         return draft ? draft.images.length + draft.files.length : 0;
       },
+      readExtensionContexts: () =>
+        useComposerDraftStore.getState().getComposerDraft(attachmentDraftTarget)
+          ?.extensionContexts ?? EMPTY_EXTENSION_CONTEXTS,
       onSend: (sendEvent) => {
         providerInputRejectedRef.current = false;
         onSend(
@@ -3068,7 +3108,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     composerPreviewAnnotations.length === 0 &&
     composerReviewComments.length === 0 &&
     composerThreadContexts.length === 0 &&
-    composerEnvironmentContexts.length === 0;
+    composerEnvironmentContexts.length === 0 &&
+    composerExtensionContexts.length === 0;
   const codexFeedbackOffered = selectedProvider === "codex" && multipleModelSelections === null;
   const commandRunsLocally = composerRunsDraftLocally({
     text: prompt,
@@ -3114,12 +3155,49 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         },
       ]
     : [];
+  const contextRegistry = getUiComposition();
+  useSyncExternalStore(
+    contextRegistry.subscribe,
+    contextRegistry.getSnapshot,
+    contextRegistry.getSnapshot,
+  );
+  const extensionContextBannerItems: ComposerBannerStackItem[] = composerExtensionContexts.flatMap(
+    (record) => {
+      const failure = contextRegistry.inspectContext([record], {
+        environmentId,
+        projectId: activeProjectId,
+        threadId: activeThreadId,
+      });
+      return failure
+        ? [
+            {
+              id: `extension-context:${record.contextId}`,
+              variant: "warning",
+              icon: <MessageCircleIcon />,
+              title: record.label,
+              description: composerContextFailureMessage(failure, m),
+              dismissLabel: gt`Remove context item`,
+              onDismiss: () => {
+                const store = useComposerDraftStore.getState();
+                const current =
+                  store.getComposerDraft(attachmentDraftTarget)?.extensionContexts ?? [];
+                store.setExtensionContexts(
+                  attachmentDraftTarget,
+                  current.filter((entry) => entry.contextId !== record.contextId),
+                );
+              },
+            },
+          ]
+        : [];
+    },
+  );
   const bannerItems: readonly ComposerBannerStackItem[] =
     runtimeModeCeilingDenial === undefined || activePendingProgress
-      ? [...props.bannerItems, ...replyBannerItems]
+      ? [...props.bannerItems, ...replyBannerItems, ...extensionContextBannerItems]
       : [
           ...props.bannerItems,
           ...replyBannerItems,
+          ...extensionContextBannerItems,
           {
             id: "managed-runtime-mode",
             variant: "warning",
@@ -3493,6 +3571,47 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     return submitComposer() === true;
   };
   const submitComposerExtensionDraftStable = useStableCallback(submitComposerExtensionDraft);
+  const editComposerExtensionContext = (
+    origin: ComposerExtensionOrigin,
+    change: { readonly add: ExtensionContextRecord } | { readonly remove: string },
+  ) => {
+    if (
+      origin.environmentId !== environmentId ||
+      origin.draftKey !== attachmentTargetKey ||
+      !canOperateThread ||
+      !canInsertComposerText ||
+      activePendingProgress ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope)
+    )
+      return false;
+    const store = useComposerDraftStore.getState();
+    const records = store.getComposerDraft(composerDraftTarget)?.extensionContexts ?? [];
+    if (
+      "add" in change &&
+      (records.length >= 200 ||
+        !isExtensionContextRecord(change.add) ||
+        composerContextRecords.has(change.add.contextId) ||
+        records.some((record) => record.contextId === change.add.contextId))
+    )
+      return false;
+    if (
+      "add" in change &&
+      getUiComposition().inspectContext([change.add], {
+        environmentId,
+        projectId: activeProjectId,
+        threadId: activeThreadId,
+      }) !== null
+    )
+      return false;
+    store.setExtensionContexts(
+      composerDraftTarget,
+      "add" in change
+        ? [...records, change.add]
+        : records.filter((record) => record.contextId !== change.remove),
+    );
+    return true;
+  };
+  const editComposerExtensionContextStable = useStableCallback(editComposerExtensionContext);
 
   const insertComposerFolders = async (
     folders: readonly { readonly name: string; readonly path: string | null }[],
@@ -4135,6 +4254,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         reviewComments: composerReviewComments,
         threadContexts: composerThreadContexts,
         environmentContexts: composerEnvironmentContexts,
+        extensionContexts: composerExtensionContexts,
         selectedPromptEffort,
         selectedModelSelection,
         multipleModelSelections:
@@ -4210,6 +4330,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       composerReviewComments,
       composerThreadContexts,
       composerEnvironmentContexts,
+      composerExtensionContexts,
       focusComposer,
       environmentId,
       primaryEnvironmentId,
@@ -4809,6 +4930,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                       snapshot={extensionSnapshot}
                       onEdit={editComposerExtensionDraftStable}
                       onSubmit={submitComposerExtensionDraftStable}
+                      onContextEdit={editComposerExtensionContextStable}
                     >
                       {speechInput.available ? (
                         <>

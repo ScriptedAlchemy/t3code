@@ -1,3 +1,6 @@
+import { msg } from "gt-react";
+import { m } from "../i18n/messages";
+import { toastManager } from "../components/ui/toast";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -8,6 +11,7 @@ import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { carryFanoutSelections } from "../components/chat/useDraftEnvironmentRouting";
 import {
   composerDraftHasUserContent,
+  transitionComposerExtensionScope,
   composerTargetKey,
   type DraftId,
   useComposerDraftStore,
@@ -33,6 +37,21 @@ export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject
       !hasActiveVoiceInput(composerTargetKey(draftId)))
   ) {
     return false;
+  }
+  const draft = store.getComposerDraft(draftId);
+  if (
+    draft &&
+    transitionComposerExtensionScope(draft, {
+      environmentId: project.environmentId,
+      projectId: project.id,
+      threadId: session.threadId,
+    }) === null
+  ) {
+    toastManager.add({
+      type: "warning",
+      title: m(msg("Remove context tied to this project before moving the draft.")),
+    });
+    return true;
   }
   const projectRef = scopeProjectRef(project.environmentId, project.id);
   carryFanoutSelections(session, project.environmentId);

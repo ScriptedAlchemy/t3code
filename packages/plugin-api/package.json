@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./artifacts": {
+      "types": "./src/artifacts.ts",
+      "import": "./src/artifacts.ts"
+    },
     "./activity": {
       "types": "./src/activity.ts",
       "import": "./src/activity.ts"
@@ -102,6 +106,18 @@
     "./feature-subscription": {
       "types": "./src/featureSubscription.ts",
       "import": "./src/featureSubscription.ts"
+    },
+    "./feature-dependency-plan": {
+      "types": "./src/featureDependencyPlan.ts",
+      "import": "./src/featureDependencyPlan.ts"
+    },
+    "./feature-services": {
+      "types": "./src/featureServices.ts",
+      "import": "./src/featureServices.ts"
+    },
+    "./feature-preview": {
+      "types": "./src/featurePreview.ts",
+      "import": "./src/featurePreview.ts"
     }
   },
   "scripts": {

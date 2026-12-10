@@ -5,6 +5,7 @@
 import {
   CommandId,
   SecretDestination,
+  BrowserCredentialBinding,
   SecretRef,
   SecretRequestError,
   type OrchestrationV2TurnItem,
@@ -99,6 +100,7 @@ export interface ConsumptionInput {
   readonly caller?: McpThreadCaller | undefined;
   /** Where the value is written; the approval is bound to it and the sink is handed it. */
   readonly destination: SecretDestination;
+  readonly browserUse?: BrowserCredentialBinding;
 }
 
 export class SecretRequests extends Context.Service<
@@ -263,6 +265,7 @@ const make = Effect.gen(function* () {
           ...(item.placeholder === undefined ? {} : { placeholder: item.placeholder }),
           ...(item.delivery === undefined ? {} : { delivery: item.delivery }),
           ...(item.fields === undefined ? {} : { fields: item.fields }),
+          ...(item.browserUse === undefined ? {} : { browserUse: item.browserUse }),
           secretStatus,
         })
         .pipe(
@@ -296,7 +299,24 @@ const make = Effect.gen(function* () {
             threadId: input.threadId,
             turnItemId: input.turnItemId,
             reference: input.answer.reference,
+            ...(input.answer.allowInteraction === true ? { allowInteraction: true } : {}),
             ref,
+            principal,
+          },
+          (approvalId) => complete(undefined, approvalId),
+        )
+        .pipe(Effect.onError(() => removeAnswered(input.threadId, item)));
+    }
+    if (item.browserUse !== undefined && input.answer.type === "save") {
+      if (principal === undefined || !("secret" in input.answer) || item.fields !== undefined)
+        return yield* new SecretRequestError({ reason: "fields_mismatch" });
+      return yield* approvals
+        .approve(
+          {
+            threadId: input.threadId,
+            turnItemId: input.turnItemId,
+            value: input.answer.secret,
+            ref: yield* refFor(input.threadId, item.id),
             principal,
           },
           (approvalId) => complete(undefined, approvalId),
@@ -442,6 +462,7 @@ const make = Effect.gen(function* () {
   ) {
     const unique = new Map<SecretRef, ConsumptionInput>();
     const sameDestination = Schema.toEquivalence(SecretDestination);
+    const sameBrowserUse = Schema.toEquivalence(Schema.NullOr(BrowserCredentialBinding));
     for (const input of inputs) {
       const previous = unique.get(input.ref);
       if (
@@ -451,7 +472,8 @@ const make = Effect.gen(function* () {
           previous.caller?.providerSessionId !== input.caller?.providerSessionId ||
           previous.caller?.providerInstanceId !== input.caller?.providerInstanceId ||
           previous.caller?.subagent !== input.caller?.subagent ||
-          !sameDestination(previous.destination, input.destination))
+          !sameDestination(previous.destination, input.destination) ||
+          !sameBrowserUse(previous.browserUse ?? null, input.browserUse ?? null))
       )
         return yield* new SecretRequestError({ reason: "ref_unavailable" });
       unique.set(input.ref, input);
@@ -488,6 +510,7 @@ const make = Effect.gen(function* () {
                     delivery: "secretRef",
                     caller: input.caller,
                     destination: input.destination,
+                    ...(input.browserUse === undefined ? {} : { browserUse: input.browserUse }),
                     onEnd: closeCard(saved),
                   },
                   (value, validate) => {
@@ -505,6 +528,9 @@ const make = Effect.gen(function* () {
                   ),
                 );
             }
+            // Browser destinations require an explicit approval bound to that exact field.
+            if (input.browserUse !== undefined)
+              return Effect.fail(new SecretRequestError({ reason: "ref_unavailable" }));
             return consume(input).pipe(
               Effect.flatMap((value) => {
                 values.set(input.ref, value);

@@ -1,0 +1,216 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import { assert, it } from "@effect/vitest";
+import {
+  BrowserCredentialError,
+  EnvironmentId,
+  ProviderInstanceId,
+  SecretRef,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as TestClock from "effect/testing/TestClock";
+
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as Targets from "./BrowserCredentialTargets.ts";
+
+const environmentId = EnvironmentId.make("credential-environment");
+const caller = {
+  environmentId,
+  thread: {
+    threadId: ThreadId.make("credential-thread"),
+    providerSessionId: "credential-provider-session",
+    providerInstanceId: ProviderInstanceId.make("codex"),
+  },
+};
+const secretRef = SecretRef.make("secret-ref:0123456789abcdef0123456789abcdef");
+const layer = Targets.layer.pipe(
+  Layer.provide(
+    Layer.mock(ServerEnvironment.ServerEnvironment)({
+      getEnvironmentId: Effect.succeed(environmentId),
+    }),
+  ),
+  Layer.provide(NodeCrypto.layer),
+);
+
+const setup = Effect.gen(function* () {
+  const targets = yield* Targets.BrowserCredentialTargets;
+  const invalidated = yield* Deferred.make<void>();
+  const entered = yield* Deferred.make<void>();
+  const release = yield* Deferred.make<void>();
+  const state = { current: true, fills: 0, reads: 0, blockNativeReply: false, closes: 0 };
+  const validate = Effect.suspend(() =>
+    state.current ? Effect.void : Effect.fail(new BrowserCredentialError({ reason: "stale" })),
+  );
+  yield* targets.register({
+    id: "server-browser",
+    capture: () =>
+      Effect.succeed({
+        identity: {
+          adapterId: "server-browser",
+          executionHostId: "host",
+          browserSessionId: "session",
+          sessionGeneration: 1,
+          profileId: "profile",
+          tabId: "tab",
+          tabIncarnation: "incarnation",
+          frameId: "frame",
+          documentId: "document",
+          fieldId: "field",
+          origin: "https://account.example.test",
+          formActionOrigin: "https://account.example.test",
+          fieldName: "Password",
+          fieldType: "password" as const,
+        },
+        validate,
+        awaitInvalidation: Deferred.await(invalidated),
+        close: Effect.sync(() => {
+          state.closes++;
+        }),
+        fill: (_value, approvalValid) =>
+          Effect.gen(function* () {
+            yield* approvalValid;
+            state.fills++;
+            yield* Deferred.succeed(entered, undefined);
+            if (state.blockNativeReply) yield* Deferred.await(release);
+            return "filled" as const;
+          }),
+      }),
+  });
+  const binding = yield* targets.prepare(caller, { tabId: "tab", selector: "#password" });
+  const fill = targets.fill(caller, { useId: binding.useId, secretRef }, (_binding, sink) =>
+    Effect.gen(function* () {
+      state.reads++;
+      yield* sink("synthetic-password", Effect.void);
+    }),
+  );
+  const invalidate = Effect.sync(() => {
+    state.current = false;
+  }).pipe(Effect.andThen(Deferred.succeed(invalidated, undefined)));
+  return { targets, binding, fill, state, entered, release, invalidate };
+});
+
+it.effect("only the bound caller and card can consume once; replay returns metadata", () =>
+  Effect.gen(function* () {
+    const { targets, binding, fill, state } = yield* setup;
+    assert.equal((yield* fill.pipe(Effect.flip)).reason, "unavailable");
+    yield* targets.bindRequest(caller, binding.useId, "card");
+    for (const other of [
+      { ...caller, environmentId: EnvironmentId.make("other-environment") },
+      { ...caller, thread: { ...caller.thread, providerSessionId: "other-session" } },
+      { ...caller, thread: { ...caller.thread, threadId: ThreadId.make("other-thread") } },
+    ]) {
+      assert.equal(
+        (yield* targets.bindRequest(other, binding.useId, "card").pipe(Effect.flip)).reason,
+        "unavailable",
+      );
+    }
+    assert.equal(
+      (yield* targets
+        .validateRequest({ ...binding, fieldId: "replacement" }, "card")
+        .pipe(Effect.flip)).reason,
+      "unavailable",
+    );
+    assert.equal(
+      (yield* targets.validateRequest(binding, "other-card").pipe(Effect.flip)).reason,
+      "unavailable",
+    );
+    yield* targets.validateRequest(binding, "card");
+    assert.deepEqual(yield* fill, { useId: binding.useId, outcome: "filled", replayed: false });
+    assert.deepEqual(yield* fill, { useId: binding.useId, outcome: "filled", replayed: true });
+    assert.equal(state.fills, 1);
+    assert.equal(state.reads, 1);
+    assert.equal(state.closes, 1);
+    assert.equal(
+      (yield* targets.validateRequest(binding, "card").pipe(Effect.flip)).reason,
+      "unavailable",
+    );
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("a concurrent claimant and different ref cannot repeat a dispatched fill", () =>
+  Effect.gen(function* () {
+    const { targets, binding, fill, state, entered, release } = yield* setup;
+    yield* targets.bindRequest(caller, binding.useId, "card");
+    state.blockNativeReply = true;
+    const first = yield* fill.pipe(Effect.forkChild);
+    yield* Deferred.await(entered);
+    assert.equal((yield* fill.pipe(Effect.flip)).reason, "already_used");
+    yield* Deferred.succeed(release, undefined);
+    assert.equal((yield* Fiber.join(first)).outcome, "filled");
+    assert.equal(
+      (yield* targets
+        .fill(
+          caller,
+          {
+            useId: binding.useId,
+            secretRef: SecretRef.make("secret-ref:abcdef0123456789abcdef0123456789"),
+          },
+          () => Effect.die("A new ref repeated the fill"),
+        )
+        .pipe(Effect.flip)).reason,
+      "already_used",
+    );
+    assert.equal(state.fills, 1);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("navigation during a provider await refuses the sink and spends the attempt", () =>
+  Effect.gen(function* () {
+    const { targets, binding, state, invalidate } = yield* setup;
+    yield* targets.bindRequest(caller, binding.useId, "card");
+    const reading = yield* Deferred.make<void>();
+    const releaseRead = yield* Deferred.make<void>();
+    const fill = targets.fill(caller, { useId: binding.useId, secretRef }, (_binding, sink) =>
+      Effect.gen(function* () {
+        state.reads++;
+        yield* Deferred.succeed(reading, undefined);
+        yield* Deferred.await(releaseRead);
+        yield* sink("synthetic-password", Effect.void);
+      }),
+    );
+    const first = yield* fill.pipe(Effect.forkChild);
+    yield* Deferred.await(reading);
+    yield* invalidate;
+    assert.equal((yield* Fiber.join(first).pipe(Effect.flip)).reason, "stale");
+    yield* Deferred.succeed(releaseRead, undefined);
+    assert.equal((yield* fill).outcome, "refused");
+    assert.equal(state.reads, 1);
+    assert.equal(state.fills, 0);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("lost reply after native dispatch is uncertain and never sends the value again", () =>
+  Effect.gen(function* () {
+    const { targets, binding, fill, state, entered, invalidate } = yield* setup;
+    yield* targets.bindRequest(caller, binding.useId, "card");
+    state.blockNativeReply = true;
+    const first = yield* fill.pipe(Effect.forkChild);
+    yield* Deferred.await(entered);
+    yield* invalidate;
+    yield* Fiber.join(first).pipe(Effect.flip);
+    assert.deepEqual(yield* fill, { useId: binding.useId, outcome: "uncertain", replayed: true });
+    assert.equal(state.fills, 1);
+    assert.equal(state.reads, 1);
+    assert.deepEqual(Option.getOrThrow(yield* targets.receipt(caller, binding.useId)), {
+      useId: binding.useId,
+      outcome: "uncertain",
+      replayed: false,
+    });
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);
+
+it.effect("expired or cancelled captures never read credentials", () =>
+  Effect.gen(function* () {
+    const { targets, binding, fill, state } = yield* setup;
+    yield* targets.bindRequest(caller, binding.useId, "card");
+    yield* TestClock.adjust("2 minutes");
+    assert.equal((yield* fill.pipe(Effect.flip)).reason, "expired");
+    assert.equal((yield* fill).outcome, "refused");
+    assert.equal(state.reads, 0);
+    assert.equal(state.fills, 0);
+  }).pipe(Effect.scoped, Effect.provide(layer)),
+);

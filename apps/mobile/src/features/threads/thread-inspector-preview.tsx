@@ -5,6 +5,7 @@ import { View } from "react-native";
 
 import { LocalPreviewScreen } from "../browser/LocalPreviewRouteScreen";
 import { DevicePreviewScreen } from "../devices/DevicePreviewRouteScreen";
+import { PluginPreviewScreen } from "../previews/PluginPreviewScreen";
 import {
   WorkspaceContentWidthContext,
   WorkspaceSettledContentWidthContext,
@@ -51,6 +52,13 @@ export function ThreadInspectorPreview(props: {
       deviceKey: deviceKey ?? undefined,
     });
   };
+  const maximizePluginPreview = () => {
+    props.onOpen({ ...target, type: "pluginPreview" });
+    navigation.navigate("ThreadPluginPreview", {
+      environmentId: target.environmentId,
+      threadId: target.threadId,
+    });
+  };
   if (!focused) return null;
   return (
     <ThreadInspectorNavigationContext value={props.onOpen}>
@@ -75,6 +83,14 @@ export function ThreadInspectorPreview(props: {
             thread={target}
             linked={target.linked}
             onBack={props.onBack}
+          />
+        ) : target.type === "pluginPreview" ? (
+          <PluginPreviewScreen
+            key={`${target.environmentId}:${target.threadId}`}
+            environmentId={EnvironmentId.make(target.environmentId)}
+            threadId={ThreadId.make(target.threadId)}
+            onClose={props.onClose}
+            onMaximize={maximizePluginPreview}
           />
         ) : target.type === "device" ? (
           <DevicePreviewScreen

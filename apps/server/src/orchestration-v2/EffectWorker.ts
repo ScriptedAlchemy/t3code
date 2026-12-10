@@ -5,6 +5,11 @@ import {
   type RunId,
 } from "@t3tools/contracts";
 import { FeatureTaskContext, type FeatureTaskClaim } from "@t3tools/plugin-api/feature-domain";
+import {
+  FeatureServiceError,
+  FeatureServiceInvocation,
+  FeatureServices,
+} from "@t3tools/plugin-api/feature-services";
 import { FeatureGeneration, FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
 import { FeatureResources, FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import * as Cause from "effect/Cause";
@@ -961,15 +966,24 @@ const layerPluginTaskExecution = Layer.effect(
             domainId: request.domainId,
             generation: registered.generation,
             scope: Object.freeze({ ...request.scope }),
+            ...(request.task.sources === undefined
+              ? {}
+              : {
+                  sources: Object.freeze(
+                    request.task.sources.map((source) => Object.freeze({ ...source })),
+                  ),
+                }),
           });
           const execution = Effect.gen(function* () {
             const preparation = yield* commits.prepareTask(claim).pipe(
               Effect.asSome,
               Effect.catchTags({
                 DomainError: (error) =>
-                  error.reason === "unavailable" || error.reason === "stale"
-                    ? outbox.deferFenced(fence).pipe(Effect.as(Option.none()))
-                    : Effect.fail(error),
+                  error.operation === "task-sources" && error.reason === "stale"
+                    ? outbox.cancelFenced(fence).pipe(Effect.as(Option.none()))
+                    : error.reason === "unavailable" || error.reason === "stale"
+                      ? outbox.deferFenced(fence).pipe(Effect.as(Option.none()))
+                      : Effect.fail(error),
               }),
             );
             if (Option.isNone(preparation)) return "settled" as const;
@@ -981,6 +995,11 @@ const layerPluginTaskExecution = Layer.effect(
             const generation =
               generationPort === undefined
                 ? FeatureGeneration.of({
+                    capabilities: Effect.fn("FeatureGeneration.capabilities")(() =>
+                      Effect.fail(
+                        new FeatureGenerationError({ code: "unavailable", retryable: true }),
+                      ),
+                    ),
                     generate: Effect.fn("FeatureGeneration.generate")(() =>
                       Effect.fail(
                         new FeatureGenerationError({ code: "unavailable", retryable: true }),
@@ -990,6 +1009,18 @@ const layerPluginTaskExecution = Layer.effect(
                 : yield* generationPort.forTask({ claim, isCurrent: registered.isCurrent });
             // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The remote task's unknown failure is wrapped at this executor boundary.
             const plan = yield* Effect.suspend(() => registered.handler.run(payload)).pipe(
+              Effect.provideService(
+                FeatureServices,
+                registered.services ?? {
+                  resolve: () => Effect.fail(new FeatureServiceError({ reason: "undeclared" })),
+                },
+              ),
+              Effect.provideService(FeatureServiceInvocation, {
+                scope: Object.freeze({ type: "thread", ...claim.scope }),
+                principal: Object.freeze({ taskId: claim.taskId, commandId: claim.commandId }),
+                pluginId: claim.pluginId,
+                consumerPluginId: claim.pluginId,
+              }),
               Effect.provideService(FeatureGeneration, generation),
               Effect.provideService(FeatureResources, {
                 run: Effect.fn("FeatureResources.runForTask")(function* (resourceId, input) {
@@ -1028,7 +1059,14 @@ const layerPluginTaskExecution = Layer.effect(
                 }),
               ),
             );
-            const completed = yield* commits.completeTask({ claim, plan, ...preparation.value });
+            const completed = yield* commits
+              .completeTask({ claim, plan, ...preparation.value })
+              .pipe(
+                Effect.catchIf(
+                  (error) => error.operation === "task-sources" && error.reason === "stale",
+                  () => outbox.cancelFenced(fence).pipe(Effect.as(true)),
+                ),
+              );
             if (!completed && (yield* outbox.isClaimCurrent(fence))) {
               return yield* new OrchestrationEffectExecutionError({
                 effectId: effect.id,
@@ -1068,11 +1106,13 @@ export interface OrchestrationEffectWorkerV2Shape {
   readonly runOnce: (input?: {
     readonly maxRunningTitleGenerations?: number;
     readonly maxRunningMaintenance?: number;
+    readonly maxRunningResources?: EffectOutbox.PluginTaskResourceLimits;
   }) => Effect.Effect<boolean, OrchestrationEffectWorkerError>;
   readonly runRecoveryOnce: Effect.Effect<boolean, OrchestrationEffectWorkerError>;
   readonly nextClaimableAt: (input?: {
     readonly maxRunningTitleGenerations?: number;
     readonly maxRunningMaintenance?: number;
+    readonly maxRunningResources?: EffectOutbox.PluginTaskResourceLimits;
   }) => Effect.Effect<Option.Option<DateTime.Utc>, OrchestrationEffectWorkerError>;
   readonly drain: (maxEffects?: number) => Effect.Effect<number, OrchestrationEffectWorkerError>;
 }

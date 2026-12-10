@@ -1,4 +1,8 @@
-import type { SecretProviderKind } from "@t3tools/contracts";
+import type {
+  SecretProviderKind,
+  SecretProviderStatus,
+  SecretProviderUnlockResult,
+} from "@t3tools/contracts";
 import type * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import type * as FileSystem from "effect/FileSystem";
@@ -24,6 +28,17 @@ export interface SecretProviderDriver {
     config: unknown,
     references: ReadonlyArray<string>,
   ) => Effect.Effect<ReadonlyArray<string | undefined>, never, SecretProviderDriverServices>;
+  readonly status?: (
+    config: unknown,
+  ) => Effect.Effect<SecretProviderStatus, never, SecretProviderDriverServices>;
+  readonly unlock?: (
+    config: unknown,
+  ) => Effect.Effect<SecretProviderUnlockResult, never, SecretProviderDriverServices>;
+  /** Only the approved-use broker may select this path after explicit native-prompt consent. */
+  readonly readWithInteraction?: (
+    config: unknown,
+    references: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyArray<string | undefined>, never, SecretProviderDriverServices>;
 }
 
 export const defineSecretProviderDriver = <Config>(driver: {
@@ -33,8 +48,21 @@ export const defineSecretProviderDriver = <Config>(driver: {
     config: Config,
     references: ReadonlyArray<string>,
   ) => Effect.Effect<ReadonlyArray<string | undefined>, never, SecretProviderDriverServices>;
+  readonly status?: (
+    config: Config,
+  ) => Effect.Effect<SecretProviderStatus, never, SecretProviderDriverServices>;
+  readonly unlock?: (
+    config: Config,
+  ) => Effect.Effect<SecretProviderUnlockResult, never, SecretProviderDriverServices>;
+  readonly readWithInteraction?: (
+    config: Config,
+    references: ReadonlyArray<string>,
+  ) => Effect.Effect<ReadonlyArray<string | undefined>, never, SecretProviderDriverServices>;
 }): SecretProviderDriver => {
   const isConfig = Schema.is(driver.definition.configSchema);
+  const status = driver.status;
+  const unlock = driver.unlock;
+  const readWithInteraction = driver.readWithInteraction;
   return {
     kind: driver.kind,
     definition: driver.definition,
@@ -42,5 +70,29 @@ export const defineSecretProviderDriver = <Config>(driver: {
       isConfig(config)
         ? driver.read(config, references)
         : Effect.succeed(references.map(() => undefined)),
+    ...(status === undefined
+      ? {}
+      : {
+          status: (config: unknown) =>
+            isConfig(config)
+              ? status(config)
+              : Effect.succeed({ status: "unavailable", reason: "configuration" } as const),
+        }),
+    ...(unlock === undefined
+      ? {}
+      : {
+          unlock: (config: unknown) =>
+            isConfig(config)
+              ? unlock(config)
+              : Effect.succeed({ status: "unavailable", reason: "configuration" } as const),
+        }),
+    ...(readWithInteraction === undefined
+      ? {}
+      : {
+          readWithInteraction: (config: unknown, references: ReadonlyArray<string>) =>
+            isConfig(config)
+              ? readWithInteraction(config, references)
+              : Effect.succeed(references.map(() => undefined)),
+        }),
   };
 };

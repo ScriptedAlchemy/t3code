@@ -4,6 +4,7 @@ import {
   FeatureGeneration,
   FeatureGenerationError,
   FeatureGenerationPolicy,
+  type FeatureGenerationCapabilities,
   type FeatureGenerationRequest,
 } from "@t3tools/plugin-api/feature-generation";
 import * as Context from "effect/Context";
@@ -34,13 +35,29 @@ const Request = Schema.Struct({
   modelSelection: ModelSelection,
   prompt: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(32_768)),
   policy: FeatureGenerationPolicy,
+  purpose: Schema.optionalKey(
+    Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxLength(128)),
+  ),
+  maxOutputTokens: Schema.optionalKey(
+    Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 16_384 })),
+  ),
   timeoutMs: Schema.optionalKey(
     Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 30_000 })),
   ),
 });
 const decodeRequest = Schema.decodeUnknownEffect(Request);
+const decodeModelSelection = Schema.decodeUnknownEffect(ModelSelection);
 const decodeJson = Schema.decodeUnknownEffect(PluginOperationJson);
 const encodeJsonSchema = Schema.encodeUnknownEffect(Schema.fromJsonString(Schema.Json));
+const capabilities: FeatureGenerationCapabilities = Object.freeze({
+  tools: Object.freeze(["none"] as const),
+  history: Object.freeze(["isolated"] as const),
+  workspace: Object.freeze(["none"] as const),
+  userInstructions: Object.freeze(["none"] as const),
+  maxOutputTokens: 16_384,
+  maxTimeoutMs: 30_000,
+  maxPromptBytes: 65_536,
+});
 
 const make = Effect.gen(function* () {
   const generators = yield* TextGenerators.TextGenerators;
@@ -90,6 +107,7 @@ const make = Effect.gen(function* () {
           input.policy.tools !== "none" ||
           input.policy.history !== "isolated" ||
           input.policy.workspace !== "none" ||
+          (input.policy.userInstructions ?? "none") !== "none" ||
           Object.keys(input.modelSelection.options ?? {}).length !== 0
         )
           return yield* new FeatureGenerationError({ code: "unsupported", retryable: false });
@@ -133,6 +151,7 @@ const make = Effect.gen(function* () {
             modelSelection: selection,
             prompt,
             outputSchema: PluginOperationJson,
+            maxOutputTokens: input.maxOutputTokens ?? 4096,
           }).pipe(
             Effect.mapError(
               (error) =>
@@ -156,6 +175,11 @@ const make = Effect.gen(function* () {
           yield* assertCurrent();
           return value;
         }).pipe(
+          Effect.annotateLogs({
+            featurePluginId: binding.claim.pluginId,
+            featureDomainId: binding.claim.domainId,
+            featureGenerationPurpose: input.purpose ?? "feature",
+          }),
           Effect.timeoutOrElse({
             duration: input.timeoutMs ?? 30_000,
             orElse: () =>
@@ -172,7 +196,24 @@ const make = Effect.gen(function* () {
         return result;
       });
 
-      return FeatureGeneration.of({ generate });
+      return FeatureGeneration.of({
+        generate,
+        capabilities: Effect.fn("GenerationPort.capabilities")(function* (selection) {
+          const decoded = yield* decodeModelSelection(selection).pipe(
+            Effect.mapError(
+              () => new FeatureGenerationError({ code: "invalid-input", retryable: false }),
+            ),
+          );
+          yield* assertCurrent();
+          if (
+            Object.keys(decoded.options ?? {}).length !== 0 ||
+            (yield* generators.runner(decoded.instanceId)) === undefined
+          )
+            return yield* new FeatureGenerationError({ code: "unsupported", retryable: false });
+          yield* assertCurrent();
+          return capabilities;
+        }),
+      });
     }),
   });
 });

@@ -1,6 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import type { DeviceScreenSize } from "@t3tools/client-runtime/device/stream";
-import { scopedThreadKey } from "@t3tools/client-runtime/environment";
+import { usePluginPreviewSession } from "~/state/pluginPreviews";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import type { PreviewStreamViewport } from "@t3tools/client-runtime/preview/server-browser-stream";
 import { FILL_PREVIEW_VIEWPORT, type ScopedThreadRef } from "@t3tools/contracts";
 import { Atom } from "effect/reactivity";
@@ -107,6 +108,12 @@ export function useThreadPreviewCanvasSource(
     threadRef,
     source?.kind === "browser" ? source.tabId : null,
   );
+  const plugin = usePluginPreviewSession(
+    source?.kind === "plugin" && threadRef
+      ? scopeThreadRef(threadRef.environmentId, source.ownerThreadId ?? threadRef.threadId)
+      : null,
+    source?.kind === "plugin" ? source.target : null,
+  );
   const sourceKey = source ? previewMiniPlayerSourceKey(source) : null;
   const screen = useAtomValue(
     threadRef && source?.kind === "device"
@@ -128,6 +135,11 @@ export function useThreadPreviewCanvasSource(
       heldSource ??
       (source.kind === "browser"
         ? browser.sourceSize
-        : resolveDeviceMiniPlayerSourceSize(source.platform, screen)),
+        : source.kind === "plugin"
+          ? {
+              width: plugin?.observation?.width ?? 1280,
+              height: plugin?.observation?.height ?? 720,
+            }
+          : resolveDeviceMiniPlayerSourceSize(source.platform, screen)),
   };
 }

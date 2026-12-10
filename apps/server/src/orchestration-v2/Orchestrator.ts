@@ -2083,10 +2083,15 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ),
       }),
       Effect.flatMap((selection) =>
-        resolveThreadPolicy(command.threadId, {
-          ...(selection ?? BUILTIN_CHAT_POLICY_BINDING),
-          revision: 1,
-        }),
+        ThreadPolicyRegistry.resolveThreadPolicyDefault(selection, threadPolicies).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ThreadPolicyRefusal({
+                threadId: command.threadId,
+                reason: cause.reason === "stale" ? "unavailable" : cause.reason,
+              }),
+          ),
+        ),
       ),
     );
   });
@@ -16817,11 +16822,11 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
         offer: false,
       };
     }
-    // settled_only relies on a blocking wait that ends with the spawning turn; later results need another delivery path.
-    if (
-      (input.task.completionWake ?? "settled_only") === "settled_only" &&
-      hasLiveRun({ runs: [input.parentRun] })
-    ) {
+    // Policy-owned work has no blocking caller, including older records without a wake policy.
+    const completionWake =
+      input.task.completionWake ??
+      (input.task.policyOwnership === undefined ? "settled_only" : "always");
+    if (completionWake === "settled_only" && hasLiveRun({ runs: [input.parentRun] })) {
       return {
         task: input.updatedTask,
         parentRun: undefined,
@@ -18179,6 +18184,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
     const domainPlan = yield* threadRouting.prepare({
       pin,
       command: { commandId: command.commandId, messageId: message.id, text: message.text },
+      source: { createdBy: message.createdBy, creationSource: message.creationSource },
       thread: projection.thread,
       parent: {
         threadId: command.threadId,
@@ -18280,6 +18286,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
           ...(work.intent.title === undefined ? {} : { title: work.intent.title }),
           modelSelection: work.intent.modelSelection ?? parentRun.modelSelection,
           ...modes,
+          completionWake: "always",
           createdBy: command.createdBy,
           creationSource: command.creationSource,
           createdAt: message.updatedAt,

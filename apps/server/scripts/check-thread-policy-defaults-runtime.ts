@@ -13,6 +13,7 @@ import {
   ProjectId,
   ProviderInstanceId,
   ThreadId,
+  type OrchestrationV2Command,
   type ThreadPolicySelection,
 } from "@t3tools/contracts";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
@@ -94,6 +95,7 @@ function runtimeLayer(
   release: FeaturePluginRelease | undefined,
   loader: FeatureRuntime.FeatureRemoteLoader,
   providerLayer: Layer.Layer<ProviderAdapterRegistry.ProviderAdapterRegistryV2>,
+  distributionDefault?: ThreadPolicySelection,
 ) {
   const database = SqlitePersistence.layerFromPath(filename).pipe(
     Layer.provide(NodeServices.layer),
@@ -114,7 +116,13 @@ function runtimeLayer(
     }),
   );
   const feature = FeatureRuntime.layerFromSelectionWithDomains(
-    { format: 1, plugins: release === undefined ? [] : [{ enabled: true, release }] },
+    {
+      format: distributionDefault === undefined ? 1 : 2,
+      plugins: release === undefined ? [] : [{ enabled: true, release }],
+      ...(distributionDefault === undefined
+        ? {}
+        : { defaultThreadPolicySelection: distributionDefault }),
+    },
     loader,
   ).pipe(Layer.provideMerge(infrastructure), Layer.provide(SecureRandom.layerWebCrypto));
   const settings = ServerSettings.layer.pipe(
@@ -174,13 +182,12 @@ const seedProject = Effect.fn("ThreadPolicyDefaultsProof.seedProject")(function*
   });
 });
 
-const createThread = Effect.fn("ThreadPolicyDefaultsProof.createThread")(function* (
+const threadCreateCommand = (
   name: string,
   policySelection?: ThreadPolicySelection,
-) {
-  const orchestrator = yield* Orchestrator.OrchestratorV2;
+): Extract<OrchestrationV2Command, { type: "thread.create" }> => {
   const threadId = id(name);
-  yield* orchestrator.dispatch({
+  return {
     type: "thread.create",
     commandId: CommandId.make(`${threadId}:create`),
     threadId,
@@ -194,8 +201,17 @@ const createThread = Effect.fn("ThreadPolicyDefaultsProof.createThread")(functio
     branch: null,
     worktreePath: null,
     ...(policySelection === undefined ? {} : { policySelection }),
-  });
-  return yield* orchestrator.getThreadPolicy({ threadId });
+  };
+};
+
+const createThread = Effect.fn("ThreadPolicyDefaultsProof.createThread")(function* (
+  name: string,
+  policySelection?: ThreadPolicySelection,
+) {
+  const orchestrator = yield* Orchestrator.OrchestratorV2;
+  const command = threadCreateCommand(name, policySelection);
+  yield* orchestrator.dispatch(command);
+  return yield* orchestrator.getThreadPolicy({ threadId: command.threadId });
 });
 
 const inheritProject = Effect.gen(function* () {
@@ -405,10 +421,77 @@ export const checkThreadPolicyDefaultsRuntime = Effect.gen(function* () {
     Effect.scoped,
   );
 
+  const distributionDefault = selection("Distribution review");
+  const inheritedCommand = threadCreateCommand("distribution-selected");
+  const accepted = yield* Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    yield* settings.updateSettings({ defaultThreadPolicySelection: "distribution" });
+    const receipt = yield* orchestrator.dispatch(inheritedCommand);
+    const inherited = yield* orchestrator.getThreadPolicy({ threadId: inheritedCommand.threadId });
+    yield* settings.updateSettings({ defaultAutoPull: true });
+    yield* assert("distribution-default-resolves-through-emitted-artifact", () => {
+      NodeAssert.deepStrictEqual(inherited.binding, { ...distributionDefault, revision: 1 });
+      NodeAssert.equal(receipt.replayed, undefined);
+    });
+    return receipt;
+  }).pipe(
+    Effect.provide(
+      Layer.fresh(
+        runtimeLayer(filename, home, release, loader, provider.layer, distributionDefault),
+      ),
+    ),
+    Effect.scoped,
+  );
+  const replacementDefault = selection("Updated distribution review");
+  yield* Effect.gen(function* () {
+    const settings = yield* ServerSettings.ServerSettingsService;
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const saved = yield* settings.getSettings;
+    const inherited = yield* createThread("distribution-after-restart");
+    const existing = yield* orchestrator.getThreadPolicy({ threadId: id("distribution-selected") });
+    yield* assert("distribution-updates-affect-new-inherited-bindings-only", () => {
+      NodeAssert.equal(saved.defaultThreadPolicySelection, "distribution");
+      NodeAssert.deepStrictEqual(inherited.binding, { ...replacementDefault, revision: 1 });
+      NodeAssert.deepStrictEqual(existing.binding, { ...distributionDefault, revision: 1 });
+      NodeAssert.equal(existing.history.entries.length, 1);
+    });
+  }).pipe(
+    Effect.provide(
+      Layer.fresh(
+        runtimeLayer(filename, home, release, loader, provider.layer, replacementDefault),
+      ),
+    ),
+    Effect.scoped,
+  );
+  yield* Effect.gen(function* () {
+    const orchestrator = yield* Orchestrator.OrchestratorV2;
+    const refusal = yield* createThread("distribution-unavailable").pipe(Effect.flip);
+    const replay = yield* orchestrator.dispatch(inheritedCommand);
+    const existing = yield* orchestrator.getThreadPolicy({ threadId: inheritedCommand.threadId });
+    const explicit = yield* createThread(
+      "distribution-unavailable-builtin",
+      BUILTIN_CHAT_POLICY_BINDING,
+    );
+    const absent = yield* orchestrator.getThreadShell(id("distribution-unavailable"));
+    yield* assert("missing-distribution-default-refuses-creation-and-preserves-replay", () => {
+      NodeAssert.equal(refusal._tag, "ThreadPolicyRefusal");
+      if (refusal._tag === "ThreadPolicyRefusal") NodeAssert.equal(refusal.reason, "unavailable");
+      NodeAssert.equal(absent, null);
+      NodeAssert.equal(replay.replayed, true);
+      NodeAssert.equal(replay.sequence, accepted.sequence);
+      NodeAssert.deepStrictEqual(existing.binding, { ...distributionDefault, revision: 1 });
+      NodeAssert.deepStrictEqual(explicit.binding, BUILTIN_CHAT_POLICY_BINDING);
+    });
+  }).pipe(
+    Effect.provide(Layer.fresh(runtimeLayer(filename, home, undefined, loader, provider.layer))),
+    Effect.scoped,
+  );
+
   const started = yield* Ref.get(starts);
   yield* assert("no-provider-dispatch", () => NodeAssert.equal(started, 0));
   yield* Console.log(
-    "Emitted thread-policy defaults: no-plugin ordinary chat, persisted environment/project precedence and explicit overrides, project inheritance/reset, revision-1 binding persistence without retroactive rebinding, missing-code refusal and explicit built-in escape, malformed saved-settings refusal, and restored artifact configuration validation across reopened settings and SQLite passed. No provider or model call was made; distribution manifests are outside this proof.",
+    "Emitted thread-policy defaults: no-plugin ordinary chat, persisted environment/project precedence and explicit overrides, project inheritance/reset, revision-1 binding persistence without retroactive rebinding, missing-code refusal and explicit built-in escape, malformed saved-settings refusal, restored artifact configuration validation, and opt-in distribution defaults with preserved bindings and receipts across reopened settings and SQLite passed. No provider or model call was made.",
   );
 });
 

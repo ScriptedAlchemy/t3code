@@ -6,6 +6,8 @@ import {
   MessageId,
   NodeId,
   NonNegativeInt,
+  OrchestrationV2Actor,
+  OrchestrationV2CreationSource,
   OrchestrationV2RunStatus,
   OrchestrationV2Subagent,
   RunAttemptId,
@@ -61,6 +63,13 @@ export type FeatureThreadRelatedWorkSnapshot = typeof FeatureThreadRelatedWorkSn
 
 export const FeatureThreadRoutingRequest = Schema.Struct({
   phase: Schema.Literal("after-message-plan"),
+  // Optional on saved proposals; format 15 requires authorship for every new callback.
+  source: Schema.optionalKey(
+    Schema.Struct({
+      createdBy: OrchestrationV2Actor,
+      creationSource: OrchestrationV2CreationSource,
+    }),
+  ),
   command: Schema.Struct({
     commandId: CommandId,
     messageId: MessageId,

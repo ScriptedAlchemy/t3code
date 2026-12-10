@@ -23,6 +23,7 @@ export function composerDraftContentChanged(
     before.reviewComments !== after.reviewComments ||
     before.threadContexts !== after.threadContexts ||
     before.environmentContexts !== after.environmentContexts ||
+    before.extensionContexts !== after.extensionContexts ||
     before.replyTo !== after.replyTo
   );
 }

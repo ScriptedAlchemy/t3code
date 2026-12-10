@@ -33,6 +33,7 @@ import * as TestClock from "effect/testing/TestClock";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import migrateContextDeliveries from "../persistence/Migrations/137_FeatureContextDeliveries.ts";
 import migrateDomain from "../persistence/Migrations/135_FeatureDomainTransactions.ts";
+import migrateContextHistory from "../persistence/Migrations/143_FeatureContextHistory.ts";
 import * as ContextCoordinator from "./ContextCoordinator.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import * as ContextRegistry from "./ContextRegistry.ts";
@@ -107,6 +108,20 @@ function source(options: {
       readDomainSnapshot:
         options.readDomainSnapshot ?? (() => Effect.die("This fixture has no domain reads.")),
       readDeliveries: Effect.succeed([]),
+      readNativeSession: Effect.succeed({
+        id: "native-session:fixture",
+        continuityEpoch: 0,
+        retention: "unknown",
+      }),
+      queryDeliveries: () =>
+        Effect.succeed({
+          items: [],
+          watermark: 0,
+          nextCursor: null,
+          coverage: "complete" as const,
+        }),
+      readDeliveryObservations: () =>
+        Effect.succeed({ items: [], watermark: 0, cursor: "", hasMore: false }),
     }),
     isCurrent: () => true,
   };
@@ -126,9 +141,12 @@ const harness = Effect.fn("ContextCoordinator.test.harness")(function* (
   const database = NodeSqliteClient.layer({ filename: ":memory:" });
   const storeLayer = Layer.mergeAll(ContextDeliveryStore.layer, DomainStore.layer).pipe(
     Layer.provideMerge(
-      Layer.effectDiscard(migrateDomain.pipe(Effect.andThen(migrateContextDeliveries))).pipe(
-        Layer.provideMerge(database),
-      ),
+      Layer.effectDiscard(
+        migrateDomain.pipe(
+          Effect.andThen(migrateContextDeliveries),
+          Effect.andThen(migrateContextHistory),
+        ),
+      ).pipe(Layer.provideMerge(database)),
     ),
     Layer.provide(SecureRandom.layerWebCrypto),
   );

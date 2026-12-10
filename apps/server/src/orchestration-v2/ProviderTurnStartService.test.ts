@@ -1625,6 +1625,7 @@ effectIt.effect.each(["ready", "missing-code", "unloaded", "rebound"] as const)(
         configure: () => Effect.void,
         ready: Effect.void,
         finish: Effect.void,
+        resolveDistributionDefault: Effect.die("Unexpected distribution default resolution."),
         register: () => Effect.void,
         resolve: (selected) =>
           Effect.succeed({
@@ -1717,6 +1718,7 @@ effectIt.effect.each([
       configure: () => Effect.void,
       ready: Effect.void,
       finish: Effect.void,
+      resolveDistributionDefault: Effect.die("Unexpected distribution default resolution."),
       register: () => Effect.void,
       resolve: (selected) =>
         Effect.gen(function* () {

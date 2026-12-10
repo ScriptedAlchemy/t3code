@@ -3,6 +3,7 @@ import {
   AuthOrchestrationReadScope,
   EnvironmentId,
   PLUGIN_OPERATION_MAX_BYTES,
+  PluginPreviewError,
   ProjectId,
   ProviderInstanceId,
   ThreadId,
@@ -691,12 +692,14 @@ describe("feature activation and operations", () => {
         });
         if (failure === "activation") {
           const previousSnapshots: unknown[] = [];
+          let previousLoads = 0;
           const previousRuntime = yield* build(
             fixture({
               stateStore,
               selected: { format: 1, plugins: [{ enabled: true, release: previousRelease }] },
-              load: () =>
-                Promise.resolve({
+              load: () => {
+                previousLoads += 1;
+                return Promise.resolve({
                   featurePlugin: {
                     pluginId: previousRelease.pluginId,
                     releaseId: previousRelease.releaseId,
@@ -709,13 +712,15 @@ describe("feature activation and operations", () => {
                       return [readContext];
                     }),
                   },
-                }),
+                });
+              },
             }),
           );
           expect(previousRuntime.catalog).toMatchObject([
             { pluginId: previousRelease.pluginId, available: minimumReaderVersion === 1 },
           ]);
           expect(previousSnapshots).toEqual(minimumReaderVersion === 1 ? [persisted] : []);
+          expect(previousLoads).toBe(minimumReaderVersion === 1 ? 1 : 0);
           expect(yield* stateStore.inspect(state.namespace)).toEqual(persisted);
         }
       }).pipe(Effect.scoped, Effect.provide(stateStorageLayer())),
@@ -819,6 +824,40 @@ describe("feature activation and operations", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect("publishes the distribution's declared thread policy default for clients", () =>
+    Effect.gen(function* () {
+      const kindRelease: FeaturePluginRelease = {
+        ...release,
+        format: 7,
+        threadKinds: [
+          {
+            localId: "review",
+            contractVersion: "1",
+            configVersion: 1,
+            routing: { type: "builtin", localId: "chat", contractVersion: "1" },
+            continuation: { type: "builtin", localId: "chat", contractVersion: "1" },
+          },
+        ],
+      };
+      const declared = {
+        kind: { pluginId: release.pluginId, localId: "review", contractVersion: "1" },
+        configVersion: 1,
+        config: { mode: "thorough" },
+      };
+      const runtime = yield* build(
+        fixture({
+          selected: {
+            format: 2,
+            plugins: [{ enabled: true, release: kindRelease }],
+            defaultThreadPolicySelection: declared,
+          },
+        }),
+      );
+      expect(runtime.distributionThreadPolicyDefault).toEqual(declared);
+      expect((yield* build(fixture())).distributionThreadPolicyDefault).toBeUndefined();
+    }).pipe(Effect.scoped),
+  );
+
   it.effect.each([
     "environment",
     "project",
@@ -898,6 +937,21 @@ describe("feature activation and operations", () => {
       const error = yield* typedError.invoke(request(typedError), principal).pipe(Effect.flip);
       expect(error).toMatchObject({ code: "plugin-error", pluginError: { code: "not-ready" } });
       expect(error.pluginError).not.toHaveProperty("privateDetail");
+      for (const [code, expected, retryable] of [
+        ["ended", "cancelled", false],
+        ["capture", "unavailable", true],
+      ] as const) {
+        const previewFailure = yield* build(
+          fixture({
+            activate: Effect.succeed([
+              { ...readContext, handle: () => Effect.fail(new PluginPreviewError({ code })) },
+            ]),
+          }),
+        );
+        expect(
+          yield* previewFailure.invoke(request(previewFailure), principal).pipe(Effect.flip),
+        ).toMatchObject({ code: expected, retryable });
+      }
     }).pipe(Effect.scoped),
   );
 

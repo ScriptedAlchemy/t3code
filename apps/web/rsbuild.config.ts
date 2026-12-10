@@ -15,6 +15,7 @@ import {
 } from "./rsbuild/assets";
 import { devServerConfig } from "./rsbuild/devServer";
 import { pluginHtml } from "./rsbuild/html";
+import { pluginInstalledPluginArtifacts } from "./rsbuild/installedPlugins";
 import { pluginProvideHostShares } from "./rsbuild/hostShares";
 import { pluginThirdPartyLicenses } from "./rsbuild/licenses";
 import { builtDev, publicEnvDefine } from "./rsbuild/publicEnv";
@@ -63,6 +64,7 @@ export default defineConfig(({ command }) => {
     root,
     plugins: [
       pluginProvideHostShares(root, Object.keys(hostShared)),
+      pluginInstalledPluginArtifacts(),
       pluginHtml(),
       pluginQueryImports(),
       pluginWholeCjkFontsOnly(),

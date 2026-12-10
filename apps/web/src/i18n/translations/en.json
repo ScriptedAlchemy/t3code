@@ -22912,6 +22912,31 @@
   "be748ff005091ead": "The response was not accepted. The request may have changed.",
   "6000065dab7815ee": "Check status",
   "a223243989b0ce86": "Retry response",
+  "0a4087a49999bc9d": "Built-in chat",
+  "e924b08b4c9577cc": "Distribution default",
+  "d491007c7a99a079": "Distribution default (not declared by this server)",
+  "bd08a6cf3676f163": "Default thread type",
+  "a2c436fb863b9cf4": "The kind of agent thread new threads in this project start as.",
+  "90648d1003b427dc": "The kind of agent thread new threads start as. Projects can override it.",
+  "046e8433f80fe0e9": "Reset default thread type to default",
+  "d09aef94cbe78986": "Preview sessions",
+  "1e0fe338f70056cc": "Session ended",
+  "8ee720af9d54a762": "Preview unavailable",
+  "cc03a401c62a30d2": "Viewing paused",
+  "38aed8e11b52c517": "Preview access denied",
+  "77a2cf7dae18e600": "Unable to capture preview",
+  "8e24e6c7d9263a57": "Preview disconnected",
+  "be1756310e5d94c4": "Disconnected: last known image",
+  "15a6159cfaa28817": "Unable to display preview",
+  "a2f37a9a5a32ee82": "Current observation",
+  "27d221f9cc8ca0d5": "Plugin preview",
+  "a375dcd0b23c850d": "Preview",
+  "a5d3e1e1888e1fc4": "Resume viewing",
+  "523142d8b9fdb449": "Pause viewing",
+  "0325345a208bc875": "Active",
+  "ca3f3e4437b1c0cb": "Preview sessions",
+  "c9d43345aaf6bf75": "No preview sessions in this thread.",
+  "00513a3b28638818": "View",
   "404143c662c1ff95": "This secret provider is unavailable.",
   "151ffb2effbfae74": "Enter a name of up to 64 characters.",
   "8fc8d35b92066614": ["Enter ", ["field"], "."],
@@ -22944,6 +22969,36 @@
   "c5efc735d7b2cb13": "That address can't be opened",
   "9a314783c8663efd": "This preview changed. Try again",
   "e6fc03b77af2e41f": "Browser action unavailable",
+  "f1b4cc4ce9a2542b": [
+    "The ",
+    ["plugin"],
+    " extension is unavailable because its plugin release could not be loaded."
+  ],
+  "7cd1851b8c4b8ac9": [
+    "The ",
+    ["plugin"],
+    " extension is unavailable because its services depend on each other in a cycle."
+  ],
+  "af830cb34848a8a6": [
+    "The ",
+    ["plugin"],
+    " extension is unavailable because more than one plugin provides a service it needs."
+  ],
+  "67476a8c4fcb9602": [
+    "The ",
+    ["plugin"],
+    " extension is unavailable because no loaded plugin provides a service it needs."
+  ],
+  "6b78c3df344af36a": [
+    "The ",
+    ["plugin"],
+    " extension is unavailable because a plugin providing a service it needs is unavailable."
+  ],
+  "e3d24166ccdb10c5": [
+    "The ",
+    ["plugin"],
+    " extension is unavailable because a service it needs failed to start."
+  ],
   "19b5de43dfdebc14": "Tool",
   "15f6dec3100b624a": "Checkpoint",
   "65bf4ba5070823ea": "Follow",
@@ -22990,5 +23045,22 @@
   "673cff6d6cc41353": "The source workspace is unavailable.",
   "e05c2070dbb054c2": "Open the agent's conversation to explore its work.",
   "484db23ee133ff4e": "This activity has no supported resource view.",
-  "5f872cd2e1cd61fa": "This resource is outside the active workspace."
+  "5f872cd2e1cd61fa": "This resource is outside the active workspace.",
+  "09f74ae97bac9030": "Approves one fill into the selected field without submitting. The website receives the value.",
+  "a731337cdb37db50": "Approved for one browser fill",
+  "12b45927a3f43219": "This context is preserved, but its saved preview is unavailable.",
+  "8987117caba89938": "This context is preserved with the message. Its extension prepares it when you send.",
+  "e30fda65dfa6f105": "A required context extension is unavailable. Restore the extension or remove its context item before sending.",
+  "6dbb4b0e06e1d339": "A context extension could not read this item. Restore a compatible extension or remove the item before sending.",
+  "8d1bdc384e28e336": "A context item belongs to another project or thread. Return to its scope or remove it before sending.",
+  "4f0dbce060ce5232": "The draft or its context extension changed while preparing this message. Review it and send again.",
+  "4b461f6f8e7e9b19": "Remove context tied to this project before moving the draft.",
+  "4505a9dcf693e33f": "Remove context item",
+  "843a28ee6fe86bed": "Approve fill",
+  "431eab959a9a3c95": "Destination",
+  "3a462e5311152b6c": "Form destination",
+  "1931bc876b7377f1": "Field",
+  "5183108833b08ea1": "Browser host",
+  "cb44d2034b41e74d": "Allow vault prompts on the connected server",
+  "04f856d8f2621c4c": "Remove extension context before answering this question."
 }

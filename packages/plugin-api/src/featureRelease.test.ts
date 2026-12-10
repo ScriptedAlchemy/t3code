@@ -44,6 +44,119 @@ const release: FeaturePluginRelease = {
 };
 
 describe("paired feature release admission", () => {
+  it("requires format 19 for a composer context codec so older hosts reject it", () => {
+    const codecRelease = {
+      ...release,
+      format: 19 as const,
+      contributions: [
+        { localId: "excerpt", kind: "composer.context.codec" as const, order: 0, schemaVersion: 1 },
+      ],
+    };
+    const decode = (value: unknown) =>
+      decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release: value }] });
+    expect(decode(codecRelease).plugins[0]?.release).toEqual(codecRelease);
+    expect(() => decode({ ...codecRelease, format: 17 })).toThrow("format 19");
+  });
+  it("admits a Node-only preview at format 16 and binds its exact implementation", () => {
+    const declaration = { localId: "screen", version: "1", title: "Screen" };
+    const previewRelease = {
+      ...release,
+      format: 16,
+      operations: [],
+      contributions: [],
+      previews: [declaration],
+      artifacts: { node: release.artifacts.node },
+    } satisfies FeaturePluginRelease;
+    const decode = (value: unknown) =>
+      decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release: value }] });
+    expect(decode(previewRelease).plugins[0]?.release).toEqual(previewRelease);
+    const plugin = {
+      pluginId: release.pluginId,
+      releaseId: release.releaseId,
+      hostApiVersion: release.hostApiVersion,
+      target: "node",
+      activate: Effect.succeed([]),
+      previews: [{ declaration, capture: () => Effect.die("Unused admission fixture") }],
+    };
+    expect(
+      validateServerFeaturePluginIdentity({ featurePlugin: plugin }, previewRelease).previews,
+    ).toHaveLength(1);
+    for (const invalid of [
+      { ...previewRelease, format: 15 },
+      { ...previewRelease, previews: [declaration, declaration] },
+    ])
+      expect(() => decode(invalid)).toThrow();
+    for (const previews of [
+      [],
+      [{ ...plugin.previews[0], declaration: { ...declaration, version: "2" } }],
+      [{ declaration, capture: null }],
+    ])
+      expect(() =>
+        validateServerFeaturePluginIdentity(
+          { featurePlugin: { ...plugin, previews } },
+          previewRelease,
+        ),
+      ).toThrow();
+  });
+
+  it("requires an explicit selection version and an enabled compatible distribution default", () => {
+    const kind = {
+      localId: "review",
+      contractVersion: "1",
+      configVersion: 1,
+      routing: { type: "builtin", localId: "chat", contractVersion: "1" },
+      continuation: { type: "builtin", localId: "chat", contractVersion: "1" },
+    } as const;
+    const policy = { ...release, format: 7, threadKinds: [kind] };
+    const selected = {
+      kind: { pluginId: policy.pluginId, localId: kind.localId, contractVersion: "1" },
+      configVersion: 1,
+      config: { label: "Distribution review" },
+    };
+    const selection = {
+      format: 2,
+      plugins: [{ enabled: true, release: policy }],
+      defaultThreadPolicySelection: selected,
+    };
+    expect(decodeFeaturePluginSelection(selection)).toEqual(selection);
+    for (const invalid of [
+      { ...selection, format: 1 },
+      { ...selection, plugins: [] },
+      { ...selection, plugins: [{ enabled: false, release: policy }] },
+      { ...selection, defaultThreadPolicySelection: { ...selected, configVersion: 2 } },
+      {
+        ...selection,
+        defaultThreadPolicySelection: {
+          ...selected,
+          kind: { ...selected.kind, contractVersion: "2" },
+        },
+      },
+    ])
+      expect(() => decodeFeaturePluginSelection(invalid)).toThrow();
+  });
+
+  it("accepts the built-in distribution default without a plugin release", () => {
+    const input = {
+      format: 2,
+      plugins: [],
+      defaultThreadPolicySelection: {
+        kind: { pluginId: "t3.chat", localId: "chat", contractVersion: "1" },
+        configVersion: 1,
+        config: {},
+      },
+    };
+    expect(decodeFeaturePluginSelection(input)).toEqual(input);
+    expect(() =>
+      decodeFeaturePluginSelection({
+        ...input,
+        defaultThreadPolicySelection: {
+          ...input.defaultThreadPolicySelection,
+          config: { label: "Unsupported" },
+        },
+      }),
+    ).toThrow();
+  });
+
   it("binds resumable feeds and packaged resources to a format-5 release", () => {
     const domain = {
       localId: "index",
@@ -228,6 +341,44 @@ describe("paired feature release admission", () => {
         ],
       }).plugins[0]?.release.domains?.[0]?.tasks,
     ).toEqual([task]);
+    const scheduled = {
+      ...task,
+      lane: "turn" as const,
+      resourceClass: "cpu" as const,
+      coalescing: "latest" as const,
+      cancellation: "root" as const,
+      sources: "domain-revisions" as const,
+    };
+    expect(
+      decodeFeaturePluginSelection({
+        format: 1,
+        plugins: [
+          {
+            enabled: true,
+            release: {
+              ...transactional,
+              format: 20,
+              domains: [{ ...declaration, tasks: [scheduled] }],
+            },
+          },
+        ],
+      }).plugins[0]?.release.domains?.[0]?.tasks,
+    ).toEqual([scheduled]);
+    expect(() =>
+      decodeFeaturePluginSelection({
+        format: 1,
+        plugins: [
+          {
+            enabled: true,
+            release: {
+              ...transactional,
+              format: 17,
+              domains: [{ ...declaration, tasks: [scheduled] }],
+            },
+          },
+        ],
+      }),
+    ).toThrow(/format 20/);
     for (const invalid of [
       { ...release, domains: [declaration] },
       { ...release, format: 3 },
@@ -260,6 +411,82 @@ describe("paired feature release admission", () => {
         validateServerFeaturePluginIdentity({ featurePlugin: invalid }, transactional),
       ).toThrow();
     expect(() => validateServerFeaturePluginIdentity({ featurePlugin }, release)).toThrow();
+  });
+
+  it("binds a complete mutable migration history before activating format 20", () => {
+    const migration = {
+      id: "label-v2",
+      checksum: "a".repeat(64),
+      fromVersion: 1,
+      toVersion: 2,
+    };
+    const declaration = {
+      localId: "labels",
+      stateVersion: 2,
+      commands: [{ localId: "clear", version: "1" }],
+      events: [],
+      tasks: [],
+      migrations: [migration],
+    };
+    const selected = { ...release, format: 20, domains: [declaration] } as const;
+    const decode = (value: unknown) =>
+      decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release: value }] });
+    expect(decode(selected).plugins[0]?.release).toEqual(selected);
+    for (const invalid of [
+      { ...selected, format: 17 },
+      { ...selected, domains: [{ ...declaration, migrations: [] }] },
+      {
+        ...selected,
+        domains: [{ ...declaration, migrations: [{ ...migration, fromVersion: 0 }] }],
+      },
+      { ...selected, domains: [{ ...declaration, stateVersion: 3 }] },
+    ])
+      expect(() => decode(invalid)).toThrow();
+    const domain = {
+      declaration,
+      state: Schema.Struct({ label: Schema.String }),
+      initialState: { label: "" },
+      commands: [
+        defineFeatureDomainCommand({
+          localId: "clear",
+          version: "1",
+          input: Schema.Struct({}),
+          output: Schema.Null,
+          error: Schema.Never,
+          decide: () =>
+            Result.succeed({
+              state: { label: "" },
+              events: [],
+              intents: [],
+              jobs: [],
+              result: null,
+            }),
+        }),
+      ],
+      events: [],
+      tasks: [],
+      migrations: [{ ...migration, migrate: () => Result.succeed({ label: "migrated" }) }],
+    } satisfies FeatureDomainImplementation;
+    const featurePlugin = {
+      ...release,
+      target: "node",
+      domains: [domain],
+      activate: Effect.succeed([]),
+    };
+    expect(validateServerFeaturePluginIdentity({ featurePlugin }, selected).domains).toHaveLength(
+      1,
+    );
+    for (const migrations of [
+      [],
+      [{ ...domain.migrations[0], checksum: "b".repeat(64) }],
+      [{ ...domain.migrations[0], migrate: null }],
+    ])
+      expect(() =>
+        validateServerFeaturePluginIdentity(
+          { featurePlugin: { ...featurePlugin, domains: [{ ...domain, migrations }] } },
+          selected,
+        ),
+      ).toThrow();
   });
 
   it("requires the state manifest format before loading while preserving the UI contract", () => {

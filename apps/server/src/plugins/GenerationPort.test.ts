@@ -119,6 +119,7 @@ it.effect(
         assert.isUndefined(body.tools);
         assert.isUndefined(body.tool_choice);
         assert.equal(body.model, "exact-score-model");
+        assert.equal(body.max_completion_tokens, 512);
         assert.equal(body.messages.length, 1);
         assert.equal(body.messages[0].role, "user");
         assert.match(
@@ -154,7 +155,19 @@ it.effect(
         const port = yield* GenerationPort.GenerationPort;
         const claim = yield* claimTask();
         const capability = yield* port.forTask({ claim, isCurrent: () => true });
-        assert.deepEqual(yield* capability.generate(request), { score: 73 });
+        assert.deepEqual(yield* capability.capabilities(request.modelSelection), {
+          tools: ["none"],
+          history: ["isolated"],
+          workspace: ["none"],
+          userInstructions: ["none"],
+          maxOutputTokens: 16_384,
+          maxTimeoutMs: 30_000,
+          maxPromptBytes: 65_536,
+        });
+        assert.deepEqual(
+          yield* capability.generate({ ...request, purpose: "evaluation", maxOutputTokens: 512 }),
+          { score: 73 },
+        );
         const unsupported = yield* capability
           .generate({
             ...request,
@@ -199,6 +212,7 @@ it.effect("rejects unsupported isolation and model options before dispatching", 
       { ...request.policy, tools: "read-only" },
       { ...request.policy, history: "thread" },
       { ...request.policy, workspace: "read-only" },
+      { ...request.policy, userInstructions: "inherit" },
     ];
     for (const isolation of unsupported) {
       const error = yield* capability.generate({ ...request, policy: isolation }).pipe(Effect.flip);
@@ -216,6 +230,15 @@ it.effect("rejects unsupported isolation and model options before dispatching", 
     assert.equal(options.code, "unsupported");
     const invalid = yield* capability.generate({ ...request, timeoutMs: 30_001 }).pipe(Effect.flip);
     assert.equal(invalid.code, "invalid-input");
+    for (const maxOutputTokens of [0, 16_385, 1.5])
+      assert.equal(
+        (yield* capability.generate({ ...request, maxOutputTokens }).pipe(Effect.flip)).code,
+        "invalid-input",
+      );
+    assert.equal(
+      (yield* capability.generate({ ...request, purpose: " " }).pipe(Effect.flip)).code,
+      "invalid-input",
+    );
     assert.equal(calls, 0);
   }).pipe(Effect.provide(mockLayer(run)), Effect.scoped);
 });
@@ -248,6 +271,10 @@ it.effect("rejects a lost task claim before dispatch and after the provider retu
         isCurrent: () => true,
       });
       assert.equal((yield* old.generate(request).pipe(Effect.flip)).code, "stale");
+      assert.equal(
+        (yield* old.capabilities(request.modelSelection).pipe(Effect.flip)).code,
+        "stale",
+      );
       assert.equal(calls, 0);
       const capability = yield* port.forTask({ claim, isCurrent: () => true });
       const pending = yield* capability.generate(request).pipe(Effect.forkChild);
