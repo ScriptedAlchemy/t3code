@@ -778,6 +778,8 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
             hasFixtureReply(value, value.runs[0].id),
         ),
       );
+      // The completed replies can move the original approval outside the virtualized transcript.
+      await page.locator(".messages-timeline-scroll").press("Home");
       await captureCard("policy-lifecycle-restored-approved.png", "Approved");
       const finalState: FeaturePolicyLifecycleSmokeState = {
         ...state,
