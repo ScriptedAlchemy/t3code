@@ -1,5 +1,7 @@
 import type { ComponentType } from "react";
 
+import type { BrowserSurfaceProps } from "./browser.ts";
+
 import type {
   ComposerIntent,
   ComposerSurfaceProps,
@@ -29,7 +31,16 @@ export interface RegisteredUiComponent {
   readonly Component: ComponentType<ComposerSurfaceProps>;
 }
 
+export interface RegisteredBrowserComponent {
+  readonly id: string;
+  readonly pluginId: string;
+  readonly releaseId: string;
+  readonly instanceId: number;
+  readonly Component: ComponentType<BrowserSurfaceProps>;
+}
+
 export interface ComposerUiRegistrySnapshot {
+  readonly browserToolbar: ReadonlyArray<RegisteredBrowserComponent>;
   readonly toolbar: ReadonlyArray<RegisteredUiComponent>;
   readonly decorators: ReadonlyArray<RegisteredUiComponent>;
   readonly replacement: RegisteredUiComponent | null;
@@ -55,6 +66,7 @@ interface PlannedContribution {
 }
 
 interface Registration {
+  readonly instanceId: number;
   readonly contributions: ReadonlyMap<string, UiContribution>;
   readonly cleanup: () => void;
 }
@@ -112,6 +124,8 @@ function orderContributions(selection: UiPluginSelection): ReadonlyArray<Planned
 const errorMessage = (error: unknown) => (error instanceof Error ? error.message : String(error));
 const allow = Object.freeze({ decision: "allow" } as const);
 
+let nextUiInstanceId = 0;
+
 export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRegistry {
   const selection = decodeUiPluginSelection(input);
   const planned = orderContributions(selection);
@@ -143,16 +157,31 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       .map((entry) => entry.id);
   const buildSnapshot = (): ComposerUiRegistrySnapshot => {
     const toolbar: RegisteredUiComponent[] = [];
+    const browserToolbar: RegisteredBrowserComponent[] = [];
     const decorators: RegisteredUiComponent[] = [];
     let replacement: RegisteredUiComponent | null = null;
     for (const entry of planned) {
-      const contribution = implementation(entry);
+      const registration = registrations.get(entry.release.pluginId);
+      const contribution = registration?.contributions.get(entry.declaration.localId);
       if (
+        !registration ||
         !contribution ||
         contribution.kind === "composer.intent.validate" ||
         failedRenders.has(entry.id)
       )
         continue;
+      if (contribution.kind === "browser.toolbar") {
+        browserToolbar.push(
+          Object.freeze({
+            id: entry.id,
+            pluginId: entry.release.pluginId,
+            releaseId: entry.release.releaseId,
+            instanceId: registration.instanceId,
+            Component: contribution.Component,
+          }),
+        );
+        continue;
+      }
       const component = Object.freeze({
         id: entry.id,
         pluginId: entry.release.pluginId,
@@ -173,6 +202,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
     }
     return Object.freeze({
       toolbar: Object.freeze(toolbar),
+      browserToolbar: Object.freeze(browserToolbar),
       decorators: Object.freeze(decorators),
       replacement,
       missingRequiredValidators: Object.freeze(missingValidators()),
@@ -238,6 +268,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
           throw new Error("UI activation must complete synchronously and register owned cleanup.");
         }
         const registration: Registration = {
+          instanceId: ++nextUiInstanceId,
           contributions: new Map(
             plugin.contributions.map((entry) => [entry.localId, Object.freeze({ ...entry })]),
           ),

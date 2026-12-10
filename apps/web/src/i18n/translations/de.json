@@ -23309,5 +23309,11 @@
   ],
   "00a4005ffdca4a10": "Vom Agenten verwendet",
   "529c1788b5185f6f": "Abgelaufen. Bitte erneut anfragen",
-  "a21e711d7c0fed69": "Widerrufen. Bitte erneut anfragen"
+  "a21e711d7c0fed69": "Widerrufen. Bitte erneut anfragen",
+  "5cd5fa10c3d3d8a0": "Browseraktion fehlgeschlagen",
+  "7ca37528d3a0f9e3": "Ein anderer Betrachter steuert diese Seite",
+  "606a8bd515f26288": "Du hast keine Berechtigung, diese Vorschau zu steuern",
+  "c5efc735d7b2cb13": "Diese Adresse kann nicht geöffnet werden",
+  "9a314783c8663efd": "Diese Vorschau hat sich geändert. Versuche es erneut",
+  "e6fc03b77af2e41f": "Browseraktion nicht verfügbar"
 }

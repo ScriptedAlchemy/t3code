@@ -24871,5 +24871,11 @@
   ],
   "00a4005ffdca4a10": "Użyte przez agenta",
   "529c1788b5185f6f": "Wygasło. Poproś ponownie",
-  "a21e711d7c0fed69": "Odwołano. Poproś ponownie"
+  "a21e711d7c0fed69": "Odwołano. Poproś ponownie",
+  "5cd5fa10c3d3d8a0": "Działanie przeglądarki nie powiodło się",
+  "7ca37528d3a0f9e3": "Inny widz kontroluje tę stronę",
+  "606a8bd515f26288": "Nie masz uprawnień do sterowania tym podglądem",
+  "c5efc735d7b2cb13": "Tego adresu nie można otworzyć",
+  "9a314783c8663efd": "Podgląd się zmienił. Spróbuj ponownie",
+  "e6fc03b77af2e41f": "Działanie przeglądarki niedostępne"
 }

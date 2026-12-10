@@ -1,0 +1,62 @@
+import {
+  BrowserParts,
+  useBrowserController,
+  type BrowserActionResult,
+  type BrowserController,
+  type BrowserSurfaceProps,
+  type UiPlugin,
+} from "@t3tools/plugin-api/ui";
+import { useEffect, useState } from "react";
+
+import { browserActionIdentity } from "./identity.ts";
+import { browserActionLabels } from "./labels.ts";
+
+let retainedController: BrowserController | null = null;
+
+function BrowserAction({ locale }: BrowserSurfaceProps) {
+  const { controller, snapshot, actions } = useBrowserController();
+  const [status, setStatus] = useState<BrowserActionResult["status"] | null>(null);
+  const labels = browserActionLabels(locale);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes the mounted host handle to the emitted fixture probe for post-unmount revocation checks
+  useEffect(() => {
+    retainedController = controller;
+  }, [controller]);
+  return (
+    <>
+      <BrowserParts.ActionButton
+        disabled={!snapshot.canNavigate}
+        onClick={() => {
+          void actions
+            .navigate("https://example.com/federated-browser")
+            .then((result) => setStatus(result.status));
+        }}
+      >
+        {labels.open}
+      </BrowserParts.ActionButton>
+      <BrowserParts.ActionButton
+        disabled={!snapshot.canReload}
+        onClick={() => {
+          void actions.reload().then((result) => setStatus(result.status));
+        }}
+      >
+        {labels.reload}
+      </BrowserParts.ActionButton>
+      <span className="sr-only" role="status">
+        {status === null ? "" : labels[status]}
+      </span>
+    </>
+  );
+}
+
+export const uiPlugin = {
+  ...browserActionIdentity,
+  target: "web",
+  contributions: [{ localId: "navigate", kind: "browser.toolbar", Component: BrowserAction }],
+} satisfies UiPlugin;
+
+export const runtimeIdentity = {
+  useState,
+  useBrowserController,
+  BrowserParts,
+  getRetainedController: () => retainedController,
+};

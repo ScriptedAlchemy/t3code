@@ -23246,5 +23246,11 @@
   ],
   "00a4005ffdca4a10": "Usado pelo agente",
   "529c1788b5185f6f": "Expirado. Peça novamente",
-  "a21e711d7c0fed69": "Revogado. Peça novamente"
+  "a21e711d7c0fed69": "Revogado. Peça novamente",
+  "5cd5fa10c3d3d8a0": "Falha na ação do navegador",
+  "7ca37528d3a0f9e3": "Outro espectador está controlando esta página",
+  "606a8bd515f26288": "Você não tem permissão para controlar esta prévia",
+  "c5efc735d7b2cb13": "Este endereço não pode ser aberto",
+  "9a314783c8663efd": "Esta prévia mudou. Tente novamente",
+  "e6fc03b77af2e41f": "Ação do navegador indisponível"
 }

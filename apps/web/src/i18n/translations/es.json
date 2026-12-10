@@ -23238,5 +23238,11 @@
   ],
   "00a4005ffdca4a10": "Usado por el agente",
   "529c1788b5185f6f": "Caducado. Vuelve a pedirlo",
-  "a21e711d7c0fed69": "Revocado. Vuelve a pedirlo"
+  "a21e711d7c0fed69": "Revocado. Vuelve a pedirlo",
+  "5cd5fa10c3d3d8a0": "La acción del navegador falló",
+  "7ca37528d3a0f9e3": "Otro espectador está controlando esta página",
+  "606a8bd515f26288": "No tienes permiso para controlar esta vista previa",
+  "c5efc735d7b2cb13": "No se puede abrir esa dirección",
+  "9a314783c8663efd": "Esta vista previa cambió. Inténtalo de nuevo",
+  "e6fc03b77af2e41f": "Acción del navegador no disponible"
 }
