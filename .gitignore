@@ -56,3 +56,7 @@ node_modules/
 /apps/web/public/federation/.grok-stage-*/
 /apps/web/public/federation/fixture/
 /apps/web/public/federation/.fixture-stage-*/
+
+/apps/web/public/federation/composer-layout/
+/apps/web/public/federation/draft-action/
+/apps/web/public/federation/.composer-stage-*/

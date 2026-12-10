@@ -5,6 +5,7 @@ import { pluginTailwindcss } from "@rsbuild/plugin-tailwindcss";
 import { rspack as gtCompiler } from "@generaltranslation/compiler";
 import { tanstackRouter } from "@tanstack/router-plugin/rspack";
 import { providerClientShareKeys, providerShareConfig } from "@t3tools/plugin-api/sharing";
+import { uiClientShareKeys, uiShareConfig } from "@t3tools/plugin-api/ui-sharing";
 
 import {
   pluginPdfjsGlobRealPath,
@@ -28,9 +29,20 @@ const buildSourceMap = disabled(sourcemapEnv)
   ? false
   : ({ js: sourcemapEnv === "hidden" ? "hidden-source-map" : "source-map" } as const);
 
+const providerShareConfigs = Object.fromEntries(
+  providerClientShareKeys.map((key) => [key, providerShareConfig(key)]),
+);
+const uiShareConfigs = Object.fromEntries(
+  uiClientShareKeys.map((key) => [key, uiShareConfig(key)]),
+);
 const hostShared = Object.fromEntries(
-  providerClientShareKeys.map((key) => {
-    const config = providerShareConfig(key);
+  [...new Set([...providerClientShareKeys, ...uiClientShareKeys])].map((key) => {
+    const providerConfig = providerShareConfigs[key as keyof typeof providerShareConfigs];
+    const uiConfig = uiShareConfigs[key as keyof typeof uiShareConfigs];
+    if (providerConfig && uiConfig && JSON.stringify(providerConfig) !== JSON.stringify(uiConfig)) {
+      throw new Error(`Federation share config mismatch for ${key}`);
+    }
+    const config = providerConfig ?? uiConfig!;
     return [key, { ...config, version: config.requiredVersion || "0.0.0" }];
   }),
 );

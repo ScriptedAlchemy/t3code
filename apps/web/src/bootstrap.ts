@@ -11,13 +11,20 @@ for (const name of ["dispose", "asyncDispose"] as const) {
 }
 
 const providerPlugins = import.meta.env.VITE_T3CODE_PROVIDER_PLUGINS?.trim();
-const main = providerPlugins
-  ? import("./federation/providerClients")
-      .then(({ initializeFederatedProviderClients }) =>
-        initializeFederatedProviderClients(providerPlugins),
-      )
-      .then(() => import("./main"))
-  : import("./main");
+const uiPlugins = import.meta.env.VITE_T3CODE_UI_PLUGINS?.trim();
+const providers = providerPlugins
+  ? import("./federation/providerClients").then(({ initializeFederatedProviderClients }) =>
+      initializeFederatedProviderClients(providerPlugins),
+    )
+  : Promise.resolve();
+
+const main = providers.then(async () => {
+  if (uiPlugins) {
+    const { initializeFederatedUiPlugins } = await import("./federation/uiPlugins");
+    await initializeFederatedUiPlugins(uiPlugins);
+  }
+  return import("./main");
+});
 
 // Shared dev chunks need the React refresh preamble first. Catch failures before React mounts.
 export const boot = main

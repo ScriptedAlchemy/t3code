@@ -15,13 +15,9 @@ import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import type { ProviderClientDefinition } from "@t3tools/provider-core/client";
 
 import { isProviderClientDefinition } from "./clientDefinition";
-import { loadHostRemote, resolveHostRemoteEntry } from "./host";
+import { loadHostRemote } from "./host";
 
 type RemoteLoader = (release: ProviderPluginRelease, index: number) => Promise<unknown>;
-
-export function providerBrowserEntry(entry: string, pageHref: string): string {
-  return resolveHostRemoteEntry(entry, pageHref);
-}
 
 const loadRemoteProvider: RemoteLoader = async (release, _index) => {
   return loadHostRemote({
