@@ -71,7 +71,7 @@ const isFeatureServiceError = Schema.is(FeatureServiceError);
 const featureCommandTransport = createFeatureCommandTransport(connectionAtomRuntime);
 const threadPolicyTransports = createThreadPolicyTransports(connectionAtomRuntime);
 
-function createHostFeatureClient(
+export function createHostFeatureClient(
   owner: Pick<ComposerSnapshot, "environmentId" | "projectId" | "threadId">,
   session: RpcSession | null,
   config: ServerConfig | null,

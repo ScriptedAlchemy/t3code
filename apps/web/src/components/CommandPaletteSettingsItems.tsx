@@ -63,7 +63,11 @@ export function useCommandPaletteSettingsItems(
   return [
     ...settings,
     ...matches.flatMap<CommandPaletteActionItem>((match) => {
-      const page = pages.find((entry) => entry.id === match.pageId);
+      const page = pages.find((entry) =>
+        match.destination
+          ? entry.id === match.destination.pageId && entry.pluginId === match.pluginId
+          : entry.id === match.pageId,
+      );
       if (!page) return [];
       return [
         {
@@ -82,7 +86,7 @@ export function useCommandPaletteSettingsItems(
                 (target) => target.id === page.id && target.instanceId === page.instanceId,
               )
             ) {
-              await navigate(pluginPageLink(page, scope));
+              await navigate(pluginPageLink(page, scope, match.destination?.resultKey));
             }
           },
         },
