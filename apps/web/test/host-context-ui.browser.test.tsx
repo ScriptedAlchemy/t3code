@@ -18,6 +18,7 @@ import { expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 import { initializeFederatedUiPlugins } from "~/federation/uiPlugins";
+import { createTestFederationHost } from "./federationHost";
 import { render } from "./render";
 
 const composerSnapshot = {
@@ -39,6 +40,7 @@ function FederatedTargetRoute() {
 }
 
 it("lets an independently built remote navigate the host router and observe the host locale", async () => {
+  createTestFederationHost();
   const release = hostContextRelease();
   const installed = await initializeFederatedUiPlugins({
     format: 1,
