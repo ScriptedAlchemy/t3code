@@ -78,6 +78,7 @@ export function WorkspaceSourceSnapshot(
     readonly name: string;
     readonly label: string;
     readonly snapshot: TextSnapshot;
+    readonly projectId?: ProjectId | undefined;
   },
 ) {
   const [held, setHeld] = useState(props.snapshot);
@@ -114,6 +115,7 @@ export function WorkspaceSourceSnapshot(
         name={props.name}
         viewScope={{
           environmentId: props.resource.environmentId,
+          projectId: props.projectId ?? null,
           threadId: props.resource.threadId,
         }}
         text={snapshot.text}
@@ -128,6 +130,7 @@ function FileResource(
   props: WorkspaceResourceViewProps & {
     readonly resource: Extract<WorkspaceResource, { kind: "file" }>;
     readonly cwd: string;
+    readonly projectId: ProjectId;
   },
 ) {
   const gt = useGT();
@@ -521,7 +524,12 @@ function ScopedResource(props: WorkspaceResourceViewProps) {
   switch (resource.kind) {
     case "file":
       return cwd ? (
-        <FileResource {...props} resource={resource} cwd={cwd} />
+        <FileResource
+          {...props}
+          resource={resource}
+          cwd={cwd}
+          projectId={projection.thread.projectId}
+        />
       ) : (
         <ResourceNotice>
           <T>The source workspace is unavailable.</T>

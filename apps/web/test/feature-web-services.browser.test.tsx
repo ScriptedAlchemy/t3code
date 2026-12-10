@@ -1,4 +1,5 @@
 import { createMemoryHistory } from "@tanstack/react-router";
+import { EnvironmentId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
   WS_METHODS,
@@ -7,10 +8,15 @@ import {
 } from "@t3tools/contracts";
 import type { PluginPageScope } from "@t3tools/plugin-api/ui";
 import type * as Context from "effect/Context";
+import * as Option from "effect/Option";
+import { AsyncResult, Atom } from "effect/reactivity";
+import type { RpcSession } from "@t3tools/client-runtime/rpc";
+import { useFeatureClient, type FeatureClient } from "@t3tools/plugin-api/feature-client";
 import * as Effect from "effect/Effect";
 import {
   webServiceConsumerRelease,
   webServiceProviderRelease,
+  webThreadLabelService,
   webServiceViewsIdentity,
   webServiceViewsRelease,
   type WebServiceEvent,
@@ -21,13 +27,18 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { HostViewSurface } from "~/components/plugins/HostViewSurface";
+import { WorkspaceResourceView } from "~/components/plugins/WorkspaceResourceView";
+import { WorkspaceHostContext } from "~/components/plugins/workspaceHostContext";
+import { createWorkspaceObservationOwner } from "~/components/plugins/workspaceObservations";
+import { AttachmentFilePreview } from "~/components/files/AttachmentFilePreview";
 import { PluginPageSurface } from "~/components/plugins/PluginPageSurface";
 import { SettingsScopeProvider } from "~/components/settings/SettingsScopeContext";
 import { initializeFederatedFeaturePlugins } from "~/federation/featurePlugins";
 import { getWebServiceContainer } from "~/federation/uiComposition";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { I18nProvider } from "~/i18n/I18nProvider";
-import { AppAtomRegistryProvider } from "~/rpc/atomRegistry";
+import { HostFeatureClientProvider } from "~/federation/featureClient";
+import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 import { getRouter } from "~/router";
 import {
   ENVIRONMENT_ID,
@@ -53,6 +64,22 @@ vi.mock(import("~/rpc/requestLatencyState"), async (original) => ({
   ...(await original()),
   trackRpcRequestSent: () => {},
 }));
+
+const lifecycle = vi.hoisted(() => ({ environment: "service-lifecycle" }));
+type ConnectionValue = AsyncResult.AsyncResult<
+  readonly [{ readonly phase: "connected" }, Option.Option<RpcSession>] | null
+>;
+const lifecycleConnection = Atom.make<ConnectionValue>(AsyncResult.success(null));
+vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => {
+  const runtime = await original();
+  return {
+    ...runtime,
+    environmentConnectionAtom: (...args) =>
+      args[1] === lifecycle.environment
+        ? (lifecycleConnection as ReturnType<typeof runtime.environmentConnectionAtom>)
+        : runtime.environmentConnectionAtom(...args),
+  };
+});
 
 const PROVIDER_ENTRY = "/federation/web-service-provider-fixture/mf-manifest.json";
 const CONSUMER_ENTRY = "/federation/web-service-consumer-fixture/mf-manifest.json";
@@ -93,6 +120,78 @@ function mount(threads: ReturnType<typeof threadWithHistory>[]) {
   return router;
 }
 
+it("releases a mounted web service on disconnect and revokes the old client on replacement", async () => {
+  const plugins = await boot();
+  using _plugins = { [Symbol.dispose]: plugins.dispose };
+  using _reset = {
+    [Symbol.dispose]: () => appAtomRegistry.set(lifecycleConnection, AsyncResult.success(null)),
+  };
+  const owner = {
+    environmentId: EnvironmentId.make(lifecycle.environment),
+    projectId: "owned-project",
+    threadId: "owned-thread",
+    draftKey: "owned-thread",
+    revision: 0,
+    text: "",
+    attachmentCount: 0,
+    canEdit: false,
+    canSubmit: false,
+    disabledReason: null,
+    isRunning: false,
+  };
+  const setSession = (session: RpcSession | null) =>
+    act(() =>
+      appAtomRegistry.set(
+        lifecycleConnection,
+        AsyncResult.success(
+          session === null ? null : [{ phase: "connected" }, Option.some(session)],
+        ),
+      ),
+    );
+  let current: FeatureClient | undefined;
+  function Probe() {
+    const client = useFeatureClient();
+    return (
+      <button
+        type="button"
+        onClick={() => {
+          current = client;
+        }}
+      >
+        Capture client
+      </button>
+    );
+  }
+  const call = (client: FeatureClient) =>
+    client.service(plugins.consumer.pluginId, "label", webThreadLabelService, "from probe");
+  using _connectionAtom = { [Symbol.dispose]: appAtomRegistry.mount(lifecycleConnection) };
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <HostFeatureClientProvider scope={owner}>
+        <Probe />
+      </HostFeatureClientProvider>
+    </AppAtomRegistryProvider>,
+  );
+  await setSession(Object.freeze({}) as RpcSession);
+  await screen.getByRole("button", { name: "Capture client" }).click();
+  const first = current!;
+  await expect(call(first)).resolves.toMatchObject({ ok: true });
+  await setSession(null);
+  expect(events().map(({ phase }) => phase)).toEqual(["acquire", "call", "dispose"]);
+  await expect(call(first)).resolves.toMatchObject({ ok: false });
+  await setSession(Object.freeze({}) as RpcSession);
+  await screen.getByRole("button", { name: "Capture client" }).click();
+  await expect(call(current!)).resolves.toMatchObject({ ok: true });
+  await expect(call(first)).resolves.toMatchObject({ ok: false });
+  expect(events().map(({ phase }) => phase)).toEqual([
+    "acquire",
+    "call",
+    "dispose",
+    "acquire",
+    "call",
+  ]);
+});
+
 function ScopedViews({
   scope,
   rows,
@@ -108,9 +207,9 @@ function ScopedViews({
     <I18nProvider>
       <AppAtomRegistryProvider>
         <HostViewSurface
-          surface="file.preview"
+          surface="timeline.message"
           scope={scope}
-          data={{ path: "README.md", text: "Host preview", initialLine: null }}
+          data={{ messageId: "host", role: "assistant", text: "Host preview", streaming: false }}
         >
           <span data-testid="host-only-preview">Host preview</span>
         </HostViewSurface>
@@ -142,6 +241,62 @@ function ScopedViews({
     </I18nProvider>
   );
 }
+
+it("invokes a thread service from workspace and attachment previews owned by that thread", async () => {
+  resetEvents();
+  createTestFederationHost();
+  const release = webServiceViewsRelease(CONSUMER_ENTRY);
+  const installed = await initializeFederatedFeaturePlugins(undefined, {
+    format: 1,
+    plugins: [
+      { enabled: true, release: webServiceProviderRelease(PROVIDER_ENTRY) },
+      { enabled: true, release },
+    ],
+  });
+  using _plugins = { [Symbol.dispose]: () => installed.dispose() };
+  const thread = threadWithHistory("file-service-owner", 1);
+  using _environment = installFakeEnvironment([thread]);
+  using _file = answerRpc(WS_METHODS.projectsReadFile, (_input) =>
+    Effect.succeed({
+      relativePath: "workspace.txt",
+      contents: "workspace",
+      byteLength: 9,
+      truncated: false,
+    }),
+  );
+  const threadRef = { environmentId: ENVIRONMENT_ID, threadId: thread.id };
+  const scope = { ...threadRef, projectId: PROJECT_ID };
+  await using screen = await render(
+    <AppAtomRegistryProvider>
+      <WorkspaceHostContext
+        value={{
+          scope,
+          connection: null,
+          captures: createWorkspaceObservationOwner(scope),
+          canCapture: false,
+          canReadFiles: true,
+          canReadScreens: false,
+          resourceAllowed: () => true,
+        }}
+      >
+        <WorkspaceResourceView resource={{ kind: "file", ...threadRef, path: "workspace.txt" }} />
+      </WorkspaceHostContext>
+      <AttachmentFilePreview
+        name="attachment.txt"
+        mimeType="text/plain"
+        sizeBytes={10}
+        file={new Blob(["attachment"])}
+        threadRef={threadRef}
+      />
+    </AppAtomRegistryProvider>,
+  );
+  for (const name of ["workspace.txt", "attachment.txt"]) {
+    await screen.getByTestId(`scoped-service-${name}`).click();
+    await expect
+      .element(screen.getByTestId(`scoped-feature-status-${name}`))
+      .toHaveTextContent(`Web: ${name} (${thread.id})`);
+  }
+});
 
 it("gives emitted views and pages scoped clients, leases shared services, and revokes removed views without borrowing a device-settings environment", async () => {
   resetEvents();

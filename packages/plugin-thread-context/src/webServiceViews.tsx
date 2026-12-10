@@ -63,6 +63,10 @@ function FeatureView({ data, scope }: UiViewProps<"timeline.actions">) {
   return <ScopedFeatureActions id={data.messageId} scope={scope} />;
 }
 
+function FeatureFile({ data, scope }: UiViewProps<"file.preview">) {
+  return <ScopedFeatureActions id={data.path} scope={scope} />;
+}
+
 function FeaturePage({ scope }: PluginPageProps) {
   return <ScopedFeatureActions id="page" scope={scope} />;
 }
@@ -81,6 +85,7 @@ export const uiPlugin: UiPlugin = {
       surface: "timeline.actions",
       Component: FeatureView,
     },
+    { localId: "file", kind: "view.contribution", surface: "file.preview", Component: FeatureFile },
     { localId: "page", kind: "navigation.page", Component: FeaturePage },
     { localId: "settings", kind: "settings.page", Component: FeatureSettings },
   ],
