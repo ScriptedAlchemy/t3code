@@ -21662,5 +21662,8 @@
   "43c07ab78793ade7": [
     ["label"],
     " is unavailable. Saved configuration and references are retained."
-  ]
+  ],
+  "00a4005ffdca4a10": "已被智能体使用",
+  "529c1788b5185f6f": "已过期。请重新请求",
+  "a21e711d7c0fed69": "已撤销。请重新请求"
 }

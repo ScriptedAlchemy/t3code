@@ -13343,5 +13343,8 @@
   "8926cd2b89fd6a50": "状態を確認",
   "33747ce479f9f30c": "回答を再送信",
   "b3b64259d6648e1d": "拒否",
-  "5f6aaaac8ca19fe2": "Enter a valid secret reference."
+  "5f6aaaac8ca19fe2": "Enter a valid secret reference.",
+  "00a4005ffdca4a10": "エージェントが使用しました",
+  "529c1788b5185f6f": "期限切れです。もう一度リクエストしてください",
+  "a21e711d7c0fed69": "取り消されました。もう一度リクエストしてください"
 }

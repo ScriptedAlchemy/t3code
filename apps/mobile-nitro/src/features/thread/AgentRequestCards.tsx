@@ -151,9 +151,11 @@ function SecretRequestCard(props: {
       icon={
         display.kind === "pending-elsewhere"
           ? "lock"
-          : display.outcome === "saved"
-            ? "checkmark"
-            : "minus"
+          : display.kind === "ended"
+            ? "clock"
+            : display.outcome === "saved"
+              ? "checkmark"
+              : "minus"
       }
       label={`${item.label} · ${display.label}`}
     />

@@ -1,7 +1,41 @@
 import * as Schema from "effect/Schema";
 
-import { ThreadId, TrimmedNonEmptyString, TurnItemId } from "./baseSchemas.ts";
+import { McpServerName } from "./agentTools.ts";
+import {
+  ProjectId,
+  ScheduledTaskId,
+  ThreadId,
+  TrimmedNonEmptyString,
+  TurnItemId,
+} from "./baseSchemas.ts";
 import { SecretReference } from "./secretReference.ts";
+
+/**
+ * Where a consumed secret is written. The approval is bound to exactly one of these at
+ * consumption, and the sink is handed it, so an approved read cannot be redirected.
+ */
+export const SecretDestination = Schema.Union([
+  Schema.Struct({
+    kind: Schema.Literal("mcp-server"),
+    /** Null for the environment's own server; otherwise the project's override. */
+    projectId: Schema.NullOr(ProjectId),
+    name: McpServerName,
+    /** The URL, or the command with its arguments, that receives the value. */
+    target: TrimmedNonEmptyString,
+  }),
+  Schema.Struct({
+    kind: Schema.Literal("scheduled-task"),
+    projectId: ProjectId,
+    taskId: ScheduledTaskId,
+  }),
+  /** A `file` request: the value goes to the owner-only file this card promised the agent. */
+  Schema.Struct({
+    kind: Schema.Literal("secret-file"),
+    threadId: ThreadId,
+    turnItemId: TurnItemId,
+  }),
+]);
+export type SecretDestination = typeof SecretDestination.Type;
 
 /** The http(s) page a secret card may open, or null for anything else. */
 export function secretRequestPageUrl(value: string): URL | null {
@@ -26,7 +60,7 @@ export const SecretRequestAnswerInput = Schema.Struct({
       values: Schema.Record(Schema.String, TrimmedNonEmptyString),
     }),
     Schema.Struct({ type: Schema.Literal("decline") }),
-    /** Read once through a configured secret provider; only servers advertising `secretRequestReferences` accept it. */
+    /** Approve one live use through a configured provider; the host reads at consumption. */
     Schema.Struct({ type: Schema.Literal("reference"), reference: SecretReference }),
   ]),
 });

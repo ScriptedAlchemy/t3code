@@ -63,9 +63,11 @@ export function SecretRequestCard(props: {
   const icon: AppSymbolName =
     display.kind === "pending-elsewhere"
       ? LOCK_SYMBOL
-      : display.outcome === "saved"
-        ? "checkmark"
-        : "minus";
+      : display.kind === "ended"
+        ? "clock"
+        : display.outcome === "saved"
+          ? "checkmark"
+          : "minus";
   return (
     <View className="mb-3 min-h-9 flex-row items-center gap-2 px-1">
       <SymbolView name={icon} size={13} tintColor={props.iconColor} type="monochrome" />

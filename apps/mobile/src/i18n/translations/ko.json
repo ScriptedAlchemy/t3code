@@ -13262,5 +13262,8 @@
   "8926cd2b89fd6a50": "상태 확인",
   "33747ce479f9f30c": "응답 다시 보내기",
   "b3b64259d6648e1d": "거절",
-  "5f6aaaac8ca19fe2": "Enter a valid secret reference."
+  "5f6aaaac8ca19fe2": "Enter a valid secret reference.",
+  "00a4005ffdca4a10": "에이전트가 사용함",
+  "529c1788b5185f6f": "만료됨. 다시 요청하세요",
+  "a21e711d7c0fed69": "취소됨. 다시 요청하세요"
 }

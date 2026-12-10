@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 
 import * as ProviderAdapters from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import * as Launch from "../orchestration-v2/ThreadLaunchService.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import * as Sqlite from "../persistence/Sqlite.ts";
@@ -25,6 +26,7 @@ import * as Mcp from "./OrchestratorMcpService.ts";
 const dependencies = Layer.mergeAll(
   NodeCrypto.layer,
   NodeServices.layer,
+  ThreadCommandExecutor.layer,
   Sqlite.layerMemory,
   ServerSettings.layerTest(),
   ManagedPolicy.layerTest(),

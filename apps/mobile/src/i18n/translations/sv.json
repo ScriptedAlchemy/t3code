@@ -13968,5 +13968,8 @@
   "8926cd2b89fd6a50": "Kontrollera status",
   "33747ce479f9f30c": "Skicka svaret igen",
   "b3b64259d6648e1d": "Avslå",
-  "5f6aaaac8ca19fe2": "Enter a valid secret reference."
+  "5f6aaaac8ca19fe2": "Enter a valid secret reference.",
+  "00a4005ffdca4a10": "Använt av agenten",
+  "529c1788b5185f6f": "Utgått. Be om en ny",
+  "a21e711d7c0fed69": "Återkallad. Be om en ny"
 }

@@ -14160,5 +14160,8 @@
   "8926cd2b89fd6a50": "Status prüfen",
   "33747ce479f9f30c": "Antwort erneut senden",
   "b3b64259d6648e1d": "Ablehnen",
-  "5f6aaaac8ca19fe2": "Enter a valid secret reference."
+  "5f6aaaac8ca19fe2": "Enter a valid secret reference.",
+  "00a4005ffdca4a10": "Vom Agenten verwendet",
+  "529c1788b5185f6f": "Abgelaufen. Bitte erneut anfragen",
+  "a21e711d7c0fed69": "Widerrufen. Bitte erneut anfragen"
 }

@@ -14126,5 +14126,8 @@
   "8926cd2b89fd6a50": "Comprobar estado",
   "33747ce479f9f30c": "Reintentar respuesta",
   "b3b64259d6648e1d": "Rechazar",
-  "5f6aaaac8ca19fe2": "Enter a valid secret reference."
+  "5f6aaaac8ca19fe2": "Enter a valid secret reference.",
+  "00a4005ffdca4a10": "Usado por el agente",
+  "529c1788b5185f6f": "Caducado. Vuelve a pedirlo",
+  "a21e711d7c0fed69": "Revocado. Vuelve a pedirlo"
 }

@@ -23342,5 +23342,8 @@
   "43c07ab78793ade7": [
     ["label"],
     " is unavailable. Saved configuration and references are retained."
-  ]
+  ],
+  "00a4005ffdca4a10": "Utilisé par l'agent",
+  "529c1788b5185f6f": "Expiré. Demandez-en un nouveau",
+  "a21e711d7c0fed69": "Révoqué. Demandez-en un nouveau"
 }

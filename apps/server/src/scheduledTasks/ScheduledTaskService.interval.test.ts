@@ -7,6 +7,7 @@ import * as Schema from "effect/Schema";
 import * as TestClock from "effect/testing/TestClock";
 import { afterEach, vi } from "vite-plus/test";
 
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -16,6 +17,10 @@ import * as SecretRequests from "../secrets/SecretRequests.ts";
 import { ServerActivation } from "../serverActivation.ts";
 import * as ScheduledTaskService from "./ScheduledTaskService.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
+
+const scheduledTaskLayer = ScheduledTaskService.layer.pipe(
+  Layer.provide(ThreadCommandExecutor.layer),
+);
 
 afterEach(() => vi.unstubAllEnvs());
 
@@ -34,7 +39,7 @@ const dependencies = Layer.mergeAll(
   Layer.mock(ThreadManagementService.ThreadManagementService)({}),
   Layer.mock(SecretRequests.SecretRequests)({}),
 );
-const serviceLayer = ScheduledTaskService.layer.pipe(Layer.provide(dependencies));
+const serviceLayer = scheduledTaskLayer.pipe(Layer.provide(dependencies));
 const decodeInput = Schema.decodeUnknownEffect(ScheduledTaskUpsertInput);
 const input = {
   commandId: "interval-duration",
@@ -116,7 +121,7 @@ it.effect.each([
 );
 
 // Each launch takes two minutes, so a manual run can start before the run time and end after it.
-const slowLaunchLayer = ScheduledTaskService.layer.pipe(
+const slowLaunchLayer = scheduledTaskLayer.pipe(
   Layer.provide(
     Layer.merge(
       dependencies,
