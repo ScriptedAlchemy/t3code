@@ -16,6 +16,7 @@ const shared = Object.fromEntries(
     "effect/FileSystem",
     "effect/Option",
     "effect/Schema",
+    "effect/Stream",
     "effect/crypto/SecureRandom",
     "effect/process/ChildProcess",
   ].flatMap((key) => {
