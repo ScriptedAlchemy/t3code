@@ -394,6 +394,26 @@ export function makeDevice(options: DeviceOptions) {
 
 export type Device = ReturnType<typeof makeDevice>;
 
+// UIKit exposes a menu collection and its actionable cell with the same label.
+export const pressIosMenuItem = Effect.fn("device.pressIosMenuItem")(function* (
+  device: Pick<Device, "nodes" | "press">,
+  label: string,
+) {
+  const items = (yield* device.nodes).filter(
+    (node) =>
+      node.label === label &&
+      (node.type === "Cell" || node.kind === "cell") &&
+      node.enabled === true &&
+      node.hittable === true &&
+      node.ref !== undefined,
+  );
+  if (items.length !== 1)
+    return yield* new DeviceError({
+      message: `Expected one enabled, hittable iOS menu cell for "${label}"; observed ${items.length}.`,
+    });
+  yield* device.press(`@${items[0]!.ref}`);
+});
+
 /** The caller verifies the exact destination; identical Back chrome does not prove a failed pop. */
 export const pressIosNavigationBack = Effect.fn("device.pressIosNavigationBack")(function* (
   device: Pick<Device, "nodes" | "press">,

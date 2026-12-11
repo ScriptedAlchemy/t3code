@@ -541,15 +541,13 @@ describe("domain command transactions", () => {
               ...store,
               persist: (write, sequence) =>
                 store.persist(write, sequence).pipe(
-                  Effect.flatMap((receipt) =>
-                    write.commandId === "project-domain-failure"
-                      ? Effect.fail(
-                          new DomainStore.DomainError({
-                            operation: "fixture-after-persist",
-                            reason: "storage",
-                          }),
-                        )
-                      : Effect.succeed(receipt),
+                  Effect.filterOrFail(
+                    () => write.commandId !== "project-domain-failure",
+                    () =>
+                      new DomainStore.DomainError({
+                        operation: "fixture-after-persist",
+                        reason: "storage",
+                      }),
                   ),
                 ),
             }),
