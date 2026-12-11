@@ -52,6 +52,7 @@ import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as AntigravityUsage from "../provider/Drivers/AntigravityUsage.ts";
 import * as ProviderHostLive from "../provider/ProviderHostLive.ts";
 import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
+import { createPreparedProviderInputs } from "../plugins/providerPreparation.ts";
 import { totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
 import * as UsageService from "./UsageService.ts";
 import * as MuseSdk from "../../../../packages/provider-muse/src/server/sdk.ts";
@@ -1651,6 +1652,68 @@ describe("UsageService", () => {
       assert.strictEqual(
         sources.filter((source) => source.fingerprint.provider === "codex").length,
         1,
+      );
+    }),
+  );
+
+  it.effect("reads the prepared provider home and refuses a missing prepared context", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      const preparedHome = NodePath.join(home, "prepared-claude");
+      const preparedTranscript = NodePath.join(
+        preparedHome,
+        "projects",
+        "fixture",
+        "session.jsonl",
+      );
+      yield* Effect.promise(async () => {
+        await NodeFSP.writeFile(transcript, claudeLine(1, 5));
+        await NodeFSP.mkdir(NodePath.dirname(preparedTranscript), { recursive: true });
+        await NodeFSP.writeFile(preparedTranscript, claudeLine(2, 17));
+      });
+      const driverKind = ProviderDriverKind.make("claudeAgent");
+      const preparedInputs = createPreparedProviderInputs(new Set([driverKind]));
+      const catalog = ProviderDriverCatalog.ProviderDriverCatalog.defaultValue();
+      const driver = catalog.usageDrivers.find((entry) => entry.driverKind === driverKind)!;
+      const decodePreparedConfig = Schema.decodeUnknownEffect(driver.configSchema);
+      yield* Effect.gen(function* () {
+        const unavailable = yield* UsageService.make;
+        const missing = yield* unavailable.readSummary(WINDOW);
+        assert.isFalse(missing.sources.some((source) => source.fingerprint.provider === "claude"));
+        assert.isFalse(
+          missing.accessRequests?.some((request) => request.driver === driverKind) ?? false,
+        );
+        yield* unavailable.awaitPersisted;
+        yield* preparedInputs.publish(driverKind, {
+          instanceId: ProviderInstanceId.make("claudeAgent"),
+          displayName: undefined,
+          enabled: true,
+          environment: [],
+          config: yield* decodePreparedConfig({ homePath: preparedHome }),
+        });
+        const available = yield* UsageService.make;
+        const summary = yield* available.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(summary), 17);
+        assert.isTrue(
+          summary.sources.some(
+            (source) =>
+              source.fingerprint.resolvedHomePath === NodePath.join(preparedHome, "projects"),
+          ),
+        );
+        assert.isFalse(
+          summary.sources.some(
+            (source) =>
+              source.fingerprint.resolvedHomePath === NodePath.join(home, "claude", "projects"),
+          ),
+        );
+        yield* available.awaitPersisted;
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(ProviderDriverCatalog.ProviderDriverCatalog, {
+          ...catalog,
+          preparedInputs,
+        }),
+        Effect.provide(layerService({ prefix: "usage-service-prepared-home", home, settings })),
       );
     }),
   );

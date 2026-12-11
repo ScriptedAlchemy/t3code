@@ -285,7 +285,7 @@ export class UsageService extends Context.Service<
 
 export const make = Effect.gen(function* () {
   const serviceScope = yield* Effect.scope;
-  const { usageDrivers } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
+  const { usageDrivers, preparedInputs } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
   const transcriptReaders = usageDrivers.flatMap((driver) =>
     driver.usage?.kind === "transcripts" ? [{ driver, reader: driver.usage }] : [],
   );
@@ -701,7 +701,8 @@ export const make = Effect.gen(function* () {
       entries.push([defaultId, { driver: driver.driverKind }]);
     }
     const decodeConfig = Schema.decodeUnknownOption(driver.configSchema);
-    return yield* Effect.forEach(
+    const decodePreparedConfig = Schema.decodeUnknownOption(Schema.toType(driver.configSchema));
+    const resolved = yield* Effect.forEach(
       entries.filter(
         ([, instance]) =>
           resolveProviderInstanceEnabled(instance) &&
@@ -710,11 +711,18 @@ export const make = Effect.gen(function* () {
             : instance.usageAccess === undefined),
       ),
       Effect.fnUntraced(function* ([id, instance]) {
+        const instanceId = ProviderInstanceId.make(id);
+        const prepared = preparedInputs?.get(driver.driverKind, instanceId);
+        // A selected preparation may be pending or unavailable. Never scan a different saved home.
+        if (preparedInputs?.selected(driver.driverKind) && prepared === undefined) return undefined;
         const instanceConfig: ProviderUsageInstance<Config> = {
-          instanceId: ProviderInstanceId.make(id),
-          config: Option.getOrUndefined(decodeConfig(instance.config ?? {})),
+          instanceId,
+          config:
+            prepared === undefined
+              ? Option.getOrUndefined(decodeConfig(instance.config ?? {}))
+              : Option.getOrUndefined(decodePreparedConfig(prepared.config)),
           environment: yield* mergeProviderInstanceEnvironment(
-            instance.environment,
+            prepared?.environment ?? instance.environment,
             hostEnvironment,
           ),
           configured: Object.hasOwn(settings.providerInstances, id),
@@ -722,6 +730,7 @@ export const make = Effect.gen(function* () {
         return instanceConfig;
       }),
     );
+    return resolved.filter((instance) => instance !== undefined);
   });
 
   // Enabled instances nobody has answered for yet. Finding a transcript folder only resolves paths.

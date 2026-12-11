@@ -21,6 +21,10 @@ Effect.gen(function* () {
   });
   const staged = path.join(temporary, "fixture");
   yield* fs.copy(source, staged);
+  yield* fs.copy(
+    path.join(root, "dist/federation/preparation/web"),
+    path.join(staged, "preparation"),
+  );
   yield* fs.remove(destination, { recursive: true, force: true });
   yield* fs.rename(staged, destination);
 }).pipe(Effect.scoped, Effect.provide(NodeServices.layer), NodeRuntime.runMain);

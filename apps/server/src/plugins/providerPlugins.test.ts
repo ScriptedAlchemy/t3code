@@ -1,5 +1,8 @@
 import { describe, expect, it } from "@effect/vitest";
-import { ProviderDriverKind } from "@t3tools/contracts";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import type { ProviderPreparationDeclaration } from "@t3tools/plugin-api/provider-preparation";
 import {
   BUILT_IN_PROVIDER_PLUGIN_ID,
   type ProviderOwnership,
@@ -8,13 +11,20 @@ import {
 } from "@t3tools/plugin-api/release";
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import { CursorDriver } from "@t3tools/provider-cursor/server";
+import { FixtureDriver } from "@t3tools/provider-fixture/server";
+import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
+import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
+import * as Layer from "effect/Layer";
+import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 
 import { BUILT_IN_DRIVERS, BUILT_IN_USAGE_DRIVERS } from "../provider/builtInDrivers.ts";
 import { loadProviderPlugins } from "./providerPlugins.ts";
+import { createPreparedProviderInputs, withProviderPreparations } from "./providerPreparation.ts";
+import { makeProviderInstanceRegistry } from "../provider/ProviderInstanceRegistry.ts";
 
 const fixtureKind = ProviderDriverKind.make("fixtureProvider");
 const fixtureDriver = {
@@ -37,6 +47,233 @@ const release = (overrides: Partial<ProviderPluginRelease> = {}): ProviderPlugin
     web: { entry: "/federation/fixture/v1/mf-manifest.json", expose: "./provider" },
   },
   ...overrides,
+});
+
+describe("provider preparations", () => {
+  const declaration: ProviderPreparationDeclaration = {
+    localId: "prepare",
+    version: "1",
+    driverKinds: [FixtureDriver.driverKind],
+    order: 10,
+    configFields: ["model"],
+    environmentNames: ["VISIBLE", "SECRET"],
+  };
+  const identity = {
+    pluginId: "example/preparation",
+    releaseId: "preparation-v1",
+    hostApiVersion: "1",
+  };
+  const input = {
+    instanceId: ProviderInstanceId.make("prepared_fixture"),
+    enabled: true,
+    displayName: undefined,
+    config: FixtureDriver.defaultConfig(),
+    environment: [
+      { name: "VISIBLE", value: "original", sensitive: false },
+      { name: "SECRET", value: "credential", sensitive: true },
+      { name: "UNDECLARED", value: "private", sensitive: false },
+    ],
+  };
+  const layer = Layer.mergeAll(
+    TestProviderHost.layer(),
+    SecretResolver.layer({ drivers: [], secretProviders: Effect.succeed({}) }),
+  ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+
+  it.effect(
+    "composes declared settings in order without exposing credentials or changing saved input",
+    () =>
+      Effect.gen(function* () {
+        const received: Array<Parameters<typeof FixtureDriver.create>[0]> = [];
+        const observed: string[] = [];
+        let closed = 0;
+        const driver = withProviderPreparations(
+          {
+            ...FixtureDriver,
+            create: Effect.fn("FixtureDriver.recordPrepared")(function* (prepared) {
+              received.push(prepared);
+              const instance = yield* FixtureDriver.create(prepared);
+              return {
+                ...instance,
+                snapshot: {
+                  ...instance.snapshot,
+                  streamChanges: Stream.fromEffect(instance.snapshot.getSnapshot),
+                },
+                snapshotForCwd: () => instance.snapshot.getSnapshot,
+              };
+            }),
+          },
+          [20, 10].map((order) => {
+            const declared = { ...declaration, localId: `prepare-${order}`, order };
+            return {
+              ...identity,
+              declaration: declared,
+              implementation: {
+                declaration: declared,
+                prepare: Effect.fn("FixturePreparation.prepare")(function* (request) {
+                  observed.push(String(request.config.model));
+                  expect(request.environment).toEqual([
+                    { name: "VISIBLE", value: order === 10 ? "original" : "prepared" },
+                  ]);
+                  yield* Effect.addFinalizer(() => Effect.sync(() => void (closed += 1)));
+                  return {
+                    config: { model: `${request.config.model}-${order}` },
+                    environment: [{ name: "VISIBLE", value: "prepared", sensitive: false }],
+                    continuationKey: `resources-${order}`,
+                  };
+                }),
+              },
+            };
+          }),
+        );
+        const first = yield* driver.create(input).pipe(
+          Effect.tap((instance) =>
+            Effect.gen(function* () {
+              const key = instance.continuationIdentity.continuationKey;
+              expect((yield* instance.snapshot.getSnapshot).continuation?.groupKey).toBe(key);
+              expect((yield* instance.snapshot.refresh).continuation?.groupKey).toBe(key);
+              const snapshots = yield* Stream.runCollect(instance.snapshot.streamChanges);
+              expect(snapshots.map((snapshot) => snapshot.continuation?.groupKey)).toEqual([key]);
+              expect((yield* instance.snapshotForCwd!("/workspace")).continuation?.groupKey).toBe(
+                key,
+              );
+            }),
+          ),
+          Effect.scoped,
+        );
+        const second = yield* driver.create(input).pipe(Effect.scoped);
+        expect(observed).toEqual([
+          "fixture-model",
+          "fixture-model-10",
+          "fixture-model",
+          "fixture-model-10",
+        ]);
+        expect(closed).toBe(4);
+        expect(received[0]?.config.model).toBe("fixture-model-10-20");
+        expect(received[0]?.environment).toContainEqual(input.environment[1]);
+        expect(input.config.model).toBe("fixture-model");
+        expect(first.continuationIdentity).toEqual(second.continuationIdentity);
+        expect(first.continuationIdentity.continuationKey).toMatch(/:preparation:[a-f0-9]{64}$/);
+        expect(withProviderPreparations(FixtureDriver, [])).toBe(FixtureDriver);
+        const changed = yield* driver
+          .create({ ...input, config: { ...input.config, model: "changed" } })
+          .pipe(Effect.scoped);
+        expect(changed.continuationIdentity).not.toEqual(first.continuationIdentity);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("validates decoded transformed settings and leases the effective usage context", () =>
+    Effect.gen(function* () {
+      const settings = Schema.Struct({
+        endpoint: Schema.String,
+        model: Schema.NumberFromString,
+        note: Schema.String,
+      });
+      const inputs = createPreparedProviderInputs(new Set([FixtureDriver.driverKind]));
+      let preparedCount = 0;
+      const driver = withProviderPreparations(
+        {
+          ...FixtureDriver,
+          configSchema: settings,
+          create: Effect.fn("FixtureDriver.transformed")(function* (prepared) {
+            expect(prepared.config.model).toBe(42);
+            return yield* FixtureDriver.create({
+              ...prepared,
+              config: { ...prepared.config, model: String(prepared.config.model) },
+            });
+          }),
+        },
+        [
+          {
+            ...identity,
+            declaration,
+            implementation: {
+              declaration,
+              prepare: (request) =>
+                Effect.sync(() => {
+                  preparedCount++;
+                  expect(request.config.model).toBe(41);
+                  return { config: { model: 42 }, environment: [], continuationKey: "decoded" };
+                }),
+            },
+          },
+        ],
+        inputs,
+      );
+      yield* Effect.gen(function* () {
+        const { registry } = yield* makeProviderInstanceRegistry({
+          drivers: [driver],
+          configMap: {
+            [input.instanceId]: {
+              ...input,
+              driver: FixtureDriver.driverKind,
+              config: { ...input.config, model: "41" },
+            },
+          },
+        });
+        expect(yield* registry.getInstance(input.instanceId)).toBeDefined();
+        expect(inputs.get(FixtureDriver.driverKind, input.instanceId)?.config).toMatchObject({
+          model: 42,
+        });
+        expect(preparedCount).toBe(1);
+      }).pipe(Effect.scoped);
+      expect(inputs.get(FixtureDriver.driverKind, input.instanceId)).toBeUndefined();
+      expect(preparedCount).toBe(1);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect.each([
+    { config: { endpoint: "undeclared" }, environment: [] },
+    { config: {}, environment: [{ name: "SECRET", value: "replacement", sensitive: false }] },
+  ])(
+    "refuses an out-of-contract patch and closes acquired resources before publishing an unavailable instance",
+    (patch) =>
+      Effect.gen(function* () {
+        let created = 0;
+        let closed = 0;
+        const driver = withProviderPreparations(
+          {
+            ...FixtureDriver,
+            create: Effect.fn("FixtureDriver.recordCreate")(function* (prepared) {
+              created += 1;
+              return yield* FixtureDriver.create(prepared);
+            }),
+          },
+          [
+            {
+              ...identity,
+              declaration,
+              implementation: {
+                declaration,
+                prepare: Effect.fn("FixturePreparation.invalid")(function* () {
+                  yield* Effect.addFinalizer(() => Effect.sync(() => void (closed += 1)));
+                  return { ...patch, continuationKey: "invalid" };
+                }),
+              },
+            },
+          ],
+        );
+        const { registry } = yield* makeProviderInstanceRegistry({
+          drivers: [driver],
+          configMap: { [input.instanceId]: { ...input, driver: FixtureDriver.driverKind } },
+        });
+        expect(yield* registry.getInstance(input.instanceId)).toBeUndefined();
+        expect(yield* registry.listUnavailable).toHaveLength(1);
+        expect(created).toBe(0);
+        expect(closed).toBe(1);
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("blocks a selected unavailable preparation while disabled instances stay passive", () =>
+    Effect.gen(function* () {
+      const driver = withProviderPreparations(FixtureDriver, [
+        { ...identity, declaration, implementation: undefined },
+      ]);
+      expect((yield* driver.create(input).pipe(Effect.flip))._tag).toBe("ProviderDriverError");
+      const disabled = yield* driver.create({ ...input, enabled: false });
+      expect(disabled.enabled).toBe(false);
+      expect(disabled.continuationIdentity.continuationKey).not.toContain(":preparation:");
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
 });
 
 const selection = (...releases: ReadonlyArray<ProviderPluginRelease>): ProviderPluginSelection => ({

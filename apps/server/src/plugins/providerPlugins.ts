@@ -29,6 +29,12 @@ import {
 import { loadNodePluginArtifact, validateNodePluginArtifact } from "./nodeArtifact.ts";
 import * as ArtifactStore from "./ArtifactStore.ts";
 import { ProviderPluginError } from "./ProviderPluginError.ts";
+import {
+  createPreparedProviderInputs,
+  validateProviderPreparations,
+  withProviderPreparations,
+  type ProviderPreparationBinding,
+} from "./providerPreparation.ts";
 
 const Callable = Schema.declare(Predicate.isFunction);
 const Driver = Schema.Struct({
@@ -100,6 +106,7 @@ const loadRelease = Effect.fn("ProviderPlugins.loadRelease")(function* (
         providerPlugin: ServerProviderContribution<BuiltInDriversEnv, BuiltInUsageReadersEnv>;
       };
       for (const { driver } of providerPlugin.providers) decodeDriver(driver);
+      validateProviderPreparations(providerPlugin.preparations, release);
       return providerPlugin;
     },
     catch: (cause) => new ProviderPluginError({ stage: "exports", cause }),
@@ -151,6 +158,7 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
   );
   const providerPlugins: Array<ServerProviderPlugin> = [];
   const secretFields = new Map<string, ReadonlyArray<string>>();
+  const preparations: Array<ProviderPreparationBinding<BuiltInDriversEnv>> = [];
 
   for (const { enabled, release } of selection.plugins) {
     const driverKinds = release.providers.map(({ driverKind }) => driverKind);
@@ -169,6 +177,19 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
           ),
         )
       : undefined;
+    if (enabled) {
+      for (const declaration of release.preparations ?? []) {
+        preparations.push({
+          pluginId: release.pluginId,
+          releaseId: release.releaseId,
+          hostApiVersion: release.hostApiVersion,
+          declaration,
+          implementation: contribution?.preparations?.find(
+            (implementation) => implementation.declaration.localId === declaration.localId,
+          ),
+        });
+      }
+    }
     if (contribution !== undefined) {
       for (const { localId, driver } of contribution.providers) {
         const declaration = release.providers.find((provider) => provider.localId === localId)!;
@@ -211,8 +232,14 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
               : 0),
       )
       .map(({ driver }) => driver);
+  const preparedInputs = createPreparedProviderInputs(
+    new Set(preparations.flatMap(({ declaration }) => declaration.driverKinds)),
+  );
   return {
-    drivers: ordered(drivers),
+    drivers: ordered(drivers).map((driver) =>
+      withProviderPreparations(driver, preparations, preparedInputs),
+    ),
+    preparedInputs,
     usageDrivers: ordered(usageDrivers),
     providerPlugins: Object.freeze(providerPlugins),
     // Owners carry what the loaded artifact declared, so the ledger outlives the artifact.

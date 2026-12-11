@@ -82,12 +82,15 @@ if (process.argv[2] === "--child") {
       // oxlint-disable-next-line t3code/no-global-process-runtime -- The packager must stage artifacts for the fresh child process architecture.
       process.arch,
     );
+    const preparedDriver = prepared.release.providers[0];
+    if (preparedDriver === undefined)
+      throw new Error("The installed provider fixture must declare its driver.");
     await NodeFSP.writeFile(
       config,
       JSON.stringify({
         home: NodePath.join(root, "home"),
         pluginId: prepared.release.pluginId,
-        driverKind: prepared.release.providers[0].driverKind,
+        driverKind: preparedDriver.driverKind,
       }),
     );
     const childEnvironment = { ...process.env };

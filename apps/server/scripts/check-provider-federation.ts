@@ -37,7 +37,7 @@ import {
   DELIVERY_FAULT_JOURNAL,
   LOST_START_ACK,
 } from "@t3tools/provider-fixture/conformance-faults";
-import { fixtureRelease } from "@t3tools/provider-fixture/release";
+import { fixturePreparationRelease, fixtureRelease } from "@t3tools/provider-fixture/release";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Cause from "effect/Cause";
@@ -758,6 +758,59 @@ export const checkProviderFederation = Effect.gen(function* () {
     );
     yield* Console.log(`Independent provider: ${phase.name}; saved account retained.`);
   }
+  const preparationArtifact = yield* Effect.acquireRelease(
+    Effect.tryPromise({
+      try: () => serveFixtureArtifacts(0, "preparation"),
+      catch: (cause) =>
+        new ProviderFederationCheckError({
+          detail: "Cannot serve the preparation fixture.",
+          cause,
+        }),
+    }),
+    (server) => Effect.promise(server.close),
+  );
+  const preparation = fixturePreparationRelease(
+    preparationArtifact.entry,
+    "/federation/fixture/preparation/mf-manifest.json",
+  );
+  const prepared = yield* loadProviderPlugins({
+    format: 1,
+    plugins: [
+      { enabled: true, release },
+      { enabled: true, release: preparation },
+    ],
+  });
+  const preparedDriver = prepared.drivers.find((driver) => driver.driverKind === driverKind)!;
+  // The emitted fixture and preparation declare only the public ProviderHost requirement.
+  const { registry } = yield* makeProviderInstanceRegistry<ProviderHost.ProviderHost>({
+    drivers: [
+      preparedDriver as Omit<
+        typeof import("@t3tools/provider-fixture/server").FixtureDriver,
+        "usage"
+      >,
+    ],
+    configMap: { [instanceId]: savedAccount },
+  });
+  const preparedInstance = yield* registry.getInstance(instanceId);
+  if (preparedInstance === undefined)
+    return yield* new ProviderFederationCheckError({ detail: "Prepared fixture was unavailable." });
+  const preparedSnapshot = yield* preparedInstance.snapshot.getSnapshot;
+  yield* assert(() => {
+    NodeAssert.equal(preparedSnapshot.models[0]?.slug, "prepared-saved-model");
+    NodeAssert.match(
+      preparedInstance.continuationIdentity.continuationKey,
+      /:preparation:[a-f0-9]{64}$/,
+    );
+    NodeAssert.deepStrictEqual(savedAccount.config, {
+      endpoint: "fixture://saved-endpoint",
+      model: "saved-model",
+      note: "Keep this account across plugin restarts.",
+    });
+    NodeAssert.deepStrictEqual(prepared.providerPlugins[1]?.driverKinds, []);
+  }, "Independent preparation did not customize the existing instance without altering its saved account.");
+  yield* Console.log(
+    "Independent provider preparation: declared configuration, shared host access and continuation identity verified.",
+  );
 });
 
 const decodeInstalledRelease = Schema.decodeEffect(
