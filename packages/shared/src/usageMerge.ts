@@ -3,6 +3,7 @@ import {
   type EnvironmentId,
   type UsageBucket,
   type UsageProviderKind,
+  type UsageProviderDescriptor,
   type UsageSource,
   type UsageSourceFingerprint,
   type UsageSummary,
@@ -97,6 +98,7 @@ export interface MergedUsage {
   readonly records: number;
   readonly sessions: number;
   readonly providers: readonly ProviderTotals[];
+  readonly providerDescriptors: ReadonlyMap<UsageProviderKind, UsageProviderDescriptor>;
   readonly models: readonly ModelTotals[];
   readonly daily: readonly DailyTotals[];
   readonly hourly: readonly HourlyTotals[];
@@ -310,6 +312,7 @@ const EMPTY_MERGED: MergedUsage = {
   records: 0,
   sessions: 0,
   providers: [],
+  providerDescriptors: new Map(),
   models: [],
   daily: [],
   hourly: [],
@@ -581,6 +584,24 @@ export function mergeUsage(
     a.hourStart.localeCompare(b.hourStart),
   );
 
+  const providerDescriptors = new Map<UsageProviderKind, UsageProviderDescriptor>();
+  const conflictingDescriptors = new Set<UsageProviderKind>();
+  // Conflicting environments retain the stable identity instead of choosing a misleading label.
+  for (const environment of current) {
+    for (const descriptor of environment.summary.providers ?? []) {
+      if (conflictingDescriptors.has(descriptor.provider)) continue;
+      const previous = providerDescriptors.get(descriptor.provider);
+      if (
+        previous !== undefined &&
+        (previous.driverKind !== descriptor.driverKind ||
+          previous.displayName !== descriptor.displayName)
+      ) {
+        providerDescriptors.delete(descriptor.provider);
+        conflictingDescriptors.add(descriptor.provider);
+      } else providerDescriptors.set(descriptor.provider, descriptor);
+    }
+  }
+
   return {
     costUsd,
     uncachedInputTokens,
@@ -592,6 +613,7 @@ export function mergeUsage(
     records,
     sessions,
     providers,
+    providerDescriptors,
     models,
     daily,
     hourly,

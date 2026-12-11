@@ -2,7 +2,12 @@ import {
   USAGE_CONTRACT_VERSION,
   USAGE_MERGE_COMPATIBLE_SINCE,
   type EnvironmentId,
-  type UsageBucket,
+  UsageBucket,
+  UsageSource,
+  UsageSourceFingerprint,
+  BuiltInUsageProviderKind,
+  ForwardCompatibleArray,
+  ProviderDriverKind,
   type UsageDay,
   type UsageProviderKind,
   UsageSummary,
@@ -82,6 +87,71 @@ function environment(id: string, usageSummary: UsageSummary): EnvironmentUsage {
 }
 
 describe("mergeUsage", () => {
+  it("merges namespaced usage and keeps legacy decoders and conflicting metadata bounded", () => {
+    const provider = "example/provider/usage";
+    const descriptor = {
+      provider,
+      driverKind: ProviderDriverKind.make("externalProvider"),
+      displayName: "Independent provider",
+    };
+    const input = {
+      ...summary(
+        [bucket(), bucket({ provider, costUsd: 3 })],
+        [
+          { provider: "claude", hostId: "host", homePath: "/history" },
+          { provider, hostId: "host", homePath: "/history" },
+        ],
+      ),
+      providers: [descriptor],
+    };
+    const decoded = decodeSummary(input);
+    const merged = mergeUsage([environment("env", decoded)], USAGE_CONTRACT_VERSION);
+    expect(merged.costUsd).toBe(13);
+    expect(merged.totalTokens).toBe(2320);
+    expect(merged.sessions).toBe(2);
+    expect(merged.providerDescriptors.get(provider)).toEqual(descriptor);
+
+    const { providers: _providers, ...legacyFields } = UsageSummary.fields;
+    const legacyDecoder = Schema.decodeUnknownSync(
+      Schema.Struct({
+        ...legacyFields,
+        buckets: ForwardCompatibleArray(
+          Schema.Struct({
+            ...UsageBucket.fields,
+            provider: BuiltInUsageProviderKind,
+          }),
+        ),
+        sources: ForwardCompatibleArray(
+          Schema.Struct({
+            ...UsageSource.fields,
+            fingerprint: Schema.Struct({
+              ...UsageSourceFingerprint.fields,
+              provider: BuiltInUsageProviderKind,
+            }),
+          }),
+        ),
+      }),
+    );
+    const legacy = mergeUsage([environment("old", legacyDecoder(input))], USAGE_CONTRACT_VERSION);
+    expect(legacy.costUsd).toBe(10);
+    expect(legacy.totalTokens).toBe(1160);
+    expect(legacy.providers.map((entry) => entry.provider)).toEqual(["claude"]);
+
+    const conflicting = environment("other", {
+      ...decoded,
+      sources: decoded.sources.map((source) => ({ ...source })),
+      providers: [{ ...descriptor, displayName: "Different name" }],
+    });
+    for (const entries of [
+      [environment("env", decoded), conflicting],
+      [conflicting, environment("env", decoded)],
+    ]) {
+      const result = mergeUsage(entries, USAGE_CONTRACT_VERSION);
+      expect(result.costUsd).toBe(13);
+      expect(result.providerDescriptors.has(provider)).toBe(false);
+    }
+  });
+
   it("counts a shared transcript directory once", () => {
     const shared = { provider: "claude" as const, hostId: "mac", homePath: "/home/theo/.claude" };
     const merged = mergeUsage(
