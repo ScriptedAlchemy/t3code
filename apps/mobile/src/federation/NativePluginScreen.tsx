@@ -18,7 +18,11 @@ import { EmptyState } from "../components/ui/EmptyState";
 import { SheetCloseButton } from "../components/ui/SheetHeader";
 import { useBarOverlap } from "../components/ui/useBarInset";
 import { createNativeComposerTokenInserter } from "./composerTokens";
-import { currentNativePluginRegistry, useNativePluginPages } from "./nativePlugins";
+import {
+  currentNativePluginRegistry,
+  currentNativePluginServices,
+  useNativePluginPages,
+} from "./nativePlugins";
 import { openNativePage } from "./navigation";
 import { createNativePageSession } from "./pageController";
 
@@ -104,6 +108,7 @@ function NativePageBody(props: {
         entry,
         target,
         registry,
+        services: currentNativePluginServices(),
         composer,
         isCurrent: () => currentNativePluginRegistry() === registry,
         open: (next, route) => openNativePage(next, route, route.parameters),

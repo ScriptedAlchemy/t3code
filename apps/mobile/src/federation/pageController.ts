@@ -1,3 +1,5 @@
+import { createNativeServiceSession } from "@t3tools/client-runtime/native-feature-services";
+import type { ClientServiceContainer } from "@t3tools/client-runtime/client-feature-services";
 import type { NativePageController } from "@t3tools/plugin-api/native";
 import type { NativePageEntry, NativePluginRegistry } from "@t3tools/plugin-api/native-registry";
 import {
@@ -10,6 +12,7 @@ export function createNativePageSession(input: {
   readonly entry: NativePageEntry;
   readonly target: NativePageTarget;
   readonly registry: NativePluginRegistry;
+  readonly services?: Promise<ClientServiceContainer | undefined>;
   readonly isCurrent: () => boolean;
   readonly open: (entry: NativePageEntry, target: NativePageTarget) => boolean;
   readonly back: () => void;
@@ -35,7 +38,14 @@ export function createNativePageSession(input: {
   let disposed = false;
   const active = () =>
     !disposed && input.isCurrent() && registry.isActive(pluginId, entry.release.releaseId);
+  const services = createNativeServiceSession({
+    pluginId,
+    scope,
+    container: input.services ?? Promise.resolve(undefined),
+    isCurrent: active,
+  });
   const controller: NativePageController = {
+    service: services.service,
     scope: Object.freeze(scope),
     get canInsertComposerToken() {
       return active() && input.composer.canInsert;
@@ -76,6 +86,7 @@ export function createNativePageSession(input: {
     dispose() {
       if (disposed) return;
       disposed = true;
+      services.dispose();
       input.composer.dispose();
     },
   };

@@ -6,6 +6,7 @@ const hostRequire = createRequire(path.join(mobileRoot, "package.json"));
 const { withModuleFederation } = hostRequire("@module-federation/metro");
 const { getDefaultConfig } = hostRequire("expo/metro-config");
 const { nativeShares } = hostRequire("./federation.config.cjs");
+const services = process.env.T3_NATIVE_FIXTURE_TARGET === "services";
 const config = getDefaultConfig(__dirname);
 config.watchFolders = [workspaceRoot];
 config.resolver.nodeModulesPaths = [
@@ -15,9 +16,9 @@ config.resolver.nodeModulesPaths = [
 module.exports = withModuleFederation(
   config,
   {
-    name: "t3_native_contract",
-    filename: "t3_native_contract.bundle",
-    exposes: { "./native": "./native.js" },
+    name: services ? "t3_native_services" : "t3_native_contract",
+    filename: services ? "t3_native_services.bundle" : "t3_native_contract.bundle",
+    exposes: { "./native": services ? "./services.js" : "./native.js" },
     dts: false,
     shared: nativeShares(
       {

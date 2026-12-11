@@ -52,6 +52,38 @@ const selection = (selected: unknown) => ({
   plugins: [{ enabled: true, release: selected }],
 });
 
+it("admits service-only native releases only with the new format and installed capability", () => {
+  const token = {
+    id: "example/native-notes",
+    version: "1",
+    target: "native" as const,
+    scope: "project" as const,
+  };
+  const services = [{ localId: "notes", token }] as const;
+  expect(() =>
+    decodeNativePluginSelection(selection(release({ providedServices: services }))),
+  ).toThrow(/format 2/);
+  const provider = release({ format: 2, pages: [], providedServices: services });
+  expect(decodeNativePluginSelection(selection(provider)).plugins[0]?.release.pages).toEqual([]);
+  expect(() => validateNativeCompatibility(provider, host)).toThrow(
+    /unavailable installed capability/,
+  );
+  expect(() =>
+    validateNativeCompatibility(provider, {
+      ...host,
+      capabilities: [...host.capabilities, "services.scoped.v1"],
+    }),
+  ).not.toThrow();
+  expect(() =>
+    decodeNativePluginSelection(
+      selection({
+        ...provider,
+        providedServices: [{ localId: "notes", token: { ...token, target: "web" } }],
+      }),
+    ),
+  ).toThrow(/only native-target/);
+});
+
 describe("native release admission", () => {
   it("admits only native artifacts that match the installed runtime on both native platforms", () => {
     const decoded = decodeNativePluginSelection(selection(release()));
@@ -147,7 +179,7 @@ describe("native release admission", () => {
     const selected = release();
     expect(() =>
       decodeNativePluginSelection(
-        selection(release({ pages: [selected.pages[0], selected.pages[0]] })),
+        selection(release({ pages: [selected.pages[0]!, selected.pages[0]!] })),
       ),
     ).toThrow(/page more than once/);
     for (const invalid of [

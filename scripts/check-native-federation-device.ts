@@ -152,9 +152,14 @@ function installedAndroidRuntime(serial: string, out: string, evidence: string) 
 }
 
 /** Both artifacts are built independently; the host selection always pins v1. */
-function buildRemote(out: string, release: "v1" | "v2", platform: NativePlatform) {
-  const root = NodePath.join(out, release);
-  const log = NodeFS.openSync(NodePath.join(out, `remote-${release}.log`), "w");
+function buildRemote(
+  out: string,
+  release: "v1" | "v2",
+  platform: NativePlatform,
+  target: "pages" | "services" = "pages",
+) {
+  const root = NodePath.join(out, target === "services" ? "services" : release);
+  const log = NodeFS.openSync(NodePath.join(out, `remote-${target}-${release}.log`), "w");
   try {
     NodeChildProcess.execFileSync(
       process.execPath,
@@ -183,6 +188,7 @@ function buildRemote(out: string, release: "v1" | "v2", platform: NativePlatform
           EXPO_NO_DOTENV: "1",
           EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS: "",
           EXPO_PUBLIC_T3_NATIVE_FIXTURE_RELEASE_ID: release,
+          T3_NATIVE_FIXTURE_TARGET: target,
         },
         stdio: ["ignore", log, log],
         timeout: 600_000,
@@ -193,7 +199,8 @@ function buildRemote(out: string, release: "v1" | "v2", platform: NativePlatform
   }
   const platformRoot = NodePath.join(root, platform);
   const code = NodeFS.readFileSync(NodePath.join(platformRoot, "exposed/native.bundle"), "utf8");
-  NodeAssert.ok(code.includes(NESTED), "The independent fixture must contain its nested chunk.");
+  if (target === "pages")
+    NodeAssert.ok(code.includes(NESTED), "The independent fixture must contain its nested chunk.");
   NodeAssert.match(code, new RegExp(`releaseId\\s*:\\s*["']${release}["']`));
   return platformRoot;
 }
@@ -204,6 +211,7 @@ const serveRemote = Effect.fn("nativeDevice.serveRemote")(function* (
 ) {
   const available = buildRemote(out, "v1", platform);
   const mismatched = buildRemote(out, "v2", platform);
+  const services = buildRemote(out, "v1", platform, "services");
   const journal = NodePath.join(out, "evidence/remote-requests.jsonl");
   const manifestFile = NodePath.join(out, "expo-manifest.json");
   const log = NodeFS.openSync(NodePath.join(out, "remote-server.log"), "w");
@@ -220,6 +228,7 @@ const serveRemote = Effect.fn("nativeDevice.serveRemote")(function* (
           mismatched,
           journal,
           manifestFile,
+          services,
         ],
         { cwd: REPO_ROOT, stdio: ["ignore", log, log, "ipc"] },
       );
@@ -592,6 +601,10 @@ const main = Command.make(
     yield* composerPage("Federated notes", "notes", "NativePluginPage");
     yield* waitText(device, NESTED);
     assertRoute(yield* nativeReceipt(device), target);
+    yield* waitRemoteButton("Read scoped note", true);
+    yield* pressRemote("Read scoped note");
+    yield* waitText(device, `Scoped native note for ${longThread}`);
+    yield* capture("native-scoped-service");
     yield* waitRemoteButton("Insert note", true);
     yield* pressRemote("Insert note");
     yield* device.waitFor(

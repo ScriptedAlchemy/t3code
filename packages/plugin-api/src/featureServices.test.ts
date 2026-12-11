@@ -102,7 +102,7 @@ describe("declared feature services", () => {
     expect(() => admit([implementation, implementation])).toThrow(Error);
     expect(() => admit([])).toThrow(Error);
   });
-  it("refuses native-target services at admission for platform policy", () => {
+  it("keeps native-target services behind the separate native release admission", () => {
     const decode = (value: unknown) =>
       decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release: value }] });
     const nativeToken = { ...token, target: "native" as const };

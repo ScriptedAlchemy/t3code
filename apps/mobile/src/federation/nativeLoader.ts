@@ -1,3 +1,7 @@
+import {
+  createClientServiceContainer,
+  type ClientServiceContainer,
+} from "@t3tools/client-runtime/client-feature-services";
 import type { NativeRuntimeIdentity } from "@t3tools/plugin-api/native";
 import { createNativePluginRegistry } from "@t3tools/plugin-api/native-registry";
 import {
@@ -16,6 +20,7 @@ export function initializeNativePluginRuntime(
   const selection = decodeNativePluginSelection(input);
   const registry = createNativePluginRegistry(selection, identity);
   let disposed = false;
+  let services: ClientServiceContainer | undefined;
   const cancelLoads = new Set<() => void>();
   const ready = Promise.all(
     selection.plugins
@@ -50,14 +55,21 @@ export function initializeNativePluginRuntime(
           if (cancel) cancelLoads.delete(cancel);
         }
       }),
-  ).then(() => undefined);
+  ).then(() => {
+    if (disposed) return;
+    services = createClientServiceContainer({ target: "native", ...registry.serviceCatalog() });
+    for (const [pluginId, entry] of services.plan.plugins)
+      if (entry.unavailable !== undefined) registry.markUnavailable(pluginId);
+  });
   return {
     registry,
     ready,
+    services: ready.then(() => services),
     dispose() {
       disposed = true;
       for (const cancel of cancelLoads) cancel();
       registry.dispose();
+      void services?.dispose();
     },
   };
 }

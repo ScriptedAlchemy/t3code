@@ -138,6 +138,43 @@ it.effect("returns encoded provider errors through the consumer codec", () =>
   }),
 );
 
+it.effect(
+  "does not widen a nested caller's scope or borrow another thread from its mounted owner",
+  () =>
+    Effect.gen(function* () {
+      const { events, container } = fixture();
+      const scoped = yield* container.acquire(owner("thread-a"));
+      const binding = yield* resolveFeatureService("label", threadLabel).pipe(
+        consumer(scoped, container),
+      );
+      if (binding.status !== "bound") return yield* Effect.die("The declared provider must bind.");
+      for (const scope of [
+        { type: "environment" as const, environmentId: scoped.owner.environmentId },
+        {
+          type: "thread" as const,
+          environmentId: scoped.owner.environmentId,
+          projectId: scoped.owner.projectId!,
+          threadId: ThreadId.make("thread-b"),
+        },
+      ]) {
+        const refused = yield* binding.invoke(1).pipe(
+          Effect.provideService(FeatureServiceInvocation, {
+            scope,
+            principal: { sessionId: "session" },
+            pluginId: "example/consumer",
+            consumerPluginId: "example/consumer",
+          }),
+          Effect.scoped,
+          Effect.flip,
+        );
+        expect(refused).toBeInstanceOf(FeatureServiceError);
+        expect((refused as FeatureServiceError).reason).toBe("incompatible");
+      }
+      expect(events).toEqual(["acquire"]);
+      yield* Effect.promise(() => container.release(scoped));
+    }),
+);
+
 it.effect("interrupts the factory only when its last mounted owner leaves", () =>
   Effect.gen(function* () {
     const entered = yield* Deferred.make<void>();
