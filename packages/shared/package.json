@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./usageProviders": {
+      "types": "./src/usageProviders.ts",
+      "import": "./src/usageProviders.ts"
+    },
     "./read-aloud": "./src/readAloud.ts",
     "./formatBytes": {
       "types": "./src/formatBytes.ts",

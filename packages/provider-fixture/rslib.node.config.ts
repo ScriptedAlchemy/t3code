@@ -26,6 +26,7 @@ export default defineConfig({
         exposes: {
           "./provider": "./src/server.ts",
           "./provider-v2": "./src/server-v2.ts",
+          "./usage-provider": "./src/usage.ts",
         },
         dts: false,
         shared: fixtureProducerShares([
