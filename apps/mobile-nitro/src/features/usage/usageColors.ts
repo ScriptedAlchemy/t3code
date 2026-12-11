@@ -1,9 +1,9 @@
-import type { UsageProviderKind } from "@t3tools/contracts";
+import type { BuiltInUsageProviderKind } from "@t3tools/contracts";
 
 import { useTheme } from "../../ui/theme.ts";
 
 // Same values as apps/mobile's providerColors, so both apps chart alike.
-export function useProviderColors(): Record<UsageProviderKind, string> {
+export function useProviderColors(): Record<BuiltInUsageProviderKind, string> {
   const dark = useTheme().appearance === "dark";
   return {
     claude: "#d97757",

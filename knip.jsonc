@@ -173,6 +173,7 @@
       "entry": [
         "index.js!",
         "native.js!",
+        "services.js!",
         "label.js",
         "metro.config.js",
         "babel.config.js",
@@ -268,8 +269,12 @@
     "packages/provider-fixture": {
       "includeEntryExports": true,
       // These module envelopes are consumed from independently built federation artifacts.
-      "entry": ["src/{client,client-v2,server,server-v2}.ts!"],
-      "ignoreIssues": { "src/{client,client-v2,server,server-v2}.ts": ["exports"] },
+      "entry": ["src/{client,client-v2,server,server-v2,preparationClient,preparationServer}.ts!"],
+      "ignoreIssues": {
+        "src/{client,client-v2,server,server-v2,preparationClient,preparationServer}.ts": [
+          "exports",
+        ],
+      },
     },
     "packages/secret-provider-fixture": {
       "includeEntryExports": true,

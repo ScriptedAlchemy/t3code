@@ -1,4 +1,5 @@
 import {
+  AuthNativeInputScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   CommandId,
@@ -8,46 +9,84 @@ import {
   PluginCommandResult,
   PluginOperationError,
   PluginOperationResult,
+  PluginPreviewClickInput,
+  PluginPreviewError,
   ThreadId,
 } from "@t3tools/contracts";
+import { FeaturePreviewGeometry } from "@t3tools/plugin-api/feature-preview";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as FeatureRuntime from "../../../plugins/FeatureRuntime.ts";
+import * as FeaturePreviews from "../../../plugins/FeaturePreviews.ts";
 import * as DomainCommit from "../../../plugins/DomainCommit.ts";
 import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
+import { assertNotLinked } from "../../linkOrigin.ts";
+import { assertFullAccess, assertLiveCaller, readCaller } from "../../threadAccess.ts";
 
 export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>) => {
+  const previewBindings = bindings.filter(
+    (binding) =>
+      binding.declaration.access === "read" &&
+      binding.declaration.resultMedia === "preview-observation",
+  );
+  const previewClickInput = Schema.Struct({
+    sessionId: PluginPreviewClickInput.fields.sessionId,
+    incarnation: PluginPreviewClickInput.fields.incarnation,
+    mediaId: PluginPreviewClickInput.fields.mediaId,
+    threadId: Schema.optionalKey(ThreadId),
+    x: PluginPreviewClickInput.fields.x,
+    y: PluginPreviewClickInput.fields.y,
+  });
+  const previewClick = Tool.make("t3_feature_preview_click", {
+    description:
+      "Click a native feature preview once using the sessionId, incarnation and mediaId from its fresh agent observation. x and y are window-local logical points, not screenshot pixels; use the observation's geometry. Requires full-access/default permission. Viewer refreshes do not authorize input. After success or an input-uncertain result, observe again before another action; never retry the same frame.",
+    parameters: previewClickInput,
+    success: Schema.Struct({}),
+    failure: Schema.Union([PluginPreviewError, OrchestratorMcpFailure]),
+    failureMode: "return",
+    dependencies: [
+      McpInvocationContext.McpInvocationContext,
+      ThreadManagement.ThreadManagementService,
+    ],
+  })
+    .annotate(Tool.Readonly, false)
+    .annotate(Tool.Destructive, true)
+    .annotate(Tool.Idempotent, false)
+    .annotate(Tool.OpenWorld, true)
+    .annotate(McpSchema.EnabledWhen, () => previewBindings.some((binding) => binding.isCurrent()));
   const imageResult = Schema.Struct({
     requestId: PluginOperationResult.fields.requestId,
     value: Schema.Unknown,
     image: Schema.Struct({
       bytes: Schema.Uint8ArrayFromBase64,
       mimeType: Schema.Literals(["image/png", "image/jpeg"]),
+      geometry: Schema.optionalKey(FeaturePreviewGeometry),
     }),
   });
   const readImageResult = Schema.decodeUnknownSync(Schema.toType(imageResult));
   const content = Object.fromEntries(
-    bindings
-      .filter(
-        (binding) =>
-          binding.declaration.access === "read" &&
-          binding.declaration.resultMedia === "preview-observation",
-      )
-      .map(({ name }) => [
-        name,
-        (result: unknown): McpSchema.CallToolResult["content"] => {
-          const { image, ...metadata } = readImageResult(result);
-          return [
-            { type: "text", text: JSON.stringify(metadata) },
-            { type: "image", data: image.bytes, mimeType: image.mimeType },
-          ];
-        },
-      ]),
+    previewBindings.map(({ name }) => [
+      name,
+      (result: unknown): McpSchema.CallToolResult["content"] => {
+        const { image, ...metadata } = readImageResult(result);
+        return [
+          {
+            type: "text",
+            text: JSON.stringify({
+              ...metadata,
+              ...(image.geometry === undefined ? {} : { geometry: image.geometry }),
+            }),
+          },
+          { type: "image", data: image.bytes, mimeType: image.mimeType },
+        ];
+      },
+    ]),
   );
   const tools = bindings.map((binding) =>
     Tool.make(binding.name, {
@@ -100,9 +139,9 @@ export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>)
       )
       .annotate(McpSchema.EnabledWhen, binding.isCurrent),
   );
-  const toolkit = Toolkit.make(...tools);
-  const handlers: McpToolAccess.Handlers<typeof toolkit.tools> = Object.fromEntries(
-    tools.map((tool, index) => {
+  const toolkit = Toolkit.make(...tools, ...(previewBindings.length === 0 ? [] : [previewClick]));
+  const handlers: McpToolAccess.Handlers<typeof toolkit.tools> = Object.fromEntries([
+    ...tools.map((tool, index) => {
       const binding = bindings[index]!;
       const invoke = Effect.fn("FeatureMcpTool.invoke")(function* (input: {
         readonly threadId?: ThreadId;
@@ -180,6 +219,56 @@ export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>)
               ),
       ];
     }),
-  );
+    ...(previewBindings.length === 0
+      ? []
+      : [
+          [
+            previewClick.name,
+            McpToolAccess.writesWithCapability(
+              Effect.fn("FeatureMcpTool.clickPreview")(function* (
+                input: typeof previewClickInput.Type,
+              ) {
+                const invocation = yield* McpInvocationContext.McpInvocationContext;
+                const threadId = input.threadId ?? invocation.thread?.threadId;
+                if (threadId === undefined)
+                  return yield* new OrchestratorMcpFailure({
+                    code: "invalid_request",
+                    message:
+                      "Specify threadId when clicking a feature preview outside a T3 thread.",
+                  });
+                const previews = yield* Effect.serviceOption(FeaturePreviews.FeaturePreviews);
+                if (Option.isNone(previews))
+                  return yield* new PluginPreviewError({ code: "unavailable" });
+                const context = yield* Effect.context<
+                  | McpInvocationContext.McpInvocationContext
+                  | ThreadManagement.ThreadManagementService
+                >();
+                const authorizeInput = Effect.gen(function* () {
+                  const caller = yield* readCaller();
+                  yield* assertLiveCaller(caller);
+                  yield* assertNotLinked(caller, "send native preview input");
+                  yield* assertFullAccess(
+                    caller,
+                    "Native preview input requires full-access/default permission.",
+                  );
+                  if (
+                    caller.scope.runtimeModeCeiling !== undefined &&
+                    caller.scope.runtimeModeCeiling !== "full-access"
+                  )
+                    return yield* new PluginPreviewError({ code: "forbidden" });
+                }).pipe(
+                  Effect.provide(context),
+                  Effect.mapError(() => new PluginPreviewError({ code: "forbidden" })),
+                );
+                yield* previews.value.click(
+                  { ...input, environmentId: invocation.environmentId, threadId },
+                  { scopes: [AuthNativeInputScope], authorizeInput },
+                );
+                return {};
+              }),
+            ),
+          ],
+        ]),
+  ]);
   return { toolkit, handlers: McpToolAccess.toLayer(toolkit, handlers), content };
 };

@@ -1,5 +1,5 @@
 import { ProviderInstanceIcon } from "../chat/ProviderInstanceIcon";
-import type { UsageProviderKind } from "@t3tools/contracts";
+import type { UsageProviderKind, UsageProviderDescriptor } from "@t3tools/contracts";
 import { T, useGT, useLocale, useMessages } from "gt-react";
 import { useLayoutEffect, useRef, useState } from "react";
 
@@ -12,7 +12,7 @@ import {
 } from "@t3tools/shared/usageFormat";
 import { formatRelativeHourShort } from "@t3tools/shared/usageFormatCopy";
 import { cn } from "~/lib/utils";
-import { PROVIDER_ORDER, PROVIDER_PRESENTATION } from "./usageProviders";
+import { providerPresentation } from "./usageProviders";
 import { observeResize } from "~/lib/observeResize";
 
 const VIEW_WIDTH = 960;
@@ -25,6 +25,7 @@ export type UsageChartMetric = "tokens" | "cost";
 
 interface UsageProviderChartProps {
   readonly providers: readonly UsageProviderKind[];
+  readonly providerDescriptors?: ReadonlyMap<UsageProviderKind, UsageProviderDescriptor>;
   readonly loadingProviders?: ReadonlySet<UsageProviderKind>;
   readonly days: readonly string[];
   readonly daily: readonly DailyTotals[];
@@ -64,10 +65,11 @@ function buildPeriodColumns(
   periods: readonly string[],
   byPeriod: ReadonlyMap<string, DailyTotals | HourlyTotals>,
   metric: UsageChartMetric,
+  providers: readonly UsageProviderKind[],
 ): readonly DayColumn[] {
   return periods.map((period) => {
     const entry = byPeriod.get(period);
-    const bands = PROVIDER_ORDER.map((provider) => ({
+    const bands = providers.map((provider) => ({
       provider,
       value: valueFor(entry, provider, metric),
     }));
@@ -205,12 +207,12 @@ function buildChart(
   providers: readonly UsageProviderKind[],
   loadingProviders: ReadonlySet<UsageProviderKind>,
 ) {
-  const columns = buildPeriodColumns(periods, byPeriod, metric);
+  const columns = buildPeriodColumns(periods, byPeriod, metric, providers);
   // Labels show whole tokens or whole cents, so finer steps would repeat a label.
   const scale = chartScale(columns, loadingProviders, metric === "tokens" ? 1 : 0.01);
   const stepX = periods.length < 2 ? 0 : VIEW_WIDTH / (periods.length - 1);
   const paths = providers.map((provider) => {
-    const slot = PROVIDER_ORDER.indexOf(provider);
+    const slot = providers.indexOf(provider);
     const line = curvePath(
       smoothCurve(
         columns.map((column, periodIndex) => ({
@@ -236,6 +238,7 @@ function UsageChartTooltip({
   label,
   column,
   providers,
+  providerDescriptors,
   loadingProviders,
   format,
 }: {
@@ -243,6 +246,7 @@ function UsageChartTooltip({
   readonly label: string;
   readonly column: DayColumn | undefined;
   readonly providers: readonly UsageProviderKind[];
+  readonly providerDescriptors: ReadonlyMap<UsageProviderKind, UsageProviderDescriptor> | undefined;
   readonly loadingProviders: ReadonlySet<UsageProviderKind>;
   readonly format: (value: number) => string;
 }) {
@@ -258,7 +262,10 @@ function UsageChartTooltip({
     >
       <div className="mb-1 text-muted-foreground">{label}</div>
       {providers.map((provider) => {
-        const { label: providerLabel, driverKind } = PROVIDER_PRESENTATION[provider];
+        const { label: providerLabel, driverKind } = providerPresentation(
+          provider,
+          providerDescriptors,
+        );
         return (
           <div key={provider} className="flex items-center justify-between gap-3">
             <span className="flex items-center gap-1.5 text-muted-foreground">
@@ -297,6 +304,7 @@ function UsageChartPlot({
   columns,
   stepX,
   providers,
+  providerDescriptors,
   loadingProviders,
   format,
   formatTooltipPeriod,
@@ -306,6 +314,7 @@ function UsageChartPlot({
   readonly columns: readonly DayColumn[];
   readonly stepX: number;
   readonly providers: readonly UsageProviderKind[];
+  readonly providerDescriptors: ReadonlyMap<UsageProviderKind, UsageProviderDescriptor> | undefined;
   readonly loadingProviders: ReadonlySet<UsageProviderKind>;
   readonly format: (value: number) => string;
   readonly formatTooltipPeriod: (period: string) => string;
@@ -409,6 +418,7 @@ function UsageChartPlot({
           label={formatTooltipPeriod(hoveredPeriod)}
           column={columns[hoverIndex]}
           providers={providers}
+          providerDescriptors={providerDescriptors}
           loadingProviders={loadingProviders}
           format={format}
         />
@@ -419,6 +429,7 @@ function UsageChartPlot({
 
 export function UsageProviderChart({
   providers,
+  providerDescriptors,
   loadingProviders = NONE_LOADING,
   days,
   daily,
@@ -482,6 +493,7 @@ export function UsageProviderChart({
           columns={columns}
           stepX={stepX}
           providers={providers}
+          providerDescriptors={providerDescriptors}
           loadingProviders={loadingProviders}
           format={format}
           formatTooltipPeriod={formatTooltipPeriod}
@@ -508,7 +520,7 @@ export function UsageProviderChart({
               key={provider}
               d={area}
               className={seriesClassName(loading)}
-              fill={PROVIDER_PRESENTATION[provider].color}
+              fill={providerPresentation(provider, providerDescriptors).color}
               fillOpacity={0.12}
             />
           ))}
@@ -518,7 +530,7 @@ export function UsageProviderChart({
               d={line}
               className={seriesClassName(loading)}
               fill="none"
-              stroke={PROVIDER_PRESENTATION[provider].color}
+              stroke={providerPresentation(provider, providerDescriptors).color}
               strokeWidth={2}
               vectorEffect="non-scaling-stroke"
             />
@@ -561,7 +573,7 @@ export function UsageProviderChart({
               <th scope="col">{resolution === "hour" ? gt`Hour` : gt`Day`}</th>
               {providers.map((provider) => (
                 <th key={provider} scope="col">
-                  {PROVIDER_PRESENTATION[provider].label}
+                  {providerPresentation(provider, providerDescriptors).label}
                 </th>
               ))}
               {providers.length > 1 ? (
