@@ -31,6 +31,7 @@ import {
   dismissAndroidDevMenu,
   prepareIosNativeInteraction,
   pressIosNavigationBack,
+  pressIosMenuItem,
   type Device,
   type ProbeState,
 } from "./mobile-behavior/device.ts";
@@ -544,7 +545,7 @@ const main = Command.make(
     ) {
       yield* press(device, "Extensions");
       yield* waitText(device, label);
-      yield* press(device, label);
+      yield* flags.platform === "ios" ? pressIosMenuItem(device, label) : press(device, label);
       yield* device.waitFor("the composer extension route", (state) =>
         isPage(state, route, pageId),
       );

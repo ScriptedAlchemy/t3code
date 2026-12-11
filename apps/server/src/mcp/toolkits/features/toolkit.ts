@@ -52,19 +52,21 @@ export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>)
   const tools = bindings.map((binding) =>
     Tool.make(binding.name, {
       description: binding.declaration.description,
-      parameters: Schema.Struct({
-        threadId: Schema.optionalKey(ThreadId),
-        input: Schema.toEncoded(binding.input),
-        ...(binding.declaration.access === "command"
-          ? {
+      parameters:
+        binding.declaration.access === "command"
+          ? Schema.Struct({
+              threadId: Schema.optionalKey(ThreadId),
+              input: Schema.toEncoded(binding.input),
               commandId: CommandId.annotate({
                 description:
                   "Choose a unique ID for this mutation. Reuse the same ID and input when retrying; use a new ID for a new mutation.",
               }),
               expectedRevision: PluginCommandInput.fields.expectedRevision,
-            }
-          : {}),
-      }),
+            })
+          : Schema.Struct({
+              threadId: Schema.optionalKey(ThreadId),
+              input: Schema.toEncoded(binding.input),
+            }),
       success:
         binding.declaration.access === "command"
           ? Schema.Struct({
