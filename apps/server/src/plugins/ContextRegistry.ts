@@ -4,6 +4,8 @@ import type {
   FeatureContextInvocation,
   FeatureContextRequest,
 } from "@t3tools/plugin-api/feature-context";
+import type { PluginOperationScope } from "@t3tools/contracts";
+import type { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
 import type { FeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -21,6 +23,10 @@ export interface ContextRegistration extends ContextDeclaration {
   readonly generation: string;
   readonly implementation: FeatureContextImplementation;
   readonly invocation: (request: FeatureContextRequest) => FeatureContextInvocation["Service"];
+  readonly evidence?: (
+    scope: PluginOperationScope,
+    isCurrent: Effect.Effect<boolean>,
+  ) => FeatureEvidence["Service"];
   readonly closed: Deferred.Deferred<void>;
   readonly isCurrent: () => boolean;
 }

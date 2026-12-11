@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
 import type { FeatureOperation, FeaturePluginIdentity } from "./feature.ts";
+import type { FeatureEvidence, FeatureEvidenceError } from "./featureEvidence.ts";
 import {
   validateFeatureContextImplementation,
   type FeatureContextImplementation,
@@ -72,7 +73,7 @@ export interface FeatureOperationHandler {
   ) => Effect.Effect<
     unknown,
     unknown,
-    FeatureInvocation | FeatureServiceInvocation | FeaturePreviews | Scope.Scope
+    FeatureInvocation | FeatureServiceInvocation | FeaturePreviews | FeatureEvidence | Scope.Scope
   >;
 }
 
@@ -82,8 +83,8 @@ export function implementFeatureOperation<Input, Output, Error>(
     input: Input,
   ) => Effect.Effect<
     Output,
-    Error | FeatureDomainReadError | PluginPreviewError,
-    FeatureInvocation | FeatureServiceInvocation | FeaturePreviews | Scope.Scope
+    Error | FeatureDomainReadError | PluginPreviewError | FeatureEvidenceError,
+    FeatureInvocation | FeatureServiceInvocation | FeaturePreviews | FeatureEvidence | Scope.Scope
   >,
 ): FeatureOperationHandler {
   return Object.freeze({

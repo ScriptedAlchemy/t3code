@@ -688,6 +688,30 @@ export interface OlderSettledThreadsListing {
 }
 
 export interface ProjectionStoreV2Shape {
+  readonly readEvidenceRecords: (input: {
+    readonly threadId: ThreadId;
+    readonly kind: "message" | "run" | "turn-item";
+    readonly afterId?: string;
+    readonly runId?: RunId;
+    readonly limit: number;
+  }) => Effect.Effect<
+    ReadonlyArray<{
+      readonly id: string;
+      readonly runId: RunId | null;
+      readonly characters: number;
+    }>,
+    ProjectionStoreV2Error
+  >;
+  readonly readEvidenceRecord: (input: {
+    readonly threadId: ThreadId;
+    readonly kind: "message" | "run" | "turn-item";
+    readonly id: string;
+    readonly offset: number;
+    readonly limit: number;
+  }) => Effect.Effect<
+    { readonly json: string; readonly characters: number; readonly readCharacters: number } | null,
+    ProjectionStoreV2Error
+  >;
   readonly searchThreadStream: (
     input: OrchestrationV2SearchThreadInput,
   ) => Stream.Stream<OrchestrationV2SearchThreadResult, ProjectionStoreV2Error>;
@@ -12855,6 +12879,60 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
 
+    const evidenceTable = (kind: "message" | "run" | "turn-item") =>
+      kind === "message"
+        ? { table: "orchestration_v2_projection_messages", id: "message_id" }
+        : kind === "run"
+          ? { table: "orchestration_v2_projection_runs", id: "run_id" }
+          : { table: "orchestration_v2_projection_turn_items", id: "turn_item_id" };
+
+    const readEvidenceRecords: ProjectionStoreV2Shape["readEvidenceRecords"] = Effect.fn(
+      "ProjectionStore.readEvidenceRecords",
+    )(
+      function* (input) {
+        const table = evidenceTable(input.kind);
+        return yield* sql<{ id: string; runId: RunId | null; characters: number }>`
+          SELECT ${sql(table.id)} AS id, run_id AS "runId", length(payload_json) AS characters
+          FROM ${sql(table.table)}
+          WHERE thread_id = ${input.threadId}
+            ${input.afterId === undefined ? sql`` : sql`AND ${sql(table.id)} > ${input.afterId}`}
+            ${input.runId === undefined ? sql`` : sql`AND run_id = ${input.runId}`}
+          ORDER BY ${sql(table.id)} ASC
+          LIMIT ${input.limit}
+        `;
+      },
+      (effect, input) =>
+        effect.pipe(
+          Effect.mapError(
+            (cause) => new ProjectionStoreReadError({ threadId: input.threadId, cause }),
+          ),
+        ),
+    );
+
+    const readEvidenceRecord: ProjectionStoreV2Shape["readEvidenceRecord"] = Effect.fn(
+      "ProjectionStore.readEvidenceRecord",
+    )(
+      function* (input) {
+        const table = evidenceTable(input.kind);
+        // Slice before transferring from SQLite: a historical tool result may be megabytes.
+        const rows = yield* sql<{ json: string; characters: number; readCharacters: number }>`
+          SELECT substr(payload_json, ${input.offset + 1}, ${input.limit}) AS json,
+            length(payload_json) AS characters,
+            length(substr(payload_json, ${input.offset + 1}, ${input.limit})) AS "readCharacters"
+          FROM ${sql(table.table)}
+          WHERE thread_id = ${input.threadId} AND ${sql(table.id)} = ${input.id}
+          LIMIT 1
+        `;
+        return rows[0] ?? null;
+      },
+      (effect, input) =>
+        effect.pipe(
+          Effect.mapError(
+            (cause) => new ProjectionStoreReadError({ threadId: input.threadId, cause }),
+          ),
+        ),
+    );
+
     const readOnReader =
       <Args extends ReadonlyArray<unknown>, A, E, R>(
         method: (...args: Args) => Effect.Effect<A, E, R>,
@@ -12863,6 +12941,8 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         method(...args).pipe(NodeSqliteClient.readOnly);
 
     return {
+      readEvidenceRecords: readOnReader(readEvidenceRecords),
+      readEvidenceRecord: readOnReader(readEvidenceRecord),
       apply,
       getAgentAwarenessSnapshot: readOnReader(getAgentAwarenessSnapshot),
       getShellSnapshot: readOnReader(getShellSnapshot),

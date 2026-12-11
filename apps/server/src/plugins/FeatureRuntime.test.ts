@@ -14,6 +14,7 @@ import {
   type PluginSubscriptionInput,
 } from "@t3tools/contracts";
 import { defineFeatureOperation, type FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
+import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
 import {
   defineFeatureDomainCommand,
   defineFeatureTask,
@@ -561,6 +562,44 @@ describe("feature subscription authorization and lifetime", () => {
 });
 
 describe("feature activation and operations", () => {
+  it.effect(
+    "refuses undeclared evidence and refuses admission when its declared host is missing",
+    () =>
+      Effect.gen(function* () {
+        const runtime = yield* build(
+          fixture({
+            activate: Effect.succeed([
+              implementFeatureOperation(definition, () =>
+                Effect.gen(function* () {
+                  const evidence = yield* FeatureEvidence;
+                  const workspace = yield* evidence.readWorkspace;
+                  return {
+                    title: workspace.threadTitle,
+                    project: workspace.projectTitle,
+                    echo: "",
+                    sessionId: "",
+                  };
+                }),
+              ),
+            ]),
+          }),
+        );
+        expect(yield* runtime.invoke(request(runtime), principal).pipe(Effect.flip)).toMatchObject({
+          code: "unavailable",
+        });
+        const missing = yield* build(
+          fixture({
+            selected: {
+              format: 1,
+              plugins: [
+                { enabled: true, release: { ...release, format: 22, evidence: { version: "1" } } },
+              ],
+            },
+          }),
+        );
+        expect(missing.catalog[0]?.available).toBe(false);
+      }).pipe(Effect.scoped),
+  );
   it.effect.each([
     ["none", 1],
     ["migration", 1],

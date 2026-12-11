@@ -44,6 +44,18 @@ const release: FeaturePluginRelease = {
 };
 
 describe("paired feature release admission", () => {
+  it("requires format 22 for canonical host evidence while retaining older manifests", () => {
+    const evidenceRelease = {
+      ...release,
+      format: 22 as const,
+      evidence: { version: "1" as const },
+    };
+    const decode = (value: unknown) =>
+      decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release: value }] });
+    expect(decode(evidenceRelease).plugins[0]?.release).toEqual(evidenceRelease);
+    expect(() => decode({ ...evidenceRelease, format: 21 })).toThrow("format 22");
+    expect(decode(release).plugins[0]?.release.evidence).toBeUndefined();
+  });
   it("requires format 19 for a composer context codec so older hosts reject it", () => {
     const codecRelease = {
       ...release,

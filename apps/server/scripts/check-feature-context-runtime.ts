@@ -19,6 +19,8 @@ import {
   FeatureContextInvocation,
   FeatureContextObservationPage,
 } from "@t3tools/plugin-api/feature-context";
+import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
+import { unavailableEvidence } from "../src/plugins/FeatureEvidenceHost.ts";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import type { FeatureStateJson } from "@t3tools/plugin-api/feature-state";
 import {
@@ -294,6 +296,10 @@ const checkFeatureContextRuntime = Effect.gen(function* () {
     // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- Remote errors are translated at this CLI proof boundary.
     const beforeDeletion = yield* notes.implementation.collect(request).pipe(
       Effect.provideService(FeatureContextInvocation, notes.invocation(request)),
+      Effect.provideService(
+        FeatureEvidence,
+        notes.evidence?.(request.scope, Effect.succeed(true)) ?? unavailableEvidence("undeclared"),
+      ),
       Effect.mapError((cause) => new ContextProofError({ stage: "source", cause })),
     );
     yield* setSource(contextNotesIdentity.pluginId, contextNotesDomain.localId, "delete-note", {
@@ -302,6 +308,10 @@ const checkFeatureContextRuntime = Effect.gen(function* () {
     // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- Remote errors are translated at this CLI proof boundary.
     const stillValid = yield* notes.implementation.revalidate(request, beforeDeletion).pipe(
       Effect.provideService(FeatureContextInvocation, notes.invocation(request)),
+      Effect.provideService(
+        FeatureEvidence,
+        notes.evidence?.(request.scope, Effect.succeed(true)) ?? unavailableEvidence("undeclared"),
+      ),
       Effect.mapError((cause) => new ContextProofError({ stage: "revalidation", cause })),
     );
     const deleted = yield* coordinator.deliver(

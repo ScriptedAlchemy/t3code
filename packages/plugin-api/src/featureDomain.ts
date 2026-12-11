@@ -18,6 +18,7 @@ import type * as Scope from "effect/Scope";
 
 import { FeatureStateJson, FeatureStateMigrationDeclaration } from "./featureState.ts";
 import type { FeatureGeneration } from "./featureGeneration.ts";
+import type { FeatureEvidence } from "./featureEvidence.ts";
 import type { FeatureResources } from "./featureResources.ts";
 import type { FeatureServiceInvocation, FeatureServices } from "./featureServices.ts";
 
@@ -272,6 +273,7 @@ export interface FeatureTaskDefinition<Input, Error> extends FeatureTaskDeclarat
     Error,
     | FeatureTaskContext
     | FeatureGeneration
+    | FeatureEvidence
     | FeatureResources
     | FeatureServices
     | FeatureServiceInvocation
@@ -289,6 +291,7 @@ export interface FeatureTaskHandler extends FeatureTaskDeclaration {
     unknown,
     | FeatureTaskContext
     | FeatureGeneration
+    | FeatureEvidence
     | FeatureResources
     | FeatureServices
     | FeatureServiceInvocation
