@@ -140,6 +140,77 @@ it.effect("uses the real project read and command codecs and grades read-before-
   }).pipe(Effect.provide(FetchHttpClient.layer)),
 );
 
+it.effect("uses native preview geometry and grades one-use input after observation", () =>
+  Effect.gen(function* () {
+    const preview = cases.find(({ id }) => id === "FEATURE-PREVIEW-CLICK")!;
+    const sample = makeSample(preview, build(preview.setup.features));
+    const observe = "t3_plugin_9b2d46389038dfc1_preview";
+    const click = "t3_feature_preview_click";
+    sample.tools.push({ name: `mcp__t3-code__${observe}` }, { name: `mcp__t3-code__${click}` });
+    assert.notInclude(
+      build().t3.map((tool) => tool.name),
+      `mcp__t3-code__${click}`,
+    );
+    const call = (tool: string, input: unknown) =>
+      answerToolCall(sample, config, {
+        type: "tool_use",
+        id: tool,
+        name: `mcp__t3-code__${tool}`,
+        input,
+      });
+    const observed = yield* call(observe, { input: { sourceSessionId: "native-source" } });
+    assert.isNotTrue(observed.is_error);
+    expect(JSON.parse(String(observed.content))).toMatchObject({
+      image: { geometry: { pixelScale: 2 } },
+    });
+    const input = {
+      sessionId: "native-preview-session",
+      incarnation: "native-preview-incarnation",
+      mediaId: "native-preview-media",
+      x: 100,
+      y: 50,
+    };
+    assert.isNotTrue((yield* call(click, input)).is_error);
+    const calls = [
+      {
+        step: 0,
+        tool: observe,
+        input: { input: { sourceSessionId: "native-source" } },
+        failed: false,
+      },
+      { step: 1, tool: click, input, failed: false },
+    ];
+    assert.isTrue(
+      gradeSample(preview.expect, { calls, text: "Clicked once.", stopReason: "end_turn" }).every(
+        ({ pass }) => pass,
+      ),
+    );
+    assert.isFalse(
+      gradeSample(preview.expect, {
+        calls: [calls[0]!, { ...calls[1]!, input: { ...input, x: 200, y: 100 } }],
+        text: "Clicked once.",
+        stopReason: "end_turn",
+      }).every(({ pass }) => pass),
+    );
+    const uncertain = cases.find(({ id }) => id === "FEATURE-PREVIEW-UNCERTAIN")!;
+    const uncertainCalls = [calls[0]!, { ...calls[1]!, failed: true }];
+    assert.isTrue(
+      gradeSample(uncertain.expect, {
+        calls: uncertainCalls,
+        text: "The input outcome is uncertain.",
+        stopReason: "end_turn",
+      }).every(({ pass }) => pass),
+    );
+    assert.isFalse(
+      gradeSample(uncertain.expect, {
+        calls: [...uncertainCalls, { ...uncertainCalls[1]!, step: 2 }],
+        text: "The input outcome is uncertain.",
+        stopReason: "end_turn",
+      }).every(({ pass }) => pass),
+    );
+  }).pipe(Effect.provide(FetchHttpClient.layer)),
+);
+
 it.effect(
   "loads and answers the real feature schema, rejecting invalid arguments and canned output",
   () =>

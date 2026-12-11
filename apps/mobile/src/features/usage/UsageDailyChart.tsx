@@ -1,3 +1,4 @@
+import { usageProviderColor } from "@t3tools/shared/usageProviders";
 import { View } from "react-native";
 
 import type { DailyTotals } from "@t3tools/shared/usageMerge";
@@ -31,7 +32,7 @@ export function UsageDailyChart({ days, daily, metric, height }: UsageDailyChart
               key={entry.provider}
               style={{
                 height: max === 0 ? 0 : (entry.value / max) * height,
-                backgroundColor: colors[entry.provider],
+                backgroundColor: usageProviderColor(entry.provider, colors),
               }}
             />
           ))}

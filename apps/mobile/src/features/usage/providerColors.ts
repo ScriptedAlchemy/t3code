@@ -1,6 +1,6 @@
-import type { UsageProviderKind } from "@t3tools/contracts";
+import type { BuiltInUsageProviderKind } from "@t3tools/contracts";
 
-export function providerColors(scheme: "light" | "dark"): Record<UsageProviderKind, string> {
+export function providerColors(scheme: "light" | "dark"): Record<BuiltInUsageProviderKind, string> {
   return {
     claude: "#d97757",
     codex: scheme === "dark" ? "#e6e6e6" : "#3c3c43",
