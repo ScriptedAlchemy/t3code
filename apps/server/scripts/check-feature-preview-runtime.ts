@@ -36,9 +36,17 @@ import { acquirePreviewArtifacts } from "../../../packages/plugin-thread-context
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../src/mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../src/mcp/McpInvocationContext.ts";
+import * as CommandReceiptStore from "../src/orchestration-v2/CommandReceiptStore.ts";
+import * as EffectOutbox from "../src/orchestration-v2/EffectOutbox.ts";
+import * as EventSink from "../src/orchestration-v2/EventSink.ts";
+import * as EventStore from "../src/orchestration-v2/EventStore.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
+import * as ThreadManagement from "../src/orchestration-v2/ThreadManagementService.ts";
+import * as ThreadViewers from "../src/orchestration-v2/ThreadViewers.ts";
+import * as TurnItemPositionStore from "../src/orchestration-v2/TurnItemPositionStore.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
+import * as DomainCommit from "../src/plugins/DomainCommit.ts";
 import * as DomainRegistry from "../src/plugins/DomainRegistry.ts";
 import * as DomainStore from "../src/plugins/DomainStore.ts";
 import * as FeaturePreviews from "../src/plugins/FeaturePreviews.ts";
@@ -104,9 +112,15 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
     ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
     FeatureStateStore.layer,
     DomainStore.layer,
+    EffectOutbox.layer,
+    CommandReceiptStore.layer,
+    EventStore.layer,
+    ThreadViewers.layer,
+    TurnItemPositionStore.layer,
   ).pipe(Layer.provideMerge(SqlitePersistence.layerFromPath(path.join(directory, "state.sqlite"))));
   const infrastructure = Layer.mergeAll(
     stores,
+    EventSink.layerFromStoresWithDomains.pipe(Layer.provide(stores)),
     DomainRegistry.layer,
     TaskRegistry.layer,
     SecureRandom.layerWebCrypto,
@@ -131,6 +145,7 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       return loaded;
     },
   ).pipe(Layer.provideMerge(previews));
+  const commands = DomainCommit.layer.pipe(Layer.provideMerge(runtime));
 
   yield* Effect.gen(function* () {
     const projects = yield* ProjectStore.ProjectStoreV2;
@@ -200,6 +215,11 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       McpHttpServer.layerFeatureToolkit.pipe(
         McpHttpServer.withFeatureRuntime,
         Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+        Layer.provide(
+          Layer.mock(ThreadManagement.ThreadManagementService)({
+            getThreadShell: (id) => threads.getThreadShell(id).pipe(Effect.orDie),
+          }),
+        ),
       ),
     );
     const clientInfo = { name: "preview-proof", version: "1" };
@@ -317,7 +337,7 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       yield* checkPairedViewer(selected, source.bytes, directory);
       yield* registry.stop(selected, { scopes: [AuthPreviewOperateScope] });
     }
-  }).pipe(Effect.provide(runtime), Effect.scoped);
+  }).pipe(Effect.provide(commands), Effect.scoped);
   yield* Console.log(
     "Independent preview artifact: exact host bindings, checked agent tool, real SQLite scope, shared agent/viewer image, bounded private media, metadata-only subscription and journal, authorization and code-independent Stop passed.",
   );
