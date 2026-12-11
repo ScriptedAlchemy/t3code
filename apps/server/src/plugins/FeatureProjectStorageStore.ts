@@ -101,6 +101,11 @@ const decodeQuery = Schema.decodeUnknownEffect(FeatureProjectStorageQuery);
 const decodeCommit = Schema.decodeUnknownSync(FeatureProjectStorageCommit);
 const decodeKey = Schema.decodeUnknownEffect(FeatureProjectStorageRecord.fields.key);
 const decodeJson = Schema.decodeUnknownSync(FeatureProjectStorageJson);
+const encodeRecord = Schema.encodeEffect(Schema.fromJsonString(FeatureProjectStorageRecord));
+const encodeMigrations = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Array(FeatureStateMigrationDeclaration)),
+);
+const encodeJson = Schema.encodeEffect(Schema.fromJsonString(FeatureProjectStorageJson));
 const isStorageError = Schema.is(FeatureProjectStorageError);
 const equivalentMigration = Schema.toEquivalence(FeatureStateMigrationDeclaration);
 const normalizeError = (cause: unknown) =>
@@ -281,7 +286,7 @@ const make = Effect.gen(function* () {
               try: () => materialize(collection, row),
               catch: () => new FeatureProjectStorageError({ reason: "invalid-record" }),
             });
-            const size = new TextEncoder().encode(JSON.stringify(record)).byteLength;
+            const size = new TextEncoder().encode(yield* encodeRecord(record)).byteLength;
             if (bytes + size > 524_288) break;
             records.push(record);
             bytes += size;
@@ -367,18 +372,20 @@ const make = Effect.gen(function* () {
         )
           return yield* new FeatureProjectStorageError({ reason: "conflict" });
         const revision = previousRevision + 1;
+        const migrationsJson = yield* encodeMigrations(declaration.migrations);
         yield* sql`INSERT INTO plugin_project_collections
           (plugin_id, collection_id, project_id, revision, schema_version, minimum_reader_version, migrations_json)
           VALUES (${pluginId}, ${collectionId}, ${projectId}, ${revision}, ${declaration.schemaVersion},
-            ${declaration.minimumReaderVersion}, ${JSON.stringify(declaration.migrations)})
+            ${declaration.minimumReaderVersion}, ${migrationsJson})
           ON CONFLICT (plugin_id, collection_id, project_id) DO UPDATE SET revision = excluded.revision,
             schema_version = excluded.schema_version, minimum_reader_version = excluded.minimum_reader_version,
             migrations_json = excluded.migrations_json`;
         for (const change of request.changes) {
           if (change.type === "put") {
+            const valueJson = yield* encodeJson(change.value);
             yield* sql`INSERT INTO plugin_project_records
               (plugin_id, collection_id, project_id, record_key, schema_version, value_json)
-              VALUES (${pluginId}, ${collectionId}, ${projectId}, ${change.key}, ${declaration.schemaVersion}, ${JSON.stringify(change.value)})
+              VALUES (${pluginId}, ${collectionId}, ${projectId}, ${change.key}, ${declaration.schemaVersion}, ${valueJson})
               ON CONFLICT (plugin_id, collection_id, project_id, record_key) DO UPDATE SET
                 schema_version = excluded.schema_version, value_json = excluded.value_json`;
           } else if (change.type === "delete") {
