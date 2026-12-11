@@ -15,6 +15,8 @@ import type {
   FeaturePreviewCapture,
   FeaturePreviewImplementation,
 } from "@t3tools/plugin-api/feature-preview";
+import { FEATURE_PLUGIN_API_VERSION } from "@t3tools/plugin-api/feature-release";
+import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -22,17 +24,26 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as TestClock from "effect/testing/TestClock";
+import { McpSchema, McpServer } from "effect/ai";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import { liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
+import * as FeatureToolkit from "../mcp/toolkits/features/toolkit.ts";
 import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as PolicyProviderFixture from "../orchestration-v2/testkit/PolicyProviderFixture.ts";
 import * as ProviderReplayHarness from "../orchestration-v2/testkit/ProviderReplayHarness.ts";
 import * as FeaturePreviews from "./FeaturePreviews.ts";
+import * as FeatureRuntime from "./FeatureRuntime.ts";
+import * as DomainCommit from "./DomainCommit.ts";
 
 const environmentId = EnvironmentId.make("environment:previews");
 const projectId = ProjectId.make("project:previews");
@@ -180,6 +191,138 @@ const snapshot = (registry: FeaturePreviews.FeaturePreviews["Service"]) =>
   registry.watch(environmentId, reader).pipe(Stream.runHead, Effect.map(Option.getOrThrow));
 
 describe("shared feature preview sessions", () => {
+  it.effect("checks MCP native-input authority again before consuming an agent receipt", () => {
+    let runtimeMode: "full-access" | "approval-required" = "full-access";
+    let downgradeOnLookup = false;
+    let bindingCurrent = true;
+    return Effect.gen(function* () {
+      let attempts = 0;
+      const f = yield* start(undefined, scope, () =>
+        Effect.sync(() => {
+          attempts++;
+        }),
+      );
+      const { observation } = yield* f.bound.observe(f.handle);
+      const { toolkit, handlers, content } = FeatureToolkit.make([
+        {
+          pluginId: "fixture",
+          releaseId: "v1",
+          hostApiVersion: FEATURE_PLUGIN_API_VERSION,
+          generation: "generation",
+          name: "fixture_preview",
+          declaration: {
+            localId: "preview",
+            operationId: "preview",
+            title: "Observe fixture",
+            description: "Observe fixture",
+            access: "read",
+            resultMedia: "preview-observation",
+          },
+          version: "1",
+          input: Schema.Struct({}),
+          output: Schema.Struct({}),
+          isCurrent: () => bindingCurrent,
+        },
+      ]);
+      const mcp = yield* Layer.build(
+        McpHttpServer.toolkitRegistration(toolkit, handlers, { content }).pipe(
+          Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.succeed(FeaturePreviews.FeaturePreviews, f.registry),
+              Layer.mock(FeatureRuntime.FeatureRuntime)({
+                catalog: [],
+                distributionThreadPolicyDefault: undefined,
+                tools: [],
+              }),
+              Layer.mock(DomainCommit.DomainCommit)({}),
+              Layer.mock(ThreadManagement.ThreadManagementService)({
+                getThreadShell: (id) => Effect.sync(() => liveThreadShell(id, { runtimeMode })),
+              }),
+              SecureRandom.layerWebCrypto,
+            ),
+          ),
+        ),
+      );
+      const server = Context.get(mcp, McpServer.McpServer);
+      const caller: McpInvocationContext.McpInvocationScope = {
+        environmentId,
+        capabilities: new Set(["orchestration"]),
+        issuedAt: 0,
+        requestNamespace: "native-preview-test",
+        thread: undefined,
+        client: {
+          sessionId: "native-preview-test",
+          label: "Native preview",
+          access: "full-access",
+        },
+      };
+      const clientInfo = { name: "native-preview-test", version: "1" };
+      const client = McpSchema.McpServerClient.of({
+        clientId: 1,
+        protocolVersion: "2025-06-18",
+        clientCapabilities: {},
+        clientInfo,
+        initializePayload: { protocolVersion: "2025-06-18", capabilities: {}, clientInfo },
+        getClient: Effect.die("Native preview test does not send client requests"),
+      });
+      const call = (invocation = caller) =>
+        server
+          .callTool({
+            name: "t3_feature_preview_click",
+            arguments: { ...f.handle, threadId, mediaId: observation.mediaId, x: 0, y: 0 },
+          })
+          .pipe(
+            Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+            Effect.provideService(McpSchema.McpServerClient, client),
+          );
+      for (const access of ["read-only", "approval-required", "auto"] as const) {
+        expect((yield* call({ ...caller, client: { ...caller.client!, access } })).isError).toBe(
+          true,
+        );
+      }
+      expect((yield* call({ ...caller, capabilities: new Set() })).isError).toBe(true);
+      expect((yield* call({ ...caller, runtimeModeCeiling: "auto" })).isError).toBe(true);
+      expect(
+        (yield* call({
+          ...caller,
+          client: {
+            ...caller.client!,
+            narrowedTo: { runtimeMode: "full-access", interactionMode: "plan" },
+          },
+        })).isError,
+      ).toBe(true);
+      downgradeOnLookup = true;
+      expect(
+        (yield* call({
+          ...caller,
+          client: undefined,
+          thread: {
+            threadId,
+            providerSessionId: "provider-session",
+            providerInstanceId: thread.providerInstanceId,
+          },
+        })).isError,
+      ).toBe(true);
+      expect(runtimeMode).toBe("approval-required");
+      expect(attempts).toBe(0);
+      downgradeOnLookup = false;
+      expect((yield* call()).isError).not.toBe(true);
+      expect((yield* call()).isError).toBe(true);
+      expect(attempts).toBe(1);
+      bindingCurrent = false;
+      expect(yield* call().pipe(Effect.flip)).toBeInstanceOf(McpSchema.InvalidParams);
+    }).pipe(
+      Effect.provide(
+        layer((id) => {
+          if (downgradeOnLookup) runtimeMode = "approval-required";
+          return id === threadId ? thread : null;
+        }),
+      ),
+      Effect.scoped,
+    );
+  });
+
   it.effect(
     "requires native input permission and consumes the exact agent frame before dispatch",
     () =>

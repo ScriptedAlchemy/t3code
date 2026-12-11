@@ -2293,6 +2293,17 @@ export const make = Effect.gen(function* () {
       untilDay: input.untilDay,
       buckets: aggregated.buckets,
       sources,
+      providers: usageDrivers.flatMap((driver) =>
+        driver.usage === undefined
+          ? []
+          : [
+              {
+                provider: driver.usage.provider,
+                driverKind: driver.driverKind,
+                displayName: driver.metadata.displayName,
+              },
+            ],
+      ),
       pricing: summaryPricing,
       scanDurationMs: Math.max(0, finishedAtMs - startedAtMs),
       ...(input.modelFilter === undefined ? {} : { modelFilter: input.modelFilter }),

@@ -21,6 +21,7 @@ import {
   RunId,
   RuntimeRequestId,
   ThreadId,
+  UsageDay,
   type OrchestrationV2ProviderThread,
   type ProviderInstanceConfig,
 } from "@t3tools/contracts";
@@ -37,7 +38,7 @@ import {
   DELIVERY_FAULT_JOURNAL,
   LOST_START_ACK,
 } from "@t3tools/provider-fixture/conformance-faults";
-import { fixturePreparationRelease, fixtureRelease } from "@t3tools/provider-fixture/release";
+import { fixtureRelease } from "@t3tools/provider-fixture/release";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Cause from "effect/Cause";
@@ -698,6 +699,129 @@ const checkRestart = Effect.fn("checkProviderFederation.restart")(function* (inp
   return catalog.owners;
 });
 
+const checkUsage = Effect.fn("checkProviderFederation.usage")(function* (
+  release: ProviderPluginRelease,
+  baseDir: string,
+) {
+  const [
+    UsageService,
+    ProviderDriverCatalog,
+    HostProcess,
+    HttpClient,
+    HttpClientResponse,
+    AntigravityUsage,
+    { MuseUsageHome },
+    CodexUsageHistory,
+    CursorUsageAccounts,
+    CursorAccountReader,
+  ] = yield* Effect.promise(() =>
+    Promise.all([
+      import("../src/usage/UsageService.ts"),
+      import("../src/provider/ProviderDriverCatalog.ts"),
+      import("@t3tools/shared/HostProcess"),
+      import("effect/http/HttpClient"),
+      import("effect/http/HttpClientResponse"),
+      import("../src/provider/Drivers/AntigravityUsage.ts"),
+      import("@t3tools/provider-muse/server"),
+      import("../src/usage/CodexUsageHistory.ts"),
+      import("@t3tools/provider-cursor/server/CursorUsageAccounts"),
+      import("@t3tools/provider-cursor/server/CursorAccountReader"),
+    ]),
+  );
+  const catalog = yield* loadProviderPlugins({
+    format: 1,
+    plugins: [{ enabled: true, release }],
+  });
+  yield* assert(
+    () => NodeAssert.equal(catalog.providerPlugins[0]?.available, true),
+    "The independently emitted usage provider was unavailable.",
+  );
+  const account: ProviderInstanceConfig = {
+    ...savedAccount,
+    usageAccess: "allowed",
+    config: { endpoint: "fixture://usage", model: "fixture-model", note: "" },
+  };
+  yield* Effect.gen(function* () {
+    const settings = yield* ServerSettingsModule.ServerSettingsService;
+    yield* settings.updateProviderInstance({ operation: "create", instanceId, instance: account });
+    const service = yield* UsageService.make;
+    const now = yield* DateTime.now;
+    const window = {
+      timeZone: "UTC",
+      sinceDay: UsageDay.make(DateTime.formatIso(DateTime.subtract(now, { days: 1 })).slice(0, 10)),
+      untilDay: UsageDay.make(DateTime.formatIso(DateTime.add(now, { days: 1 })).slice(0, 10)),
+    };
+    const provider = "t3/reference-provider/usage";
+    const summary = yield* service.readSummary(window);
+    yield* assert(() => {
+      const buckets = summary.buckets.filter((bucket) => bucket.provider === provider);
+      NodeAssert.equal(buckets.length, 1);
+      NodeAssert.equal(buckets[0]?.costUsd, 0.25);
+      const totals = buckets[0]!.totals;
+      NodeAssert.equal(
+        totals.uncachedInputTokens +
+          totals.cachedInputTokens +
+          totals.cacheCreationTokens +
+          totals.outputTokens,
+        200,
+      );
+      NodeAssert.deepStrictEqual(
+        summary.providers?.find((entry) => entry.provider === provider),
+        {
+          provider,
+          driverKind,
+          displayName: "Federated usage fixture",
+        },
+      );
+      NodeAssert.equal(
+        summary.sources.filter((source) => source.fingerprint.provider === provider).length,
+        1,
+      );
+    }, "The emitted provider did not contribute its independent usage identity, descriptor and totals.");
+    yield* settings.updateSettings({
+      providerInstances: { [instanceId]: { ...account, usageAccess: "denied" } },
+    });
+    const denied = yield* service.readSummary(window);
+    yield* assert(() => {
+      NodeAssert.equal(
+        denied.buckets.some((bucket) => bucket.provider === provider),
+        false,
+      );
+      NodeAssert.equal(
+        denied.sources.some((source) => source.fingerprint.provider === provider),
+        false,
+      );
+    }, "Withdrawing usage access did not remove the emitted provider's data.");
+    yield* service.awaitPersisted;
+  }).pipe(
+    Effect.provide(
+      Layer.mergeAll(
+        AntigravityUsage.layer,
+        MuseUsageHome.layer,
+        CodexUsageHistory.layer,
+        CursorUsageAccounts.layer.pipe(Layer.provide(CursorAccountReader.layer)),
+      ).pipe(
+        Layer.provideMerge(Layer.succeed(ProviderDriverCatalog.ProviderDriverCatalog, catalog)),
+        Layer.provideMerge(
+          Layer.succeed(
+            HttpClient.HttpClient,
+            HttpClient.make((request) =>
+              Effect.succeed(HttpClientResponse.fromWeb(request, Response.json({}))),
+            ),
+          ),
+        ),
+        Layer.provideMerge(settingsLayer(baseDir)),
+        Layer.provideMerge(Layer.succeed(HostProcess.Environment, { HOME: baseDir })),
+        Layer.provideMerge(Layer.succeed(HostProcess.HomeDirectory, baseDir)),
+      ),
+    ),
+    Effect.scoped,
+  );
+  yield* Console.log(
+    "Independent provider usage: emitted identity, descriptor, $0.25/200 tokens and access withdrawal verified.",
+  );
+});
+
 export const checkProviderFederation = Effect.gen(function* () {
   yield* assert(
     () =>
@@ -758,6 +882,13 @@ export const checkProviderFederation = Effect.gen(function* () {
     );
     yield* Console.log(`Independent provider: ${phase.name}; saved account retained.`);
   }
+  const { fixturePreparationRelease, fixtureUsageRelease } = yield* Effect.promise(
+    () => import("@t3tools/provider-fixture/release"),
+  );
+  yield* checkUsage(
+    fixtureUsageRelease(artifact.entry, "/federation/fixture/mf-manifest.json"),
+    NodePath.join(baseDir, "usage"),
+  );
   const preparationArtifact = yield* Effect.acquireRelease(
     Effect.tryPromise({
       try: () => serveFixtureArtifacts(0, "preparation"),
@@ -848,36 +979,32 @@ if (import.meta.main && process.argv[2] === "--prepare-release") {
   });
   await NodeFSP.writeFile(descriptor, JSON.stringify(prepared), { flag: "wx" });
 } else if (import.meta.main) {
-  const check =
-    process.argv[2] === "--installed-account"
-      ? Effect.gen(function* () {
-          const [, , , baseDir, descriptor, mode] = process.argv;
-          if (!baseDir || !descriptor || (mode !== "create" && mode !== "reopen"))
-            return yield* new ProviderFederationCheckError({
-              detail: "Expected account directory, descriptor and create/reopen.",
-            });
-          const fs = yield* FileSystem.FileSystem;
-          const { release, lock } = yield* decodeInstalledRelease(
-            yield* fs.readFileString(descriptor),
-          );
-          yield* checkRestart({
-            release,
-            enabled: true,
-            available: true,
-            save: mode === "create",
-            owners: [],
-          }).pipe(
-            Effect.provide(
-              Layer.merge(
-                settingsLayer(baseDir),
-                ArtifactStore.layerFromLock(NodePath.join(baseDir, "store"), lock),
-              ),
-            ),
-            Effect.scoped,
-          );
-          yield* Console.log(`Verified saved account on installed release ${release.releaseId}.`);
-        })
-      : checkProviderFederation;
+  const check = Effect.gen(function* () {
+    if (process.argv[2] !== "--installed-account") return yield* checkProviderFederation;
+    const [, , , baseDir, descriptor, mode] = process.argv;
+    if (!baseDir || !descriptor || (mode !== "create" && mode !== "reopen"))
+      return yield* new ProviderFederationCheckError({
+        detail: "Expected account directory, descriptor and create/reopen.",
+      });
+    const fs = yield* FileSystem.FileSystem;
+    const { release, lock } = yield* decodeInstalledRelease(yield* fs.readFileString(descriptor));
+    yield* checkRestart({
+      release,
+      enabled: true,
+      available: true,
+      save: mode === "create",
+      owners: [],
+    }).pipe(
+      Effect.provide(
+        Layer.merge(
+          settingsLayer(baseDir),
+          ArtifactStore.layerFromLock(NodePath.join(baseDir, "store"), lock),
+        ),
+      ),
+      Effect.scoped,
+    );
+    yield* Console.log(`Verified saved account on installed release ${release.releaseId}.`);
+  });
   check.pipe(
     Effect.scoped,
     Effect.provide(
