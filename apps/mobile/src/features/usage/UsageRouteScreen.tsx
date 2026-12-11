@@ -1,3 +1,4 @@
+import { usageProviderColor } from "@t3tools/shared/usageProviders";
 import { AppActivityIndicator } from "../../components/ui/AppActivityIndicator";
 import { ChatGptUsageSummary } from "./ChatGptUsageSummary";
 import { ScreenScrollView as ScrollView } from "../../components/ui/ScreenScrollView";
@@ -59,7 +60,7 @@ import { toggleUsageEnvironment } from "./usageEnvironmentSelection";
 import { useRefreshLimits } from "./UsageLimitsSection";
 import { UsageLimitsSection } from "./UsageLimitsPooled";
 import type { UsageChartMetric } from "./usageChartData";
-import { PROVIDER_LABEL, useProviderColors, useUsageMixColors } from "./usageProviders";
+import { usageProviderLabel, useProviderColors, useUsageMixColors } from "./usageProviders";
 
 type UsageView = UsageChartMetric | "limits";
 const VIEW_OPTIONS = [
@@ -96,7 +97,7 @@ const WIDE_CHART_HEIGHT = 260;
 // Below this the page keeps the phone's single column.
 const WIDE_WIDTH = 600;
 const MAX_CONTENT_WIDTH = 1080;
-const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
+const providerLabel = (provider: UsageProviderKind) => usageProviderLabel(provider);
 
 export function UsageRouteScreen(props: {
   readonly workspace?: boolean;
@@ -198,7 +199,7 @@ function UsageScreen(props: {
     selectedEnvironments,
     {
       refreshing: refreshingUsage,
-      providerLabel,
+      providerLabel: (provider) => usageProviderLabel(provider, merged.providerDescriptors),
     },
     m,
   );
@@ -548,10 +549,10 @@ function ChartCard(props: {
             <View key={provider.provider} className="flex-row items-center gap-1.5">
               <View
                 className="size-2 rounded-full"
-                style={{ backgroundColor: colors[provider.provider] }}
+                style={{ backgroundColor: usageProviderColor(provider.provider, colors) }}
               />
               <Text className="text-xs text-foreground-muted">
-                {PROVIDER_LABEL[provider.provider]}
+                {usageProviderLabel(provider.provider, merged.providerDescriptors)}
               </Text>
             </View>
           ))}
@@ -623,14 +624,14 @@ function ProviderSection(props: {
               <View className="flex-row items-center gap-2">
                 <View
                   className="size-2.5 rounded-full"
-                  style={{ backgroundColor: colors[provider.provider] }}
+                  style={{ backgroundColor: usageProviderColor(provider.provider, colors) }}
                 />
                 <Text
                   className={
                     props.compact ? "text-base text-foreground" : "text-lg text-foreground"
                   }
                 >
-                  {PROVIDER_LABEL[provider.provider]}
+                  {usageProviderLabel(provider.provider, merged.providerDescriptors)}
                 </Text>
               </View>
               <Text
@@ -649,7 +650,10 @@ function ProviderSection(props: {
               <View className="h-1 flex-row overflow-hidden rounded-full bg-subtle">
                 <View
                   className="h-full rounded-full"
-                  style={{ flex: share, backgroundColor: colors[provider.provider] }}
+                  style={{
+                    flex: share,
+                    backgroundColor: usageProviderColor(provider.provider, colors),
+                  }}
                 />
                 <View style={{ flex: 1 - share }} />
               </View>
@@ -914,7 +918,7 @@ function ModelsSection(props: {
           >
             <View
               className="size-2.5 shrink-0 rounded-full"
-              style={{ backgroundColor: colors[model.provider] }}
+              style={{ backgroundColor: usageProviderColor(model.provider, colors) }}
             />
             <View className="min-w-0 flex-1 gap-0.5">
               <Text className="text-base text-foreground" numberOfLines={1}>
