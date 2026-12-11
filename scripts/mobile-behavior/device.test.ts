@@ -15,6 +15,7 @@ import {
   evaluateInspector,
   prepareIosNativeInteraction,
   pressIosNavigationBack,
+  pressIosMenuItem,
   type AxNode,
 } from "./device.ts";
 
@@ -228,6 +229,48 @@ it.effect("releases a pending native receipt on cancellation", () =>
       expect(inspector.closed()).toBe(true);
     }),
   ),
+);
+
+it.effect("selects the iOS menu cell rather than its equally labelled collection", () =>
+  Effect.gen(function* () {
+    const itemWithoutRef: AxNode = {
+      label: "Native note",
+      type: "Cell",
+      kind: "cell",
+      enabled: true,
+      hittable: true,
+    };
+    const item: AxNode = { ...itemWithoutRef, ref: "e43~s915006" };
+    const collection: AxNode = {
+      ...item,
+      ref: "e42~s915006",
+      type: "CollectionView",
+      kind: "collection",
+    };
+    const selectors: string[] = [];
+    const press = (selector: string) =>
+      Effect.sync(() => {
+        selectors.push(selector);
+        return "";
+      });
+    yield* pressIosMenuItem({ nodes: Effect.succeed([collection, item]), press }, "Native note");
+    expect(selectors).toEqual(["@e43~s915006"]);
+
+    for (const nodes of [
+      [collection],
+      [item, { ...item, ref: "e44~s915006" }],
+      [{ ...item, enabled: false }],
+      [{ ...item, hittable: false }],
+      [itemWithoutRef],
+    ]) {
+      const result = yield* pressIosMenuItem(
+        { nodes: Effect.succeed(nodes), press },
+        "Native note",
+      ).pipe(Effect.exit);
+      expect(result._tag).toBe("Failure");
+    }
+    expect(selectors).toEqual(["@e43~s915006"]);
+  }),
 );
 
 const iosBackFixture = (transform: (nodes: AxNode[]) => AxNode[] = (nodes) => nodes) => {
