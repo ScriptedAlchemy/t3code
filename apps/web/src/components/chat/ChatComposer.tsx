@@ -6,7 +6,7 @@ import { insertAttachmentReferencesForDraft } from "./composerAttachmentReferenc
 import type { ComposerAttachmentInsertion } from "../composerAttachmentInsertion";
 import { DESKTOP_PASTE_AS_TEXT_EVENT } from "../../lib/desktopPasteAsText";
 import { BackgroundThreadContext, HiddenThreadContext } from "./backgroundThread";
-import type { ComposerSnapshot } from "@t3tools/plugin-api/ui";
+import type { ComposerModelChoice, ComposerSnapshot } from "@t3tools/plugin-api/ui";
 import {
   draftRuntimeModeLimitsInstance,
   draftSupportedRuntimeModes,
@@ -38,6 +38,7 @@ import type {
   EnvironmentId,
   ModelSelection,
   ProjectId,
+  ProviderInteractionMode,
   PreviewAnnotationPayload,
   ThreadContextRecord,
   EnvironmentContextRecord,
@@ -60,6 +61,7 @@ import {
   PROVIDER_SEND_TURN_MAX_FILE_BYTES,
   PROVIDER_SEND_TURN_MAX_IMAGE_BYTES,
   PRIMARY_LOCAL_ENVIRONMENT_ID,
+  DEFAULT_PROVIDER_INTERACTION_MODE,
 } from "@t3tools/contracts";
 import type { EnvironmentConnectionPresentation } from "@t3tools/client-runtime/connection";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
@@ -299,6 +301,7 @@ import { Spinner } from "../ui/spinner";
 import { useManagedPolicy } from "../../state/managedPolicy";
 import { hasProviderSetup } from "./ProviderStatusBanner";
 import { type AppModelOption, getAppModelOptionsForInstance } from "../../modelSelection";
+import { isProviderInstancePickerReady } from "../../providerInstances";
 import type { UnifiedSettings } from "@t3tools/contracts/settings";
 import { isVideoAttachment, type SessionPhase, type Thread } from "../../types";
 import {
@@ -446,6 +449,7 @@ export interface ChatComposerHandle {
     existingAttachmentCount?: number;
     selectedPromptEffort: string | null;
     selectedModelSelection: ModelSelection;
+    interactionMode?: ProviderInteractionMode;
     multipleModelSelections: ReadonlyArray<ModelSelection> | null;
     providerAvailable: boolean;
     selectedProvider: ProviderDriverKind;
@@ -1235,6 +1239,26 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       ? selectedModelForPicker
       : (normalizeModelSlug(selectedModelForPicker, selectedProvider) ?? selectedModelForPicker);
   })();
+  const availableExtensionModels: ReadonlyArray<ComposerModelChoice> = providerInstanceEntries
+    .filter(isProviderInstancePickerReady)
+    .flatMap((entry) =>
+      (modelOptionsByInstance.get(entry.instanceId) ?? [])
+        .filter(
+          (model) =>
+            !model.isUnavailable && getModelDisabledReason(entry.instanceId, model.slug) === null,
+        )
+        .map((model) => ({
+          instanceId: entry.instanceId,
+          model: model.slug,
+          label: model.name,
+        })),
+    );
+  const composerInteractionMode =
+    composerDraft.interactionMode ??
+    activeThread?.interactionMode ??
+    DEFAULT_PROVIDER_INTERACTION_MODE;
+  const availableInteractionModes: ReadonlyArray<ProviderInteractionMode> =
+    noProviderAvailable || !providerCatalogKnown ? [] : ["default", "plan"];
 
   const [composerCursor, setComposerCursor] = useState(() => {
     const value = isLiteralPendingAnswer ? (activePendingProgress?.customAnswer ?? prompt) : prompt;
@@ -2309,6 +2333,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     availableRuntimeModes: compatibleRuntimeModeOptions
       .filter((entry) => !entry.disabledReason)
       .map((entry) => entry.mode),
+    interactionMode: composerInteractionMode,
+    availableInteractionModes,
+    modelSelection: selectedModelSelection,
+    availableModels: availableExtensionModels,
     extensionContexts: composerExtensionContexts,
   });
   const dictationShortcutLabel = useDictationShortcut({
@@ -3650,6 +3678,51 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
   const changeComposerExtensionRuntimeModeStable = useStableCallback(
     changeComposerExtensionRuntimeMode,
   );
+  const changeComposerExtensionInteractionMode = (
+    origin: ComposerExtensionOrigin,
+    mode: ProviderInteractionMode,
+  ) => {
+    if (
+      origin.environmentId !== environmentId ||
+      origin.draftKey !== attachmentTargetKey ||
+      !canOperateThread ||
+      !canInsertComposerText ||
+      activePendingProgress ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+      !availableInteractionModes.includes(mode)
+    )
+      return false;
+    useComposerDraftStore.getState().setInteractionMode(composerDraftTarget, mode);
+    return true;
+  };
+  const changeComposerExtensionInteractionModeStable = useStableCallback(
+    changeComposerExtensionInteractionMode,
+  );
+  const changeComposerExtensionModelSelection = (
+    origin: ComposerExtensionOrigin,
+    choice: ComposerModelChoice,
+  ) => {
+    const available = availableExtensionModels.find(
+      (model) => model.instanceId === choice.instanceId && model.model === choice.model,
+    );
+    if (
+      origin.environmentId !== environmentId ||
+      origin.draftKey !== attachmentTargetKey ||
+      !canOperateThread ||
+      !canInsertComposerText ||
+      activePendingProgress ||
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+      available === undefined
+    )
+      return false;
+    onProviderModelSelect(ProviderInstanceId.make(available.instanceId), available.model, {
+      focusComposer: false,
+    });
+    return true;
+  };
+  const changeComposerExtensionModelSelectionStable = useStableCallback(
+    changeComposerExtensionModelSelection,
+  );
   const editComposerExtensionContext = (
     origin: ComposerExtensionOrigin,
     change: { readonly add: ExtensionContextRecord } | { readonly remove: string },
@@ -4338,6 +4411,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         existingAttachmentCount: activeEditingQueuedAttachments?.length ?? 0,
         selectedPromptEffort,
         selectedModelSelection,
+        interactionMode: composerInteractionMode,
         multipleModelSelections:
           routeKind === "draft" && multipleModelSelections !== null
             ? multipleModelSelections.map((selection) =>
@@ -5197,6 +5271,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       onContextEdit={editComposerExtensionContextStable}
       onCancel={cancelComposerExtensionStable}
       onRuntimeMode={changeComposerExtensionRuntimeModeStable}
+      onInteractionMode={changeComposerExtensionInteractionModeStable}
+      onModelSelection={changeComposerExtensionModelSelectionStable}
     >
       <>
         {form}

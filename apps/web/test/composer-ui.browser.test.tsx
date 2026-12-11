@@ -2,11 +2,23 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import {
   EnvironmentId,
   ChatAttachmentId,
+  AuthOrchestrationOperateScope,
+  AuthStandardClientScopes,
+  ORCHESTRATION_V2_WS_METHODS,
+  ProviderInstanceId,
+  sessionGrantsScope,
+  type AuthEnvironmentScope,
+  type OrchestrationV2ThreadLaunchInput,
   type PreviewAnnotationPayload,
   type ThreadId,
   type PluginOperationInput,
   WS_METHODS,
 } from "@t3tools/contracts";
+import {
+  scopeProjectRef,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@t3tools/client-runtime/environment";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
   ComposerExtensionSurface,
@@ -14,6 +26,7 @@ import {
   useComposerController,
   useUiCommand,
   type ComposerActionButtonProps,
+  type ComposerActions,
   type ComposerSurfaceProps,
   type PluginPageScope,
   type UiCommandInvocation,
@@ -45,6 +58,7 @@ import { isCommandPaletteMounted } from "~/commandPaletteStore";
 import { ComposerControl } from "~/components/chat/ComposerControl";
 import { ComposerExtensionProvider } from "~/components/chat/ComposerExtensionSurface";
 import { RightPanelSurfaceContent } from "~/components/chat/RightPanelSurfaceContent";
+import { draftFanoutSelectionsAtom } from "~/components/chat/chatViewSend";
 import {
   addPreparingComposerImages,
   joinPreparedImagesToDraft,
@@ -52,6 +66,7 @@ import {
 } from "~/components/chat/preparingComposerImages";
 import {
   composerTargetKey,
+  DraftId,
   queuedRunEditDraftId,
   useComposerDraftStore,
   type ComposerImageAttachment,
@@ -63,6 +78,8 @@ import { isMacPlatform } from "~/lib/utils";
 import { initializeFederatedFeaturePlugins } from "~/federation/featurePlugins";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentSession } from "~/state/session";
 import { useRightPanelStore } from "~/rightPanelStore";
 import {
   ENVIRONMENT_ID,
@@ -207,6 +224,232 @@ function ResolvedComposerFooter({ Original }: ComposerSurfaceProps) {
     </div>
   );
 }
+
+it.each(["thread", "draft", "multiple models"] as const)(
+  "dispatches the public composer's selected model and interaction mode for %s",
+  async (destination) => {
+    await using _viewport = await desktopViewport();
+    createTestFederationHost();
+    const accepted = vi.fn<(result: boolean | void) => void>();
+    const selectedModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+    let retainedActions: ComposerActions | undefined;
+    function ModeAndModelActions() {
+      const { snapshot, actions } = useComposerController();
+      useLayoutEffect(() => {
+        retainedActions ??= actions;
+      }, [actions]);
+      return (
+        <>
+          <output data-testid="composer-mode-model-choice">
+            {snapshot.interactionMode} / {snapshot.modelSelection?.model}
+          </output>
+          <button
+            type="button"
+            onClick={() =>
+              accepted(
+                actions.requestInteractionMode("plan", { expectedRevision: snapshot.revision }),
+              )
+            }
+          >
+            Use fixture plan mode
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              accepted(
+                actions.requestModelSelection(selectedModel, {
+                  expectedRevision: snapshot.revision,
+                }),
+              )
+            }
+          >
+            Select fixture model
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              accepted(
+                actions.requestModelSelection(
+                  { instanceId: "codex", model: "unavailable-fixture-model" },
+                  { expectedRevision: snapshot.revision },
+                ),
+              )
+            }
+          >
+            Select unavailable fixture model
+          </button>
+        </>
+      );
+    }
+    const release: UiPluginRelease = {
+      ...draftActionRelease(),
+      pluginId: "test/composer-mode-model",
+      contributions: [{ localId: "choose", kind: "toolbar", order: 0 }],
+    };
+    const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
+    registry.register(release, {
+      uiPlugin: {
+        pluginId: release.pluginId,
+        releaseId: release.releaseId,
+        hostApiVersion: release.hostApiVersion,
+        target: "web",
+        contributions: [{ localId: "choose", kind: "toolbar", Component: ModeAndModelActions }],
+      },
+    });
+    using _composition = { [Symbol.dispose]: installUiComposition(registry) };
+    const thread = threadWithHistory(`composer-mode-${destination.replaceAll(" ", "-")}`, 1);
+    const submitted = Promise.withResolvers<void>();
+    const launches: OrchestrationV2ThreadLaunchInput[] = [];
+    let sessionScopes: ReadonlyArray<AuthEnvironmentScope> = AuthStandardClientScopes;
+    using _environment = installFakeEnvironment(destination === "thread" ? [thread] : [], {
+      acceptCommands: true,
+      capabilities: { requiredWorktreeBootstrap: true },
+      sessionScopes: () => sessionScopes,
+      holdCommand: (command) => {
+        if (command.type === "message.dispatch") submitted.resolve();
+        return false;
+      },
+    });
+    using _launches = answerRpc(
+      ORCHESTRATION_V2_WS_METHODS.launchThread,
+      (input: OrchestrationV2ThreadLaunchInput) =>
+        Effect.suspend(() => {
+          launches.push(input);
+          if (launches.length === (destination === "multiple models" ? 2 : 1)) submitted.resolve();
+          return Effect.never;
+        }),
+    );
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const draftId = DraftId.make(thread.id);
+    const store = useComposerDraftStore.getState();
+    const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+    const target = destination === "thread" ? threadRef : draftId;
+    if (destination !== "thread") {
+      store.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+        threadId: thread.id,
+        branch: "main",
+        envMode: "local",
+        environmentSelection: "manual",
+        workspaceExplicit: true,
+        runtimeMode: "full-access",
+      });
+    }
+    store.setModelSelection(target, { instanceId: selectedModel.instanceId, model: "gpt-5.4" });
+    store.setPrompt(target, "Use the selected planning model");
+    const fanout = draftFanoutSelectionsAtom(scopedThreadKey(threadRef));
+    using _draft = {
+      [Symbol.dispose]() {
+        store.clearDraftThread(target);
+        appAtomRegistry.set(fanout, null);
+      },
+    };
+    const router = getRouter(
+      createMemoryHistory({
+        initialEntries: [
+          destination === "thread" ? `/${ENVIRONMENT_ID}/${thread.id}` : `/draft/${draftId}`,
+        ],
+      }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+    await page.getByRole("button", { name: "Use fixture plan mode", exact: true }).click();
+    await expect
+      .element(page.getByTestId("composer-mode-model-choice"))
+      .toHaveTextContent("plan / gpt-5.4");
+    await page.getByRole("button", { name: "Select fixture model", exact: true }).click();
+    await expect
+      .element(page.getByTestId("composer-mode-model-choice"))
+      .toHaveTextContent("plan / gpt-5.5");
+    await page
+      .getByRole("button", { name: "Select unavailable fixture model", exact: true })
+      .click();
+    expect(accepted.mock.calls).toEqual([[true], [true], [false]]);
+    await expect
+      .element(page.getByTestId("composer-mode-model-choice"))
+      .toHaveTextContent("plan / gpt-5.5");
+    if (destination === "thread") {
+      const refreshSession = async (canOperate: boolean) => {
+        const checked = Promise.withResolvers<void>();
+        const session = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
+        using _subscription = {
+          [Symbol.dispose]: appAtomRegistry.subscribe(session, (result) => {
+            if (
+              result._tag === "Success" &&
+              !result.waiting &&
+              sessionGrantsScope(result.value, AuthOrchestrationOperateScope) === canOperate
+            )
+              checked.resolve();
+          }),
+        };
+        await act(() => appAtomRegistry.refresh(session));
+        await checked.promise;
+      };
+      sessionScopes = AuthStandardClientScopes.filter(
+        (scope) => scope !== AuthOrchestrationOperateScope,
+      );
+      await refreshSession(false);
+      if (!retainedActions) throw new Error("The real composer must publish its public actions.");
+      expect(retainedActions.requestInteractionMode("default")).toBe(false);
+      expect(retainedActions.requestModelSelection({ instanceId: "codex", model: "gpt-5.4" })).toBe(
+        false,
+      );
+      expect(store.getComposerDraft(target)?.interactionMode).toBe("plan");
+      expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual(
+        [],
+      );
+      sessionScopes = AuthStandardClientScopes;
+      await refreshSession(true);
+    }
+    if (destination === "multiple models") {
+      await act(() =>
+        appAtomRegistry.set(fanout, [
+          selectedModel,
+          { instanceId: selectedModel.instanceId, model: "gpt-5.4" },
+        ]),
+      );
+    }
+    await page.getByRole("button", { name: "Submit message", exact: true }).click();
+    await submitted.promise;
+    if (destination === "thread") {
+      const commands = dispatchedCommands();
+      const modeIndex = commands.findIndex(
+        (command) => command.type === "thread.interaction-mode.set",
+      );
+      const messageIndex = commands.findIndex((command) => command.type === "message.dispatch");
+      expect(commands[modeIndex]).toMatchObject({
+        threadId: thread.id,
+        interactionMode: "plan",
+      });
+      expect(messageIndex).toBeGreaterThan(modeIndex);
+      expect(commands[messageIndex]).toMatchObject({
+        threadId: thread.id,
+        text: "Use the selected planning model",
+        modelSelection: selectedModel,
+      });
+    } else {
+      expect(launches).toHaveLength(destination === "multiple models" ? 2 : 1);
+      for (const launch of launches) {
+        expect(launch).toMatchObject({
+          projectId: PROJECT_ID,
+          runtimeMode: "full-access",
+          interactionMode: "plan",
+          initialMessage: { text: "Use the selected planning model", attachments: [] },
+          workspaceStrategy:
+            destination === "multiple models"
+              ? { type: "worktree", baseRef: "main" }
+              : { type: "root", branch: "main" },
+        });
+      }
+      expect(launches.map((launch) => launch.modelSelection.model).toSorted()).toEqual(
+        destination === "multiple models" ? ["gpt-5.4", "gpt-5.5"] : ["gpt-5.5"],
+      );
+      expect(new Set(launches.map((launch) => launch.threadId)).size).toBe(launches.length);
+    }
+  },
+);
 
 function CancelDuringCommit({
   revision,
