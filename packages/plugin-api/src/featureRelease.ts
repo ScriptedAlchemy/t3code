@@ -20,6 +20,10 @@ import {
 } from "./featureDomain.ts";
 import { FeatureFinalizationDeclaration } from "./featureFinalization.ts";
 import { FeatureResourceDeclaration, assertFeatureResourcePaths } from "./featureResources.ts";
+import {
+  FeatureProjectWorkerDeclaration,
+  validateFeatureProjectWorkerDeclaration,
+} from "./featureProjectWorkers.ts";
 import { FeatureContextDeclaration } from "./featureContext.ts";
 import { FeatureEvidenceDeclaration } from "./featureEvidence.ts";
 import { FeatureThreadKindDeclaration } from "./featureThreadPolicy.ts";
@@ -68,6 +72,7 @@ export type FeatureToolDeclaration = typeof FeatureToolDeclaration.Type;
 export const FeaturePluginRelease = Schema.Struct({
   format: Schema.Literals([
     1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
+    27,
   ]),
   pluginId: ProviderPluginRelease.fields.pluginId,
   releaseId: ProviderPluginRelease.fields.releaseId,
@@ -102,6 +107,9 @@ export const FeaturePluginRelease = Schema.Struct({
   state: Schema.optionalKey(FeatureStateDeclaration),
   projectStorage: Schema.optionalKey(
     Schema.NonEmptyArray(FeatureProjectCollectionDeclaration).check(Schema.isMaxLength(16)),
+  ),
+  projectWorkers: Schema.optionalKey(
+    Schema.NonEmptyArray(FeatureProjectWorkerDeclaration).check(Schema.isMaxLength(16)),
   ),
   domains: Schema.optionalKey(
     Schema.NonEmptyArray(FeatureDomainDeclaration).check(Schema.isMaxLength(32)),
@@ -255,6 +263,15 @@ export function decodeFeaturePluginSelection(input: unknown): FeaturePluginSelec
 }
 
 export function validateFeatureReleaseState(release: FeaturePluginRelease): void {
+  if (release.projectWorkers !== undefined && release.format < 27)
+    throw new Error("Project workers require manifest format 27 or later.");
+  const workerIds = new Set<string>();
+  for (const worker of release.projectWorkers ?? []) {
+    validateFeatureProjectWorkerDeclaration(worker);
+    if (workerIds.has(worker.localId))
+      throw new Error("A feature declares duplicate project workers.");
+    workerIds.add(worker.localId);
+  }
   if (release.projectStorage !== undefined && release.format < 23)
     throw new Error("Project collections require manifest format 23 or later.");
   const collectionIds = new Set<string>();

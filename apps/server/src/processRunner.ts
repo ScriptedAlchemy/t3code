@@ -266,14 +266,11 @@ function finalizeRunProcess<R>(
 
 const commandName = (command: string) => command.replace(/^.*[\\/]/, "");
 
-const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
+const acquireOwnedProcess = Effect.fn("processRunner.acquireOwnedProcess")(function* (
   spawner: ChildProcessSpawner.ChildProcessSpawner["Service"],
   input: ProcessRunInput,
-): Effect.fn.Return<ProcessRunOutput, ProcessRunError, Scope.Scope> {
+) {
   yield* Effect.annotateCurrentSpan("process.command", commandName(input.command));
-  const maxOutputBytes = input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
-  const outputMode = input.outputMode ?? "error";
-  const truncatedMarker = input.truncatedMarker ?? "";
   const extendEnv = input.extendEnv ?? input.env !== undefined;
   const spawnCommand = yield* resolveSpawnCommand(
     input.command,
@@ -318,6 +315,18 @@ const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
         Effect.tap(() => Effect.sync(() => input.onSpawn?.())),
         Effect.uninterruptible,
       );
+
+  return child;
+});
+
+const runProcessCore = Effect.fn("processRunner.runProcessCore")(function* (
+  spawner: ChildProcessSpawner.ChildProcessSpawner["Service"],
+  input: ProcessRunInput,
+): Effect.fn.Return<ProcessRunOutput, ProcessRunError, Scope.Scope> {
+  const child = yield* acquireOwnedProcess(spawner, input);
+  const maxOutputBytes = input.maxOutputBytes ?? DEFAULT_MAX_OUTPUT_BYTES;
+  const outputMode = input.outputMode ?? "error";
+  const truncatedMarker = input.truncatedMarker ?? "";
 
   const stdin = input.stdin;
   const onStdoutChunk = input.onStdoutChunk;
@@ -408,3 +417,75 @@ export const make = Effect.fn("ProcessRunner.make")(function* () {
 });
 
 export const layer = Layer.effect(ProcessRunner, make());
+
+export class ProcessStreams extends Context.Service<
+  ProcessStreams,
+  {
+    readonly open: (
+      input: Pick<ProcessRunInput, "command" | "args" | "cwd" | "env" | "extendEnv" | "stdin">,
+      owner: Scope.Scope,
+    ) => Stream.Stream<Uint8Array, ProcessRunError>;
+  }
+>()("t3/processRunner/ProcessStreams") {}
+
+export const streamLayer = Layer.effect(
+  ProcessStreams,
+  Effect.gen(function* () {
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    return ProcessStreams.of({
+      open: (input, owner) =>
+        Stream.unwrap(
+          Effect.gen(function* () {
+            const processScope = yield* Scope.fork(owner, "parallel");
+            yield* Effect.addFinalizer((exit) => Scope.close(processScope, exit));
+            const child = yield* acquireOwnedProcess(spawner, input).pipe(
+              Scope.provide(processScope),
+            );
+            const readError = (stream: "stdout" | "stderr" | "exitCode") => (cause: unknown) =>
+              new ProcessReadError({
+                command: input.command,
+                argumentCount: input.args.length,
+                cwd: input.cwd,
+                stream,
+                cause,
+              });
+            const stdout = child.stdout.pipe(Stream.mapError(readError("stdout")));
+            const stderr = collectText({
+              ...input,
+              streamName: "stderr",
+              stream: child.stderr,
+              maxOutputBytes: 65_536,
+              outputMode: "truncate",
+              truncatedMarker: "",
+            });
+            const write =
+              input.stdin === undefined
+                ? Effect.void
+                : Stream.run(Stream.encodeText(Stream.make(input.stdin)), child.stdin).pipe(
+                    Effect.mapError(
+                      (cause) =>
+                        new ProcessStdinError({
+                          command: input.command,
+                          argumentCount: input.args.length,
+                          cwd: input.cwd,
+                          stdinBytes: Buffer.byteLength(input.stdin!),
+                          cause,
+                        }),
+                    ),
+                  );
+            const exit = child.exitCode.pipe(
+              Effect.mapError(readError("exitCode")),
+              Effect.flatMap((code) =>
+                code === 0 ? Effect.void : Effect.fail(readError("exitCode")(code)),
+              ),
+            );
+            return stdout.pipe(
+              Stream.merge(Stream.fromEffectDrain(stderr)),
+              Stream.merge(Stream.fromEffectDrain(write)),
+              Stream.concat(Stream.fromEffectDrain(exit)),
+            );
+          }),
+        ),
+    });
+  }),
+);

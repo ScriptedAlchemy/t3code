@@ -102,6 +102,10 @@
       "types": "./src/featureServer.ts",
       "import": "./src/featureServer.ts"
     },
+    "./feature-project-workers": {
+      "types": "./src/featureProjectWorkers.ts",
+      "import": "./src/featureProjectWorkers.ts"
+    },
     "./feature-project-storage": {
       "types": "./src/featureProjectStorage.ts",
       "import": "./src/featureProjectStorage.ts"

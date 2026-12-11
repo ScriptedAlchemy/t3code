@@ -13,6 +13,7 @@ import {
   FeatureProjectStorageWriter,
 } from "@t3tools/plugin-api/feature-project-storage";
 import {
+  ProjectStorageWorker,
   unavailableProjectStorage,
   type ProjectStorageBinding,
 } from "./FeatureProjectStorageStore.ts";
@@ -87,6 +88,25 @@ export function bindFeatureServices(input: {
           if (!isCurrent()) return yield* new FeatureServiceError({ reason: "unavailable" });
           const invocation = yield* FeatureServiceInvocation;
           const callerScope = invocation.scope;
+          const workerAccess = yield* Effect.serviceOption(ProjectStorageWorker);
+          const worker =
+            "workerId" in invocation.principal && Option.isSome(workerAccess)
+              ? workerAccess.value
+              : undefined;
+          if (
+            "workerId" in invocation.principal &&
+            (worker === undefined ||
+              worker.workerId !== invocation.principal.workerId ||
+              worker.generation !== invocation.principal.generation ||
+              (callerScope.type !== "environment" && worker.projectId !== callerScope.projectId))
+          )
+            return yield* new FeatureServiceError({ reason: "unavailable" });
+          const current = Effect.gen(function* () {
+            if (!isCurrent()) return false;
+            if (worker !== undefined && !(yield* worker.isCurrent)) return false;
+            return isCurrent();
+          }).pipe(Effect.mapError(() => new FeatureServiceError({ reason: "unavailable" })));
+          if (!(yield* current)) return yield* new FeatureServiceError({ reason: "unavailable" });
           if (
             callerScope.environmentId !== input.environmentId ||
             invocation.pluginId !== input.pluginId
@@ -114,11 +134,11 @@ export function bindFeatureServices(input: {
               };
           }
           const execute = Effect.gen(function* () {
-            if (!isCurrent()) return yield* new FeatureServiceError({ reason: "unavailable" });
+            if (!(yield* current)) return yield* new FeatureServiceError({ reason: "unavailable" });
             const decoded = yield* codecs
               .decodeInput(value)
               .pipe(Effect.mapError(() => new FeatureServiceError({ reason: "invalid-input" })));
-            if (!isCurrent()) return yield* new FeatureServiceError({ reason: "unavailable" });
+            if (!(yield* current)) return yield* new FeatureServiceError({ reason: "unavailable" });
             // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The declared service error is encoded before returning to its consumer.
             const result = yield* Effect.suspend(() => service.handle(decoded)).pipe(
               Effect.mapError((cause) => new ServiceHandlerError({ cause })),
@@ -153,7 +173,7 @@ export function bindFeatureServices(input: {
             const encoded = yield* codecs
               .encodeOutput(result)
               .pipe(Effect.mapError(() => new FeatureServiceError({ reason: "invalid-output" })));
-            if (!isCurrent()) return yield* new FeatureServiceError({ reason: "unavailable" });
+            if (!(yield* current)) return yield* new FeatureServiceError({ reason: "unavailable" });
             return encoded;
           }).pipe(
             Effect.scoped,
@@ -170,8 +190,14 @@ export function bindFeatureServices(input: {
                 : Effect.fail(new FeatureServiceError({ reason: "internal" }));
             }),
           );
-          return yield* Effect.acquireUseRelease(
+          const call = Effect.acquireUseRelease(
             Effect.forkIn(execute, provider.scope),
+            Fiber.join,
+            Fiber.interrupt,
+          );
+          if (worker === undefined) return yield* call;
+          return yield* Effect.acquireUseRelease(
+            Effect.forkIn(call, worker.scope),
             Fiber.join,
             Fiber.interrupt,
           );

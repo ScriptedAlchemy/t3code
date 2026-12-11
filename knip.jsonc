@@ -65,7 +65,7 @@
         "scripts/cli.ts",
         "scripts/check-peekaboo-window.ts",
         // The federation workflow and opt-in acceptance commands run these by path.
-        "scripts/check-{browser-credential,feature-context-runtime,feature-domain-runtime,feature-federation,feature-index-runtime,feature-scoring-runtime,federated-onepassword,federated-secret-provider,live-vault,peekaboo-window,plugin-composition-runtime,plugin-process-recovery,provider-federation,thread-policy-defaults-runtime}.ts",
+        "scripts/check-{browser-credential,feature-context-runtime,feature-domain-runtime,feature-federation,feature-index-runtime,feature-project-worker-runtime,feature-scoring-runtime,federated-onepassword,federated-secret-provider,live-vault,peekaboo-window,plugin-composition-runtime,plugin-process-recovery,provider-federation,thread-policy-defaults-runtime}.ts",
         "scripts/seed-feature-scoring-smoke.ts",
         "scripts/fetch-expo-schema.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",

@@ -1,0 +1,182 @@
+import {
+  EnvironmentId,
+  PluginOperationDeclaration,
+  PluginOperationJson,
+  ProjectId,
+  ThreadId,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import type * as Stream from "effect/Stream";
+
+import { FeatureResourceDeclaration, type FeatureResourceError } from "./featureResources.ts";
+import type {
+  FeatureProjectStorage,
+  FeatureProjectStorageWriter,
+} from "./featureProjectStorage.ts";
+import type { FeatureServices, FeatureServiceInvocation } from "./featureServices.ts";
+import type { FeatureState } from "./featureState.ts";
+
+export const FeatureProjectWorkerResource = Schema.Struct({
+  localId: PluginOperationDeclaration.fields.localId,
+  kind: Schema.Literals(["data", "node-worker", "native-worker"]),
+  path: FeatureResourceDeclaration.fields.path,
+  sha256: FeatureResourceDeclaration.fields.sha256,
+  size: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 67_108_864 })),
+  platforms: FeatureResourceDeclaration.fields.platforms,
+  architectures: FeatureResourceDeclaration.fields.architectures,
+  maxInputBytes: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65_536 })),
+  maxFrameBytes: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65_536 })),
+});
+export type FeatureProjectWorkerResource = typeof FeatureProjectWorkerResource.Type;
+
+export const FeatureProjectWorkerDeclaration = Schema.Struct({
+  localId: PluginOperationDeclaration.fields.localId,
+  version: Schema.Int.check(Schema.isGreaterThan(0)),
+  includeArchived: Schema.optionalKey(Schema.Boolean),
+  restart: Schema.optionalKey(
+    Schema.Struct({
+      attempts: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })),
+      delayMs: Schema.Int.check(Schema.isBetween({ minimum: 100, maximum: 30_000 })),
+    }),
+  ),
+  resources: Schema.optionalKey(
+    Schema.NonEmptyArray(FeatureProjectWorkerResource).check(Schema.isMaxLength(64)),
+  ),
+});
+export type FeatureProjectWorkerDeclaration = typeof FeatureProjectWorkerDeclaration.Type;
+
+export const FeatureProjectWorktreeQuery = Schema.Struct({
+  afterThreadId: Schema.optionalKey(ThreadId),
+  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 64 }))),
+});
+export type FeatureProjectWorktreeQuery = typeof FeatureProjectWorktreeQuery.Type;
+export interface FeatureProjectWorktreePage {
+  readonly items: ReadonlyArray<{
+    readonly threadId: ThreadId;
+    readonly worktreePath: string | null;
+    readonly branch: string | null;
+    readonly archived: boolean;
+  }>;
+  readonly complete: boolean;
+  readonly nextThreadId?: ThreadId;
+}
+
+export class FeatureProjectWorkerError extends Schema.TaggedError<
+  FeatureProjectWorkerError,
+  { readonly brand: unique symbol }
+>()("FeatureProjectWorkerError", {
+  reason: Schema.Literals(["invalid-input", "unavailable", "storage"]),
+}) {}
+
+export class FeatureProjectWorker extends Context.Service<
+  FeatureProjectWorker,
+  {
+    readonly project: {
+      readonly environmentId: EnvironmentId;
+      readonly projectId: ProjectId;
+      readonly title: string;
+      readonly workspaceRoot: string;
+      readonly archived: boolean;
+    };
+    readonly workerId: string;
+    readonly generation: string;
+    /** Derived files survive restarts; a root or worker-version change selects a fresh directory. */
+    readonly cache: {
+      readonly directory: string;
+      readonly revision: string;
+      readonly retention: "derived";
+    };
+    readonly worktrees: (
+      query: FeatureProjectWorktreeQuery,
+    ) => Effect.Effect<FeatureProjectWorktreePage, FeatureProjectWorkerError>;
+  }
+>()("@t3tools/plugin-api/featureProjectWorkers/FeatureProjectWorker") {}
+
+/** Resources come from the verified bundle; child processes belong to this worker's lifetime. */
+export class FeatureProjectWorkerResources extends Context.Service<
+  FeatureProjectWorkerResources,
+  {
+    readonly dataPath: (localId: string) => Effect.Effect<string, FeatureResourceError>;
+    readonly open: (
+      localId: string,
+      input: typeof PluginOperationJson.Type,
+    ) => Stream.Stream<typeof PluginOperationJson.Type, FeatureResourceError>;
+  }
+>()("@t3tools/plugin-api/featureProjectWorkers/FeatureProjectWorkerResources") {}
+
+export interface FeatureProjectWorkerImplementation {
+  readonly declaration: FeatureProjectWorkerDeclaration;
+  readonly run: Effect.Effect<
+    void,
+    unknown,
+    | Scope.Scope
+    | FeatureProjectWorker
+    | FeatureProjectWorkerResources
+    | FeatureProjectStorage
+    | FeatureProjectStorageWriter
+    | FeatureServiceInvocation
+    | FeatureServices
+    | FeatureState
+  >;
+}
+
+const decodeDeclaration = Schema.decodeUnknownSync(FeatureProjectWorkerDeclaration);
+const equivalent = Schema.toEquivalence(FeatureProjectWorkerDeclaration);
+const decodeImplementation = Schema.decodeUnknownSync(
+  Schema.Struct({
+    declaration: FeatureProjectWorkerDeclaration,
+    run: Schema.declare((value): value is FeatureProjectWorkerImplementation["run"] =>
+      Effect.isEffect(value),
+    ),
+  }),
+);
+
+export function validateFeatureProjectWorkers(
+  values: ReadonlyArray<unknown> | undefined,
+  declarations: ReadonlyArray<FeatureProjectWorkerDeclaration> | undefined,
+): ReadonlyArray<FeatureProjectWorkerImplementation> | undefined {
+  if (declarations === undefined && values === undefined) return undefined;
+  if (declarations === undefined || values === undefined || values.length !== declarations.length)
+    throw new Error("Project worker declarations differ from their implementations.");
+  const remaining = new Map(declarations.map((declaration) => [declaration.localId, declaration]));
+  return values.map((input) => {
+    const value = decodeImplementation(input);
+    const declaration = value.declaration;
+    const expected = remaining.get(declaration.localId);
+    if (expected === undefined || !equivalent(declaration, expected))
+      throw new Error("Invalid project worker implementation.");
+    remaining.delete(declaration.localId);
+    return value;
+  });
+}
+
+export function validateFeatureProjectWorkerDeclaration(
+  input: FeatureProjectWorkerDeclaration,
+): void {
+  const declaration = decodeDeclaration(input);
+  const resources = declaration.resources ?? [];
+  let bytes = 0;
+  for (let index = 0; index < resources.length; index++) {
+    const resource = resources[index]!;
+    bytes += resource.size;
+    for (const previous of resources.slice(0, index)) {
+      const overlap =
+        previous.platforms.some((platform) => resource.platforms.includes(platform)) &&
+        previous.architectures.some((architecture) =>
+          resource.architectures.includes(architecture),
+        );
+      if (
+        overlap &&
+        (resource.localId === previous.localId ||
+          resource.path.toLowerCase() === previous.path.toLowerCase() ||
+          resource.path.toLowerCase().startsWith(`${previous.path.toLowerCase()}/`) ||
+          previous.path.toLowerCase().startsWith(`${resource.path.toLowerCase()}/`))
+      )
+        throw new Error("Project worker resources overlap on a supported target.");
+    }
+  }
+  if (bytes > 134_217_728) throw new Error("Project worker resources exceed the bundle budget.");
+}

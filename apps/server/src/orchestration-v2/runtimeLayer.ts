@@ -90,6 +90,9 @@ import * as ContextDeliveryStore from "../plugins/ContextDeliveryStore.ts";
 import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
 import * as GenerationPort from "../plugins/GenerationPort.ts";
 import * as FeatureEvidenceHost from "../plugins/FeatureEvidenceHost.ts";
+import * as FeatureProjectWorkers from "../plugins/FeatureProjectWorkers.ts";
+import * as FeatureWorkerResources from "../plugins/FeatureWorkerResources.ts";
+import * as ProcessRunner from "../processRunner.ts";
 
 export const layerEventInfrastructure = Layer.mergeAll(
   OrchestrationEventStore.layer,
@@ -126,6 +129,10 @@ const layerStores = Layer.mergeAll(
 // Reuse these layer objects for admission, command execution, and task dispatch.
 export const layerFeatureDomainRegistries = Layer.merge(DomainRegistry.layer, TaskRegistry.layer);
 export const layerFeatureEvidence = FeatureEvidenceHost.layer.pipe(Layer.provide(layerStores));
+export const layerFeatureProjectWorkers = FeatureProjectWorkers.layer.pipe(
+  Layer.provide(layerStores),
+  Layer.provide(FeatureWorkerResources.layer.pipe(Layer.provide(ProcessRunner.streamLayer))),
+);
 export const layerFeaturePreviews = FeaturePreviews.layer.pipe(
   Layer.provide(Layer.merge(ProjectionStore.layer, ProjectStore.layer)),
 );
