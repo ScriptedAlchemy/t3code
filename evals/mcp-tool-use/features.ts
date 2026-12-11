@@ -12,9 +12,13 @@ import {
   transactionNotesRead,
   transactionRelease,
 } from "../../packages/plugin-thread-context/src/transactionMetadata.ts";
+import {
+  openPreview,
+  previewRelease,
+} from "../../packages/plugin-thread-context/src/previewMetadata.ts";
 
 /** Opt-in source fixtures keep ordinary cases' installed tool catalogs unchanged. */
-const fixtures = ["result-scoring", "transaction-notes"] as const;
+const fixtures = ["result-scoring", "transaction-notes", "native-preview"] as const;
 export const FeatureFixture = Schema.Literals(fixtures);
 export type FeatureFixture = typeof FeatureFixture.Type;
 
@@ -67,6 +71,27 @@ const notesTools = FeatureToolkit.make(
     };
   }),
 ).toolkit;
+const nativeRelease = previewRelease(
+  new URL("../../packages/plugin-thread-context/src/previewServer.ts", import.meta.url).href,
+);
+const previewTools = FeatureToolkit.make(
+  (nativeRelease.tools ?? []).map((declaration) => {
+    if (declaration.access !== "read" || declaration.operationId !== openPreview.localId)
+      throw new Error("The preview fixture added an operation that needs an eval codec binding.");
+    return {
+      pluginId: nativeRelease.pluginId,
+      releaseId: nativeRelease.releaseId,
+      hostApiVersion: nativeRelease.hostApiVersion,
+      generation: "mcp-tool-use-eval",
+      name: toolName(nativeRelease.pluginId, declaration.localId),
+      declaration,
+      version: openPreview.version,
+      input: openPreview.input,
+      output: openPreview.output,
+      isCurrent: () => true,
+    };
+  }),
+).toolkit;
 
 /** The production MCP adapter owns names, descriptions, and both wire schemas. */
 export const featureSourceTools = (
@@ -78,6 +103,8 @@ export const featureSourceTools = (
         return Object.values(scoringTools.tools);
       case "transaction-notes":
         return Object.values(notesTools.tools);
+      case "native-preview":
+        return Object.values(previewTools.tools);
     }
   });
 

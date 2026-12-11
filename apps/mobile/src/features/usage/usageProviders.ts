@@ -1,28 +1,22 @@
+import { BUILT_IN_USAGE_PROVIDER_ORDER } from "@t3tools/shared/usageProviders";
 import {
   PROVIDER_DISPLAY_NAMES,
   ProviderDriverKind,
   type UsageProviderKind,
+  type BuiltInUsageProviderKind,
+  type UsageProviderDescriptor,
 } from "@t3tools/contracts";
 import { useAppearancePreferences } from "../settings/appearance/AppearancePreferencesProvider";
 import { providerColors } from "./providerColors";
 
-export const PROVIDER_ORDER: readonly UsageProviderKind[] = [
-  "codex",
-  "claude",
-  "grok",
-  "cursor",
-  "opencode",
-  "antigravity",
-  "pi",
-  "muse",
-];
+export const PROVIDER_ORDER = BUILT_IN_USAGE_PROVIDER_ORDER;
 
-export function usageProviderKind(driver: string): UsageProviderKind | null {
+export function usageProviderKind(driver: string): BuiltInUsageProviderKind | null {
   if (driver === "claudeAgent") return "claude";
   return PROVIDER_ORDER.find((kind) => kind === driver) ?? null;
 }
 
-export const PROVIDER_LABEL: Record<UsageProviderKind, string> = {
+const PROVIDER_LABEL: Record<BuiltInUsageProviderKind, string> = {
   claude: "Claude Code",
   codex: "Codex",
   grok: PROVIDER_DISPLAY_NAMES[ProviderDriverKind.make("grok")] ?? "Grok",
@@ -33,7 +27,7 @@ export const PROVIDER_LABEL: Record<UsageProviderKind, string> = {
   muse: "Muse Code",
 };
 
-export function useProviderColors(): Record<UsageProviderKind, string> {
+export function useProviderColors(): Record<BuiltInUsageProviderKind, string> {
   return providerColors(useAppearancePreferences().themeAppearance);
 }
 
@@ -50,4 +44,15 @@ export function useUsageMixColors() {
     fast: dark ? "#838383" : "#797979",
     ultrafast: dark ? "#e6e6e6" : "#3c3c43",
   };
+}
+
+export function usageProviderLabel(
+  provider: UsageProviderKind,
+  descriptors?: ReadonlyMap<UsageProviderKind, UsageProviderDescriptor>,
+): string {
+  return (
+    (Object.hasOwn(PROVIDER_LABEL, provider)
+      ? PROVIDER_LABEL[provider as BuiltInUsageProviderKind]
+      : descriptors?.get(provider)?.displayName) ?? provider
+  );
 }

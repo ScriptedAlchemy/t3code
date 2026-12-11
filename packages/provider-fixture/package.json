@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./usage": {
+      "types": "./src/usage.ts",
+      "import": "./src/usage.ts"
+    },
     "./conformance-faults": {
       "types": "./src/conformanceFaults.ts",
       "import": "./src/conformanceFaults.ts"

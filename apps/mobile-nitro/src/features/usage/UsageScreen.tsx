@@ -1,6 +1,7 @@
+import { usageProviderColor } from "@t3tools/shared/usageProviders";
 import { useAtomValue } from "@effect/atom-react";
 import { usageProgress } from "@t3tools/client-runtime/state/usage-progress";
-import { type EnvironmentId, type UsageProviderKind } from "@t3tools/contracts";
+import { type EnvironmentId } from "@t3tools/contracts";
 import {
   enumerateDays,
   enumerateHourStarts,
@@ -38,7 +39,7 @@ import { buildChartDays, type UsageChartMetric } from "./usageChartData.ts";
 import { UsageDailyChart } from "./UsageDailyChart.tsx";
 import { useProviderColors, useUsageMixColors } from "./usageColors.ts";
 import { toggleUsageEnvironment } from "./usageEnvironmentSelection.ts";
-import { PROVIDER_LABEL } from "./usageProviders.ts";
+import { usageProviderLabel } from "./usageProviders.ts";
 import { useSafeArea } from "../../ui/safeArea.ts";
 
 type UsageView = UsageChartMetric | "limits";
@@ -56,7 +57,6 @@ const WINDOW_OPTIONS = [
 ] as const;
 
 const CHART_HEIGHT = 180;
-const providerLabel = (provider: UsageProviderKind) => PROVIDER_LABEL[provider];
 
 type Blocks = { block: { readonly node: ReactNode } };
 const renderers: ListRenderers<Blocks> = { block: ({ item }) => item.data.node };
@@ -113,7 +113,7 @@ export function UsageScreen() {
     selectedEnvironments,
     {
       refreshing: refreshingUsage,
-      providerLabel,
+      providerLabel: (provider) => usageProviderLabel(provider, merged.providerDescriptors),
     },
     m,
   );
@@ -474,7 +474,7 @@ function ChartCard(props: {
                   ? scrubbed.values
                       .map(
                         (entry) =>
-                          `${PROVIDER_LABEL[entry.provider]} ${
+                          `${usageProviderLabel(entry.provider, props.merged.providerDescriptors)} ${
                             props.metric === "cost"
                               ? formatUsd(entry.value, locale)
                               : formatTokens(entry.value, locale)
@@ -538,9 +538,9 @@ function ChartCard(props: {
               key={provider.provider}
               layout={{ flexDirection: "row", alignItems: "center", gap: 6 }}
             >
-              <Dot color={colors[provider.provider]} size={8} />
+              <Dot color={usageProviderColor(provider.provider, colors)} size={8} />
               <Text fontSize={12} color={theme.secondary}>
-                {PROVIDER_LABEL[provider.provider]}
+                {usageProviderLabel(provider.provider, props.merged.providerDescriptors)}
               </Text>
             </View>
           ))}
@@ -584,9 +584,9 @@ function ProviderSection(props: {
             {index > 0 ? <Hairline /> : null}
             <View layout={{ gap: 8, padding: 16 }}>
               <View layout={{ flexDirection: "row", alignItems: "center", gap: 8 }}>
-                <Dot color={colors[provider.provider]} size={10} />
+                <Dot color={usageProviderColor(provider.provider, colors)} size={10} />
                 <Text fontSize={18} color={theme.foreground} layout={{ flex: 1 }}>
-                  {PROVIDER_LABEL[provider.provider]}
+                  {usageProviderLabel(provider.provider, merged.providerDescriptors)}
                 </Text>
                 <Text fontSize={18} color={theme.foreground}>
                   {metric === "cost"
@@ -594,7 +594,7 @@ function ProviderSection(props: {
                     : formatTokens(provider.totalTokens, locale)}
                 </Text>
               </View>
-              <ShareBar share={share} color={colors[provider.provider]} />
+              <ShareBar share={share} color={usageProviderColor(provider.provider, colors)} />
               <Text fontSize={14} color={theme.secondary}>
                 {metric === "cost"
                   ? m(
@@ -857,7 +857,7 @@ function ModelsSection(props: { readonly merged: MergedUsage; readonly metric: U
           <View key={`${model.provider}:${model.model}`}>
             {index > 0 ? <Hairline /> : null}
             <View layout={{ flexDirection: "row", alignItems: "center", gap: 12, padding: 16 }}>
-              <Dot color={colors[model.provider]} size={10} />
+              <Dot color={usageProviderColor(model.provider, colors)} size={10} />
               <View layout={{ flex: 1, gap: 2 }}>
                 <Text fontSize={16} color={theme.foreground} numberOfLines={1} iosRenderer="label">
                   {model.model}

@@ -26,7 +26,10 @@ import {
 } from "@t3tools/contracts";
 import { FeatureEvidence, FeatureEvidenceError } from "@t3tools/plugin-api/feature-evidence";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
-import { FeaturePreviews as PublicFeaturePreviews } from "@t3tools/plugin-api/feature-preview";
+import {
+  FeaturePreviews as PublicFeaturePreviews,
+  type FeaturePreviewGeometry,
+} from "@t3tools/plugin-api/feature-preview";
 import * as FeaturePreviews from "./FeaturePreviews.ts";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import { planFeatureDependencies } from "@t3tools/plugin-api/feature-dependency-plan";
@@ -122,6 +125,7 @@ interface FeatureToolResult extends PluginOperationResult {
   readonly image?: {
     readonly bytes: Uint8Array;
     readonly mimeType: "image/png" | "image/jpeg";
+    readonly geometry?: typeof FeaturePreviewGeometry.Type;
   };
 }
 
@@ -1158,7 +1162,14 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         principal,
       )
       .pipe(Effect.mapError(() => failure("unavailable")));
-    return { ...result, image: { bytes: frame.bytes, mimeType: frame.contentType } };
+    return {
+      ...result,
+      image: {
+        bytes: frame.bytes,
+        mimeType: frame.contentType,
+        ...(frame.image.geometry === undefined ? {} : { geometry: frame.image.geometry }),
+      },
+    };
   });
   const invokeCommandTool = Effect.fn("FeatureRuntime.invokeCommandTool")(function* (
     input: FeatureCommandToolInput,
