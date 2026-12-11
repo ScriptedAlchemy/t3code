@@ -440,7 +440,20 @@ describe("provider plugin loading", () => {
           driverKind: fixtureKind,
           driver: {
             ...fixtureDriver,
-            usage: { ...CursorDriver.usage, provider: "undeclared-usage-provider" },
+            usage: { ...CursorDriver.usage, provider: "other/provider/usage" },
+          },
+        },
+      ]),
+    ],
+    [
+      "nested owner's usage identity",
+      remote(release(), [
+        {
+          localId: "fixture",
+          driverKind: fixtureKind,
+          driver: {
+            ...fixtureDriver,
+            usage: { ...CursorDriver.usage, provider: "example/provider/nested/usage" },
           },
         },
       ]),

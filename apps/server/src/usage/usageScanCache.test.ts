@@ -60,6 +60,26 @@ function cacheWith(entries: readonly [string, number, readonly UsageRecord[]][])
 }
 
 describe("scan cache round trip", () => {
+  it("preserves a plugin's history through v18 migration and a restart without its reader", () => {
+    const provider = "example/provider/usage";
+    const entry = {
+      ...cacheWith([["/usage.jsonl", 100, [record({ provider })]]]).get("/usage.jsonl")!,
+      provider,
+    };
+    const writer = makeScanCacheWriter();
+    const encoded = parse(writer(new Map([["/usage.jsonl", entry]]), {}));
+    const formats = new Map([[provider, TEST_FORMAT_MAP.get("claude")!]]);
+    expect(decodeScanCache({ ...encoded, version: 18 }, formats).get("/usage.jsonl")).toEqual(
+      entry,
+    );
+    const absent = decodeScanCache(encoded, new Map());
+    expect(absent.get("/usage.jsonl")?.records).toEqual(entry.records);
+    expect(absent.get("/usage.jsonl")?.position.resumeOffset).toBe(0);
+    const restored = decodeScanCache(parse(writer(absent, {})), formats);
+    expect(restored.get("/usage.jsonl")?.records).toEqual(entry.records);
+    expect(restored.get("/usage.jsonl")?.size).toBe(-1);
+  });
+
   it("restores cached history unchanged except for Claude local placeholders", () => {
     const original = cacheWith([
       [

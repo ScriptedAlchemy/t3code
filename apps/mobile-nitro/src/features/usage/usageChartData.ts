@@ -1,3 +1,4 @@
+import { orderUsageProviders } from "@t3tools/shared/usageProviders";
 import type { UsageProviderKind } from "@t3tools/contracts";
 import type { DailyTotals } from "@t3tools/shared/usageMerge";
 
@@ -26,9 +27,13 @@ export function buildChartDays(
   metric: UsageChartMetric,
 ): readonly UsageChartDay[] {
   const byDay = new Map(daily.map((totals) => [totals.day, totals]));
+  const providers = orderUsageProviders([
+    ...PROVIDER_ORDER,
+    ...daily.flatMap((totals) => [...totals.byProvider.keys()]),
+  ]);
   return days.map((day) => {
     const totals = byDay.get(day);
-    const values = PROVIDER_ORDER.flatMap((provider) => {
+    const values = providers.flatMap((provider) => {
       const entry = totals?.byProvider.get(provider);
       const value = entry === undefined ? 0 : metric === "cost" ? entry.costUsd : entry.totalTokens;
       return value > 0 ? [{ provider, value }] : [];

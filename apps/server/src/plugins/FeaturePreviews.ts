@@ -39,6 +39,7 @@ import { validPreviewImage } from "./previewImage.ts";
 
 interface Principal {
   readonly scopes: ReadonlyArray<AuthEnvironmentScope>;
+  readonly authorizeInput?: Effect.Effect<void, PluginPreviewError>;
 }
 interface Registration {
   readonly pluginId: string;
@@ -550,6 +551,7 @@ const make = Effect.gen(function* () {
       const request = yield* decodeClick(input).pipe(
         Effect.mapError(() => new PluginPreviewError({ code: "invalid-input" })),
       );
+      yield* principal.authorizeInput ?? Effect.void;
       const observation = session.input;
       const click = session.registration.implementation.click;
       if (

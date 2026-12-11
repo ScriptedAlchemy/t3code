@@ -33,3 +33,12 @@ export function fixtureRelease(nodeEntry: string, webEntry: string): ProviderPlu
     },
   };
 }
+
+export function fixtureUsageRelease(nodeEntry: string, webEntry: string): ProviderPluginRelease {
+  const release = fixtureRelease(nodeEntry, webEntry);
+  return {
+    ...release,
+    providers: release.providers.map((provider) => ({ ...provider, usageOrder: 100 })),
+    artifacts: { ...release.artifacts, node: { entry: nodeEntry, expose: "./usage-provider" } },
+  };
+}

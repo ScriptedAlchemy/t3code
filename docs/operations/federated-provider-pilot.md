@@ -753,7 +753,7 @@ The runtime loads and validates definitions before freezing the dependency plan.
 
 The pure planner lives in `@t3tools/plugin-api/feature-dependency-plan` so the Node host and the web client plan with the same ordering, cycle detection, missing-provider and duplicate rules. Each host validates exported factories against its own target, so a `web` dependency is satisfied only by a `web` provider and a `node` factory is never admitted in the browser. A provided service must ship an artifact for its own target.
 
-`native`-target feature services remain refused at admission. The mobile host has a separate native UI contract for pages, sheets and semantic composer tokens; it does not execute web artifacts or feature service factories. Native UI releases must match the installed binary's runtime and capabilities as described below.
+The React Native host admits `native`-target services through its separate native release contract. Native release format `2` supports providers and declared dependencies when the installed binary advertises `services.scoped.v1`; format `1` pages remain supported. Native artifacts must match the installed runtime and capabilities described below. The Nitro client has no compatible federation runtime.
 
 The independently built fixture containers in `@t3tools/plugin-thread-context` demonstrate the boundary. Build the package with its existing `build:federation` task, then run the following commands in separate processes so each order starts with a cold federation cache:
 
@@ -785,6 +785,16 @@ with no DOM imports. The host checks the exact API, React, React Native, Effect 
 Expo `runtimeVersion`, supported platform and installed capabilities before fetching an
 artifact. A remote must share the host's SDK and runtime objects. Adding a native module
 still requires a new binary; an artifact cannot extend the compiled capability set.
+
+Native services use the shared dependency planner and client service container. Providers
+may ship without pages. A page calls a declared dependency through
+`useNativePage().service(localId, definition, input, options)`, with its captured
+environment/project/thread scope. Provider and consumer codecs apply at the binding,
+and nested calls can only narrow the caller's scope. Mounted pages in the same scope
+share provider instances; the final page lease releases them. Disposing a page cancels
+its pending calls and acquisition, while cancelling one caller leaves other calls on
+that page usable. Plugin selection disposal releases every provider. These are direct
+calls to native artifacts and do not supply an authenticated server-operation transport.
 
 Build the independent native contract fixture from the repository root:
 
@@ -852,9 +862,10 @@ node scripts/check-native-federation-device.ts \
   --platform android --device "$ANDROID_SERIAL" --out artifacts/native-federation-device
 ```
 
-This harness owns an isolated T3 server and independently built native remotes. Native
-taps and public OS links exercise Settings and composer entries, scoped pages and sheets,
-Back, semantic text/file insertion and an unchanged unrelated draft. Bare OS termination
+This harness owns an isolated T3 server and independently built native page and service
+remotes. Native taps and public OS links exercise Settings and composer entries, scoped
+pages and sheets, a thread-scoped service result, Back, semantic text/file insertion and
+an unchanged unrelated draft. Bare OS termination
 and launch exercise persisted page restoration without an incoming deep link, insertion
 from the restored mount, and missing, mismatched and restored remote releases. Read-only
 receipts, screenshots, process identities and remote request records are retained in the

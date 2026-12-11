@@ -5,7 +5,6 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
-  AuthNativeInputScope,
   AuthOrchestrationReadScope,
   AuthPreviewOperateScope,
   EnvironmentId,
@@ -223,19 +222,20 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       ),
     );
     const clientInfo = { name: "preview-proof", version: "1" };
-    const result = yield* Context.get(mcp, McpServer.McpServer)
-      .callTool({
-        name: features.tools[0]!.name,
-        arguments: { threadId, input: { sourceSessionId: "preview-proof-source" } },
-      })
-      .pipe(
+    const server = Context.get(mcp, McpServer.McpServer);
+    const call = (
+      name: string,
+      input: Record<string, Schema.Json>,
+      access: "read-only" | "full-access" = "read-only",
+    ) =>
+      server.callTool({ name, arguments: input }).pipe(
         Effect.provideService(McpInvocationContext.McpInvocationContext, {
           environmentId,
           capabilities: new Set(["orchestration"] as const),
           issuedAt: 0,
           requestNamespace: "preview-proof",
           thread: undefined,
-          client: { sessionId: principal.sessionId, label: "Preview proof", access: "read-only" },
+          client: { sessionId: principal.sessionId, label: "Preview proof", access },
         }),
         Effect.provideService(
           McpSchema.McpServerClient,
@@ -249,6 +249,10 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
           }),
         ),
       );
+    const result = yield* call(features.tools[0]!.name, {
+      threadId,
+      input: { sourceSessionId: "preview-proof-source" },
+    });
     const [text, image] = result.content;
     if (text?.type !== "text" || image?.type !== "image") {
       return yield* new PreviewProofError({
@@ -269,6 +273,8 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
       NodeAssert.deepStrictEqual(frame.observation, opened.observation);
       NodeAssert.equal(image.mimeType, frame.contentType);
       NodeAssert.deepStrictEqual(image.data, frame.bytes);
+      NodeAssert.deepStrictEqual(JSON.parse(text.text).geometry, frame.image.geometry);
+      NodeAssert.equal(text.text.includes("receipt"), false);
       NodeAssert.equal(frame.bytes[0], 137);
       if (peekabooWindow === undefined) {
         NodeAssert.equal(frame.observation.width, 640);
@@ -289,19 +295,21 @@ const checkFeaturePreviewRuntime = Effect.gen(function* () {
     const coords = point ?? (peekabooWindow === undefined ? ["0", "0"] : undefined);
     if (coords) {
       const request = {
-        ...input,
+        ...opened.handle,
+        threadId,
         mediaId: opened.observation.mediaId,
         x: Number(coords[0]),
         y: Number(coords[1]),
       };
-      const operator = { scopes: [AuthNativeInputScope] };
-      const denied = yield* Effect.flip(registry.click(request, principal));
-      yield* registry.click(request, operator);
-      const replay = yield* Effect.flip(registry.click(request, operator));
+      const denied = yield* call("t3_feature_preview_click", request);
+      const clicked = yield* call("t3_feature_preview_click", request, "full-access");
+      const replay = yield* call("t3_feature_preview_click", request, "full-access");
       const after = yield* registry.frame(input, principal);
       yield* assert("one-click-and-reobservation", () => {
-        NodeAssert.equal(denied.code, "forbidden");
-        NodeAssert.equal(replay.code, "unavailable");
+        NodeAssert.equal(denied.isError, true);
+        NodeAssert.notEqual(clicked.isError, true);
+        NodeAssert.equal(replay.isError, true);
+        NodeAssert.match(JSON.stringify(replay.content), /unavailable/);
         NodeAssert.notEqual(after.observation.mediaId, opened.observation.mediaId);
         NodeAssert.equal(after.observation.purpose, "viewer");
         NodeAssert.equal(after.bytes[0], 137);
