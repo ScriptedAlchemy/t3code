@@ -25005,5 +25005,7 @@
   "844629d372502c4d": "A browser extension blocked this address",
   "558a5467eef0a94e": "Instrukcje dla wtyczek, które o nie proszą (opcjonalnie)",
   "163a08d07bb2ce3e": "This extension page is unavailable.",
-  "a2c460d09df7da77": "Układ przeglądu"
+  "a2c460d09df7da77": "Układ przeglądu",
+  "508d9feaeaa56f5a": "Sposób przygotowania wiadomości zmienił się przed wysłaniem. Sprawdź wersję roboczą i wyślij ją ponownie.",
+  "fde8da6de897b3e0": "Rozszerzenie edytora nie mogło przygotować tej wiadomości."
 }

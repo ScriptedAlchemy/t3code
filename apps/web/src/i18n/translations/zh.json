@@ -21799,5 +21799,7 @@
   "844629d372502c4d": "A browser extension blocked this address",
   "558a5467eef0a94e": "提供给请求指令的插件的指令（可选）",
   "163a08d07bb2ce3e": "This extension page is unavailable.",
-  "a2c460d09df7da77": "审查布局"
+  "a2c460d09df7da77": "审查布局",
+  "508d9feaeaa56f5a": "发送前，消息的准备状态发生了变化。请检查草稿后重新发送。",
+  "fde8da6de897b3e0": "编辑器扩展无法准备这条消息。"
 }

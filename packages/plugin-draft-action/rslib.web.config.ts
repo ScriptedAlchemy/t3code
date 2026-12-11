@@ -22,7 +22,11 @@ export default defineConfig({
     pluginModuleFederation({
       name: "t3_draft_action_web",
       filename: "remoteEntry.js",
-      exposes: { "./ui": "./src/client.tsx", "./pages": "./src/pages.tsx" },
+      exposes: {
+        "./ui": "./src/client.tsx",
+        "./pages": "./src/pages.tsx",
+        "./policy": "./src/policy.ts",
+      },
       dts: false,
       shared: draftProducerShares,
     }),

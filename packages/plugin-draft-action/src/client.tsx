@@ -1,14 +1,21 @@
-import { ComposerParts, useComposerController, type UiPlugin } from "@t3tools/plugin-api/ui";
+import {
+  ComposerParts,
+  useComposerController,
+  useUiCommand,
+  type UiPlugin,
+} from "@t3tools/plugin-api/ui";
 import { useState } from "react";
 
 import { draftActionIdentity } from "./identity.ts";
 
 function InsertDraftAction() {
-  const { snapshot, actions } = useComposerController();
+  const insert = useUiCommand("t3/draft-action/insert-command");
   return (
     <ComposerParts.ActionButton
-      disabled={!snapshot.canEdit}
-      onClick={() => actions.appendText("Federated draft action")}
+      disabled={!insert.available || insert.running}
+      onClick={() => {
+        void insert.execute();
+      }}
     >
       Insert fixture draft
     </ComposerParts.ActionButton>
@@ -20,6 +27,13 @@ export const uiPlugin = {
   target: "web",
   contributions: [
     { localId: "insert", kind: "toolbar", Component: InsertDraftAction },
+    {
+      localId: "insert-command",
+      kind: "command",
+      execute: ({ actions }) => {
+        actions?.appendText("Federated draft action");
+      },
+    },
     {
       localId: "validate",
       kind: "composer.intent.validate",

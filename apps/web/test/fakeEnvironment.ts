@@ -254,6 +254,8 @@ export interface FakeThread {
   readonly delegatedFrom?: OrchestrationV2ThreadShell["delegatedFrom"];
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+  /** Canonical messages are read by queue editing, independently from timeline items. */
+  readonly messages?: OrchestrationV2ThreadProjection["messages"];
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
 }
 
@@ -379,7 +381,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
     providerThreads: [...(thread.providerThreads ?? [])],
     providerTurns: [],
     runtimeRequests: [...(thread.runtimeRequests ?? [])],
-    messages: [],
+    messages: [...(thread.messages ?? [])],
     plans: [],
     turnItems: [...thread.items],
     checkpointScopes: [],

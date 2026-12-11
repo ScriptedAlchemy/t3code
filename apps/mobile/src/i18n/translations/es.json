@@ -14180,5 +14180,8 @@
   "78a026eb571e68e5": "Field",
   "9e5e322767f8285a": "Browser host",
   "d06038bc71c84ba2": "Allow vault prompts on the connected server",
-  "985c46316bd863b9": "Approve fill"
+  "985c46316bd863b9": "Approve fill",
+  "7d5e182467672d61": "Extensiones",
+  "a4dc6bddfaac15ca": "Extensión no disponible",
+  "bc5adc79bb8fc653": "Esta extensión no puede ejecutarse en este dispositivo. La vista guardada se conserva."
 }

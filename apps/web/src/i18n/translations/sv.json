@@ -23213,5 +23213,7 @@
   "844629d372502c4d": "A browser extension blocked this address",
   "558a5467eef0a94e": "Instruktioner för tillägg som begär dem (valfritt)",
   "163a08d07bb2ce3e": "This extension page is unavailable.",
-  "a2c460d09df7da77": "Granskningslayout"
+  "a2c460d09df7da77": "Granskningslayout",
+  "508d9feaeaa56f5a": "Meddelandet förbereddes på ett annat sätt före sändning. Granska utkastet och skicka igen.",
+  "fde8da6de897b3e0": "Ett tillägg i redigeraren kunde inte förbereda meddelandet."
 }

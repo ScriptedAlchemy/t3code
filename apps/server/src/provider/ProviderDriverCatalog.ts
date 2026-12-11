@@ -1,13 +1,13 @@
 import type { AnyProviderDriver } from "@t3tools/provider-core/server/driver";
 import type { ServerProviderPlugin } from "@t3tools/contracts";
 import { ProviderPluginSelection } from "@t3tools/plugin-api/release";
-import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import { loadProviderPlugins } from "../plugins/providerPlugins.ts";
+import * as ArtifactStore from "../plugins/ArtifactStore.ts";
 import { ProviderPluginError } from "../plugins/ProviderPluginError.ts";
 import { reserveProviderOwnership } from "../plugins/providerOwnership.ts";
 import { restoreProviderSecretFields } from "../settingsSecrets.ts";
@@ -33,7 +33,7 @@ export class ProviderDriverCatalog extends Context.Reference<{
 
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
-    const environment = yield* HostProcess.Environment;
+    const environment = yield* ArtifactStore.selectedEnvironment;
     const configured = environment.T3CODE_PROVIDER_PLUGINS?.trim();
     if (configured) {
       const selection = yield* decodeSelection(configured).pipe(

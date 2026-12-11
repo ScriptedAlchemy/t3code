@@ -14,7 +14,7 @@ export default defineConfig(() => {
     optimizeDeps: {
       ...host.optimizeDeps,
       // The remote discovers host shares after collection; prebundle their transitive imports before the first navigation.
-      entries: ["test/host-context-ui.browser.test.tsx"],
+      entries: ["test/host-context-ui.browser.test.tsx", "test/pr-lens-ui.browser.test.tsx"],
       include: [
         ...(host.optimizeDeps?.include ?? []),
         "vite-plus/test/browser",
@@ -66,7 +66,7 @@ export default defineConfig(() => {
     },
     test: {
       name: "host-context-federation",
-      include: ["test/host-context-ui.browser.test.tsx"],
+      include: ["test/host-context-ui.browser.test.tsx", "test/pr-lens-ui.browser.test.tsx"],
       setupFiles: ["./test/browserSetup.ts"],
       hookTimeout: 15_000,
       testTimeout: 15_000,

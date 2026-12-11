@@ -10,6 +10,7 @@ import * as NodePath from "node:path";
 import * as NodeWS from "@effect/platform-node/NodeWS";
 import * as Clock from "effect/Clock";
 import * as Effect from "effect/Effect";
+import * as Random from "effect/Random";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import { FetchHttpClient, HttpClient, HttpClientResponse } from "effect/http";
@@ -29,6 +30,98 @@ export class DeviceError extends Schema.TaggedError<DeviceError>()("DeviceError"
   message: Schema.String,
   cause: Schema.optional(Schema.Defect()),
 }) {}
+
+export const evaluateInspector = Effect.fn("device.evaluateInspector")(function* (
+  socket: Socket.Socket,
+  expression: string,
+  awaitPromise = false,
+) {
+  const writer = yield* socket.writer;
+  const reader = yield* socket.reader;
+  const binding = awaitPromise ? `__t3BehaviorReply_${yield* Random.nextInt}` : null;
+  const evaluationId = binding === null ? 1 : 2;
+  if (binding !== null) {
+    yield* Effect.addFinalizer(() =>
+      writer
+        .writeAll([
+          JSON.stringify({ id: 3, method: "Runtime.removeBinding", params: { name: binding } }),
+          JSON.stringify({
+            id: 4,
+            method: "Runtime.evaluate",
+            params: { expression: `delete globalThis[${JSON.stringify(binding)}]` },
+          }),
+        ])
+        .pipe(Effect.timeout("1 second"), Effect.ignore),
+    );
+  }
+  yield* writer.write(
+    JSON.stringify({
+      id: 1,
+      method: binding === null ? "Runtime.evaluate" : "Runtime.addBinding",
+      params:
+        binding === null
+          ? { expression, returnByValue: true, awaitPromise: true }
+          : { name: binding },
+    }),
+  );
+  while (true) {
+    for (const frame of yield* reader.pull) {
+      const reply = JSON.parse(
+        typeof frame === "string" ? frame : new TextDecoder().decode(frame),
+      ) as {
+        id?: number;
+        method?: string;
+        params?: { name?: string; payload?: string };
+        error?: { message?: string };
+        result?: { result?: { value?: unknown }; exceptionDetails?: unknown };
+      };
+      if (
+        binding !== null &&
+        reply.method === "Runtime.bindingCalled" &&
+        reply.params?.name === binding &&
+        reply.params.payload !== undefined
+      ) {
+        const result = JSON.parse(reply.params.payload) as
+          | { ok: true; value?: unknown }
+          | { ok: false; error: string };
+        if (!result.ok)
+          return yield* new DeviceError({ message: `${expression} threw ${result.error}` });
+        return result.value;
+      }
+      if (reply.id !== 1 && reply.id !== evaluationId) continue;
+      if (reply.error)
+        return yield* new DeviceError({
+          message: `Inspector: ${reply.error.message ?? JSON.stringify(reply.error)}`,
+        });
+      if (binding !== null && reply.id === 1) {
+        // Hermes accepts awaitPromise but returns immediately. RN bindings report settlement.
+        // Capture and remove our global before awaiting; the inspector scope owns the subscription.
+        yield* writer.write(
+          JSON.stringify({
+            id: evaluationId,
+            method: "Runtime.evaluate",
+            params: {
+              expression: `(() => {
+                  const reply = globalThis[${JSON.stringify(binding)}];
+                  delete globalThis[${JSON.stringify(binding)}];
+                  void Promise.resolve().then(() => (${expression}))
+                    .then(value => JSON.stringify({ ok: true, value }))
+                    .then(reply, error => reply(JSON.stringify({ ok: false, error: String(error) })));
+                })()`,
+              returnByValue: true,
+            },
+          }),
+        );
+        continue;
+      }
+      if (reply.result?.exceptionDetails)
+        return yield* new DeviceError({
+          message: `${expression} threw ${JSON.stringify(reply.result.exceptionDetails).slice(0, 400)}`,
+        });
+      if (binding === null) return reply.result?.result?.value;
+    }
+  }
+}, Effect.scoped);
 
 export const APP_ID = "com.t3tools.t3code.dev";
 export const SCHEME = "t3code-dev";
@@ -83,6 +176,15 @@ export interface Recording {
 }
 
 export interface AxNode {
+  readonly ref?: string;
+  readonly index?: number;
+  readonly parentIndex?: number;
+  readonly pid?: number;
+  readonly role?: string;
+  readonly identifier?: string;
+  readonly hittable?: boolean;
+  readonly bundleId?: string;
+  readonly visibleToUser?: boolean;
   readonly type?: string;
   readonly label?: string;
   readonly value?: string;
@@ -107,7 +209,7 @@ export interface DeviceOptions {
 }
 
 export function makeDevice(options: DeviceOptions) {
-  const run = (args: ReadonlyArray<string>, timeoutMs = 90_000) =>
+  const runOnce = (args: ReadonlyArray<string>, timeoutMs = 90_000) =>
     Effect.try({
       try: () =>
         NodeChildProcess.execFileSync(options.agentDevice, [...args, ...options.targetArgs], {
@@ -123,18 +225,19 @@ export function makeDevice(options: DeviceOptions) {
           message: `agent-device ${args.join(" ")} failed: ${reason.slice(-400)}`,
         });
       },
-    }).pipe(
+    }).pipe(Effect.withSpan("device.agentDevice", { attributes: { command: args[0] } }));
+  const run = (args: ReadonlyArray<string>, timeoutMs = 90_000) =>
+    runOnce(args, timeoutMs).pipe(
       // A shared pool's workers drop off the gateway for seconds at a time.
       Effect.retry({
         times: 4,
         while: (error) => poolError(error.message),
         schedule: Schedule.spaced("5 seconds"),
       }),
-      Effect.withSpan("device.agentDevice", { attributes: { command: args[0] } }),
     );
 
   const evaluate = Effect.fn("device.evaluate")(
-    function* (expression: string) {
+    function* (expression: string, awaitPromise = false) {
       const targets = yield* HttpClient.get(`${options.metro}/json/list`).pipe(
         Effect.flatMap(HttpClientResponse.schemaBodyJson(InspectorTargets)),
         Effect.provide(FetchHttpClient.layer),
@@ -157,31 +260,7 @@ export function makeDevice(options: DeviceOptions) {
         headers: { origin: new URL(options.metro).origin },
         openTimeout: "10 seconds",
       });
-      const writer = yield* socket.writer;
-      const reader = yield* socket.reader;
-      yield* writer.write(
-        JSON.stringify({
-          id: 1,
-          method: "Runtime.evaluate",
-          params: { expression, returnByValue: true, awaitPromise: true },
-        }),
-      );
-      while (true) {
-        for (const frame of yield* reader.pull) {
-          const reply = JSON.parse(
-            typeof frame === "string" ? frame : new TextDecoder().decode(frame),
-          ) as {
-            id?: number;
-            result?: { result?: { value?: unknown }; exceptionDetails?: unknown };
-          };
-          if (reply.id !== 1) continue;
-          if (reply.result?.exceptionDetails)
-            return yield* new DeviceError({
-              message: `${expression} threw ${JSON.stringify(reply.result.exceptionDetails).slice(0, 400)}`,
-            });
-          return reply.result?.result?.value;
-        }
-      }
+      return yield* evaluateInspector(socket, expression, awaitPromise);
     },
     Effect.scoped,
     Effect.provide(NodeWS.layerWebSocketConstructor),
@@ -227,6 +306,12 @@ export function makeDevice(options: DeviceOptions) {
   const nodes = run(["snapshot", "--json"]).pipe(
     Effect.map((out) => (JSON.parse(out) as { data: { nodes: ReadonlyArray<AxNode> } }).data.nodes),
   );
+  const snapshotOnce = (timeoutMs: number) =>
+    runOnce(["snapshot", "--json"], timeoutMs).pipe(
+      Effect.map(
+        (out) => (JSON.parse(out) as { data: { nodes: ReadonlyArray<AxNode> } }).data.nodes,
+      ),
+    );
 
   const center = (node: AxNode) => ({
     x: Math.round(node.rect!.x + node.rect!.width / 2),
@@ -247,7 +332,10 @@ export function makeDevice(options: DeviceOptions) {
   return {
     options,
     run,
+    runOnce,
+    snapshotOnce,
     evaluate,
+    evaluateAsync: (expression: string) => evaluate(expression, true),
     state,
     waitFor,
     nodes,
@@ -287,19 +375,6 @@ export function makeDevice(options: DeviceOptions) {
     /** Drags from y1 to y2 at x; a downward drag scrolls the content up. */
     swipe: (x: number, y1: number, y2: number) =>
       run(["swipe", String(x), String(y1), String(x), String(y2)]),
-    /**
-     * Answers iOS's "Open in" prompt. XCTest cannot see the iOS 27.1 prompt, so when `alert` fails
-     * this taps where its Open button sits, just right of and below the screen's center.
-     */
-    acceptOpenPrompt: run(["alert", "accept"], 60_000).pipe(
-      Effect.catch(() =>
-        screenSize.pipe(
-          Effect.flatMap(({ width, height }) =>
-            run(["press", String(Math.round(width / 2 + 76)), String(Math.round(height / 2 + 8))]),
-          ),
-        ),
-      ),
-    ),
     home: run(["home"]),
     /** The Duo simulator often follows a fold without a hinge reading, so the screen's shape confirms it. */
     fold: (pose: "closed" | "open") =>
@@ -318,3 +393,98 @@ export function makeDevice(options: DeviceOptions) {
 }
 
 export type Device = ReturnType<typeof makeDevice>;
+
+/** The caller verifies the exact destination; identical Back chrome does not prove a failed pop. */
+export const pressIosNavigationBack = Effect.fn("device.pressIosNavigationBack")(function* (
+  device: Pick<Device, "nodes" | "press">,
+) {
+  const buttons = (yield* device.nodes).filter(
+    (node) =>
+      node.identifier === "BackButton" &&
+      node.label === "Back" &&
+      (node.type === "Button" || node.kind === "button") &&
+      node.enabled === true &&
+      node.hittable === true &&
+      node.ref !== undefined,
+  );
+  if (buttons.length !== 1)
+    return yield* new DeviceError({
+      message: `Expected one enabled, hittable iOS navigation Back button; observed ${buttons.length}.`,
+    });
+  yield* device.press(`@${buttons[0]!.ref}`);
+});
+
+export const dismissAndroidDevMenu = Effect.fn("device.dismissAndroidDevMenu")(function* (
+  device: Pick<Device, "nodes" | "press">,
+) {
+  const nodes = (yield* device.nodes).filter(
+    (node) => node.bundleId === APP_ID && node.visibleToUser === true,
+  );
+  if (
+    !["T3 Code Dev", "Reload", "Go home", "Open React Native dev menu"].every((label) =>
+      nodes.some((node) => node.label === label),
+    )
+  )
+    return;
+  const close = nodes.filter(
+    (node) => node.label === "Close" && node.enabled === true && node.ref !== undefined,
+  );
+  if (close.length === 1) yield* device.press(`@${close[0]!.ref}`);
+});
+
+export const dismissIosDevMenu = Effect.fn("device.dismissIosDevMenu")(function* (
+  device: Pick<Device, "nodes" | "press" | "run">,
+) {
+  const snapshot = yield* device.nodes;
+  const observed = (
+    decision:
+      | "application-unavailable"
+      | "menu-signature-absent"
+      | "close-not-unique"
+      | "dismissed",
+    closeRef?: string,
+  ) => ({ decision, closeRef, nodes: snapshot });
+  const apps = snapshot.filter(
+    (node) =>
+      (node.type === "Application" || node.kind === "application") &&
+      node.label === "T3 Code Dev" &&
+      node.pid !== undefined,
+  );
+  if (apps.length !== 1) return observed("application-unavailable");
+  const menu = snapshot.filter(
+    (node) =>
+      node.pid === apps[0]!.pid &&
+      node.role === "SwiftUI.AccessibilityNode" &&
+      node.hittable === true,
+  );
+  if (
+    !["T3 Code Dev", "Reload", "Go home", "Open DevTools", "Toggle element inspector"].every(
+      (label) => menu.some((node) => node.label === label),
+    )
+  )
+    return observed("menu-signature-absent");
+  const close = menu.filter(
+    (node) =>
+      (node.type === "Button" || node.kind === "button") &&
+      node.label === "Close" &&
+      node.identifier === "xmark" &&
+      node.enabled === true &&
+      node.ref !== undefined,
+  );
+  if (close.length !== 1) return observed("close-not-unique");
+  yield* device.press(`@${close[0]!.ref}`);
+  // iOS exposes underlying app buttons as hittable while Expo's higher window still consumes
+  // their touches. Observe the animated menu dismissal before any intended app action.
+  yield* device.run(["wait", "absent", 'id="xmark" label="Close"', "15000"], 20_000);
+  return observed("dismissed", close[0]!.ref);
+});
+
+export const prepareIosNativeInteraction = Effect.fn("device.prepareIosNativeInteraction")(
+  function* (
+    device: Pick<Device, "nodes" | "press" | "run">,
+    ready: Effect.Effect<unknown, DeviceError>,
+  ) {
+    yield* ready;
+    return yield* dismissIosDevMenu(device);
+  },
+);

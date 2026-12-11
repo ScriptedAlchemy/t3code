@@ -1,0 +1,76 @@
+import { getInstance } from "@module-federation/runtime";
+import {
+  createNativePluginRegistry,
+  type NativePageEntry,
+} from "@t3tools/plugin-api/native-registry";
+import {
+  NATIVE_PLUGIN_API_VERSION,
+  NATIVE_PLUGIN_CAPABILITIES,
+  type NativePluginRelease,
+} from "@t3tools/plugin-api/native-release";
+import effectPackage from "effect/package.json";
+import * as Effect from "effect/Effect";
+import * as Updates from "expo-updates";
+import { createElement, useSyncExternalStore, version as reactVersion } from "react";
+import { Platform, View } from "react-native";
+import reactNativePackage from "react-native/package.json";
+
+import { initializeNativePluginRuntime } from "./nativeLoader";
+
+const identity = { react: createElement, reactNative: View, effect: Effect.succeed };
+let registry = createNativePluginRegistry({ format: 1, plugins: [] }, identity);
+const listeners = new Set<() => void>();
+const notify = () => {
+  for (const listener of listeners) listener();
+};
+let observe = registry.subscribe(notify);
+const subscribe = (listener: () => void) => {
+  listeners.add(listener);
+  return () => {
+    listeners.delete(listener);
+  };
+};
+const getSnapshot = () => registry.getSnapshot();
+
+export const currentNativePluginRegistry = () => registry;
+export const useNativePluginPages = (): readonly NativePageEntry[] =>
+  useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
+
+async function loadNativePlugin(release: NativePluginRelease): Promise<unknown> {
+  const runtime = getInstance();
+  if (!runtime) throw new Error("Native federation has not initialized.");
+  runtime.registerRemotes([{ name: release.artifact.container, entry: release.artifact.entry }]);
+  return runtime.loadRemote(`${release.artifact.container}/${release.artifact.expose.slice(2)}`);
+}
+
+export function installNativePlugins(): () => void {
+  const configured = process.env.EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS?.trim();
+  if (!configured) return () => {};
+  try {
+    const runtime = initializeNativePluginRuntime(
+      JSON.parse(configured),
+      {
+        hostApiVersion: NATIVE_PLUGIN_API_VERSION,
+        reactVersion,
+        reactNativeVersion: reactNativePackage.version,
+        effectVersion: effectPackage.version,
+        runtimeVersion: Updates.runtimeVersion ?? (__DEV__ ? "development" : null),
+        platform: Platform.OS,
+        capabilities: NATIVE_PLUGIN_CAPABILITIES,
+      },
+      identity,
+      loadNativePlugin,
+    );
+    observe();
+    registry.dispose();
+    registry = runtime.registry;
+    observe = registry.subscribe(notify);
+    notify();
+    return () => {
+      runtime.dispose();
+    };
+  } catch {
+    console.warn("Native plugin selection is invalid; the built-in application remains available.");
+    return () => {};
+  }
+}

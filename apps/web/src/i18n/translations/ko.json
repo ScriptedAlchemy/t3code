@@ -22179,5 +22179,7 @@
   "844629d372502c4d": "A browser extension blocked this address",
   "558a5467eef0a94e": "지침을 요청하는 플러그인에 제공할 지침(선택 사항)",
   "163a08d07bb2ce3e": "This extension page is unavailable.",
-  "a2c460d09df7da77": "리뷰 레이아웃"
+  "a2c460d09df7da77": "리뷰 레이아웃",
+  "508d9feaeaa56f5a": "보내기 전에 메시지 준비 내용이 변경되었습니다. 초안을 확인하고 다시 보내세요.",
+  "fde8da6de897b3e0": "작성기 확장 프로그램이 이 메시지를 준비하지 못했습니다."
 }

@@ -4,6 +4,7 @@ import {
   MessageId,
   PROVIDER_SEND_TURN_MAX_INPUT_CHARS,
   ThreadId,
+  type PreviewAnnotationPayload,
 } from "@t3tools/contracts";
 import {
   expandAssistantCitationsForProvider,
@@ -12,7 +13,11 @@ import {
 import type { ComposerIntent, ComposerSnapshot } from "@t3tools/plugin-api/ui";
 import { describe, expect, it, vi } from "vite-plus/test";
 
-import { isComposerSubmissionBlocked, submitComposerDraft } from "./composerSubmission";
+import {
+  isComposerSubmissionBlocked,
+  prepareComposerAnnotationSubmission,
+  submitComposerDraft,
+} from "./composerSubmission";
 
 const assistantCitation = {
   version: 1 as const,
@@ -41,6 +46,240 @@ const extensionSnapshot: ComposerSnapshot = Object.freeze({
 });
 
 describe("submitComposerDraft", () => {
+  it.each(["allow", "reject"] as const)(
+    "prepares the final annotation reference once and retains its source when validators %s it",
+    (decision) => {
+      const annotation: PreviewAnnotationPayload = {
+        id: "annotation-in-same-tick",
+        pageUrl: "http://localhost:5173/",
+        pageTitle: "Preview",
+        comment: "Adjust spacing",
+        elements: [],
+        regions: [],
+        strokes: [],
+        styleChanges: [],
+        screenshot: null,
+        createdAt: "2026-10-16T00:00:00.000Z",
+      };
+      const prepare = vi.fn((intent: ComposerIntent) => {
+        expect(intent.snapshot.text).toContain("Original draft");
+        expect(intent.snapshot.text).toContain("Adjust spacing");
+        expect(intent.snapshot.text).toContain("preview-annotation");
+        expect(intent.snapshot.attachmentCount).toBe(0);
+        return {
+          decision: "allow" as const,
+          intent: {
+            ...intent,
+            snapshot: { ...intent.snapshot, text: `Prepared: ${intent.snapshot.text}` },
+          },
+          isCurrent: () => true,
+          hasTransforms: true,
+        };
+      });
+      const validate = vi.fn((intent: ComposerIntent) => {
+        expect(intent.snapshot.text).toMatch(/^Prepared: Original draft/);
+        expect(intent.snapshot.text).toContain("Adjust spacing");
+        return decision === "reject"
+          ? { decision: "reject" as const, message: "Review this annotation." }
+          : { decision: "allow" as const };
+      });
+      const result = prepareComposerAnnotationSubmission({
+        prompt: extensionSnapshot.text,
+        annotation,
+        attachmentCount: 0,
+        extensionContexts: [],
+        extension: { snapshot: extensionSnapshot, registry: { prepare, validate } },
+      });
+
+      expect(prepare).toHaveBeenCalledOnce();
+      expect(validate).toHaveBeenCalledOnce();
+      expect(result.sourcePrompt).toMatch(/^Original draft/);
+      expect(result.sourcePrompt).toContain("Adjust spacing");
+      expect(result.sourcePrompt).not.toContain("Prepared:");
+      expect(extensionSnapshot.text).toBe("Original draft");
+      expect(annotation.screenshot).toBeNull();
+      if (decision === "reject") {
+        expect(result.validationMessage).toBe("Review this annotation.");
+        expect(result.prepared).toBeUndefined();
+      } else {
+        expect(result.validationMessage).toBeNull();
+        expect(result.prepared?.source.text).toBe(result.sourcePrompt);
+        expect(result.prepared?.intent.snapshot.text).toBe(`Prepared: ${result.sourcePrompt}`);
+      }
+    },
+  );
+
+  it.each(["allow", "reject"] as const)(
+    "runs intent preparation once after images join the draft before validators %s it",
+    (decision) => {
+      const prepare = vi.fn((intent: ComposerIntent) => ({
+        decision: "allow" as const,
+        intent: {
+          ...intent,
+          snapshot: {
+            ...intent.snapshot,
+            text: `Prepared ${intent.snapshot.attachmentCount}: ${intent.snapshot.text}`,
+          },
+          dispatchMode: "queue" as const,
+        },
+        isCurrent: () => true,
+        hasTransforms: true,
+      }));
+      const validate = vi.fn((intent: ComposerIntent) => {
+        expect(intent.snapshot.attachmentCount).toBe(1);
+        expect(intent.snapshot.text).toBe("Prepared 1: Original draft with image");
+        return decision === "reject"
+          ? { decision: "reject" as const, message: "Attachments need review." }
+          : { decision: "allow" as const };
+      });
+      const onSend = vi.fn<Parameters<typeof submitComposerDraft>[0]["onSend"]>();
+      const result = submitComposerDraft({
+        prompt: extensionSnapshot.text,
+        submissionTarget: "provider-turn",
+        event: undefined,
+        deferUntilAttachmentsReady: true,
+        extension: {
+          snapshot: { ...extensionSnapshot, attachmentCount: 0 },
+          registry: { prepare, validate },
+          dispatchMode: "auto",
+        },
+        onSend,
+      });
+      expect(result).toEqual({ validationMessage: null, didDispatch: true });
+      expect(prepare).not.toHaveBeenCalled();
+      expect(validate).not.toHaveBeenCalled();
+      const deferred = onSend.mock.calls[0]?.[1];
+      if (!deferred?.afterAttachments) throw new Error("The image hold needs a deferred intent.");
+
+      const completed = deferred.afterAttachments({
+        prompt: "Original draft with image",
+        attachmentCount: 1,
+        extensionContexts: [],
+      });
+      expect(prepare).toHaveBeenCalledOnce();
+      expect(validate).toHaveBeenCalledOnce();
+      expect(onSend).toHaveBeenCalledOnce();
+      if (decision === "reject") {
+        expect(completed).toEqual({
+          validationMessage: "Attachments need review.",
+          prepared: undefined,
+        });
+      } else {
+        expect(completed.validationMessage).toBeNull();
+        expect(completed.prepared).toMatchObject({
+          source: { text: "Original draft with image", attachmentCount: 1 },
+          intent: {
+            snapshot: { text: "Prepared 1: Original draft with image", attachmentCount: 1 },
+            dispatchMode: "queue",
+          },
+        });
+        expect(completed.prepared?.afterAttachments).toBeUndefined();
+      }
+      expect(extensionSnapshot.text).toBe("Original draft");
+    },
+  );
+
+  it("waits for final attachments when only validators are installed", () => {
+    const validate = vi.fn((intent: ComposerIntent) =>
+      intent.snapshot.attachmentCount > 0
+        ? { decision: "reject" as const, message: "Attachments need review." }
+        : { decision: "allow" as const },
+    );
+    const onSend = vi.fn<Parameters<typeof submitComposerDraft>[0]["onSend"]>();
+    submitComposerDraft({
+      prompt: extensionSnapshot.text,
+      submissionTarget: "provider-turn",
+      event: undefined,
+      deferUntilAttachmentsReady: true,
+      extension: {
+        snapshot: { ...extensionSnapshot, attachmentCount: 0 },
+        registry: { validate },
+      },
+      onSend,
+    });
+    expect(validate).not.toHaveBeenCalled();
+    const deferred = onSend.mock.calls[0]?.[1];
+    if (!deferred?.afterAttachments) throw new Error("The image hold needs a deferred intent.");
+    expect(
+      deferred.afterAttachments({
+        prompt: extensionSnapshot.text,
+        attachmentCount: 1,
+        extensionContexts: [],
+      }),
+    ).toEqual({ validationMessage: "Attachments need review.", prepared: undefined });
+    expect(validate).toHaveBeenCalledOnce();
+  });
+
+  it("prepares the outgoing intent before validation while retaining the source for restoration", () => {
+    const validate = vi.fn((intent: ComposerIntent) => {
+      expect(intent.snapshot.text).toBe("Prepared: Original draft");
+      expect(intent.dispatchMode).toBe("queue");
+      return { decision: "allow" as const };
+    });
+    const onSend = vi.fn();
+    const isCurrent = () => true;
+    const result = submitComposerDraft({
+      prompt: extensionSnapshot.text,
+      submissionTarget: "provider-turn",
+      event: undefined,
+      extension: {
+        snapshot: extensionSnapshot,
+        registry: {
+          prepare: (intent) => ({
+            decision: "allow",
+            intent: {
+              ...intent,
+              snapshot: { ...intent.snapshot, text: "Prepared: Original draft" },
+              dispatchMode: "queue",
+            },
+            isCurrent,
+            hasTransforms: true,
+          }),
+          validate,
+        },
+      },
+      onSend,
+    });
+    expect(result).toEqual({ validationMessage: null, didDispatch: true });
+    expect(validate).toHaveBeenCalledOnce();
+    expect(onSend).toHaveBeenCalledOnce();
+    expect(onSend.mock.calls[0]?.[1]).toMatchObject({
+      source: { text: "Original draft", revision: 3 },
+      intent: { snapshot: { text: "Prepared: Original draft" }, dispatchMode: "queue" },
+      isCurrent,
+    });
+    expect(extensionSnapshot.text).toBe("Original draft");
+  });
+
+  it("rejects a transformed intent when its generation changes during validation", () => {
+    let current = true;
+    const onSend = vi.fn();
+    const result = submitComposerDraft({
+      prompt: extensionSnapshot.text,
+      submissionTarget: "provider-turn",
+      event: undefined,
+      extension: {
+        snapshot: extensionSnapshot,
+        registry: {
+          prepare: (intent) => ({
+            decision: "allow",
+            intent,
+            isCurrent: () => current,
+            hasTransforms: true,
+          }),
+          validate: () => {
+            current = false;
+            return { decision: "allow" };
+          },
+        },
+      },
+      onSend,
+    });
+    expect(result.didDispatch).toBe(false);
+    expect(result.validationMessage).toContain("changed before dispatch");
+    expect(onSend).not.toHaveBeenCalled();
+  });
+
   it("keeps an oversized draft editable and sends a corrected follow-up", () => {
     let draft = "x".repeat(PROVIDER_SEND_TURN_MAX_INPUT_CHARS + 1);
     let validationMessage: string | null = null;

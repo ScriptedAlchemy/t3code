@@ -385,7 +385,7 @@ function WorkspacePanelInstance(props: {
         resourceAllowed,
       }}
     >
-      <HostFeatureClientProvider snapshot={scope}>
+      <HostFeatureClientProvider scope={scope}>
         <WorkspacePanelSurface
           registry={getUiComposition()}
           contributionId={props.contributionId}

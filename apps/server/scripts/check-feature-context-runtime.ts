@@ -15,7 +15,10 @@ import {
   ThreadId,
   type PluginOperationScope,
 } from "@t3tools/contracts";
-import { FeatureContextInvocation } from "@t3tools/plugin-api/feature-context";
+import {
+  FeatureContextInvocation,
+  FeatureContextObservationPage,
+} from "@t3tools/plugin-api/feature-context";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import type { FeatureStateJson } from "@t3tools/plugin-api/feature-state";
 import {
@@ -30,16 +33,22 @@ import {
   contextPolicyRelease,
   setContextPolicy,
 } from "@t3tools/plugin-thread-context/context-policy-metadata";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 import * as Command from "effect/cli/Command";
+import * as Flag from "effect/cli/Flag";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import {
@@ -530,7 +539,355 @@ const checkFeatureContextRuntime = Effect.gen(function* () {
   );
 });
 
-const command = Command.make("check-feature-context-runtime", {}, () => checkFeatureContextRuntime);
+const RecoveryPhase = Schema.Literals(["unsent", "pending", "missing", "accepted", "recovered"]);
+type RecoveryPhase = typeof RecoveryPhase.Type;
+const RecoveryCheckpoint = Schema.Struct({
+  phase: RecoveryPhase,
+  pid: Schema.Int,
+  cursor: Schema.String,
+  deliveries: Schema.Array(
+    Schema.Struct({
+      deliveryId: Schema.String,
+      messageId: Schema.String,
+      planDigest: Schema.String,
+      status: ContextDeliveryStore.DeliveryStatus,
+      storedStatus: ContextDeliveryStore.DeliveryStatus,
+    }),
+  ),
+  observations: Schema.optionalKey(FeatureContextObservationPage),
+});
+const encodeRecoveryCheckpoint = Schema.encodeEffect(Schema.fromJsonString(RecoveryCheckpoint));
+const decodeRecoveryCheckpoint = Schema.decodeUnknownEffect(
+  Schema.fromJsonString(RecoveryCheckpoint),
+);
+const recoveryPrefix = "T3_CONTEXT_RECOVERY_CHECKPOINT ";
+const unsentMessage = "context-crash-before-dispatch";
+const consumedMessage = "context-crash-after-consumption";
+
+const runRecoveryChild = Effect.fn("ContextProof.recoveryChild")(function* (input: {
+  readonly phase: RecoveryPhase;
+  readonly filename: string;
+  readonly notesEntry: string;
+  readonly policyEntry: string;
+  readonly providerJournal: string;
+  readonly finalizedPath: string;
+  readonly cursor: string;
+}) {
+  const releases = [contextNotesRelease(input.notesEntry), contextPolicyRelease(input.policyEntry)];
+  const loader: FeatureRuntime.FeatureRemoteLoader = (release) =>
+    input.phase === "missing"
+      ? Promise.reject(new Error("Context artifacts are absent after the crash."))
+      : loadNodePluginArtifact(
+          {
+            pluginId: release.pluginId,
+            releaseId: release.releaseId,
+            artifact: release.artifacts.node,
+          },
+          featureNodeShares,
+        );
+  yield* Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const sql = yield* SqlClient.SqlClient;
+    const coordinator = yield* ContextCoordinator.ContextCoordinator;
+    const journal = yield* ContextDeliveryStore.ContextDeliveryStore;
+    const registry = yield* ContextRegistry.ContextRegistry;
+    const runtime = yield* FeatureRuntime.FeatureRuntime;
+    yield* Effect.addFinalizer(() =>
+      fs.writeFileString(input.finalizedPath, "closed").pipe(Effect.orDie),
+    );
+    yield* assert("recovery-loads-only-the-selected-emitted-artifacts", () => {
+      NodeAssert.equal(runtime.catalog.length, 2);
+      NodeAssert.ok(
+        runtime.catalog.every((entry) => entry.available === (input.phase !== "missing")),
+      );
+    });
+    let cursor = input.cursor;
+    const checkpoint = Effect.fn("ContextProof.recoveryCheckpoint")(function* (
+      observations?: FeatureContextObservationPage,
+    ) {
+      const stored = yield* sql<{
+        delivery_id: string;
+        status: ContextDeliveryStore.DeliveryStatus;
+      }>`SELECT delivery_id, status FROM plugin_context_deliveries`;
+      const deliveries = (yield* journal.read(scope)).map((receipt) => ({
+        deliveryId: receipt.deliveryId,
+        messageId: receipt.request.messageId,
+        planDigest: receipt.planDigest,
+        status: receipt.status,
+        storedStatus: stored.find((row) => row.delivery_id === receipt.deliveryId)!.status,
+      }));
+      yield* Console.log(
+        recoveryPrefix +
+          (yield* encodeRecoveryCheckpoint({
+            phase: input.phase,
+            pid: process.pid,
+            cursor,
+            deliveries,
+            ...(observations === undefined ? {} : { observations }),
+          })),
+      );
+    });
+    // This durable marker is a controlled provider effect, not evidence of native/model execution.
+    const consume = Effect.fn("ContextProof.controlledConsumption")(function* (
+      messageId: string,
+      context: string,
+    ) {
+      yield* assert("consumed-input-contains-both-emitted-contributors", () => {
+        NodeAssert.ok(context.includes("Project policy:"));
+        NodeAssert.ok(context.includes("Project note:"));
+      });
+      yield* fs.writeFileString(input.providerJournal, `${messageId}\n`, { flag: "a" });
+    });
+    const refuseReplay = Effect.fn("ContextProof.refuseReplay")(function* (
+      messageId: string,
+      reason: "uncertain" | "already-delivered",
+    ) {
+      const replay = yield* Effect.result(coordinator.checkReplay(delivery(messageId).turn));
+      yield* assert("crashed-delivery-cannot-be-replayed", () => {
+        NodeAssert.equal(replay._tag, "Failure");
+        if (replay._tag === "Failure") NodeAssert.equal(replay.failure.reason, reason);
+      });
+      if (input.phase !== "missing") {
+        const dispatched = yield* Effect.result(
+          coordinator.deliver(
+            delivery(messageId),
+            (context) => consume(messageId, context),
+            () => "uncertain",
+          ),
+        );
+        yield* assert("restored-dispatch-refuses-the-same-provider-input", () => {
+          NodeAssert.equal(dispatched._tag, "Failure");
+          if (dispatched._tag === "Failure") {
+            NodeAssert.equal(dispatched.failure._tag, "ContextDeliveryError");
+            if (dispatched.failure._tag === "ContextDeliveryError")
+              NodeAssert.equal(dispatched.failure.reason, reason);
+          }
+        });
+      }
+    });
+
+    if (input.phase === "unsent") {
+      cursor = (yield* journal.observations(scope, contextPolicyIdentity.pluginId, {})).cursor;
+      let prepared = false;
+      const rejected = yield* Effect.result(
+        coordinator.deliver(
+          {
+            ...delivery(unsentMessage),
+            isCurrent: Effect.sync(() => !prepared),
+            onPrepared: () => {
+              prepared = true;
+            },
+          },
+          (context) => consume(unsentMessage, context),
+          () => "uncertain",
+        ),
+      );
+      const consumed = yield* fs.exists(input.providerJournal);
+      yield* assert("pre-dispatch-refusal-is-known-unsent", () => {
+        NodeAssert.equal(rejected._tag, "Failure");
+        if (rejected._tag === "Failure") {
+          NodeAssert.equal(rejected.failure._tag, "ContextPreparationError");
+          if (rejected.failure._tag === "ContextPreparationError")
+            NodeAssert.equal(rejected.failure.reason, "stale");
+        }
+        NodeAssert.equal(consumed, false);
+      });
+      yield* coordinator.checkReplay(delivery(unsentMessage).turn);
+    } else if (input.phase === "pending") {
+      return yield* coordinator.deliver(
+        delivery(consumedMessage),
+        (context) =>
+          consume(consumedMessage, context).pipe(
+            Effect.andThen(checkpoint()),
+            Effect.andThen(Effect.never),
+          ),
+        () => "uncertain",
+      );
+    } else if (input.phase === "missing") {
+      yield* coordinator.checkReplay(delivery(unsentMessage).turn);
+      yield* refuseReplay(consumedMessage, "uncertain");
+    } else if (input.phase === "accepted") {
+      yield* refuseReplay(consumedMessage, "uncertain");
+      yield* coordinator.deliver(
+        delivery(unsentMessage),
+        (context) => consume(unsentMessage, context),
+        () => "uncertain",
+      );
+    } else {
+      yield* refuseReplay(consumedMessage, "uncertain");
+      yield* refuseReplay(unsentMessage, "already-delivered");
+      const policy = registry.get(contextPolicyIdentity.pluginId, "policy")!;
+      const invocation = policy.invocation({ ...delivery(unsentMessage).turn, scope });
+      const observations = yield* invocation.readDeliveryObservations({ cursor });
+      const replay = yield* invocation.readDeliveryObservations({ cursor });
+      const caughtUp = yield* invocation.readDeliveryObservations({ cursor: observations.cursor });
+      yield* assert("restored-plugin-catches-up-once-without-replaying-provider-input", () => {
+        NodeAssert.equal(observations.resync, undefined);
+        NodeAssert.equal(observations.hasMore, false);
+        NodeAssert.ok(
+          observations.items.some(
+            ({ receipt }) => receipt.messageId === unsentMessage && receipt.status === "accepted",
+          ),
+        );
+        NodeAssert.ok(
+          observations.items.some(
+            ({ receipt }) =>
+              receipt.messageId === consumedMessage && receipt.status === "uncertain",
+          ),
+        );
+        NodeAssert.ok(
+          observations.items.every(({ receipt }) => receipt.contributorId === "policy"),
+        );
+        NodeAssert.deepStrictEqual(replay, observations);
+        NodeAssert.deepStrictEqual(caughtUp.items, []);
+        NodeAssert.equal(caughtUp.resync, undefined);
+      });
+      yield* checkpoint(observations);
+      return;
+    }
+    yield* checkpoint();
+    if (input.phase !== "missing") return yield* Effect.never;
+  }).pipe(
+    Effect.provide(runtimeLayer(input.filename, environmentId, releases, loader)),
+    Effect.scoped,
+  );
+});
+
+const runRecoveryPhase = Effect.fn("ContextProof.recoveryPhase")(
+  function* (input: {
+    readonly phase: RecoveryPhase;
+    readonly directory: string;
+    readonly filename: string;
+    readonly notesEntry: string;
+    readonly policyEntry: string;
+    readonly cursor: string;
+  }) {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+    const finalizedPath = path.join(input.directory, `${input.phase}.finalized`);
+    const child = yield* spawner.spawn(
+      ChildProcess.make(
+        yield* HostProcess.ExecutablePath,
+        [
+          yield* path.fromFileUrl(new URL(import.meta.url)),
+          "recovery-child",
+          "--phase",
+          input.phase,
+          "--database",
+          input.filename,
+          "--notes-entry",
+          input.notesEntry,
+          "--policy-entry",
+          input.policyEntry,
+          "--provider-journal",
+          path.join(input.directory, "controlled-provider.ndjson"),
+          "--finalized-path",
+          finalizedPath,
+          "--cursor",
+          input.cursor,
+        ],
+        { stdin: "ignore", stdout: "pipe", stderr: "inherit", forceKillAfter: "5 seconds" },
+      ),
+    );
+    const checkpoint = yield* child.stdout.pipe(
+      Stream.decodeText(),
+      Stream.splitLines,
+      Stream.filter((line) => line.startsWith(recoveryPrefix)),
+      Stream.mapEffect((line) => decodeRecoveryCheckpoint(line.slice(recoveryPrefix.length))),
+      Stream.runHead,
+    );
+    if (Option.isNone(checkpoint))
+      return yield* new ContextProofError({
+        stage: "recovery-child-exited",
+        cause: { phase: input.phase, code: yield* child.exitCode },
+      });
+    yield* assert("recovery-checkpoint-belongs-to-the-spawned-child", () => {
+      NodeAssert.equal(checkpoint.value.pid, child.pid);
+      NodeAssert.notEqual(child.pid, process.pid);
+      NodeAssert.equal(checkpoint.value.phase, input.phase);
+    });
+    const clean = input.phase === "missing" || input.phase === "recovered";
+    if (clean) {
+      const code = yield* child.exitCode;
+      yield* assert("recovery-child-completed", () => NodeAssert.equal(code, 0));
+    } else yield* child.kill({ killSignal: "SIGKILL" });
+    const finalized = yield* fs.exists(finalizedPath);
+    yield* assert("only-clean-exits-run-finalizers", () => NodeAssert.equal(finalized, clean));
+    return checkpoint.value;
+  },
+  Effect.scoped,
+  Effect.timeout("45 seconds"),
+);
+
+const checkContextProcessRecovery = Effect.gen(function* () {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-context-process-recovery-" });
+  const notes = yield* acquireContextNotesArtifacts(0);
+  const policy = yield* acquireContextPolicyArtifacts(0);
+  const input = {
+    directory,
+    filename: path.join(directory, "state.sqlite"),
+    notesEntry: notes.entry,
+    policyEntry: policy.entry,
+    cursor: "",
+  };
+  const unsent = yield* runRecoveryPhase({ ...input, phase: "unsent" });
+  const continued = { ...input, cursor: unsent.cursor };
+  const pending = yield* runRecoveryPhase({ ...continued, phase: "pending" });
+  const missing = yield* runRecoveryPhase({ ...continued, phase: "missing" });
+  const accepted = yield* runRecoveryPhase({ ...continued, phase: "accepted" });
+  const recovered = yield* runRecoveryPhase({ ...continued, phase: "recovered" });
+  const consumed = (yield* fs.readFileString(path.join(directory, "controlled-provider.ndjson")))
+    .trim()
+    .split("\n");
+  yield* assert("context-recovery-retains-identities-and-prevents-duplicate-consumption", () => {
+    NodeAssert.equal(
+      new Set([unsent, pending, missing, accepted, recovered].map(({ pid }) => pid)).size,
+      5,
+    );
+    NodeAssert.equal(unsent.deliveries.length, 1);
+    NodeAssert.equal(unsent.deliveries[0]?.status, "unsent");
+    NodeAssert.equal(unsent.deliveries[0]?.storedStatus, "unsent");
+    const inFlight = pending.deliveries.find(({ messageId }) => messageId === consumedMessage)!;
+    NodeAssert.equal(inFlight.status, "uncertain");
+    NodeAssert.equal(inFlight.storedStatus, "pending");
+    NodeAssert.deepStrictEqual(missing.deliveries, pending.deliveries);
+    NodeAssert.deepStrictEqual(recovered.deliveries, accepted.deliveries);
+    NodeAssert.ok(
+      recovered.deliveries.some(
+        (row) =>
+          row.deliveryId === inFlight.deliveryId &&
+          row.planDigest === inFlight.planDigest &&
+          row.storedStatus === "pending",
+      ),
+    );
+    NodeAssert.equal(recovered.deliveries.length, 3);
+    NodeAssert.equal(recovered.deliveries.filter(({ status }) => status === "accepted").length, 1);
+    NodeAssert.deepStrictEqual(consumed, [consumedMessage, unsentMessage]);
+  });
+  yield* Console.log(
+    "Context process recovery passed: three SIGKILL boundaries, five fresh Node processes, emitted context artifacts and real SQLite/WAL. Known pre-dispatch refusal remained retryable; controlled provider consumption without acknowledgement remained uncertain; accepted settlement survived death before history consumption; missing code preserved records and replay guards; restored owner-scoped observation catch-up did not repeat provider effects. This is controlled acceptance evidence, not native-provider or live-model execution.",
+  );
+});
+
+const recoveryChildCommand = Command.make(
+  "recovery-child",
+  {
+    phase: Flag.Literals("phase", RecoveryPhase.literals),
+    filename: Flag.String("database"),
+    notesEntry: Flag.String("notes-entry"),
+    policyEntry: Flag.String("policy-entry"),
+    providerJournal: Flag.String("provider-journal"),
+    finalizedPath: Flag.String("finalized-path"),
+    cursor: Flag.String("cursor"),
+  },
+  runRecoveryChild,
+);
+const command = Command.make("check-feature-context-runtime", {}, () =>
+  checkFeatureContextRuntime.pipe(Effect.andThen(checkContextProcessRecovery)),
+).pipe(Command.withSubcommands([recoveryChildCommand]));
 if (import.meta.main) {
   Command.run(command, { version: "0.0.0" }).pipe(
     Effect.scoped,

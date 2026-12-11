@@ -71,6 +71,13 @@ export interface Anchor {
   readonly position?: PullRequestCodePosition;
 }
 
+export interface AnchorTrust {
+  /** The graph was generated against the head revision the host is showing. */
+  readonly headMatches: boolean;
+  /** The host confirmed the base revision the graph was generated against. */
+  readonly baseMatches: boolean;
+}
+
 export function sourceAnchors(doc: GraphDoc, lens: Lens): readonly Anchor[] {
   const sources: readonly Source[] =
     lens === "architecture"
@@ -135,4 +142,47 @@ export function graphProvenance(
     return "different-review";
   }
   return head.sha.length === 40 && head.sha === revision?.toLowerCase() ? "matched" : "stale";
+}
+
+/**
+ * Head lines are proven by a matched head alone. Base lines need the base
+ * revision proven too: the host's left side is the live PR base, which can move
+ * after a graph was generated.
+ */
+export function anchorTrust(
+  doc: GraphDoc,
+  headRevision: string | null,
+  baseRevision: string | null = null,
+): AnchorTrust {
+  const { base, head } = doc.provenance;
+  return {
+    headMatches: head.sha.length === 40 && head.sha === headRevision?.toLowerCase(),
+    baseMatches: base.sha.length === 40 && base.sha === baseRevision?.toLowerCase(),
+  };
+}
+
+/**
+ * The position a host can open: an unproven line degrades to a file-only jump
+ * rather than risk landing on the wrong code. A boolean is the head-only trust
+ * the legacy `linesMatch` flag carried.
+ */
+export function reviewAnchorPosition(
+  anchor: Anchor,
+  trust: AnchorTrust | boolean,
+): PullRequestCodePosition | undefined {
+  const { headMatches, baseMatches } =
+    typeof trust === "boolean" ? { headMatches: trust, baseMatches: false } : trust;
+  const position = anchor.position;
+  if (position === undefined) return undefined;
+  if (position.side === "right") return headMatches ? position : undefined;
+  return baseMatches ? position : undefined;
+}
+
+/**
+ * The side an anchor's path belongs to, even when its line is untrusted. On a
+ * renamed file a base anchor carries the previous path and a head anchor the
+ * current one, so a file-only jump must still be looked up on this side.
+ */
+export function anchorPathSide(anchor: Anchor): "left" | "right" {
+  return anchor.position?.side ?? "right";
 }

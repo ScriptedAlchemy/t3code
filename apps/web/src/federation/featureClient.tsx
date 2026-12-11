@@ -48,7 +48,7 @@ import {
   resolveFeatureService,
   type FeatureServiceDefinition,
 } from "@t3tools/plugin-api/feature-services";
-import type { ComposerSnapshot } from "@t3tools/plugin-api/ui";
+import type { UiViewScope } from "@t3tools/plugin-api/ui";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -71,8 +71,36 @@ const isFeatureServiceError = Schema.is(FeatureServiceError);
 const featureCommandTransport = createFeatureCommandTransport(connectionAtomRuntime);
 const threadPolicyTransports = createThreadPolicyTransports(connectionAtomRuntime);
 
+interface HostFeatureOwner {
+  readonly environmentId: string;
+  readonly projectId: string | null;
+  readonly threadId: string | null;
+}
+
+const unavailableFeatureClient: FeatureClient = {
+  availability: () => ({ available: false, code: "unavailable" }),
+  commandAvailability: () => ({ available: false, code: "unavailable" }),
+  subscriptionAvailability: () => ({ available: false, code: "unavailable" }),
+  invoke: async () => ({ ok: false, code: "unavailable", retryable: false }),
+  service: async () => ({ ok: false, code: "unavailable", retryable: false }),
+  watch: async () => ({ ok: false, code: "unavailable", retryable: false }),
+  command: async (_identity, _domain, _definition, _input, options) => ({
+    ok: false,
+    commandId: options.commandId,
+    code: "unavailable",
+    retryable: false,
+    uncertain: false,
+  }),
+  threadPolicy: {
+    availability: () => ({ available: false, code: "unavailable" }),
+    read: async () => ({ ok: false, code: "unavailable", retryable: false, uncertain: false }),
+    rebind: async () => ({ ok: false, code: "unavailable", retryable: false, uncertain: false }),
+    recover: async () => ({ ok: false, code: "unavailable", retryable: false, uncertain: false }),
+  },
+};
+
 export function createHostFeatureClient(
-  owner: Pick<ComposerSnapshot, "environmentId" | "projectId" | "threadId">,
+  owner: HostFeatureOwner,
   session: RpcSession | null,
   config: ServerConfig | null,
   canRead: boolean,
@@ -384,10 +412,32 @@ export function createHostFeatureClient(
 }
 
 export function HostFeatureClientProvider(props: {
-  readonly snapshot: Pick<ComposerSnapshot, "environmentId" | "projectId" | "threadId">;
+  readonly scope: UiViewScope;
   readonly children?: ReactNode;
 }) {
-  const { environmentId: ownerEnvironmentId, projectId, threadId } = props.snapshot;
+  const { environmentId, projectId, threadId } = props.scope;
+  if (!environmentId)
+    return (
+      <FeatureClientProvider client={unavailableFeatureClient}>
+        {props.children}
+      </FeatureClientProvider>
+    );
+  const owner = { environmentId, projectId: projectId ?? null, threadId: threadId ?? null };
+  return (
+    <ConnectedHostFeatureClientProvider
+      key={JSON.stringify([owner.environmentId, owner.projectId, owner.threadId])}
+      owner={owner}
+    >
+      {props.children}
+    </ConnectedHostFeatureClientProvider>
+  );
+}
+
+function ConnectedHostFeatureClientProvider(props: {
+  readonly owner: HostFeatureOwner;
+  readonly children?: ReactNode;
+}) {
+  const { environmentId: ownerEnvironmentId } = props.owner;
   const environmentId = EnvironmentId.make(ownerEnvironmentId);
   const connection = useAtomValue(
     environmentConnectionAtom(connectionAtomRuntime, environmentId),
@@ -398,24 +448,16 @@ export function HostFeatureClientProvider(props: {
   const canOperate = useAtomValue(featureCommandTransport.permissionAtom(environmentId));
   const session = connection?.[0].phase === "connected" ? Option.getOrNull(connection[1]) : null;
   const container = getWebServiceContainer();
-  const owner = { environmentId: ownerEnvironmentId, projectId, threadId };
+  const owner = props.owner;
   const [binding, setBinding] = useState(() => ({
     session,
     container,
-    owner,
     lifetime: createFeatureClientLifetime(),
   }));
-  if (
-    binding.session !== session ||
-    binding.container !== container ||
-    binding.owner.environmentId !== ownerEnvironmentId ||
-    binding.owner.projectId !== projectId ||
-    binding.owner.threadId !== threadId
-  ) {
-    setBinding({ session, container, owner, lifetime: createFeatureClientLifetime() });
-  }
+  if (binding.session !== session || binding.container !== container)
+    setBinding({ session, container, lifetime: createFeatureClientLifetime() });
   const { lifetime } = binding;
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revokes requests when the surface, owner, or session changes
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revokes outstanding calls when the session or mounted owner changes
   useLayoutEffect(() => {
     lifetime.resume();
     return lifetime.dispose;
@@ -443,7 +485,7 @@ function WebServiceScope({
   session,
 }: {
   container: WebServiceContainer;
-  owner: Pick<ComposerSnapshot, "environmentId" | "projectId" | "threadId">;
+  owner: HostFeatureOwner;
   session: RpcSession | null;
 }) {
   const { environmentId, projectId, threadId } = owner;

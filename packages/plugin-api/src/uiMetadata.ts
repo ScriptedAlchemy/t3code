@@ -1,7 +1,10 @@
+import { uiCommandFields } from "./uiCommandMetadata.ts";
+import { ComposerIntentField } from "./uiIntent.ts";
 import * as Schema from "effect/Schema";
 
 import { FeatureProvidedService, FeatureServiceDependency } from "./featureServices.ts";
 import { ProviderPluginRelease } from "./release.ts";
+import { UiViewKind, UiViewName } from "./uiViewMetadata.ts";
 
 // Additive declarations keep v1; older hosts reject unknown kinds before loading remote code.
 export const UI_PLUGIN_API_VERSION = "1";
@@ -54,7 +57,31 @@ export const PluginSettingField = Schema.Union([
 ]);
 export type PluginSettingField = typeof PluginSettingField.Type;
 const pageFields = { ...orderFields, title: pageTitle, searchTerms: Schema.optionalKey(pageTerms) };
+export const COMPOSER_LAYOUT_SLOTS = [
+  "editor",
+  "attachments",
+  "context-items",
+  "toolbar",
+  "model-controls",
+  "submit-controls",
+  "footer",
+] as const;
+export type ComposerLayoutSlot = (typeof COMPOSER_LAYOUT_SLOTS)[number];
+
 export const UiContributionDeclaration = Schema.Union([
+  Schema.Struct({ ...orderFields, kind: UiViewKind, surface: UiViewName }),
+  Schema.Struct({ ...orderFields, ...uiCommandFields }),
+  Schema.Struct({
+    ...orderFields,
+    kind: Schema.Literal("composer.layout"),
+    slots: Schema.Array(Schema.Literals(COMPOSER_LAYOUT_SLOTS)),
+  }),
+  Schema.Struct({
+    ...orderFields,
+    kind: Schema.Literal("composer.intent.prepare"),
+    fields: Schema.NonEmptyArray(ComposerIntentField).check(Schema.isMaxLength(2)),
+    required: Schema.optionalKey(Schema.Boolean),
+  }),
   Schema.Struct({ ...pageFields, kind: Schema.Literal("navigation.page") }),
   Schema.Struct({
     ...pageFields,
@@ -133,6 +160,8 @@ export const UiPluginSelection = Schema.Struct({
   plugins: Schema.Array(Schema.Struct({ enabled: Schema.Boolean, release: UiPluginRelease })),
   selectedReplacement: Schema.optionalKey(ContributionId),
   selectedEditor: Schema.optionalKey(ContributionId),
+  selectedViews: Schema.optionalKey(Schema.Record(UiViewName, Schema.optionalKey(ContributionId))),
+  selectedLayout: Schema.optionalKey(ContributionId),
 });
 export type UiPluginSelection = typeof UiPluginSelection.Type;
 
@@ -141,6 +170,16 @@ export const uiContributionId = (pluginId: string, localId: string) => `${plugin
 
 export function decodeUiPluginSelection(input: unknown): UiPluginSelection {
   const selection = decodeSelection(input);
+  for (const [surface, id] of Object.entries(selection.selectedViews ?? {})) {
+    const declared = selection.plugins
+      .flatMap(({ release }) => release.contributions.map((entry) => ({ release, entry })))
+      .find(({ release, entry }) => uiContributionId(release.pluginId, entry.localId) === id);
+    if (
+      declared &&
+      (declared.entry.kind !== "view.replacement" || declared.entry.surface !== surface)
+    )
+      throw new Error("A selected view replacement must declare its selected surface.");
+  }
   const plugins = new Set<string>();
   for (const { release } of selection.plugins) {
     if (plugins.has(release.pluginId))
@@ -180,6 +219,13 @@ export function decodeUiPluginSelection(input: unknown): UiPluginSelection {
             throw new Error("A browser navigation rule needs a canonical HTTP(S) origin.");
           }
         }
+      }
+      if (
+        contribution.kind === "composer.layout" &&
+        (contribution.slots.length !== COMPOSER_LAYOUT_SLOTS.length ||
+          COMPOSER_LAYOUT_SLOTS.some((slot) => !contribution.slots.includes(slot)))
+      ) {
+        throw new Error("A composer layout must preserve every host part exactly once.");
       }
       if (
         contribution.kind === "replacement" &&

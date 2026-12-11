@@ -3676,7 +3676,7 @@ export default function ChatView(props: ChatViewProps) {
     ) : null;
   const resendAfterWorkLocally = () => {
     setWorkLocallyResendDraftId(null);
-    void onComposerSendStable();
+    composerRef.current?.submitMessage();
   };
   const resendAfterWorkLocallyStable = useStableCallback(resendAfterWorkLocally);
   const workLocallyResendReady =

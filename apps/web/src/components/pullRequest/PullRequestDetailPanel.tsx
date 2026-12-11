@@ -2454,6 +2454,11 @@ export function PullRequestDetailPanel({
                     scrollerRef={scrollerRefs.code}
                     checksStale={checksStale}
                     onAddToAgentSelection={addSelectionToAgent}
+                    prepareAgentRequest={
+                      canOperateThread && handoff === null
+                        ? (prompt) => void startAsk("review-layout", { prompt })
+                        : undefined
+                    }
                     environmentId={environmentId}
                     threadRef={threadRef}
                     reference={reference}

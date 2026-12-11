@@ -313,7 +313,7 @@ export function BrowserExtensionSurface(props: {
   return (
     <HostFeatureClientProvider
       key={snapshot.target.generation}
-      snapshot={{ ...threadRef, projectId: thread?.projectId ?? null }}
+      scope={{ ...threadRef, projectId: thread?.projectId ?? null }}
     >
       <ExtensionOwner snapshot={snapshot} actions={actions} panelContainer={props.panelContainer} />
     </HostFeatureClientProvider>

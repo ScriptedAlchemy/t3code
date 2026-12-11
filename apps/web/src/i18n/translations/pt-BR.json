@@ -23380,5 +23380,7 @@
   "844629d372502c4d": "A browser extension blocked this address",
   "558a5467eef0a94e": "Instruções para plugins que as solicitarem (opcional)",
   "163a08d07bb2ce3e": "This extension page is unavailable.",
-  "a2c460d09df7da77": "Layout da revisão"
+  "a2c460d09df7da77": "Layout da revisão",
+  "508d9feaeaa56f5a": "A preparação da mensagem mudou antes do envio. Revise o rascunho e envie novamente.",
+  "fde8da6de897b3e0": "Uma extensão do editor não conseguiu preparar esta mensagem."
 }

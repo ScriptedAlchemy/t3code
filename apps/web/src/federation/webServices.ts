@@ -18,6 +18,7 @@ import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
+import * as PartitionedSemaphore from "effect/PartitionedSemaphore";
 import * as Scope from "effect/Scope";
 import type { RpcSession } from "@t3tools/client-runtime/rpc";
 
@@ -65,7 +66,7 @@ export interface ScopedWebServices {
 
 export interface WebServiceContainer {
   readonly plan: WebServicePlan;
-  /** Acquires every planned provider for this owner. Re-acquiring the same owner is a no-op. */
+  /** Leases the owner's shared providers until this acquisition is released. */
   readonly acquire: (
     owner: WebServiceOwner,
   ) => Effect.Effect<ScopedWebServices, FeatureServiceError>;
@@ -130,8 +131,14 @@ export function createWebServiceContainer(input: {
   });
   const live = new Map<
     string,
-    { readonly scoped: ScopedWebServices; readonly closeable: Scope.Closeable }
+    {
+      readonly scoped: ScopedWebServices;
+      readonly closeable: Scope.Closeable;
+      readonly leases: Set<ScopedWebServices>;
+    }
   >();
+  const ownerLocks = PartitionedSemaphore.makeUnsafe<string>({ permits: 1 });
+  const opening = new Set<Scope.Closeable>();
   let disposed = false;
 
   const bind: WebServiceContainer["bind"] = (current, pluginId) => ({
@@ -148,7 +155,14 @@ export function createWebServiceContainer(input: {
         return binding.required
           ? yield* new FeatureServiceError({ reason: "unavailable" })
           : Object.freeze({ status: "absent" as const });
-      const isCurrent = () => !disposed && live.get(ownerKey(current.owner))?.scoped === current;
+      const isCurrent = () => {
+        const entry = live.get(ownerKey(current.owner));
+        return (
+          !disposed &&
+          entry !== undefined &&
+          (entry.scoped === current || entry.leases.has(current))
+        );
+      };
       const decodeInput = Schema.decodeUnknownEffect(service.definition.input);
       const encodeOutput = Schema.encodeEffect(service.definition.output);
       const encodeError = Schema.encodeEffect(service.definition.error);
@@ -200,65 +214,70 @@ export function createWebServiceContainer(input: {
     }),
   });
 
-  const acquire: WebServiceContainer["acquire"] = Effect.fn("WebServices.acquire")((owner) =>
-    Effect.uninterruptibleMask((restore) =>
-      Effect.gen(function* () {
-        if (disposed) return yield* new FeatureServiceError({ reason: "unavailable" });
-        const key = ownerKey(owner);
-        const existing = live.get(key);
-        if (existing !== undefined) return existing.scoped;
-        // The container owns this scope; release() closes it so provider finalizers run.
-        const closeable = yield* Scope.make();
-        const activations = new Map<string, ActivatedWebService>();
-        const scoped: ScopedWebServices = { owner, activations };
-        const activate = Effect.gen(function* () {
-          for (const pluginId of plan.order) {
-            if (planned.get(pluginId)?.unavailable !== undefined) continue;
-            const services = new Map<string, ActivatedWebServiceHandle>();
-            for (const implementation of input.implementations.get(pluginId) ?? []) {
-              // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- A remote acquisition failure is wrapped at this boundary.
-              const handle = yield* implementation.acquire.pipe(
-                Effect.provideService(FeatureServices, bind(scoped, pluginId)),
-                Effect.provideService(FeatureState, statelessFeatureState),
-                Effect.mapError(() => new FeatureServiceError({ reason: "unavailable" })),
-              );
-              if (typeof handle !== "function")
-                return yield* new FeatureServiceError({ reason: "unavailable" });
-              services.set(implementation.localId, {
-                definition: implementation.definition,
-                handle,
-              });
-            }
-            activations.set(pluginId, {
-              releaseId: input.releaseIds.get(pluginId) ?? "",
-              services,
-            });
+  const acquire: WebServiceContainer["acquire"] = Effect.fn("WebServices.acquire")(
+    function* (owner: WebServiceOwner) {
+      if (disposed) return yield* new FeatureServiceError({ reason: "unavailable" });
+      const key = ownerKey(owner);
+      const existing = live.get(key);
+      if (existing !== undefined) {
+        const lease = { ...existing.scoped };
+        existing.leases.add(lease);
+        return lease;
+      }
+      // The container owns this scope; release() closes it so provider finalizers run.
+      const closeable = yield* Scope.make();
+      opening.add(closeable);
+      let retained = false;
+      const activations = new Map<string, ActivatedWebService>();
+      const scoped: ScopedWebServices = { owner, activations };
+      const activate = Effect.gen(function* () {
+        for (const pluginId of plan.order) {
+          if (disposed) return yield* new FeatureServiceError({ reason: "unavailable" });
+          if (planned.get(pluginId)?.unavailable !== undefined) continue;
+          const services = new Map<string, ActivatedWebServiceHandle>();
+          for (const implementation of input.implementations.get(pluginId) ?? []) {
+            // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- A remote acquisition failure is wrapped at this boundary.
+            const handle = yield* implementation.acquire.pipe(
+              Effect.provideService(FeatureServices, bind(scoped, pluginId)),
+              Effect.provideService(FeatureState, statelessFeatureState),
+              Effect.mapError(() => new FeatureServiceError({ reason: "unavailable" })),
+            );
+            if (typeof handle !== "function")
+              return yield* new FeatureServiceError({ reason: "unavailable" });
+            services.set(implementation.localId, { definition: implementation.definition, handle });
           }
-        });
-        // Providers register their finalizers on the owner's scope, so they outlive this acquisition.
-        const acquired = yield* restore(activate).pipe(
+          activations.set(pluginId, {
+            releaseId: input.releaseIds.get(pluginId) ?? "",
+            services,
+          });
+        }
+      });
+      // Providers register their finalizers on the owner's scope, so they outlive this acquisition.
+      return yield* Effect.gen(function* () {
+        yield* activate.pipe(
           Scope.provide(closeable),
           Effect.mapError(() => new FeatureServiceError({ reason: "unavailable" })),
-          Effect.exit,
         );
-        if (Exit.isFailure(acquired) || disposed || live.has(key)) {
-          yield* Scope.close(closeable, acquired);
-          if (Exit.isFailure(acquired)) return yield* Effect.failCause(acquired.cause);
-          const current = live.get(key);
-          if (disposed || current === undefined)
-            return yield* new FeatureServiceError({ reason: "unavailable" });
-          return current.scoped;
-        }
-        live.set(key, { scoped, closeable });
-        return scoped;
-      }),
-    ),
+        if (disposed) return yield* new FeatureServiceError({ reason: "unavailable" });
+        const lease = { ...scoped };
+        live.set(key, { scoped, closeable, leases: new Set([lease]) });
+        retained = true;
+        return lease;
+      }).pipe(
+        Effect.onExit(() => {
+          opening.delete(closeable);
+          return retained ? Effect.void : Scope.close(closeable, Exit.void);
+        }),
+      );
+    },
+    (effect, owner) => ownerLocks.withPermit(ownerKey(owner))(effect),
   );
 
   const release: WebServiceContainer["release"] = (scoped) => {
     const key = ownerKey(scoped.owner);
     const entry = live.get(key);
-    if (entry === undefined || entry.scoped !== scoped) return Promise.resolve();
+    if (entry === undefined || !entry.leases.delete(scoped) || entry.leases.size > 0)
+      return Promise.resolve();
     live.delete(key);
     return Effect.runPromise(Scope.close(entry.closeable, Exit.void));
   };
@@ -266,14 +285,27 @@ export function createWebServiceContainer(input: {
   const acquired: WebServiceContainer["acquired"] = () =>
     [...live.values()].map(({ scoped }) => scoped);
 
-  const leases = new Map<string, { count: number; controller: AbortController }>();
+  const leases = new Map<
+    string,
+    { count: number; controller: AbortController; scoped?: ScopedWebServices }
+  >();
   const retain: WebServiceContainer["retain"] = (owner) => {
     const key = ownerKey(owner);
     let lease = leases.get(key);
     if (lease === undefined) {
       lease = { count: 0, controller: new AbortController() };
       leases.set(key, lease);
-      void Effect.runPromiseExit(acquire(owner), { signal: lease.controller.signal });
+      const record = lease;
+      void Effect.runPromiseExit(
+        acquire(owner).pipe(
+          Effect.tap((scoped) =>
+            Effect.sync(() => {
+              record.scoped = scoped;
+            }),
+          ),
+        ),
+        { signal: record.controller.signal },
+      );
     }
     const held = lease;
     held.count++;
@@ -284,8 +316,7 @@ export function createWebServiceContainer(input: {
       if (leases.get(key) !== held || --held.count > 0) return;
       leases.delete(key);
       held.controller.abort();
-      const scoped = live.get(key)?.scoped;
-      if (scoped !== undefined) void release(scoped);
+      if (held.scoped !== undefined) void release(held.scoped);
     };
   };
 
@@ -293,7 +324,11 @@ export function createWebServiceContainer(input: {
     disposed = true;
     for (const lease of leases.values()) lease.controller.abort();
     leases.clear();
-    await Promise.all(acquired().map(release));
+    const closeables = [...opening, ...[...live.values()].map((entry) => entry.closeable)];
+    live.clear();
+    await Promise.all(
+      closeables.map((closeable) => Effect.runPromise(Scope.close(closeable, Exit.void))),
+    );
   };
 
   const forOwner = (owner: WebServiceOwner) => live.get(ownerKey(owner))?.scoped;
