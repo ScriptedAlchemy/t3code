@@ -37,7 +37,7 @@ import {
   DELIVERY_FAULT_JOURNAL,
   LOST_START_ACK,
 } from "@t3tools/provider-fixture/conformance-faults";
-import { fixturePreparationRelease, fixtureRelease } from "@t3tools/provider-fixture/release";
+import { fixtureRelease } from "@t3tools/provider-fixture/release";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 import * as Cause from "effect/Cause";
@@ -758,6 +758,9 @@ export const checkProviderFederation = Effect.gen(function* () {
     );
     yield* Console.log(`Independent provider: ${phase.name}; saved account retained.`);
   }
+  const { fixturePreparationRelease } = yield* Effect.promise(
+    () => import("@t3tools/provider-fixture/release"),
+  );
   const preparationArtifact = yield* Effect.acquireRelease(
     Effect.tryPromise({
       try: () => serveFixtureArtifacts(0, "preparation"),
