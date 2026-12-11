@@ -21,7 +21,7 @@ import {
   SecretProviderId,
   UsageDay,
   type UsageSource,
-  type UsageSummary,
+  UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
@@ -53,6 +53,9 @@ import * as AntigravityUsage from "../provider/Drivers/AntigravityUsage.ts";
 import * as ProviderHostLive from "../provider/ProviderHostLive.ts";
 import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
 import { createPreparedProviderInputs } from "../plugins/providerPreparation.ts";
+import { loadProviderPlugins } from "../plugins/providerPlugins.ts";
+import { fixtureUsageRelease } from "@t3tools/provider-fixture/release";
+import * as UsageFixture from "@t3tools/provider-fixture/usage";
 import { totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
 import * as UsageService from "./UsageService.ts";
 import * as MuseSdk from "../../../../packages/provider-muse/src/server/sdk.ts";
@@ -78,6 +81,7 @@ vi.mock("../../../../packages/provider-muse/src/server/sdk.ts", async (importOri
 const encodeUnknownJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeUnknownJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeUnknownJsonString = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeUsageSummary = Schema.decodeSync(UsageSummary);
 
 function claudeLine(
   id: number,
@@ -482,6 +486,84 @@ describe("Codex usage history", () => {
 });
 
 describe("UsageService", () => {
+  it.effect("reads an independent provider with its descriptor and honors withdrawn access", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      yield* TestClock.setTime(CURSOR_NOW);
+      const driver = UsageFixture.UsageFixtureDriver;
+      const instanceId = ProviderInstanceId.make("usageFixture");
+      const instance = {
+        driver: driver.driverKind,
+        enabled: true,
+        usageAccess: "allowed" as const,
+        config: driver.defaultConfig(),
+      };
+      const release = fixtureUsageRelease("https://example.test/mf-manifest.json", "/fixture.json");
+      const catalog = yield* loadProviderPlugins(
+        { format: 1, plugins: [{ enabled: true, release }] },
+        () => Promise.resolve(UsageFixture),
+      );
+      assert.isTrue(catalog.providerPlugins[0]?.available);
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const summary = yield* service.readSummary(WINDOW);
+        const own = summary.buckets.filter((bucket) => bucket.provider === driver.usage.provider);
+        assert.strictEqual(own.length, 1);
+        assert.strictEqual(own[0]?.costUsd, 0.25);
+        assert.strictEqual(own[0]?.totals.outputTokens, 50);
+        assert.deepStrictEqual(
+          summary.providers?.find(({ provider }) => provider === driver.usage.provider),
+          {
+            provider: driver.usage.provider,
+            driverKind: driver.driverKind,
+            displayName: "Federated usage fixture",
+          },
+        );
+        const merged = mergeUsage(
+          [
+            {
+              environmentId: EnvironmentId.make("fixture"),
+              label: "fixture",
+              summary: decodeUsageSummary(summary),
+            },
+          ],
+          summary.contractVersion,
+        );
+        assert.strictEqual(merged.totalTokens, 200);
+
+        const settingsService = yield* ServerSettings.ServerSettingsService;
+        const current = yield* settingsService.getSettings;
+        yield* settingsService.updateSettings({
+          providerInstances: {
+            ...current.providerInstances,
+            [instanceId]: { ...instance, usageAccess: "denied" },
+          },
+        });
+        const denied = yield* service.readSummary(WINDOW);
+        assert.isFalse(denied.buckets.some((bucket) => bucket.provider === driver.usage.provider));
+        assert.isFalse(
+          denied.sources.some((source) => source.fingerprint.provider === driver.usage.provider),
+        );
+        assert.isFalse(
+          denied.accessRequests?.some((request) => request.provider === driver.usage.provider),
+        );
+        yield* service.awaitPersisted;
+      }).pipe(
+        Effect.provideService(ProviderDriverCatalog.ProviderDriverCatalog, catalog),
+        Effect.provide(
+          layerService({
+            prefix: "usage-independent-provider",
+            home,
+            settings: {
+              ...settings,
+              providerInstances: { [instanceId]: instance },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect("counts compressed Codex rollouts across refresh, rewrites, and cache restarts", () =>
     Effect.gen(function* () {
       const { home, settings } = yield* setup;
@@ -2260,7 +2342,7 @@ describe("UsageService", () => {
       }),
   );
 
-  it.effect.each([4, 14])(
+  it.effect.each([4, 14, 18])(
     "upgrades a v%s cache: reparses live Codex usage, keeps deleted rollouts, removes the old file",
     (version) =>
       Effect.gen(function* () {
@@ -2317,6 +2399,7 @@ describe("UsageService", () => {
               files: Record<string, { r: unknown[][]; mr: number; cs: Record<string, unknown> }>;
             };
             for (const [path, file] of Object.entries(document.files)) {
+              if (version >= 18) continue;
               file.r = file.r.map((row) => [
                 ...row.slice(0, 6),
                 path === livePath ? 99 : row[6],
@@ -2359,16 +2442,30 @@ describe("UsageService", () => {
           assert.strictEqual(totalOutputTokens(summary), 30);
           assert.strictEqual(
             summary.buckets.reduce((sum, bucket) => sum + bucket.costUsd, 0),
-            60 + 20 * (version === 4 ? 1 : 2),
+            version === 18 ? 180 : 60 + 20 * (version === 4 ? 1 : 2),
           );
           yield* upgraded.awaitPersisted;
-          assert.strictEqual(SCAN_CACHE_FILE_NAME, "usage-scan-cache-v18.json");
+          assert.strictEqual(SCAN_CACHE_FILE_NAME, "usage-scan-cache-v19.json");
           assert.deepStrictEqual(
             (yield* Effect.promise(() => NodeFSP.readdir(stateDir)))
               .filter((name) => name.startsWith("usage-scan-cache"))
               .toSorted(),
             [SCAN_CACHE_FILE_NAME, `${SCAN_CACHE_FILE_NAME}.active`],
           );
+          if (version === 18) {
+            yield* Effect.promise(() =>
+              NodeFSP.writeFile(
+                legacyPath,
+                encodeUnknownJsonString({ version: 18, models: [], sessions: [], files: {} }),
+              ),
+            );
+            const afterRollback = yield* UsageService.make;
+            assert.deepStrictEqual(
+              (yield* afterRollback.readSummary(WINDOW)).buckets,
+              summary.buckets,
+            );
+            yield* afterRollback.awaitPersisted;
+          }
         }).pipe(
           Effect.provide(
             layerService({
@@ -2563,6 +2660,63 @@ describe("UsageService", () => {
           }),
         ),
       );
+    }),
+  );
+
+  it.effect("preserves deleted transcripts while a usage reader is unavailable", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+      yield* Effect.gen(function* () {
+        const first = yield* UsageService.make;
+        const expected = yield* first.readSummary(WINDOW);
+        yield* first.awaitPersisted;
+        yield* Effect.promise(async () => {
+          await NodeFSP.rm(transcript);
+          const codexTranscript = NodePath.join(home, "codex", "sessions", "added.jsonl");
+          await NodeFSP.mkdir(NodePath.dirname(codexTranscript), { recursive: true });
+          await NodeFSP.writeFile(
+            codexTranscript,
+            [
+              { type: "session_meta", payload: { id: "added" } },
+              { type: "turn_context", payload: { model: "gpt-6-astra" } },
+              {
+                type: "event_msg",
+                timestamp: "2026-08-01T10:00:00Z",
+                payload: {
+                  type: "token_count",
+                  info: { last_token_usage: { input_tokens: 0, output_tokens: 7 } },
+                },
+              },
+            ]
+              .map((line) => encodeUnknownJsonString(line))
+              .join("\n") + "\n",
+          );
+        });
+
+        const catalog = ProviderDriverCatalog.ProviderDriverCatalog.defaultValue();
+        const absent = yield* UsageService.make.pipe(
+          Effect.provideService(ProviderDriverCatalog.ProviderDriverCatalog, {
+            ...catalog,
+            usageDrivers: catalog.usageDrivers.filter(
+              (driver) => driver.usage?.provider !== "claude",
+            ),
+          }),
+        );
+        const withoutReader = yield* absent.readSummary(WINDOW);
+        assert.isFalse(withoutReader.buckets.some((bucket) => bucket.provider === "claude"));
+        assert.strictEqual(totalOutputTokens(withoutReader), 7);
+        yield* absent.awaitPersisted;
+
+        const restored = yield* UsageService.make;
+        const summary = yield* restored.readSummary(WINDOW);
+        assert.deepStrictEqual(
+          summary.buckets.filter((bucket) => bucket.provider === "claude"),
+          expected.buckets,
+        );
+        assert.strictEqual(totalOutputTokens(summary), 12);
+        yield* restored.awaitPersisted;
+      }).pipe(Effect.provide(layerService({ prefix: "usage-reader-absence", home, settings })));
     }),
   );
 
