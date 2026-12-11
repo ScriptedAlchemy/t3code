@@ -5,6 +5,8 @@ import {
   FeatureContextItems,
   FeatureContextRequest,
   FeatureContextItem,
+  FeatureContextTransition,
+  type FeatureContextCoverage,
 } from "@t3tools/plugin-api/feature-context";
 import { FeatureProjectStorage } from "@t3tools/plugin-api/feature-project-storage";
 import {
@@ -83,6 +85,25 @@ export interface ContextDeliveryInput {
   readonly isCurrent: Effect.Effect<boolean>;
   readonly onPrepared?: (deliveryId: string) => void;
 }
+export interface ContextTransitionInput {
+  readonly turn: ContextTurn;
+  readonly coverage: Effect.Effect<Omit<FeatureContextCoverage, "revision"> | undefined>;
+  readonly budgetBytes: number;
+  readonly isCurrent: Effect.Effect<boolean>;
+  readonly isGenerationCurrent: () => boolean;
+}
+export interface ContextSessionTransition {
+  readonly nativeThreadId: string;
+  readonly summary: string;
+  readonly coverage: FeatureContextCoverage;
+  readonly pluginId: string;
+  readonly contributorId: string;
+  readonly releaseId: string;
+  /** Host reads only; must run inside the transaction that persists the handoff. */
+  readonly isCurrent: Effect.Effect<boolean>;
+  /** Pure host lifetime check, including the policy, immediately before SQL COMMIT. */
+  readonly isGenerationCurrent: () => boolean;
+}
 export type ContextDeliveryFailure =
   | ContextPreparationError
   | ContextDeliveryStore.ContextDeliveryError;
@@ -90,6 +111,10 @@ export type ContextDeliveryFailure =
 export class ContextCoordinator extends Context.Service<
   ContextCoordinator,
   {
+    readonly hasSessionTransitions: Effect.Effect<boolean>;
+    readonly prepareSessionTransition: (
+      input: ContextTransitionInput,
+    ) => Effect.Effect<Option.Option<ContextSessionTransition>, ContextPreparationError>;
     readonly checkReplay: (turn: ContextTurn) => Effect.Effect<void, ContextDeliveryFailure>;
     readonly hasContributors: (phase: FeatureContextRequest["phase"]) => Effect.Effect<boolean>;
     readonly deliver: <A, E, R>(
@@ -452,7 +477,130 @@ export const layer = Layer.effect(
         ),
       );
 
+    const prepareSessionTransition = Effect.fn("ContextCoordinator.prepareSessionTransition")(
+      function* (input: ContextTransitionInput) {
+        yield* registry.ready;
+        const nativeThreadId = input.turn.nativeThreadId;
+        if (input.turn.phase !== "start" || nativeThreadId === undefined)
+          return Option.none<ContextSessionTransition>();
+        const request = yield* makeRequest(input.turn);
+        let selected: ContextSessionTransition | undefined;
+        for (const entry of registry.declarations()) {
+          if (entry.declaration.sessionTransition === undefined) continue;
+          const registration = registry.get(entry.pluginId, entry.declaration.localId);
+          const prepare = Effect.gen(function* () {
+            if (
+              registration?.implementation.transition === undefined ||
+              registration.releaseId !== entry.releaseId
+            )
+              return yield* new ContextPreparationError({
+                reason: "unavailable",
+                pluginId: entry.pluginId,
+              });
+            const evidence =
+              registration.evidence?.(request.scope, Effect.sync(registration.isCurrent)) ??
+              unavailableEvidence("undeclared");
+            const workspace = yield* evidence.readWorkspace.pipe(
+              Effect.mapError(
+                () =>
+                  new ContextPreparationError({ reason: "unavailable", pluginId: entry.pluginId }),
+              ),
+            );
+            const range = yield* input.coverage;
+            if (range === undefined) return undefined;
+            const coverage = Object.freeze({ ...range, revision: workspace.revision });
+            const maxSummaryBytes = Math.min(65_536, Math.floor(input.budgetBytes));
+            if (maxSummaryBytes <= 0) return undefined;
+            const reads = new Map<string, ContextDeliveryStore.ContextSourceRevision>();
+            const inconsistent: Collected["inconsistent"] = {
+              value: false,
+              evidenceRevision: workspace.revision,
+            };
+            const proposal = yield* call(
+              registration,
+              request,
+              invoke(
+                registration.implementation.transition.bind(registration.implementation),
+                Object.freeze({ turn: request, coverage, maxSummaryBytes }),
+              ),
+              reads,
+              inconsistent,
+            ).pipe(
+              Effect.flatMap(Schema.decodeEffect(FeatureContextTransition)),
+              Effect.mapError(
+                () =>
+                  new ContextPreparationError({
+                    reason: "invalid-source",
+                    pluginId: entry.pluginId,
+                  }),
+              ),
+            );
+            if (proposal.action === "continue") return undefined;
+            if (
+              canonicalJson(proposal.coverage) !== canonicalJson(coverage) ||
+              byteLength(proposal.summary) > maxSummaryBytes ||
+              inconsistent.value
+            )
+              return yield* new ContextPreparationError({
+                reason: "invalid-source",
+                pluginId: entry.pluginId,
+              });
+            const isGenerationCurrent = () =>
+              registration.isCurrent() && input.isGenerationCurrent();
+            const isCurrent = Effect.gen(function* () {
+              if (!isGenerationCurrent() || !(yield* input.isCurrent)) return false;
+              const sources = yield* deliveries
+                .checkSources([...reads.values()], input.isCurrent)
+                .pipe(Effect.result);
+              if (sources._tag === "Failure" || sources.success.length !== 0) return false;
+              const current = yield* evidence.readWorkspace.pipe(Effect.result);
+              return (
+                current._tag === "Success" &&
+                current.success.revision === coverage.revision &&
+                !current.success.threadDeleted &&
+                !current.success.projectDeleted &&
+                isGenerationCurrent()
+              );
+            });
+            if (!(yield* isCurrent))
+              return yield* new ContextPreparationError({
+                reason: "stale",
+                pluginId: entry.pluginId,
+              });
+            return Object.freeze({
+              summary: proposal.summary,
+              nativeThreadId,
+              coverage,
+              pluginId: registration.pluginId,
+              releaseId: registration.releaseId,
+              contributorId: registration.declaration.localId,
+              isCurrent,
+              isGenerationCurrent,
+            });
+          });
+          const result = yield* Effect.result(prepare);
+          if (result._tag === "Failure") {
+            if (entry.declaration.policy === "required") return yield* result.failure;
+            continue;
+          }
+          if (result.success === undefined) continue;
+          if (selected !== undefined)
+            return yield* new ContextPreparationError({ reason: "invalid-source" });
+          selected = result.success;
+        }
+        return Option.fromUndefinedOr(selected);
+      },
+    );
+
     return ContextCoordinator.of({
+      hasSessionTransitions: registry.ready.pipe(
+        Effect.map(() =>
+          registry
+            .declarations()
+            .some(({ declaration }) => declaration.sessionTransition !== undefined),
+        ),
+      ),
+      prepareSessionTransition,
       checkReplay: Effect.fn("ContextCoordinator.checkReplay")((turn) =>
         makeRequest(turn).pipe(Effect.flatMap(deliveries.assertReplayable)),
       ),

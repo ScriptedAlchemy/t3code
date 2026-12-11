@@ -85,6 +85,7 @@ function source(options: {
   readonly revalidate?: FeatureContextImplementation["revalidate"];
   readonly readDomainSnapshot?: FeatureContextInvocation["Service"]["readDomainSnapshot"];
   readonly evidence?: Source["evidence"];
+  readonly transition?: FeatureContextImplementation["transition"];
 }): Source {
   const declaration: FeatureContextDeclaration = {
     localId: options.localId ?? "context",
@@ -93,6 +94,7 @@ function source(options: {
     policy: options.policy ?? "required",
     maxTokens: options.maxTokens ?? 4_096,
     phases: ["start", "steer"],
+    ...(options.transition === undefined ? {} : { sessionTransition: "1" as const }),
   };
   return {
     pluginId: options.pluginId,
@@ -102,6 +104,7 @@ function source(options: {
     declaration,
     implementation: {
       declaration,
+      ...(options.transition === undefined ? {} : { transition: options.transition }),
       collect:
         options.collect ??
         (() => Effect.succeed(options.items ?? [item("policy", "Use approved policy.")])),
@@ -227,6 +230,79 @@ const classifyFailure = (error: ProviderFailure) =>
   error.kind === "refused" ? ("unsent" as const) : ("uncertain" as const);
 
 describe("coordinated plugin context", () => {
+  it.effect.each(["ready", "wrong-coverage", "changed-source", "oversized"] as const)(
+    "fences native-session transition summaries against canonical coverage: %s",
+    (mode) =>
+      Effect.gen(function* () {
+        let revision = "core:1";
+        let policyCurrent = true;
+        const { coordinator, close } = yield* harness([
+          source({
+            pluginId: "example/summary",
+            evidence: () => ({
+              ...unavailableEvidence("unavailable"),
+              readWorkspace: Effect.sync(() => ({
+                scope,
+                revision,
+                watermark: 1,
+                projectTitle: "Project",
+                threadTitle: "Thread",
+                workspaceRoot: "/project",
+                cwd: "/project",
+                worktreePath: null,
+                branch: null,
+                projectDeleted: false,
+                threadDeleted: false,
+                projectArchived: false,
+                threadArchived: false,
+              })),
+            }),
+            transition: (request) =>
+              Effect.sync(() => {
+                if (mode === "changed-source") revision = "core:2";
+                return {
+                  action: "restart" as const,
+                  coverage: {
+                    ...request.coverage,
+                    throughRunOrdinal: mode === "wrong-coverage" ? 9 : 2,
+                  },
+                  summary:
+                    mode === "oversized" ? "x".repeat(2_000) : "Preserved decisions and work.",
+                };
+              }),
+          }),
+        ]);
+        const result = yield* coordinator
+          .prepareSessionTransition({
+            turn: { ...input().turn, nativeThreadId: "native:before" },
+            coverage: Effect.succeed({ fromRunOrdinal: 1, throughRunOrdinal: 2 }),
+            budgetBytes: 1_024,
+            isCurrent: Effect.succeed(true),
+            isGenerationCurrent: () => policyCurrent,
+          })
+          .pipe(Effect.result);
+        if (mode !== "ready") {
+          expect(result._tag).toBe("Failure");
+          return;
+        }
+        expect(result._tag).toBe("Success");
+        if (result._tag !== "Success" || result.success._tag !== "Some") return;
+        const pin = result.success.value;
+        expect(yield* pin.isCurrent).toBe(true);
+        expect(pin.isGenerationCurrent()).toBe(true);
+        policyCurrent = false;
+        expect(pin.isGenerationCurrent()).toBe(false);
+        expect(yield* pin.isCurrent).toBe(false);
+        policyCurrent = true;
+        revision = "core:2";
+        expect(yield* pin.isCurrent).toBe(false);
+        revision = "core:1";
+        yield* close("example/summary");
+        expect(yield* pin.isCurrent).toBe(false);
+        expect(pin.isGenerationCurrent()).toBe(false);
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("fences canonical evidence again after a later contributor changes the source", () =>
     Effect.gen(function* () {
       let revision = "core:1";

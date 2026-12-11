@@ -591,6 +591,8 @@ it.effect.each([
         Effect.sync(() => void steered.push(input)),
     } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
     const coordinator = ContextCoordinator.ContextCoordinator.of({
+      hasSessionTransitions: Effect.succeed(false),
+      prepareSessionTransition: () => Effect.succeedNone,
       hasContributors: () => Effect.succeed(true),
       checkReplay: () => Effect.void,
       deliver: (input, send) =>
