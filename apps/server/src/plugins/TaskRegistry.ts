@@ -17,6 +17,7 @@ import {
   type PluginTaskEligibility,
   type PluginTaskRequest,
 } from "../orchestration-v2/EffectOutbox.ts";
+import type { ProjectStorageBinding } from "./FeatureProjectStorageStore.ts";
 import type { PinnedDomainRegistration } from "./DomainRegistry.ts";
 
 interface PinnedTaskRegistration extends PluginTaskEligibility {
@@ -26,6 +27,7 @@ interface PinnedTaskRegistration extends PluginTaskEligibility {
     scope: PluginOperationScope,
     isCurrent: Effect.Effect<boolean>,
   ) => FeatureEvidence["Service"];
+  readonly projectStorage?: ProjectStorageBinding;
   readonly handler: FeatureTaskHandler;
   readonly decodePayload: (payload: unknown) => Effect.Effect<unknown, Schema.SchemaError>;
   readonly isCurrent: () => boolean;
@@ -50,6 +52,7 @@ export class TaskRegistry extends Context.Service<
       domain: PinnedDomainRegistration,
       services?: FeatureServices["Service"],
       evidence?: PinnedTaskRegistration["evidence"],
+      projectStorage?: ProjectStorageBinding,
     ) => Effect.Effect<void, TaskRegistryError>;
     readonly awaitAvailable: Effect.Effect<void>;
     readonly notifyAvailable: Effect.Effect<void>;
@@ -85,42 +88,45 @@ const make = Effect.gen(function* () {
           (task) =>
             task.generation === generation && task.isCurrent() && matchesPluginTask(request, task),
         ),
-    register: Effect.fn("TaskRegistry.register")(function* (domain, services, evidence) {
-      const key = keyOf(domain.pluginId, domain.domain.declaration.localId);
-      let live = true;
-      const tasks: ReadonlyArray<PinnedTaskRegistration> = Object.freeze(
-        domain.domain.tasks.map((handler) =>
-          Object.freeze({
-            pluginId: domain.pluginId,
-            domainId: domain.domain.declaration.localId,
-            stateVersion: domain.domain.declaration.stateVersion,
-            generation: domain.generation,
-            policy: Object.freeze(decodePolicy(handler)),
-            domain,
-            ...(services === undefined ? {} : { services }),
-            ...(evidence === undefined ? {} : { evidence }),
-            handler: Object.freeze({ ...handler }),
-            decodePayload: compilePayload(handler),
-            isCurrent: () => live && domain.isCurrent() && registrations.get(key) === tasks,
+    register: Effect.fn("TaskRegistry.register")(
+      function* (domain, services, evidence, projectStorage) {
+        const key = keyOf(domain.pluginId, domain.domain.declaration.localId);
+        let live = true;
+        const tasks: ReadonlyArray<PinnedTaskRegistration> = Object.freeze(
+          domain.domain.tasks.map((handler) =>
+            Object.freeze({
+              pluginId: domain.pluginId,
+              domainId: domain.domain.declaration.localId,
+              stateVersion: domain.domain.declaration.stateVersion,
+              generation: domain.generation,
+              policy: Object.freeze(decodePolicy(handler)),
+              domain,
+              ...(services === undefined ? {} : { services }),
+              ...(evidence === undefined ? {} : { evidence }),
+              ...(projectStorage === undefined ? {} : { projectStorage }),
+              handler: Object.freeze({ ...handler }),
+              decodePayload: compilePayload(handler),
+              isCurrent: () => live && domain.isCurrent() && registrations.get(key) === tasks,
+            }),
+          ),
+        );
+        yield* Scope.addFinalizer(
+          domain.scope,
+          Effect.gen(function* () {
+            live = false;
+            if (registrations.get(key) === tasks) registrations.delete(key);
+            yield* notifyAvailable;
           }),
-        ),
-      );
-      yield* Scope.addFinalizer(
-        domain.scope,
-        Effect.gen(function* () {
-          live = false;
-          if (registrations.get(key) === tasks) registrations.delete(key);
-          yield* notifyAvailable;
-        }),
-      );
-      yield* Effect.suspend(() => {
-        if (!live) return Effect.fail(new TaskRegistryError({ reason: "closed" }));
-        if (registrations.has(key))
-          return Effect.fail(new TaskRegistryError({ reason: "duplicate" }));
-        registrations.set(key, tasks);
-        return notifyAvailable;
-      });
-    }),
+        );
+        yield* Effect.suspend(() => {
+          if (!live) return Effect.fail(new TaskRegistryError({ reason: "closed" }));
+          if (registrations.has(key))
+            return Effect.fail(new TaskRegistryError({ reason: "duplicate" }));
+          registrations.set(key, tasks);
+          return notifyAvailable;
+        });
+      },
+    ),
     awaitAvailable: Queue.take(changes),
     notifyAvailable,
   });

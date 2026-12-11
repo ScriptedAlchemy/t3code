@@ -19,6 +19,8 @@ import * as Struct from "effect/Struct";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 
+import { EVENT_LOG_PRUNED_THROUGH } from "../persistence/OrchestrationEventStore.ts";
+import type { ProjectStorageSource } from "./FeatureProjectStorageStore.ts";
 import { canonicalJson, stableId } from "./DomainPlanner.ts";
 
 export const ContextPlanEntry = Schema.Struct({
@@ -45,7 +47,7 @@ export interface ContextDelivery {
   readonly planDigest: string;
   readonly status: DeliveryStatus;
 }
-export interface ContextSourceRevision {
+interface ContextDomainSourceRevision {
   readonly pluginId: string;
   readonly domainId: string;
   readonly threadId: string;
@@ -53,6 +55,28 @@ export interface ContextSourceRevision {
   readonly revision: number;
   readonly relations: ReadonlyArray<{ readonly localId: string; readonly targetThreadId: string }>;
 }
+interface ContextEvidenceSourceRevision {
+  readonly pluginId: string;
+  readonly scope: PluginOperationScope;
+  readonly revision: string;
+}
+export type ContextSourceRevision =
+  | ContextDomainSourceRevision
+  | ProjectStorageSource
+  | ContextEvidenceSourceRevision;
+export const contextSourceKey = (source: ContextSourceRevision) =>
+  "scope" in source
+    ? JSON.stringify([
+        "evidence",
+        source.pluginId,
+        source.scope.environmentId,
+        source.scope.projectId,
+        source.scope.threadId,
+      ])
+    : "collectionId" in source
+      ? JSON.stringify(["project", source.pluginId, source.projectId, source.collectionId])
+      : JSON.stringify(["domain", source.pluginId, source.threadId, source.domainId]);
+
 export class ContextDeliveryError extends Schema.TaggedError<
   ContextDeliveryError,
   { readonly brand: unique symbol }
@@ -575,6 +599,37 @@ export const layer = Layer.effect(
           if (!(yield* isCurrent)) return yield* new ContextDeliveryError({ reason: "stale" });
           const changed: ContextSourceRevision[] = [];
           for (const source of sources) {
+            if ("scope" in source) {
+              const [row] = yield* sql<{ revision: number; available: number }>`
+                SELECT MAX(
+                  COALESCE((SELECT MAX(sequence) FROM orchestration_events
+                    WHERE aggregate_kind = 'project' AND stream_id = ${source.scope.projectId}), 0),
+                  COALESCE((SELECT MAX(sequence) FROM orchestration_events
+                    WHERE aggregate_kind = 'thread' AND application_event_version = 2
+                      AND stream_id = ${source.scope.threadId}), 0),
+                  COALESCE((SELECT last_sequence FROM orchestration_v2_projection_metadata
+                    WHERE projection_name = ${EVENT_LOG_PRUNED_THROUGH}), 0)
+                ) AS revision,
+                EXISTS(SELECT 1 FROM projection_projects AS project
+                  JOIN orchestration_v2_projection_threads AS thread ON thread.project_id = project.project_id
+                  WHERE project.project_id = ${source.scope.projectId} AND thread.thread_id = ${source.scope.threadId}
+                    AND project.deleted_at IS NULL AND thread.deleted_at IS NULL) AS available
+              `;
+              if (row?.available !== 1 || `core:${row.revision}` !== source.revision)
+                changed.push(source);
+              continue;
+            }
+            if ("collectionId" in source) {
+              const [row] = yield* sql<{
+                revision: number | null;
+              }>`SELECT collection.revision FROM projection_projects AS project
+                LEFT JOIN plugin_project_collections AS collection ON collection.project_id = project.project_id
+                  AND collection.plugin_id = ${source.pluginId} AND collection.collection_id = ${source.collectionId}
+                WHERE project.project_id = ${source.projectId} AND project.deleted_at IS NULL`;
+              if (row === undefined || (row.revision ?? 0) !== source.revision)
+                changed.push(source);
+              continue;
+            }
             const rows = yield* sql<{ revision: number; state_version: number }>`
             SELECT revision, state_version FROM plugin_domain_aggregates
             WHERE plugin_id = ${source.pluginId} AND domain_id = ${source.domainId} AND thread_id = ${source.threadId}`;

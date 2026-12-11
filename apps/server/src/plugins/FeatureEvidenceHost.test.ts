@@ -20,6 +20,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -28,6 +29,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
+import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 
 const scope = {
   environmentId: EnvironmentId.make("evidence-environment"),
@@ -93,8 +95,9 @@ const stores = Layer.mergeAll(
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
   OrchestrationEventStore.layer,
 ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
-const layer = FeatureEvidenceHost.layer.pipe(
+const layer = Layer.merge(FeatureEvidenceHost.layer, ContextDeliveryStore.layer).pipe(
   Layer.provideMerge(stores),
+  Layer.provide(SecureRandom.layerWebCrypto),
   Layer.provide(
     Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
       getEnvironmentId: Effect.succeed(scope.environmentId),
@@ -150,6 +153,44 @@ const seed = Effect.gen(function* () {
 });
 
 describe("scope-bound canonical feature evidence", () => {
+  it.effect(
+    "fences canonical revisions, pruning and deletion in the final context transaction",
+    () =>
+      Effect.gen(function* () {
+        yield* seed;
+        const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+        const deliveries = yield* ContextDeliveryStore.ContextDeliveryStore;
+        const sql = yield* SqlClient.SqlClient;
+        const evidence = host.bind({ scope, isCurrent: Effect.succeed(true) });
+        const first = yield* evidence.readWorkspace;
+        const source = { pluginId: "example/evidence", scope, revision: first.revision };
+        expect(yield* deliveries.checkSources([source])).toEqual([]);
+        yield* commit([
+          {
+            ...event("changed-message", {
+              type: "message.updated",
+              payload: message("message:changed", "Canonical edit."),
+            }),
+            type: "message.updated",
+            payload: message("message:changed", "Canonical edit."),
+          },
+        ]);
+        expect(yield* deliveries.checkSources([source])).toEqual([source]);
+        const current = { ...source, revision: (yield* evidence.readWorkspace).revision };
+        expect(yield* deliveries.checkSources([current])).toEqual([]);
+        yield* sql`INSERT INTO orchestration_v2_projection_metadata (projection_name, schema_version, last_sequence, updated_at)
+        VALUES (${OrchestrationEventStore.EVENT_LOG_PRUNED_THROUGH}, 1, 500, '2026-12-01T00:00:00.000Z')
+        ON CONFLICT (projection_name) DO UPDATE SET last_sequence = excluded.last_sequence`;
+        expect(yield* deliveries.checkSources([current])).toEqual([current]);
+        const pruned = { ...source, revision: (yield* evidence.readWorkspace).revision };
+        expect(pruned.revision).toBe("core:500");
+        expect(yield* deliveries.checkSources([pruned])).toEqual([]);
+        yield* sql`UPDATE projection_projects SET deleted_at = '2026-12-01T00:00:00.000Z'
+        WHERE project_id = ${scope.projectId}`;
+        expect(yield* deliveries.checkSources([pruned])).toEqual([pruned]);
+      }).pipe(Effect.provide(layer)),
+  );
+
   it.effect(
     "pages exact persisted sources and refuses mixed revisions, foreign ids and escaped cursors",
     () =>

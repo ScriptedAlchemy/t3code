@@ -15,6 +15,8 @@ import type { FeatureEvidence } from "./featureEvidence.ts";
 
 import type { FeatureDomainSnapshot } from "./featureDomain.ts";
 import type { FeatureDomainReadError } from "./featureServer.ts";
+import type { FeatureProjectStorage } from "./featureProjectStorage.ts";
+import type { FeatureServiceInvocation, FeatureServices } from "./featureServices.ts";
 
 export const FeatureContextPhase = Schema.Literals(["start", "steer"]);
 export const FeatureContextDeclaration = Schema.Struct({
@@ -180,13 +182,27 @@ export interface FeatureContextImplementation {
   ) => Effect.Effect<
     ReadonlyArray<FeatureContextItem>,
     unknown,
-    FeatureContextInvocation | FeatureEvidence | Scope.Scope
+    | FeatureContextInvocation
+    | FeatureEvidence
+    | FeatureProjectStorage
+    | FeatureServiceInvocation
+    | FeatureServices
+    | Scope.Scope
   >;
   /** A false result invalidates this contributor's entire selected snapshot. */
   readonly revalidate: (
     request: FeatureContextRequest,
     items: ReadonlyArray<FeatureContextItem>,
-  ) => Effect.Effect<boolean, unknown, FeatureContextInvocation | FeatureEvidence | Scope.Scope>;
+  ) => Effect.Effect<
+    boolean,
+    unknown,
+    | FeatureContextInvocation
+    | FeatureEvidence
+    | FeatureProjectStorage
+    | FeatureServiceInvocation
+    | FeatureServices
+    | Scope.Scope
+  >;
 }
 
 const Implementation = Schema.Struct({

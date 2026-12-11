@@ -2282,6 +2282,30 @@ const layerBase: Layer.Layer<
               });
             }
           }
+          if (input.projectWrites !== undefined) {
+            yield* input.projectWrites.pipe(
+              Effect.mapError(
+                (cause) =>
+                  new DomainStore.DomainError({
+                    operation: "project-writes",
+                    reason:
+                      cause.reason === "conflict"
+                        ? "conflict"
+                        : cause.reason === "stale"
+                          ? "stale"
+                          : cause.reason === "replay-conflict"
+                            ? "command-conflict"
+                            : cause.reason === "unavailable"
+                              ? "invalid-scope"
+                              : cause.reason === "incompatible" ||
+                                  cause.reason === "migration-history"
+                                ? "incompatible"
+                                : "storage",
+                    cause,
+                  }),
+              ),
+            );
+          }
           const normalized = yield* normalizeEvents(input.events);
           const events = yield* eventStore.append({
             commandId: CommandId.make(input.write.commandId),
