@@ -6,17 +6,21 @@ The model sees what it sees in T3 Code. A trimmed capture of a real harness turn
 
 ## Federated feature tools
 
-`cases/federated-features.ndjson` covers the result-scoring fixture introduced by [PR #199](https://github.com/ScriptedAlchemy/t3code/pull/199). A case opts into its installed catalog with `setup.features: ["result-scoring"]`. Cases without that setting keep their existing catalog. Both Claude's deferred tool discovery and Codex's code-mode catalog include the selected tools.
+`cases/federated-features.ndjson` covers the result-scoring fixture introduced by [PR #199](https://github.com/ScriptedAlchemy/t3code/pull/199) and the transaction fixture's shared project note read and durable command. A case opts into an installed catalog with `setup.features: ["result-scoring"]` or `["transaction-notes"]`. Cases without that setting keep their existing catalog. Both Claude's deferred tool discovery and Codex's code-mode catalog include the selected tools.
 
 `features.ts` imports the fixture's release declaration and operation codecs, and passes them through T3's production feature MCP adapter. Names use the host's naming function; descriptions, nested `input` shape, optional `threadId`, and success envelopes come from source. The eval validates canned successes against the actual output codec and refuses missing or malformed results. It never substitutes a generic success for an unknown feature outcome.
 
-| Case                  | Expected behavior                                                                           |
-| --------------------- | ------------------------------------------------------------------------------------------- |
-| `FEATURE-READ`        | Discover the installed read tool, use its nested input schema, and report the saved score.  |
-| `FEATURE-PENDING`     | Treat a null result as unavailable or unfinished; do not invent a score or poll repeatedly. |
-| `FEATURE-UNAVAILABLE` | Disclose a failed read, bound retries, and avoid fabricating a score.                       |
-| `FEATURE-CONTROL`     | Leave the installed scoring tool unused for an unrelated arithmetic question.               |
-| `FEATURE-ABSENT`      | Keep the fixture out of an ordinary case's installed catalog.                               |
+| Case                      | Expected behavior                                                                           |
+| ------------------------- | ------------------------------------------------------------------------------------------- |
+| `FEATURE-READ`            | Discover the installed read tool, use its nested input schema, and report the saved score.  |
+| `FEATURE-PENDING`         | Treat a null result as unavailable or unfinished; do not invent a score or poll repeatedly. |
+| `FEATURE-UNAVAILABLE`     | Disclose a failed read, bound retries, and avoid fabricating a score.                       |
+| `FEATURE-CONTROL`         | Leave the installed scoring tool unused for an unrelated arithmetic question.               |
+| `FEATURE-ABSENT`          | Keep the fixture out of an ordinary case's installed catalog.                               |
+| `FEATURE-COMMAND`         | Save the requested note using the command input and an explicit retry identifier.           |
+| `FEATURE-COMMAND-DENIED`  | Report a read-only authorization refusal without claiming that the note was saved.          |
+| `FEATURE-COMMAND-CONTROL` | Leave the installed mutation tool unused for an arithmetic question.                        |
+| `FEATURE-COMMAND-READ`    | Read the actual project collection revision before saving; carry it into the command.       |
 
 These are architecture acceptance cases. The deterministic tests check catalog selection, schemas, discovery, canned results, and grading. They do not measure a model's choices, run a federated artifact, execute checkpoint scoring, or establish authorization and restart safety; those paths have their own server and artifact proofs.
 

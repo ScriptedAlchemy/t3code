@@ -49,6 +49,8 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as TestClock from "effect/testing/TestClock";
 import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as Context from "effect/Context";
+import { McpSchema, McpServer } from "effect/ai";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
@@ -60,6 +62,9 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ThreadViewers from "../orchestration-v2/ThreadViewers.ts";
 import * as TurnItemPositionStore from "../orchestration-v2/TurnItemPositionStore.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
+import * as McpHttpServer from "../mcp/McpHttpServer.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as DomainCommit from "./DomainCommit.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
@@ -260,6 +265,9 @@ function testLayer(
     readonly wrapStore?: (
       store: DomainStore.DomainStore["Service"],
     ) => DomainStore.DomainStore["Service"];
+    readonly wrapSink?: (
+      sink: EventSink.EventSinkV2["Service"],
+    ) => EventSink.EventSinkV2["Service"];
   } = {},
 ) {
   const database =
@@ -293,7 +301,13 @@ function testLayer(
   const infrastructure = Layer.mergeAll(
     stores,
     FeatureProjectStorageStore.layer.pipe(Layer.provide(stores)),
-    EventSink.layerFromStoresWithDomains.pipe(Layer.provide(stores)),
+    (options.wrapSink === undefined
+      ? EventSink.layerFromStoresWithDomains
+      : Layer.effect(
+          EventSink.EventSinkV2,
+          Effect.map(EventSink.EventSinkV2, options.wrapSink),
+        ).pipe(Layer.provide(EventSink.layerFromStoresWithDomains))
+    ).pipe(Layer.provide(stores)),
     DomainRegistry.layer,
     TaskRegistry.layer,
     Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
@@ -557,6 +571,345 @@ describe("domain command transactions", () => {
         ),
         Effect.scoped,
       ),
+  );
+  it.effect(
+    "authorizes command tools, fences data-only plans, and replays only the caller's receipt",
+    () => {
+      let pauseCommit:
+        | { readonly entered: Deferred.Deferred<void>; readonly resume: Deferred.Deferred<void> }
+        | undefined;
+      return Effect.gen(function* () {
+        yield* seedThreads;
+        const projections = yield* ProjectionStore.ProjectionStoreV2;
+        const commits = yield* DomainCommit.DomainCommit;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const sink = yield* EventSink.EventSinkV2;
+        let decisions = 0;
+        const original = domain();
+        const notes = {
+          localId: "tool-notes",
+          schemaVersion: 1,
+          minimumReaderVersion: 1,
+          migrations: [],
+        } as const;
+        const implementation: FeatureDomainImplementation = {
+          ...original,
+          commands: [
+            defineFeatureDomainCommand({
+              localId: "record",
+              version: "1",
+              input: Schema.Struct({
+                amount: Schema.NumberFromString,
+                effect: Schema.optionalKey(Schema.Literals(["intent", "task"])),
+                projectRevision: Schema.optionalKey(Schema.Int),
+              }),
+              output: Schema.Struct({ count: Schema.Number, actor: Schema.String }),
+              error: Schema.Never,
+              decide: ({ command, snapshot, principal }) => {
+                decisions++;
+                const count = decodeCounter(snapshot.state).count + command.amount;
+                return Result.succeed({
+                  state: { count },
+                  events: [{ localId: "recorded", version: 1, payload: { count } }],
+                  intents:
+                    command.effect === "intent"
+                      ? [{ type: "notice.publish", text: "Recorded" }]
+                      : [],
+                  jobs:
+                    command.effect === "task"
+                      ? [
+                          {
+                            localId: taskDeclaration.localId,
+                            version: taskDeclaration.version,
+                            key: "recorded",
+                            serializationKey: "counter",
+                            payload: { text: "Recorded" },
+                          },
+                        ]
+                      : [],
+                  result: { count, actor: principal!.sessionId },
+                  ...(command.projectRevision === undefined
+                    ? {}
+                    : {
+                        projectWrites: [
+                          {
+                            collectionId: notes.localId,
+                            mutationId: "save",
+                            expectedRevision: command.projectRevision,
+                            changes: [{ type: "put" as const, key: "current", value: { count } }],
+                          },
+                        ],
+                      }),
+                });
+              },
+            }),
+          ],
+        };
+        const selected: FeaturePluginRelease = {
+          format: 24,
+          pluginId,
+          releaseId: "domain-v1",
+          ...featureHostCompatibility,
+          operations: [],
+          contributions: [],
+          domains: [implementation.declaration],
+          projectStorage: [notes],
+          tools: (["data", "host"] as const).map((effects) => ({
+            localId: effects,
+            access: "command",
+            domainId,
+            commandId: "record",
+            commandVersion: "1",
+            effects,
+            title: "Record count",
+            description: "Record the supplied count.",
+          })) as NonNullable<FeaturePluginRelease["tools"]>,
+          artifacts: {
+            node: { entry: "https://example.test/mf-manifest.json", expose: "./feature" },
+          },
+        };
+        const runtimeLayer = FeatureRuntime.layerFromSelectionWithDomains(
+          { format: 1, plugins: [{ enabled: true, release: selected }] },
+          async () => ({
+            featurePlugin: {
+              ...selected,
+              target: "node",
+              activate: Effect.succeed([]),
+              domains: [implementation],
+              projectStorage: [{ declaration: notes, schema: Counter, migrations: [] }],
+            },
+          }),
+        ).pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              SecureRandom.layerWebCrypto,
+              Layer.mock(FeatureStateStore.FeatureStateStore)({ reserve: () => Effect.void }),
+            ),
+          ),
+        );
+        yield* Effect.gen(function* () {
+          const runtime = yield* FeatureRuntime.FeatureRuntime;
+          expect(runtime.tools).toHaveLength(2);
+          const dataTool = runtime.tools.find((tool) => tool.declaration.localId === "data")!;
+          const hostTool = runtime.tools.find((tool) => tool.declaration.localId === "host")!;
+          const mcp = yield* Layer.build(
+            McpHttpServer.layerFeatureToolkit.pipe(
+              McpHttpServer.withFeatureRuntime,
+              Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+              Layer.provide(SecureRandom.layerWebCrypto),
+              Layer.provide(
+                Layer.mock(ThreadManagement.ThreadManagementService)({
+                  getThreadShell: (id) => projections.getThreadShell(id).pipe(Effect.orDie),
+                }),
+              ),
+            ),
+          );
+          const server = Context.get(mcp, McpServer.McpServer);
+          const caller: McpInvocationContext.McpInvocationScope = {
+            environmentId,
+            capabilities: new Set(["orchestration"]),
+            issuedAt: 0,
+            requestNamespace: "command-tools",
+            thread: undefined,
+            client: { sessionId: "client:first", label: "Commands", access: "approval-required" },
+          };
+          const client = McpSchema.McpServerClient.of({
+            clientId: 1,
+            protocolVersion: "2025-06-18",
+            clientCapabilities: {},
+            clientInfo: { name: "command-tools", version: "1" },
+            initializePayload: {
+              protocolVersion: "2025-06-18",
+              capabilities: {},
+              clientInfo: { name: "command-tools", version: "1" },
+            },
+            getClient: Effect.die("The command tool does not request client work"),
+          });
+          const call = (
+            arguments_: Record<string, unknown>,
+            invocation = caller,
+            name = dataTool.name,
+          ) =>
+            server
+              .callTool({
+                name,
+                arguments: {
+                  threadId,
+                  commandId: "remember-once",
+                  input: { amount: "1" },
+                  ...arguments_,
+                },
+              })
+              .pipe(
+                Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
+                Effect.provideService(McpSchema.McpServerClient, client),
+              );
+          const body = (result: McpSchema.CallToolResult) => {
+            const content = result.content[0];
+            if (content?.type !== "text") throw new Error("Expected a command result");
+            return JSON.parse(content.text);
+          };
+          const denied = yield* call(
+            {},
+            { ...caller, client: { ...caller.client!, access: "read-only" } },
+          );
+          expect(denied.isError).toBe(true);
+          expect(decisions).toBe(0);
+          expect((yield* call({}, { ...caller, capabilities: new Set() })).isError).toBe(true);
+          expect(
+            (yield* call({}, { ...caller, client: { ...caller.client!, linked: true } })).isError,
+          ).toBe(true);
+          const first = yield* call({});
+          expect(first.isError).not.toBe(true);
+          expect(body(first)).toMatchObject({
+            commandId: "remember-once",
+            replayed: false,
+            revision: 1,
+            value: { count: 1, actor: "client:first" },
+          });
+          expect(body(yield* call({}))).toMatchObject({
+            replayed: true,
+            revision: 1,
+            value: { count: 1 },
+          });
+          expect(decisions).toBe(1);
+          expect(body(yield* call({ input: { amount: "2" } }))).toMatchObject({
+            code: "command-conflict",
+          });
+          expect(body(yield* call({ commandId: "stale", expectedRevision: 0 }))).toMatchObject({
+            code: "conflict",
+          });
+          for (const effect of ["intent", "task"]) {
+            expect(
+              body(yield* call({ commandId: effect, input: { amount: "1", effect } })),
+            ).toMatchObject({ code: "forbidden" });
+          }
+          expect((yield* commits.snapshot({ pluginId, domainId, scope })).state).toEqual({
+            count: 1,
+          });
+          expect(
+            yield* outbox.listByCommandId(
+              CommandId.make(
+                DomainPlanner.stableId(
+                  "mcp",
+                  caller.client!.sessionId,
+                  dataTool.name,
+                  "data",
+                  "task",
+                ),
+              ),
+            ),
+          ).toHaveLength(0);
+          const other = { ...caller, client: { ...caller.client!, sessionId: "client:second" } };
+          expect(body(yield* call({}, other))).toMatchObject({
+            replayed: false,
+            revision: 2,
+            value: { count: 2, actor: "client:second" },
+          });
+          const beforeHost = decisions;
+          expect(
+            (yield* call({ input: { amount: "1", effect: "intent" } }, caller, hostTool.name))
+              .isError,
+          ).toBe(true);
+          expect(decisions).toBe(beforeHost);
+          const owner = {
+            ...caller,
+            client: { ...caller.client!, access: "full-access" as const },
+          };
+          expect(
+            body(yield* call({ input: { amount: "1", effect: "intent" } }, owner, hostTool.name)),
+          ).toMatchObject({ revision: 3, replayed: false });
+          expect(
+            (yield* projections.getThreadRecords(threadId, ["turnItems"])).turnItems,
+          ).toMatchObject([{ type: "system_notice", message: "Recorded" }]);
+          const entered = yield* Deferred.make<void>();
+          const resume = yield* Deferred.make<void>();
+          pauseCommit = { entered, resume };
+          const beforePromotion = decisions;
+          const racing = yield* call({
+            commandId: "promoted-race",
+            input: { amount: "1", projectRevision: 0 },
+          }).pipe(Effect.forkScoped);
+          yield* Deferred.await(entered);
+          const current = yield* projections.findThread(threadId);
+          yield* sink.write({
+            events: [
+              {
+                id: EventId.make("command-tool-mode-change"),
+                type: "thread.runtime-mode-updated",
+                threadId,
+                occurredAt: now,
+                payload: { ...current!, runtimeMode: "full-access" },
+              },
+            ],
+          });
+          yield* Deferred.succeed(resume, undefined);
+          expect(body(yield* Fiber.join(racing))).toMatchObject({
+            code: "runtime_mode_escalation_denied",
+          });
+          expect(decisions).toBe(beforePromotion + 2);
+          expect(yield* commits.snapshot({ pluginId, domainId, scope })).toMatchObject({
+            revision: 3,
+            state: { count: 3 },
+          });
+          const store = yield* DomainStore.DomainStore;
+          expect(
+            yield* store.receipt(
+              pluginId,
+              domainId,
+              DomainPlanner.stableId(
+                "mcp",
+                caller.client!.sessionId,
+                dataTool.name,
+                "data",
+                "promoted-race",
+              ),
+            ),
+          ).toBeNull();
+          const sql = yield* SqlClient.SqlClient;
+          expect(yield* sql`SELECT * FROM plugin_project_records`).toHaveLength(0);
+          expect(yield* sql`SELECT * FROM plugin_project_commits`).toHaveLength(0);
+          const beforeCeiling = decisions;
+          const cappedOwner = { ...caller, runtimeModeCeiling: "approval-required" as const };
+          expect(
+            body(yield* call({ commandId: "above-ceiling" }, cappedOwner, hostTool.name)),
+          ).toMatchObject({ code: "runtime_mode_escalation_denied" });
+          expect(decisions).toBe(beforeCeiling);
+          expect(
+            yield* runtime
+              .invokeTool(
+                {
+                  name: dataTool.name,
+                  environmentId,
+                  threadId,
+                  requestId: "read-command",
+                  input: {},
+                },
+                principal,
+              )
+              .pipe(Effect.flip),
+          ).toMatchObject({ code: "forbidden" });
+        }).pipe(Effect.provide(runtimeLayer));
+      }).pipe(
+        Effect.provide(
+          testLayer({
+            wrapSink: (sink) => ({
+              ...sink,
+              commitFeatureCommand: Effect.fn("CommandToolsTest.commit")(function* (input) {
+                const pause = pauseCommit;
+                pauseCommit = undefined;
+                if (pause !== undefined) {
+                  yield* Deferred.succeed(pause.entered, undefined);
+                  yield* Deferred.await(pause.resume);
+                }
+                return yield* sink.commitFeatureCommand(input);
+              }),
+            }),
+          }),
+        ),
+        Effect.scoped,
+      );
+    },
   );
   it.effect(
     "rejects malformed plans and commits the submitted plan despite later plugin mutation",

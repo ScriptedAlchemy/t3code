@@ -59,6 +59,7 @@ import * as RpcAuthorization from "../auth/RpcAuthorization.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import migrateFeatureState from "../persistence/Migrations/134_FeaturePluginState.ts";
 import migrateFeatureDomains from "../persistence/Migrations/135_FeatureDomainTransactions.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
@@ -66,6 +67,7 @@ import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 import * as FeatureSubscriptions from "./FeatureSubscriptions.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
+import * as DomainCommit from "./DomainCommit.ts";
 import * as DomainStore from "./DomainStore.ts";
 import * as FinalizationContributions from "./FinalizationContributions.ts";
 import * as TaskRegistry from "./TaskRegistry.ts";
@@ -1154,6 +1156,8 @@ describe("feature activation and operations", () => {
             Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
             Layer.provide(Layer.succeed(FeatureRuntime, runtime)),
             Layer.provide(SecureRandom.layerWebCrypto),
+            Layer.provide(Layer.mock(DomainCommit.DomainCommit)({})),
+            Layer.provide(Layer.mock(ThreadManagement.ThreadManagementService)({})),
           ),
         );
         const server = Context.get(mcp, McpServer.McpServer);

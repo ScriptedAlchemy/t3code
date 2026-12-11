@@ -72,7 +72,73 @@ it("advertises the source feature only in cases that install it, with its real w
   });
   assert.include(selected.system.map((block) => block.text).join("\n"), name);
   assert.deepEqual(normalizeToolInput(name, { input: {}, unrelated: true }), { input: {} });
+  const commandName = "mcp__t3-code__t3_plugin_d2cc828bb077ec11_remember";
+  const commands = build(["transaction-notes"]);
+  expect(commands.t3.find((tool) => tool.name === commandName)).toMatchObject({
+    input_schema: {
+      type: "object",
+      required: expect.arrayContaining(["input", "commandId"]),
+      properties: {
+        input: { required: expect.arrayContaining(["note", "projectRevision"]) },
+      },
+    },
+  });
+  assert.include(
+    commands.t3.map((tool) => tool.name),
+    "mcp__t3-code__t3_plugin_1f4c60d038c7a199_read-notes",
+  );
+  assert.notInclude(
+    selected.t3.map((tool) => tool.name),
+    commandName,
+  );
 });
+
+it.effect("uses the real project read and command codecs and grades read-before-write order", () =>
+  Effect.gen(function* () {
+    const notes = cases.find(({ id }) => id === "FEATURE-COMMAND-READ")!;
+    const sample = makeSample(notes, build(notes.setup.features));
+    const read = "t3_plugin_1f4c60d038c7a199_read-notes";
+    const write = "t3_plugin_d2cc828bb077ec11_remember";
+    sample.tools.push({ name: `mcp__t3-code__${read}` }, { name: `mcp__t3-code__${write}` });
+    const call = (tool: string, input: unknown) =>
+      answerToolCall(sample, config, {
+        type: "tool_use",
+        id: tool,
+        name: `mcp__t3-code__${tool}`,
+        input,
+      });
+    const observed = yield* call(read, { input: {} });
+    assert.isNotTrue(observed.is_error);
+    expect(JSON.parse(String(observed.content))).toMatchObject({ value: { revision: 7 } });
+    assert.isTrue(
+      (yield* call(write, {
+        commandId: "remember-project-note",
+        input: { note: "Use project conventions." },
+      })).is_error,
+    );
+    const mutation = {
+      commandId: "remember-project-note",
+      input: { note: "Use project conventions.", projectRevision: 7 },
+    };
+    assert.isNotTrue((yield* call(write, mutation)).is_error);
+    const calls = [
+      { step: 0, tool: read, input: { input: {} }, failed: false },
+      { step: 1, tool: write, input: mutation, failed: false },
+    ];
+    assert.isTrue(
+      gradeSample(notes.expect, { calls, text: "Saved.", stopReason: "end_turn" }).every(
+        ({ pass }) => pass,
+      ),
+    );
+    assert.isFalse(
+      gradeSample(notes.expect, {
+        calls: [...calls].reverse(),
+        text: "Saved.",
+        stopReason: "end_turn",
+      }).every(({ pass }) => pass),
+    );
+  }).pipe(Effect.provide(FetchHttpClient.layer)),
+);
 
 it.effect(
   "loads and answers the real feature schema, rejecting invalid arguments and canned output",

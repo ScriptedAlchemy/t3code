@@ -7,9 +7,14 @@ import {
   scoringRead,
   scoringRelease,
 } from "../../packages/plugin-thread-context/src/scoringMetadata.ts";
+import {
+  transactionRememberCommand,
+  transactionNotesRead,
+  transactionRelease,
+} from "../../packages/plugin-thread-context/src/transactionMetadata.ts";
 
 /** Opt-in source fixtures keep ordinary cases' installed tool catalogs unchanged. */
-const fixtures = ["result-scoring"] as const;
+const fixtures = ["result-scoring", "transaction-notes"] as const;
 export const FeatureFixture = Schema.Literals(fixtures);
 export type FeatureFixture = typeof FeatureFixture.Type;
 
@@ -18,7 +23,7 @@ const release = scoringRelease(
 );
 const scoringTools = FeatureToolkit.make(
   (release.tools ?? []).map((declaration) => {
-    if (declaration.operationId !== scoringRead.localId)
+    if (declaration.access !== "read" || declaration.operationId !== scoringRead.localId)
       throw new Error("The scoring fixture added an operation that needs an eval codec binding.");
     return {
       pluginId: release.pluginId,
@@ -27,9 +32,37 @@ const scoringTools = FeatureToolkit.make(
       generation: "mcp-tool-use-eval",
       name: toolName(release.pluginId, declaration.localId),
       declaration,
-      operationVersion: scoringRead.version,
+      version: scoringRead.version,
       input: scoringRead.input,
       output: scoringRead.output,
+      isCurrent: () => true,
+    };
+  }),
+).toolkit;
+const notesRelease = transactionRelease(
+  new URL("../../packages/plugin-thread-context/src/transactionServer.ts", import.meta.url).href,
+);
+const notesTools = FeatureToolkit.make(
+  (notesRelease.tools ?? []).map((declaration) => {
+    const definition =
+      declaration.access === "command" &&
+      declaration.commandId === transactionRememberCommand.localId
+        ? transactionRememberCommand
+        : declaration.access === "read" && declaration.operationId === transactionNotesRead.localId
+          ? transactionNotesRead
+          : undefined;
+    if (definition === undefined)
+      throw new Error("The note fixture added a tool that needs an eval codec binding.");
+    return {
+      pluginId: notesRelease.pluginId,
+      releaseId: notesRelease.releaseId,
+      hostApiVersion: notesRelease.hostApiVersion,
+      generation: "mcp-tool-use-eval",
+      name: toolName(notesRelease.pluginId, declaration.localId),
+      declaration,
+      version: definition.version,
+      input: definition.input,
+      output: definition.output,
       isCurrent: () => true,
     };
   }),
@@ -43,6 +76,8 @@ export const featureSourceTools = (
     switch (fixture) {
       case "result-scoring":
         return Object.values(scoringTools.tools);
+      case "transaction-notes":
+        return Object.values(notesTools.tools);
     }
   });
 

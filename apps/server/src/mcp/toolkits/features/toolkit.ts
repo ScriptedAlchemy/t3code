@@ -1,6 +1,11 @@
 import {
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  CommandId,
   OrchestratorMcpFailure,
+  PluginCommandError,
+  PluginCommandInput,
+  PluginCommandResult,
   PluginOperationError,
   PluginOperationResult,
   ThreadId,
@@ -11,6 +16,8 @@ import * as Schema from "effect/Schema";
 import { McpSchema, Tool, Toolkit } from "effect/ai";
 
 import * as FeatureRuntime from "../../../plugins/FeatureRuntime.ts";
+import * as DomainCommit from "../../../plugins/DomainCommit.ts";
+import * as ThreadManagement from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 
@@ -26,7 +33,11 @@ export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>)
   const readImageResult = Schema.decodeUnknownSync(Schema.toType(imageResult));
   const content = Object.fromEntries(
     bindings
-      .filter((binding) => binding.declaration.resultMedia === "preview-observation")
+      .filter(
+        (binding) =>
+          binding.declaration.access === "read" &&
+          binding.declaration.resultMedia === "preview-observation",
+      )
       .map(({ name }) => [
         name,
         (result: unknown): McpSchema.CallToolResult["content"] => {
@@ -44,73 +55,129 @@ export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>)
       parameters: Schema.Struct({
         threadId: Schema.optionalKey(ThreadId),
         input: Schema.toEncoded(binding.input),
+        ...(binding.declaration.access === "command"
+          ? {
+              commandId: CommandId.annotate({
+                description:
+                  "Choose a unique ID for this mutation. Reuse the same ID and input when retrying; use a new ID for a new mutation.",
+              }),
+              expectedRevision: PluginCommandInput.fields.expectedRevision,
+            }
+          : {}),
       }),
       success:
-        binding.declaration.resultMedia === "preview-observation"
-          ? imageResult
-          : Schema.Struct({
-              requestId: PluginOperationResult.fields.requestId,
+        binding.declaration.access === "command"
+          ? Schema.Struct({
+              ...PluginCommandResult.fields,
               value: Schema.toEncoded(binding.output),
-            }),
-      failure: Schema.Union([PluginOperationError, OrchestratorMcpFailure]),
+            })
+          : binding.declaration.resultMedia === "preview-observation"
+            ? imageResult
+            : Schema.Struct({
+                requestId: PluginOperationResult.fields.requestId,
+                value: Schema.toEncoded(binding.output),
+              }),
+      failure: Schema.Union([PluginOperationError, PluginCommandError, OrchestratorMcpFailure]),
       failureMode: "return",
       dependencies: [
         McpInvocationContext.McpInvocationContext,
         FeatureRuntime.FeatureRuntime,
         SecureRandom.SecureRandom,
+        ...(binding.declaration.access === "command"
+          ? [DomainCommit.DomainCommit, ThreadManagement.ThreadManagementService]
+          : []),
       ],
     })
       .annotate(Tool.Title, binding.declaration.title)
-      .annotate(Tool.Readonly, true)
-      .annotate(Tool.Destructive, false)
+      .annotate(Tool.Readonly, binding.declaration.access === "read")
+      .annotate(Tool.Destructive, binding.declaration.access === "command")
       .annotate(Tool.Idempotent, true)
-      .annotate(Tool.OpenWorld, false)
+      .annotate(
+        Tool.OpenWorld,
+        binding.declaration.access === "command" && binding.declaration.effects === "host",
+      )
       .annotate(McpSchema.EnabledWhen, binding.isCurrent),
   );
   const toolkit = Toolkit.make(...tools);
   const handlers: McpToolAccess.Handlers<typeof toolkit.tools> = Object.fromEntries(
-    tools.map((tool) => [
-      tool.name,
-      McpToolAccess.reads(
-        Effect.fn("FeatureMcpTool.invoke")(function* (input: typeof tool.parametersSchema.Type) {
-          const invocation = yield* McpInvocationContext.requireMcpCapability("orchestration").pipe(
-            Effect.mapError(
-              () =>
-                new OrchestratorMcpFailure({
-                  code: "capability_denied",
-                  message: "Feature tools require orchestration access.",
-                }),
-            ),
-          );
-          const principal = invocation.client?.sessionId ?? invocation.thread?.providerSessionId;
-          if (principal === undefined) {
-            return yield* new OrchestratorMcpFailure({
-              code: "capability_denied",
-              message: "Feature tools require an authenticated MCP caller.",
-            });
-          }
-          const threadId = input.threadId ?? invocation.thread?.threadId;
-          if (threadId === undefined) {
+    tools.map((tool, index) => {
+      const binding = bindings[index]!;
+      const invoke = Effect.fn("FeatureMcpTool.invoke")(function* (input: {
+        readonly threadId?: ThreadId;
+        readonly input: unknown;
+        readonly commandId?: CommandId;
+        readonly expectedRevision?: number;
+      }) {
+        const invocation = yield* McpInvocationContext.requireMcpCapability("orchestration").pipe(
+          Effect.mapError(
+            () =>
+              new OrchestratorMcpFailure({
+                code: "capability_denied",
+                message: "Feature tools require orchestration access.",
+              }),
+          ),
+        );
+        const principal = invocation.client?.sessionId ?? invocation.thread?.providerSessionId;
+        if (principal === undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "capability_denied",
+            message: "Feature tools require an authenticated MCP caller.",
+          });
+        }
+        const threadId = input.threadId ?? invocation.thread?.threadId;
+        if (threadId === undefined) {
+          return yield* new OrchestratorMcpFailure({
+            code: "invalid_request",
+            message: "Specify threadId when calling a feature tool outside a T3 thread.",
+          });
+        }
+        const random = yield* SecureRandom.SecureRandom;
+        const runtime = yield* FeatureRuntime.FeatureRuntime;
+        if (binding.declaration.access === "command") {
+          if (input.commandId === undefined)
             return yield* new OrchestratorMcpFailure({
               code: "invalid_request",
-              message: "Specify threadId when calling a feature tool outside a T3 thread.",
+              message: "A feature command tool requires a commandId for safe retries.",
             });
-          }
-          const random = yield* SecureRandom.SecureRandom;
-          const runtime = yield* FeatureRuntime.FeatureRuntime;
-          return yield* runtime.invokeTool(
+          return yield* runtime.invokeCommandTool(
             {
               name: tool.name,
               environmentId: invocation.environmentId,
               threadId,
               requestId: yield* random.uuidV4(),
+              commandId: input.commandId,
               input: input.input,
+              ...(input.expectedRevision === undefined
+                ? {}
+                : { expectedRevision: input.expectedRevision }),
             },
-            { sessionId: principal, scopes: [AuthOrchestrationReadScope] },
+            { sessionId: principal, scopes: [AuthOrchestrationOperateScope] },
           );
-        }),
-      ),
-    ]),
+        }
+        return yield* runtime.invokeTool(
+          {
+            name: tool.name,
+            environmentId: invocation.environmentId,
+            threadId,
+            requestId: yield* random.uuidV4(),
+            input: input.input,
+          },
+          { sessionId: principal, scopes: [AuthOrchestrationReadScope] },
+        );
+      });
+      return [
+        tool.name,
+        binding.declaration.access === "read"
+          ? McpToolAccess.reads(invoke)
+          : binding.declaration.effects === "data"
+            ? McpToolAccess.writesThreads((input) => [input.threadId], invoke)
+            : McpToolAccess.writesOwnerWork(
+                "run feature commands with host effects",
+                invoke,
+                (input) => [input.threadId],
+              ),
+      ];
+    }),
   );
   return { toolkit, handlers: McpToolAccess.toLayer(toolkit, handlers), content };
 };
