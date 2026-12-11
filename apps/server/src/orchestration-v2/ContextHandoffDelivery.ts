@@ -5,6 +5,7 @@ import type {
   OrchestrationV2ProviderThread,
   OrchestrationV2TurnItem,
   ProjectFactId,
+  RunId,
   ThreadId,
   TurnItemId,
 } from "@t3tools/contracts";
@@ -27,6 +28,9 @@ import * as ProjectionStore from "./ProjectionStore.ts";
 
 // A first word with a second slash is a path, not a command.
 const SLASH_COMMAND = /^\s*\/[^\s/]+(?:\s|$)/u;
+// agy runs a known command found anywhere in the prompt, so a word joiner keeps quoted ones inert.
+const QUOTED_SLASH_COMMAND = /(?<=^|\s)\/(?=[^\s/]+(?:\s|$))/gu;
+const quoteSlashCommands = (text: string) => text.replace(QUOTED_SLASH_COMMAND, "/\u2060");
 
 /** Providers only run a native command that opens the prompt, so its turn defers inline context to the next one. */
 export const isSlashCommandMessage = (message: {
@@ -37,11 +41,7 @@ export const isSlashCommandMessage = (message: {
 // Matches the messages the summary pass never covers, so the latest exchange stays verbatim.
 const FRESH_TAIL_MESSAGES = 6;
 
-const MESSAGE_KINDS: ReadonlySet<string> = new Set([
-  "user_message",
-  "assistant_message",
-  "peer_reply",
-]);
+const MESSAGE_KINDS: ReadonlySet<string> = new Set(["user_message", "assistant_message"]);
 
 /** Recover sender metadata from the original turn before delivering stored history. */
 export const refreshHistoricalMessageSources = Effect.fn(
@@ -144,28 +144,19 @@ export const refreshHistoricalMessageSources = Effect.fn(
       source === undefined ||
       source.senderUnknown === true ||
       source.runId !== message.runId ||
-      (source.kind !== message.kind &&
-        !(source.kind === "peer_reply" && message.kind === "assistant_message")) ||
+      source.kind !== message.kind ||
       (source.text !== text && !legacyNote)
     ) {
-      return message.role === "user" &&
-        message.provenance === undefined &&
-        message.speaker === undefined
+      return message.role === "user" && message.provenance === undefined
         ? { ...message, senderUnknown: true }
         : message;
     }
-    const {
-      provenance: _provenance,
-      speaker: _speaker,
-      senderUnknown: _unknown,
-      ...saved
-    } = message;
+    const { provenance: _provenance, senderUnknown: _unknown, ...saved } = message;
     return {
       ...saved,
       ...(legacyNote ? { text: source.text } : {}),
       role: source.role,
       ...(source.provenance === undefined ? {} : { provenance: source.provenance }),
-      ...(source.speaker === undefined ? {} : { speaker: source.speaker }),
     };
   });
 });
@@ -297,6 +288,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
   >(input: {
     readonly handoffs: ReadonlyArray<OrchestrationV2ContextHandoff>;
     readonly providerThread: OrchestrationV2ProviderThread;
+    readonly runId?: RunId;
     readonly budget: number | Effect.Effect<number, BudgetError>;
     readonly deferInline?: boolean;
     readonly alreadyDeliveredItemIds: ReadonlySet<string>;
@@ -382,12 +374,14 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       const text = conversationEvidenceText(message.text);
       return {
         ...message,
-        text: attached === undefined ? text : `${text}\n\n${conversationEvidenceText(attached)}`,
+        text: quoteSlashCommands(
+          attached === undefined ? text : `${text}\n\n${conversationEvidenceText(attached)}`,
+        ),
       };
     });
     const oldContext = pending
       .filter((handoff) => handoff.history === undefined)
-      .map((handoff) => formatHistoricalSummary(handoff.summaryText))
+      .map((handoff) => quoteSlashCommands(formatHistoricalSummary(handoff.summaryText)))
       .join("\n\n");
     const fullCoverage =
       oldContext && historyCost([], `${coverage}\n${oldContext}`) + 512 <= budget
@@ -570,6 +564,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
                   delivery: {
                     nativeThreadId,
                     status,
+                    ...(input.runId === undefined ? {} : { runId: input.runId }),
                     estimatedTokens: index === 0 ? estimatedTokens : 0,
                     omittedItemIds: [...stillOmitted(handoff)],
                     ...summaryDelivery(handoff),

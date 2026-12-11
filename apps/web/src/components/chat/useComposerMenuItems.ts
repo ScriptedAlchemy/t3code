@@ -5,6 +5,7 @@ import {
 } from "@t3tools/client-runtime/thread-pull-requests";
 import {
   matchComposerEnvironmentItems,
+  matchComposerProjectItems,
   matchComposerThreadItems,
 } from "@t3tools/client-runtime/composerThreadItems";
 import { useAtomValue } from "@effect/atom-react";
@@ -25,7 +26,6 @@ import {
   withLinkedComposerPullRequestsFirst,
 } from "@t3tools/shared/composerPullRequestMatches";
 import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
-import type { ThreadGroupParticipant } from "@t3tools/client-runtime/state/thread-group";
 
 import type { ComposerTrigger } from "../../composer-logic";
 import type { DraftId } from "../../composerDraftStore";
@@ -35,7 +35,7 @@ import {
   getProviderSlashCommandsForSlashMenu,
 } from "@t3tools/client-runtime/providerSkills";
 import { searchProviderSkills } from "../../providerSkillSearch";
-import { useVisibleThreadShells } from "~/state/entities";
+import { useProjects, useVisibleThreadShells } from "~/state/entities";
 import { useEnvironmentIdentities, useEnvironmentMachines } from "~/state/environments";
 import { offersLinkedEnvironmentsAtom } from "~/state/peerLinks";
 import {
@@ -85,8 +85,6 @@ export function useComposerMenuItems({
   workspaceSkillsScanning,
   questionAttachmentTarget,
   modelMentions,
-  groupParticipants,
-  groupInviteAvailable,
 }: {
   readonly composerTrigger: ComposerTrigger | null;
   readonly environmentId: EnvironmentId;
@@ -107,9 +105,6 @@ export function useComposerMenuItems({
   readonly showSkillsInSlashMenu: boolean;
   readonly workspaceSkillsScanning: boolean;
   readonly questionAttachmentTarget: DraftId | null;
-  /** Who `@` can address while a group is active; empty otherwise. */
-  readonly groupParticipants: ReadonlyArray<ThreadGroupParticipant>;
-  readonly groupInviteAvailable: boolean;
   /** Null while the provider catalog is still loading. */
   readonly modelMentions: {
     readonly instanceEntries: ReadonlyArray<ProviderInstanceEntry>;
@@ -135,6 +130,7 @@ export function useComposerMenuItems({
     pullRequestTextQuery === debouncedPullRequestTextQuery ? pullRequestTextQuery : null;
   const isPathTrigger = composerTriggerKind === "path";
   const environmentThreadShells = useVisibleThreadShells(isPathTrigger);
+  const projects = useProjects();
   // Mounts older settled threads matching the mention, here and on linked machines, which shells
   // may leave out.
   useThreadSearch(
@@ -220,23 +216,7 @@ export function useComposerMenuItems({
   const items = ((): ComposerCommandItem[] => {
     if (!composerTrigger) return [];
     if (composerTrigger.kind === "path") {
-      const memberQuery = composerTrigger.query.toLowerCase();
       return [
-        ...groupParticipants
-          .filter(
-            (participant) =>
-              participant.handle.toLowerCase().startsWith(memberQuery) ||
-              participant.label.toLowerCase().startsWith(memberQuery),
-          )
-          .map((participant) => ({
-            id: `group-member:${participant.handle}`,
-            type: "group-member" as const,
-            handle: participant.handle,
-            label: `@${participant.handle}`,
-            description: participant.isPrimary
-              ? gt("{participant} · primary", { participant: participant.label })
-              : participant.label,
-          })),
         ...matchComposerThreadItems(
           {
             shells: environmentThreadShells,
@@ -263,6 +243,15 @@ export function useComposerMenuItems({
         ...(modelMentions === null
           ? []
           : matchComposerModelItems({ ...modelMentions, query: composerTrigger.query })),
+        ...matchComposerProjectItems({
+          projects,
+          environmentId,
+          query: composerTrigger.query,
+        }).map((item) => ({
+          ...item,
+          pathKind: "directory" as const,
+          searchTarget: { environmentId, cwd: gitCwd, query: composerTrigger.query.trim() },
+        })),
         ...workspaceEntries.entries.map((entry) => ({
           id: `path:${entry.kind}:${entry.path}`,
           type: "path" as const,
@@ -283,7 +272,7 @@ export function useComposerMenuItems({
           type: "slash-command",
           command: "model",
           label: "/model",
-          description: gt("Switch response model for this thread"),
+          description: gt`Switch response model for this thread`,
         },
         ...(planModeUiEnabled
           ? ([
@@ -292,14 +281,14 @@ export function useComposerMenuItems({
                 type: "slash-command",
                 command: "plan",
                 label: "/plan",
-                description: gt("Switch this thread into plan mode"),
+                description: gt`Switch this thread into plan mode`,
               },
               {
                 id: "slash:default",
                 type: "slash-command",
                 command: "default",
                 label: "/default",
-                description: gt("Switch this thread back to normal build mode"),
+                description: gt`Switch this thread back to normal build mode`,
               },
             ] as const)
           : []),
@@ -310,25 +299,14 @@ export function useComposerMenuItems({
                 type: "slash-command",
                 command: "side",
                 label: "/side",
-                description: sideChatDisabledReason ?? gt("Ask a side question in a new side chat"),
+                description: sideChatDisabledReason ?? gt`Ask a side question in a new side chat`,
               },
               {
                 id: "slash:btw",
                 type: "slash-command",
                 command: "btw",
                 label: "/btw",
-                description: sideChatDisabledReason ?? gt("Same as /side"),
-              },
-            ] as const)
-          : []),
-        ...(groupInviteAvailable
-          ? ([
-              {
-                id: "slash:invite",
-                type: "slash-command",
-                command: "invite",
-                label: "/invite",
-                description: gt("Invite a model into this thread"),
+                description: sideChatDisabledReason ?? gt`Same as /side`,
               },
             ] as const)
           : []),
@@ -339,7 +317,7 @@ export function useComposerMenuItems({
                 type: "slash-command",
                 command: "clear",
                 label: "/clear",
-                description: gt("Start a fresh session; earlier messages stay visible"),
+                description: gt`Start a fresh session; earlier messages stay visible`,
               },
             ] as const)
           : []),
@@ -350,14 +328,14 @@ export function useComposerMenuItems({
       );
       const providerSlashCommandItems = getProviderSlashCommandsForSlashMenu(
         selectedProviderSlashCommands,
-        slashMenuSkills,
+        selectedProviderSkills,
       ).map((command) => ({
         id: `provider-slash-command:${selectedProvider}:${command.name}`,
         type: "provider-slash-command" as const,
         provider: selectedProvider,
         command,
         label: `/${command.name}`,
-        description: command.description ?? command.input?.hint ?? gt("Run provider command"),
+        description: command.description ?? command.input?.hint ?? gt`Run provider command`,
       }));
       const query = composerTrigger.query.trim().toLowerCase();
       const skillItems = slashMenuSkills.map((skill) => ({
@@ -369,7 +347,7 @@ export function useComposerMenuItems({
         description:
           skill.shortDescription ??
           skill.description ??
-          (skill.scope ? gt("{scope} skill", { scope: skill.scope }) : ""),
+          (skill.scope ? gt`${{ scope: skill.scope }} skill` : ""),
       }));
       // T3's `/clear` replaces the provider's, which would clear a session T3 still treats as live.
       const visibleProviderSlashCommandItems = providerSlashCommandItems.filter(
@@ -393,7 +371,7 @@ export function useComposerMenuItems({
         description:
           skill.shortDescription ??
           skill.description ??
-          (skill.scope ? gt("{scope} skill", { scope: skill.scope }) : gt("Run provider skill")),
+          (skill.scope ? gt`${{ scope: skill.scope }} skill` : gt`Run provider skill`),
       }));
     }
     if (
@@ -480,25 +458,25 @@ export function useComposerMenuItems({
         exactPullRequestLookup.isPending));
   const emptyState = (() => {
     if (composerTriggerKind === "skill") {
-      return gt("No skills found. Try / to browse provider commands.");
+      return gt`No skills found. Try / to browse provider commands.`;
     }
     if (composerTriggerKind === "pull-request") {
       if (pullRequestProjectId === null || pullRequestRepository === null) {
-        return gt("Pull requests are not available for this project.");
+        return gt`Pull requests are not available for this project.`;
       }
       if (
         pullRequestLookup.error !== null ||
         pullRequestLookup.data?.errors.some((error) => error.projectId === pullRequestProjectId)
       ) {
-        return gt("Pull requests could not be read for this project.");
+        return gt`Pull requests could not be read for this project.`;
       }
       return composerTrigger?.query
-        ? gt("No pull request matches {query}.", { query: composerTrigger.query })
-        : gt("No pull requests found in this repository.");
+        ? gt`No pull request matches ${{ query: composerTrigger.query }}.`
+        : gt`No pull requests found in this repository.`;
     }
     return composerTriggerKind === "path"
-      ? gt("No matching files or folders.")
-      : gt("No matching command.");
+      ? gt`No matching files or folders.`
+      : gt`No matching command.`;
   })();
 
   return { items, isLoading, emptyState };

@@ -151,8 +151,6 @@ function layerProjectionStore(
     ProjectionStore.ProjectionStoreV2,
     ProjectionStore.ProjectionStoreV2.of({
       apply: () => Effect.void,
-      getActiveGroupThreadIds: () => Effect.die("unused getActiveGroupThreadIds"),
-      getPeerSpeakers: () => Effect.die("unused getPeerSpeakers"),
       findThreadIdByNativeThreadId: () => Effect.die("unused findThreadIdByNativeThreadId"),
       findOwnedNativeThreadIds: () => Effect.die("unused findOwnedNativeThreadIds"),
       getLimitRecoveryCandidates: () => Effect.die("unused getLimitRecoveryCandidates"),
@@ -181,6 +179,8 @@ function layerProjectionStore(
       getThreadProjection: () => Effect.die("control effects must not load transcript"),
       getTurnStartContext: () => Effect.die("unused"),
       getTurnStartHistory: () => Effect.die("unused"),
+      getProviderSwitchHistory: () => Effect.die("unused"),
+      getInheritedBackgroundTurnItems: () => Effect.die("unused"),
       getRuntimeRecoveryProjection: () => Effect.die("unused getRuntimeRecoveryProjection"),
       getPlan: () => Effect.die("unused"),
       hasUnpairedRunInterruptRequest: () => Effect.die("unused interrupt read"),
@@ -198,6 +198,8 @@ function layerProjectionStore(
       getSubagentCount: () => Effect.die("unused subagent count"),
       getRunCount: () => Effect.die("unused run count"),
       listAppOwnedChildThreadIds: () => Effect.die("unused listAppOwnedChildThreadIds"),
+      findAppOwnedTaskThreadId: () => Effect.die("unused findAppOwnedTaskThreadId"),
+      listLiveNestedThreads: () => Effect.die("unused listLiveNestedThreads"),
       getNextTurnItemOrdinal: () => Effect.die("unused ordinal read"),
       getTurnItem: () => Effect.die("unused turn item read"),
       getMessagesById: () => Effect.die("unused getMessagesById"),
@@ -209,6 +211,7 @@ function layerProjectionStore(
       getPendingNativeUserInputs: () => Effect.die("unused getPendingNativeUserInputs"),
       getProviderControlContext,
       getCheckpointContext: () => Effect.die("not used"),
+      getCheckpointRefresh: () => Effect.die("not used"),
       getCheckpointRollbackContext: () => Effect.die("unused rollback context"),
       getCheckpointCaptureContext: () => Effect.die("not used"),
       getRunMessage: () => Effect.die("not used"),
@@ -234,6 +237,7 @@ function layerSessions(
     ProviderSessionManager.ProviderSessionManagerV2,
     ProviderSessionManager.ProviderSessionManagerV2.of({
       shutdown: Effect.void,
+      checkCompatible: () => Effect.void,
       open: () => Effect.die("unused open"),
       get: (providerSessionId) =>
         Effect.succeed(providerSessionId === liveSessionId ? Option.some(runtime) : Option.none()),

@@ -26,6 +26,7 @@ import {
   PullRequestUnavailableError,
   PullRequestVisibility,
   PullRequestWatchUntil,
+  SourceControlFailureReason,
   ThreadPullRequestLinkSource,
   TrimmedNonEmptyString,
   ThreadId,
@@ -36,6 +37,7 @@ import * as Tool from "effect/ai/Tool";
 import * as Toolkit from "effect/ai/Toolkit";
 
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
+import * as ToolFailures from "../../ToolFailures.ts";
 import * as Orchestrator from "../../../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagementService from "../../../orchestration-v2/ThreadManagementService.ts";
 import * as GitManager from "../../../git/GitManager.ts";
@@ -81,17 +83,13 @@ export const PullRequestTargetInput = Schema.Struct({
       description: "Default: this thread.",
     }),
   ),
-  url: Schema.optional(TrimmedNonEmptyString),
-  repository: Schema.optional(
+  url: Schema.optional(
     TrimmedNonEmptyString.annotate({
-      description: "Pair with number if no URL.",
+      description: "Custom HTTP(S) URLs also need repository and number.",
     }),
   ),
-  number: Schema.optional(
-    PositiveInt.annotate({
-      description: "Pair with repo if no URL.",
-    }),
-  ),
+  repository: Schema.optional(TrimmedNonEmptyString),
+  number: Schema.optional(PositiveInt),
   host: Schema.optional(
     TrimmedNonEmptyString.annotate({
       description: "Default: project host.",
@@ -145,12 +143,31 @@ export class PullRequestGuideFailedError extends Schema.TaggedError<PullRequestG
   }
 }
 
+/** The codes analytics reports for a host's refusal, by the reason the forge layer gave. */
+const FORGE_FAILURE_CODES = {
+  "missing-tool": "PullRequestForgeToolMissing",
+  unauthenticated: "PullRequestForgeUnauthenticated",
+  forbidden: "PullRequestForgeForbidden",
+  "rate-limited": "PullRequestForgeRateLimited",
+  "not-found": "PullRequestForgeNotFound",
+  unreachable: "PullRequestForgeUnreachable",
+  invalid: "PullRequestForgeInvalid",
+} as const satisfies Record<SourceControlFailureReason, string>;
+
 export class PullRequestForgeError extends Schema.TaggedError<PullRequestForgeError>()(
   "PullRequestForgeError",
-  { detail: Schema.optional(Schema.String), cause: Schema.optional(Schema.Defect()) },
+  {
+    detail: Schema.optional(Schema.String),
+    reason: Schema.optional(SourceControlFailureReason),
+    cause: Schema.optional(Schema.Defect()),
+  },
 ) {
   override get message(): string {
     return this.detail ?? "Could not read this thread's project.";
+  }
+
+  get [ToolFailures.FailureCode](): string {
+    return this.reason === undefined ? this._tag : FORGE_FAILURE_CODES[this.reason];
   }
 }
 
@@ -279,12 +296,20 @@ export const WatchPullRequestResult = Schema.Struct({
     }),
   ),
   checksState: Schema.optional(PullRequestChecksState),
+  snoozedUntil: Schema.optional(
+    Schema.String.annotate({
+      description: "The thread stays snoozed until this time, so it is not back in the inbox yet.",
+    }),
+  ),
   next: Schema.optional(Schema.String),
 });
 export type WatchPullRequestResult = typeof WatchPullRequestResult.Type;
 
 export const alreadyEndedWatchNext = (state: "merged" | "closed") =>
   `This PR is already ${state}, so there is nothing to watch. Report that and end your turn.`;
+
+export const snoozedUnwatchNext = (snoozedUntil: string) =>
+  `This thread stays snoozed until ${snoozedUntil}, so it is not back in the user's inbox. If you hand the work back, say the thread is snoozed rather than in their inbox.`;
 
 export const CHECKS_ALREADY_PASSED_WATCH_NEXT =
   "Checks already pass on this head, so no wake will come for them. Act on that now; the watch still wakes you on later changes.";
@@ -672,6 +697,7 @@ export type ListPullRequestsResult = typeof ListPullRequestsResult.Type;
 
 export const CreatePullRequestResult = Schema.Struct({
   ...PullRequestIdentity,
+  headBranch: Schema.String,
   created: Schema.Boolean.annotate({
     description: "False when the branch already had an open PR.",
   }),
@@ -689,9 +715,11 @@ export type RespondToPullRequestResult = typeof RespondToPullRequestResult.Type;
 
 export const MergePullRequestResult = Schema.Struct({
   ...PullRequestIdentity,
-  state: PullRequestState.annotate({
-    description: "open while auto-merge or a merge queue waits for checks.",
+  state: Schema.NullOr(PullRequestState).annotate({
+    description:
+      "open while auto-merge or a merge queue waits for checks. null: done, but not read back.",
   }),
+  note: Schema.optional(Schema.String),
 });
 export type MergePullRequestResult = typeof MergePullRequestResult.Type;
 
@@ -739,10 +767,17 @@ const ListPullRequestsTool = Tool.make("pull_request_list", {
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
 
+const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
+  Schema.isMinLength(1),
+  Schema.isMaxLength(25),
+);
+
 const CreatePullRequestTool = Tool.make("pull_request_create", {
-  description: "Push this thread's branch, then open its PR and link it, or return its open PR.",
+  description:
+    "Push this thread's branch, or `head` when you work in another worktree, then open its PR and link it, or return its open PR.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    head: Schema.optional(TrimmedNonEmptyString),
     title: TrimmedNonEmptyString,
     body: Schema.String,
     base: Schema.optional(TrimmedNonEmptyString),
@@ -750,6 +785,7 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
     private: Schema.optional(Schema.Boolean).annotate({
       description: "Visible to writers only; branch stays off origin. Unsupported hosts fail.",
     }),
+    labels: Schema.optional(UpdateNames),
   }),
   success: CreatePullRequestResult,
   failure: PullRequestToolError,
@@ -761,11 +797,6 @@ const CreatePullRequestTool = Tool.make("pull_request_create", {
   .annotate(Tool.Idempotent, true)
   .annotate(Tool.OpenWorld, true)
   .annotate(McpSchema.EnabledWhen, McpInvocationContext.hiddenWithoutForge);
-
-const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
-  Schema.isMinLength(1),
-  Schema.isMaxLength(25),
-);
 
 const UpdatePullRequestTool = Tool.make("pull_request_update", {
   description:

@@ -1,3 +1,4 @@
+import { usageLimitsShowUsedAtom } from "../../state/preferences";
 import { RegistryContext, useAtomMount, useAtomValue } from "@effect/atom-react";
 import { normalizeProviderAccentColor } from "@t3tools/client-runtime/state/provider-instance-display";
 import { environmentIdsKey } from "@t3tools/client-runtime/state/usage";
@@ -12,11 +13,12 @@ import {
   paceOf,
   paceRemainingPercent,
   remainingPercent,
+  usageLimitDisplayPercent,
   resetCountdown,
 } from "@t3tools/shared/usageLimits";
 import { formatDuration, limitsNotice, resetCreditChoices } from "@t3tools/shared/usageLimitsCopy";
 import { msg, T, useGT, useMessages, Var } from "gt-react-native";
-import { type ReactNode, useContext, useRef, useState } from "react";
+import { type ReactNode, use, useContext, useRef, useState } from "react";
 import { Atom } from "effect/reactivity";
 import { Pressable, View } from "react-native";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
@@ -26,6 +28,8 @@ import { ProviderIcon } from "../../components/ProviderIcon";
 import type { MessageResolver } from "../../i18n/messages";
 import { environmentPresentations } from "../../state/presentation";
 import { useNowMinuteMs } from "../../lib/clock";
+import { NativeWorkspaceTabActivityContext } from "../../native/v5-workspace-context";
+import { useAtomValueWhileVisible } from "../home/home-route-visibility";
 import {
   limitsAutoRefreshSetAtom,
   limitsRefreshFailuresAtom,
@@ -54,16 +58,19 @@ function WindowRow(props: {
   readonly now: number;
 }) {
   const { window, now } = props;
+  const showUsed = useAtomValue(usageLimitsShowUsedAtom) === true;
   const remaining = remainingPercent(window);
+  const displayed = usageLimitDisplayPercent(remaining, showUsed);
   const timeLeft = paceRemainingPercent(window, now);
+  const tick = timeLeft === null ? null : usageLimitDisplayPercent(timeLeft, showUsed);
   const pace = paceOf(window, now);
   const m = useMessages();
   const resetsIn = resetLabels(window, now, m)?.full;
   const [barWidth, setBarWidth] = useState(0);
   const tickX =
-    timeLeft === null || barWidth < 6
+    tick === null || barWidth < 6
       ? null
-      : Math.min(Math.max((barWidth * timeLeft) / 100, 3), barWidth - 3);
+      : Math.min(Math.max((barWidth * tick) / 100, 3), barWidth - 3);
   const bar = (
     <View
       className="h-1.5 flex-row overflow-hidden rounded-full bg-subtle"
@@ -78,11 +85,11 @@ function WindowRow(props: {
               : "h-full rounded-full bg-foreground"
         }
         style={[
-          { flex: remaining },
+          { flex: displayed },
           remaining > 30 && props.color ? { backgroundColor: props.color } : null,
         ]}
       />
-      <View style={{ flex: 100 - remaining }} />
+      <View style={{ flex: 100 - displayed }} />
     </View>
   );
   return (
@@ -90,9 +97,15 @@ function WindowRow(props: {
       <View className="flex-row items-baseline justify-between gap-3">
         <Text className="text-sm text-foreground">{window.label}</Text>
         <Text className="text-sm font-t3-medium tabular-nums text-foreground">
-          <T>
-            <Var>{remaining}</Var>% left
-          </T>
+          {showUsed ? (
+            <T>
+              <Var>{displayed}</Var>% used
+            </T>
+          ) : (
+            <T>
+              <Var>{remaining}</Var>% left
+            </T>
+          )}
         </Text>
       </View>
       <View
@@ -153,7 +166,7 @@ function AccountInstanceLabel({ value }: { readonly value: string }) {
     <Pressable
       className="shrink active:opacity-60"
       accessibilityRole="button"
-      accessibilityLabel={revealed ? gt("Hide account label") : gt("Reveal account label")}
+      accessibilityLabel={revealed ? gt`Hide account label` : gt`Reveal account label`}
       onPress={() => setRevealed((current) => !current)}
     >
       <Text className="text-xs text-foreground-tertiary" numberOfLines={1}>
@@ -267,9 +280,7 @@ export function ResetCredits(props: {
                     : "text-sm font-t3-medium text-foreground"
                 }
               >
-                {busy
-                  ? gt("Using…", { $context: "reset credit is being used" })
-                  : choice.actionLabel}
+                {busy ? gt({ context: "reset credit is being used" })`Using…` : choice.actionLabel}
               </Text>
             </Pressable>
           ) : null}
@@ -292,8 +303,13 @@ export function useRefreshLimits(
   active = false,
 ) {
   const registry = useContext(RegistryContext);
-  const presentations = useAtomValue(environmentPresentations.presentationsAtom);
-  const now = useNowMinuteMs();
+  // A retained Usage tab stays mounted while another tab is shown; it holds still until shown.
+  const tabActive = use(NativeWorkspaceTabActivityContext)?.active ?? true;
+  const presentations = useAtomValueWhileVisible(
+    environmentPresentations.presentationsAtom,
+    tabActive,
+  );
+  const now = useNowMinuteMs(tabActive);
   const [refreshing, setRefreshing] = useState(false);
   const refreshingRef = useRef(false);
   const selected = [...presentations].filter(
@@ -304,7 +320,9 @@ export function useRefreshLimits(
     .filter(([, presentation]) => presentation.connection.phase === "connected")
     .map(([environmentId]) => environmentId);
   const connectedKey = environmentIdsKey(connectedIds);
-  useAtomMount(active && connectedKey !== "" ? limitsAutoRefreshSetAtom(connectedKey) : IDLE_ATOM);
+  useAtomMount(
+    active && tabActive && connectedKey !== "" ? limitsAutoRefreshSetAtom(connectedKey) : IDLE_ATOM,
+  );
   const failedIds = new Set(
     useAtomValue(limitsRefreshFailuresAtom(environmentIdsKey(selected.map(([id]) => id)))),
   );
@@ -342,7 +360,7 @@ export function resetLabels(
   const countdown = resetCountdown(window, now);
   if (countdown === null) return null;
   if (countdown.kind === "now") {
-    const full = resolve(msg("resets now", { $context: "usage limit" }));
+    const full = resolve(msg({ context: "usage limit" })`resets now`);
     return { full, compact: full };
   }
   if (countdown.kind === "momentarily") {
@@ -350,7 +368,7 @@ export function resetLabels(
     return { full: momentarily, compact: momentarily };
   }
   const duration = formatDuration(countdown.ms, resolve);
-  return { full: resolve(msg("resets in {duration}", { duration })), compact: duration };
+  return { full: resolve(msg`resets in ${{ duration }}`), compact: duration };
 }
 
 export function refillLabel(
@@ -362,16 +380,14 @@ export function refillLabel(
   const countdown = resetCountdown(window, now);
   if (countdown === null) return null;
   if (countdown.kind === "now") {
-    return resolve(msg("↻ +{percent}% now", { percent, $context: "usage limit refill" }));
+    return resolve(msg({ context: "usage limit refill" })`↻ +${{ percent }}% now`);
   }
   if (countdown.kind === "momentarily") {
-    return resolve(msg("↻ +{percent}% Resets momentarily", { percent }));
+    return resolve(msg`↻ +${{ percent }}% Resets momentarily`);
   }
   return resolve(
-    msg("↻ +{percent}% in {duration}", {
-      percent,
-      duration: formatDuration(countdown.ms, resolve),
-      $context: "usage limit refill",
-    }),
+    msg({
+      context: "usage limit refill",
+    })`↻ +${{ percent }}% in ${{ duration: formatDuration(countdown.ms, resolve) }}`,
   );
 }

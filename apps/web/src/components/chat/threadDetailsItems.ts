@@ -10,20 +10,21 @@ export const THREAD_DETAILS_ITEMS = [
   { id: "memory", label: msg("Project memory"), defaultVisible: true },
   { id: "branch", label: msg("Branch and pull request"), defaultVisible: true },
   { id: "gitActions", label: msg("Git actions"), defaultVisible: true },
+  { id: "repositories", label: msg("Repositories"), defaultVisible: true },
   {
     id: "changes",
-    label: msg("Changes", { $context: "thread details item: version control changes" }),
+    label: msg({ context: "thread details item: version control changes" })`Changes`,
     defaultVisible: true,
   },
   {
     id: "servers",
-    label: msg("Servers", { $context: "thread details item: running dev servers" }),
+    label: msg({ context: "thread details item: running dev servers" })`Servers`,
     defaultVisible: true,
   },
   { id: "automations", label: msg("Automations"), defaultVisible: true },
   {
     id: "lineage",
-    label: msg("Lineage", { $context: "thread details item: parent and child agents" }),
+    label: msg({ context: "thread details item: parent and child agents" })`Lineage`,
     defaultVisible: true,
   },
   { id: "sideChats", label: msg("Side chats"), defaultVisible: true },
@@ -32,7 +33,7 @@ export const THREAD_DETAILS_ITEMS = [
   { id: "context", label: msg("Context window"), defaultVisible: false },
   {
     id: "machineLoad",
-    label: msg("Machine load", { $context: "thread details item: CPU, memory and disk use" }),
+    label: msg({ context: "thread details item: CPU, memory and disk use" })`Machine load`,
     defaultVisible: false,
   },
 ] as const;
@@ -48,9 +49,9 @@ type ThreadDetailsItemSettings = Pick<
 
 // People who turned on the retired Labs toggle keep Usage and Context until they change them here.
 function defaultVisible(item: ThreadDetailsItem, settings: ThreadDetailsItemSettings) {
-  return item.id === "usage" || item.id === "context"
-    ? settings.threadDetailsUsageEnabled
-    : item.defaultVisible;
+  if (item.id === "usage" || item.id === "context") return settings.threadDetailsUsageEnabled;
+  if (item.id === "repositories") return settings.threadDetailsItems.gitActions ?? true;
+  return item.defaultVisible;
 }
 
 export function resolveThreadDetailsVisibility(
@@ -71,7 +72,10 @@ export function setThreadDetailsItem(
   visible: boolean,
 ): ClientSettings["threadDetailsItems"] {
   const { [item.id]: _previous, ...rest } = settings.threadDetailsItems;
-  return visible === defaultVisible(item, settings) ? rest : { ...rest, [item.id]: visible };
+  const next = visible === defaultVisible(item, settings) ? rest : { ...rest, [item.id]: visible };
+  return item.id === "gitActions" && rest.repositories === undefined
+    ? { ...next, repositories: settings.threadDetailsItems.gitActions ?? true }
+    : next;
 }
 
 export function isDefaultThreadDetailsVisibility(visibility: ThreadDetailsVisibility) {
@@ -91,7 +95,7 @@ export const THREAD_DETAILS_BLOCKS = [
   {
     id: "servers",
     group: null,
-    label: msg("Servers", { $context: "thread details item: running dev servers" }),
+    label: msg({ context: "thread details item: running dev servers" })`Servers`,
   },
   { id: "automations", group: null, label: msg("Automations") },
   { id: "relationships", group: null, label: msg("Lineage and side chats") },
@@ -101,7 +105,7 @@ export const THREAD_DETAILS_BLOCKS = [
   {
     id: "machineLoad",
     group: null,
-    label: msg("Machine load", { $context: "thread details item: CPU, memory and disk use" }),
+    label: msg({ context: "thread details item: CPU, memory and disk use" })`Machine load`,
   },
 ] as const;
 

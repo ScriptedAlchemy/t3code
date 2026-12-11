@@ -25,6 +25,11 @@ function normalizeSkillName(name: string): string {
   return name.trim().toLowerCase();
 }
 
+/** Lowercase before NFC: lowercasing can leave decomposed text, so composing comes last. */
+export function providerSkillSearchText(value: string | undefined): string {
+  return value?.toLowerCase().normalize("NFC") ?? "";
+}
+
 export function dedupeProviderSkillsByName(
   skills: ReadonlyArray<ServerProviderSkill>,
 ): ServerProviderSkill[] {
@@ -58,11 +63,14 @@ export function getProviderSkillsForSlashMenu(
     : [];
 }
 
+/** Claude Code lists each user-invocable skill as a native command too; those stay hidden even when skills are. */
 export function getProviderSlashCommandsForSlashMenu(
   slashCommands: ReadonlyArray<ServerProviderSlashCommand>,
-  visibleSkills: ReadonlyArray<ServerProviderSkill>,
+  skills: ReadonlyArray<ServerProviderSkill>,
 ): ServerProviderSlashCommand[] {
-  const skillNames = new Set(visibleSkills.map((skill) => normalizeSkillName(skill.name)));
+  const skillNames = new Set(
+    skills.filter(isProviderSkillUserInvocable).map((skill) => normalizeSkillName(skill.name)),
+  );
   return slashCommands.filter((command) => !skillNames.has(normalizeSkillName(command.name)));
 }
 
@@ -106,7 +114,7 @@ function resolveProviderWorkspaceSnapshot(
   return provider.workspaceSnapshots?.find((snapshot) => snapshot.cwd === cwd);
 }
 
-export function hasCompleteProviderWorkspaceSnapshot(
+function hasCompleteProviderWorkspaceSnapshot(
   provider: ServerProvider | null | undefined,
   cwd: string | null | undefined,
 ): boolean {

@@ -66,6 +66,8 @@ on GitHub-hosted runners. A push to `main` publishes a `v<version>-nightly.<date
 prerelease in the fork. The bundled updater follows that repository's Nightly feed.
 Manual dispatch defaults to packaging only; enable `publish` to publish the selected ref.
 Release runs share a queue across refs because every ref updates the same Nightly feed.
+Failed nightlies triggered by a push to `main` retry unsuccessful jobs up to twice,
+reusing successful builds. A cancelled or superseded nightly is not retried.
 No npm, mobile, relay, or hosted web deployment runs in this workflow.
 
 The workflow publishes these builds as Pink Code. [`branding/apply.mjs`](../../branding/apply.mjs)

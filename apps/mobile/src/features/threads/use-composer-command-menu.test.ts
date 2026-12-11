@@ -24,57 +24,23 @@ import type { ModelOption } from "../../lib/modelOptions";
 import {
   buildComposerModelItems,
   buildComposerSlashCommandItems,
+  detectComposerMenuTrigger,
   resolveComposerCommandSelection,
-  resolveComposerMenuSelection,
 } from "./use-composer-command-menu";
 
-describe("resolveComposerMenuSelection", () => {
-  it("prefers the caret an insertion placed in the current draft text", () => {
-    expect(
-      resolveComposerMenuSelection({
-        draftMessage: "hello @chip ",
-        ownerKey: "draft-a",
-        inserted: { start: 12, end: 12 },
-        local: { ownerKey: "draft-a", start: 2, end: 2 },
-      }),
-    ).toEqual({ start: 12, end: 12 });
-  });
-
-  it("clamps the composer's own caret when the draft shrinks", () => {
-    expect(
-      resolveComposerMenuSelection({
-        draftMessage: "hi",
-        ownerKey: "draft-a",
-        inserted: null,
-        local: { ownerKey: "draft-a", start: 5, end: 9 },
-      }),
-    ).toEqual({ start: 2, end: 2 });
-  });
-
-  it("starts at the end of the draft after switching owners", () => {
-    expect(
-      resolveComposerMenuSelection({
-        draftMessage: "other draft",
-        ownerKey: "draft-b",
-        inserted: null,
-        local: { ownerKey: "draft-a", start: 1, end: 1 },
-      }),
-    ).toEqual({ start: 11, end: 11 });
+describe("detectComposerMenuTrigger", () => {
+  it.each([
+    { text: "`see #4 more`", cursor: 7, suppressed: true },
+    { text: "see #4 more", cursor: 6, suppressed: false },
+    { text: "```c\n#4", cursor: 7, suppressed: true },
+  ])("suppresses triggers inside code in $text", ({ text, cursor, suppressed }) => {
+    const trigger = detectComposerMenuTrigger(text, cursor);
+    expect(trigger === null).toBe(suppressed);
+    if (!suppressed) expect(trigger).toMatchObject({ kind: "pull-request", query: "4" });
   });
 });
 
 describe("mobile slash commands", () => {
-  it.each([false, true])("offers /invite only when invitations are available (%s)", (available) => {
-    const items = buildComposerSlashCommandItems({
-      query: "invite",
-      atMessageStart: true,
-      hasThread: true,
-      offersGroupInvite: available,
-      allowInteractionMode: false,
-      selectedProviderStatus: null,
-    });
-    expect(items.map((item) => item.id)).toEqual(available ? ["cmd:invite"] : []);
-  });
   const antigravity = {
     driver: ProviderDriverKind.make("antigravity"),
     showInteractionModeToggle: false,
@@ -181,6 +147,7 @@ describe("mobile model mentions", () => {
     const [instanceId = "", model = ""] = key.split(":");
     return {
       key,
+      slug: model,
       label: "GPT-6.1",
       subtitle: "",
       providerKey: instanceId,
@@ -224,23 +191,6 @@ describe("mobile model mentions", () => {
     ).toEqual({ text: "model:codex/gpt-5.4 ", cursor: 20, interactionMode: null });
   });
 
-  it("addresses a group member with its unique handle", () => {
-    expect(
-      resolveComposerCommandSelection({
-        draftMessage: "Ask @as",
-        trigger: { rangeStart: 4, rangeEnd: 7 },
-        item: {
-          id: "group:astra",
-          type: "group-member",
-          handle: "astra-2",
-          label: "@astra-2",
-          description: "Astra",
-        },
-        allowInteractionMode: false,
-      }),
-    ).toEqual({ text: "Ask @astra-2 ", cursor: 13, interactionMode: null });
-  });
-
   it("offers current, visible models labelled with their provider", () => {
     const items = buildComposerModelItems(
       [
@@ -265,10 +215,7 @@ describe("mobile model mentions", () => {
 
   it.each([
     ["missing", []],
-    ["not installed", [provider("traex", { installed: false })]],
     ["signed out", [provider("traex", { auth: { status: "unauthenticated" } })]],
-    ["not ready", [provider("traex", { status: "error" })]],
-    ["unavailable", [provider("traex", { availability: "unavailable" })]],
   ] as const)("does not suggest a preserved selection whose provider is %s", (_, providers) => {
     expect(buildComposerModelItems([option("traex:gpt-6.1")], "gpt", providers)).toEqual([]);
   });

@@ -69,6 +69,20 @@ const upstreamHistory = [
     "WorkflowPools",
     "WorkflowRunSubject",
     "PeerLinkReachabilityErrors",
+    "AgentFeedbackErrorCode",
+    "WorkflowOpenedRunReceipts",
+    "WorkflowRunTagIndex",
+    "PullRequestThreadIndex",
+    "WorkflowRunReferenceLookup",
+    "ScheduledTaskPendingOutcome",
+    "ScheduledRunPromptIndex",
+    "RunRestartContinuationIndex",
+    "PendingSettleScripts",
+    "CleanMessageSearchIndex",
+    "WorkflowRunResultPreviews",
+    "DropCommandReceiptSequenceIndex",
+    "StripStoredToolOutputImageBytes",
+    "RefreshLinkLabelSearchText",
   ].map((name, index) => ({ id: 68 + index, name })),
 ];
 
@@ -185,6 +199,21 @@ describe("V2 preview upgrade", () => {
         [141, "WorkflowPools"],
         [142, "WorkflowRunSubject"],
         [143, "PeerLinkReachabilityErrors"],
+        [144, "AgentFeedbackErrorCode"],
+        [145, "WorkflowOpenedRunReceipts"],
+        [146, "WorkflowRunTagIndex"],
+        [147, "PullRequestThreadIndex"],
+        [148, "WorkflowRunReferenceLookup"],
+        [149, "ScheduledTaskPendingOutcome"],
+        [150, "ScheduledRunPromptIndex"],
+        [151, "RunRestartContinuationIndex"],
+        [152, "PendingSettleScripts"],
+        [153, "CleanMessageSearchIndex"],
+        [154, "WorkflowRunResultPreviews"],
+        [155, "DropCommandReceiptSequenceIndex"],
+        [156, "StripStoredToolOutputImageBytes"],
+        [157, "RemoveGroupConversations"],
+        [158, "RefreshLinkLabelSearchText"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -351,6 +380,21 @@ describe("V2 preview upgrade", () => {
         [141, "WorkflowPools"],
         [142, "WorkflowRunSubject"],
         [143, "PeerLinkReachabilityErrors"],
+        [144, "AgentFeedbackErrorCode"],
+        [145, "WorkflowOpenedRunReceipts"],
+        [146, "WorkflowRunTagIndex"],
+        [147, "PullRequestThreadIndex"],
+        [148, "WorkflowRunReferenceLookup"],
+        [149, "ScheduledTaskPendingOutcome"],
+        [150, "ScheduledRunPromptIndex"],
+        [151, "RunRestartContinuationIndex"],
+        [152, "PendingSettleScripts"],
+        [153, "CleanMessageSearchIndex"],
+        [154, "WorkflowRunResultPreviews"],
+        [155, "DropCommandReceiptSequenceIndex"],
+        [156, "StripStoredToolOutputImageBytes"],
+        [157, "RemoveGroupConversations"],
+        [158, "RefreshLinkLabelSearchText"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -360,7 +404,7 @@ describe("V2 preview upgrade", () => {
     (historyKind) =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        for (const through of [102, 103, 104, 105, 106, 107, 119, 120]) {
+        for (const through of [102, 103, 104, 105, 106, 107, 119, 120, 121, 128, 131]) {
           const history = upstreamHistory
             .filter(({ id }) => id <= through && (historyKind !== "gap" || id !== 70))
             .map((row) =>
@@ -401,7 +445,7 @@ describe("V2 preview upgrade", () => {
       }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect.each([121, 128])(
+  it.effect.each([121, 128, 143])(
     "appends the new upstream migrations to an existing fork database at %s",
     (through) =>
       Effect.gen(function* () {

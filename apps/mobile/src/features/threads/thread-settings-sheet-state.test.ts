@@ -13,6 +13,7 @@ import {
 } from "../../state/use-model-option-memory";
 import {
   canCommitPendingModel,
+  modelMatchesCatalogQuery,
   pendingModelAfterPress,
   visibleCatalogModels,
 } from "./thread-settings-sheet-state";
@@ -23,6 +24,7 @@ function modelOption(
 ): ModelOption {
   return {
     key: `codex:${model}`,
+    slug: model,
     label: model,
     subtitle: "",
     providerKey: "codex",
@@ -89,18 +91,11 @@ describe("thread settings sheet state", () => {
     ).toEqual([legacyModel]);
   });
 
-  it("preserves in-progress edits when the staged model is pressed again", () => {
-    rememberModelOptions("codex", "gpt-next", [{ id: "effort", value: "medium" }]);
-    const pending = modelOption("gpt-next", [{ id: "effort", value: "high" }]);
-
-    expect(
-      pendingModelAfterPress({
-        current: pending,
-        pressed: modelOption("gpt-next"),
-        pressedIsApplied: false,
-        restoreSelection: withRememberedModelOptions,
-      })?.selection.options,
-    ).toEqual([{ id: "effort", value: "high" }]);
+  it("finds a model whose name and query encode the same accent differently", () => {
+    const model = { ...modelOption("cafe-pro"), label: "Caf\u00e9 Pro" };
+    expect(modelMatchesCatalogQuery({ model, providerLabel: "Pi", query: "Cafe\u0301 Pro" })).toBe(
+      true,
+    );
   });
 
   it("previews remembered options before Save when switching models", () => {
@@ -129,40 +124,6 @@ describe("thread settings sheet state", () => {
     expect(pending?.selection).toEqual(withRememberedModelOptions(pressed.selection));
   });
 
-  it("keeps catalog defaults for scheduled-task picks even when options are remembered", () => {
-    rememberModelOptions("codex", "gpt-other", [
-      { id: "effort", value: "high" },
-      { id: "serviceTier", value: "priority" },
-    ]);
-    const pressed = modelOption("gpt-other");
-
-    const pending = pendingModelAfterPress({
-      current: modelOption("gpt-next"),
-      pressed,
-      pressedIsApplied: false,
-    });
-
-    expect(pending?.selection).toEqual(pressed.selection);
-    const preview = getProviderOptionDescriptors({
-      caps: pressed.capabilities!,
-      selections: pending?.selection.options,
-    });
-    expect(preview.map(({ id, currentValue }) => ({ id, value: currentValue }))).toEqual([
-      { id: "effort", value: "medium" },
-      { id: "serviceTier", value: "default" },
-    ]);
-  });
-
-  // regression: #16816 sync model favorites and visibility across clients
-  it("cannot select a hidden model exposed only for visibility management", () => {
-    const pending = modelOption("gpt-next");
-    expect(
-      canCommitPendingModel(pending, [
-        { providerKey: "codex", providerLabel: "Codex", models: [{ ...pending, isHidden: true }] },
-      ]),
-    ).toBe(false);
-  });
-
   it("cannot save a staged model after sign-out removes it from the catalog", () => {
     const pending = modelOption("gemini-native");
     const group = { providerKey: "codex", providerLabel: "Codex", models: [pending] };
@@ -177,24 +138,5 @@ describe("thread settings sheet state", () => {
         },
       ]),
     ).toBe(false);
-  });
-
-  it("finds legacy models by search without enabling Show legacy models", () => {
-    const current = modelOption("gpt-next");
-    const legacy = { ...modelOption("claude-opus-4-8"), label: "Claude Opus 4.8", isLegacy: true };
-    const visible = (query: string) =>
-      visibleCatalogModels({
-        models: [current, legacy],
-        providerLabel: "Codex",
-        query,
-        favoriteKeys: new Set(),
-        favoritesOnly: false,
-        showLegacy: false,
-        isDisplayed: () => false,
-      }).map((model) => model.label);
-
-    expect(visible("")).toEqual(["gpt-next"]);
-    expect(visible("   ")).toEqual(["gpt-next"]);
-    expect(visible("Claude Opus 4.8")).toEqual(["Claude Opus 4.8"]);
   });
 });

@@ -1,4 +1,8 @@
-import { displayedPlanMarkdown, proposedPlanTitle } from "@t3tools/shared/proposedPlanText";
+import {
+  displayedPlanMarkdown,
+  proposedPlanTitle,
+  proposedPlanTitleMarkdown,
+} from "@t3tools/shared/proposedPlanText";
 import { msg } from "gt-react";
 
 import { m, type MessageResolver } from "./i18n/messages";
@@ -12,10 +16,7 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
 ): string {
   const maxLines = options?.maxLines ?? 8;
   const { markdown, separatorLine } = displayedPlanMarkdown(planMarkdown);
-  const lines = markdown
-    .trimEnd()
-    .split(/\r?\n/)
-    .map((line) => line.trimEnd());
+  const lines = markdown.split(/\r?\n/);
   const previewLines: string[] = [];
   let visibleLineCount = 0;
   let hasMoreContent = false;
@@ -31,7 +32,7 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
     if (isVisibleLine) {
       visibleLineCount += 1;
     }
-    const match = /^( {0,3})(?:(`{3,})[^`]*|(~{3,}).*)$/.exec(line);
+    const match = /^( {0,3})(?:(`{3,})[^`]*|(~{3,}).*)$/s.exec(line);
     const fence = match?.[2] ?? match?.[3];
     if (match === null || fence === undefined) {
       continue;
@@ -52,7 +53,7 @@ export function buildCollapsedProposedPlanPreviewMarkdown(
   }
 
   if (previewLines.length === 0) {
-    return proposedPlanTitle(planMarkdown) ?? resolve(msg("Plan preview unavailable."));
+    return proposedPlanTitleMarkdown(planMarkdown) ?? resolve(msg("Plan preview unavailable."));
   }
 
   if (openFence !== null) {
@@ -104,7 +105,11 @@ export function buildPlanImplementationThreadTitle(planMarkdown: string): string
   if (!title) {
     return m(msg("Implement plan"));
   }
-  return m(msg("Implement {title}"), { title });
+  return m(
+    msg`Implement ${{
+      title,
+    }}`,
+  );
 }
 
 export function buildProposedPlanMarkdownFilename(planMarkdown: string): string {
