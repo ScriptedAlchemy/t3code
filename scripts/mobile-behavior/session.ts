@@ -162,6 +162,7 @@ export interface SessionOptions {
   readonly metroEnv?: Readonly<Record<string, string>>;
   readonly build?: Build;
   readonly environment?: EnvironmentOptions;
+  readonly developmentManifest?: { readonly file: string; readonly url: string };
 }
 
 export const startSession = Effect.fn("session.start")(function* (options: SessionOptions) {
@@ -192,13 +193,18 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
       new URL(metro).port,
     ]);
   }
+  let manifestUrl = metro;
   if (options.build !== "release") {
     yield* Console.error(
       `Preparing the ${platform} development manifest and bundle on ${metro}...`,
     );
-    const prepared = yield* prepareDevelopmentBundle({ metro, platform, out: options.out }).pipe(
-      Effect.provide(NodeHttpClient.layerNodeHttp),
-    );
+    const prepared = yield* prepareDevelopmentBundle({
+      metro,
+      platform,
+      out: options.out,
+      ...(options.developmentManifest ? { manifestFile: options.developmentManifest.file } : {}),
+    }).pipe(Effect.provide(NodeHttpClient.layerNodeHttp));
+    manifestUrl = options.developmentManifest?.url ?? metro;
     yield* Console.error(`Development bundle ready (${prepared.bytes} bytes); opening the client.`);
   }
   const device = makeDevice({
@@ -210,7 +216,7 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
   yield* Console.error(`Opening the dev client against ${metro}...`);
   // agent-device answers iOS's "Open in" prompt; the flags keep dev-menu chrome off the app.
   const metroUrl = new URL(metro);
-  const launchUrl = `${SCHEME}://expo-development-client/?url=${encodeURIComponent(metro)}&disableOnboarding=1&__expo_disable_fab=1&__expo_disable_auto_launch=1`;
+  const launchUrl = `${SCHEME}://expo-development-client/?url=${encodeURIComponent(manifestUrl)}&disableOnboarding=1&__expo_disable_fab=1&__expo_disable_auto_launch=1`;
   yield* device
     .run(
       [

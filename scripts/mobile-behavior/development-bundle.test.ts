@@ -16,7 +16,11 @@ const metro = "http://127.0.0.1:52763";
 const assetUrl = (platform: "ios" | "android") =>
   `${metro}/apps/mobile/index.ts.bundle?platform=${platform}&dev=true&transform.engine=hermes&selection=a%2Fb`;
 const manifest = (platform: "ios" | "android") => ({
-  body: JSON.stringify({ launchAsset: { url: assetUrl(platform) }, runtimeVersion: "2.4.0" }),
+  body: JSON.stringify({
+    launchAsset: { url: assetUrl(platform) },
+    runtimeVersion: "2.4.0",
+    extra: { scope: "development" },
+  }),
 });
 const fixture = Effect.fn("developmentBundle.fixture")(function* (
   responses: ReadonlyArray<{
@@ -53,11 +57,13 @@ const fixture = Effect.fn("developmentBundle.fixture")(function* (
       return Effect.succeed(response);
     }),
   );
+  const manifestFile = path.join(out, "expo-manifest.json");
   return {
     out,
     requests,
+    manifestFile,
     run: (platform: "ios" | "android") =>
-      prepareDevelopmentBundle({ metro, platform, out }).pipe(Effect.provide(client)),
+      prepareDevelopmentBundle({ metro, platform, out, manifestFile }).pipe(Effect.provide(client)),
     evidence: fs
       .readFileString(path.join(out, "evidence", "development-bundle.json"))
       .pipe(Effect.map((json) => JSON.parse(json))),
@@ -86,6 +92,8 @@ it.layer(NodeServices.layer)("development bundle readiness", (it) => {
           Deferred.await(started).pipe(Effect.as("body started")),
         );
         expect(milestone).toBe("body started");
+        const fs = yield* FileSystem.FileSystem;
+        expect(yield* fs.exists(state.manifestFile)).toBe(false);
         expect(yield* state.evidence).toMatchObject({
           phase: "bundle",
           bundleUrl: assetUrl(platform),
@@ -109,6 +117,7 @@ it.layer(NodeServices.layer)("development bundle readiness", (it) => {
           runtimeVersion: "2.4.0",
           bytes: first.byteLength + last.byteLength,
         });
+        expect(yield* fs.readFileString(state.manifestFile)).toBe(manifest(platform).body);
         expect(state.requests.every(({ signal }) => signal.aborted)).toBe(true);
       }),
   );

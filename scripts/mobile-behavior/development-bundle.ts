@@ -56,6 +56,7 @@ export const prepareDevelopmentBundle = Effect.fn("developmentBundle.prepare")(f
   readonly metro: string;
   readonly platform: "ios" | "android";
   readonly out: string;
+  readonly manifestFile?: string;
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -103,6 +104,7 @@ export const prepareDevelopmentBundle = Effect.fn("developmentBundle.prepare")(f
     );
     if (bytes === 0)
       return yield* new DeviceError({ message: `Metro returned an empty bundle at ${bundleUrl}.` });
+    if (input.manifestFile) yield* fs.writeFileString(input.manifestFile, body);
     yield* record({ ...evidence, phase: "ready", bytes });
     return { manifestUrl, bundleUrl, bytes };
   }).pipe(

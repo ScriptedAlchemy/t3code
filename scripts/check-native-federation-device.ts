@@ -205,6 +205,7 @@ const serveRemote = Effect.fn("nativeDevice.serveRemote")(function* (
   const available = buildRemote(out, "v1", platform);
   const mismatched = buildRemote(out, "v2", platform);
   const journal = NodePath.join(out, "evidence/remote-requests.jsonl");
+  const manifestFile = NodePath.join(out, "expo-manifest.json");
   const log = NodeFS.openSync(NodePath.join(out, "remote-server.log"), "w");
   yield* Effect.addFinalizer(() => Effect.sync(() => NodeFS.closeSync(log)));
   // agent-device uses synchronous subprocesses, including during startSession. The fixture must
@@ -213,7 +214,13 @@ const serveRemote = Effect.fn("nativeDevice.serveRemote")(function* (
     Effect.sync(() => {
       const child = NodeChildProcess.spawn(
         process.execPath,
-        ["scripts/fixtures/native-federation/serve.mjs", available, mismatched, journal],
+        [
+          "scripts/fixtures/native-federation/serve.mjs",
+          available,
+          mismatched,
+          journal,
+          manifestFile,
+        ],
         { cwd: REPO_ROOT, stdio: ["ignore", log, log, "ipc"] },
       );
       const startup = observeNativeFixtureStartup(child, (stage) =>
@@ -269,6 +276,7 @@ const serveRemote = Effect.fn("nativeDevice.serveRemote")(function* (
       .map((line) => JSON.parse(line) as RemoteRequest);
   return {
     entry: `http://127.0.0.1:${port}/mf-manifest.json`,
+    developmentManifest: { file: manifestFile, url: `http://127.0.0.1:${port}/expo-manifest.json` },
     pid: child.pid,
     requests,
     select: (phase: RemotePhase) =>
@@ -389,7 +397,9 @@ const main = Command.make(
         "--session",
         `native-federation-${flags.device}`,
       ],
-      ...(flags.platform === "android" ? { androidSerial: flags.device } : {}),
+      ...(flags.platform === "android"
+        ? { androidSerial: flags.device }
+        : { developmentManifest: remote.developmentManifest }),
       platform: flags.platform,
       deviceName: "",
       forgetOtherEnvironments: false,
