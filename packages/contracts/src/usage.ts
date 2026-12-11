@@ -13,7 +13,7 @@ export const USAGE_CONTRACT_VERSION = 6 as const;
 
 export const USAGE_MERGE_COMPATIBLE_SINCE = 4 as const;
 
-export const UsageProviderKind = Schema.Literals([
+export const BuiltInUsageProviderKind = Schema.Literals([
   "claude",
   "codex",
   "grok",
@@ -23,7 +23,24 @@ export const UsageProviderKind = Schema.Literals([
   "pi",
   "muse",
 ]);
+export type BuiltInUsageProviderKind = typeof BuiltInUsageProviderKind.Type;
+
+/** Stable across releases and accounts; plugins use `${pluginId}/${localId}`. */
+export const UsageProviderKind = Schema.Union([
+  BuiltInUsageProviderKind,
+  TrimmedNonEmptyString.check(
+    Schema.isMaxLength(257),
+    Schema.isPattern(/^[a-zA-Z][a-zA-Z0-9._-]*(?:\/[a-zA-Z][a-zA-Z0-9._-]*)+$/),
+  ),
+]);
 export type UsageProviderKind = typeof UsageProviderKind.Type;
+
+export const UsageProviderDescriptor = Schema.Struct({
+  provider: UsageProviderKind,
+  driverKind: ProviderDriverKind,
+  displayName: TrimmedNonEmptyString.check(Schema.isMaxLength(160)),
+});
+export type UsageProviderDescriptor = typeof UsageProviderDescriptor.Type;
 
 const USAGE_DAY_PATTERN = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -176,6 +193,8 @@ export const UsageSummary = Schema.Struct({
   untilDay: UsageDay,
   buckets: ForwardCompatibleArray(UsageBucket),
   sources: ForwardCompatibleArray(UsageSource),
+  /** Optional for older hosts; provider identity remains usable without presentation metadata. */
+  providers: Schema.optional(ForwardCompatibleArray(UsageProviderDescriptor)),
   pricing: UsagePricing,
   scanDurationMs: NonNegativeInt,
   /** The filter the server applied; absent means unfiltered, including servers that predate filters. */

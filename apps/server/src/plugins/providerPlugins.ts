@@ -1,5 +1,6 @@
 import {
   ProviderDriverKind,
+  BuiltInUsageProviderKind,
   UsageProviderKind,
   type ServerProviderPlugin,
 } from "@t3tools/contracts";
@@ -70,6 +71,7 @@ const Driver = Schema.Struct({
   ),
 });
 const decodeDriver = Schema.decodeUnknownSync(Driver);
+const isBuiltInUsageProvider = Schema.is(BuiltInUsageProviderKind);
 
 type ProviderRemoteLoader = (release: ProviderPluginRelease) => Promise<unknown>;
 
@@ -105,7 +107,17 @@ const loadRelease = Effect.fn("ProviderPlugins.loadRelease")(function* (
       const { providerPlugin } = remote as {
         providerPlugin: ServerProviderContribution<BuiltInDriversEnv, BuiltInUsageReadersEnv>;
       };
-      for (const { driver } of providerPlugin.providers) decodeDriver(driver);
+      for (const { driver } of providerPlugin.providers) {
+        decodeDriver(driver);
+        if (
+          driver.usage !== undefined &&
+          !isBuiltInUsageProvider(driver.usage.provider) &&
+          driver.usage.provider.slice(0, driver.usage.provider.lastIndexOf("/")) !==
+            release.pluginId
+        ) {
+          throw new Error("A plugin usage reader must use its owning plugin's namespace.");
+        }
+      }
       validateProviderPreparations(providerPlugin.preparations, release);
       return providerPlugin;
     },

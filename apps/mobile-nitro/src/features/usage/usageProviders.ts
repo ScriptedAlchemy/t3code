@@ -1,22 +1,18 @@
-import type { UsageProviderKind } from "@t3tools/contracts";
+import { BUILT_IN_USAGE_PROVIDER_ORDER } from "@t3tools/shared/usageProviders";
+import type {
+  UsageProviderKind,
+  BuiltInUsageProviderKind,
+  UsageProviderDescriptor,
+} from "@t3tools/contracts";
 
-export const PROVIDER_ORDER: readonly UsageProviderKind[] = [
-  "codex",
-  "claude",
-  "grok",
-  "cursor",
-  "opencode",
-  "antigravity",
-  "pi",
-  "muse",
-];
+export const PROVIDER_ORDER = BUILT_IN_USAGE_PROVIDER_ORDER;
 
-export function usageProviderKind(driver: string): UsageProviderKind | null {
+export function usageProviderKind(driver: string): BuiltInUsageProviderKind | null {
   if (driver === "claudeAgent") return "claude";
   return PROVIDER_ORDER.find((kind) => kind === driver) ?? null;
 }
 
-export const PROVIDER_LABEL: Record<UsageProviderKind, string> = {
+const PROVIDER_LABEL: Record<BuiltInUsageProviderKind, string> = {
   claude: "Claude Code",
   codex: "Codex",
   grok: "Grok Build",
@@ -26,3 +22,14 @@ export const PROVIDER_LABEL: Record<UsageProviderKind, string> = {
   pi: "Pi",
   muse: "Muse Code",
 };
+
+export function usageProviderLabel(
+  provider: UsageProviderKind,
+  descriptors?: ReadonlyMap<UsageProviderKind, UsageProviderDescriptor>,
+): string {
+  return (
+    (Object.hasOwn(PROVIDER_LABEL, provider)
+      ? PROVIDER_LABEL[provider as BuiltInUsageProviderKind]
+      : descriptors?.get(provider)?.displayName) ?? provider
+  );
+}
