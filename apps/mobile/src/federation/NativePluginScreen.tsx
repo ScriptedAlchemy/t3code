@@ -8,7 +8,7 @@ import {
   type NativePageTarget,
 } from "@t3tools/plugin-api/native-release";
 import { useGT } from "gt-react-native";
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
 import { View } from "react-native";
 
 import { RenderErrorBoundary } from "../components/RenderErrorBoundary";
@@ -69,6 +69,7 @@ export function NativePluginRouteScreen({ route }: StaticScreenProps<NativePageR
               entry={entry}
               target={target}
               back={back}
+              fallback={fallback}
             />
           </RenderErrorBoundary>
         ) : entry?.status === "loading" ? (
@@ -89,10 +90,12 @@ function NativePageBody(props: {
   readonly entry: NativePageEntry;
   readonly target: NativePageTarget;
   readonly back: () => void;
+  readonly fallback: ReactNode;
 }) {
   // The route/release key owns this activation. Parent renders must not renew a revoked draft lease.
   const [activation] = useState(props);
   const [session, setSession] = useState<NativePageSession | null>(null);
+  const [failed, setFailed] = useState(false);
   // Owns the page's public controller and draft lease; StrictMode and native navigation revoke each mount independently.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds and disposes the plugin's page lifetime to its host route.
   useEffect(() => {
@@ -114,10 +117,12 @@ function NativePageBody(props: {
       return () => mounted.dispose();
     } catch {
       composer.dispose();
-      registry.markUnavailable(entry.release.pluginId);
+      setFailed(true);
     }
   }, [activation]);
-  return session ? (
+  return failed ? (
+    activation.fallback
+  ) : session ? (
     <NativePageContent entry={activation.entry} session={session} />
   ) : (
     <AppActivityIndicator />
