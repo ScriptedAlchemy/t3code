@@ -8,6 +8,9 @@ packages:
   - scripts
   - scripts/fixtures/native-federation
 
+# The pinned Core preview links its sibling packages through pkg.pr.new URLs.
+blockExoticSubdeps: false
+
 # Successor to onlyBuiltDependencies/ignoredBuiltDependencies (pnpm 11+).
 # true = allowed to run build scripts; false mirrors the pnpm 10 behavior
 # where anything outside onlyBuiltDependencies was silently not built.
@@ -341,13 +344,6 @@ peerDependencyRules:
     - typescript
     - vite
   allowedVersions:
-    # Expo 58 emits Metro 0.87 source maps; MF's older automatic peers cannot read them.
-    # The native production bundle proof covers this exact adapter/Metro combination.
-    "@module-federation/metro@2.9.6>metro": "0.87.1"
-    "@module-federation/metro@2.9.6>metro-config": "0.87.1"
-    "@module-federation/metro@2.9.6>metro-file-map": "0.87.1"
-    "@module-federation/metro@2.9.6>metro-resolver": "0.87.1"
-    "@module-federation/metro@2.9.6>metro-source-map": "0.87.1"
     vite: "*"
     # Our react-native-screens fork is a 5.x prerelease, which ">= 4.0.0" excludes.
     "@react-navigation/native-stack>react-native-screens": "*"
@@ -453,11 +449,3 @@ minimumReleaseAgeExclude:
   - nitro-ui-renderer@0.4.0
   - nitro-ui-runtime@0.4.0
   - knip@6.53.0
-  - "@module-federation/dts-plugin@2.9.6"
-  - "@module-federation/error-codes@2.9.6"
-  - "@module-federation/managers@2.9.6"
-  - "@module-federation/metro@2.9.6"
-  - "@module-federation/runtime-core@2.9.6"
-  - "@module-federation/runtime@2.9.6"
-  - "@module-federation/sdk@2.9.6"
-  - "@module-federation/third-party-dts-extractor@2.9.6"

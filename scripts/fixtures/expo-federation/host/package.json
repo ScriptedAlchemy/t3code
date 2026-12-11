@@ -4,8 +4,8 @@
   "private": true,
   "main": "index.js",
   "dependencies": {
-    "@module-federation/metro": "2.9.6",
-    "@module-federation/runtime": "2.9.6",
+    "@module-federation/metro": "https://pkg.pr.new/module-federation/core/@module-federation/metro@8f79ad3",
+    "@module-federation/runtime": "https://pkg.pr.new/module-federation/core/@module-federation/runtime@8f79ad3",
     "expo": "58.0.26",
     "react": "19.3.0",
     "react-native": "0.88.1"
