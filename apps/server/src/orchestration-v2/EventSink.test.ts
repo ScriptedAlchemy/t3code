@@ -183,7 +183,7 @@ it.effect("rolls back a context transition unloaded while waiting to commit", ()
         order: 0,
         policy: "required" as const,
         maxTokens: 4_096,
-        phases: ["start" as const],
+        phases: ["start"] as const,
         sessionTransition: "1" as const,
       };
       const register = registry.register({

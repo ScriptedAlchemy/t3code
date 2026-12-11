@@ -33,6 +33,7 @@ import {
   resolveFeatureService,
 } from "@t3tools/plugin-api/feature-services";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
+import * as Array from "effect/Array";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -555,15 +556,13 @@ describe("domain command transactions", () => {
               ...store,
               persist: (write, sequence) =>
                 store.persist(write, sequence).pipe(
-                  Effect.flatMap((receipt) =>
-                    write.commandId === "project-domain-failure"
-                      ? Effect.fail(
-                          new DomainStore.DomainError({
-                            operation: "fixture-after-persist",
-                            reason: "storage",
-                          }),
-                        )
-                      : Effect.succeed(receipt),
+                  Effect.filterOrFail(
+                    () => write.commandId !== "project-domain-failure",
+                    () =>
+                      new DomainStore.DomainError({
+                        operation: "fixture-after-persist",
+                        reason: "storage",
+                      }),
                   ),
                 ),
             }),
@@ -654,16 +653,16 @@ describe("domain command transactions", () => {
           contributions: [],
           domains: [implementation.declaration],
           projectStorage: [notes],
-          tools: (["data", "host"] as const).map((effects) => ({
+          tools: Array.map(["data", "host"] as const, (effects) => ({
             localId: effects,
-            access: "command",
+            access: "command" as const,
             domainId,
             commandId: "record",
             commandVersion: "1",
             effects,
             title: "Record count",
             description: "Record the supplied count.",
-          })) as NonNullable<FeaturePluginRelease["tools"]>,
+          })),
           artifacts: {
             node: { entry: "https://example.test/mf-manifest.json", expose: "./feature" },
           },

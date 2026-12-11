@@ -516,7 +516,7 @@ const checkFeatureDomainRuntime = Effect.gen(function* () {
             Effect.provideService(McpSchema.McpServerClient, client),
             Effect.provideService(McpInvocationContext.McpInvocationContext, {
               environmentId,
-              capabilities: new Set(["orchestration"]),
+              capabilities: new Set<McpInvocationContext.McpCapability>(["orchestration"]),
               issuedAt: 0,
               requestNamespace: "domain-proof-mcp",
               thread: undefined,
