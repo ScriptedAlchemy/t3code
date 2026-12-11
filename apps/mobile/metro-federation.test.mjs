@@ -40,6 +40,47 @@ const tmpDir = NodePath.join(projectRoot, "node_modules/.mf-metro");
 const entryFile = NodePath.join(projectRoot, "index.ts");
 const hostEntryFile = NodePath.join(tmpDir, "index.js");
 
+it("resolves native SDK shares from the CommonJS federation bootstrap", () => {
+  const { nativeShareKeys } = require("./federation.config.cjs");
+  const {
+    resolvePackageTargetFromExports,
+  } = require("metro-resolver/private/PackageExportsResolve");
+  const packageRoot = NodePath.resolve(projectRoot, "../../packages/plugin-api");
+  const { exports } = JSON.parse(
+    NodeFS.readFileSync(NodePath.join(packageRoot, "package.json"), "utf8"),
+  );
+  const context = {
+    assetExts: new Set(),
+    isESMImport: false,
+    originModulePath: NodePath.join(tmpDir, "init-host.js"),
+    unstable_conditionNames: ["react-native"],
+    unstable_conditionsByPlatform: {},
+    fileSystemLookup: (filePath) => ({
+      exists: NodeFS.existsSync(filePath),
+      type: "f",
+      realPath: NodeFS.realpathSync(filePath),
+    }),
+  };
+  const hostRequire = NodeModule.createRequire(context.originModulePath);
+  for (const name of nativeShareKeys.filter((name) => name.startsWith("@t3tools/plugin-api/"))) {
+    const subpath = name.slice("@t3tools/plugin-api/".length);
+    for (const platform of ["android", "ios"]) {
+      const resolve = (isESMImport) =>
+        resolvePackageTargetFromExports(
+          { ...context, isESMImport },
+          packageRoot,
+          NodePath.join(packageRoot, subpath),
+          subpath,
+          exports,
+          platform,
+        );
+      const imported = resolve(true);
+      expect(resolve(false)).toEqual(imported);
+      expect(hostRequire.resolve(name)).toBe(imported.filePath);
+    }
+  }
+});
+
 function federatedConfig(virtualModules = new Map()) {
   const config = getDefaultConfig.getDefaultValues(projectRoot);
   config.resolver.resolveRequest = createResolveRequest({
