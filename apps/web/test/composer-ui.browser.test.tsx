@@ -310,6 +310,9 @@ it.each(["thread", "draft", "multiple models"] as const)(
         return false;
       },
     });
+    using _layoutCommands = answerRpc(WS_METHODS.workspaceLayoutCommands, () =>
+      Effect.succeed({ commands: [] }),
+    );
     using _launches = answerRpc(
       ORCHESTRATION_V2_WS_METHODS.launchThread,
       (input: OrchestrationV2ThreadLaunchInput) =>
