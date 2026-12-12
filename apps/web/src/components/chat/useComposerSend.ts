@@ -768,6 +768,11 @@ export function useComposerSend(input: ComposerSendInput) {
       return true;
     };
     if (onSideChat && sendCtx && sideChatCommand && sideChatDisabledReason === null) {
+      const settings = {
+        runtimeMode,
+        interactionMode: sendCtx.interactionMode ?? DEFAULT_INTERACTION_MODE,
+        modelSelection: sendCtx.selectedModelSelection,
+      };
       const replyTo =
         useComposerDraftStore.getState().getComposerDraft(composerDraftTarget)?.replyTo ?? null;
       const prompt = withReplyReference(sideChatCommand.prompt, replyTo);
@@ -857,6 +862,7 @@ export function useComposerSend(input: ComposerSendInput) {
         if (currentRouteThreadKeyRef.current !== routeThreadKey) return false;
         const attachmentIds = boundAttachmentIds(attachments, snapshot.attachments);
         return onSideChat({
+          settings,
           attachments,
           ...withMessageContext({
             text: snapshot.messageText || ATTACHMENT_ONLY_BOOTSTRAP_PROMPT,

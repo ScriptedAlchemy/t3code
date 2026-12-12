@@ -766,6 +766,13 @@ const simulatorBuild = [
   "generic/platform=iOS Simulator",
 ];
 
+/** Verbose Android builds include dependency-resolution details in their streamed output. */
+const gradleDiagnostics = Effect.gen(function* () {
+  return (yield* HostProcess.Environment).T3_NATIVE_CLIENT_VERBOSE === "1"
+    ? ["--info", "--stacktrace"]
+    : [];
+});
+
 const buildExpo = Effect.fn("nativeClient.buildExpo")(function* (
   platform: NativePlatform,
   abi: string | null,
@@ -791,7 +798,7 @@ const buildExpo = Effect.fn("nativeClient.buildExpo")(function* (
     const android = path.join(app, "android");
     yield* command(
       path.join(android, (yield* HostProcess.Platform) === "win32" ? "gradlew.bat" : "gradlew"),
-      ["app:assembleDebug", `-PreactNativeArchitectures=${abi}`],
+      ["app:assembleDebug", `-PreactNativeArchitectures=${abi}`, ...(yield* gradleDiagnostics)],
       true,
       android,
     );
@@ -846,7 +853,7 @@ const buildNitro = Effect.fn("nativeClient.buildNitro")(function* (
     const android = path.join(app, "android");
     yield* command(
       path.join(android, (yield* HostProcess.Platform) === "win32" ? "gradlew.bat" : "gradlew"),
-      [":app:assembleDebug", `-PnitroUIAbis=${abi}`],
+      [":app:assembleDebug", `-PnitroUIAbis=${abi}`, ...(yield* gradleDiagnostics)],
       true,
       android,
     );
