@@ -302,6 +302,7 @@ const make = Effect.gen(function* () {
                   : input.evidence!({
                       projectId: project.projectId,
                       workerId,
+                      version: declaration.evidence.version,
                       isCurrent: current.pipe(
                         Effect.mapError(() => new FeatureEvidenceError({ reason: "internal" })),
                       ),

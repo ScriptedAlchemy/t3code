@@ -7,9 +7,15 @@ import {
   TurnItemId,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
-import { makeThreadRequestsResolvedAnnouncer } from "@t3tools/client-runtime/state/thread-requests";
+import {
+  makeThreadRequestsResolvedAnnouncer,
+  pendingRequestNavigationAtom,
+} from "@t3tools/client-runtime/state/thread-requests";
+import { RegistryContext } from "@effect/atom-react";
+import { AtomRegistry } from "effect/reactivity";
+import * as DateTime from "effect/DateTime";
 import { useLayoutEffect, useRef, type ComponentProps } from "react";
-import { expect, it, vi } from "vite-plus/test";
+import { expect, it, onTestFinished, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
 vi.mock(import("../ChatMarkdown"), async (importOriginal) => ({
@@ -120,6 +126,71 @@ function PendingRequestsProbe(props: ProbeProps) {
   });
   return null;
 }
+
+it("selects the requested pending question after chronology ordering and stops selecting it when resolved", async () => {
+  const registry = AtomRegistry.make();
+  onTestFinished(() => registry.dispose());
+  const environmentId = EnvironmentId.make("request-navigation-environment");
+  const initial = questionProjection(threadRef.threadId);
+  const projection = {
+    ...initial,
+    runtimeRequests: initial.runtimeRequests.map((request, index) => ({
+      ...request,
+      createdAt: DateTime.makeUnsafe(`2026-10-09T00:00:0${index}.000Z`),
+      responseCapability: { type: "not_resumable" as const, reason: "Provider session ended" },
+    })),
+  };
+  const probe = (current: OrchestrationV2ThreadProjection = projection) => (
+    <RegistryContext value={registry}>
+      <PendingRequestsProbe environmentId={environmentId} projection={current} />
+    </RegistryContext>
+  );
+  await using screen = await render(probe());
+  expect(requests.activePendingUserInput?.requestId).toBe("first");
+  const destination = {
+    environmentId,
+    threadId: projection.thread.id,
+    requestId: RuntimeRequestId.make("second"),
+  };
+  await act(() => registry.set(pendingRequestNavigationAtom, destination));
+  expect(requests.activePendingUserInput?.requestId).toBe("second");
+  expect(requests.activePendingIsResponding).toBe(true);
+  expect(requests.pendingUserInputs.map((request) => request.requestId)).toEqual([
+    "second",
+    "first",
+  ]);
+  expect(projection.runtimeRequests.map((request) => request.status)).toEqual([
+    "pending",
+    "pending",
+  ]);
+
+  await act(() =>
+    registry.set(pendingRequestNavigationAtom, {
+      ...destination,
+      environmentId: EnvironmentId.make("elsewhere"),
+    }),
+  );
+  expect(requests.activePendingUserInput?.requestId).toBe("first");
+  await act(() =>
+    registry.set(pendingRequestNavigationAtom, {
+      ...destination,
+      threadId: ThreadId.make("another-thread"),
+    }),
+  );
+  expect(requests.activePendingUserInput?.requestId).toBe("first");
+  await act(() => registry.set(pendingRequestNavigationAtom, destination));
+  await screen.rerender(
+    probe({
+      ...projection,
+      runtimeRequests: projection.runtimeRequests.map((request) =>
+        request.id === destination.requestId
+          ? { ...request, status: "resolved", resolvedAt: projection.updatedAt }
+          : request,
+      ),
+    }),
+  );
+  expect(requests.activePendingUserInput?.requestId).toBe("first");
+});
 
 it("retains answers, selections and question position after leaving chat, including while the projection reloads", async () => {
   using _timers = fakeTimers();
