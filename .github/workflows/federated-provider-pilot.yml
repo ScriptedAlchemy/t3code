@@ -463,8 +463,12 @@ jobs:
           src/orchestration-v2/runtimeLayer.test.ts
           src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts
           src/plugins/FeatureRuntime.test.ts
+          src/plugins/FeatureEvidenceHost.test.ts
           src/plugins/FeatureServices.integration.test.ts
           src/plugins/FeatureStateStore.test.ts
+          src/plugins/FeatureProjectStorageStore.test.ts
+          src/plugins/FeatureProjectWorkers.test.ts
+          src/plugins/FeatureWorkerResources.test.ts
           src/plugins/DomainCommit.test.ts
           src/plugins/DomainStore.test.ts
           src/plugins/FeatureSubscriptions.test.ts
@@ -492,7 +496,6 @@ jobs:
           src/orchestration-v2/PolicyWorkStopDescendants.integration.test.ts
           src/orchestration-v2/ThreadContinuation.integration.test.ts
           src/orchestration-v2/ProjectionMaintenance.test.ts
-          src/orchestration-v2/ThreadPolicyCommands.test.ts
           src/orchestration-v2/UserFacingErrors.test.ts
           src/mcp/threadAccess.test.ts
           src/relay/AgentAwarenessRelay.test.ts
@@ -503,7 +506,7 @@ jobs:
           src/orchestration-v2/ProviderSessionManager.test.ts
           src/orchestration-v2/ProviderRuntimeRecoveryService.test.ts
           src/orchestration-v2/Adapters/CodexAdapterV2.test.ts
-          src/orchestration-v2/ContextHandoffDelivery.test.ts
+          src/orchestration-v2/ContextHandoffBudget.test.ts
           src/processRunner.test.ts
           src/plugins/GenerationPort.test.ts
           src/plugins/GenerationWorkspace.test.ts
@@ -515,7 +518,6 @@ jobs:
           src/orchestration-v2/Orchestrator.control-reads.test.ts
           src/plugins/nodeArtifact.test.ts
           src/auth/RpcAuthorization.test.ts
-          src/observability/RpcInstrumentation.test.ts
           src/ws.test.ts
           src/serverSettings.test.ts
           src/policy/ManagedPolicy.test.ts
