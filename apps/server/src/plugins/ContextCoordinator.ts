@@ -6,6 +6,16 @@ import {
   FeatureContextRequest,
   FeatureContextItem,
 } from "@t3tools/plugin-api/feature-context";
+import { FeatureProjectStorage } from "@t3tools/plugin-api/feature-project-storage";
+import {
+  FeatureServiceInvocation,
+  FeatureServices,
+  FeatureServiceError,
+} from "@t3tools/plugin-api/feature-services";
+import {
+  unavailableProjectStorage,
+  ProjectStorageObservation,
+} from "./FeatureProjectStorageStore.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -45,7 +55,16 @@ class ContextCallbackError extends Schema.TaggedError<
 const invoke = <Args extends ReadonlyArray<unknown>, A>(
   callback: (
     ...args: Args
-  ) => Effect.Effect<A, unknown, FeatureContextInvocation | FeatureEvidence | Scope.Scope>,
+  ) => Effect.Effect<
+    A,
+    unknown,
+    | FeatureContextInvocation
+    | FeatureEvidence
+    | FeatureProjectStorage
+    | FeatureServiceInvocation
+    | FeatureServices
+    | Scope.Scope
+  >,
   ...args: Args
 ) =>
   // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- Remote callbacks have an unknown failure ABI; normalize it immediately at the host boundary.
@@ -138,7 +157,12 @@ export const layer = Layer.effect(
       effect: Effect.Effect<
         A,
         ContextCallbackError,
-        FeatureContextInvocation | FeatureEvidence | Scope.Scope
+        | FeatureContextInvocation
+        | FeatureEvidence
+        | FeatureProjectStorage
+        | FeatureServiceInvocation
+        | FeatureServices
+        | Scope.Scope
       >,
       reads: Map<string, ContextDeliveryStore.ContextSourceRevision>,
       inconsistent: Collected["inconsistent"],
@@ -158,6 +182,13 @@ export const layer = Layer.effect(
               if (inconsistent.evidenceRevision === undefined)
                 inconsistent.evidenceRevision = value.revision;
               else if (inconsistent.evidenceRevision !== value.revision) inconsistent.value = true;
+              const source: ContextDeliveryStore.ContextSourceRevision = {
+                pluginId: registration.pluginId,
+                scope: request.scope,
+                revision: value.revision,
+              };
+              const key = ContextDeliveryStore.contextSourceKey(source);
+              if (!reads.has(key)) reads.set(key, source);
             }),
           ),
         );
@@ -179,9 +210,11 @@ export const layer = Layer.effect(
                   stateVersion: snapshot.stateVersion,
                   relations: snapshot.relations,
                 };
-                const recorded = reads.get(domainId);
-                if (recorded === undefined) reads.set(domainId, source);
+                const key = ContextDeliveryStore.contextSourceKey(source);
+                const recorded = reads.get(key);
+                if (recorded === undefined) reads.set(key, source);
                 else if (
+                  !("domainId" in recorded) ||
                   recorded.revision !== source.revision ||
                   recorded.stateVersion !== source.stateVersion ||
                   canonicalJson(recorded.relations) !== canonicalJson(source.relations)
@@ -198,6 +231,30 @@ export const layer = Layer.effect(
           readWorkspace: observe(evidence.readWorkspace),
           query: (query) => observe(evidence.query(query)),
           readRecord: (query) => observe(evidence.readRecord(query)),
+        }),
+        Effect.provideService(ProjectStorageObservation, {
+          record: (source) => {
+            const key = ContextDeliveryStore.contextSourceKey(source);
+            const recorded = reads.get(key);
+            if (recorded === undefined) reads.set(key, source);
+            else if (recorded.revision !== source.revision) inconsistent.value = true;
+          },
+        }),
+        Effect.provideService(
+          FeatureProjectStorage,
+          registration.projectStorage ?? unavailableProjectStorage.reader,
+        ),
+        Effect.provideService(
+          FeatureServices,
+          registration.services ?? {
+            resolve: () => Effect.fail(new FeatureServiceError({ reason: "undeclared" })),
+          },
+        ),
+        Effect.provideService(FeatureServiceInvocation, {
+          scope: { type: "thread", ...request.scope },
+          principal: { runId: request.runId },
+          pluginId: registration.pluginId,
+          consumerPluginId: registration.pluginId,
         }),
         Effect.scoped,
         Effect.ensuring(
@@ -464,25 +521,7 @@ export const layer = Layer.effect(
                             });
                         } else admitted.push(entry);
                       }
-                      // Recheck evidence after every contributor has finished its callbacks.
-                      for (const entry of admitted) {
-                        const expected = entry.inconsistent.evidenceRevision;
-                        if (expected === undefined) continue;
-                        const evidence =
-                          entry.registration.evidence?.(
-                            prepared.request.scope,
-                            Effect.sync(entry.registration.isCurrent),
-                          ) ?? unavailableEvidence("undeclared");
-                        const snapshot = yield* Effect.result(evidence.readWorkspace);
-                        if (
-                          snapshot._tag === "Failure" ||
-                          snapshot.success.revision !== expected ||
-                          snapshot.success.threadDeleted ||
-                          snapshot.success.projectDeleted
-                        )
-                          entry.inconsistent.value = true;
-                      }
-                      // One SQLite snapshot checks the host target and every domain read after all plugin callbacks.
+                      // One SQLite snapshot checks the host target and every persisted source after all plugin callbacks.
                       const changed = yield* deliveries
                         .checkSources(
                           admitted.flatMap(({ reads }) => [...reads.values()]),
@@ -499,10 +538,8 @@ export const layer = Layer.effect(
                         (entry) =>
                           entry.registration.isCurrent() &&
                           !entry.inconsistent.value &&
-                          !changed.some(
-                            (source) =>
-                              source.pluginId === entry.registration.pluginId &&
-                              entry.reads.has(source.domainId),
+                          !changed.some((source) =>
+                            entry.reads.has(ContextDeliveryStore.contextSourceKey(source)),
                           ),
                       );
                       for (const entry of admitted) {

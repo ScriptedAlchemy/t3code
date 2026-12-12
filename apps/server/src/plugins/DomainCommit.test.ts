@@ -68,6 +68,7 @@ import * as DomainStore from "./DomainStore.ts";
 import * as TaskRegistry from "./TaskRegistry.ts";
 import * as FeatureRuntime from "./FeatureRuntime.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
+import * as FeatureProjectStorageStore from "./FeatureProjectStorageStore.ts";
 
 const environmentId = EnvironmentId.make("environment:domain-commands");
 const projectId = ProjectId.make("project:domain-commands");
@@ -291,6 +292,7 @@ function testLayer(
   ).pipe(Layer.provideMerge(database));
   const infrastructure = Layer.mergeAll(
     stores,
+    FeatureProjectStorageStore.layer.pipe(Layer.provide(stores)),
     EventSink.layerFromStoresWithDomains.pipe(Layer.provide(stores)),
     DomainRegistry.layer,
     TaskRegistry.layer,
@@ -424,6 +426,136 @@ function completionPlan(snapshot: FeatureDomainSnapshot, text: string): FeatureD
 }
 
 describe("domain command transactions", () => {
+  it.effect(
+    "commits project collections with the domain receipt and rolls every write back on a later conflict",
+    () =>
+      Effect.gen(function* () {
+        yield* seedThreads;
+        const storage = yield* FeatureProjectStorageStore.FeatureProjectStorageStore;
+        const binding = storage.bind({
+          pluginId,
+          environmentId,
+          isCurrent: () => true,
+          collections: ["first", "second"].map((localId) => ({
+            declaration: { localId, schemaVersion: 1, minimumReaderVersion: 1, migrations: [] },
+            schema: Counter,
+            migrations: [],
+          })),
+        });
+        const registry = yield* DomainRegistry.DomainRegistry;
+        const implementation = domain();
+        yield* registry.register({
+          pluginId,
+          releaseId: "domain-v1",
+          generation,
+          projectStorage: binding,
+          domain: {
+            ...implementation,
+            declaration: {
+              ...implementation.declaration,
+              commands: [{ localId: "project-write", version: "1" }],
+            },
+            commands: [
+              defineFeatureDomainCommand({
+                localId: "project-write",
+                version: "1",
+                input: Schema.Struct({ first: Schema.Int, second: Schema.Int }),
+                output: Counter,
+                error: Schema.Never,
+                decide: ({ command, snapshot }) => {
+                  const count = decodeCounter(snapshot.state).count + 1;
+                  return Result.succeed({
+                    state: { count },
+                    events: [{ localId: "recorded", version: 1, payload: { count } }],
+                    jobs: [],
+                    intents: [],
+                    result: { count },
+                    projectWrites: [
+                      {
+                        collectionId: "first",
+                        mutationId: "save",
+                        expectedRevision: command.first,
+                        changes: [{ type: "put", key: "value", value: { count } }],
+                      },
+                      {
+                        collectionId: "second",
+                        mutationId: "save",
+                        expectedRevision: command.second,
+                        changes: [{ type: "put", key: "value", value: { count } }],
+                      },
+                    ],
+                  });
+                },
+              }),
+            ],
+          },
+        });
+        const commits = yield* DomainCommit.DomainCommit;
+        const write = (id: string, first: number, second: number) =>
+          commits.execute(
+            command(
+              id,
+              {},
+              {
+                commandName: "project-write",
+                input: { first, second },
+              },
+            ),
+            principal,
+          );
+        yield* write("project-initial", 0, 0);
+        const failed = yield* write("project-conflict", 1, 0).pipe(Effect.result);
+        expect(Result.isFailure(failed) && failed.failure.code).toBe("conflict");
+        const store = yield* DomainStore.DomainStore;
+        expect(yield* store.receipt(pluginId, domainId, "project-conflict")).toBeNull();
+        expect((yield* commits.snapshot({ pluginId, domainId, scope })).state).toEqual({
+          count: 1,
+        });
+        const sql = yield* SqlClient.SqlClient;
+        expect(
+          yield* sql`SELECT collection_id, revision, value_json FROM plugin_project_records
+        JOIN plugin_project_collections USING (plugin_id, collection_id, project_id) ORDER BY collection_id`,
+        ).toEqual([
+          { collection_id: "first", revision: 1, value_json: '{"count":1}' },
+          { collection_id: "second", revision: 1, value_json: '{"count":1}' },
+        ]);
+        expect(yield* sql`SELECT DISTINCT actor_session_id FROM plugin_project_commits`).toEqual([
+          { actor_session_id: principal.sessionId },
+        ]);
+        expect((yield* write("project-conflict", 1, 1)).value).toEqual({ count: 2 });
+        expect((yield* write("project-conflict", 1, 1)).replayed).toBe(true);
+        const failedDomain = yield* write("project-domain-failure", 2, 2).pipe(Effect.result);
+        expect(Result.isFailure(failedDomain)).toBe(true);
+        expect(yield* store.receipt(pluginId, domainId, "project-domain-failure")).toBeNull();
+        expect((yield* commits.snapshot({ pluginId, domainId, scope })).state).toEqual({
+          count: 2,
+        });
+        expect((yield* commits.readCommitted({ pluginId, domainId, scope })).length).toBe(2);
+        expect(
+          yield* sql`SELECT revision FROM plugin_project_collections ORDER BY collection_id`,
+        ).toEqual([{ revision: 2 }, { revision: 2 }]);
+      }).pipe(
+        Effect.provide(
+          testLayer({
+            wrapStore: (store) => ({
+              ...store,
+              persist: (write, sequence) =>
+                store.persist(write, sequence).pipe(
+                  Effect.filterOrFail(
+                    () => write.commandId !== "project-domain-failure",
+                    () =>
+                      new DomainStore.DomainError({
+                        operation: "fixture-after-persist",
+                        reason: "storage",
+                      }),
+                  ),
+                ),
+            }),
+          }),
+        ),
+        Effect.scoped,
+      ),
+  );
   it.effect(
     "rejects malformed plans and commits the submitted plan despite later plugin mutation",
     () =>

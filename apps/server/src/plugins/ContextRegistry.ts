@@ -6,6 +6,8 @@ import type {
 } from "@t3tools/plugin-api/feature-context";
 import type { PluginOperationScope } from "@t3tools/contracts";
 import type { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
+import type { FeatureServices } from "@t3tools/plugin-api/feature-services";
+import type { FeatureProjectStorage } from "@t3tools/plugin-api/feature-project-storage";
 import type { FeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -21,6 +23,8 @@ export interface ContextDeclaration {
 }
 export interface ContextRegistration extends ContextDeclaration {
   readonly generation: string;
+  readonly projectStorage?: FeatureProjectStorage["Service"];
+  readonly services?: FeatureServices["Service"];
   readonly implementation: FeatureContextImplementation;
   readonly invocation: (request: FeatureContextRequest) => FeatureContextInvocation["Service"];
   readonly evidence?: (

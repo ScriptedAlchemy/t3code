@@ -5,6 +5,10 @@ import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
 import type { FeatureState } from "./featureState.ts";
+import type {
+  FeatureProjectStorage,
+  FeatureProjectStorageWriter,
+} from "./featureProjectStorage.ts";
 
 const Identifier = PluginOperationDeclaration.fields.version;
 
@@ -67,6 +71,7 @@ export class FeatureServiceInvocation extends Context.Service<
     readonly scope: FeatureServiceScope;
     readonly principal:
       | { readonly sessionId: string }
+      | { readonly runId: string }
       | { readonly taskId: string; readonly commandId: string };
     readonly pluginId: string;
     readonly consumerPluginId: string;
@@ -174,9 +179,19 @@ export const resolveFeatureService: <Input, Output, Error>(
 export interface FeatureServiceImplementation extends FeatureProvidedService {
   readonly definition: FeatureServiceDefinition<unknown, unknown, unknown>;
   readonly acquire: Effect.Effect<
-    (input: unknown) => Effect.Effect<unknown, unknown, FeatureServiceInvocation | Scope.Scope>,
+    (
+      input: unknown,
+    ) => Effect.Effect<
+      unknown,
+      unknown,
+      FeatureServiceInvocation | FeatureProjectStorage | FeatureProjectStorageWriter | Scope.Scope
+    >,
     unknown,
-    FeatureServices | FeatureState | Scope.Scope
+    | FeatureServices
+    | FeatureState
+    | FeatureProjectStorage
+    | FeatureProjectStorageWriter
+    | Scope.Scope
   >;
 }
 
@@ -189,10 +204,14 @@ export function implementFeatureService<Input, Output, Error>(input: {
     ) => Effect.Effect<
       NoInfer<Output>,
       NoInfer<Error> | FeatureServiceError,
-      FeatureServiceInvocation | Scope.Scope
+      FeatureServiceInvocation | FeatureProjectStorage | FeatureProjectStorageWriter | Scope.Scope
     >,
     unknown,
-    FeatureServices | FeatureState | Scope.Scope
+    | FeatureServices
+    | FeatureState
+    | FeatureProjectStorage
+    | FeatureProjectStorageWriter
+    | Scope.Scope
   >;
 }): FeatureServiceImplementation {
   const { id, version, scope, target } = input.definition;

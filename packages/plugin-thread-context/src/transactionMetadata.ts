@@ -4,6 +4,11 @@ import {
   defineFeatureCommand,
   type FeatureDomainDeclaration,
 } from "@t3tools/plugin-api/feature-domain";
+import {
+  FeatureProjectStorageRecord,
+  FeatureProjectStorageError,
+  type FeatureProjectCollectionDeclaration,
+} from "@t3tools/plugin-api/feature-project-storage";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import * as Schema from "effect/Schema";
@@ -30,6 +35,27 @@ export const transactionRead = defineFeatureOperation({
   input: Schema.Struct({}),
   output: Schema.Struct({ threadTitle: Schema.String }),
   error: Schema.Never,
+});
+
+export const transactionProjectCollection = {
+  localId: "project-records",
+  schemaVersion: 1,
+  minimumReaderVersion: 1,
+  migrations: [],
+} as const satisfies FeatureProjectCollectionDeclaration;
+
+export const transactionProjectRead = defineFeatureOperation({
+  localId: "project-records",
+  version: "1",
+  scope: "thread",
+  access: "read",
+  input: Schema.Struct({}),
+  output: Schema.Struct({
+    revision: Schema.Int,
+    records: Schema.Array(FeatureProjectStorageRecord),
+    complete: Schema.Boolean,
+  }),
+  error: FeatureProjectStorageError,
 });
 
 export const transactionTask = {
@@ -60,11 +86,18 @@ export function transactionRelease(
   webEntry = "/federation/transaction-fixture/mf-manifest.json",
 ): FeaturePluginRelease {
   return {
-    format: 3,
+    format: 23,
     ...transactionIdentity,
     ...featureHostCompatibility,
     domains: [transactionDomain],
+    projectStorage: [transactionProjectCollection],
     operations: [
+      {
+        localId: transactionProjectRead.localId,
+        version: transactionProjectRead.version,
+        scope: "thread",
+        access: "read",
+      },
       {
         localId: transactionRead.localId,
         version: transactionRead.version,

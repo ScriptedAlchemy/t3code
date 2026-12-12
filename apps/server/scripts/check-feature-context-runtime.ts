@@ -36,6 +36,13 @@ import {
   setContextPolicy,
 } from "@t3tools/plugin-thread-context/context-policy-metadata";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import { FeatureProjectStorage } from "@t3tools/plugin-api/feature-project-storage";
+import {
+  FeatureServiceInvocation,
+  FeatureServices,
+  FeatureServiceError,
+} from "@t3tools/plugin-api/feature-services";
+import { unavailableProjectStorage } from "../src/plugins/FeatureProjectStorageStore.ts";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -300,6 +307,22 @@ const checkFeatureContextRuntime = Effect.gen(function* () {
         FeatureEvidence,
         notes.evidence?.(request.scope, Effect.succeed(true)) ?? unavailableEvidence("undeclared"),
       ),
+      Effect.provideService(
+        FeatureProjectStorage,
+        notes.projectStorage ?? unavailableProjectStorage.reader,
+      ),
+      Effect.provideService(
+        FeatureServices,
+        notes.services ?? {
+          resolve: () => Effect.fail(new FeatureServiceError({ reason: "undeclared" })),
+        },
+      ),
+      Effect.provideService(FeatureServiceInvocation, {
+        scope: { type: "thread", ...scope },
+        principal: { runId: request.runId },
+        pluginId: notes.pluginId,
+        consumerPluginId: notes.pluginId,
+      }),
       Effect.mapError((cause) => new ContextProofError({ stage: "source", cause })),
     );
     yield* setSource(contextNotesIdentity.pluginId, contextNotesDomain.localId, "delete-note", {
@@ -312,6 +335,22 @@ const checkFeatureContextRuntime = Effect.gen(function* () {
         FeatureEvidence,
         notes.evidence?.(request.scope, Effect.succeed(true)) ?? unavailableEvidence("undeclared"),
       ),
+      Effect.provideService(
+        FeatureProjectStorage,
+        notes.projectStorage ?? unavailableProjectStorage.reader,
+      ),
+      Effect.provideService(
+        FeatureServices,
+        notes.services ?? {
+          resolve: () => Effect.fail(new FeatureServiceError({ reason: "undeclared" })),
+        },
+      ),
+      Effect.provideService(FeatureServiceInvocation, {
+        scope: { type: "thread", ...scope },
+        principal: { runId: request.runId },
+        pluginId: notes.pluginId,
+        consumerPluginId: notes.pluginId,
+      }),
       Effect.mapError((cause) => new ContextProofError({ stage: "revalidation", cause })),
     );
     const deleted = yield* coordinator.deliver(

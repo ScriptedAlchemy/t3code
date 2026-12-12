@@ -6,6 +6,15 @@ import {
 } from "@t3tools/contracts";
 import { FeatureTaskContext, type FeatureTaskClaim } from "@t3tools/plugin-api/feature-domain";
 import {
+  FeatureProjectStorage,
+  FeatureProjectStorageWriter,
+  FeatureProjectStorageError,
+} from "@t3tools/plugin-api/feature-project-storage";
+import {
+  ProjectStorageTask,
+  unavailableProjectStorage,
+} from "../plugins/FeatureProjectStorageStore.ts";
+import {
   FeatureServiceError,
   FeatureServiceInvocation,
   FeatureServices,
@@ -1035,6 +1044,30 @@ const layerPluginTaskExecution = Layer.effect(
                   ),
                 ) ?? unavailableEvidence("undeclared"),
               ),
+              Effect.provideService(
+                FeatureProjectStorage,
+                registered.projectStorage?.reader ?? unavailableProjectStorage.reader,
+              ),
+              Effect.provideService(
+                FeatureProjectStorageWriter,
+                registered.projectStorage?.writer ?? unavailableProjectStorage.writer,
+              ),
+              Effect.provideService(ProjectStorageTask, {
+                taskId: claim.taskId,
+                commandId: claim.commandId,
+                projectId: claim.scope.projectId,
+                isCurrent: Effect.suspend(() =>
+                  registered.isCurrent()
+                    ? outbox
+                        .isClaimCurrent(fence)
+                        .pipe(
+                          Effect.mapError(
+                            () => new FeatureProjectStorageError({ reason: "storage" }),
+                          ),
+                        )
+                    : Effect.succeed(false),
+                ),
+              }),
               Effect.provideService(FeatureResources, {
                 run: Effect.fn("FeatureResources.runForTask")(function* (resourceId, input) {
                   const resources = registered.domain.resources;

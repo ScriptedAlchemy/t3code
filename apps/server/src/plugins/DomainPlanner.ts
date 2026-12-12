@@ -15,6 +15,8 @@ import {
   type FeatureTaskClaim,
 } from "@t3tools/plugin-api/feature-domain";
 import * as DateTime from "effect/DateTime";
+import type * as Effect from "effect/Effect";
+import type { FeatureProjectStorageError } from "@t3tools/plugin-api/feature-project-storage";
 import * as Schema from "effect/Schema";
 
 import type * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
@@ -112,6 +114,7 @@ export interface CompiledDomainPlan {
   readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
   readonly isCurrent: () => boolean;
   readonly taskClaim?: FeatureTaskClaim;
+  readonly projectWrites?: Effect.Effect<void, FeatureProjectStorageError>;
 }
 
 export interface DomainPlanInput {
@@ -125,6 +128,7 @@ export interface DomainPlanInput {
   readonly fingerprint: string;
   readonly logicalTime: string;
   readonly plan: FeatureDomainPlan;
+  readonly sessionId?: string;
   readonly taskClaim?: FeatureTaskClaim;
   readonly allowRelatedWork?: boolean;
   readonly allowRelatedWorkControls?: boolean;
@@ -141,6 +145,25 @@ export function compile(input: DomainPlanInput): CompiledDomainPlan {
   ) {
     throw new Error("Related work requires a host thread-policy planner.");
   }
+  const writes = plan.projectWrites ?? [];
+  if (
+    writes.length > 0 &&
+    (registration.projectStorage === undefined ||
+      (input.sessionId === undefined && input.taskClaim === undefined))
+  )
+    throw new Error("Project collection writes require a host command or task commit boundary.");
+  const projectWrites =
+    writes.length === 0
+      ? undefined
+      : registration.projectStorage!.compileWrites(writes, {
+          scope: snapshot.scope,
+          commandId: input.commandId,
+          source:
+            input.taskClaim === undefined
+              ? { type: "command", sessionId: input.sessionId!, domainId: snapshot.domainId }
+              : { type: "task", taskId: input.taskClaim.taskId },
+          isCurrent: registration.isCurrent,
+        });
   const implementation = registration.domain;
   const validate = validatorsFor(implementation);
   validate.state(plan.state);
@@ -263,5 +286,6 @@ export function compile(input: DomainPlanInput): CompiledDomainPlan {
     effects,
     isCurrent: registration.isCurrent,
     ...(input.taskClaim === undefined ? {} : { taskClaim: input.taskClaim }),
+    ...(projectWrites === undefined ? {} : { projectWrites }),
   };
 }

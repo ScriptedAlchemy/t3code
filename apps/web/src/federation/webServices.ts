@@ -14,6 +14,11 @@ import {
   type FeatureServiceToken,
 } from "@t3tools/plugin-api/feature-services";
 import { FeatureState } from "@t3tools/plugin-api/feature-state";
+import {
+  FeatureProjectStorage,
+  FeatureProjectStorageWriter,
+  FeatureProjectStorageError,
+} from "@t3tools/plugin-api/feature-project-storage";
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
@@ -44,7 +49,11 @@ interface ActivatedWebServiceHandle {
   readonly definition: FeatureServiceImplementation["definition"];
   readonly handle: (
     input: unknown,
-  ) => Effect.Effect<unknown, unknown, FeatureServiceInvocation | Scope.Scope>;
+  ) => Effect.Effect<
+    unknown,
+    unknown,
+    FeatureServiceInvocation | FeatureProjectStorage | FeatureProjectStorageWriter | Scope.Scope
+  >;
 }
 
 interface ActivatedWebService {
@@ -101,6 +110,14 @@ function scopeFor(token: FeatureServiceToken, owner: WebServiceOwner): FeatureSe
           };
   }
 }
+
+const serverProjectStorage: FeatureProjectStorage["Service"] = {
+  read: () => Effect.fail(new FeatureProjectStorageError({ reason: "unavailable" })),
+  list: () => Effect.fail(new FeatureProjectStorageError({ reason: "unavailable" })),
+};
+const serverProjectStorageWriter: FeatureProjectStorageWriter["Service"] = {
+  commit: () => Effect.fail(new FeatureProjectStorageError({ reason: "unavailable" })),
+};
 
 const statelessFeatureState: FeatureState["Service"] = {
   get snapshot(): never {
@@ -183,6 +200,8 @@ export function createWebServiceContainer(input: {
           // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The provider's declared error is encoded at this boundary.
           const result = yield* Effect.suspend(() => service.handle(decoded)).pipe(
             Effect.mapError((cause) => new WebServiceHandlerError({ cause })),
+            Effect.provideService(FeatureProjectStorage, serverProjectStorage),
+            Effect.provideService(FeatureProjectStorageWriter, serverProjectStorageWriter),
             Effect.provideService(FeatureServiceInvocation, {
               scope: narrowed,
               principal: invocation.principal,
@@ -240,6 +259,8 @@ export function createWebServiceContainer(input: {
             const handle = yield* implementation.acquire.pipe(
               Effect.provideService(FeatureServices, bind(scoped, pluginId)),
               Effect.provideService(FeatureState, statelessFeatureState),
+              Effect.provideService(FeatureProjectStorage, serverProjectStorage),
+              Effect.provideService(FeatureProjectStorageWriter, serverProjectStorageWriter),
               Effect.mapError(() => new FeatureServiceError({ reason: "unavailable" })),
             );
             if (typeof handle !== "function")

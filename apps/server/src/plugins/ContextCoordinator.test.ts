@@ -231,51 +231,69 @@ describe("coordinated plugin context", () => {
     Effect.gen(function* () {
       let revision = "core:1";
       let revalidations = 0;
-      const { coordinator, store } = yield* harness([
-        source({
-          pluginId: "example/evidence",
-          order: 0,
-          evidence: () => ({
-            ...unavailableEvidence("unavailable"),
-            readWorkspace: Effect.sync(() => ({
-              scope,
-              revision,
-              watermark: 1,
-              projectTitle: "Project",
-              threadTitle: "Thread",
-              workspaceRoot: "/project",
-              cwd: "/project",
-              worktreePath: null,
-              branch: null,
-              projectDeleted: false,
-              threadDeleted: false,
-              projectArchived: false,
-              threadArchived: false,
-            })),
+      const { coordinator, store } = yield* harness(
+        [
+          source({
+            pluginId: "example/evidence",
+            order: 0,
+            evidence: () => ({
+              ...unavailableEvidence("unavailable"),
+              readWorkspace: Effect.sync(() => ({
+                scope,
+                revision,
+                watermark: 1,
+                projectTitle: "Project",
+                threadTitle: "Thread",
+                workspaceRoot: "/project",
+                cwd: "/project",
+                worktreePath: null,
+                branch: null,
+                projectDeleted: false,
+                threadDeleted: false,
+                projectArchived: false,
+                threadArchived: false,
+              })),
+            }),
+            collect: () =>
+              Effect.gen(function* () {
+                const evidence = yield* FeatureEvidence;
+                const snapshot = yield* evidence.readWorkspace;
+                return [
+                  {
+                    ...item("source", "Derived from canonical evidence."),
+                    sourceRevision: snapshot.revision,
+                  },
+                ];
+              }),
           }),
-          collect: () =>
-            Effect.gen(function* () {
-              const evidence = yield* FeatureEvidence;
-              const snapshot = yield* evidence.readWorkspace;
-              return [
-                {
-                  ...item("source", "Derived from canonical evidence."),
-                  sourceRevision: snapshot.revision,
-                },
-              ];
-            }),
-        }),
-        source({
-          pluginId: "example/later",
-          order: 1,
-          revalidate: () =>
-            Effect.sync(() => {
-              revalidations += 1;
-              if (revalidations === 2) revision = "core:2";
-              return true;
-            }),
-        }),
-      ]);
+          source({
+            pluginId: "example/later",
+            order: 1,
+            revalidate: () =>
+              Effect.sync(() => {
+                revalidations += 1;
+                if (revalidations === 2) revision = "core:2";
+                return true;
+              }),
+          }),
+        ],
+        {
+          wrapStore: (store) => ({
+            ...store,
+            checkSources: (sources, current) =>
+              Effect.gen(function* () {
+                const changed = yield* store.checkSources(
+                  sources.filter((entry) => !("scope" in entry)),
+                  current,
+                );
+                return [
+                  ...changed,
+                  ...sources.filter((entry) => "scope" in entry && entry.revision !== revision),
+                ];
+              }),
+          }),
+        },
+      );
       const sent: string[] = [];
       const result = yield* Effect.result(
         coordinator.deliver(

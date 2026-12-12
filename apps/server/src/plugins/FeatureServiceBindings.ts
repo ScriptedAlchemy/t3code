@@ -8,6 +8,14 @@ import {
   type FeatureServiceScope,
   type FeatureServices,
 } from "@t3tools/plugin-api/feature-services";
+import {
+  FeatureProjectStorage,
+  FeatureProjectStorageWriter,
+} from "@t3tools/plugin-api/feature-project-storage";
+import {
+  unavailableProjectStorage,
+  type ProjectStorageBinding,
+} from "./FeatureProjectStorageStore.ts";
 import * as Cause from "effect/Cause";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -23,6 +31,7 @@ export interface ActivatedFeatureService {
 
 interface ServiceProvider {
   readonly releaseId: string;
+  readonly projectStorage?: ProjectStorageBinding;
   readonly scope: Scope.Closeable;
   readonly closed: Deferred.Deferred<void>;
   readonly services: ReadonlyMap<string, ActivatedFeatureService>;
@@ -113,6 +122,14 @@ export function bindFeatureServices(input: {
             // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The declared service error is encoded before returning to its consumer.
             const result = yield* Effect.suspend(() => service.handle(decoded)).pipe(
               Effect.mapError((cause) => new ServiceHandlerError({ cause })),
+              Effect.provideService(
+                FeatureProjectStorage,
+                provider.projectStorage?.reader ?? unavailableProjectStorage.reader,
+              ),
+              Effect.provideService(
+                FeatureProjectStorageWriter,
+                provider.projectStorage?.writer ?? unavailableProjectStorage.writer,
+              ),
               Effect.provideService(FeatureServiceInvocation, {
                 scope: Object.freeze(scope),
                 principal: invocation.principal,
