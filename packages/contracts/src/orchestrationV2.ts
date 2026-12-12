@@ -1475,6 +1475,15 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
   status: Schema.Literals(["pending", "ready", "failed", "superseded"]),
   summaryMessageId: Schema.NullOr(MessageId),
   summaryText: Schema.String,
+  sessionTransition: Schema.optional(
+    Schema.Struct({
+      pluginId: Schema.String,
+      contributorId: Schema.String,
+      releaseId: Schema.String,
+      sourceRevision: Schema.String,
+      fromNativeThreadId: Schema.String,
+    }),
+  ),
   history: Schema.optional(
     Schema.Struct({
       messages: Schema.Array(OrchestrationV2HistoricalMessage),

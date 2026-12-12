@@ -116,6 +116,12 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         .map((handoff) => handoff.summaryText)
         .join("\n\n"),
     );
+    // A transition replaced the native history with this summary; dropping it would lose context.
+    if (
+      pending.some((handoff) => handoff.sessionTransition !== undefined) &&
+      historyCost([], `${coverage}\n${oldContext}`) + 512 > budget
+    )
+      return yield* new ContextHandoffBudgetError();
     const fullCoverage =
       oldContext && historyCost([], `${coverage}\n${oldContext}`) + 512 <= budget
         ? `${coverage}\n${oldContext}`

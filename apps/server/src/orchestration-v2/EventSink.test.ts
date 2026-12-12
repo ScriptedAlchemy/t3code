@@ -1,26 +1,37 @@
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
+  ContextHandoffId,
   EnvironmentId,
   EventId,
   MessageId,
+  NodeId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   ProviderThreadId,
   RunAttemptId,
   RunId,
   ThreadId,
   type OrchestrationV2AppThread,
+  type OrchestrationV2DomainEvent,
+  type OrchestrationV2ProviderThread,
 } from "@t3tools/contracts";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as Layer from "effect/Layer";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Result from "effect/Result";
+import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 
 import * as Sqlite from "../persistence/Sqlite.ts";
 import * as ContextDeliveryStore from "../plugins/ContextDeliveryStore.ts";
+import * as ContextRegistry from "../plugins/ContextRegistry.ts";
 import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import { planProjectCommand } from "./ProjectCommands.ts";
@@ -36,6 +47,249 @@ const layer = EventSink.layer.pipe(
   ),
   Layer.provide(Sqlite.layerMemory),
   Layer.provide(SecureRandom.layerWebCrypto),
+);
+
+it.effect("rolls back a context transition unloaded while waiting to commit", () =>
+  Effect.gen(function* () {
+    const publishing = yield* Deferred.make<void>();
+    const releasePublication = yield* Deferred.make<void>();
+    const transitionAppended = yield* Deferred.make<void>();
+    const gatedEvents = Layer.effect(
+      EventStore.EventStoreV2,
+      Effect.gen(function* () {
+        const delegate = yield* EventStore.EventStoreV2;
+        return EventStore.EventStoreV2.of({
+          ...delegate,
+          append: (input) =>
+            delegate
+              .append(input)
+              .pipe(
+                Effect.tap((events) =>
+                  events.some((stored) => stored.event.type === "context-handoff.updated")
+                    ? Deferred.succeed(transitionAppended, undefined)
+                    : Effect.void,
+                ),
+              ),
+          publishCommitted: (events) =>
+            (events.length === 0
+              ? Deferred.succeed(publishing, undefined).pipe(
+                  Effect.andThen(Deferred.await(releasePublication)),
+                )
+              : Effect.void
+            ).pipe(Effect.andThen(delegate.publishCommitted(events))),
+        });
+      }),
+    ).pipe(Layer.provide(EventStore.layer));
+    const transitionLayer = EventSink.layer.pipe(
+      Layer.provideMerge(
+        Layer.mergeAll(
+          gatedEvents,
+          ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
+          ContextRegistry.layer,
+        ),
+      ),
+      Layer.provide(Sqlite.layerMemory),
+      Layer.provide(SecureRandom.layerWebCrypto),
+    );
+    yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const projections = yield* ProjectionStore.ProjectionStoreV2;
+      const events = yield* EventStore.EventStoreV2;
+      const registry = yield* ContextRegistry.ContextRegistry;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("transition-thread");
+      const runId = RunId.make("transition-run");
+      const attemptId = RunAttemptId.make("transition-attempt");
+      const providerInstanceId = ProviderInstanceId.make("codex");
+      const providerThreadId = ProviderThreadId.make("transition-provider");
+      const driver = ProviderDriverKind.make("codex");
+      const thread: OrchestrationV2AppThread = {
+        id: threadId,
+        projectId: ProjectId.make("project"),
+        title: "Transition",
+        createdBy: "user",
+        creationSource: "web",
+        providerInstanceId,
+        modelSelection: { instanceId: providerInstanceId, model: "gpt-5" },
+        runtimeMode: "full-access",
+        interactionMode: "default",
+        branch: null,
+        worktreePath: null,
+        activeProviderThreadId: providerThreadId,
+        lineage: { rootThreadId: threadId, parentThreadId: null, relationshipToParent: null },
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+        archivedAt: null,
+        deletedAt: null,
+        settledOverride: null,
+        settledAt: null,
+        lastVisitedAt: null,
+      };
+      const providerThread: OrchestrationV2ProviderThread = {
+        id: providerThreadId,
+        driver,
+        providerInstanceId,
+        providerSessionId: null,
+        appThreadId: threadId,
+        ownerNodeId: null,
+        nativeThreadRef: { driver, nativeId: "retained-native", strength: "strong" },
+        nativeConversationHeadRef: null,
+        status: "idle",
+        firstRunOrdinal: 1,
+        lastRunOrdinal: 1,
+        handoffIds: [],
+        forkedFrom: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      const event = { threadId, runId, occurredAt: now };
+      yield* sink.write({
+        events: [
+          { ...event, id: EventId.make("thread-created"), type: "thread.created", payload: thread },
+          {
+            ...event,
+            id: EventId.make("provider-created"),
+            type: "provider-thread.updated",
+            payload: providerThread,
+          },
+          {
+            ...event,
+            id: EventId.make("run-created"),
+            type: "run.created",
+            payload: {
+              id: runId,
+              threadId,
+              ordinal: 2,
+              providerInstanceId,
+              modelSelection: thread.modelSelection,
+              providerThreadId,
+              userMessageId: MessageId.make("transition-message"),
+              rootNodeId: NodeId.make("transition-root"),
+              activeAttemptId: attemptId,
+              status: "starting",
+              requestedAt: now,
+              startedAt: null,
+              completedAt: null,
+              checkpointId: null,
+              contextHandoffId: null,
+            },
+          },
+        ],
+      });
+      const declaration = {
+        localId: "summary",
+        version: 1,
+        order: 0,
+        policy: "required" as const,
+        maxTokens: 4_096,
+        phases: ["start"] as const,
+        sessionTransition: "1" as const,
+      };
+      const register = registry.register({
+        pluginId: "example/summary",
+        releaseId: "summary-v1",
+        generation: "summary-generation",
+        declaration,
+        implementation: {
+          declaration,
+          collect: () => Effect.succeed([]),
+          revalidate: () => Effect.succeed(true),
+        },
+        invocation: () => {
+          throw new Error("This fixture only admits a prepared transition.");
+        },
+        isCurrent: () => true,
+      });
+      const activation = yield* Scope.fork(yield* Effect.scope);
+      yield* register.pipe(Scope.provide(activation));
+      const pin = registry.get("example/summary", "summary")!;
+      const transitionEvents: ReadonlyArray<OrchestrationV2DomainEvent> = [
+        {
+          ...event,
+          id: EventId.make("transition-summary"),
+          type: "context-handoff.updated",
+          payload: {
+            id: ContextHandoffId.make("transition-handoff"),
+            threadId,
+            targetRunId: runId,
+            fromProviderThreadIds: [providerThreadId],
+            toProviderThreadId: providerThreadId,
+            coveredRunOrdinals: { from: 1, to: 1 },
+            strategy: "full_thread_summary",
+            status: "ready",
+            summaryMessageId: null,
+            summaryText: "Preserved context.",
+            sessionTransition: {
+              pluginId: pin.pluginId,
+              contributorId: declaration.localId,
+              releaseId: pin.releaseId,
+              sourceRevision: "core:3",
+              fromNativeThreadId: "retained-native",
+            },
+            createdByProviderInstanceId: null,
+            createdAt: now,
+            updatedAt: now,
+          },
+        },
+        {
+          ...event,
+          id: EventId.make("transition-abandon"),
+          type: "provider-thread.updated",
+          payload: { ...providerThread, status: "error" },
+        },
+      ];
+      const transition = (finalAdmission: () => boolean) =>
+        sink.writeIfRunCurrent({
+          threadId,
+          runId,
+          activeAttemptId: attemptId,
+          expectedStatus: "starting",
+          onlyIf: Effect.sync(pin.isCurrent),
+          finalAdmission,
+          events: transitionEvents,
+        });
+      const publication = yield* sink.write({ events: [] }).pipe(Effect.forkScoped);
+      yield* Deferred.await(publishing);
+      const attempted = yield* transition(pin.isCurrent).pipe(Effect.result, Effect.forkScoped);
+      yield* Deferred.await(transitionAppended);
+      yield* Scope.close(activation, Exit.void);
+      yield* Deferred.succeed(releasePublication, undefined);
+      yield* Fiber.join(publication);
+      assert.isTrue(Result.isFailure(yield* Fiber.join(attempted)));
+      const preserved = yield* projections.getThreadRecords(threadId, [
+        "providerThreads",
+        "contextHandoffs",
+      ]);
+      assert.equal(preserved.providerThreads[0]?.status, "idle");
+      assert.equal(preserved.providerThreads[0]?.nativeThreadRef?.nativeId, "retained-native");
+      assert.deepEqual(preserved.contextHandoffs, []);
+      assert.equal((yield* events.read().pipe(Stream.runCollect)).length, 3);
+
+      yield* register;
+      const replacement = registry.get("example/summary", "summary")!;
+      const admitted = yield* sink.writeIfRunCurrent({
+        threadId,
+        runId,
+        activeAttemptId: attemptId,
+        expectedStatus: "starting",
+        onlyIf: Effect.sync(replacement.isCurrent),
+        finalAdmission: replacement.isCurrent,
+        events: transitionEvents,
+      });
+      assert.isTrue(admitted.committed);
+      const committed = yield* projections.getThreadRecords(threadId, [
+        "providerThreads",
+        "contextHandoffs",
+      ]);
+      assert.equal(committed.providerThreads[0]?.status, "error");
+      assert.equal(committed.contextHandoffs[0]?.summaryText, "Preserved context.");
+      assert.equal((yield* events.read().pipe(Stream.runCollect)).length, 5);
+    }).pipe(
+      Effect.provide(transitionLayer),
+      Effect.ensuring(Deferred.succeed(releasePublication, undefined)),
+    );
+  }).pipe(Effect.scoped),
 );
 
 it.effect("rejects a planned fork whose source was deleted before it committed", () =>

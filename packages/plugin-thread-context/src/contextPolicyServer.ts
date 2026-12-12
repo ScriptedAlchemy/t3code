@@ -3,7 +3,9 @@ import {
   type FeatureContextImplementation,
   type FeatureContextItem,
   type FeatureContextRequest,
+  type FeatureContextTransitionRequest,
 } from "@t3tools/plugin-api/feature-context";
+import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
 import {
   implementFeatureDomainCommand,
   type FeatureDomainImplementation,
@@ -50,6 +52,23 @@ const domain: FeatureDomainImplementation = {
 
 const policy: FeatureContextImplementation = {
   declaration: contextPolicyDeclaration,
+  transition: Effect.fn("ContextPolicyFixture.transition")(function* (
+    request: FeatureContextTransitionRequest,
+  ) {
+    const invocation = yield* FeatureContextInvocation;
+    const snapshot = yield* invocation.readDomainSnapshot(contextPolicyDomain.localId);
+    const state = yield* decodeState(snapshot.state);
+    if (state.restartSummary === undefined) return { action: "continue" as const };
+    const evidence = yield* FeatureEvidence;
+    const workspace = yield* evidence.readWorkspace;
+    if (workspace.revision !== request.coverage.revision)
+      return yield* new ContextPolicyUnavailable({});
+    return {
+      action: "restart" as const,
+      coverage: request.coverage,
+      summary: state.restartSummary,
+    };
+  }),
   collect: Effect.fn("ContextPolicyFixture.collect")(function* () {
     const invocation = yield* FeatureContextInvocation;
     const snapshot = yield* invocation.readDomainSnapshot(contextPolicyDomain.localId);

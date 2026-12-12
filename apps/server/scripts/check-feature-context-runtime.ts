@@ -7,6 +7,9 @@ import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
   EnvironmentId,
+  EventId,
+  ProviderInstanceId,
+  type OrchestrationV2AppThread,
   MessageId,
   ProjectId,
   ProviderThreadId,
@@ -45,6 +48,7 @@ import {
 import { unavailableProjectStorage } from "../src/plugins/FeatureProjectStorageStore.ts";
 import * as Console from "effect/Console";
 import * as Context from "effect/Context";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -68,6 +72,8 @@ import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as ProjectStore from "../src/orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../src/orchestration-v2/ProjectionStore.ts";
 import * as SqlitePersistence from "../src/persistence/Sqlite.ts";
+import * as OrchestrationEventStore from "../src/persistence/OrchestrationEventStore.ts";
+import * as FeatureEvidenceHost from "../src/plugins/FeatureEvidenceHost.ts";
 import * as ContextCoordinator from "../src/plugins/ContextCoordinator.ts";
 import * as ContextDeliveryStore from "../src/plugins/ContextDeliveryStore.ts";
 import * as ContextRegistry from "../src/plugins/ContextRegistry.ts";
@@ -148,6 +154,7 @@ function runtimeLayer(
     ProjectStore.layer,
     ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
     ContextDeliveryStore.layer,
+    OrchestrationEventStore.layer,
   ).pipe(
     Layer.provideMerge(SqlitePersistence.layerFromPath(filename)),
     Layer.provideMerge(SecureRandom.layerWebCrypto),
@@ -164,9 +171,76 @@ function runtimeLayer(
   const features = FeatureRuntime.layerFromSelectionWithDomains(
     { format: 1, plugins: releases.map((release) => ({ enabled: true, release })) },
     loader,
-  ).pipe(Layer.provideMerge(infrastructure));
+  ).pipe(Layer.provideMerge(FeatureEvidenceHost.layer.pipe(Layer.provideMerge(infrastructure))));
   return ContextCoordinator.layer.pipe(Layer.provideMerge(features));
 }
+
+const seedEvidenceScope = Effect.gen(function* () {
+  const projects = yield* ProjectStore.ProjectStoreV2;
+  const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+  const projections = yield* ProjectionStore.ProjectionStoreV2;
+  const sql = yield* SqlClient.SqlClient;
+  if (Option.isSome(yield* projects.get(scope.projectId))) return;
+  const now = DateTime.makeUnsafe("2026-12-10T00:00:00.000Z");
+  const instanceId = ProviderInstanceId.make("context-proof-provider");
+  const thread: OrchestrationV2AppThread = {
+    id: scope.threadId,
+    projectId: scope.projectId,
+    title: "Context proof",
+    createdBy: "user",
+    creationSource: "web",
+    providerInstanceId: instanceId,
+    modelSelection: { instanceId, model: "fixture" },
+    runtimeMode: "approval-required",
+    interactionMode: "default",
+    branch: null,
+    worktreePath: null,
+    activeProviderThreadId: null,
+    lineage: { parentThreadId: null, relationshipToParent: null, rootThreadId: scope.threadId },
+    forkedFrom: null,
+    createdAt: now,
+    updatedAt: now,
+    archivedAt: null,
+    deletedAt: null,
+    settledOverride: null,
+    settledAt: null,
+    lastVisitedAt: null,
+  };
+  yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const project = yield* events.appendProjectEvent({
+        eventId: EventId.make("context-proof-project-created"),
+        aggregateKind: "project",
+        aggregateId: scope.projectId,
+        commandId: null,
+        causationEventId: null,
+        correlationId: null,
+        metadata: {},
+        occurredAt: DateTime.formatIso(now),
+        type: "project.created",
+        payload: {
+          projectId: scope.projectId,
+          title: "Context proof",
+          workspaceRoot: "/fixture",
+          defaultModelSelection: null,
+          scripts: [],
+          createdAt: DateTime.formatIso(now),
+          updatedAt: DateTime.formatIso(now),
+        },
+      });
+      yield* projects.apply(project);
+      const change = {
+        id: EventId.make("context-proof-thread-created"),
+        type: "thread.created" as const,
+        threadId: scope.threadId,
+        occurredAt: now,
+        payload: thread,
+      };
+      yield* events.appendAgentEvents({ events: [change] });
+      yield* projections.apply(change);
+    }),
+  );
+});
 
 // Seed only fixture-owned domain state through its actual pure command and store transaction.
 // Authorization and atomic host intents are exercised by the separate B3 integration proof.
@@ -268,6 +342,47 @@ const checkFeatureContextRuntime = Effect.gen(function* () {
         NodeAssert.deepStrictEqual(release.contributions, []);
       }
     });
+    yield* seedEvidenceScope;
+    yield* setSource(
+      contextPolicyIdentity.pluginId,
+      contextPolicyDomain.localId,
+      "prepare-transition",
+      {
+        instruction: "Keep repository changes confined to the active project.",
+        restartSummary: "Canonical decisions from the independently emitted context plugin.",
+      },
+    );
+    const transition = yield* coordinator.prepareSessionTransition({
+      turn: { ...delivery("transition").turn, nativeThreadId: "native:before" },
+      coverage: Effect.succeed({ fromRunOrdinal: 1, throughRunOrdinal: 2 }),
+      budgetBytes: 4_096,
+      isCurrent: Effect.succeed(true),
+      isGenerationCurrent: () => true,
+    });
+    yield* assert("emitted-session-transition", () => {
+      NodeAssert.equal(transition._tag, "Some");
+      if (transition._tag === "Some") {
+        NodeAssert.equal(
+          transition.value.summary,
+          "Canonical decisions from the independently emitted context plugin.",
+        );
+        NodeAssert.equal(transition.value.coverage.revision, "core:2");
+      }
+    });
+    if (transition._tag === "Some") {
+      const valid = yield* transition.value.isCurrent;
+      yield* assert("transition-freshness", () => NodeAssert.equal(valid, true));
+      yield* setSource(
+        contextPolicyIdentity.pluginId,
+        contextPolicyDomain.localId,
+        "remove-transition",
+        {
+          instruction: "Keep repository changes confined to the active project.",
+        },
+      );
+      const stale = yield* transition.value.isCurrent;
+      yield* assert("transition-domain-fence", () => NodeAssert.equal(stale, false));
+    }
     const orderedInput = delivery("context-proof-ordered");
     const ordered = yield* coordinator.deliver(orderedInput, send, () => "uncertain");
     const duplicate = yield* Effect.result(
@@ -452,7 +567,7 @@ const checkFeatureContextRuntime = Effect.gen(function* () {
       NodeAssert.equal(
         receipts.find((receipt) => receipt.request.messageId === "context-proof-steer")?.plan[0]
           ?.items[0]?.sourceRevision,
-        "2",
+        "4",
       );
     });
     yield* assert("scoped-opaque-receipt-capability", () => {
@@ -584,7 +699,7 @@ const checkFeatureContextRuntime = Effect.gen(function* () {
   );
 
   yield* Console.log(
-    "Two independent context artifacts and a controlled provider: exact host bindings, Node-only activation, shared budgeting, source-deletion revalidation, required-source and missing-code blocking, consumed native input with lost acknowledgement, accepted/uncertain receipts, scoped receipt reads, paginated source history, native-session identity, durable observation catch-up, replay prevention, steering, reopened SQLite and environment isolation passed.",
+    "Two independent context artifacts and a controlled provider: exact host bindings, Node-only activation, shared budgeting, canonical session-transition coverage and mutable-source fencing, source-deletion revalidation, required-source and missing-code blocking, consumed native input with lost acknowledgement, accepted/uncertain receipts, scoped receipt reads, paginated source history, native-session identity, durable observation catch-up, replay prevention, steering, reopened SQLite and environment isolation passed.",
   );
 });
 

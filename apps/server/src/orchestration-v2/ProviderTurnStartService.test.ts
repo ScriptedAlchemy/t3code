@@ -563,6 +563,7 @@ function makeLocalCommandHarness(input: {
   readonly runSetup?: ProjectSetupScriptRunner.ProjectSetupScriptRunner["Service"]["runForThread"];
   readonly recreatedBeforeDispatch?: boolean;
   readonly previousNativeSession?: boolean;
+  readonly contextTransition?: { readonly pendingWork?: boolean };
   readonly previousMessages?: ReadonlyArray<string>;
   readonly createdBy?: "agent" | "system";
   readonly scheduledTaskId?: ScheduledTaskId;
@@ -1269,44 +1270,63 @@ function makeLocalCommandHarness(input: {
       : (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
           startTurn(ProviderAdapter.resumeTurnInput(input)),
   };
+  const transitionEnsure = vi.fn<ProviderAdapter.ProviderAdapterV2SessionRuntime["ensureThread"]>(
+    () =>
+      Effect.succeed({
+        ...providerThread,
+        nativeThreadRef: {
+          driver: providerThread.driver,
+          nativeId: "fresh-native-conversation",
+          strength: "strong" as const,
+        },
+      }),
+  );
   const open = vi.fn(() =>
-    input.sideChat !== undefined
-      ? Effect.succeed(sideChatSession as never)
-      : input.interruptOpen === true
-        ? Effect.interrupt
-        : "historyReadFailureAfterFallback" in input || "resumeFailure" in input
-          ? Effect.succeed(resumeFallbackSession as never)
-          : "ensureThreadFailure" in input
-            ? Effect.succeed({ driver: providerThread.driver, ensureThread } as never)
-            : "openFailure" in input
-              ? Effect.sync(() => {
-                  if (input.interruptRunBeforeOpenFailure === true) interruptRun();
-                }).pipe(
-                  Effect.andThen(
-                    Effect.fail(
-                      new ProviderSessionManager.ProviderSessionOpenError({
-                        instanceId: newInstanceId,
-                        providerSessionId,
-                        cause: input.openFailure,
-                      }),
+    input.contextTransition !== undefined
+      ? Effect.succeed({
+          ...sideChatSession,
+          providerSessionId,
+          resumeThread: () => Effect.succeed(projection.providerThreads[0]),
+          ensureThread: transitionEnsure,
+          hasPendingBackgroundWork: Effect.succeed(input.contextTransition.pendingWork === true),
+        } as never)
+      : input.sideChat !== undefined
+        ? Effect.succeed(sideChatSession as never)
+        : input.interruptOpen === true
+          ? Effect.interrupt
+          : "historyReadFailureAfterFallback" in input || "resumeFailure" in input
+            ? Effect.succeed(resumeFallbackSession as never)
+            : "ensureThreadFailure" in input
+              ? Effect.succeed({ driver: providerThread.driver, ensureThread } as never)
+              : "openFailure" in input
+                ? Effect.sync(() => {
+                    if (input.interruptRunBeforeOpenFailure === true) interruptRun();
+                  }).pipe(
+                    Effect.andThen(
+                      Effect.fail(
+                        new ProviderSessionManager.ProviderSessionOpenError({
+                          instanceId: newInstanceId,
+                          providerSessionId,
+                          cause: input.openFailure,
+                        }),
+                      ),
                     ),
-                  ),
-                )
-              : input.failReadsAfterRunning === true || input.previousTurn !== undefined
-                ? Effect.succeed({
-                    driver: providerThread.driver,
-                    providerSession,
-                    ensureThread: () => Effect.succeed(providerThread),
-                    resumeThread: () => Effect.succeed(projection.providerThreads[0]),
-                  } as never)
-                : Effect.die("A local command must not open a native session."),
+                  )
+                : input.failReadsAfterRunning === true || input.previousTurn !== undefined
+                  ? Effect.succeed({
+                      driver: providerThread.driver,
+                      providerSession,
+                      ensureThread: () => Effect.succeed(providerThread),
+                      resumeThread: () => Effect.succeed(projection.providerThreads[0]),
+                    } as never)
+                  : Effect.die("A local command must not open a native session."),
   );
   const startRootRun = vi.fn<
     (
       input: RunExecutionService.RunExecutionServiceV2StartRootRunInput,
     ) => Effect.Effect<void, RunExecutionService.RunExecutionServiceV2Error>
   >((runInput) =>
-    input.sideChat !== undefined
+    input.sideChat !== undefined || input.contextTransition !== undefined
       ? (runInput.resume
           ? runInput.session.resumeTurn!({
               ...runInput,
@@ -1340,7 +1360,7 @@ function makeLocalCommandHarness(input: {
         ),
   );
   const writeIfRunCurrent = vi.fn<EventSink.EventSinkV2["Service"]["writeIfRunCurrent"]>(
-    ({ events: incoming, activeAttemptId, expectedStatus }) =>
+    ({ events: incoming, activeAttemptId, expectedStatus, onlyIf }) =>
       "writeFailure" in input
         ? Effect.fail(
             new EventSink.EventSinkWriteError({
@@ -1348,9 +1368,11 @@ function makeLocalCommandHarness(input: {
               cause: input.writeFailure,
             }),
           )
-        : Effect.sync(() => {
+        : Effect.gen(function* () {
+            const admitted = onlyIf === undefined || (yield* onlyIf);
             const current = projection.runs.find((candidate) => candidate.id === runId);
             const committed =
+              admitted &&
               current !== undefined &&
               current.activeAttemptId === activeAttemptId &&
               current.status === expectedStatus;
@@ -1386,7 +1408,7 @@ function makeLocalCommandHarness(input: {
   const prepareProviderHandoff = vi.fn<
     ContextHandoffService.ContextHandoffServiceV2["Service"]["prepareProviderHandoff"]
   >((handoff) =>
-    input.sideChat?.nativeForkFrom === undefined
+    input.sideChat?.nativeForkFrom === undefined && input.contextTransition === undefined
       ? Effect.die("history read must fail first")
       : Effect.succeed({
           ...handoff,
@@ -1484,7 +1506,9 @@ function makeLocalCommandHarness(input: {
             }),
         }),
         IdAllocator.layer,
-        Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({}),
+        Layer.mock(TurnItemPositionStore.TurnItemPositionStoreV2)({
+          allocate: () => Effect.succeed(2),
+        }),
         Layer.mock(ProjectSetupScriptRunner.ProjectSetupScriptRunner)({
           runForThread: input.runSetup ?? (() => Effect.succeed({ status: "no-script" })),
         }),
@@ -1536,6 +1560,8 @@ function makeLocalCommandHarness(input: {
         }),
         Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
           open,
+          isLive: () => Effect.succeed(true),
+          forgetLoadedProviderThread: () => Effect.void,
           get: () =>
             Effect.succeed(
               input.previousTurn?.liveSession === false
@@ -1584,6 +1610,7 @@ function makeLocalCommandHarness(input: {
     setupDone,
     open,
     fallbackEnsureThread,
+    transitionEnsure,
     writeIfRunCurrent,
     startRootRun,
     startTurn,
@@ -1608,6 +1635,139 @@ function makeLocalCommandHarness(input: {
     }).pipe(Effect.provide(layer)),
   };
 }
+
+effectIt.effect("reuses the persisted transition summary after opening its replacement fails", () =>
+  Effect.gen(function* () {
+    let proposals = 0;
+    const coordinator = ContextCoordinator.ContextCoordinator.of({
+      hasSessionTransitions: Effect.succeed(true),
+      hasContributors: () => Effect.succeed(true),
+      checkReplay: () => Effect.void,
+      dropped: () => Effect.void,
+      deliver: (_input, send) => send(""),
+      prepareSessionTransition: (input) =>
+        Effect.gen(function* () {
+          const coverage = yield* input.coverage;
+          if (coverage === undefined) return Option.none();
+          proposals++;
+          return Option.some({
+            pluginId: "example/summary",
+            contributorId: "summary",
+            releaseId: "v1",
+            nativeThreadId: "existing-native-conversation",
+            coverage: { ...coverage, revision: "core:1" },
+            summary: "DURABLE_SUMMARY",
+            isCurrent: Effect.succeed(true),
+            isGenerationCurrent: () => true,
+          });
+        }),
+    });
+    const harness = makeLocalCommandHarness({
+      text: "Continue.",
+      featureContext: coordinator,
+      contextTransition: {},
+      previousTurn: { runStatus: "completed", turnStatus: "completed" },
+    });
+    harness.transitionEnsure.mockImplementationOnce(() =>
+      Effect.fail(
+        new ProviderAdapter.ProviderAdapterProtocolError({
+          driver: ProviderDriverKind.make("codex"),
+          detail: "Temporary initialization failure.",
+        }),
+      ),
+    );
+    expect((yield* harness.startWithRetry.pipe(Effect.result))._tag).toBe("Failure");
+    expect(harness.projection().providerThreads[0]?.status).toBe("error");
+    expect(harness.projection().contextHandoffs[0]?.summaryText).toBe("DURABLE_SUMMARY");
+    expect(harness.startTurn).not.toHaveBeenCalled();
+    yield* harness.startWithRetry;
+    expect(proposals).toBe(1);
+    expect(harness.prepareProviderHandoff).toHaveBeenCalledOnce();
+    expect(harness.transitionEnsure).toHaveBeenCalledTimes(2);
+    expect(harness.startTurn).toHaveBeenCalledOnce();
+    expect(
+      harness.startTurn.mock.calls[0]?.[0].message.text.match(/DURABLE_SUMMARY/g),
+    ).toHaveLength(1);
+  }),
+);
+
+effectIt.effect.each(["ready", "stale", "pending-work", "inherited", "history-gap"] as const)(
+  "moves a native session only after an admitted complete context handoff: %s",
+  (mode) =>
+    Effect.gen(function* () {
+      let proposals = 0;
+      const coordinator = ContextCoordinator.ContextCoordinator.of({
+        hasSessionTransitions: Effect.succeed(true),
+        hasContributors: () => Effect.succeed(true),
+        checkReplay: () => Effect.void,
+        dropped: () => Effect.void,
+        deliver: (_input, send) => send(""),
+        prepareSessionTransition: (input) =>
+          Effect.gen(function* () {
+            const coverage = yield* input.coverage;
+            if (coverage === undefined) return Option.none();
+            proposals++;
+            return Option.some({
+              pluginId: "example/summary",
+              contributorId: "summary",
+              releaseId: "v1",
+              nativeThreadId: "existing-native-conversation",
+              coverage: { ...coverage, revision: "core:1" },
+              summary: "PRESERVED_SUMMARY",
+              isCurrent: Effect.succeed(mode !== "stale"),
+              isGenerationCurrent: () => mode !== "stale",
+            });
+          }),
+      });
+      const harness = makeLocalCommandHarness({
+        text: "Continue.",
+        featureContext: coordinator,
+        contextTransition: { pendingWork: mode === "pending-work" },
+        previousTurn: { runStatus: "completed", turnStatus: "completed" },
+      });
+      const projection = harness.projection();
+      if (mode === "inherited")
+        harness.setProjection({
+          ...projection,
+          thread: {
+            ...projection.thread,
+            lineage: { ...projection.thread.lineage, parentThreadId: ThreadId.make("parent") },
+          },
+        });
+      if (mode === "history-gap")
+        harness.setProjection({
+          ...projection,
+          runs: projection.runs.filter((run) => run.ordinal > 1),
+        });
+      const result = yield* harness.start.pipe(Effect.result);
+      if (mode === "ready") {
+        if (result._tag === "Failure") return yield* result.failure;
+        expect(result._tag).toBe("Success");
+        expect(proposals).toBe(1);
+        expect(harness.transitionEnsure).toHaveBeenCalledOnce();
+        expect(harness.startTurn.mock.calls[0]?.[0].message.text).toContain("PRESERVED_SUMMARY");
+        const handoff = harness.events.find(
+          (event) =>
+            event.type === "context-handoff.updated" &&
+            event.payload.sessionTransition !== undefined,
+        );
+        const abandoned = harness.events.find(
+          (event) => event.type === "provider-thread.updated" && event.payload.status === "error",
+        );
+        expect(handoff).toBeDefined();
+        expect(harness.events.indexOf(handoff!)).toBeLessThan(harness.events.indexOf(abandoned!));
+      } else {
+        expect(harness.transitionEnsure).not.toHaveBeenCalled();
+        expect(
+          harness.events.some(
+            (event) => event.type === "provider-thread.updated" && event.payload.status === "error",
+          ),
+        ).toBe(false);
+        expect(proposals).toBe(mode === "stale" ? 1 : 0);
+        if (mode === "stale") expect(result._tag).toBe("Failure");
+      }
+    }),
+);
 
 effectIt.effect.each(["ready", "missing-code", "unloaded", "rebound"] as const)(
   "fences the selected thread policy at provider start: %s",
@@ -1639,6 +1799,8 @@ effectIt.effect.each(["ready", "missing-code", "unloaded", "rebound"] as const)(
           }),
       });
       const coordinator = ContextCoordinator.ContextCoordinator.of({
+        hasSessionTransitions: Effect.succeed(false),
+        prepareSessionTransition: () => Effect.succeedNone,
         hasContributors: () => Effect.succeed(true),
         checkReplay: () => Effect.void,
         deliver: (_input, send) =>
@@ -1742,6 +1904,8 @@ effectIt.effect.each([
         }),
     });
     const coordinator = ContextCoordinator.ContextCoordinator.of({
+      hasSessionTransitions: Effect.succeed(false),
+      prepareSessionTransition: () => Effect.succeedNone,
       hasContributors: () => Effect.succeed(true),
       checkReplay: () => Effect.void,
       deliver: (_input, send) =>
@@ -1826,6 +1990,8 @@ effectIt.effect.each([
 effectIt.effect("sends side-chat and scoped federated context with the user prompt", () =>
   Effect.gen(function* () {
     const coordinator = ContextCoordinator.ContextCoordinator.of({
+      hasSessionTransitions: Effect.succeed(false),
+      prepareSessionTransition: () => Effect.succeedNone,
       hasContributors: () => Effect.succeed(true),
       checkReplay: () => Effect.void,
       deliver: ({ turn, isCurrent }, send) =>
@@ -1869,6 +2035,8 @@ effectIt.effect(
         { attachments: [image], contextFits: false },
       ]) {
         const coordinator = ContextCoordinator.ContextCoordinator.of({
+          hasSessionTransitions: Effect.succeed(false),
+          prepareSessionTransition: () => Effect.succeedNone,
           hasContributors: () => Effect.succeed(true),
           checkReplay: () => Effect.void,
           deliver: ({ budgetBytes }, send) =>
@@ -1958,6 +2126,8 @@ effectIt.effect.each([
   Effect.gen(function* () {
     let changeOwner = () => {};
     const coordinator = ContextCoordinator.ContextCoordinator.of({
+      hasSessionTransitions: Effect.succeed(false),
+      prepareSessionTransition: () => Effect.succeedNone,
       hasContributors: () => Effect.succeed(true),
       checkReplay: () => Effect.void,
       deliver: (input, send) =>

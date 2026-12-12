@@ -26,6 +26,7 @@ export const FeatureContextDeclaration = Schema.Struct({
   policy: Schema.Literals(["optional", "required"]),
   maxTokens: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 16_000 })),
   phases: Schema.NonEmptyArray(FeatureContextPhase).check(Schema.isMaxLength(2)),
+  sessionTransition: Schema.optionalKey(Schema.Literal("1")),
 });
 export type FeatureContextDeclaration = typeof FeatureContextDeclaration.Type;
 
@@ -40,6 +41,30 @@ export const FeatureContextRequest = Schema.Struct({
   text: Schema.String.check(Schema.isMaxLength(256_000)),
 });
 export type FeatureContextRequest = typeof FeatureContextRequest.Type;
+
+export const FeatureContextCoverage = Schema.Struct({
+  revision: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128)),
+  fromRunOrdinal: Schema.Int.check(Schema.isGreaterThan(0)),
+  throughRunOrdinal: Schema.Int.check(Schema.isGreaterThan(0)),
+});
+export type FeatureContextCoverage = typeof FeatureContextCoverage.Type;
+
+export const FeatureContextTransitionRequest = Schema.Struct({
+  turn: FeatureContextRequest,
+  coverage: FeatureContextCoverage,
+  maxSummaryBytes: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65_536 })),
+});
+export type FeatureContextTransitionRequest = typeof FeatureContextTransitionRequest.Type;
+
+export const FeatureContextTransition = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("continue") }),
+  Schema.Struct({
+    action: Schema.Literal("restart"),
+    coverage: FeatureContextCoverage,
+    summary: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(65_536)),
+  }),
+]);
+export type FeatureContextTransition = typeof FeatureContextTransition.Type;
 
 const SourceIdentifier = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2048));
 export const FeatureContextItem = Schema.Struct({
@@ -176,6 +201,23 @@ export class FeatureContextInvocation extends Context.Service<
 >()("@t3tools/plugin-api/featureContext/FeatureContextInvocation") {}
 
 export interface FeatureContextImplementation {
+  /**
+   * Proposes a fresh native session before a normal turn. The host supplies the entire eligible
+   * history range and fences its canonical revision before persisting a durable handoff.
+   * The host can refuse when history is incomplete, imported, inherited, or still has work running.
+   */
+  readonly transition?: (
+    request: FeatureContextTransitionRequest,
+  ) => Effect.Effect<
+    FeatureContextTransition,
+    unknown,
+    | FeatureContextInvocation
+    | FeatureEvidence
+    | FeatureProjectStorage
+    | FeatureServiceInvocation
+    | FeatureServices
+    | Scope.Scope
+  >;
   readonly declaration: FeatureContextDeclaration;
   readonly collect: (
     request: FeatureContextRequest,
@@ -207,6 +249,11 @@ export interface FeatureContextImplementation {
 
 const Implementation = Schema.Struct({
   declaration: FeatureContextDeclaration,
+  transition: Schema.optionalKey(
+    Schema.declare((value): value is NonNullable<FeatureContextImplementation["transition"]> =>
+      Predicate.isFunction(value),
+    ),
+  ),
   collect: Schema.declare((value): value is FeatureContextImplementation["collect"] =>
     Predicate.isFunction(value),
   ),
@@ -228,6 +275,8 @@ export function validateFeatureContextImplementation(
     actual.order !== declaration.order ||
     actual.policy !== declaration.policy ||
     actual.maxTokens !== declaration.maxTokens ||
+    actual.sessionTransition !== declaration.sessionTransition ||
+    (implementation.transition !== undefined) !== (declaration.sessionTransition !== undefined) ||
     [...actual.phases].sort().join() !== [...declaration.phases].sort().join()
   )
     throw new Error("A feature exported a different context declaration.");
