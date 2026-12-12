@@ -4,9 +4,17 @@ import * as NodeHttp from "node:http";
 import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 
-export async function serveFixtureArtifacts(port = 0) {
+export async function serveFixtureArtifacts(
+  port = 0,
+  target: "provider" | "preparation" = "provider",
+) {
   const root = await NodeFSP.realpath(
-    NodeURL.fileURLToPath(new URL("../dist/federation/node", import.meta.url)),
+    NodeURL.fileURLToPath(
+      new URL(
+        target === "provider" ? "../dist/federation/node" : "../dist/federation/preparation/node",
+        import.meta.url,
+      ),
+    ),
   );
   await NodeFSP.access(NodePath.join(root, "mf-manifest.json"));
   const server = NodeHttp.createServer((request, response) => {

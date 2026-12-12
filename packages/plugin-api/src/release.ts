@@ -1,6 +1,8 @@
 import { ProviderDriverKind } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 
+import { ProviderPreparationDeclaration } from "./providerPreparation.ts";
+
 export const PROVIDER_PLUGIN_API_VERSION = "1";
 export const BUILT_IN_PROVIDER_PLUGIN_ID = "t3/builtin";
 
@@ -32,12 +34,12 @@ export const ProviderOwnership = Schema.Struct({
 export type ProviderOwnership = typeof ProviderOwnership.Type;
 
 export const ProviderPluginRelease = Schema.Struct({
-  format: Schema.Literal(1),
+  format: Schema.Literals([1, 2]),
   pluginId: PluginId,
   releaseId: Identifier,
   hostApiVersion: Identifier,
   effectVersion: Identifier,
-  providers: Schema.NonEmptyArray(
+  providers: Schema.Array(
     Schema.Struct({
       localId: LocalId,
       driverKind: ProviderDriverKind,
@@ -45,8 +47,20 @@ export const ProviderPluginRelease = Schema.Struct({
       usageOrder: Schema.optionalKey(Order),
     }),
   ),
+  preparations: Schema.optionalKey(
+    Schema.NonEmptyArray(ProviderPreparationDeclaration).check(Schema.isMaxLength(32)),
+  ),
   artifacts: Schema.Struct({ node: Artifact, web: Artifact }),
-});
+}).check(
+  Schema.makeFilter(
+    (release) =>
+      (release.format >= 2 || release.preparations === undefined) &&
+      (release.providers.length > 0 || (release.preparations?.length ?? 0) > 0),
+    {
+      message: "Provider preparations require format 2 and releases must contribute a capability.",
+    },
+  ),
+);
 export type ProviderPluginRelease = typeof ProviderPluginRelease.Type;
 
 export const ProviderPluginSelection = Schema.Struct({
@@ -168,6 +182,19 @@ export function planProviderOwnership(
       throw new Error(`Plugin '${release.pluginId}' has more than one selected release.`);
     }
     pluginIds.add(release.pluginId);
+    const preparationIds = new Set<string>();
+    for (const preparation of release.preparations ?? []) {
+      if (
+        preparationIds.has(preparation.localId) ||
+        new Set(preparation.driverKinds).size !== preparation.driverKinds.length ||
+        new Set(preparation.configFields).size !== preparation.configFields.length ||
+        new Set(preparation.environmentNames).size !== preparation.environmentNames.length
+      )
+        throw new Error(
+          "Provider preparation declarations must have unique identities and fields.",
+        );
+      preparationIds.add(preparation.localId);
+    }
     const localIds = new Set<string>();
     const driverIds = new Set<ProviderDriverKind>();
     for (const provider of release.providers) {

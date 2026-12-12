@@ -49,7 +49,7 @@ describe("provider release selection", () => {
   });
 
   it.each([
-    { ...release(), format: 2 },
+    { ...release(), format: 3 },
     { ...release(), pluginId: " example/provider" },
     { ...release(), pluginId: "../provider" },
     { ...release(), releaseId: "" },

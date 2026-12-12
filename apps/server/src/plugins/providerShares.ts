@@ -62,11 +62,13 @@ import * as Contracts from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as ProviderPluginRelease from "@t3tools/plugin-api/release";
+import * as ProviderPreparation from "@t3tools/plugin-api/provider-preparation";
 import { providerNodeShareKeys, makeProviderHostShares } from "@t3tools/plugin-api/sharing";
 
 const providerNodeModules = {
   "@t3tools/contracts": Contracts,
   "@t3tools/plugin-api/release": ProviderPluginRelease,
+  "@t3tools/plugin-api/provider-preparation": ProviderPreparation,
   "effect/Effect": Effect,
   "effect/Schema": Schema,
   "@effect/platform-node/NodeServices": NodeServices,

@@ -7,6 +7,7 @@ import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 
 import { loadProviderPlugins } from "../plugins/providerPlugins.ts";
+import type { PreparedProviderInputs } from "../plugins/providerPreparation.ts";
 import * as ArtifactStore from "../plugins/ArtifactStore.ts";
 import { ProviderPluginError } from "../plugins/ProviderPluginError.ts";
 import { reserveProviderOwnership } from "../plugins/providerOwnership.ts";
@@ -27,6 +28,7 @@ export class ProviderDriverCatalog extends Context.Reference<{
     AnyProviderDriver<BuiltInDriversEnv, BuiltInUsageReadersEnv>
   >;
   readonly providerPlugins?: ReadonlyArray<ServerProviderPlugin>;
+  readonly preparedInputs?: PreparedProviderInputs;
 }>("t3/provider/ProviderDriverCatalog", {
   defaultValue: () => ({ drivers: BUILT_IN_DRIVERS, usageDrivers: BUILT_IN_USAGE_DRIVERS }),
 }) {}

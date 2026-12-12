@@ -60,6 +60,63 @@ function cacheWith(entries: readonly [string, number, readonly UsageRecord[]][])
 }
 
 describe("scan cache round trip", () => {
+  it.each([18, 19])(
+    "preserves a plugin's history through v%s migration and a restart without its reader",
+    (version) => {
+      const provider = "example/provider/usage";
+      const entry = {
+        ...cacheWith([["/usage.jsonl", 100, [record({ provider })]]]).get("/usage.jsonl")!,
+        provider,
+      };
+      const writer = makeScanCacheWriter();
+      const encoded = parse(writer(new Map([["/usage.jsonl", entry]]), {}));
+      const formats = new Map([[provider, TEST_FORMAT_MAP.get("claude")!]]);
+      expect(decodeScanCache({ ...encoded, version }, formats).get("/usage.jsonl")).toEqual(entry);
+      const absent = decodeScanCache(encoded, new Map());
+      expect(absent.get("/usage.jsonl")?.records).toEqual(entry.records);
+      expect(absent.get("/usage.jsonl")?.position.resumeOffset).toBe(0);
+      const restored = decodeScanCache(parse(writer(absent, {})), formats);
+      expect(restored.get("/usage.jsonl")?.records).toEqual(entry.records);
+      expect(restored.get("/usage.jsonl")?.size).toBe(-1);
+    },
+  );
+
+  it("invalidates reader positions on upgrade and rollback while preserving retained history", () => {
+    const provider = "example/provider/usage";
+    const entry = {
+      ...cacheWith([["/usage.jsonl", 100, [record({ provider })]]]).get("/usage.jsonl")!,
+      provider,
+      readerIdentity: "reader-v1",
+    };
+    const formats = new Map([[provider, TEST_FORMAT_MAP.get("claude")!]]);
+    const writer = makeScanCacheWriter();
+    const encoded = parse(writer(new Map([["/usage.jsonl", entry]]), {}));
+    const v1 = new Map([[provider, "reader-v1"]]);
+    const v2 = new Map([[provider, "reader-v2"]]);
+    expect(decodeScanCache(encoded, formats, v1).get("/usage.jsonl")).toEqual(entry);
+    for (const identities of [v2, new Map()]) {
+      const changed = decodeScanCache(encoded, formats, identities).get("/usage.jsonl")!;
+      expect(changed.records).toEqual(entry.records);
+      expect(changed.readerIdentity).toBe("reader-v1");
+      expect(changed.size).toBe(-1);
+      expect(changed.position.resumeOffset).toBe(0);
+    }
+    const upgraded = parse(
+      writer(new Map([["/usage.jsonl", { ...entry, readerIdentity: "reader-v2" }]]), {}),
+    );
+    const rollback = decodeScanCache(upgraded, formats, v1).get("/usage.jsonl")!;
+    expect(rollback.records).toEqual(entry.records);
+    expect(rollback.size).toBe(-1);
+    const { ri: _identity, ...legacy } = encoded.files["/usage.jsonl"];
+    const migrated = decodeScanCache(
+      { ...encoded, version: 19, files: { "/usage.jsonl": legacy } },
+      formats,
+      v1,
+    ).get("/usage.jsonl")!;
+    expect(migrated.records).toEqual(entry.records);
+    expect(migrated.size).toBe(-1);
+  });
+
   it("restores cached history unchanged except for Claude local placeholders", () => {
     const original = cacheWith([
       [

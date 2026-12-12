@@ -64,6 +64,15 @@ and permission claims match what the protocol can enforce.
 
 ## Process, setup, and security boundaries
 
+Federated preparation runs before an enabled provider instance is created, in that instance's
+scope. It overlays declared configuration fields and environment variables without rewriting
+saved accounts. Its request contains only declared non-secret settings and non-sensitive instance
+variables. The host
+validates the result with the driver's codec and changes continuation identity when preparation
+or its effective configuration changes; a native conversation must not silently resume under a
+different launch setup. An enabled preparation that cannot load makes its target instances
+unavailable. Disabling the preparation explicitly restores ordinary driver creation.
+
 - **Health checks must stay passive.** Background status and model probes must never open a session
   that starts MCP servers, runs hooks, or launches a login flow. Reserve heavier probes for explicit
   refresh or setup.

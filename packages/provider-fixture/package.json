@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./usage": {
+      "types": "./src/usage.ts",
+      "import": "./src/usage.ts"
+    },
     "./conformance-faults": {
       "types": "./src/conformanceFaults.ts",
       "import": "./src/conformanceFaults.ts"
@@ -26,7 +30,7 @@
   },
   "scripts": {
     "typecheck": "effect-tsgo tsrs --noEmit",
-    "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts",
+    "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts && rslib build --config rslib.preparation-node.config.ts && rslib build --config rslib.preparation-web.config.ts",
     "stage:federation": "node scripts/stage-federation.ts",
     "serve:federation": "node scripts/serve-federation.ts"
   },
