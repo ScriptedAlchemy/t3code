@@ -47,6 +47,7 @@ export const projectWorkerDeclaration = {
   localId: "index",
   version: 1,
   restart: { attempts: 2, delayMs: 100 },
+  evidence: { version: "1" },
   resources: [
     {
       localId: "indexer",
@@ -75,7 +76,7 @@ export const projectWorkerDeclaration = {
 
 export function projectWorkerRelease(nodeEntry: string): FeaturePluginRelease {
   return {
-    format: 27,
+    format: 28,
     ...projectWorkerIdentity,
     ...featureHostCompatibility,
     projectWorkers: [projectWorkerDeclaration],

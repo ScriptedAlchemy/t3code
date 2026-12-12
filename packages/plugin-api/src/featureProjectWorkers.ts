@@ -12,6 +12,10 @@ import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
 import { FeatureResourceDeclaration, type FeatureResourceError } from "./featureResources.ts";
+import {
+  FeatureProjectEvidenceDeclaration,
+  type FeatureProjectEvidence,
+} from "./featureEvidence.ts";
 import type {
   FeatureProjectStorage,
   FeatureProjectStorageWriter,
@@ -36,6 +40,7 @@ export const FeatureProjectWorkerDeclaration = Schema.Struct({
   localId: PluginOperationDeclaration.fields.localId,
   version: Schema.Int.check(Schema.isGreaterThan(0)),
   includeArchived: Schema.optionalKey(Schema.Boolean),
+  evidence: Schema.optionalKey(FeatureProjectEvidenceDeclaration),
   restart: Schema.optionalKey(
     Schema.Struct({
       attempts: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 5 })),
@@ -115,6 +120,7 @@ export interface FeatureProjectWorkerImplementation {
     | Scope.Scope
     | FeatureProjectWorker
     | FeatureProjectWorkerResources
+    | FeatureProjectEvidence
     | FeatureProjectStorage
     | FeatureProjectStorageWriter
     | FeatureServiceInvocation

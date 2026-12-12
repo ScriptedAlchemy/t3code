@@ -14,9 +14,11 @@ import {
 } from "@t3tools/plugin-api/feature-project-storage";
 import { FeatureServiceInvocation, FeatureServices } from "@t3tools/plugin-api/feature-services";
 import { FeatureState } from "@t3tools/plugin-api/feature-state";
+import { FeatureEvidenceError, FeatureProjectEvidence } from "@t3tools/plugin-api/feature-evidence";
 import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
@@ -37,6 +39,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import { ProjectStorageWorker, type ProjectStorageBinding } from "./FeatureProjectStorageStore.ts";
 import * as WorkerResources from "./FeatureWorkerResources.ts";
+import * as EvidenceHost from "./FeatureEvidenceHost.ts";
 
 export interface ProjectWorkerStatus {
   readonly pluginId: string;
@@ -61,6 +64,7 @@ interface Registration extends FeaturePluginIdentity {
   readonly state: FeatureState["Service"];
   readonly isCurrent: () => boolean;
   readonly awaitReady?: Effect.Effect<void>;
+  readonly evidence?: EvidenceHost.FeatureEvidenceHost["Service"]["bindProject"];
 }
 
 export class ProjectWorkersError extends Schema.TaggedError<
@@ -166,6 +170,11 @@ const make = Effect.gen(function* () {
       }),
     );
     const prepared = new Map<string, WorkerResources.PreparedWorkerResources>();
+    if (
+      input.workers.some((worker) => worker.declaration.evidence !== undefined) &&
+      input.evidence === undefined
+    )
+      return yield* new ProjectWorkersError({ reason: "unavailable" });
     for (const worker of input.workers)
       prepared.set(worker.declaration.localId, yield* resources.prepare(input, worker.declaration));
     const start = Effect.fn("FeatureProjectWorkers.start")(function* (
@@ -222,6 +231,7 @@ const make = Effect.gen(function* () {
           entry.generation = yield* random.uuidV4();
           const generation = entry.generation;
           let running = true;
+          const closed = yield* Deferred.make<void>();
           const isCurrent = () =>
             running && live && entry.active && entry.generation === generation && input.isCurrent();
           const current = Effect.gen(function* () {
@@ -285,6 +295,19 @@ const make = Effect.gen(function* () {
             worker.run.pipe(
               Effect.mapError((cause) => new WorkerCallbackError({ cause })),
               Effect.provideService(FeatureProjectWorker, context),
+              Effect.provideService(
+                FeatureProjectEvidence,
+                declaration.evidence === undefined
+                  ? EvidenceHost.unavailableProjectEvidence("undeclared")
+                  : input.evidence!({
+                      projectId: project.projectId,
+                      workerId,
+                      isCurrent: current.pipe(
+                        Effect.mapError(() => new FeatureEvidenceError({ reason: "internal" })),
+                      ),
+                      awaitClosed: Deferred.await(closed),
+                    }),
+              ),
               Effect.provideServiceEffect(
                 FeatureProjectWorkerResources,
                 Effect.map(Effect.scope, (owner) =>
@@ -314,7 +337,7 @@ const make = Effect.gen(function* () {
               Effect.ensuring(
                 Effect.sync(() => {
                   running = false;
-                }),
+                }).pipe(Effect.andThen(Deferred.succeed(closed, undefined))),
               ),
               Effect.scoped,
             ),

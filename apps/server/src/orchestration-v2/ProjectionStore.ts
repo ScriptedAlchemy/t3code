@@ -690,7 +690,7 @@ export interface OlderSettledThreadsListing {
 export interface ProjectionStoreV2Shape {
   readonly readEvidenceRecords: (input: {
     readonly threadId: ThreadId;
-    readonly kind: "message" | "run" | "turn-item";
+    readonly kind: "thread" | "message" | "run" | "turn-item";
     readonly afterId?: string;
     readonly runId?: RunId;
     readonly limit: number;
@@ -704,7 +704,7 @@ export interface ProjectionStoreV2Shape {
   >;
   readonly readEvidenceRecord: (input: {
     readonly threadId: ThreadId;
-    readonly kind: "message" | "run" | "turn-item";
+    readonly kind: "thread" | "message" | "run" | "turn-item";
     readonly id: string;
     readonly offset: number;
     readonly limit: number;
@@ -12879,12 +12879,14 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
 
-    const evidenceTable = (kind: "message" | "run" | "turn-item") =>
-      kind === "message"
-        ? { table: "orchestration_v2_projection_messages", id: "message_id" }
-        : kind === "run"
-          ? { table: "orchestration_v2_projection_runs", id: "run_id" }
-          : { table: "orchestration_v2_projection_turn_items", id: "turn_item_id" };
+    const evidenceTable = (kind: "thread" | "message" | "run" | "turn-item") =>
+      kind === "thread"
+        ? { table: "orchestration_v2_projection_threads", id: "thread_id" }
+        : kind === "message"
+          ? { table: "orchestration_v2_projection_messages", id: "message_id" }
+          : kind === "run"
+            ? { table: "orchestration_v2_projection_runs", id: "run_id" }
+            : { table: "orchestration_v2_projection_turn_items", id: "turn_item_id" };
 
     const readEvidenceRecords: ProjectionStoreV2Shape["readEvidenceRecords"] = Effect.fn(
       "ProjectionStore.readEvidenceRecords",
@@ -12892,7 +12894,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       function* (input) {
         const table = evidenceTable(input.kind);
         return yield* sql<{ id: string; runId: RunId | null; characters: number }>`
-          SELECT ${sql(table.id)} AS id, run_id AS "runId", length(payload_json) AS characters
+          SELECT ${sql(table.id)} AS id, ${input.kind === "thread" ? sql`NULL` : sql`run_id`} AS "runId", length(payload_json) AS characters
           FROM ${sql(table.table)}
           WHERE thread_id = ${input.threadId}
             ${input.afterId === undefined ? sql`` : sql`AND ${sql(table.id)} > ${input.afterId}`}

@@ -2,6 +2,7 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import { EnvironmentId, EventId, ProjectId } from "@t3tools/contracts";
+import { FeatureProjectEvidence } from "@t3tools/plugin-api/feature-evidence";
 import {
   FeatureProjectWorker,
   type FeatureProjectWorkerImplementation,
@@ -20,6 +21,7 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Logger from "effect/Logger";
 import * as Path from "effect/Path";
@@ -40,6 +42,7 @@ import * as ProcessRunner from "../processRunner.ts";
 import * as ProjectStorage from "./FeatureProjectStorageStore.ts";
 import * as Workers from "./FeatureProjectWorkers.ts";
 import * as WorkerResources from "./FeatureWorkerResources.ts";
+import * as EvidenceHost from "./FeatureEvidenceHost.ts";
 
 const environmentId = EnvironmentId.make("worker-environment");
 const identity = { pluginId: "test/project-worker", releaseId: "v1", hostApiVersion: "1" };
@@ -126,7 +129,11 @@ const harness = Effect.fn("ProjectWorkers.test.harness")(function* (
             ),
         };
   const host = yield* Layer.build(
-    Layer.merge(Workers.layerFromCacheRoot(path.join(root, "cache")), ProjectStorage.layer).pipe(
+    Layer.mergeAll(
+      Workers.layerFromCacheRoot(path.join(root, "cache")),
+      ProjectStorage.layer,
+      EvidenceHost.layer,
+    ).pipe(
       Layer.provide(
         Layer.succeedContext(
           Context.add(
@@ -149,6 +156,7 @@ const harness = Effect.fn("ProjectWorkers.test.harness")(function* (
     infrastructure,
     host: Context.get(host, Workers.FeatureProjectWorkers),
     storage: Context.get(host, ProjectStorage.FeatureProjectStorageStore),
+    evidence: Context.get(host, EvidenceHost.FeatureEvidenceHost),
   };
 });
 
@@ -170,6 +178,7 @@ describe("project worker lifetimes", () => {
         });
         type Ready = {
           context: FeatureProjectWorker["Service"];
+          evidence: FeatureProjectEvidence["Service"];
           replayed: boolean;
           cached: boolean;
           late: Effect.Effect<unknown, FeatureProjectStorageError>;
@@ -177,9 +186,16 @@ describe("project worker lifetimes", () => {
         const ready = yield* Queue.bounded<Ready>(16);
         const stopped = yield* Queue.bounded<ProjectId>(16);
         const worker: FeatureProjectWorkerImplementation = {
-          declaration: { localId: "index", version: 1, restart: { attempts: 0, delayMs: 100 } },
+          declaration: {
+            localId: "index",
+            version: 1,
+            evidence: { version: "1" },
+            restart: { attempts: 0, delayMs: 100 },
+          },
           run: Effect.gen(function* () {
             const context = yield* FeatureProjectWorker;
+            const evidence = yield* FeatureProjectEvidence;
+            yield* evidence.readChanges({ limit: 1 });
             const reader = yield* FeatureProjectStorage;
             const writer = yield* FeatureProjectStorageWriter;
             const invocation = yield* Effect.context<FeatureServiceInvocation>();
@@ -205,7 +221,13 @@ describe("project worker lifetimes", () => {
               })
               .pipe(Effect.provide(invocation));
             yield* Effect.addFinalizer(() => Queue.offer(stopped, context.project.projectId));
-            yield* Queue.offer(ready, { context, replayed: receipt.replayed, cached, late });
+            yield* Queue.offer(ready, {
+              context,
+              evidence,
+              replayed: receipt.replayed,
+              cached,
+              late,
+            });
             return yield* Effect.never;
           }),
         };
@@ -228,6 +250,7 @@ describe("project worker lifetimes", () => {
                 },
               },
               isCurrent: () => true,
+              evidence: fixture.evidence.bindProject,
             })
             .pipe(Scope.provide(scope));
         const parentScope = yield* Effect.scope;
@@ -250,10 +273,19 @@ describe("project worker lifetimes", () => {
         }).pipe(Effect.provide(fixture.infrastructure));
         expect(yield* Queue.take(stopped)).toBe(projectB);
         expect(Result.isFailure(yield* second.late.pipe(Effect.result))).toBe(true);
+        const beforeClose = yield* first.evidence.readChanges({ limit: 1 });
+        const idle = yield* first.evidence
+          .awaitChange(beforeClose.cursor)
+          .pipe(Effect.result, Effect.forkChild);
         yield* Scope.close(lifetime, Exit.void);
+        const stoppedWait = yield* Fiber.join(idle);
+        expect(Result.isFailure(stoppedWait) && stoppedWait.failure.reason).toBe("stale");
         expect(yield* Queue.take(stopped)).toBe(projectA);
         expect(Result.isFailure(yield* first.late.pipe(Effect.result))).toBe(true);
         expect(Result.isFailure(yield* first.context.worktrees({}).pipe(Effect.result))).toBe(true);
+        expect((yield* first.evidence.readChanges({ limit: 1 }).pipe(Effect.flip)).reason).toBe(
+          "stale",
+        );
         const nextLifetime = yield* Scope.fork(parentScope);
         yield* register(nextLifetime);
         const restored = yield* Queue.take(ready);
