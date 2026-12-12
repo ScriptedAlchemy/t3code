@@ -65,7 +65,7 @@
         "scripts/cli.ts",
         "scripts/check-peekaboo-window.ts",
         // The federation workflow and opt-in acceptance commands run these by path.
-        "scripts/check-{browser-credential,feature-context-runtime,feature-domain-runtime,feature-federation,feature-index-runtime,feature-scoring-runtime,federated-onepassword,federated-secret-provider,live-vault,peekaboo-window,plugin-composition-runtime,plugin-process-recovery,provider-federation,thread-policy-defaults-runtime}.ts",
+        "scripts/check-{browser-credential,feature-context-runtime,feature-domain-runtime,feature-federation,feature-index-runtime,feature-project-worker-runtime,feature-scoring-runtime,federated-onepassword,federated-secret-provider,live-vault,peekaboo-window,plugin-composition-runtime,plugin-process-recovery,provider-federation,thread-policy-defaults-runtime}.ts",
         "scripts/seed-feature-scoring-smoke.ts",
         "scripts/fetch-expo-schema.ts",
         "scripts/probe-claude-fork-local-rollback-replay.ts",
@@ -236,6 +236,8 @@
     "packages/plugin-thread-context": {
       "includeEntryExports": true,
       "entry": [
+        // The host stages and launches this declared Node worker by its resource path.
+        "resources/project-worker.mjs!",
         "src/{client,client-state-v1,server,server-v2,server-state-v1,transactionClient,transactionServer,scoringClient,scoringServer,contextNotesServer,contextPolicyServer,threadPolicyClient,contextCodecClient}.{ts,tsx}!",
         "src/webServiceViews.tsx!",
         "src/searchFixture.tsx!",

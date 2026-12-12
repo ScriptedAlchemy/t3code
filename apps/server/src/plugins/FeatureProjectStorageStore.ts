@@ -23,6 +23,7 @@ import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -39,6 +40,17 @@ export class ProjectStorageTask extends Context.Service<
     readonly isCurrent: Effect.Effect<boolean, FeatureProjectStorageError>;
   }
 >()("t3/plugins/FeatureProjectStorageStore/ProjectStorageTask") {}
+
+export class ProjectStorageWorker extends Context.Service<
+  ProjectStorageWorker,
+  {
+    readonly workerId: string;
+    readonly generation: string;
+    readonly projectId: ProjectId;
+    readonly scope: Scope.Scope;
+    readonly isCurrent: Effect.Effect<boolean, FeatureProjectStorageError>;
+  }
+>()("t3/plugins/FeatureProjectStorageStore/ProjectStorageWorker") {}
 
 export interface ProjectStorageSource {
   readonly pluginId: string;
@@ -158,6 +170,20 @@ const make = Effect.gen(function* () {
           scope.type === "environment"
         )
           return yield* new FeatureProjectStorageError({ reason: "unavailable" });
+        let workerCurrent: Effect.Effect<boolean, FeatureProjectStorageError> =
+          Effect.succeed(true);
+        if ("workerId" in invocation.principal) {
+          const access = yield* Effect.serviceOption(ProjectStorageWorker);
+          if (
+            Option.isNone(access) ||
+            access.value.workerId !== invocation.principal.workerId ||
+            access.value.generation !== invocation.principal.generation ||
+            access.value.projectId !== scope.projectId ||
+            !(yield* access.value.isCurrent)
+          )
+            return yield* new FeatureProjectStorageError({ reason: "unavailable" });
+          workerCurrent = access.value.isCurrent;
+        }
         const project = yield* projects.get(scope.projectId);
         if (Option.isNone(project))
           return yield* new FeatureProjectStorageError({ reason: "unavailable" });
@@ -166,7 +192,7 @@ const make = Effect.gen(function* () {
           if (thread === null || thread.deletedAt !== null || thread.projectId !== scope.projectId)
             return yield* new FeatureProjectStorageError({ reason: "unavailable" });
         }
-        return { projectId: scope.projectId, collection, invocation };
+        return { projectId: scope.projectId, collection, invocation, workerCurrent };
       });
       const readMetadata = Effect.fn("FeatureProjectStorage.readMetadata")(function* (
         projectId: ProjectId,
@@ -228,7 +254,7 @@ const make = Effect.gen(function* () {
           const key = yield* decodeKey(inputKey).pipe(
             Effect.mapError(() => new FeatureProjectStorageError({ reason: "invalid-input" })),
           );
-          const { projectId, collection } = yield* authorize(collectionId);
+          const { projectId, collection, workerCurrent } = yield* authorize(collectionId);
           const metadata = yield* readMetadata(projectId, collectionId, collection);
           const [row] = yield* sql`
           SELECT record_key AS key, schema_version AS "schemaVersion", value_json AS value
@@ -242,7 +268,8 @@ const make = Effect.gen(function* () {
                   try: () => materialize(collection, row),
                   catch: () => new FeatureProjectStorageError({ reason: "invalid-record" }),
                 });
-          if (!isCurrent()) return yield* new FeatureProjectStorageError({ reason: "unavailable" });
+          if (!isCurrent() || !(yield* workerCurrent))
+            return yield* new FeatureProjectStorageError({ reason: "unavailable" });
           yield* observe(collectionId, projectId, metadata?.revision ?? 0);
           return Object.freeze({ revision: metadata?.revision ?? 0, record });
         },
@@ -256,7 +283,7 @@ const make = Effect.gen(function* () {
           const query = yield* decodeQuery(input).pipe(
             Effect.mapError(() => new FeatureProjectStorageError({ reason: "invalid-input" })),
           );
-          const { projectId, collection } = yield* authorize(collectionId);
+          const { projectId, collection, workerCurrent } = yield* authorize(collectionId);
           const metadata = yield* readMetadata(projectId, collectionId, collection);
           const revision = metadata?.revision ?? 0;
           const prefix = query.prefix ?? "";
@@ -291,7 +318,8 @@ const make = Effect.gen(function* () {
             records.push(record);
             bytes += size;
           }
-          if (!isCurrent()) return yield* new FeatureProjectStorageError({ reason: "unavailable" });
+          if (!isCurrent() || !(yield* workerCurrent))
+            return yield* new FeatureProjectStorageError({ reason: "unavailable" });
           yield* observe(collectionId, projectId, revision);
           const complete = records.length === rows.length;
           return Object.freeze({
@@ -414,6 +442,27 @@ const make = Effect.gen(function* () {
               : new FeatureProjectStorageError({ reason: "invalid-record" }),
         });
         const invocation = yield* FeatureServiceInvocation;
+        if ("workerId" in invocation.principal) {
+          const access = yield* Effect.serviceOption(ProjectStorageWorker);
+          if (
+            Option.isNone(access) ||
+            invocation.scope.type === "environment" ||
+            access.value.workerId !== invocation.principal.workerId ||
+            access.value.generation !== invocation.principal.generation ||
+            access.value.projectId !== invocation.scope.projectId
+          )
+            return yield* new FeatureProjectStorageError({ reason: "read-only" });
+          const worker = access.value;
+          return yield* sql
+            .withTransaction(
+              commitPrepared(collectionId, request, {
+                key: canonicalJson(["worker", worker.workerId]),
+                commandId: canonicalJson(["worker", worker.workerId, request.mutationId]),
+                isCurrent: worker.isCurrent,
+              }),
+            )
+            .pipe(Effect.mapError(normalizeError));
+        }
         const access = yield* Effect.serviceOption(ProjectStorageTask);
         if (
           Option.isNone(access) ||

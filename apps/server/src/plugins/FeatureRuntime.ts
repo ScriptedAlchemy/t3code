@@ -55,6 +55,7 @@ import {
   FeatureProjectStorageWriter,
 } from "@t3tools/plugin-api/feature-project-storage";
 import * as FeatureProjectStorageStore from "./FeatureProjectStorageStore.ts";
+import * as FeatureProjectWorkers from "./FeatureProjectWorkers.ts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -266,6 +267,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const projectStorageStore = Option.getOrUndefined(
     yield* Effect.serviceOption(FeatureProjectStorageStore.FeatureProjectStorageStore),
   );
+  const projectWorkers = Option.getOrUndefined(
+    yield* Effect.serviceOption(FeatureProjectWorkers.FeatureProjectWorkers),
+  );
   yield* stateStore.reserve(selected);
   const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const projects = yield* ProjectStore.ProjectStoreV2;
@@ -281,6 +285,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   );
   let closed = false;
   let ready = false;
+  const readySignal = yield* Deferred.make<void>();
   const activationScope = yield* Scope.fork(parentScope, "sequential");
   yield* Effect.addFinalizer(() =>
     Effect.sync(() => {
@@ -439,6 +444,10 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     );
     const candidate = Effect.gen(function* () {
       const plugin = definitions.get(release.pluginId)!;
+      if (release.projectWorkers !== undefined && projectWorkers === undefined)
+        return yield* new FeatureActivationError({
+          cause: "Feature project workers are unavailable.",
+        });
       if (release.evidence !== undefined && evidenceHost === undefined)
         return yield* new FeatureActivationError({ cause: "Feature evidence is unavailable." });
       if (release.projectStorage !== undefined && projectStorageStore === undefined)
@@ -745,6 +754,24 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           .install(release, () => !closed)
           .pipe(Effect.mapError((cause) => new FeatureActivationError({ cause })));
       }
+      if (plugin.projectWorkers !== undefined) {
+        yield* projectWorkers!
+          .register({
+            pluginId: release.pluginId,
+            releaseId: release.releaseId,
+            hostApiVersion: release.hostApiVersion,
+            workers: plugin.projectWorkers,
+            projectStorage,
+            services: serviceBindings,
+            state,
+            isCurrent: () => ready && isAdmitted(),
+            awaitReady: Deferred.await(readySignal),
+          })
+          .pipe(
+            Scope.provide(scope),
+            Effect.mapError((cause) => new FeatureActivationError({ cause })),
+          );
+      }
       return {
         releaseId: release.releaseId,
         generation,
@@ -814,6 +841,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   if (domainServices?.contexts !== undefined) yield* domainServices.contexts.finish;
   if (domainServices?.threadPolicies !== undefined) yield* domainServices.threadPolicies.finish;
   ready = !closed;
+  yield* Deferred.succeed(readySignal, undefined);
   if (ready && activations.size > 0 && domainServices !== undefined)
     yield* domainServices.tasks.notifyAvailable;
   if (ready && activations.size > 0 && domainServices?.continuations !== undefined)

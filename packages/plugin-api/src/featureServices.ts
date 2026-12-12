@@ -69,6 +69,7 @@ export class FeatureServiceInvocation extends Context.Service<
     readonly principal:
       | { readonly sessionId: string }
       | { readonly runId: string }
+      | { readonly workerId: string; readonly generation: string }
       | { readonly taskId: string; readonly commandId: string };
     readonly pluginId: string;
     readonly consumerPluginId: string;

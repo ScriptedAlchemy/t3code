@@ -1,0 +1,247 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import { describe, expect, it } from "@effect/vitest";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
+import {
+  type FeatureProjectWorker,
+  FeatureProjectWorkerDeclaration,
+  type FeatureProjectWorkerResource,
+} from "@t3tools/plugin-api/feature-project-workers";
+import { featureResourceDirectory } from "@t3tools/plugin-api/feature-resources";
+import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
+import * as Schema from "effect/Schema";
+import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
+import * as Digest from "effect/crypto/Digest";
+import * as Hex from "effect/encoding/Hex";
+
+import * as ProcessRunner from "../processRunner.ts";
+import * as Resources from "./FeatureWorkerResources.ts";
+
+const identity = { pluginId: "test/worker-resources", releaseId: "one", hostApiVersion: "1" };
+const services = Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest);
+const encode = (text: string) => new TextEncoder().encode(text);
+const decodeDeclaration = Schema.decodeUnknownEffect(FeatureProjectWorkerDeclaration);
+const decodePid = Schema.decodeUnknownEffect(Schema.Int);
+const decodeReady = Schema.decodeUnknownSync(
+  Schema.Struct({
+    pid: Schema.Int,
+    cwd: Schema.String,
+    input: Schema.String,
+    hasPath: Schema.Boolean,
+  }),
+);
+const prepare = Effect.fn("WorkerResources.test.prepare")(function* (
+  files: ReadonlyArray<{
+    id: string;
+    kind: FeatureProjectWorkerResource["kind"];
+    bytes: Uint8Array;
+    mode?: number;
+  }>,
+) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const digest = yield* Digest.Digest;
+  const root = yield* fs.makeTempDirectoryScoped({ prefix: "worker-resource-test-" });
+  const directory = path.join(
+    root,
+    featureResourceDirectory(identity.pluginId, identity.releaseId),
+  );
+  const workspace = path.join(root, "workspace");
+  const cache = path.join(root, "cache");
+  yield* fs.makeDirectory(directory, { recursive: true });
+  yield* fs.makeDirectory(workspace);
+  yield* fs.makeDirectory(cache);
+  const resources: FeatureProjectWorkerResource[] = [];
+  for (const file of files) {
+    const pathname = `${file.id}${file.kind === "node-worker" ? ".mjs" : ".bin"}`;
+    yield* fs.writeFile(path.join(directory, pathname), file.bytes, {
+      mode: file.mode ?? (file.kind === "native-worker" ? 0o555 : 0o444),
+    });
+    resources.push({
+      localId: file.id,
+      kind: file.kind,
+      path: pathname,
+      sha256: Hex.encode(yield* digest.digest(Digest.sha256, file.bytes)),
+      size: file.bytes.length,
+      platforms: ["linux", "darwin", "win32"],
+      architectures: ["x64", "arm64"],
+      maxInputBytes: 4096,
+      maxFrameBytes: 4096,
+    });
+  }
+  const declaration = yield* decodeDeclaration({ localId: "index", version: 1, resources });
+  const context: FeatureProjectWorker["Service"] = {
+    project: {
+      environmentId: EnvironmentId.make("worker-resources"),
+      projectId: ProjectId.make("resources-project"),
+      title: "Resources",
+      workspaceRoot: workspace,
+      archived: false,
+    },
+    workerId: "worker",
+    generation: "one",
+    cache: { directory: cache, revision: "root-one", retention: "derived" },
+    worktrees: () => Effect.succeed({ items: [], complete: true }),
+  };
+  const built = yield* Layer.build(
+    Resources.layerFromRoot(root).pipe(Layer.provide(ProcessRunner.streamLayer)),
+  );
+  const host = Context.get(built, Resources.FeatureWorkerResources);
+  return { root, directory, declaration, context, host };
+});
+
+describe("verified project worker resources", () => {
+  it.live(
+    "streams verified bytes in the project cwd and closes a SIGTERM-ignoring child when its stream ends",
+    () =>
+      Effect.gen(function* () {
+        const fixture = yield* prepare([
+          {
+            id: "watch",
+            kind: "node-worker",
+            bytes: encode(`
+      let text='';for await(const chunk of process.stdin)text+=chunk;
+      const request=JSON.parse(text);process.on('SIGTERM',()=>{});
+      process.stdout.write(JSON.stringify({pid:process.pid,cwd:process.cwd(),input:request.input,hasPath:'PATH' in process.env})+'\\n');
+      setInterval(()=>{},1000);
+    `),
+          },
+          { id: "model", kind: "data", bytes: encode("verified model") },
+        ]);
+        const prepared = yield* fixture.host.prepare(identity, fixture.declaration);
+        let current = true;
+        const resources = prepared.bind(fixture.context, () => current, yield* Effect.scope);
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const model = yield* resources.dataPath("model");
+        expect(yield* fs.readFileString(model)).toBe("verified model");
+        yield* fs.chmod(path.join(fixture.directory, "watch.mjs"), 0o600);
+        yield* fs.writeFileString(
+          path.join(fixture.directory, "watch.mjs"),
+          "throw new Error('replaced source');",
+        );
+        const output = yield* resources
+          .open("watch", "index")
+          .pipe(Stream.take(1), Stream.runCollect);
+        const ready = decodeReady(output[0]);
+        expect(ready).toMatchObject({
+          cwd: fixture.context.project.workspaceRoot,
+          input: "index",
+          hasPath: false,
+        });
+        expect(() => process.kill(ready.pid, 0)).toThrow();
+        current = false;
+        expect((yield* resources.dataPath("model").pipe(Effect.flip)).code).toBe("stale");
+        expect((yield* resources.open("watch", null).pipe(Stream.runDrain, Effect.flip)).code).toBe(
+          "stale",
+        );
+      }).pipe(Effect.scoped, Effect.provide(services)),
+  );
+
+  it.live.each([
+    ["process.stdout.write('x'.repeat(4097));", "output-limit"],
+    ["process.stdout.write('{');", "invalid-output"],
+    ["process.stderr.write('private stderr');process.exitCode=7;", "process"],
+  ] as const)("bounds stream failures without leaking worker diagnostics: %s", ([body, code]) =>
+    Effect.gen(function* () {
+      const fixture = yield* prepare([
+        {
+          id: "bad",
+          kind: "node-worker",
+          bytes: encode(`for await(const chunk of process.stdin){} ${body}`),
+        },
+      ]);
+      const resources = (yield* fixture.host.prepare(identity, fixture.declaration)).bind(
+        fixture.context,
+        () => true,
+        yield* Effect.scope,
+      );
+      const error = yield* resources.open("bad", null).pipe(Stream.runDrain, Effect.flip);
+      expect(error.code).toBe(code);
+      expect(JSON.stringify(error)).not.toContain("private stderr");
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  );
+
+  it.live("closes an owned child even when its stream consumer outlives the worker", () =>
+    Effect.gen(function* () {
+      const fixture = yield* prepare([
+        {
+          id: "silent",
+          kind: "node-worker",
+          bytes: encode(
+            `for await(const chunk of process.stdin){} process.stdout.write(JSON.stringify(process.pid)+'\\n');setInterval(()=>{},1000);`,
+          ),
+        },
+      ]);
+      const parent = yield* Effect.scope;
+      const owner = yield* Scope.fork(parent);
+      const resources = (yield* fixture.host.prepare(identity, fixture.declaration)).bind(
+        fixture.context,
+        () => true,
+        owner,
+      );
+      const started = yield* Deferred.make<number>();
+      yield* resources.open("silent", null).pipe(
+        Stream.mapEffect((value) => decodePid(value)),
+        Stream.runForEach((pid) =>
+          Deferred.succeed(started, pid).pipe(Effect.andThen(Effect.never)),
+        ),
+        Effect.forkScoped,
+      );
+      const pid = yield* Deferred.await(started);
+      yield* Scope.close(owner, Exit.void);
+      expect(() => process.kill(pid, 0)).toThrow();
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  );
+
+  it.live(
+    "runs a declared compiled native worker and validates its executable mode and target",
+    () =>
+      Effect.gen(function* () {
+        const platform = yield* HostProcess.Platform;
+        if (platform === "win32") return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const fixture = yield* prepare([
+          { id: "native", kind: "native-worker", bytes: yield* fs.readFile("/bin/cat") },
+        ]);
+        const resources = (yield* fixture.host.prepare(identity, fixture.declaration)).bind(
+          fixture.context,
+          () => true,
+          yield* Effect.scope,
+        );
+        const values = yield* resources.open("native", { cursor: 7 }).pipe(Stream.runCollect);
+        expect(values).toMatchObject([
+          {
+            format: 1,
+            input: { cursor: 7 },
+            cache: { revision: "root-one" },
+            project: { projectId: fixture.context.project.projectId },
+          },
+        ]);
+        yield* fs.chmod(path.join(fixture.directory, "native.bin"), 0o444);
+        expect(
+          (yield* fixture.host.prepare(identity, fixture.declaration).pipe(Effect.flip)).code,
+        ).toBe("integrity");
+        const architecture = yield* HostProcess.Architecture;
+        const incompatible = yield* decodeDeclaration({
+          ...fixture.declaration,
+          resources: fixture.declaration.resources!.map((entry) => ({
+            ...entry,
+            architectures: [architecture === "x64" ? "arm64" : "x64"] as const,
+          })),
+        });
+        expect((yield* fixture.host.prepare(identity, incompatible).pipe(Effect.flip)).code).toBe(
+          "incompatible",
+        );
+      }).pipe(Effect.scoped, Effect.provide(services)),
+  );
+});

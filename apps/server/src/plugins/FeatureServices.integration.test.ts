@@ -31,6 +31,7 @@ import * as ContextRegistry from "./ContextRegistry.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
 import * as FeatureStateStore from "./FeatureStateStore.ts";
+import { ProjectStorageWorker } from "./FeatureProjectStorageStore.ts";
 import * as TaskRegistry from "./TaskRegistry.ts";
 import * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
 import { FeatureRuntime, layerFromSelectionWithDomains } from "./FeatureRuntime.ts";
@@ -167,6 +168,89 @@ function fixture(
 }
 const build = (layer: ReturnType<typeof fixture>) =>
   Layer.build(layer).pipe(Effect.map((context) => Context.get(context, FeatureRuntime)));
+
+it.effect(
+  "fences retained worker service calls and cancels in-flight handlers without unloading their providers",
+  () =>
+    Effect.gen(function* () {
+      const definition = defineFeatureService({ ...textService, scope: "project" });
+      const service = { localId: "project-text", token: token(definition) };
+      const provided = release("z/provider", { providedServices: [service] });
+      const consumer = release("a/consumer", {
+        requiredServices: [{ ...service, providers: [provided.pluginId] }],
+      });
+      const entered = yield* Deferred.make<void>();
+      const released = yield* Deferred.make<void>();
+      let calls = 0;
+      let binding: FeatureServiceBinding<string, string, FeatureServiceError> | undefined;
+      const runtime = yield* build(
+        fixture([
+          {
+            release: provided,
+            plugin: plugin(provided, {
+              providedServices: [
+                implementFeatureService({
+                  localId: service.localId,
+                  definition,
+                  acquire: Effect.succeed(
+                    Effect.fn("WorkerService.test.handler")(function* (value: string) {
+                      calls += 1;
+                      if (value !== "wait") return value;
+                      yield* Effect.addFinalizer(() => Deferred.succeed(released, undefined));
+                      yield* Deferred.succeed(entered, undefined);
+                      return yield* Effect.never;
+                    }),
+                  ),
+                }),
+              ],
+            }),
+          },
+          {
+            release: consumer,
+            plugin: plugin(consumer, {
+              activate: Effect.gen(function* () {
+                binding = yield* resolveFeatureService(service.localId, definition);
+                return [];
+              }),
+            }),
+          },
+        ]),
+      );
+      if (binding?.status !== "bound") return yield* Effect.die("Project service was not bound.");
+      const bound = binding;
+      const owner = yield* Scope.fork(yield* Effect.scope);
+      let current = true;
+      const call = (value: string) =>
+        bound.invoke(value).pipe(
+          Effect.provideService(FeatureServiceInvocation, {
+            pluginId: consumer.pluginId,
+            consumerPluginId: consumer.pluginId,
+            scope: { type: "project", environmentId, projectId: ProjectId.make("project") },
+            principal: { workerId: "index", generation: "one" },
+          }),
+          Effect.provideService(ProjectStorageWorker, {
+            workerId: "index",
+            generation: "one",
+            projectId: ProjectId.make("project"),
+            scope: owner,
+            isCurrent: Effect.sync(() => current),
+          }),
+          Effect.scoped,
+        );
+      expect(yield* call("ready")).toBe("ready");
+      const waiting = yield* call("wait").pipe(Effect.forkScoped);
+      yield* Deferred.await(entered);
+      current = false;
+      yield* Scope.close(owner, Exit.void);
+      yield* Deferred.await(released);
+      expect(Exit.isFailure(yield* Fiber.await(waiting))).toBe(true);
+      expect((yield* call("late").pipe(Effect.flip)).reason).toBe("unavailable");
+      expect(calls).toBe(2);
+      expect(runtime.catalog.every((entry) => entry.available)).toBe(true);
+      expect(yield* invoke(bound, consumer.pluginId)).toBe("input");
+      expect(calls).toBe(3);
+    }).pipe(Effect.scoped),
+);
 
 it.effect("validates consumer codecs and preserves declared provider errors", () =>
   Effect.gen(function* () {
