@@ -70,6 +70,10 @@ on:
       - apps/server/src/persistence/Migrations/144_FeatureTaskScheduling*
       - apps/server/src/persistence/Migrations/145_FeatureDomainMigrations*
       - apps/server/src/persistence/Migrations/146_ThreadRoutingCoordinators*
+      - apps/server/src/persistence/Migrations/147_FeatureProjectCollections*
+      - apps/server/src/persistence/Migrations/148_ThreadProjectEvidenceIndex*
+      - apps/server/src/persistence/Migrations/149_ExecutionEvidenceIndexes*
+      - apps/server/src/persistence/Migrations/150_ExecutionEvidenceOwners*
       - apps/server/src/persistence/OrchestrationCommandReceipts*
       - apps/server/src/orchestration-v2/CommandReceiptStore*
       - apps/server/src/orchestration-v2/ThreadPolicyCommand*
@@ -503,6 +507,7 @@ jobs:
           src/relay/AgentAwarenessRelay.test.ts
           src/persistence/Migrations/138_ThreadPolicyBindings.test.ts
           src/persistence/Migrations/141_ThreadPolicyWorkKeys.test.ts
+          src/persistence/Migrations/150_ExecutionEvidenceOwners.test.ts
           src/orchestration-v2/ProviderTurnStartService.test.ts
           src/orchestration-v2/ProviderTurnControlService.test.ts
           src/orchestration-v2/ProviderSessionManager.test.ts

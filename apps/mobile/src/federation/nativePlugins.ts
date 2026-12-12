@@ -11,6 +11,7 @@ import {
 } from "@t3tools/plugin-api/native-release";
 import effectPackage from "effect/package.json";
 import * as Effect from "effect/Effect";
+import { nativeApplicationVersion } from "expo-application";
 import * as Updates from "expo-updates";
 import { createElement, useSyncExternalStore, version as reactVersion } from "react";
 import { Platform, View } from "react-native";
@@ -33,6 +34,13 @@ const subscribe = (listener: () => void) => {
   };
 };
 const getSnapshot = () => registry.getSnapshot();
+
+// Expo's dev launcher can report "1" before loading an update on either platform.
+// Development binaries use the appVersion policy, so use the installed app's version.
+export const nativePluginRuntimeVersion =
+  __DEV__ && Updates.runtimeVersion === "1"
+    ? nativeApplicationVersion
+    : (Updates.runtimeVersion ?? (__DEV__ ? "development" : null));
 
 export const currentNativePluginRegistry = () => registry;
 export const currentNativePluginServices = () => services;
@@ -57,7 +65,7 @@ export function installNativePlugins(): () => void {
         reactVersion,
         reactNativeVersion: reactNativePackage.version,
         effectVersion: effectPackage.version,
-        runtimeVersion: Updates.runtimeVersion ?? (__DEV__ ? "development" : null),
+        runtimeVersion: nativePluginRuntimeVersion,
         platform: Platform.OS,
         capabilities: NATIVE_PLUGIN_CAPABILITIES,
       },

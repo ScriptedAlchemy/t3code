@@ -11,16 +11,25 @@ interface AlertReading {
   readonly items: ReadonlyArray<string>;
 }
 
-/** `alert get --json` answers `{ success, data }`; an absent alert is a refusal, not an empty reading. */
-const readAlert = (output: string): AlertReading => {
-  const parsed = JSON.parse(output) as { data?: Partial<AlertReading> };
-  return { message: parsed.data?.message ?? "", items: parsed.data?.items ?? [] };
+const readAlert = (output: string): AlertReading | null => {
+  const { success, data } = JSON.parse(output) as {
+    success?: boolean;
+    data?: Partial<AlertReading> & { kind?: string; status?: string; alert?: unknown };
+  };
+  if (
+    success === true &&
+    data?.kind === "alertStatus" &&
+    data.status === "none" &&
+    data.alert === null
+  )
+    return null;
+  return { message: data?.message ?? "", items: data?.items ?? [] };
 };
 
 const readNodes = (output: string) =>
   (JSON.parse(output) as { data: { nodes: ReadonlyArray<AxNode> } }).data.nodes;
 
-/** Only a proven absence is `null`; a pool or runner failure must still fail the launch. */
+// Older runners report an absent alert as a command failure.
 const alertAbsent = (error: DeviceError) => error.message.includes("ALERT_NOT_FOUND");
 
 /** A ready JS route can be covered by the OS confirmation, including after a public link. */

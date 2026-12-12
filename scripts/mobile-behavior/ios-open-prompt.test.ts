@@ -22,8 +22,16 @@ const launch = {
 const TITLE = "Open in “T3 Code Dev”?";
 const alertJson = (message: string, items: ReadonlyArray<string>) =>
   JSON.stringify({ success: true, data: { message, items } });
-const ALERT_NOT_FOUND = new DeviceError({
-  message: "agent-device alert get --json failed: ALERT_NOT_FOUND alert not found",
+const noAlertJson = JSON.stringify({
+  success: true,
+  data: {
+    kind: "alertStatus",
+    platform: "ios",
+    action: "get",
+    alert: null,
+    status: "none",
+    message: "No alert visible",
+  },
 });
 const pageJson = () =>
   JSON.stringify({
@@ -62,7 +70,7 @@ const fixture = Effect.fn("device.iosLaunchFixture")(function* (
     runOnce: (args: ReadonlyArray<string>) =>
       Effect.gen(function* () {
         if (args[0] === "alert" && args[1] === "get")
-          return state.alertVisible ? yield* nodes : yield* ALERT_NOT_FOUND;
+          return state.alertVisible ? yield* nodes : noAlertJson;
         if (args[0] === "alert" && args[1] === "accept") {
           state.openPresses++;
           yield* Deferred.succeed(pressed, undefined);

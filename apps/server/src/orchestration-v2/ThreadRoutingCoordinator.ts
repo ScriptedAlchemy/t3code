@@ -77,7 +77,7 @@ export const addSettlements = Effect.fnUntraced(function* (
     if (!terminal) continue;
     const candidates = yield* sql<{ run_id: RunId; thread_id: ThreadId }>`SELECT run_id, thread_id
       FROM orchestration_v2_projection_runs
-      WHERE json_type(payload_json, '$.routingCoordinator') = 'object'
+      WHERE json_valid(payload_json) AND json_type(payload_json, '$.routingCoordinator') = 'object'
         AND json_extract(payload_json, '$.routingCoordinator.childRunId') = ${terminal.id}
         AND json_extract(payload_json, '$.routingCoordinator.childThreadId') = ${event.threadId}
         AND status = 'running'`;

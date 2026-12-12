@@ -147,12 +147,14 @@ const runFixtureProvider = Effect.fn("runOrchestratorReplayFixture")(function* <
     },
   };
 
+  // Replay allocates messages in the same threads as the fixture. Restarting
+  // the fixture's random sequence can overwrite an input with a notification.
   const result = yield* runOrchestratorV2ProviderReplayScenario(scenario, input.harness, {
     ...(input.driver.runContinuationWorker === true ? { runContinuationWorker: true } : {}),
     ...(input.providerInstances === undefined
       ? {}
       : { providerInstances: input.providerInstances }),
-  }).pipe(provideDeterministicTestRuntime);
+  }).pipe((effect) => provideDeterministicTestRuntime(effect, { randomSeed: 0x9abc_def0 }));
   input.driver.assertOutput(result, transcript);
   assertProviderNativeSubagentRootTurns(result);
   const expectedAbsentWorkspacePaths = input.driver.expectedAbsentWorkspacePaths;
