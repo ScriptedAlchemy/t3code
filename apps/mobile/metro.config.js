@@ -115,10 +115,13 @@ async function prepareStreamScripts() {
 
 const getTransformOptions = config.transformer.getTransformOptions;
 let bundleAssets;
-// Metro calls this before traversing bundle dependencies, including generated modules.
-config.transformer.getTransformOptions = async (...args) => {
+function prepareBundleAssets() {
   bundleAssets ??= Promise.all([generateMobileThirdPartyLicenses(), prepareStreamScripts()]);
-  await bundleAssets;
+  return bundleAssets;
+}
+
+config.transformer.getTransformOptions = async (...args) => {
+  await prepareBundleAssets();
   return getTransformOptions(...args);
 };
 
@@ -137,6 +140,9 @@ module.exports = (async () => {
       "Selected native extensions require the federation host bundle command. Use pnpm bundle:federation or the native build plugin.",
     );
   }
+  // Federation snapshots Metro's file map before getTransformOptions runs.
+  // Generated packages must already exist on the first build of a clean checkout.
+  await prepareBundleAssets();
   global.__METRO_FEDERATION_ORIGINAL_ENTRY_PATH = path.join(__dirname, "index.js");
   const federated = withModuleFederation(
     styled,
