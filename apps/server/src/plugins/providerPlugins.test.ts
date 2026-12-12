@@ -14,6 +14,7 @@ import { CursorDriver } from "@t3tools/provider-cursor/server";
 import { FixtureDriver } from "@t3tools/provider-fixture/server";
 import * as TestProviderHost from "@t3tools/provider-testing/TestProviderHost";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Schema from "effect/Schema";
@@ -161,6 +162,91 @@ describe("provider preparations", () => {
       }).pipe(Effect.scoped, Effect.provide(layer)),
   );
 
+  it.effect.each(["win32", "linux"] as const)(
+    "protects sensitive environment aliases using %s name semantics",
+    (platform) =>
+      Effect.gen(function* () {
+        const driver = withProviderPreparations(FixtureDriver, [
+          {
+            ...identity,
+            declaration,
+            implementation: {
+              declaration,
+              prepare: () =>
+                Effect.succeed({
+                  config: {},
+                  environment: [{ name: "SECRET", value: "replacement", sensitive: false }],
+                  continuationKey: "alias",
+                }),
+            },
+          },
+        ]);
+        const result = yield* driver
+          .create({
+            ...input,
+            environment: [{ name: "Secret", value: "credential", sensitive: true }],
+          })
+          .pipe(Effect.result);
+        expect(result._tag).toBe(platform === "win32" ? "Failure" : "Success");
+      }).pipe(
+        Effect.scoped,
+        Effect.provide(layer),
+        Effect.provideService(HostProcess.Platform, platform),
+      ),
+  );
+
+  it.effect("replaces Windows environment aliases once and rejects duplicate aliases", () =>
+    Effect.gen(function* () {
+      const received: Array<Parameters<typeof FixtureDriver.create>[0]> = [];
+      const prepare = (duplicate: boolean) =>
+        withProviderPreparations(
+          {
+            ...FixtureDriver,
+            create: (prepared) => {
+              received.push(prepared);
+              return FixtureDriver.create(prepared);
+            },
+          },
+          [
+            {
+              ...identity,
+              declaration,
+              implementation: {
+                declaration,
+                prepare: (request) => {
+                  expect(request.environment).toEqual([{ name: "Visible", value: "original" }]);
+                  return Effect.succeed({
+                    config: {},
+                    environment: [
+                      { name: "VISIBLE", value: "prepared", sensitive: false },
+                      ...(duplicate
+                        ? [{ name: "visible", value: "duplicate", sensitive: false }]
+                        : []),
+                    ],
+                    continuationKey: "alias",
+                  });
+                },
+              },
+            },
+          ],
+        );
+      const initial = {
+        ...input,
+        environment: [{ name: "Visible", value: "original", sensitive: false }],
+      };
+      yield* prepare(false).create(initial);
+      expect(received[0]?.environment).toEqual([
+        { name: "VISIBLE", value: "prepared", sensitive: false },
+      ]);
+      expect((yield* prepare(true).create(initial).pipe(Effect.result))._tag).toBe("Failure");
+      expect(received).toHaveLength(1);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(layer),
+      Effect.provideService(HostProcess.Platform, "win32"),
+    ),
+  );
+
   it.effect("validates decoded transformed settings and leases the effective usage context", () =>
     Effect.gen(function* () {
       const settings = Schema.Struct({
@@ -214,9 +300,13 @@ describe("provider preparations", () => {
         expect(inputs.get(FixtureDriver.driverKind, input.instanceId)?.config).toMatchObject({
           model: 42,
         });
+        expect(inputs.fingerprint(FixtureDriver.driverKind, input.instanceId)).toMatch(
+          /^[a-f0-9]{64}$/,
+        );
         expect(preparedCount).toBe(1);
       }).pipe(Effect.scoped);
       expect(inputs.get(FixtureDriver.driverKind, input.instanceId)).toBeUndefined();
+      expect(inputs.fingerprint(FixtureDriver.driverKind, input.instanceId)).toBeUndefined();
       expect(preparedCount).toBe(1);
     }).pipe(Effect.scoped, Effect.provide(layer)),
   );
