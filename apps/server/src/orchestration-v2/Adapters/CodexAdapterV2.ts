@@ -9474,12 +9474,8 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         const resumeSavedThread = Effect.fn("CodexAdapterV2.resumeSavedThread")(function* (
           providerThread: OrchestrationV2ProviderThread,
           threadId: string,
+          cwd: string | null | undefined,
         ) {
-          const cwd = yield* readCodexThreadHistoryMetadata(client.raw, threadId).pipe(
-            Effect.map(({ cwd }) => cwd),
-            Effect.orElseSucceed(() => undefined),
-            withAppServerDeadline("thread/read"),
-          );
           const { mcpServerNames } = yield* readThreadConfig(
             cwd == null ? null : { ...input.runtimePolicy, cwd },
             true,
@@ -9502,7 +9498,13 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
         ) =>
           request.pipe(
             Effect.catchIf(isCodexThreadNotFoundError, () =>
-              resumeSavedThread(providerThread, threadId).pipe(Effect.andThen(request)),
+              readCodexThreadHistoryMetadata(client.raw, threadId).pipe(
+                Effect.map(({ cwd }) => cwd),
+                Effect.orElseSucceed(() => undefined),
+                withAppServerDeadline("thread/read"),
+                Effect.flatMap((cwd) => resumeSavedThread(providerThread, threadId, cwd)),
+                Effect.andThen(request),
+              ),
             ),
           );
         const mcpApps: ProviderAdapter.ProviderAdapterV2McpApps = {
@@ -10974,7 +10976,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
                   ]),
                 ),
               );
-              const { historyMode, loaded } = yield* ensureInitialized.pipe(
+              const { historyMode, loaded, cwd } = yield* ensureInitialized.pipe(
                 Effect.andThen(readCodexThreadHistoryMetadata(client.raw, threadId)),
               );
               if (historyMode !== "paginated") {
@@ -10986,7 +10988,7 @@ export const makeCodexAdapterV2 = Effect.fn("makeCodexAdapterV2")(function* (
               }
               // thread/revert requires the thread loaded in this app-server; resume after restart or idle release.
               if (!loaded) {
-                yield* resumeSavedThread(threadInput.providerThread, threadId);
+                yield* resumeSavedThread(threadInput.providerThread, threadId, cwd);
               }
               const response = yield* ensureInitialized.pipe(
                 Effect.andThen(

@@ -1480,8 +1480,9 @@ describe("CodexAdapterV2 post-settle continuation", () => {
       const continuationRequests: Array<ProviderContinuationRequests.ProviderContinuationRequest> =
         [];
       const commandStopWatchers: Array<PortScanner.AgentCommandStopWatcher> = [];
+      const replay = withConfigReads(transcript);
       const driver = yield* CodexReplay.makeReplayDriver(
-        withConfigReads(transcript),
+        replay,
         beforeEmitInbound === undefined ? {} : { beforeEmitInbound },
       );
       const clientFactory: CodexAdapterV2.CodexAppServerClientFactoryShape = {
@@ -1498,7 +1499,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             Effect.flatMap((context) =>
               Effect.service(CodexClient.CodexAppServerClient).pipe(
                 Effect.map((client) =>
-                  withCodexReplayChildMetadata(client, transcript, readChildMetadata),
+                  withCodexReplayChildMetadata(client, replay, readChildMetadata),
                 ),
                 Effect.map(
                   (client) =>
@@ -5637,9 +5638,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
             makeCodexReplayTranscript({ scenario, entries }),
           )).replaceAll(yield* encodeStringJson("/workspace"), yield* encodeStringJson(cwd)),
         );
-        const driver = yield* CodexReplay.makeReplayDriver(
-          withConfigReads(localTranscript, "Capacity retry"),
-        );
+        const replay = withConfigReads(localTranscript, "Capacity retry");
+        const driver = yield* CodexReplay.makeReplayDriver(replay);
         yield* Effect.gen(function* () {
           const orchestrator = yield* Orchestrator.OrchestratorV2;
           const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
@@ -5712,7 +5712,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           Effect.provide(
             ProviderReplayHarness.layerWithRegistry(
               { name: "codex-capacity-retry", runtimePolicyOverride: { cwd } },
-              CodexAdapterV2Testkit.layer({ transcript: localTranscript, driver }),
+              CodexAdapterV2Testkit.layer({ transcript: replay, driver }),
               { runEffectWorker: false },
             ),
           ),
@@ -7640,9 +7640,8 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           yield* encodeStringJson(cwd),
         ),
       );
-      const replayDriver = yield* CodexReplay.makeReplayDriver(
-        withConfigReads(localTranscript, "Background stop"),
-      );
+      const replay = withConfigReads(localTranscript, "Background stop");
+      const replayDriver = yield* CodexReplay.makeReplayDriver(replay);
       const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
       assert.equal(
         Number(yield* spawner.exitCode(ChildProcess.make("git", ["init", "--quiet"], { cwd }))),
@@ -7747,7 +7746,7 @@ describe("CodexAdapterV2 post-settle continuation", () => {
           ProviderReplayHarness.layerWithRegistry(
             { name: "codex-background-stop", runtimePolicyOverride: { cwd } },
             CodexAdapterV2Testkit.layer({
-              transcript: localTranscript,
+              transcript: replay,
               driver: replayDriver,
             }),
             { runEffectWorker: false },

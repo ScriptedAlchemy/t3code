@@ -504,7 +504,10 @@ it.effect.each([
           yield* fileSystem.readFileString(path.join(worktreePath, "restored.txt")),
           "checkpoint",
         );
-        assert.isFalse(yield* fileSystem.exists(path.join(worktreePath, "unsaved.txt")));
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(worktreePath, "unsaved.txt")),
+          "keep",
+        );
         assert.deepEqual(yield* fileSystem.readDirectory(path.dirname(worktreePath)), ["feature"]);
         return;
       }
