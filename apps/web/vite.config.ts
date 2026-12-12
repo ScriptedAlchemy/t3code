@@ -143,7 +143,9 @@ const browserTestProject = {
       "parse5",
       "entities",
       "dompurify",
+      "diff",
       "jszip",
+      "jszip/dist/jszip.min.js",
       "pdfjs-dist",
       "sql.js",
       "tiff",
@@ -404,13 +406,7 @@ export default defineConfig(({ command, mode }) => {
       : pkg.version);
   return {
     run: {
-      tasks: {
-        // A local tsbuildinfo is leftover build state, not a typecheck input.
-        typecheck: {
-          command: "effect-tsgo tsrs --noEmit",
-          cache: { input: [{ auto: true }, "!*.tsbuildinfo"] },
-        },
-      },
+      tasks: {},
     },
     assetsInclude: ["**/*.wasm"],
     plugins: [

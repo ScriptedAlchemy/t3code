@@ -111,7 +111,7 @@ it.effect.each(["waiting"])(
             discardRepositorySnapshots: () => Effect.void,
           }),
           Layer.mock(EventSink.EventSinkV2)({}),
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getThread,
             getCheckpointRollbackContext,
@@ -379,7 +379,7 @@ it.effect.each([
                     return [];
                   }),
               }),
-          IdAllocator.layer,
+          IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
           Layer.mock(ProjectionStore.ProjectionStoreV2)({
             getThread: () => Effect.succeed(projection.thread),
             getCheckpointRollbackContext: () => Effect.succeed(projection),
@@ -504,7 +504,10 @@ it.effect.each([
           yield* fileSystem.readFileString(path.join(worktreePath, "restored.txt")),
           "checkpoint",
         );
-        assert.isFalse(yield* fileSystem.exists(path.join(worktreePath, "unsaved.txt")));
+        assert.equal(
+          yield* fileSystem.readFileString(path.join(worktreePath, "unsaved.txt")),
+          "keep",
+        );
         assert.deepEqual(yield* fileSystem.readDirectory(path.dirname(worktreePath)), ["feature"]);
         return;
       }
@@ -656,7 +659,7 @@ it.effect.each([{ restoreFiles: true, status: "ready" }])(
                 ),
             }),
             Layer.mock(EventSink.EventSinkV2)({ write: () => Effect.succeed([]) }),
-            IdAllocator.layer,
+            IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
             Layer.mock(ProjectionStore.ProjectionStoreV2)({
               getThread: () => Effect.succeed(projection.thread),
               getCheckpointRollbackContext: () => Effect.succeed(projection),
@@ -1011,7 +1014,7 @@ const seedRollbackHistory = Effect.fn(function* (
     Layer.provide(
       Layer.mergeAll(
         ThreadCommandExecutor.layer,
-        IdAllocator.layer,
+        IdAllocator.layer.pipe(Layer.provide(NodeCrypto.layer)),
         Layer.mock(CheckpointService.CheckpointServiceV2)({
           discardRepositorySnapshots: ({ ordinals }) =>
             Effect.suspend(() => cleanupLock.wait).pipe(

@@ -680,7 +680,7 @@ const nextTurnSelectionHarness = Effect.fn("nextTurnSelectionHarness")(function*
   const layer = ProviderReplayHarness.layerWithRegistry(
     { name },
     ProviderAdapterRegistry.layerFromAdapters([adapter, ...extraAdapters]),
-    { runEffectWorker: false },
+    { runEffectWorker: false, continuationRequests: Layer.empty },
   );
   const startFirstTurn = Effect.gen(function* () {
     const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -1541,23 +1541,22 @@ it.effect.each(["complete", "stop-before-end"] as const)(
         });
         yield* Fiber.join(settled);
         yield* worker.drain();
-        if (timing === "stop-before-end") {
-          const queued = (yield* orchestrator.getThreadProjection(threadId)).runs
-            .filter((run) => run.status === "queued")
-            .toSorted((left, right) => (left.queuePosition ?? 0) - (right.queuePosition ?? 0));
-          assert.deepEqual(
-            queued.map((run) => [run.userMessageId, run.queueHeld === true]),
-            [
-              [MessageId.make("message:steer"), false],
-              [MessageId.make("message:queued-later"), false],
-            ],
-          );
-          return;
-        }
         yield* orchestrator.resumeQueuedRuns;
         yield* worker.drain();
 
         const projection = yield* orchestrator.getThreadProjection(threadId);
+        if (timing === "stop-before-end") {
+          assert.equal(
+            projection.runs.find((run) => run.id === first.runId)?.status,
+            "interrupted",
+          );
+        }
+        assert.deepEqual(
+          projection.runs
+            .filter((run) => run.status === "queued")
+            .map((run) => [run.userMessageId, run.queueHeld === true]),
+          [[MessageId.make("message:queued-later"), false]],
+        );
         assert.deepEqual(steered, []);
         assert.equal(started.length, 2);
         assert.equal(started[1]?.message.messageId, MessageId.make("message:steer"));

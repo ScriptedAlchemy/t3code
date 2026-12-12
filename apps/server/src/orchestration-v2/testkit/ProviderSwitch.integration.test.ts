@@ -755,7 +755,21 @@ describe("orchestration v2 provider switching", () => {
             yield* worker.drain();
           });
           const original = "retain my blue notebook";
-          yield* send(original, source);
+          // Older servers left failed turns without a checkpoint. Preserve that history so
+          // the handoff must use the next turn's conversation-only baseline.
+          const sink = yield* EventSink.EventSinkV2;
+          const write = sink.writeIfRunCurrent;
+          const legacy = vi.spyOn(sink, "writeIfRunCurrent").mockImplementation((input) =>
+            write({
+              ...input,
+              effects: (input.effects ?? []).filter(
+                (effect) => effect.request.type !== "checkpoint.capture",
+              ),
+            }),
+          );
+          yield* send(original, source).pipe(
+            Effect.ensuring(Effect.sync(() => legacy.mockRestore())),
+          );
           yield* send("original destination", target);
           yield* send("discard later prompt", target);
           const before = yield* orchestrator.getThreadProjection(threadId);
