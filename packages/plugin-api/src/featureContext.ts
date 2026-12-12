@@ -211,7 +211,12 @@ export interface FeatureContextImplementation {
   ) => Effect.Effect<
     FeatureContextTransition,
     unknown,
-    FeatureContextInvocation | FeatureEvidence | Scope.Scope
+    | FeatureContextInvocation
+    | FeatureEvidence
+    | FeatureProjectStorage
+    | FeatureServiceInvocation
+    | FeatureServices
+    | Scope.Scope
   >;
   readonly declaration: FeatureContextDeclaration;
   readonly collect: (

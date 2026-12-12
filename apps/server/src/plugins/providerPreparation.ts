@@ -10,6 +10,7 @@ import type {
 } from "@t3tools/provider-core/server/driver";
 import type { ProviderDriverKind, ProviderInstanceId, ServerProvider } from "@t3tools/contracts";
 import { ProviderDriverError } from "@t3tools/provider-core/server/errors";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Digest from "effect/crypto/Digest";
 import * as Cause from "effect/Cause";
 import * as Effect from "effect/Effect";
@@ -62,23 +63,40 @@ export interface PreparedProviderInputs {
     driverKind: ProviderDriverKind,
     instanceId: ProviderInstanceId,
   ) => ProviderDriverCreateInput<unknown> | undefined;
+  readonly fingerprint: (
+    driverKind: ProviderDriverKind,
+    instanceId: ProviderInstanceId,
+  ) => string | undefined;
 }
 
 export function createPreparedProviderInputs(driverKinds: ReadonlySet<ProviderDriverKind>) {
-  const live = new Map<string, ProviderDriverCreateInput<unknown>>();
+  const live = new Map<
+    string,
+    { readonly input: ProviderDriverCreateInput<unknown>; readonly fingerprint: string }
+  >();
   const key = (driverKind: ProviderDriverKind, instanceId: ProviderInstanceId) =>
     JSON.stringify([driverKind, instanceId]);
   return {
     selected: (driverKind: ProviderDriverKind) => driverKinds.has(driverKind),
     get: (driverKind: ProviderDriverKind, instanceId: ProviderInstanceId) =>
-      live.get(key(driverKind, instanceId)),
-    publish: (driverKind: ProviderDriverKind, input: ProviderDriverCreateInput<unknown>) =>
+      live.get(key(driverKind, instanceId))?.input,
+    fingerprint: (driverKind: ProviderDriverKind, instanceId: ProviderInstanceId) =>
+      live.get(key(driverKind, instanceId))?.fingerprint,
+    publish: (
+      driverKind: ProviderDriverKind,
+      input: ProviderDriverCreateInput<unknown>,
+      fingerprint: string,
+    ) =>
       Effect.acquireRelease(
-        Effect.sync(() => live.set(key(driverKind, input.instanceId), input)),
-        () =>
+        Effect.sync(() => {
+          const entry = { input, fingerprint };
+          live.set(key(driverKind, input.instanceId), entry);
+          return entry;
+        }),
+        (entry) =>
           Effect.sync(() => {
             const id = key(driverKind, input.instanceId);
-            if (live.get(id) === input) live.delete(id);
+            if (live.get(id) === entry) live.delete(id);
           }),
       ).pipe(Effect.asVoid),
   };
@@ -116,11 +134,14 @@ export function withProviderPreparations<R, UsageR>(
           cause,
         });
       const prepared = yield* Effect.gen(function* () {
+        const windows = (yield* HostProcess.Platform) === "win32";
+        const environmentName = (name: string) => (windows ? name.toUpperCase() : name);
         let config = input.config;
         let environment = input.environment;
         const identities: Array<ReadonlyArray<string>> = [];
         for (const binding of selected) {
           const { declaration, implementation } = binding;
+          const declaredEnvironment = new Set(declaration.environmentNames.map(environmentName));
           if (implementation === undefined)
             return yield* Effect.fail("The selected preparation could not be loaded.");
           const record = yield* decodeRecord(config);
@@ -143,7 +164,7 @@ export function withProviderPreparations<R, UsageR>(
               environment: environment
                 .filter(
                   (variable) =>
-                    !variable.sensitive && declaration.environmentNames.includes(variable.name),
+                    !variable.sensitive && declaredEnvironment.has(environmentName(variable.name)),
                 )
                 .map(({ name, value }) => ({ name, value })),
             })
@@ -157,18 +178,21 @@ export function withProviderPreparations<R, UsageR>(
             ) ||
             patch.environment.some(
               (variable) =>
-                !declaration.environmentNames.includes(variable.name) ||
+                !declaredEnvironment.has(environmentName(variable.name)) ||
                 environment.some(
-                  (existing) => existing.name === variable.name && existing.sensitive,
+                  (existing) =>
+                    environmentName(existing.name) === environmentName(variable.name) &&
+                    existing.sensitive,
                 ),
             ) ||
-            new Set(patch.environment.map(({ name }) => name)).size !== patch.environment.length
+            new Set(patch.environment.map(({ name }) => environmentName(name))).size !==
+              patch.environment.length
           )
             return yield* Effect.fail("Provider preparation exceeded its declared fields.");
           config = yield* decodeDriverConfig({ ...record, ...patch.config });
-          const replacedNames = new Set(patch.environment.map(({ name }) => name));
+          const replacedNames = new Set(patch.environment.map(({ name }) => environmentName(name)));
           environment = [
-            ...environment.filter(({ name }) => !replacedNames.has(name)),
+            ...environment.filter(({ name }) => !replacedNames.has(environmentName(name))),
             ...patch.environment,
           ];
           identities.push([
@@ -195,7 +219,8 @@ export function withProviderPreparations<R, UsageR>(
         ),
       );
       const instance = yield* driver.create(prepared.input);
-      if (inputs !== undefined) yield* inputs.publish(driver.driverKind, prepared.input);
+      if (inputs !== undefined)
+        yield* inputs.publish(driver.driverKind, prepared.input, prepared.fingerprint);
       const continuationKey = `${instance.continuationIdentity.continuationKey}:preparation:${prepared.fingerprint}`;
       const restamp = <S extends ServerProvider>(snapshot: S): S => ({
         ...snapshot,
