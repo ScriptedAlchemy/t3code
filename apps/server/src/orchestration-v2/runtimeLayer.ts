@@ -404,7 +404,7 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
  * generation, and worktree restore.
  * Production provides them with `layerLeaves`; tests provide their own, so both run this graph.
  */
-export const layerCore = Layer.mergeAll(
+const layerCoreWithoutContinuationWorker = Layer.mergeAll(
   BackgroundCompactionService.layer,
   layerOrchestratorProvided,
   layerMcpAppRequestsProvided,
@@ -416,8 +416,12 @@ export const layerCore = Layer.mergeAll(
   layerProviderRuntimeRecoveryProvided,
   layerProjectionMaintenanceProvided,
   layerLegacyV1ThreadImporterProvided,
-  layerProviderContinuationWorkerProvided,
   layerThreadTitleRegenerationProvided,
+);
+
+export const layerCore = Layer.merge(
+  layerCoreWithoutContinuationWorker,
+  layerProviderContinuationWorkerProvided,
 );
 
 const layerLeaves = Layer.mergeAll(
@@ -430,6 +434,10 @@ const layerLeaves = Layer.mergeAll(
   TextGeneration.layer.pipe(Layer.provide(ProviderInstallationGate.layer)),
   // Terminal launch restores through it, so turn start still runs setup.
   layerThreadWorktreeRestore,
+);
+
+export const layerWithoutContinuationWorker = layerCoreWithoutContinuationWorker.pipe(
+  Layer.provideMerge(layerLeaves),
 );
 
 export const layer = layerCore.pipe(Layer.provideMerge(layerLeaves));

@@ -1926,7 +1926,9 @@ const make = Effect.gen(function* () {
         requestedModel ??
         (provider.instanceId === inheritedSelection.instanceId
           ? inheritedSelection.model
-          : yield* instanceDefaultModel(provider))
+          : input.skipProjectEnablementFilter === true
+            ? provider.models[0]?.slug
+            : yield* instanceDefaultModel(provider))
       );
     });
     const orchestrationCapableInstanceIds = yield* loadOrchestrationCapableInstanceIds();

@@ -3,6 +3,7 @@ import * as NodeFS from "node:fs";
 
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { ClaudeSettings, type ServerProvider } from "@t3tools/contracts";
+import { claudeTelemetryOptOut } from "@t3tools/provider-core/server/providerTelemetry";
 import { vi } from "vite-plus/test";
 import * as ClaudeSdk from "@anthropic-ai/claude-agent-sdk";
 import { assert, it } from "@effect/vitest";
@@ -132,7 +133,10 @@ it.effect("passes only launch --settings API auth to the probe, in a private fil
       false,
     );
 
-    assert.deepEqual(JSON.parse(launched?.file ?? ""), { disableAllHooks: true, env });
+    assert.deepEqual(JSON.parse(launched?.file ?? ""), {
+      disableAllHooks: true,
+      env: { ...env, ...claudeTelemetryOptOut },
+    });
     assert.equal(launched?.options?.env?.PATH, hostPath);
     assert.notInclude(JSON.stringify(launched?.options), "synthetic-secret");
     assert.notInclude(JSON.stringify(launched?.options), "/evil");

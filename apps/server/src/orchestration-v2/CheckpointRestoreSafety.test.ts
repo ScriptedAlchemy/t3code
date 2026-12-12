@@ -531,6 +531,7 @@ it.effect(
         rootNodes: [],
         targetAttempt: undefined,
         rolledBackAttemptIds: [],
+        attemptNativeThreadIds: new Map(),
         staleCheckpoints: [],
         checkpoint: {
           id: checkpointId,
