@@ -411,7 +411,7 @@ const main = Command.make(
       ],
       ...(flags.platform === "android"
         ? { androidSerial: flags.device }
-        : { developmentManifest: remote.developmentManifest }),
+        : { developmentManifest: remote.developmentManifest, prepareIosRunner: true }),
       platform: flags.platform,
       deviceName: "",
       forgetOtherEnvironments: false,

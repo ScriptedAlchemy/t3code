@@ -162,6 +162,7 @@ export interface SessionOptions {
   readonly metroEnv?: Readonly<Record<string, string>>;
   readonly build?: Build;
   readonly environment?: EnvironmentOptions;
+  readonly prepareIosRunner?: boolean;
   readonly developmentManifest?: { readonly file: string; readonly url: string };
 }
 
@@ -311,6 +312,15 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
     metro,
     deviceName: options.deviceName,
   });
+  // Prepare XCTest on the same daemon after bundling, before the launch URL needs an alert response.
+  if (platform === "ios" && options.prepareIosRunner) {
+    yield* Console.error("Preparing the iOS XCTest runner...");
+    const preparation = yield* device.runOnce(
+      ["prepare", "ios-runner", "--timeout", "300000"],
+      330_000,
+    );
+    yield* Console.error(preparation.trim());
+  }
   yield* Console.error(`Opening the dev client against ${metro}...`);
   // agent-device answers iOS's "Open in" prompt; the flags keep dev-menu chrome off the app.
   const launchUrl = `${SCHEME}://expo-development-client/?url=${encodeURIComponent(manifestUrl)}&disableOnboarding=1&__expo_disable_fab=1&__expo_disable_auto_launch=1`;
