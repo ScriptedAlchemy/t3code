@@ -394,6 +394,49 @@ export function makeDevice(options: DeviceOptions) {
 
 export type Device = ReturnType<typeof makeDevice>;
 
+// UIKit can label the menu cell, its content button, or both for the same action.
+export const pressIosMenuItem = Effect.fn("device.pressIosMenuItem")(function* (
+  device: Pick<Device, "nodes" | "press">,
+  label: string,
+) {
+  const nodes = yield* device.nodes;
+  const isCell = (node: AxNode) => node.type === "Cell" || node.kind === "cell";
+  const isAvailable = (node: AxNode) =>
+    node.enabled === true && node.hittable === true && node.ref !== undefined;
+  const items = nodes.filter((node) => node.label === label && isCell(node));
+  for (const button of nodes.filter(
+    (node) =>
+      node.label === label &&
+      (node.type === "Button" || node.kind === "button") &&
+      node.role === "_UIContextMenuCellContentView",
+  )) {
+    const parents =
+      button.parentIndex === undefined
+        ? []
+        : nodes.filter((node) => node.index === button.parentIndex);
+    const parent = parents[0];
+    if (
+      parents.length !== 1 ||
+      parent === undefined ||
+      !isCell(parent) ||
+      parent.role !== "_UIContextMenuCell" ||
+      (parent.label !== undefined && parent.label !== "" && parent.label !== label)
+    )
+      return yield* new DeviceError({
+        message: `Expected one iOS context-menu cell owning button "${label}".`,
+      });
+    const candidateIndex = items.indexOf(parent);
+    if (candidateIndex !== -1) items.splice(candidateIndex, 1);
+    if (isAvailable(parent)) items.push(button);
+  }
+  const actions = items.filter(isAvailable);
+  if (actions.length !== 1)
+    return yield* new DeviceError({
+      message: `Expected one enabled, hittable iOS menu action for "${label}"; observed ${actions.length}.`,
+    });
+  yield* device.press(`@${actions[0]!.ref}`);
+});
+
 /** The caller verifies the exact destination; identical Back chrome does not prove a failed pop. */
 export const pressIosNavigationBack = Effect.fn("device.pressIosNavigationBack")(function* (
   device: Pick<Device, "nodes" | "press">,

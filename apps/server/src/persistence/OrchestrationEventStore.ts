@@ -102,6 +102,27 @@ export class OrchestrationEventStore extends Context.Service<
     /** Replay from a cursor below this misses pruned events; resync from a snapshot instead. */
     readonly prunedThroughSequence: Effect.Effect<number, OrchestrationEventStoreError>;
 
+    readonly scopeRevision: (scope: {
+      readonly projectId: ProjectId;
+      readonly threadId: ThreadId;
+    }) => Effect.Effect<number, OrchestrationEventStoreError>;
+
+    readonly readScopeChanges: (input: {
+      readonly projectId: ProjectId;
+      readonly threadId: ThreadId;
+      readonly afterSequence: number;
+      readonly throughSequence: number;
+      readonly limit: number;
+    }) => Effect.Effect<
+      ReadonlyArray<{
+        readonly sequence: number;
+        readonly subject: "thread" | "project";
+        readonly eventType: string;
+        readonly entityId: string | null;
+      }>,
+      OrchestrationEventStoreError
+    >;
+
     /** Unknown event types fail unless skipUnknownEventTypes logs and drops them; only client replay may opt in. */
     readonly readApplicationEvents: (input: {
       readonly afterSequence: number;
@@ -711,6 +732,46 @@ const makeEventStore = Effect.gen(function* () {
     Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.prunedThroughSequence:query")),
   );
 
+  const scopeRevision: OrchestrationEventStore["Service"]["scopeRevision"] = Effect.fn(
+    "OrchestrationEventStore.scopeRevision",
+  )((scope) =>
+    sql<{ sequence: number }>`
+      SELECT MAX(
+        COALESCE((SELECT MAX(sequence) FROM orchestration_events
+          WHERE aggregate_kind = 'project' AND stream_id = ${scope.projectId}), 0),
+        COALESCE((SELECT MAX(sequence) FROM orchestration_events
+          WHERE aggregate_kind = 'thread' AND application_event_version = 2 AND stream_id = ${scope.threadId}), 0)
+      ) AS sequence
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.map((rows) => rows[0]?.sequence ?? 0),
+      Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.scopeRevision:query")),
+    ),
+  );
+
+  const readScopeChanges: OrchestrationEventStore["Service"]["readScopeChanges"] = Effect.fn(
+    "OrchestrationEventStore.readScopeChanges",
+  )((input) =>
+    sql<{
+      sequence: number;
+      subject: "thread" | "project";
+      eventType: string;
+      entityId: string | null;
+    }>`
+      SELECT sequence, aggregate_kind AS subject, event_type AS "eventType",
+        coalesce(json_extract(payload_json, '$.id'), json_extract(payload_json, '$.runId'),
+          json_extract(payload_json, '$.messageId')) AS "entityId"
+      FROM orchestration_events
+      WHERE sequence > ${input.afterSequence} AND sequence <= ${input.throughSequence}
+        AND ((aggregate_kind = 'project' AND stream_id = ${input.projectId})
+          OR (aggregate_kind = 'thread' AND application_event_version = 2 AND stream_id = ${input.threadId}))
+      ORDER BY sequence ASC LIMIT ${input.limit}
+    `.pipe(
+      NodeSqliteClient.readOnly,
+      Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.readScopeChanges:query")),
+    ),
+  );
+
   // Advance over raw rows so even a full page of unknown types cannot end replay early.
   const catchUpApplicationEvents = (input: {
     readonly afterSequence: number;
@@ -791,6 +852,8 @@ const makeEventStore = Effect.gen(function* () {
     latestAgentSequence,
     latestApplicationSequence,
     prunedThroughSequence,
+    scopeRevision,
+    readScopeChanges,
     readApplicationEvents: catchUpApplicationEvents,
     shellChangesAfter: (afterSequence) =>
       Effect.sync(() => shellChanges.changesAfter(afterSequence)),

@@ -140,6 +140,8 @@ function layerProjectionStore(
   return Layer.succeed(
     ProjectionStore.ProjectionStoreV2,
     ProjectionStore.ProjectionStoreV2.of({
+      readEvidenceRecords: () => Effect.die("unused readEvidenceRecords"),
+      readEvidenceRecord: () => Effect.die("unused readEvidenceRecord"),
       apply: () => Effect.void,
       getLimitRecoveryCandidates: () => Effect.die("unused getLimitRecoveryCandidates"),
       getLimitRecoveryWakeAt: () => Effect.die("unused getLimitRecoveryWakeAt"),

@@ -5,6 +5,7 @@ import {
   type FeatureDomainImplementation,
 } from "@t3tools/plugin-api/feature-domain";
 import { FeatureGeneration, FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
+import { FeatureEvidence, FeatureEvidenceError } from "@t3tools/plugin-api/feature-evidence";
 import {
   FeatureInvocation,
   implementFeatureOperation,
@@ -42,6 +43,35 @@ let finalizations = 0;
 let reads = 0;
 let clears = 0;
 let executions = 0;
+let evidenceReads = 0;
+
+const decodeRun = Schema.decodeEffect(Schema.fromJsonString(OrchestrationV2RunJson));
+const readCanonicalRun = Effect.fn("ScoringFixture.readCanonicalRun")(function* (runId: RunId) {
+  const evidence = yield* FeatureEvidence;
+  const workspace = yield* evidence.readWorkspace;
+  const page = yield* evidence.query({
+    kind: "run",
+    runId,
+    revision: workspace.revision,
+    limit: 1,
+  });
+  if (page.completeness !== "complete" || page.items.length !== 1)
+    return yield* new FeatureEvidenceError({ reason: "not-found" });
+  const record = yield* evidence.readRecord({
+    kind: "run",
+    id: runId,
+    revision: page.revision,
+    offset: 0,
+    limit: 8_192,
+  });
+  if (record.completeness !== "complete")
+    return yield* new FeatureGenerationError({ code: "unsupported", retryable: false });
+  const run = yield* decodeRun(record.json).pipe(
+    Effect.mapError(() => new FeatureEvidenceError({ reason: "internal" })),
+  );
+  evidenceReads += 1;
+  return { run, workspace };
+});
 
 const domain: FeatureDomainImplementation = {
   declaration: scoringDomain,
@@ -78,10 +108,16 @@ const domain: FeatureDomainImplementation = {
     defineFeatureTask({
       ...scoringTask,
       payload: ScoringEvidence,
-      error: FeatureGenerationError,
+      error: Schema.Union([FeatureGenerationError, FeatureEvidenceError]),
       run: Effect.fn("ScoringFixture.scoreResult")(function* (evidence) {
         const context = yield* FeatureTaskContext;
         const generation = yield* FeatureGeneration;
+        const canonical = yield* readCanonicalRun(evidence.runId);
+        if (
+          canonical.run.status !== "completed" ||
+          canonical.run.checkpointId !== evidence.checkpointId
+        )
+          return yield* new FeatureEvidenceError({ reason: "stale" });
         const state = yield* decodeStateEffect(context.snapshot.state).pipe(Effect.orDie);
         const text = evidence.resultText.slice(0, 16_384);
         const evidenceTruncated =
@@ -168,7 +204,9 @@ export const runtimeIdentity = {
   FeatureInvocation,
   FeatureTaskContext,
   FeatureGeneration,
+  FeatureEvidence,
   effectGen: Effect.gen,
   contextService: Context.Service,
-  counts: () => ({ activations, finalizations, reads, clears, executions }),
+  counts: () => ({ activations, finalizations, reads, clears, executions, evidenceReads }),
 };
+import { OrchestrationV2RunJson, type RunId } from "@t3tools/contracts";

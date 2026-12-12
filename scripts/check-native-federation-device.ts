@@ -20,8 +20,10 @@ import {
   type NativePageTarget,
 } from "@t3tools/plugin-api/native-release";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { Command, Flag } from "effect/cli";
 
 import {
@@ -31,6 +33,7 @@ import {
   dismissAndroidDevMenu,
   prepareIosNativeInteraction,
   pressIosNavigationBack,
+  pressIosMenuItem,
   type Device,
   type ProbeState,
 } from "./mobile-behavior/device.ts";
@@ -419,7 +422,7 @@ const main = Command.make(
       checkpoints.push(name);
       return receipt;
     });
-    yield* Effect.addFinalizer(() =>
+    yield* Effect.addFinalizer((exit) =>
       capture("last-state").pipe(
         Effect.ignore,
         Effect.ensuring(
@@ -437,6 +440,7 @@ const main = Command.make(
                   checkpoints,
                   lifecycle,
                   requests: remote.requests(),
+                  failureCause: Exit.isFailure(exit) ? Cause.pretty(exit.cause) : null,
                 },
                 null,
                 2,
@@ -535,7 +539,7 @@ const main = Command.make(
     ) {
       yield* press(device, "Extensions");
       yield* waitText(device, label);
-      yield* press(device, label);
+      yield* flags.platform === "ios" ? pressIosMenuItem(device, label) : press(device, label);
       yield* device.waitFor("the composer extension route", (state) =>
         isPage(state, route, pageId),
       );

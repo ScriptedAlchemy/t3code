@@ -14,10 +14,13 @@ import {
   type AuthEnvironmentScope,
   type EnvironmentId,
   type PluginOperationResult,
+  type PluginOperationScope,
   type ServerFeaturePlugin,
   type ThreadId,
   type ThreadPolicySelection,
 } from "@t3tools/contracts";
+import { FeatureEvidence, FeatureEvidenceError } from "@t3tools/plugin-api/feature-evidence";
+import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
 import { FeaturePreviews as PublicFeaturePreviews } from "@t3tools/plugin-api/feature-preview";
 import * as FeaturePreviews from "./FeaturePreviews.ts";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
@@ -163,6 +166,7 @@ const decodeSelectionJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Sch
 const isPluginOperationError = Schema.is(PluginOperationError);
 const isFeatureDomainReadError = Schema.is(FeatureDomainReadError);
 const isPluginPreviewError = Schema.is(PluginPreviewError);
+const isFeatureEvidenceError = Schema.is(FeatureEvidenceError);
 const decodeSubscription = Schema.decodeUnknownEffect(PluginSubscriptionInput);
 const isSubscriptionError = Schema.is(PluginSubscriptionError);
 
@@ -186,6 +190,10 @@ interface Activation {
   readonly subscriptions: ReadonlyMap<string, PluginSubscriptionDeclaration>;
   readonly closed: Deferred.Deferred<void>;
   readonly services: ReadonlyMap<string, ActivatedFeatureService>;
+  readonly evidence: (
+    scope: PluginOperationScope,
+    isCurrent: Effect.Effect<boolean>,
+  ) => FeatureEvidence["Service"];
 }
 
 interface DomainServices {
@@ -223,6 +231,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   }
   const previews = Option.getOrUndefined(
     yield* Effect.serviceOption(FeaturePreviews.FeaturePreviews),
+  );
+  const evidenceHost = Option.getOrUndefined(
+    yield* Effect.serviceOption(FeatureEvidenceHost.FeatureEvidenceHost),
   );
   const stateStore = yield* FeatureStateStore.FeatureStateStore;
   yield* stateStore.reserve(selected);
@@ -375,6 +386,13 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     let admitted = false;
     let live = true;
     const isAdmitted = () => admitted && live && !closed;
+    const bindEvidence = (scope: PluginOperationScope, isCurrent: Effect.Effect<boolean>) =>
+      release.evidence === undefined
+        ? FeatureEvidenceHost.unavailableEvidence("undeclared")
+        : (evidenceHost?.bind({
+            scope,
+            isCurrent: isCurrent.pipe(Effect.map((current) => current && isAdmitted())),
+          }) ?? FeatureEvidenceHost.unavailableEvidence("unavailable"));
     const activationClosed = yield* Deferred.make<void>();
     const serviceBindings = bindFeatureServices({
       pluginId: release.pluginId,
@@ -391,6 +409,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     );
     const candidate = Effect.gen(function* () {
       const plugin = definitions.get(release.pluginId)!;
+      if (release.evidence !== undefined && evidenceHost === undefined)
+        return yield* new FeatureActivationError({ cause: "Feature evidence is unavailable." });
       if (release.previews !== undefined && previews === undefined)
         return yield* new FeatureActivationError({ cause: "Feature previews are unavailable." });
       if (plugin.domains !== undefined && domainServices === undefined) {
@@ -526,6 +546,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             .register(
               { ...registration, isCurrent: () => ready && registration.isCurrent() },
               serviceBindings,
+              bindEvidence,
             )
             .pipe(Scope.provide(scope));
         }
@@ -545,6 +566,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             declaration: implementation.declaration,
             implementation,
             isCurrent: isAdmitted,
+            evidence: bindEvidence,
             invocation: (request) => ({
               scope: request.scope,
               readNativeSession: Effect.gen(function* () {
@@ -665,6 +687,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         ),
         closed: activationClosed,
         services,
+        evidence: bindEvidence,
       };
     }).pipe(Effect.timeout(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS));
     const result = yield* Effect.exit(candidate);
@@ -776,6 +799,12 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         projectId: project.value.projectId,
         threadId: thread.id,
       });
+      let invocationLive = true;
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => {
+          invocationLive = false;
+        }),
+      );
       const readThreadContext = Effect.succeed(
         Object.freeze({
           ...scope,
@@ -849,6 +878,19 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
               ),
             }),
         ),
+        Effect.provideService(
+          FeatureEvidence,
+          activation.evidence(
+            scope,
+            Effect.sync(
+              () =>
+                invocationLive &&
+                !closed &&
+                activations.get(request.pluginId) === activation &&
+                principal.scopes.includes(AuthOrchestrationReadScope),
+            ),
+          ),
+        ),
         Effect.provideService(FeatureInvocation, {
           scope,
           principal: Object.freeze({ sessionId: principal.sessionId }),
@@ -865,33 +907,45 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           FeatureHandlerError: (error) =>
             isFeatureDomainReadError(error.cause)
               ? Effect.fail(failure(error.cause.reason))
-              : isPluginPreviewError(error.cause)
+              : isFeatureEvidenceError(error.cause)
                 ? Effect.fail(
                     failure(
-                      error.cause.code === "ended"
+                      error.cause.reason === "stale"
                         ? "cancelled"
-                        : error.cause.code === "capture" ||
-                            error.cause.code === "limit" ||
-                            error.cause.code === "input-uncertain"
+                        : error.cause.reason === "undeclared"
                           ? "unavailable"
-                          : error.cause.code,
-                      error.cause.code === "capture",
+                          : error.cause.reason === "not-found"
+                            ? "invalid-input"
+                            : error.cause.reason,
                     ),
                   )
-                : operation.encodeError(error.cause).pipe(
-                    Effect.flatMap(decodeJson),
-                    Effect.mapError(() => failure("internal")),
-                    Effect.flatMap((pluginError) =>
-                      Effect.fail(
-                        new PluginOperationError({
-                          requestId: request.requestId,
-                          code: "plugin-error",
-                          retryable: false,
-                          pluginError,
-                        }),
+                : isPluginPreviewError(error.cause)
+                  ? Effect.fail(
+                      failure(
+                        error.cause.code === "ended"
+                          ? "cancelled"
+                          : error.cause.code === "capture" ||
+                              error.cause.code === "limit" ||
+                              error.cause.code === "input-uncertain"
+                            ? "unavailable"
+                            : error.cause.code,
+                        error.cause.code === "capture",
+                      ),
+                    )
+                  : operation.encodeError(error.cause).pipe(
+                      Effect.flatMap(decodeJson),
+                      Effect.mapError(() => failure("internal")),
+                      Effect.flatMap((pluginError) =>
+                        Effect.fail(
+                          new PluginOperationError({
+                            requestId: request.requestId,
+                            code: "plugin-error",
+                            retryable: false,
+                            pluginError,
+                          }),
+                        ),
                       ),
                     ),
-                  ),
         }),
       );
       const encoded = yield* operation.encode(value).pipe(

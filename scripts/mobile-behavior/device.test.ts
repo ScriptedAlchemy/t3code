@@ -15,6 +15,7 @@ import {
   evaluateInspector,
   prepareIosNativeInteraction,
   pressIosNavigationBack,
+  pressIosMenuItem,
   type AxNode,
 } from "./device.ts";
 
@@ -228,6 +229,103 @@ it.effect("releases a pending native receipt on cancellation", () =>
       expect(inspector.closed()).toBe(true);
     }),
   ),
+);
+
+it.effect("selects one iOS menu action exposed as a labelled cell or its content button", () =>
+  Effect.gen(function* () {
+    const itemWithoutRef: AxNode = {
+      label: "Native note",
+      type: "Cell",
+      kind: "cell",
+      enabled: true,
+      hittable: true,
+    };
+    const item: AxNode = { ...itemWithoutRef, ref: "e43~s915006" };
+    const collection: AxNode = {
+      ...item,
+      ref: "e42~s915006",
+      type: "CollectionView",
+      kind: "collection",
+    };
+    const selectors: string[] = [];
+    const press = (selector: string) =>
+      Effect.sync(() => {
+        selectors.push(selector);
+        return "";
+      });
+    yield* pressIosMenuItem({ nodes: Effect.succeed([collection, item]), press }, "Native note");
+    expect(selectors).toEqual(["@e43~s915006"]);
+
+    const contentCell: AxNode = {
+      index: 36,
+      parentIndex: 35,
+      ref: "e37",
+      type: "Cell",
+      kind: "cell",
+      role: "_UIContextMenuCell",
+      enabled: true,
+      hittable: true,
+    };
+    const contentButton: AxNode = {
+      index: 37,
+      parentIndex: 36,
+      ref: "e38",
+      type: "Button",
+      kind: "button",
+      role: "_UIContextMenuCellContentView",
+      label: "Native note",
+      enabled: true,
+      hittable: true,
+    };
+    const labelledContentCell: AxNode = { ...contentCell, label: "Native note" };
+    for (const cell of [contentCell, labelledContentCell]) {
+      yield* pressIosMenuItem(
+        { nodes: Effect.succeed([collection, cell, contentButton]), press },
+        "Native note",
+      );
+    }
+    const expectedSelectors = ["@e43~s915006", "@e38", "@e38"];
+    expect(selectors).toEqual(expectedSelectors);
+
+    const { ref: _buttonRef, ...buttonWithoutRef } = contentButton;
+    const { parentIndex: _parentIndex, ...buttonWithoutParent } = contentButton;
+    const { index: _cellIndex, ...cellWithoutIndex } = contentCell;
+    const { ref: _cellRef, ...cellWithoutRef } = contentCell;
+    for (const nodes of [
+      [collection],
+      [item, { ...item, ref: "e44~s915006" }],
+      [{ ...item, enabled: false }],
+      [{ ...item, hittable: false }],
+      [itemWithoutRef],
+      [contentButton],
+      [cellWithoutIndex, buttonWithoutParent],
+      [labelledContentCell, { ...contentCell, ref: "e39" }, contentButton],
+      [contentCell, { ...contentButton, role: "UIButton" }],
+      [{ ...collection, index: 36 }, contentButton],
+      [{ ...contentCell, label: "Federated notes" }, contentButton],
+      [labelledContentCell, { ...contentButton, enabled: false }],
+      [labelledContentCell, { ...contentButton, hittable: false }],
+      [labelledContentCell, buttonWithoutRef],
+      [{ ...labelledContentCell, enabled: false }, contentButton],
+      [{ ...labelledContentCell, hittable: false }, contentButton],
+      [cellWithoutRef, contentButton],
+      [item, contentCell, contentButton],
+      [labelledContentCell, contentButton, { ...contentButton, index: 38, ref: "e39" }],
+      [
+        contentCell,
+        contentButton,
+        { ...contentCell, index: 38, ref: "e39" },
+        { ...contentButton, index: 39, parentIndex: 38, ref: "e40" },
+      ],
+    ]) {
+      const result = yield* pressIosMenuItem(
+        { nodes: Effect.succeed(nodes), press },
+        "Native note",
+      ).pipe(Effect.exit);
+      expect(result._tag).toBe("Failure");
+    }
+    expect(selectors).toEqual(expectedSelectors);
+  }),
 );
 
 const iosBackFixture = (transform: (nodes: AxNode[]) => AxNode[] = (nodes) => nodes) => {

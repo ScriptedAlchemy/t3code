@@ -16,6 +16,7 @@ import {
 } from "@t3tools/plugin-api/feature-context";
 import type { FeaturePluginSelection } from "@t3tools/plugin-api/feature-release";
 import type { FeatureDomainImplementation } from "@t3tools/plugin-api/feature-domain";
+import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
@@ -38,6 +39,7 @@ import * as ContextCoordinator from "./ContextCoordinator.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import * as ContextRegistry from "./ContextRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
+import { unavailableEvidence } from "./FeatureEvidenceHost.ts";
 
 const scope = {
   environmentId: EnvironmentId.make("environment:context-coordinator"),
@@ -82,6 +84,7 @@ function source(options: {
   readonly collect?: FeatureContextImplementation["collect"];
   readonly revalidate?: FeatureContextImplementation["revalidate"];
   readonly readDomainSnapshot?: FeatureContextInvocation["Service"]["readDomainSnapshot"];
+  readonly evidence?: Source["evidence"];
 }): Source {
   const declaration: FeatureContextDeclaration = {
     localId: options.localId ?? "context",
@@ -95,6 +98,7 @@ function source(options: {
     pluginId: options.pluginId,
     releaseId: "context-v1",
     generation: `activation:${options.pluginId}`,
+    ...(options.evidence === undefined ? {} : { evidence: options.evidence }),
     declaration,
     implementation: {
       declaration,
@@ -223,6 +227,71 @@ const classifyFailure = (error: ProviderFailure) =>
   error.kind === "refused" ? ("unsent" as const) : ("uncertain" as const);
 
 describe("coordinated plugin context", () => {
+  it.effect("fences canonical evidence again after a later contributor changes the source", () =>
+    Effect.gen(function* () {
+      let revision = "core:1";
+      let revalidations = 0;
+      const { coordinator, store } = yield* harness([
+        source({
+          pluginId: "example/evidence",
+          order: 0,
+          evidence: () => ({
+            ...unavailableEvidence("unavailable"),
+            readWorkspace: Effect.sync(() => ({
+              scope,
+              revision,
+              watermark: 1,
+              projectTitle: "Project",
+              threadTitle: "Thread",
+              workspaceRoot: "/project",
+              cwd: "/project",
+              worktreePath: null,
+              branch: null,
+              projectDeleted: false,
+              threadDeleted: false,
+              projectArchived: false,
+              threadArchived: false,
+            })),
+          }),
+          collect: () =>
+            Effect.gen(function* () {
+              const evidence = yield* FeatureEvidence;
+              const snapshot = yield* evidence.readWorkspace;
+              return [
+                {
+                  ...item("source", "Derived from canonical evidence."),
+                  sourceRevision: snapshot.revision,
+                },
+              ];
+            }),
+        }),
+        source({
+          pluginId: "example/later",
+          order: 1,
+          revalidate: () =>
+            Effect.sync(() => {
+              revalidations += 1;
+              if (revalidations === 2) revision = "core:2";
+              return true;
+            }),
+        }),
+      ]);
+      const sent: string[] = [];
+      const result = yield* Effect.result(
+        coordinator.deliver(
+          input(),
+          (context) =>
+            Effect.sync(() => {
+              sent.push(context);
+            }),
+          classifyFailure,
+        ),
+      );
+      expect(Result.isFailure(result) && result.failure).toMatchObject({ reason: "stale" });
+      expect(sent).toEqual([]);
+      expect((yield* store.read(scope)).every((receipt) => receipt.status === "unsent")).toBe(true);
+    }).pipe(Effect.scoped),
+  );
   it.effect("accepts a long prompt on a server with no context contributors", () =>
     Effect.gen(function* () {
       const { coordinator, store } = yield* harness([]);

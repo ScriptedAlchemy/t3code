@@ -13,6 +13,7 @@ import { FeatureDomainDeclaration, validateFeatureDomainDeclaration } from "./fe
 import { FeatureFinalizationDeclaration } from "./featureFinalization.ts";
 import { FeatureResourceDeclaration, assertFeatureResourcePaths } from "./featureResources.ts";
 import { FeatureContextDeclaration } from "./featureContext.ts";
+import { FeatureEvidenceDeclaration } from "./featureEvidence.ts";
 import { FeatureThreadKindDeclaration } from "./featureThreadPolicy.ts";
 import {
   FeatureProvidedService,
@@ -44,7 +45,7 @@ export type FeatureToolDeclaration = typeof FeatureToolDeclaration.Type;
 
 export const FeaturePluginRelease = Schema.Struct({
   format: Schema.Literals([
-    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21,
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22,
   ]),
   pluginId: ProviderPluginRelease.fields.pluginId,
   releaseId: ProviderPluginRelease.fields.releaseId,
@@ -57,6 +58,7 @@ export const FeaturePluginRelease = Schema.Struct({
     node: ProviderPluginRelease.fields.artifacts.fields.node,
     web: Schema.optionalKey(ProviderPluginRelease.fields.artifacts.fields.web),
   }),
+  evidence: Schema.optionalKey(FeatureEvidenceDeclaration),
   previews: Schema.optionalKey(
     Schema.NonEmptyArray(PluginPreviewDeclaration).check(Schema.isMaxLength(16)),
   ),
@@ -287,6 +289,8 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
   ) {
     throw new Error("Composer context codecs require manifest format 19 or later.");
   }
+  if (release.evidence !== undefined && release.format < 22)
+    throw new Error("Feature evidence requires manifest format 22 or later.");
   if (release.previews !== undefined) {
     if (release.format < 16)
       throw new Error("Feature previews require manifest format 16 or later.");

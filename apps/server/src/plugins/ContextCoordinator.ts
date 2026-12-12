@@ -1,4 +1,5 @@
 import type { ProjectId, ThreadId } from "@t3tools/contracts";
+import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
 import {
   FeatureContextInvocation,
   FeatureContextItems,
@@ -19,6 +20,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ContextRegistry from "./ContextRegistry.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import { canonicalJson } from "./DomainPlanner.ts";
+import { unavailableEvidence } from "./FeatureEvidenceHost.ts";
 
 export class ContextPreparationError extends Schema.TaggedError<
   ContextPreparationError,
@@ -41,7 +43,9 @@ class ContextCallbackError extends Schema.TaggedError<
 >()("ContextCallbackError", { cause: Schema.Defect() }) {}
 
 const invoke = <Args extends ReadonlyArray<unknown>, A>(
-  callback: (...args: Args) => Effect.Effect<A, unknown, FeatureContextInvocation | Scope.Scope>,
+  callback: (
+    ...args: Args
+  ) => Effect.Effect<A, unknown, FeatureContextInvocation | FeatureEvidence | Scope.Scope>,
   ...args: Args
 ) =>
   // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- Remote callbacks have an unknown failure ABI; normalize it immediately at the host boundary.
@@ -82,7 +86,7 @@ interface Collected {
   readonly registration: ContextRegistry.ContextRegistration;
   readonly items: ReadonlyArray<FeatureContextItem>;
   readonly reads: Map<string, ContextDeliveryStore.ContextSourceRevision>;
-  readonly inconsistent: { value: boolean };
+  readonly inconsistent: { value: boolean; evidenceRevision?: string };
 }
 
 const decodeItems = Schema.decodeEffect(FeatureContextItems);
@@ -128,13 +132,35 @@ export const layer = Layer.effect(
       return Object.freeze(shown ? request : { ...request, text: input.text });
     });
 
-    const call = <A>(
+    const call = Effect.fn("ContextCoordinator.call")(<A>(
       registration: ContextRegistry.ContextRegistration,
       request: FeatureContextRequest,
-      effect: Effect.Effect<A, ContextCallbackError, FeatureContextInvocation | Scope.Scope>,
+      effect: Effect.Effect<
+        A,
+        ContextCallbackError,
+        FeatureContextInvocation | FeatureEvidence | Scope.Scope
+      >,
       reads: Map<string, ContextDeliveryStore.ContextSourceRevision>,
-      inconsistent: { value: boolean },
+      inconsistent: Collected["inconsistent"],
     ) => {
+      let live = true;
+      const evidence =
+        registration.evidence?.(
+          request.scope,
+          Effect.sync(() => live && registration.isCurrent()),
+        ) ?? unavailableEvidence("undeclared");
+      const observe = <Value extends { readonly revision: string }, Error>(
+        read: Effect.Effect<Value, Error>,
+      ) =>
+        read.pipe(
+          Effect.tap((value) =>
+            Effect.sync(() => {
+              if (inconsistent.evidenceRevision === undefined)
+                inconsistent.evidenceRevision = value.revision;
+              else if (inconsistent.evidenceRevision !== value.revision) inconsistent.value = true;
+            }),
+          ),
+        );
       const invocation = registration.invocation(request);
       // A contributor cannot hide changes to host-owned snapshots behind another slow contributor.
       // The first read of a domain is the revision its items were built from; a later read that
@@ -167,7 +193,18 @@ export const layer = Layer.effect(
       };
       return effect.pipe(
         Effect.provideService(FeatureContextInvocation, bound),
+        Effect.provideService(FeatureEvidence, {
+          ...evidence,
+          readWorkspace: observe(evidence.readWorkspace),
+          query: (query) => observe(evidence.query(query)),
+          readRecord: (query) => observe(evidence.readRecord(query)),
+        }),
         Effect.scoped,
+        Effect.ensuring(
+          Effect.sync(() => {
+            live = false;
+          }),
+        ),
         Effect.raceFirst(
           Deferred.await(registration.closed).pipe(
             Effect.andThen(
@@ -204,7 +241,7 @@ export const layer = Layer.effect(
           );
         }),
       );
-    };
+    });
 
     const prepare = Effect.fn("ContextCoordinator.prepare")(function* (
       input: ContextDeliveryInput,
@@ -223,7 +260,7 @@ export const layer = Layer.effect(
         if (!entry.declaration.phases.includes(request.phase)) continue;
         const registration = registry.get(entry.pluginId, entry.declaration.localId);
         const reads = new Map<string, ContextDeliveryStore.ContextSourceRevision>();
-        const inconsistent = { value: false };
+        const inconsistent: Collected["inconsistent"] = { value: false };
         const contribution =
           registration === undefined || registration.releaseId !== entry.releaseId
             ? Effect.fail(
@@ -427,6 +464,24 @@ export const layer = Layer.effect(
                             });
                         } else admitted.push(entry);
                       }
+                      // Recheck evidence after every contributor has finished its callbacks.
+                      for (const entry of admitted) {
+                        const expected = entry.inconsistent.evidenceRevision;
+                        if (expected === undefined) continue;
+                        const evidence =
+                          entry.registration.evidence?.(
+                            prepared.request.scope,
+                            Effect.sync(entry.registration.isCurrent),
+                          ) ?? unavailableEvidence("undeclared");
+                        const snapshot = yield* Effect.result(evidence.readWorkspace);
+                        if (
+                          snapshot._tag === "Failure" ||
+                          snapshot.success.revision !== expected ||
+                          snapshot.success.threadDeleted ||
+                          snapshot.success.projectDeleted
+                        )
+                          entry.inconsistent.value = true;
+                      }
                       // One SQLite snapshot checks the host target and every domain read after all plugin callbacks.
                       const changed = yield* deliveries
                         .checkSources(
@@ -443,6 +498,7 @@ export const layer = Layer.effect(
                       const final = admitted.filter(
                         (entry) =>
                           entry.registration.isCurrent() &&
+                          !entry.inconsistent.value &&
                           !changed.some(
                             (source) =>
                               source.pluginId === entry.registration.pluginId &&
