@@ -70,7 +70,8 @@ jobs:
     name: Actual T3 Code iOS interactions
     # GitHub's Apple silicon image supplies the native client's Xcode 27 toolchain.
     runs-on: xcode-27
-    timeout-minutes: 75
+    # Keep room for the 45m client build, 10m install, 40m proof, and setup/evidence cleanup.
+    timeout-minutes: 110
     env:
       APP_VARIANT: development
       CI: "1"
@@ -141,7 +142,9 @@ jobs:
           set -o pipefail
           node scripts/mobile-native-client.ts ensure ios "$T3_FEDERATION_SIMULATOR" 2>&1 | tee -a "$RUNNER_TEMP/native-federation-client.log"
       - name: Exercise native pages, semantic composer tokens, and cold restoration
-        timeout-minutes: 25
+        # Slow hosted runs spend over 22m building fixtures/Metro and opening the client.
+        # Leave the interaction checks and four bounded cold launches their own headroom.
+        timeout-minutes: 40
         env:
           T3_FEDERATION_SIMULATOR: ${{ steps.simulator.outputs.udid }}
         run: node scripts/check-native-federation-device.ts --platform ios --device "$T3_FEDERATION_SIMULATOR" --out "$RUNNER_TEMP/native-federation-device"
