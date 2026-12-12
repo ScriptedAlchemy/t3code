@@ -464,6 +464,7 @@ jobs:
           src/orchestration-v2/ClaudeAutomaticDelivery.integration.test.ts
           src/plugins/FeatureRuntime.test.ts
           src/plugins/FeatureEvidenceHost.test.ts
+          src/plugins/FeatureLinkedPullRequestEvidence.test.ts
           src/plugins/FeatureServices.integration.test.ts
           src/plugins/FeatureStateStore.test.ts
           src/plugins/FeatureProjectStorageStore.test.ts
