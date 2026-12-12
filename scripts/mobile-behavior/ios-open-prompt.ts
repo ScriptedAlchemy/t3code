@@ -51,13 +51,16 @@ export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(funct
   );
   const observations: Array<AlertReading | null> = [];
   let openRef: string | undefined;
+  // SpringBoard owns the confirmation. XCTest can time out reading it while the app launches.
+  // Only repeat the read, with the time left on the original deadline.
+  const getAlert = remaining.pipe(
+    Effect.flatMap((timeout) => device.runOnce(["alert", "get", "--json"], timeout)),
+    Effect.retry({ times: 1, while: (error) => error.message.includes("MAIN_THREAD_TIMEOUT") }),
+    Effect.map(readAlert),
+    Effect.catchIf(alertAbsent, () => Effect.succeed(null)),
+  );
   const inspect = Effect.fn("device.inspectIosLaunch")(function* () {
-    // The OS confirmation belongs to SpringBoard, not the stopped app, so an app-scoped snapshot
-    // answers APP_NOT_RUNNING. `alert` reads the blocking system modal instead.
-    const reading = yield* device.runOnce(["alert", "get", "--json"], yield* remaining).pipe(
-      Effect.map(readAlert),
-      Effect.catchIf(alertAbsent, () => Effect.succeed(null)),
-    );
+    const reading = yield* getAlert;
     observations.push(reading);
     if (reading !== null) {
       if (reading.message !== TITLE || reading.items.length !== 2)
@@ -76,10 +79,7 @@ export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(funct
       openRef = "Open";
       // A pool transport failure may follow a successful native touch. Never retry this mutation.
       yield* device.runOnce(["alert", "accept"], yield* remaining);
-      const after = yield* device.runOnce(["alert", "get", "--json"], yield* remaining).pipe(
-        Effect.map(readAlert),
-        Effect.catchIf(alertAbsent, () => Effect.succeed(null)),
-      );
+      const after = yield* getAlert;
       if (after?.message === TITLE)
         return yield* new DeviceError({
           message: "The accepted iOS launch alert is still on screen.",
