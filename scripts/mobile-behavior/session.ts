@@ -17,7 +17,7 @@ import * as FileSystem from "effect/FileSystem";
 import { FetchHttpClient, HttpClient } from "effect/http";
 import { ChildProcess } from "effect/process";
 
-import { APP_ID, DeviceError, makeDevice, SCHEME, type ProbeState } from "./device.ts";
+import { APP_ID, DeviceError, makeDevice, SCHEME, type Device, type ProbeState } from "./device.ts";
 import { prepareDevelopmentBundle } from "./development-bundle.ts";
 import {
   freePort,
@@ -165,6 +165,102 @@ export interface SessionOptions {
   readonly developmentManifest?: { readonly file: string; readonly url: string };
 }
 
+interface NativeStartupObservation {
+  openFailure: DeviceError | null;
+  lastProbeFailure: string | null;
+  lastProbeResult: unknown;
+}
+
+export const openNativeClient = Effect.fn("session.openNativeClient")(function* (input: {
+  readonly device: Pick<Device, "run" | "runOnce" | "evaluate">;
+  readonly platform: "ios" | "android";
+  readonly metro: string;
+  readonly launchUrl: string;
+  readonly diagnostics: string;
+  readonly observed: NativeStartupObservation;
+}) {
+  const { device, platform, metro, launchUrl, diagnostics, observed } = input;
+  const acceptLaunch = (phase: string) =>
+    acceptIosOpenPrompt(device, { appId: APP_ID, url: launchUrl }).pipe(
+      Effect.tap((observation) =>
+        Effect.gen(function* () {
+          const fs = yield* FileSystem.FileSystem;
+          yield* fs.makeDirectory(diagnostics, { recursive: true });
+          yield* fs.writeFileString(
+            NodePath.join(diagnostics, `launch-prompt-${phase}.json`),
+            JSON.stringify(observation, null, 2),
+          );
+        }),
+      ),
+    );
+  return yield* Effect.gen(function* () {
+    const metroUrl = new URL(metro);
+    yield* device
+      .run(
+        [
+          "open",
+          APP_ID,
+          "--relaunch",
+          ...(platform === "android" ? ["--no-test-ime"] : []),
+          "--metro-host",
+          metroUrl.hostname,
+          "--metro-port",
+          metroUrl.port,
+          "--launch-url",
+          launchUrl,
+        ],
+        240_000,
+      )
+      .pipe(
+        Effect.retry({ times: 2 }),
+        Effect.catch((error) => {
+          if (platform !== "ios") return Effect.fail(error);
+          observed.openFailure = error;
+          return Effect.void;
+        }),
+      );
+    // iOS can deliver the link before its launch acknowledgement fails. Inspect once before
+    // waiting for the same owned Metro/app probe; an absent alert is not proof of readiness.
+    if (observed.openFailure !== null) yield* acceptLaunch("open-failed");
+    yield* Console.error("Waiting for the native client's behavior probe...");
+    const probeDeadline = (yield* Clock.currentTimeMillis) + 240_000;
+    for (let attempt = 0; ; attempt++) {
+      const loaded = yield* device.evaluate("typeof __t3Behavior").pipe(
+        Effect.catch((error) =>
+          Effect.sync(() => {
+            observed.lastProbeFailure = error.message;
+            return "";
+          }),
+        ),
+      );
+      observed.lastProbeResult = loaded;
+      if (loaded === "object") break;
+      if ((yield* Clock.currentTimeMillis) >= probeDeadline) {
+        return yield* new DeviceError({
+          message:
+            `The probe never loaded after the app bundle was ready. ` +
+            `Last inspector result: ${String(observed.lastProbeResult)}; ` +
+            `last failure: ${observed.lastProbeFailure ?? "none"}. See ${diagnostics}.`,
+        });
+      }
+      // iOS asks before a URL opens another app; busy hosts can miss the first accept.
+      if (platform === "ios" && attempt % 5 === 0) yield* acceptLaunch(`loading-${attempt}`);
+      yield* Effect.sleep("2 seconds");
+    }
+    // The JS probe can be ready behind the launch alert; readiness alone does not clear it.
+    if (platform === "ios") yield* acceptLaunch("ready");
+  }).pipe(
+    Effect.mapError((error) =>
+      observed.openFailure === null
+        ? error
+        : new DeviceError({
+            message: `${error.message} Original open failure: ${observed.openFailure.message}`,
+            cause: { open: observed.openFailure, readiness: error },
+          }),
+    ),
+  );
+});
+
 export const startSession = Effect.fn("session.start")(function* (options: SessionOptions) {
   const platform = options.platform ?? "ios";
   const env = yield* startEnvironment({
@@ -215,69 +311,15 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
   });
   yield* Console.error(`Opening the dev client against ${metro}...`);
   // agent-device answers iOS's "Open in" prompt; the flags keep dev-menu chrome off the app.
-  const metroUrl = new URL(metro);
   const launchUrl = `${SCHEME}://expo-development-client/?url=${encodeURIComponent(manifestUrl)}&disableOnboarding=1&__expo_disable_fab=1&__expo_disable_auto_launch=1`;
-  yield* device
-    .run(
-      [
-        "open",
-        APP_ID,
-        "--relaunch",
-        ...(platform === "android" ? ["--no-test-ime"] : []),
-        "--metro-host",
-        metroUrl.hostname,
-        "--metro-port",
-        metroUrl.port,
-        "--launch-url",
-        launchUrl,
-      ],
-      240_000,
-    )
-    .pipe(Effect.retry({ times: 2 }));
-  let lastProbeFailure: string | null = null;
-  let lastProbeResult: unknown = null;
+  const observed: NativeStartupObservation = {
+    openFailure: null,
+    lastProbeFailure: null,
+    lastProbeResult: null,
+  };
   const diagnostics = NodePath.join(options.out, "evidence");
-  const acceptLaunch = (phase: string) =>
-    acceptIosOpenPrompt(device, { appId: APP_ID, url: launchUrl }).pipe(
-      Effect.tap((observation) =>
-        Effect.gen(function* () {
-          const fs = yield* FileSystem.FileSystem;
-          yield* fs.makeDirectory(diagnostics, { recursive: true });
-          yield* fs.writeFileString(
-            NodePath.join(diagnostics, `launch-prompt-${phase}.json`),
-            JSON.stringify(observation, null, 2),
-          );
-        }),
-      ),
-    );
   return yield* Effect.gen(function* () {
-    yield* Console.error("The native client opened; waiting for its behavior probe...");
-    const probeDeadline = (yield* Clock.currentTimeMillis) + 240_000;
-    for (let attempt = 0; ; attempt++) {
-      const loaded = yield* device.evaluate("typeof __t3Behavior").pipe(
-        Effect.catch((error) =>
-          Effect.sync(() => {
-            lastProbeFailure = error.message;
-            return "";
-          }),
-        ),
-      );
-      lastProbeResult = loaded;
-      if (loaded === "object") break;
-      if ((yield* Clock.currentTimeMillis) >= probeDeadline) {
-        return yield* new DeviceError({
-          message:
-            `The probe never loaded after the app bundle was ready. ` +
-            `Last inspector result: ${String(lastProbeResult)}; ` +
-            `last failure: ${lastProbeFailure ?? "none"}. See ${diagnostics}.`,
-        });
-      }
-      // iOS asks before a URL opens another app; busy hosts can miss the first accept.
-      if (platform === "ios" && attempt % 5 === 0) yield* acceptLaunch(`loading-${attempt}`);
-      yield* Effect.sleep("2 seconds");
-    }
-    // The JS probe can be ready behind the launch alert; readiness alone does not clear it.
-    if (platform === "ios") yield* acceptLaunch("ready");
+    yield* openNativeClient({ device, platform, metro, launchUrl, diagnostics, observed });
     if (options.fold) yield* device.fold(options.fold);
     const forget = (ids: ReadonlyArray<string>) =>
       device
@@ -324,12 +366,23 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
             [
               `Platform: ${platform}`,
               `Metro: ${metro}`,
-              `Last inspector result: ${String(lastProbeResult)}`,
-              `Last failure: ${lastProbeFailure ?? "none"}`,
+              `Open failure: ${observed.openFailure === null ? "none" : Cause.pretty(Cause.fail(observed.openFailure))}`,
+              `Last inspector result: ${String(observed.lastProbeResult)}`,
+              `Last failure: ${observed.lastProbeFailure ?? "none"}`,
               `Startup failure: ${Cause.pretty(cause)}`,
             ].join("\n"),
           )
           .pipe(Effect.ignore);
+        if (platform === "ios") {
+          const alert = yield* device
+            .runOnce(["alert", "get", "--json"], 15_000)
+            .pipe(
+              Effect.catch((error) => Effect.succeed(JSON.stringify({ error: error.message }))),
+            );
+          yield* fs
+            .writeFileString(NodePath.join(diagnostics, "startup-alert.json"), alert)
+            .pipe(Effect.ignore);
+        }
         yield* device.run(["snapshot", "--json"], 15_000).pipe(
           Effect.flatMap((snapshot) =>
             fs.writeFileString(NodePath.join(diagnostics, "startup-snapshot.json"), snapshot),
