@@ -658,11 +658,11 @@ importers:
         specifier: 0.3.0
         version: 0.3.0
       '@module-federation/metro':
-        specifier: https://pkg.pr.new/module-federation/core/@module-federation/metro@8f79ad3
-        version: https://pkg.pr.new/module-federation/core/@module-federation/metro@8f79ad3(@babel/types@7.29.8)(metro-config@0.87.1(supports-color@8.1.1))(metro-file-map@0.87.1(supports-color@8.1.1))(metro-resolver@0.87.1)(metro-source-map@0.87.1(supports-color@8.1.1))(metro@0.87.1(supports-color@8.1.1))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)(typescript@6.0.3)
+        specifier: https://pkg.pr.new/module-federation/core/@module-federation/metro@0535058
+        version: https://pkg.pr.new/module-federation/core/@module-federation/metro@0535058(@babel/types@7.29.8)(metro-config@0.87.1(supports-color@8.1.1))(metro-file-map@0.87.1(supports-color@8.1.1))(metro-resolver@0.87.1)(metro-source-map@0.87.1(supports-color@8.1.1))(metro@0.87.1(supports-color@8.1.1))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)(typescript@6.0.3)
       '@module-federation/runtime':
-        specifier: https://pkg.pr.new/module-federation/core/@module-federation/runtime@8f79ad3
-        version: https://pkg.pr.new/module-federation/core/@module-federation/runtime@8f79ad3
+        specifier: https://pkg.pr.new/module-federation/core/@module-federation/runtime@0535058
+        version: https://pkg.pr.new/module-federation/core/@module-federation/runtime@0535058
       '@pierre/diffs':
         specifier: 1.7.0-beta.4
         version: 1.7.0-beta.4(patch_hash=4a3b0ade235b33e36d889a3839aa1e844b443e9e3f4b51aa585d4b9824460f30)(@shikijs/themes@4.6.0)(react-dom@19.3.0(react@19.3.0))(react@19.3.0)
@@ -3413,11 +3413,11 @@ importers:
   scripts/fixtures/native-federation:
     dependencies:
       '@module-federation/metro':
-        specifier: https://pkg.pr.new/module-federation/core/@module-federation/metro@8f79ad3
-        version: https://pkg.pr.new/module-federation/core/@module-federation/metro@8f79ad3(@babel/types@7.29.8)(metro-config@0.87.1(supports-color@8.1.1))(metro-file-map@0.87.1(supports-color@8.1.1))(metro-resolver@0.87.1)(metro-source-map@0.87.1(supports-color@8.1.1))(metro@0.87.1(supports-color@8.1.1))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)(typescript@6.0.3)
+        specifier: https://pkg.pr.new/module-federation/core/@module-federation/metro@0535058
+        version: https://pkg.pr.new/module-federation/core/@module-federation/metro@0535058(@babel/types@7.29.8)(metro-config@0.87.1(supports-color@8.1.1))(metro-file-map@0.87.1(supports-color@8.1.1))(metro-resolver@0.87.1)(metro-source-map@0.87.1(supports-color@8.1.1))(metro@0.87.1(supports-color@8.1.1))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)(typescript@6.0.3)
       '@module-federation/runtime':
-        specifier: https://pkg.pr.new/module-federation/core/@module-federation/runtime@8f79ad3
-        version: https://pkg.pr.new/module-federation/core/@module-federation/runtime@8f79ad3
+        specifier: https://pkg.pr.new/module-federation/core/@module-federation/runtime@0535058
+        version: https://pkg.pr.new/module-federation/core/@module-federation/runtime@0535058
       '@t3tools/plugin-api':
         specifier: workspace:*
         version: link:../../../packages/plugin-api
@@ -5940,8 +5940,8 @@ packages:
       vue-tsc:
         optional: true
 
-  '@module-federation/dts-plugin@https://pkg.pr.new/module-federation/core/@module-federation/dts-plugin@8f79ad3':
-    resolution: {integrity: sha512-SudFirRis2l1LocuAy8hX1uX9Aa4LHU+QiKBszvYyAOGbsFgpGKMhm5R6krDIP/vyPB508SSUeyMUkulKfzPOg==, tarball: https://pkg.pr.new/module-federation/core/@module-federation/dts-plugin@8f79ad3}
+  '@module-federation/dts-plugin@https://pkg.pr.new/module-federation/core/@module-federation/dts-plugin@0535058':
+    resolution: {integrity: sha512-9U/49bXqM5TbXVAFxoXKbAqW6vrNmBFUWUiIJyrEqGeEfpg1wutvPbyxJtyV82jRmGhlKvgSTWAcnFKOykw4Pw==, tarball: https://pkg.pr.new/module-federation/core/@module-federation/dts-plugin@0535058}
     version: 2.9.7
     peerDependencies:
       typescript: ^4.9.0 || ^5.0.0 || ^6.0.0 || ^7.0.0
@@ -5968,8 +5968,8 @@ packages:
   '@module-federation/error-codes@2.9.4':
     resolution: {integrity: sha512-4JjaxBlQisDfkCTnMC4BaHphJRnlIYeobBNCgYSQY8xSnh1Y6rFFBHX7gyObDTJk66IrAB765G7xA9VYCcLB/g==}
 
-  '@module-federation/error-codes@https://pkg.pr.new/module-federation/core/@module-federation/error-codes@8f79ad3':
-    resolution: {integrity: sha512-QCJzoKmS88GW18hEhNDwpAy07LIZ9QJsBJ2l+Pjv/ly/eIXofOTPO0nEFl839VUM66Hbk0JXmH42/qS1/Ll5DA==, tarball: https://pkg.pr.new/module-federation/core/@module-federation/error-codes@8f79ad3}
+  '@module-federation/error-codes@https://pkg.pr.new/module-federation/core/@module-federation/error-codes@0535058':
+    resolution: {integrity: sha512-QCJzoKmS88GW18hEhNDwpAy07LIZ9QJsBJ2l+Pjv/ly/eIXofOTPO0nEFl839VUM66Hbk0JXmH42/qS1/Ll5DA==, tarball: https://pkg.pr.new/module-federation/core/@module-federation/error-codes@0535058}
     version: 2.9.7
 
   '@module-federation/inject-external-runtime-core-plugin@2.9.4':
@@ -5980,15 +5980,15 @@ packages:
   '@module-federation/managers@2.9.4':
     resolution: {integrity: sha512-lUrZ0NNloZ29xqafwNah82a/1RgW+RRgpbPGnKaXUptENpGiH9Ky3wqmAGSrQCNtv2o9N+UbzLjGVyT4T+qJpA==}
 
-  '@module-federation/managers@https://pkg.pr.new/module-federation/core/@module-federation/managers@8f79ad3':
-    resolution: {integrity: sha512-Q0rdC6KMZzqHo7lkBQioOrbf8Cb0pLAkeZzhhkS2YKDhUUJlrFHVlo1pzP0RVnQBnQHXJEm9JslgpfdHWHTwlQ==, tarball: https://pkg.pr.new/module-federation/core/@module-federation/managers@8f79ad3}
+  '@module-federation/managers@https://pkg.pr.new/module-federation/core/@module-federation/managers@0535058':
+    resolution: {integrity: sha512-RLLUR/aHrG3OhR1mvVGL5Q6dKgVmAGT/pN75fOzU3arRUZRtQoCILKmvuwq5cf7hWBtDVXGI+TT8yCGYD1Otfw==, tarball: https://pkg.pr.new/module-federation/core/@module-federation/managers@0535058}
     version: 2.9.7
 
   '@module-federation/manifest@2.9.4':
     resolution: {integrity: sha512-FdyFa0YSL8a25dhA73/FjKaPSnbbNZMmtZGt7ffYhUr/9qsR2vUEQoba0pLYQSDRvGfcxzz58nUsO/YteAMl+g==}
 
-  '@module-federation/metro@https://pkg.pr.new/module-federation/core/@module-federation/metro@8f79ad3':
-    resolution: {integrity: sha512-yhx2qHynFUTUG2zbKuJTuq/sl7i7lBgOeeQFJXMwmuOPDy5TJHF5cEdUT7jGEG/6JyBmOVI0JWfsefMIcEJbVA==, tarball: https://pkg.pr.new/module-federation/core/@module-federation/metro@8f79ad3}
+  '@module-federation/metro@https://pkg.pr.new/module-federation/core/@module-federation/metro@0535058':
+    resolution: {integrity: sha512-++xEtHY6FXb933+fOBcfZmiavCIAgeMl/PeJo/RZuhL4kNVqwQlVr5OQRD+pM5oD4Zkp2DCAdM1WRR5YQl0apA==, tarball: https://pkg.pr.new/module-federation/core/@module-federation/metro@0535058}
     version: 2.9.7
     peerDependencies:
       '@babel/types': ^7.25.0
@@ -6037,8 +6037,8 @@ packages:
   '@module-federation/runtime-core@2.9.4':
     resolution: {integrity: sha512-i2uEHkJGliwRmjb5ZOzWkA9xzTPwYjPMReqO0ZnIkpp0JuHaE4nDme9vacMnU2P4qRC2xzhGD0/Tb7uGUsUMtg==}
 
-  '@module-federation/runtime-core@https://pkg.pr.new/module-federation/core/@module-federation/runtime-core@8f79ad3':
-    resolution: {integrity: sha512-N1KiYVxszX3rS6naQvGdMxJcCunHuEZ2D+lk9FudW/YeHkR/QqvSvON1WL4bGjDeCwmywkzKAasimb4CROq73g==, tarball: https://pkg.pr.new/module-federation/core/@module-federation/runtime-core@8f79ad3}
+  '@module-federation/runtime-core@https://pkg.pr.new/module-federation/core/@module-federation/runtime-core@0535058':
+    resolution: {integrity: sha512-iZ6FE37PGdCcRPZLd73anOcohyGFZydLpCKApp6zXZT0ko9TQOSCkLguyQHn4eENsq+2cyAz22bT18Bul5l1Hg==, tarball: https://pkg.pr.new/module-federation/core/@module-federation/runtime-core@0535058}
     version: 2.9.7
 
   '@module-federation/runtime-tools@2.9.4':
@@ -6047,22 +6047,22 @@ packages:
   '@module-federation/runtime@2.9.4':
     resolution: {integrity: sha512-iU5CqFNkmNVZHprp/glbaSn46q4/6PhSlMefrrzCBPMpoTd/pul+d+JbzQVHRtLv4w44SoGS+kFe3x9JF1BGog==}
 
-  '@module-federation/runtime@https://pkg.pr.new/module-federation/core/@module-federation/runtime@8f79ad3':
-    resolution: {integrity: sha512-HbbgBPTKW6kIqC4dyd4iEERuWF+K2wMw2V409cl9pgsBnQbWkWem2l/FBX4Ny/0wUavLc7sLt1vxPbhIOq4o7w==, tarball: https://pkg.pr.new/module-federation/core/@module-federation/runtime@8f79ad3}
+  '@module-federation/runtime@https://pkg.pr.new/module-federation/core/@module-federation/runtime@0535058':
+    resolution: {integrity: sha512-tUI70aAE1vQry0tZoi8QlaQri3Y5CV2pMEOVaCju0vAjelKUmXmkXDlcoztjvCp/Z+J9P15X+2C9afuQmkTAhw==, tarball: https://pkg.pr.new/module-federation/core/@module-federation/runtime@0535058}
     version: 2.9.7
 
   '@module-federation/sdk@2.9.4':
     resolution: {integrity: sha512-o7VGOEXtM3ITWrYtFOiaB3y/ssFv6mLs5TBx6QEgwXVzm3URgVgqh1KR1husFa94GTheP4Ei8hq4/B6xMQpT8g==}
 
-  '@module-federation/sdk@https://pkg.pr.new/module-federation/core/@module-federation/sdk@8f79ad3':
-    resolution: {integrity: sha512-BAbVmd2phXMHWURTr8NoOPys9oT191nLZL9rkNzPLFrNoK0RFcoaqIwR1Uyv18tueRUbkUKGu7BOfUxY8lmcKA==, tarball: https://pkg.pr.new/module-federation/core/@module-federation/sdk@8f79ad3}
+  '@module-federation/sdk@https://pkg.pr.new/module-federation/core/@module-federation/sdk@0535058':
+    resolution: {integrity: sha512-BAbVmd2phXMHWURTr8NoOPys9oT191nLZL9rkNzPLFrNoK0RFcoaqIwR1Uyv18tueRUbkUKGu7BOfUxY8lmcKA==, tarball: https://pkg.pr.new/module-federation/core/@module-federation/sdk@0535058}
     version: 2.9.7
 
   '@module-federation/third-party-dts-extractor@2.9.4':
     resolution: {integrity: sha512-eD8jYf7tiF1gg9v503xL4+VKIgza6RmQSQXUlYiFlR25h9JMQY1u6mmLWxJ4zuxYsd0lK51DaCJk7MyRBF3/ww==}
 
-  '@module-federation/third-party-dts-extractor@https://pkg.pr.new/module-federation/core/@module-federation/third-party-dts-extractor@8f79ad3':
-    resolution: {integrity: sha512-nXDXT1tx79L7c9aGdgAxbEJfYd641NiuZGkolzNvx/skKUra2K0ISjxfPfQkdNYkEtPsSpTSxTHc+qHF8wDDcQ==, tarball: https://pkg.pr.new/module-federation/core/@module-federation/third-party-dts-extractor@8f79ad3}
+  '@module-federation/third-party-dts-extractor@https://pkg.pr.new/module-federation/core/@module-federation/third-party-dts-extractor@0535058':
+    resolution: {integrity: sha512-nXDXT1tx79L7c9aGdgAxbEJfYd641NiuZGkolzNvx/skKUra2K0ISjxfPfQkdNYkEtPsSpTSxTHc+qHF8wDDcQ==, tarball: https://pkg.pr.new/module-federation/core/@module-federation/third-party-dts-extractor@0535058}
     version: 2.9.7
 
   '@module-federation/webpack-bundler-runtime@2.9.4':
@@ -18754,12 +18754,12 @@ snapshots:
       - bufferutil
       - utf-8-validate
 
-  '@module-federation/dts-plugin@https://pkg.pr.new/module-federation/core/@module-federation/dts-plugin@8f79ad3(typescript@6.0.3)':
+  '@module-federation/dts-plugin@https://pkg.pr.new/module-federation/core/@module-federation/dts-plugin@0535058(typescript@6.0.3)':
     dependencies:
-      '@module-federation/error-codes': https://pkg.pr.new/module-federation/core/@module-federation/error-codes@8f79ad3
-      '@module-federation/managers': https://pkg.pr.new/module-federation/core/@module-federation/managers@8f79ad3
-      '@module-federation/sdk': https://pkg.pr.new/module-federation/core/@module-federation/sdk@8f79ad3
-      '@module-federation/third-party-dts-extractor': https://pkg.pr.new/module-federation/core/@module-federation/third-party-dts-extractor@8f79ad3
+      '@module-federation/error-codes': https://pkg.pr.new/module-federation/core/@module-federation/error-codes@0535058
+      '@module-federation/managers': https://pkg.pr.new/module-federation/core/@module-federation/managers@0535058
+      '@module-federation/sdk': https://pkg.pr.new/module-federation/core/@module-federation/sdk@0535058
+      '@module-federation/third-party-dts-extractor': https://pkg.pr.new/module-federation/core/@module-federation/third-party-dts-extractor@0535058
       adm-zip: 0.6.1
       isomorphic-ws: 5.0.0(ws@8.22.0)
       typescript: 6.0.3
@@ -18793,7 +18793,7 @@ snapshots:
 
   '@module-federation/error-codes@2.9.4': {}
 
-  '@module-federation/error-codes@https://pkg.pr.new/module-federation/core/@module-federation/error-codes@8f79ad3': {}
+  '@module-federation/error-codes@https://pkg.pr.new/module-federation/core/@module-federation/error-codes@0535058': {}
 
   '@module-federation/inject-external-runtime-core-plugin@2.9.4(@module-federation/runtime-tools@2.9.4)':
     dependencies:
@@ -18803,9 +18803,9 @@ snapshots:
     dependencies:
       '@module-federation/sdk': 2.9.4
 
-  '@module-federation/managers@https://pkg.pr.new/module-federation/core/@module-federation/managers@8f79ad3':
+  '@module-federation/managers@https://pkg.pr.new/module-federation/core/@module-federation/managers@0535058':
     dependencies:
-      '@module-federation/sdk': https://pkg.pr.new/module-federation/core/@module-federation/sdk@8f79ad3
+      '@module-federation/sdk': https://pkg.pr.new/module-federation/core/@module-federation/sdk@0535058
 
   '@module-federation/manifest@2.9.4(typescript@6.0.3)':
     dependencies:
@@ -18818,13 +18818,13 @@ snapshots:
       - utf-8-validate
       - vue-tsc
 
-  '@module-federation/metro@https://pkg.pr.new/module-federation/core/@module-federation/metro@8f79ad3(@babel/types@7.29.8)(metro-config@0.87.1(supports-color@8.1.1))(metro-file-map@0.87.1(supports-color@8.1.1))(metro-resolver@0.87.1)(metro-source-map@0.87.1(supports-color@8.1.1))(metro@0.87.1(supports-color@8.1.1))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)(typescript@6.0.3)':
+  '@module-federation/metro@https://pkg.pr.new/module-federation/core/@module-federation/metro@0535058(@babel/types@7.29.8)(metro-config@0.87.1(supports-color@8.1.1))(metro-file-map@0.87.1(supports-color@8.1.1))(metro-resolver@0.87.1)(metro-source-map@0.87.1(supports-color@8.1.1))(metro@0.87.1(supports-color@8.1.1))(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))(react@19.3.0)(typescript@6.0.3)':
     dependencies:
       '@babel/types': 7.29.8
       '@expo/metro-runtime': 5.0.5(react-native@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(@react-native/metro-config@0.88.1(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1))(@types/react@19.3.0)(react@19.3.0)(supports-color@8.1.1))
-      '@module-federation/dts-plugin': https://pkg.pr.new/module-federation/core/@module-federation/dts-plugin@8f79ad3(typescript@6.0.3)
-      '@module-federation/runtime': https://pkg.pr.new/module-federation/core/@module-federation/runtime@8f79ad3
-      '@module-federation/sdk': https://pkg.pr.new/module-federation/core/@module-federation/sdk@8f79ad3
+      '@module-federation/dts-plugin': https://pkg.pr.new/module-federation/core/@module-federation/dts-plugin@0535058(typescript@6.0.3)
+      '@module-federation/runtime': https://pkg.pr.new/module-federation/core/@module-federation/runtime@0535058
+      '@module-federation/sdk': https://pkg.pr.new/module-federation/core/@module-federation/sdk@0535058
       metro: 0.87.1(supports-color@8.1.1)
       metro-config: 0.87.1(supports-color@8.1.1)
       metro-file-map: 0.87.1(supports-color@8.1.1)
@@ -18891,10 +18891,10 @@ snapshots:
       '@module-federation/error-codes': 2.9.4
       '@module-federation/sdk': 2.9.4
 
-  '@module-federation/runtime-core@https://pkg.pr.new/module-federation/core/@module-federation/runtime-core@8f79ad3':
+  '@module-federation/runtime-core@https://pkg.pr.new/module-federation/core/@module-federation/runtime-core@0535058':
     dependencies:
-      '@module-federation/error-codes': https://pkg.pr.new/module-federation/core/@module-federation/error-codes@8f79ad3
-      '@module-federation/sdk': https://pkg.pr.new/module-federation/core/@module-federation/sdk@8f79ad3
+      '@module-federation/error-codes': https://pkg.pr.new/module-federation/core/@module-federation/error-codes@0535058
+      '@module-federation/sdk': https://pkg.pr.new/module-federation/core/@module-federation/sdk@0535058
 
   '@module-federation/runtime-tools@2.9.4':
     dependencies:
@@ -18907,19 +18907,19 @@ snapshots:
       '@module-federation/runtime-core': 2.9.4
       '@module-federation/sdk': 2.9.4
 
-  '@module-federation/runtime@https://pkg.pr.new/module-federation/core/@module-federation/runtime@8f79ad3':
+  '@module-federation/runtime@https://pkg.pr.new/module-federation/core/@module-federation/runtime@0535058':
     dependencies:
-      '@module-federation/error-codes': https://pkg.pr.new/module-federation/core/@module-federation/error-codes@8f79ad3
-      '@module-federation/runtime-core': https://pkg.pr.new/module-federation/core/@module-federation/runtime-core@8f79ad3
-      '@module-federation/sdk': https://pkg.pr.new/module-federation/core/@module-federation/sdk@8f79ad3
+      '@module-federation/error-codes': https://pkg.pr.new/module-federation/core/@module-federation/error-codes@0535058
+      '@module-federation/runtime-core': https://pkg.pr.new/module-federation/core/@module-federation/runtime-core@0535058
+      '@module-federation/sdk': https://pkg.pr.new/module-federation/core/@module-federation/sdk@0535058
 
   '@module-federation/sdk@2.9.4': {}
 
-  '@module-federation/sdk@https://pkg.pr.new/module-federation/core/@module-federation/sdk@8f79ad3': {}
+  '@module-federation/sdk@https://pkg.pr.new/module-federation/core/@module-federation/sdk@0535058': {}
 
   '@module-federation/third-party-dts-extractor@2.9.4': {}
 
-  '@module-federation/third-party-dts-extractor@https://pkg.pr.new/module-federation/core/@module-federation/third-party-dts-extractor@8f79ad3': {}
+  '@module-federation/third-party-dts-extractor@https://pkg.pr.new/module-federation/core/@module-federation/third-party-dts-extractor@0535058': {}
 
   '@module-federation/webpack-bundler-runtime@2.9.4':
     dependencies:
