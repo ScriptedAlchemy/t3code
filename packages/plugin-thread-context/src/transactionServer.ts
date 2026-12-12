@@ -25,9 +25,12 @@ import {
   transactionDomain,
   transactionIdentity,
   transactionRead,
+  transactionRememberCommand,
   transactionTask,
   transactionProjectCollection,
   transactionProjectRead,
+  transactionNotesCollection,
+  transactionNotesRead,
 } from "./transactionMetadata.ts";
 
 const decodeState = Schema.decodeUnknownSync(TransactionState);
@@ -42,6 +45,28 @@ const domain: FeatureDomainImplementation = {
   state: TransactionState,
   initialState: { count: 0, completed: 0 },
   commands: [
+    implementFeatureDomainCommand(
+      transactionRememberCommand,
+      ({ command, snapshot, principal }) => {
+        const state = decodeState(snapshot.state);
+        const actor = principal!.sessionId;
+        return Result.succeed({
+          state: { ...state, note: command.note, recordedBy: actor },
+          events: [],
+          intents: [],
+          jobs: [],
+          result: { note: command.note, actor },
+          projectWrites: [
+            {
+              collectionId: transactionNotesCollection.localId,
+              mutationId: "remember",
+              expectedRevision: command.projectRevision,
+              changes: [{ type: "put", key: "current", value: { note: command.note, actor } }],
+            },
+          ],
+        });
+      },
+    ),
     implementFeatureDomainCommand(transactionCommand, ({ command, snapshot }) => {
       decisions += 1;
       const state = decodeState(snapshot.state);
@@ -149,6 +174,11 @@ export const featurePlugin = {
       schema: Schema.Struct({ count: Schema.Int, threadId: Schema.String }),
       migrations: [],
     },
+    {
+      declaration: transactionNotesCollection,
+      schema: Schema.Struct({ note: Schema.String, actor: Schema.String }),
+      migrations: [],
+    },
   ],
   activate: Effect.gen(function* () {
     yield* Effect.acquireRelease(
@@ -161,6 +191,13 @@ export const featurePlugin = {
         }),
     );
     return [
+      implementFeatureOperation(
+        transactionNotesRead,
+        Effect.fn("TransactionFixture.projectNotes")(function* () {
+          const storage = yield* FeatureProjectStorage;
+          return yield* storage.read(transactionNotesCollection.localId, "current");
+        }),
+      ),
       implementFeatureOperation(
         transactionProjectRead,
         Effect.fn("TransactionFixture.projectRecords")(function* () {

@@ -1,5 +1,10 @@
 import {
+  AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  CommandId,
+  PluginCommandError,
+  PluginCommandInput,
+  type PluginCommandResult,
   PLUGIN_OPERATION_DEFAULT_DEADLINE_MS,
   PluginOperationError,
   PluginPreviewError,
@@ -21,7 +26,10 @@ import {
 } from "@t3tools/contracts";
 import { FeatureEvidence, FeatureEvidenceError } from "@t3tools/plugin-api/feature-evidence";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
-import { FeaturePreviews as PublicFeaturePreviews } from "@t3tools/plugin-api/feature-preview";
+import {
+  FeaturePreviews as PublicFeaturePreviews,
+  type FeaturePreviewGeometry,
+} from "@t3tools/plugin-api/feature-preview";
 import * as FeaturePreviews from "./FeaturePreviews.ts";
 import type { FeaturePluginIdentity } from "@t3tools/plugin-api/feature";
 import { planFeatureDependencies } from "@t3tools/plugin-api/feature-dependency-plan";
@@ -69,6 +77,7 @@ import { loadNodePluginArtifact, validateNodePluginArtifact } from "./nodeArtifa
 import * as FeatureStateStore from "./FeatureStateStore.ts";
 import * as DomainRegistry from "./DomainRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
+import * as DomainCommit from "./DomainCommit.ts";
 import * as FinalizationContributions from "./FinalizationContributions.ts";
 import * as TaskRegistry from "./TaskRegistry.ts";
 import * as FeatureSubscriptions from "./FeatureSubscriptions.ts";
@@ -79,7 +88,7 @@ import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
 import * as ThreadPolicyContinuationStore from "./ThreadPolicyContinuationStore.ts";
 import { toolName } from "./featureToolNames.ts";
-import { freezeSnapshot } from "./DomainPlanner.ts";
+import { freezeSnapshot, stableId } from "./DomainPlanner.ts";
 import { bindFeatureServices, type ActivatedFeatureService } from "./FeatureServiceBindings.ts";
 
 export const FEATURE_PLUGIN_STARTUP_TIMEOUT_MS = 10_000;
@@ -93,7 +102,7 @@ export interface FeatureToolBinding extends FeaturePluginIdentity {
   readonly name: string;
   readonly generation: string;
   readonly declaration: FeatureToolDeclaration;
-  readonly operationVersion: string;
+  readonly version: string;
   readonly input: Schema.Codec<unknown, unknown>;
   readonly output: Schema.Codec<unknown, unknown>;
   readonly isCurrent: () => boolean;
@@ -107,10 +116,16 @@ interface FeatureToolInput {
   readonly input: unknown;
 }
 
+interface FeatureCommandToolInput extends FeatureToolInput {
+  readonly commandId: CommandId;
+  readonly expectedRevision?: number;
+}
+
 interface FeatureToolResult extends PluginOperationResult {
   readonly image?: {
     readonly bytes: Uint8Array;
     readonly mimeType: "image/png" | "image/jpeg";
+    readonly geometry?: typeof FeaturePreviewGeometry.Type;
   };
 }
 
@@ -151,6 +166,10 @@ export class FeatureRuntime extends Context.Service<
       input: FeatureToolInput,
       principal: FeaturePrincipal,
     ) => Effect.Effect<FeatureToolResult, PluginOperationError>;
+    readonly invokeCommandTool: (
+      input: FeatureCommandToolInput,
+      principal: FeaturePrincipal,
+    ) => Effect.Effect<PluginCommandResult, PluginCommandError, DomainCommit.DomainCommit>;
   }
 >()("t3/plugins/FeatureRuntime") {}
 
@@ -166,7 +185,9 @@ const loadRemote: FeatureRemoteLoader = async (release) => {
 
 const decodeJson = Schema.decodeUnknownEffect(PluginOperationJson);
 const decodeRequest = Schema.decodeUnknownEffect(PluginOperationInput);
+const decodeCommandRequest = Schema.decodeUnknownEffect(PluginCommandInput);
 const isRequestId = Schema.is(PluginOperationInput.fields.requestId);
+const isCommandId = Schema.is(CommandId);
 const decodeSelectionJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const isPluginOperationError = Schema.is(PluginOperationError);
 const isFeatureDomainReadError = Schema.is(FeatureDomainReadError);
@@ -516,17 +537,37 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           Object.freeze({ definition: implementation.definition, handle }),
         );
       }
-      yield* Effect.try({
+      const toolCodecs = yield* Effect.try({
         try: () => {
           const names = new Set(tools.map(({ name }) => name));
+          const codecs = new Map<
+            string,
+            Pick<FeatureToolBinding, "input" | "output" | "version">
+          >();
           for (const tool of release.tools ?? []) {
             const name = toolName(release.pluginId, tool.localId);
             if (names.has(name)) throw new Error("A feature tool name is already registered.");
             names.add(name);
-            const operation = operations.get(tool.operationId)!;
-            Schema.toJsonSchemaDocument(Schema.toEncoded(operation.input));
-            Schema.toJsonSchemaDocument(Schema.toEncoded(operation.output));
+            const definition =
+              tool.access === "read"
+                ? operations.get(tool.operationId)
+                : plugin.domains
+                    ?.find((domain) => domain.declaration.localId === tool.domainId)
+                    ?.commands.find(
+                      (command) =>
+                        command.localId === tool.commandId &&
+                        command.version === tool.commandVersion,
+                    );
+            if (definition === undefined) throw new Error("A feature tool has no implementation.");
+            Schema.toJsonSchemaDocument(Schema.toEncoded(definition.input));
+            Schema.toJsonSchemaDocument(Schema.toEncoded(definition.output));
+            codecs.set(tool.localId, {
+              version: definition.version,
+              input: definition.input,
+              output: definition.output,
+            });
           }
+          return codecs;
         },
         catch: (cause) => new FeatureActivationError({ cause }),
       });
@@ -709,6 +750,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         generation,
         scope,
         operations,
+        toolCodecs,
         subscriptions: new Map(
           (release.subscriptions ?? []).map((entry) => [entry.localId, entry]),
         ),
@@ -731,7 +773,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         Object.freeze({ ...advertised, available: true, generation: result.value.generation }),
       );
       for (const declaration of release.tools ?? []) {
-        const operation = result.value.operations.get(declaration.operationId)!;
+        const codecs = result.value.toolCodecs.get(declaration.localId)!;
         tools.push(
           Object.freeze({
             pluginId: release.pluginId,
@@ -740,9 +782,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             generation: result.value.generation,
             name: toolName(release.pluginId, declaration.localId),
             declaration: Object.freeze({ ...declaration }),
-            operationVersion: operation.version,
-            input: operation.input,
-            output: operation.output,
+            ...codecs,
             isCurrent: () => ready && !closed && activations.get(release.pluginId) === result.value,
           }),
         );
@@ -1084,6 +1124,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     if (input.environmentId !== environmentId) return yield* failure("invalid-scope");
     const tool = tools.find((entry) => entry.name === input.name);
     if (tool === undefined || !tool.isCurrent()) return yield* failure("unavailable");
+    if (tool.declaration.access !== "read") return yield* failure("forbidden");
     const thread = yield* threads
       .findThread(input.threadId)
       .pipe(Effect.mapError(() => failure("internal")));
@@ -1097,7 +1138,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         releaseId: tool.releaseId,
         generation: tool.generation,
         operationId: tool.declaration.operationId,
-        operationVersion: tool.operationVersion,
+        operationVersion: tool.version,
         requestId,
         scope: { environmentId, projectId: thread.projectId, threadId: thread.id },
         input: value,
@@ -1121,7 +1162,57 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         principal,
       )
       .pipe(Effect.mapError(() => failure("unavailable")));
-    return { ...result, image: { bytes: frame.bytes, mimeType: frame.contentType } };
+    return {
+      ...result,
+      image: {
+        bytes: frame.bytes,
+        mimeType: frame.contentType,
+        ...(frame.image.geometry === undefined ? {} : { geometry: frame.image.geometry }),
+      },
+    };
+  });
+  const invokeCommandTool = Effect.fn("FeatureRuntime.invokeCommandTool")(function* (
+    input: FeatureCommandToolInput,
+    principal: FeaturePrincipal,
+  ) {
+    const requestId = isRequestId(input.requestId) ? input.requestId : "invalid-request";
+    const commandId = isCommandId(input.commandId)
+      ? input.commandId
+      : CommandId.make("invalid-command");
+    const failure = (code: PluginCommandError["code"]) =>
+      new PluginCommandError({ requestId, commandId, code, retryable: false });
+    if (!principal.scopes.includes(AuthOrchestrationOperateScope))
+      return yield* failure("forbidden");
+    if (closed) return yield* failure("unavailable");
+    if (input.environmentId !== environmentId) return yield* failure("invalid-scope");
+    const tool = tools.find((entry) => entry.name === input.name);
+    if (tool === undefined || !tool.isCurrent()) return yield* failure("unavailable");
+    if (tool.declaration.access !== "command") return yield* failure("forbidden");
+    if (!isCommandId(input.commandId)) return yield* failure("invalid-input");
+    const thread = yield* threads
+      .findThread(input.threadId)
+      .pipe(Effect.mapError(() => failure("internal")));
+    if (thread === null || thread.deletedAt !== null) return yield* failure("invalid-scope");
+    const request = yield* decodeCommandRequest({
+      pluginId: tool.pluginId,
+      releaseId: tool.releaseId,
+      generation: tool.generation,
+      domainId: tool.declaration.domainId,
+      commandName: tool.declaration.commandId,
+      commandVersion: tool.declaration.commandVersion,
+      requestId,
+      commandId: CommandId.make(
+        stableId("mcp", principal.sessionId, input.name, tool.declaration.effects, commandId),
+      ),
+      scope: { environmentId, projectId: thread.projectId, threadId: thread.id },
+      input: input.input,
+      ...(input.expectedRevision === undefined ? {} : { expectedRevision: input.expectedRevision }),
+    }).pipe(Effect.mapError(() => failure("invalid-input")));
+    const commits = yield* DomainCommit.DomainCommit;
+    const result = yield* commits
+      .execute(request, principal, { effects: tool.declaration.effects })
+      .pipe(Effect.mapError((error) => new PluginCommandError({ ...error, commandId })));
+    return { ...result, commandId };
   });
   return FeatureRuntime.of({
     catalog: Object.freeze(
@@ -1134,6 +1225,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     subscribe,
     invoke,
     invokeTool,
+    invokeCommandTool,
   });
 });
 

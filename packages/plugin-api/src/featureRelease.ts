@@ -13,7 +13,11 @@ import {
   FeatureProjectCollectionDeclaration,
   validateFeatureProjectCollectionDeclaration,
 } from "./featureProjectStorage.ts";
-import { FeatureDomainDeclaration, validateFeatureDomainDeclaration } from "./featureDomain.ts";
+import {
+  FeatureDomainDeclaration,
+  FeatureDomainIdentifier,
+  validateFeatureDomainDeclaration,
+} from "./featureDomain.ts";
 import { FeatureFinalizationDeclaration } from "./featureFinalization.ts";
 import { FeatureResourceDeclaration, assertFeatureResourcePaths } from "./featureResources.ts";
 import { FeatureContextDeclaration } from "./featureContext.ts";
@@ -33,23 +37,37 @@ import {
 
 export const FEATURE_PLUGIN_API_VERSION = "1";
 
-export const FeatureToolDeclaration = Schema.Struct({
+const FeatureToolMetadata = {
   localId: PluginOperationDeclaration.fields.localId.check(Schema.isMaxLength(32)),
-  operationId: PluginOperationDeclaration.fields.localId,
   title: Schema.String.check(Schema.isNonEmpty(), Schema.isTrimmed(), Schema.isMaxLength(128)),
   description: Schema.String.check(
     Schema.isNonEmpty(),
     Schema.isTrimmed(),
     Schema.isMaxLength(1024),
   ),
-  access: Schema.Literal("read"),
-  resultMedia: Schema.optionalKey(Schema.Literal("preview-observation")),
-});
+};
+export const FeatureToolDeclaration = Schema.Union([
+  Schema.Struct({
+    ...FeatureToolMetadata,
+    access: Schema.Literal("read"),
+    operationId: PluginOperationDeclaration.fields.localId,
+    resultMedia: Schema.optionalKey(Schema.Literal("preview-observation")),
+  }),
+  Schema.Struct({
+    ...FeatureToolMetadata,
+    access: Schema.Literal("command"),
+    domainId: FeatureDomainIdentifier,
+    commandId: FeatureDomainIdentifier,
+    commandVersion: FeatureDomainIdentifier,
+    /** Data commands cannot emit host intents or enqueue tasks. */
+    effects: Schema.Literals(["data", "host"]),
+  }),
+]);
 export type FeatureToolDeclaration = typeof FeatureToolDeclaration.Type;
 
 export const FeaturePluginRelease = Schema.Struct({
   format: Schema.Literals([
-    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23,
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24,
   ]),
   pluginId: ProviderPluginRelease.fields.pluginId,
   releaseId: ProviderPluginRelease.fields.releaseId,
@@ -393,9 +411,19 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     if (release.format < 4) throw new Error("Feature tools require manifest format 4 or later.");
     const ids = new Set<string>();
     for (const tool of release.tools) {
-      const operation = release.operations.find((entry) => entry.localId === tool.operationId);
-      if (ids.has(tool.localId) || operation === undefined || operation.access !== tool.access) {
-        throw new Error("A feature tool declares a duplicate or unavailable operation.");
+      if (ids.has(tool.localId)) throw new Error("A feature tool is declared more than once.");
+      if (tool.access === "read") {
+        const operation = release.operations.find((entry) => entry.localId === tool.operationId);
+        if (operation === undefined || operation.access !== tool.access)
+          throw new Error("A feature tool declares an unavailable operation.");
+      } else {
+        if (release.format < 24)
+          throw new Error("Feature command tools require manifest format 24 or later.");
+        const command = release.domains
+          ?.find((domain) => domain.localId === tool.domainId)
+          ?.commands.find((command) => command.localId === tool.commandId);
+        if (command === undefined || command.version !== tool.commandVersion)
+          throw new Error("A feature tool declares an unavailable command version.");
       }
       ids.add(tool.localId);
     }
