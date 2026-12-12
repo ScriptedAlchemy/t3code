@@ -2145,8 +2145,8 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
   };
   await vi.waitFor(() => expect(requestIsVisible()).toBe(true));
   expect(onRespondToApproval).not.toHaveBeenCalled();
-  await act(async () => {
-    await props.listRef.current!.scrollToEnd({ animated: false });
+  await act(() => {
+    void props.listRef.current!.scrollToEnd({ animated: false });
   });
   await vi.waitFor(() => expect(requestIsVisible()).toBe(false));
   await screen.rerender(
