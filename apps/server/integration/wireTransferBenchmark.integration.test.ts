@@ -121,6 +121,8 @@ import * as RemoteOpenTargets from "../src/environment/RemoteOpenTargets.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as EnvironmentTheme from "../src/environmentTheme.ts";
 import { eventStreamResponse } from "../src/eventStreamResponse.ts";
+import * as DomainCommit from "../src/plugins/DomainCommit.ts";
+import * as FeatureRuntime from "../src/plugins/FeatureRuntime.ts";
 import * as FeedbackStore from "../src/feedback/FeedbackStore.ts";
 import * as GitWorkflowService from "../src/git/GitWorkflowService.ts";
 import * as GuestShareService from "../src/guest/GuestShareService.ts";
@@ -1096,6 +1098,7 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
           const sink = yield* EventSink.EventSinkV2;
           return Layer.mock(ThreadManagementService.ThreadManagementService)({
             ensureLegacyTranscript: () => Effect.void,
+            hasReceipt: () => Effect.succeed(false),
             dispatch: (command) => {
               if (command.type === "message.dispatch") {
                 const providerInstanceId = ProviderInstanceId.make(CODEX_PROVIDER);
@@ -1396,6 +1399,12 @@ const runModeBenchmark = Effect.fn("wireBench.runModeBenchmark")(function* (
         Workflows.layerDisabled,
         Layer.mock(WorkflowRuntime.WorkflowDefinitions)({}),
         Layer.mock(SecretRequests.SecretRequests)({}),
+        Layer.mock(DomainCommit.DomainCommit)({}),
+        Layer.mock(FeatureRuntime.FeatureRuntime)({
+          catalog: [],
+          tools: [],
+          distributionThreadPolicyDefault: undefined,
+        }),
         Layer.mock(FeedbackStore.FeedbackStore)({}),
         Layer.mock(SecretResolver.SecretResolver)({}),
         Layer.mock(GuestShareService.GuestShareService)({}),

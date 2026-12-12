@@ -410,9 +410,16 @@ export function restoreComposerDraft(
     currentKnowledge && priorKnowledge && currentKnowledge.contextId !== priorKnowledge.contextId
       ? removeInlineContextReference(snapshot.draftText, priorKnowledge.contextId).prompt
       : snapshot.draftText;
-  store.setPrompt(
+  store.setExtensionContexts(
     draftTarget,
-    current?.prompt.trim() ? `${current.prompt}\n\n${restoredPrompt}` : restoredPrompt,
+    withRestored(
+      current?.extensionContexts,
+      snapshot.extensionContexts ?? [],
+      (record) => record.contextId,
+    ),
+    {
+      prompt: current?.prompt.trim() ? `${current.prompt}\n\n${restoredPrompt}` : restoredPrompt,
+    },
   );
   store.setReplyTo(draftTarget, current?.replyTo ?? snapshot.replyTo);
   store.addImages(draftTarget, images);

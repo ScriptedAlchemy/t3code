@@ -46,6 +46,31 @@ describe("buildChartBars", () => {
     expect(bars[2]!.segments).toEqual([]);
   });
 
+  it("includes independent providers after the built-ins in totals and stacked bars", () => {
+    const periods = [
+      day("2026-11-01", {
+        "example/provider/usage": { costUsd: 3, totalTokens: 150 },
+        claude: { costUsd: 1, totalTokens: 50 },
+      }),
+    ];
+    expect(buildChartDays(days, periods, "tokens")[0]).toEqual({
+      day: "2026-11-01",
+      total: 200,
+      values: [
+        { provider: "claude", value: 50 },
+        { provider: "example/provider/usage", value: 150 },
+      ],
+    });
+    expect(buildChartBars(days, periods, "cost", 100)[0]?.segments).toEqual([
+      { provider: "claude", height: 25 },
+      { provider: "example/provider/usage", height: 75 },
+    ]);
+  });
+
+  it("draws nothing when no period has activity", () => {
+    expect(buildChartBars(days, [], "cost", 100).every((bar) => bar.height === 0)).toBe(true);
+  });
+
   it("preserves raw totals and provider breakdowns in buildChartDays for scrubbing", () => {
     const buckets = buildChartDays(days, daily, "cost");
     expect(buckets).toEqual([

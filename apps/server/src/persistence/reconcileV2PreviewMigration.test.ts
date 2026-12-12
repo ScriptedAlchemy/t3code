@@ -87,6 +87,84 @@ const upstreamHistory = [
   ].map((name, index) => ({ id: 68 + index, name })),
 ];
 
+// What upstream main recorded at 68-133, which the federation pilot build inherited before it
+// appended its plugin migrations as 134-150.
+const upstreamThrough133 = [
+  "ShellStopRequestIndex",
+  "ThreadMessageSearch",
+  "PeerLinks",
+  "PeerLinkFence",
+  "WaitingLinkRequestIndex",
+  "ActiveTurnItemIndexes",
+  "ExcludeAttachmentPlaceholdersFromSearch",
+  "SubagentDeliveryState",
+  "ProjectionProjectsPinArchive",
+  "RepairBooleanSettledOverride",
+  "DropOrchestrationEventCorrelationIndex",
+  "DelegatedRecoveryIndexes",
+  "ScheduledTaskThreadMode",
+  "ProjectionMessageSearchText",
+  "TurnItemConversationIndex",
+  "CommandReadIndexes",
+  "LastExecutedRunIndex",
+  "TurnItemCounts",
+  "QueuedTurnInputIndex",
+  "ProjectionProjectsCustomTitle",
+  "TurnItemTypeStatusIndex",
+  "ShellThreadReadIndexes",
+  "AuthConnectDevices",
+  "AuthConnectDeniedRequests",
+  "QueuedTurnInputIndexJsonValid",
+  "ProviderTurnAttemptIndex",
+  "TurnItemMessageOrdinalIndex",
+  "TurnItemInlineWorkOutput",
+  "RepairStaleTitleRegeneration",
+  "IssueTrackerBindings",
+  "ActiveShellIndexIndexes",
+  "BackgroundRecoveryIndexes",
+  "TurnStartReadIndexes",
+  "DelegatedTaskReadIndexes",
+  "ThreadItemCounts",
+  "IssueTrackerAdditionalScopes",
+  "ProjectionProjectsTrackedFolders",
+  "TaskFolders",
+  "WorktreePathKeyIndex",
+  "DeferredSlashCommandIndex",
+  "AgentFeedback",
+  "IssueTrackerAccounts",
+  "Workflows",
+  "SupersededRunAttemptIndex",
+  "LayoutCommandApprovals",
+  "WorkflowSkippedRuns",
+  "WorkflowRunIndexes",
+  "WorkflowRunTags",
+  "ForkHistoryMembership",
+  "WorkflowMailSender",
+  "WorkflowPools",
+  "WorkflowRunSubject",
+  "PeerLinkReachabilityErrors",
+  "AgentFeedbackErrorCode",
+  "WorkflowOpenedRunReceipts",
+  "WorkflowRunTagIndex",
+  "PullRequestThreadIndex",
+  "WorkflowRunReferenceLookup",
+  "ScheduledTaskPendingOutcome",
+  "ScheduledRunPromptIndex",
+  "RunRestartContinuationIndex",
+  "PendingSettleScripts",
+  "CleanMessageSearchIndex",
+  "WorkflowRunResultPreviews",
+  "DropCommandReceiptSequenceIndex",
+  "StripStoredToolOutputImageBytes",
+].map((name, index) => ({ id: 68 + index, name }));
+const federationPilotHistory = [
+  ...migrationManifest.filter(([id]) => id < 68).map(([id, name]) => ({ id, name })),
+  ...upstreamThrough133,
+  ...migrationManifest
+    .filter(([id]) => id >= 160)
+    .map(([, name], index) => ({ id: 134 + index, name })),
+];
+
 const seedPreview = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
   yield* runMigrations({ toMigrationInclusive: 52 });
@@ -216,6 +294,23 @@ describe("V2 preview upgrade", () => {
         [157, "RemoveGroupConversations"],
         [158, "RefreshLinkLabelSearchText"],
         [159, "ScheduledTaskGateScript"],
+        [160, "FeaturePluginState"],
+        [161, "FeatureDomainTransactions"],
+        [162, "FeatureFinalizationContributions"],
+        [163, "FeatureContextDeliveries"],
+        [164, "ThreadPolicyBindings"],
+        [165, "ThreadPolicyCommands"],
+        [166, "ThreadPolicyContinuations"],
+        [167, "ThreadPolicyWorkKeys"],
+        [168, "ThreadPolicyApprovals"],
+        [169, "FeatureContextHistory"],
+        [170, "FeatureTaskScheduling"],
+        [171, "FeatureDomainMigrations"],
+        [172, "ThreadRoutingCoordinators"],
+        [173, "FeatureProjectCollections"],
+        [174, "ThreadProjectEvidenceIndex"],
+        [175, "ExecutionEvidenceIndexes"],
+        [176, "ExecutionEvidenceOwners"],
       ]);
       assert.deepStrictEqual(yield* runMigrations(), []);
       assert.deepStrictEqual(yield* sql`SELECT * FROM orchestration_v2_legacy_imports`, imports);
@@ -398,6 +493,23 @@ describe("V2 preview upgrade", () => {
         [157, "RemoveGroupConversations"],
         [158, "RefreshLinkLabelSearchText"],
         [159, "ScheduledTaskGateScript"],
+        [160, "FeaturePluginState"],
+        [161, "FeatureDomainTransactions"],
+        [162, "FeatureFinalizationContributions"],
+        [163, "FeatureContextDeliveries"],
+        [164, "ThreadPolicyBindings"],
+        [165, "ThreadPolicyCommands"],
+        [166, "ThreadPolicyContinuations"],
+        [167, "ThreadPolicyWorkKeys"],
+        [168, "ThreadPolicyApprovals"],
+        [169, "FeatureContextHistory"],
+        [170, "FeatureTaskScheduling"],
+        [171, "FeatureDomainMigrations"],
+        [172, "ThreadRoutingCoordinators"],
+        [173, "FeatureProjectCollections"],
+        [174, "ThreadProjectEvidenceIndex"],
+        [175, "ExecutionEvidenceIndexes"],
+        [176, "ExecutionEvidenceOwners"],
       ]);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -506,6 +618,37 @@ describe("V2 preview upgrade", () => {
       assert.deepStrictEqual(
         yield* sql`SELECT * FROM effect_sql_migrations ORDER BY migration_id`,
         history,
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("moves a federation pilot database's plugin receipts to this build's ids", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      // Only the ledger: the reconcile rewrites it before any migration runs.
+      yield* sql`CREATE TABLE effect_sql_migrations (
+        migration_id INTEGER PRIMARY KEY, name TEXT NOT NULL, created_at TEXT
+      )`;
+      for (const { id, name } of federationPilotHistory) {
+        yield* sql`
+          INSERT INTO effect_sql_migrations (migration_id, name, created_at)
+          VALUES (${id}, ${name}, '2026-12-10 00:00:00')
+        `;
+      }
+      assert.deepStrictEqual(skippedV2Migrations(federationPilotHistory), []);
+
+      const exit = yield* Effect.exit(runMigrations({ toMigrationInclusive: 176 }));
+
+      // It gets past the history check and into the reconcile, which stops at the first migration
+      // because this database has a ledger and no schema.
+      assert.isTrue(Exit.isFailure(exit));
+      assert.notInclude(String(exit), "would skip required schema migrations");
+      const history = yield* sql<{ readonly migration_id: number; readonly name: string }>`
+        SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id
+      `;
+      assert.deepStrictEqual(
+        history.map((row) => [row.migration_id, row.name] as const),
+        federationPilotHistory.map(({ id, name }) => [id, name] as const),
       );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );

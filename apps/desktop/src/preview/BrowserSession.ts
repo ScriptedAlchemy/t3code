@@ -1,3 +1,5 @@
+import { browserHostPolicy } from "@t3tools/plugin-api/browser-host-policy";
+import * as DesktopPluginSelection from "../app/DesktopPluginSelection.ts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import type { Certificate, Session, WebContents } from "electron";
 import { app, BrowserWindow, session, systemPreferences } from "electron";
@@ -353,6 +355,7 @@ const previewHostWindow = (guest: WebContents | null): BrowserWindow | undefined
 
 /** @public */
 export const make = Effect.gen(function* BrowserSessionMake() {
+  const originPolicy = browserHostPolicy(yield* DesktopPluginSelection.selectedEnvironment);
   const crypto = yield* Digest.Digest;
   const electronApp = yield* ElectronApp.ElectronApp;
   const electronDialog = yield* ElectronDialog.ElectronDialog;
@@ -874,6 +877,16 @@ ${{ url: truncateForPrompt(url) }}`),
           };
           browserSession.setPermissionRequestHandler(
             (webContents, permission, callback, details) => {
+              if (
+                originPolicy.active &&
+                (originPolicy.denies(details?.requestingUrl) ||
+                  originPolicy.denies(
+                    details && "securityOrigin" in details ? details.securityOrigin : undefined,
+                  ))
+              ) {
+                callback(false);
+                return;
+              }
               if (permission === "openExternal") {
                 confirmOpenExternal(
                   webContents,
@@ -906,6 +919,7 @@ ${{ url: truncateForPrompt(url) }}`),
           );
           browserSession.setPermissionCheckHandler(
             (_webContents, permission, requestingOrigin, details) => {
+              if (originPolicy.denies(requestingOrigin)) return false;
               if (permission === "clipboard-read" || permission === "geolocation") {
                 return (
                   permissionDecisions[permission].get(permissionOrigin(requestingOrigin) ?? "") ===

@@ -3,6 +3,7 @@ import { clientHostEnvironmentAtom } from "~/state/clientHostEnvironment";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { filePreviewDelimiter } from "@t3tools/shared/delimitedPreview";
 import type { AssetResource, EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
+import type { UiViewScope } from "@t3tools/plugin-api/ui";
 import { formatAttachmentSize } from "@t3tools/client-runtime/state/attachments";
 import { readFilePreviewResponse } from "@t3tools/client-runtime/file-preview";
 import { settlePromise } from "@t3tools/client-runtime/state/runtime";
@@ -43,6 +44,7 @@ import { namedClipboardTarget, useCopyToClipboard } from "~/hooks/useCopyToClipb
 import { useClientSettings } from "~/hooks/useSettings";
 import { useFileContextMenu } from "~/fileContextMenu";
 import { cn } from "~/lib/utils";
+import { useQuietThreadShell } from "~/state/entities";
 
 import type { AttachPreviewFile } from "../media/mediaContent";
 import { localFileUrl } from "./archiveImageUrl";
@@ -88,7 +90,12 @@ function blobKey(blob: Blob) {
   return key;
 }
 
-export function ReadOnlySourcePreview(props: { name: string; text: string; wordWrap?: boolean }) {
+export function ReadOnlySourcePreview(props: {
+  name: string;
+  text: string;
+  wordWrap?: boolean;
+  viewScope?: UiViewScope;
+}) {
   return (
     <Suspense fallback={<FileSurfaceLoading className="p-4" />}>
       <SourcePreview {...props} />
@@ -135,6 +142,7 @@ export function AttachmentFilePreview(props: {
   actionsTarget?: HTMLElement | null | undefined;
 }) {
   const isClientHost = useAtomValue(clientHostEnvironmentAtom(props.asset?.environmentId ?? null));
+  const owningThread = useQuietThreadShell(props.threadRef ?? null);
   const isLocalFile = !!props.file || isClientHost;
   const embedded = props.actionsTarget !== undefined;
   const kind = filePreviewKind(props);
@@ -410,7 +418,16 @@ export function AttachmentFilePreview(props: {
         </ScrollArea>
       </RenderedMarkdownFind>
     ) : (
-      <ReadOnlySourcePreview name={props.name} text={content.text} wordWrap={wordWrap} />
+      <ReadOnlySourcePreview
+        name={props.name}
+        text={content.text}
+        wordWrap={wordWrap}
+        viewScope={
+          props.threadRef
+            ? { ...props.threadRef, projectId: owningThread?.projectId ?? null }
+            : { environmentId: props.asset?.environmentId ?? null }
+        }
+      />
     )
   ) : kind === "archive" || kind === "sqlite" ? (
     <BinaryFilePreview

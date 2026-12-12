@@ -276,14 +276,23 @@ export function createCdpRelayConnection(
       if (command.method === "Network.enable") extraNetworkEnabled.add(owner);
       else if (command.method === "Runtime.enable") extraRuntimeEnabled.add(owner);
     }
-    const binding = command.params?.["name"];
-    if (child === undefined && typeof binding === "string") {
-      const sessionId = command.sessionId!;
-      if (command.method === "Runtime.addBinding") {
-        const names = bindingsBySession.get(sessionId) ?? new Set();
-        bindingsBySession.set(sessionId, names.add(binding));
-      } else if (command.method === "Runtime.removeBinding") {
-        bindingsBySession.get(sessionId)?.delete(binding);
+    if (child === undefined && command.sessionId !== undefined) {
+      const session = command.sessionId;
+      const name = command.params?.["name"];
+      if (typeof name === "string" && command.method === "Runtime.addBinding") {
+        const bindings = bindingsBySession.get(session) ?? new Set<string>();
+        bindingsBySession.set(session, bindings);
+        return target
+          .send(command.method, command.params ?? {}, undefined, owner)
+          .then((result) => {
+            bindings.add(name);
+            return result;
+          });
+      }
+      if (typeof name === "string" && command.method === "Runtime.removeBinding") {
+        if (!bindingsBySession.get(session)?.delete(name)) return Promise.resolve({});
+        if ([...bindingsBySession.values()].some((bindings) => bindings.has(name)))
+          return Promise.resolve({});
       }
     }
     // Child frames/workers pause on auto-attach until resumed; only the main page can skip this command.

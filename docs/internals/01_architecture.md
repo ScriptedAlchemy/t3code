@@ -27,6 +27,54 @@ their owning server. An unavailable settings target must never fall back to anot
 **All environments** is an explicit bulk edit of currently connected servers, not a durable global
 default or sync promise.
 
+## Browser and secret provider extension boundary
+
+Browser and vault extensions share the environment ownership boundary. Record where the browser
+runs and where the vault resolves credentials. A desktop vault is never an implicit fallback for a
+remote environment. Host authentication and bootstrap keys remain available before plugin loading.
+See the [federated extension design](https://chatgpt.com/space/page_924153ab19408191a044e9794562c481)
+and [current pilot capabilities](../operations/federated-provider-pilot.md#browser-and-secret-provider-extension-boundary).
+
+Federated vault drivers extend the existing secret-provider catalog and `SecretReference`
+format. Load and validate the catalog independently of feature activation so settings can validate
+provider configuration before hydrating accounts. When a driver is disabled or unavailable, keep
+instance IDs, references and unknown configuration on the server and leave their backend assignment
+intact. Expose recognized configuration through an explicit redacted projection.
+
+Secret selection, vault unlock and permission to consume a value are separate decisions. The host
+owns approval and delivers values only to the approved field, process or transport. Ordinary
+plugin operations return metadata and receipts. An interactive approval belongs to its original
+request, authenticated grantor and execution lifetime. The broker reads the driver afresh and
+keeps the approval active through the final privileged write. The vault read leaves the thread
+command lock free for Stop. Relevant configuration changes invalidate approval even if the account
+is changed back. The settings resolver has its own refresh and cache behavior, and credential
+write and refresh flows require an explicitly declared vault capability.
+
+Browser plugins use a typed host facade and contribution points around the native and streamed
+preview, preserving guest isolation. The host retains direct access to Electron, Playwright, CDP
+and preload APIs. It derives the destination from the browser and binds
+credential use to the environment, profile, tab incarnation, frame and document, and control
+ownership. It rechecks the destination and authorization after approval or unlock and again at the
+action queue. Navigation, target replacement, revocation and stale activation invalidate pending
+use. Treat a lost fill acknowledgement as an uncertain outcome and require an explicit retry.
+Filling and submission are separate actions.
+
+Federation loads implementations into their execution process. Drivers call server services
+directly, and UI contributions call typed renderer host interfaces. Crossing to another process
+or machine uses the existing T3 transport.
+
+The browser toolbar dispatches navigation and reload through the native or streamed preview.
+Its target generation tracks the renderer surface and connection lifetime. Retained controllers
+lose access when their contribution, selected tab, connection or control ownership changes.
+Credential fill requires its own host capability and destination checks.
+
+Keep values out of plugin state, transcripts and ordinary RPC. Server Chromium and server-owned
+Electron guests require an input that Chromium masks visually and the structured snapshot redacts.
+For an Electron guest, the approved value crosses the private server–desktop pipe. Electron main
+checks the guest attachment and dispatch deadline before writing. The approved site can read the
+filled value. The broker relies on trusted native plugins. Chrome extension compatibility requires
+a proof for the exact packaged browser and extension.
+
 ## Durable intent and side effects
 
 Orchestration state is decided as events, and persisted projections are the source of truth once

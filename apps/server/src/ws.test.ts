@@ -194,6 +194,8 @@ import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as FeedbackStore from "./feedback/FeedbackStore.ts";
 import * as GuestShareService from "./guest/GuestShareService.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
+import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
+import * as DomainCommit from "./plugins/DomainCommit.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerSelfUpdate from "./cloud/selfUpdate.ts";
@@ -1620,7 +1622,17 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(CodeIntelligence.CodeIntelligence)({}),
   Layer.mock(FileHistory.FileHistory)({}),
   Layer.mock(BuiltInDrivers.SourceControlDrivers)({ kinds: [], loaded: () => [] }),
+  Layer.mock(DomainCommit.DomainCommit)({}),
   Layer.mock(DocumentText.DocumentText)({}),
+  Layer.succeed(FeatureRuntime.FeatureRuntime, {
+    catalog: [],
+    distributionThreadPolicyDefault: undefined,
+    tools: [],
+    invoke: () => Effect.die("Unexpected feature operation in this test."),
+    invokeTool: () => Effect.die("Unexpected feature tool in this test."),
+    invokeCommandTool: () => Effect.die("Unexpected feature command tool in this test."),
+    subscribe: () => Stream.die("Unexpected feature subscription in this test."),
+  }),
   Layer.mock(ServerSecretStore.ServerSecretStore)({}),
   Layer.mock(SecretCheck.SecretCheck)({}),
   Layer.mock(WorkspacePaths.WorkspacePaths)({}),

@@ -27,14 +27,16 @@ import {
   TextGeneratorRequestError,
 } from "./textGeneratorDrivers.ts";
 
+/** Instructions captured with the selected generator configuration for this request. */
+export type ConfiguredRunner = TextGenerationOperations.Runner & {
+  readonly featureInstructions?: string;
+};
 /** Text generators configured in settings: model APIs that generate text but cannot run agents. */
 export class TextGenerators extends Context.Service<
   TextGenerators,
   {
     /** The runner for a text generator id, or undefined when the id names no text generator. */
-    readonly runner: (
-      id: ProviderInstanceId,
-    ) => Effect.Effect<TextGenerationOperations.Runner | undefined>;
+    readonly runner: (id: ProviderInstanceId) => Effect.Effect<ConfiguredRunner | undefined>;
     readonly listModels: (
       input: ListTextGeneratorModelsInput,
     ) => Effect.Effect<ListTextGeneratorModelsResult, TextGeneratorError>;
@@ -94,7 +96,14 @@ export const make = Effect.gen(function* () {
       const label = generatorLabel(config);
       return connect(config).pipe(
         Effect.flatMap((connection) =>
-          driver.generate(connection, request.modelSelection.model, request.prompt),
+          driver.generate(
+            connection,
+            request.modelSelection.model,
+            request.prompt,
+            request.maxOutputTokens === undefined
+              ? {}
+              : { maxOutputTokens: request.maxOutputTokens },
+          ),
         ),
         Effect.provideService(HttpClient.HttpClient, http),
         Effect.mapError(
@@ -123,7 +132,10 @@ export const make = Effect.gen(function* () {
           }),
         )) satisfies TextGenerationOperations.Runner;
     }
-    return runnerFor(config);
+    const selected = TextGenerationOperations.withoutInvestigation(label, runnerFor(config));
+    return config.featureInstructions
+      ? Object.assign(selected, { featureInstructions: config.featureInstructions })
+      : selected;
   });
 
   const listModels = Effect.fn("TextGenerators.listModels")(

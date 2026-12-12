@@ -1,22 +1,31 @@
-import { CommandId, type ModelSelection, type RunId, type ThreadId } from "@t3tools/contracts";
+import {
+  CommandId,
+  type RunId,
+  type ModelSelection,
+  type ThreadId,
+  type ThreadPolicyHistoryInput,
+  type ThreadPolicyState,
+} from "@t3tools/contracts";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, type AtomRegistry } from "effect/reactivity";
+import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
 import {
-  ORCHESTRATION_V2_WS_METHODS,
   WS_METHODS,
+  ORCHESTRATION_V2_WS_METHODS,
   type EnvironmentId,
   type OrchestrationV2ShellSnapshot,
   type OrchestrationV2ThreadShell,
 } from "@t3tools/contracts";
 
+import type { EnvironmentRpcFailure, EnvironmentRpcUnavailableError } from "../rpc/client.ts";
 import { createOptimisticThreadLifecycle } from "./threadLifecycle.ts";
 import {
   type EnvironmentShellState,
   type EnvironmentShellStatus,
   shellCommandHistoryInvalidated,
 } from "./shell.ts";
+import { createThreadPolicyRecovery } from "./threadPolicyRecovery.ts";
 import { createThreadTriageOutbox } from "./threadTriageOutbox.ts";
 import * as DateTime from "effect/DateTime";
 
@@ -24,11 +33,15 @@ import {
   type AtomCommand,
   createAtomCommandScheduler,
   createEnvironmentCommand,
+  createEnvironmentQueryAtomFamily,
   createEnvironmentRpcCommand,
+  withAuthorizedEnvironmentRpc,
   environmentConnectionAtom,
 } from "./runtime.ts";
 import { waitForTitleRegenerationOutcome } from "./threadTitleRegeneration.ts";
 import {
+  type CreateThreadInput,
+  type StartThreadTurnInput,
   type InterruptThreadTurnInput,
   type UpdateThreadMetadataInput,
   archiveThread,
@@ -36,6 +49,8 @@ import {
   resolveGuestMessage,
   cancelQueuedRun,
   createThread,
+  rebindThreadPolicy,
+  readThreadPolicy,
   deleteThread,
   editQueuedRun,
   interruptThreadTurn,
@@ -274,9 +289,40 @@ export function createThreadEnvironmentAtoms<R, E>(
 
     create: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:create",
-      execute: createThread,
+      execute: (input: CreateThreadInput, registry, environmentId) =>
+        input.policySelection === undefined
+          ? createThread(input)
+          : createThread(input).pipe(
+              withAuthorizedEnvironmentRpc(
+                runtime,
+                registry,
+                environmentId,
+                ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+                { type: "thread.create", policySelection: input.policySelection },
+              ),
+            ),
       scheduler,
       concurrency,
+    }),
+    rebindPolicy: createEnvironmentRpcCommand(runtime, {
+      tag: ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+      label: "environment-data:commands:thread:rebind-policy",
+      execute: rebindThreadPolicy,
+      scheduler,
+      concurrency,
+    }),
+    readPolicy: createEnvironmentRpcCommand(runtime, {
+      tag: ORCHESTRATION_V2_WS_METHODS.getThreadPolicy,
+      label: "environment-data:commands:thread:read-policy",
+      execute: readThreadPolicy,
+    }),
+    recoverPolicy: createEnvironmentRpcCommand(runtime, {
+      tag: ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy,
+      label: "environment-data:commands:thread:recover-policy",
+    }),
+    recoverPolicyReceipt: createEnvironmentRpcCommand(runtime, {
+      tag: ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicy,
+      label: "environment-data:commands:thread:recover-policy-receipt",
     }),
     delete: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:delete",
@@ -445,7 +491,18 @@ export function createThreadEnvironmentAtoms<R, E>(
     }),
     startTurn: createEnvironmentCommand(runtime, {
       label: "environment-data:commands:thread:start-turn",
-      execute: startThreadTurn,
+      execute: (input: StartThreadTurnInput, registry, environmentId) =>
+        input.bootstrap?.createThread?.policySelection === undefined
+          ? startThreadTurn(input)
+          : startThreadTurn(input).pipe(
+              withAuthorizedEnvironmentRpc(
+                runtime,
+                registry,
+                environmentId,
+                ORCHESTRATION_V2_WS_METHODS.launchThread,
+                { policySelection: input.bootstrap.createThread.policySelection },
+              ),
+            ),
       scheduler,
       concurrency,
     }),
@@ -619,6 +676,55 @@ export function createThreadEnvironmentAtoms<R, E>(
       tag: ORCHESTRATION_V2_WS_METHODS.getThreadFamily,
     }),
   });
+  // The server resolves the thread's binding against its loaded plugins, so this is the
+  // one place a client learns that sends will be refused until the policy is rebound.
+  const policyStateAtom = createEnvironmentQueryAtomFamily<
+    R,
+    E,
+    ThreadPolicyHistoryInput,
+    ThreadPolicyState,
+    | EnvironmentRpcFailure<typeof ORCHESTRATION_V2_WS_METHODS.getThreadPolicy>
+    | EnvironmentRpcUnavailableError
+  >(runtime, {
+    label: "environment-data:queries:thread:policy-state",
+    // A guarded read: the session's scopes are checked against the registry before the request.
+    execute: Effect.fn("ThreadCommands.readPolicyState")(function* (input) {
+      const registry = yield* AtomRegistry.AtomRegistry;
+      const environmentId = yield* EnvironmentSupervisor.EnvironmentSupervisor.pipe(
+        Effect.map((supervisor) => supervisor.target.environmentId),
+      );
+      return yield* withAuthorizedEnvironmentRpc(
+        runtime,
+        registry,
+        environmentId,
+        ORCHESTRATION_V2_WS_METHODS.getThreadPolicy,
+        input,
+      )(readThreadPolicy(input));
+    }),
+    staleTimeMs: 30_000,
+  });
+  const policyRecovery = createThreadPolicyRecovery({
+    runtime,
+    send: (registry, request) =>
+      commands.recoverPolicy.run(registry, {
+        environmentId: request.scope.environmentId,
+        input: request,
+      }),
+    lookup: (registry, request) =>
+      commands.recoverPolicyReceipt.run(registry, {
+        environmentId: request.scope.environmentId,
+        input: request,
+      }),
+    onSettled: (registry, request) =>
+      Effect.sync(() =>
+        registry.refresh(
+          policyStateAtom({
+            environmentId: request.scope.environmentId,
+            input: { threadId: request.scope.threadId },
+          }),
+        ),
+      ),
+  });
   const optimistic = createOptimisticThreadLifecycle(triage.snapshotAtom, commandHistoryAtom);
   const settle = optimistic.wrap(commands.settle, (thread, _input, now, accepted) =>
     applySettle(thread, now, accepted),
@@ -668,6 +774,8 @@ export function createThreadEnvironmentAtoms<R, E>(
     snapshotAtom: optimistic.snapshotAtom,
     pendingThreadIdsAtom: optimistic.pendingThreadIdsAtom,
     pendingSyncAtom: triage.pendingSyncAtom,
+    policyRecovery,
+    policyStateAtom,
     // Queued inside the optimistic update, so it stays shown until the queued entry replaces it.
     settle: optimistic.wrap(
       triage.queueWhenOffline(commands.settle, () => ({ type: "settle" as const })),

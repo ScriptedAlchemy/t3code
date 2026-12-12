@@ -32,6 +32,7 @@ const OpenCodeTextGenerationOperation = Schema.Literals([
   "generateTranscriptionPostProcessing",
   "checkFactStanding",
   "curateProjectMemory",
+  "generateFeature",
 ]);
 
 const openCodeTextGenerationErrorContext = {
@@ -203,18 +204,22 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
   const runOpenCodeJson = Effect.fn("runOpenCodeJson")(function* <S extends Schema.Top>(
     input: TextGenerationOperations.Request<S>,
   ) {
-    const blindEvaluation = input.operation === "generateModelEvaluation";
+    const { operation } = input;
+    if (operation === "generateFeature") {
+      return yield* new TextGenerationError({
+        operation,
+        detail: "Feature generation requires a configured API text generator.",
+      });
+    }
+    const blindEvaluation = operation === "generateModelEvaluation";
     // The standing check gets the evaluator's isolation, without its exact-model checks.
     const blind =
       blindEvaluation ||
       input.operation === "checkFactStanding" ||
       input.operation === "curateProjectMemory";
-    const isolated = BlindEvaluation.runsIsolated(input.operation);
+    const isolated = BlindEvaluation.runsIsolated(operation);
     if (isolated && input.operation !== "checkFactStanding") {
-      yield* BlindEvaluation.validateBlindEvaluationSelection(
-        input.modelSelection,
-        input.operation,
-      );
+      yield* BlindEvaluation.validateBlindEvaluationSelection(input.modelSelection, operation);
     }
     const parsedModel = OpenCodeRuntime.parseOpenCodeModelSlug(input.modelSelection.model);
     if (!parsedModel) {
@@ -431,7 +436,7 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
     const isolatedOutput = Effect.gen(function* () {
       const { environment, directory } = yield* BlindEvaluation.makeIsolatedGenerationEnvironment({
         generation: "v1",
-        operation: input.operation,
+        operation,
         directory: processDirectory,
         environment: processEnvironment,
       });

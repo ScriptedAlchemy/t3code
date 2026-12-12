@@ -5,6 +5,7 @@ import { FetchHttpClient } from "effect/http";
 import * as FeatureFlags from "@t3tools/shared/FeatureFlags";
 import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SessionStore from "../auth/SessionStore.ts";
 import * as PeerLinks from "../peer/PeerLinks.ts";
 import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
 import * as ProcessRunner from "../processRunner.ts";
@@ -201,6 +202,13 @@ const layerSourceControlProviderRegistryTest = SourceControlProviderRegistry.lay
 );
 
 const layerPlatformTest = Layer.mergeAll(
+  Layer.mock(SessionStore.SessionStore)({
+    cookieName: "t3_session",
+    legacyCookieName: undefined,
+  }),
+  Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+    getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:runtime-layer-test")),
+  }),
   layerTestIntelligence,
   disabledLayer,
   Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({
@@ -1906,17 +1914,6 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         effectTypes: ["provider-turn.start"],
         reason: "provider start not under test",
       });
-      const queuedRunStarted = yield* orchestrator.streamDomainEvents.pipe(
-        Stream.filter(
-          (event) =>
-            event.type === "run.updated" &&
-            event.payload.id === queuedRun.id &&
-            event.payload.status !== "queued",
-        ),
-        Stream.take(1),
-        Stream.runDrain,
-        Effect.forkScoped,
-      );
       const captureEffectId = `effect:checkpoint.capture:${run.id}`;
       // The run-end reaction must see the capture in flight before it fails.
       const captureSeenInFlight = yield* Deferred.make<void>();
@@ -1973,10 +1970,20 @@ it.layer(layerTest)("OrchestrationV2LayerLive", (it) => {
         "queued",
       );
 
+      const afterSequence = yield* eventSink.latestSequence();
       assert.isTrue(
         yield* outbox.fail({ effectId: captureEffectId, workerId, error: "checkpoint not saved" }),
       );
-      yield* Fiber.join(queuedRunStarted);
+      yield* eventSink.stream({ threadId, afterSequence, eventType: "run.updated" }).pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "run.updated" &&
+            event.payload.id === queuedRun.id &&
+            event.payload.status !== "queued",
+        ),
+        Stream.take(1),
+        Stream.runDrain,
+      );
     }),
   );
 

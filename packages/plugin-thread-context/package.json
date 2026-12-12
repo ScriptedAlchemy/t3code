@@ -1,0 +1,137 @@
+{
+  "name": "@t3tools/plugin-thread-context",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./thread-continuation-metadata": {
+      "types": "./src/threadContinuationMetadata.ts",
+      "import": "./src/threadContinuationMetadata.ts"
+    },
+    "./thread-continuation-server": {
+      "types": "./src/threadContinuationServer.ts",
+      "import": "./src/threadContinuationServer.ts"
+    },
+    "./thread-routing-metadata": {
+      "types": "./src/threadRoutingMetadata.ts",
+      "import": "./src/threadRoutingMetadata.ts"
+    },
+    "./thread-routing-server": {
+      "types": "./src/threadRoutingServer.ts",
+      "import": "./src/threadRoutingServer.ts"
+    },
+    "./thread-policy-metadata": {
+      "types": "./src/threadPolicyMetadata.ts",
+      "import": "./src/threadPolicyMetadata.ts"
+    },
+    "./thread-policy-server": {
+      "types": "./src/threadPolicyServer.ts",
+      "import": "./src/threadPolicyServer.ts"
+    },
+    "./release": {
+      "types": "./src/release.ts",
+      "import": "./src/release.ts"
+    },
+    "./operation": {
+      "types": "./src/operation.ts",
+      "import": "./src/operation.ts"
+    },
+    "./server": {
+      "types": "./src/server.ts",
+      "import": "./src/server.ts"
+    },
+    "./client": {
+      "types": "./src/client.tsx",
+      "import": "./src/client.tsx"
+    },
+    "./transaction-metadata": {
+      "types": "./src/transactionMetadata.ts",
+      "import": "./src/transactionMetadata.ts"
+    },
+    "./transaction-server": {
+      "types": "./src/transactionServer.ts",
+      "import": "./src/transactionServer.ts"
+    },
+    "./scoring-metadata": {
+      "types": "./src/scoringMetadata.ts",
+      "import": "./src/scoringMetadata.ts"
+    },
+    "./scoring-server": {
+      "types": "./src/scoringServer.ts",
+      "import": "./src/scoringServer.ts"
+    },
+    "./context-notes-metadata": {
+      "types": "./src/contextNotesMetadata.ts",
+      "import": "./src/contextNotesMetadata.ts"
+    },
+    "./context-notes-server": {
+      "types": "./src/contextNotesServer.ts",
+      "import": "./src/contextNotesServer.ts"
+    },
+    "./context-policy-metadata": {
+      "types": "./src/contextPolicyMetadata.ts",
+      "import": "./src/contextPolicyMetadata.ts"
+    },
+    "./context-policy-server": {
+      "types": "./src/contextPolicyServer.ts",
+      "import": "./src/contextPolicyServer.ts"
+    },
+    "./service-metadata": {
+      "types": "./src/serviceMetadata.ts",
+      "import": "./src/serviceMetadata.ts"
+    },
+    "./service-provider-server": {
+      "types": "./src/serviceProviderServer.ts",
+      "import": "./src/serviceProviderServer.ts"
+    },
+    "./service-consumer-server": {
+      "types": "./src/serviceConsumerServer.ts",
+      "import": "./src/serviceConsumerServer.ts"
+    },
+    "./web-service-metadata": {
+      "types": "./src/webServiceMetadata.ts",
+      "import": "./src/webServiceMetadata.ts"
+    },
+    "./web-service-provider": {
+      "types": "./src/webServiceProvider.ts",
+      "import": "./src/webServiceProvider.ts"
+    },
+    "./web-service-consumer": {
+      "types": "./src/webServiceConsumer.tsx",
+      "import": "./src/webServiceConsumer.tsx"
+    },
+    "./preview-metadata": {
+      "types": "./src/previewMetadata.ts",
+      "import": "./src/previewMetadata.ts"
+    },
+    "./preview-server": {
+      "types": "./src/previewServer.ts",
+      "import": "./src/previewServer.ts"
+    },
+    "./project-worker-metadata": {
+      "types": "./src/projectWorkerMetadata.ts",
+      "import": "./src/projectWorkerMetadata.ts"
+    },
+    "./project-worker-server": {
+      "types": "./src/projectWorkerServer.ts",
+      "import": "./src/projectWorkerServer.ts"
+    }
+  },
+  "scripts": {
+    "build:federation": "rslib build --config rslib.node.config.ts && rslib build --config rslib.web.config.ts && rslib build --config rslib.transaction-node.config.ts && rslib build --config rslib.transaction-web.config.ts && rslib build --config rslib.scoring-node.config.ts && rslib build --config rslib.scoring-web.config.ts && rslib build --config rslib.context-notes-node.config.ts && rslib build --config rslib.context-policy-node.config.ts && rslib build --config rslib.thread-policy-node.config.ts && rslib build --config rslib.thread-policy-web.config.ts && rslib build --config rslib.thread-routing-node.config.ts && rslib build --config rslib.thread-continuation-node.config.ts && rslib build --config rslib.service-provider-node.config.ts && rslib build --config rslib.service-consumer-node.config.ts && rslib build --config rslib.web-service-provider.config.ts && rslib build --config rslib.web-service-consumer.config.ts && rslib build --config rslib.preview-node.config.ts && rslib build --config rslib.project-worker-node.config.ts",
+    "serve:federation": "node scripts/serve-federation.ts"
+  },
+  "dependencies": {
+    "@effect/platform-node": "catalog:",
+    "@t3tools/contracts": "workspace:*",
+    "@t3tools/plugin-api": "workspace:*",
+    "effect": "catalog:",
+    "react": "catalog:"
+  },
+  "devDependencies": {
+    "@module-federation/rsbuild-plugin": "2.9.4",
+    "@rslib/core": "1.1.0",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

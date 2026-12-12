@@ -1,3 +1,4 @@
+import { usageProviderColor } from "@t3tools/shared/usageProviders";
 import { Chart, Host, type ChartDataPoint } from "@expo/ui/swift-ui";
 import { frame } from "@expo/ui/swift-ui/modifiers";
 
@@ -20,7 +21,7 @@ export function UsageDailyChart({ days, daily, metric, height }: UsageDailyChart
     day.values.map((entry) => ({
       x: day.day,
       y: entry.value,
-      color: colors[entry.provider],
+      color: usageProviderColor(entry.provider, colors),
     })),
   );
 

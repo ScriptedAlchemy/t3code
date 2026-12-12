@@ -7,9 +7,22 @@ import { SecretSourceInput } from "./SecretSourceInput";
 
 const personal = SecretProviderId.make("personal");
 const work = SecretProviderId.make("work");
+// A source carries its definition's placeholder and rejection text, as configuredSecretSources builds it.
 const sources = [
-  { id: personal, kind: SecretProviderKind.make("one_password"), label: "Personal" },
-  { id: work, kind: SecretProviderKind.make("one_password"), label: "Work" },
+  {
+    id: personal,
+    kind: SecretProviderKind.make("one_password"),
+    label: "Personal",
+    referencePlaceholder: "op://vault/item/field",
+    invalidReferenceMessage: "Use a 1Password reference like op://vault/item/field.",
+  },
+  {
+    id: work,
+    kind: SecretProviderKind.make("one_password"),
+    label: "Work",
+    referencePlaceholder: "op://vault/item/field",
+    invalidReferenceMessage: "Use a 1Password reference like op://vault/item/field.",
+  },
 ];
 
 const reference = (screen: Screen) => screen.getByRole("textbox", { name: "API key reference" });

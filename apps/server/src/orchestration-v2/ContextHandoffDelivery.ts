@@ -278,6 +278,34 @@ export function formatHistoricalSummary(text: string): string {
   ].join("\n");
 }
 
+// Preserve raw forward-compatible payloads and their order without schema transformations.
+const encodeMessageFingerprint = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
+export const contextMessageFingerprint = Effect.fn("orchestrationV2.contextMessageFingerprint")(
+  (
+    message: Pick<
+      OrchestrationV2ConversationMessage,
+      | "context"
+      | "attachments"
+      | "delegatedCompletion"
+      | "createdBy"
+      | "creationSource"
+      | "scheduledTaskId"
+      | "senderThreadId"
+      | "linkedSender"
+    >,
+  ) =>
+    encodeMessageFingerprint([
+      message.context ?? null,
+      message.attachments,
+      message.delegatedCompletion ?? null,
+      message.createdBy,
+      message.creationSource,
+      message.scheduledTaskId ?? null,
+      message.senderThreadId ?? null,
+      message.linkedSender ?? null,
+    ]),
+);
+
 /** Persist around injection; ambiguous delivery requires a fresh native thread. Call unsent if refused before prompt consumption. */
 export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextHandoffs")(
   function* <
@@ -329,6 +357,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       delivered: Effect.void,
       unsent: Effect.void,
       uncoveredItems: 0,
+      consumedBytes: 0,
       inlineHandoffs: [] as ReadonlyArray<OrchestrationV2ContextHandoff>,
     };
     const nativeThreadId = input.providerThread.nativeThreadRef?.nativeId ?? undefined;
@@ -383,6 +412,12 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
       .filter((handoff) => handoff.history === undefined)
       .map((handoff) => quoteSlashCommands(formatHistoricalSummary(handoff.summaryText)))
       .join("\n\n");
+    // A transition replaced the native history with this summary; dropping it would lose context.
+    if (
+      pending.some((handoff) => handoff.sessionTransition !== undefined) &&
+      historyCost([], `${coverage}\n${oldContext}`) + 512 > budget
+    )
+      return yield* new ContextHandoffBudgetError();
     const fullCoverage =
       oldContext && historyCost([], `${coverage}\n${oldContext}`) + 512 <= budget
         ? `${coverage}\n${oldContext}`
@@ -633,6 +668,7 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
         yield* input.onDelivered?.(selected.messages, summaryFactIds) ?? Effect.void;
         return {
           context: "",
+          consumedBytes: historyCost(selected.messages, context),
           messages: selected.messages,
           summaryFactIds,
           revalidate: Effect.void,
@@ -653,6 +689,10 @@ export const deliverContextHandoffs = Effect.fn("orchestrationV2.deliverContextH
     return {
       uncoveredItems,
       context: renderHistory(selected.messages, context),
+      consumedBytes: Math.max(
+        historyCost(selected.messages, context),
+        Buffer.byteLength(renderHistory(selected.messages, context)),
+      ),
       messages: selected.messages,
       summaryFactIds,
       revalidate: revalidate(),

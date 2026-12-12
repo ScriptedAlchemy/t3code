@@ -115,7 +115,9 @@ import { sourceControlDefinitions } from "./sourceControl/sourceControlDefinitio
 import * as TextGeneration from "./textGeneration/TextGeneration.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as SecretResolver from "./secrets/SecretResolver.ts";
+import * as SecretProviderCatalog from "./secrets/SecretProviderCatalog.ts";
 import * as ProviderInstanceRegistryHydration from "./provider/ProviderInstanceRegistryHydration.ts";
+import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
 import * as ProviderHostPathWatcher from "./provider/ProviderHostPathWatcher.ts";
 import * as ProjectSettingsOverrideSweep from "./provider/ProjectSettingsOverrideSweep.ts";
 import * as RetiredInference from "./retiredInference.ts";
@@ -272,6 +274,13 @@ import * as RuntimeLayer from "./orchestration-v2/runtimeLayer.ts";
 import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as WorkflowForge from "./workflows/WorkflowForge.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
+import * as FeaturePreviewHttp from "./plugins/FeaturePreviewHttp.ts";
+import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
+import * as DomainStore from "./plugins/DomainStore.ts";
+import * as FeatureSubscriptions from "./plugins/FeatureSubscriptions.ts";
+import * as FeatureResources from "./plugins/FeatureResources.ts";
+import * as ArtifactStore from "./plugins/ArtifactStore.ts";
+import * as BrowserCredentialTargets from "./preview/BrowserCredentialTargets.ts";
 import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as ToolSearch from "./orchestration-v2/ToolSearch.ts";
 import * as PendingSettleScripts from "./orchestration-v2/PendingSettleScripts.ts";
@@ -338,6 +347,7 @@ const layerProviderEventLoggers = Layer.effect(
 const layerPtyAdapter = NodePtyAdapter.layer;
 
 const layerServerSettings = ServerSettings.layer.pipe(
+  Layer.provideMerge(SecretProviderCatalog.layer),
   Layer.provide(ServerSecretStore.layer),
   Layer.provideMerge(ManagedPolicy.layer),
   Layer.provideMerge(SqlitePersistence.layerConfig),
@@ -472,6 +482,7 @@ const layerHttpServer = Layer.unwrap(
 );
 
 const layerPlatformServices = DocumentText.layer.pipe(
+  Layer.provideMerge(ArtifactStore.layer),
   Layer.provideMerge(ProcessLauncher.layerServer),
   Layer.provideMerge(
     Layer.mergeAll(NodeServices.layer, NodeCrypto.layer, layerSpawner, layerFileSystem),
@@ -601,8 +612,13 @@ const layerPortScanner = PortScanner.layer.pipe(
   Layer.provide(layerBackground),
 );
 
-const layerTerminal = TerminalManager.layer(
-  ProviderInstanceRegistryHydration.deriveProviderInstanceConfigMap,
+const layerTerminal = Layer.unwrap(
+  Effect.gen(function* () {
+    const { drivers } = yield* ProviderDriverCatalog.ProviderDriverCatalog;
+    return TerminalManager.layer((settings) =>
+      ProviderInstanceRegistryHydration.deriveProviderInstanceConfigMap(settings, drivers),
+    );
+  }),
 ).pipe(
   Layer.provide(layerPtyAdapter),
   Layer.provide(layerPortScanner),
@@ -817,6 +833,25 @@ const layerServerRestart = Layer.effect(
 );
 
 const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
+  FeatureRuntime.layerWithDomains.pipe(
+    Layer.provide(
+      Layer.mergeAll(
+        ProjectionStoreV2.layer,
+        RuntimeLayer.layerFeatureDomainRegistries,
+        RuntimeLayer.layerFeatureFinalizations,
+        RuntimeLayer.layerFeatureContextRegistry,
+        RuntimeLayer.layerFeaturePreviews,
+        RuntimeLayer.layerFeatureEvidence.pipe(Layer.provide(layerPullRequestService)),
+        RuntimeLayer.layerFeatureProjectWorkers,
+        RuntimeLayer.layerThreadPolicyRegistry,
+        RuntimeLayer.layerThreadPolicyContinuations,
+        RuntimeLayer.layerFeatureContextDeliveries,
+        DomainStore.layer,
+        FeatureSubscriptions.layer.pipe(Layer.provide(DomainStore.layer)),
+        FeatureResources.layer,
+      ),
+    ),
+  ),
   AgentAwarenessRelay.layer,
   ProviderHostPathWatcher.layer.pipe(Layer.provide(layerDesktopTelemetryReceiver)),
   HeldHooksWaker.layer,
@@ -951,6 +986,8 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   );
 
 const layerRuntimeCoreDependencies = layerRuntimeCoreDependenciesBase.pipe(
+  Layer.provideMerge(BrowserCredentialTargets.layer),
+  Layer.provideMerge(RuntimeLayer.layerFeaturePreviews),
   Layer.provideMerge(layerPtyAdapter),
   Layer.provideMerge(AcpRegistrySupport.layerFromHost.pipe(Layer.provide(ProviderHostLive.layer))),
   Layer.provideMerge(
@@ -1010,6 +1047,7 @@ const layerCodeIntelligence = Layer.mergeAll(
 const layerRuntimeDependencies = layerRuntimeCoreDependencies.pipe(
   Layer.provideMerge(layerCodeIntelligence),
   Layer.provideMerge(layerUsage),
+  Layer.provideMerge(ProviderDriverCatalog.layer),
   Layer.provideMerge(layerBackground),
   // The same layer the event sink uses; memoized, subscriptions and batch ranking share it.
   Layer.provideMerge(ThreadViewers.layer),
@@ -1061,6 +1099,7 @@ const layerMakeRoutes = Layer.mergeAll(
     LinkThreadHttp.layer,
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
+    FeaturePreviewHttp.layer,
     PreviewTunnel.routeLayer,
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer,

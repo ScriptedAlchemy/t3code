@@ -118,6 +118,49 @@ describe("CDP relay", () => {
     ]);
   });
 
+  it("routes binding notifications to the page session that registered each name", async () => {
+    const written: Array<Record<string, unknown>> = [];
+    const relay = makeRelay(makeTarget(vi.fn(async () => ({}))), (raw) =>
+      written.push(JSON.parse(raw)),
+    );
+    relay.receive(JSON.stringify({ id: 1, method: "Target.setAutoAttach" }));
+    relay.receive(
+      JSON.stringify({
+        id: 2,
+        method: "Target.attachToTarget",
+        params: { targetId: "GUEST-TARGET" },
+      }),
+    );
+    await settle();
+    const reply = written.find((item) => item["id"] === 2)?.["result"] as { sessionId: string };
+    const extra = reply.sessionId;
+    for (const [sessionId, name] of [
+      ["t3-preview-page", "host"],
+      [extra, "field"],
+    ]) {
+      relay.receive(
+        JSON.stringify({ id: 3, method: "Runtime.addBinding", params: { name }, sessionId }),
+      );
+    }
+    await settle();
+    written.length = 0;
+    relay.event("Runtime.bindingCalled", { name: "field" }, undefined);
+    relay.event("Runtime.bindingCalled", { name: "host" }, undefined);
+    expect(written.map((message) => message["sessionId"])).toEqual([extra, "t3-preview-page"]);
+    relay.receive(
+      JSON.stringify({
+        id: 4,
+        method: "Runtime.removeBinding",
+        params: { name: "field" },
+        sessionId: extra,
+      }),
+    );
+    await settle();
+    written.length = 0;
+    relay.event("Runtime.bindingCalled", { name: "field" }, undefined);
+    expect(written).toEqual([]);
+  });
+
   it("delivers page events after the frame-tree snapshot only once Playwright has its reply", async () => {
     let answerFrameTree = () => {};
     let relay: CdpRelayConnection | undefined;

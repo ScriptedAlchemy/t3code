@@ -40,14 +40,16 @@ export const TranscriptionPostProcessingOutput = Schema.Struct({ transcription: 
 const TRANSCRIPTION_JSON_REPLY_INSTRUCTION =
   'Return only a JSON object with a single "transcription" string containing the cleaned transcript. This response format overrides any output-format instructions above. Do not include Markdown fences or commentary.';
 
-export type Operation = TextGenerationOperation;
+export type Operation = TextGenerationOperation | "generateFeature";
 
-export interface Request<S extends Schema.Top> {
-  readonly operation: Operation;
+export interface Request<S extends Schema.Top, Op extends Operation = Operation> {
+  readonly operation: Op;
   readonly cwd: string;
   readonly prompt: string;
   readonly outputSchema: S;
   readonly modelSelection: ModelSelection;
+  /** A completion budget for isolated API generation; feature callers never fall back to agent turns. */
+  readonly maxOutputTokens?: number;
   readonly attachments?: ReadonlyArray<ChatAttachment> | undefined;
   /** Bounds the model's answer; a runner that times it itself excludes its provider's startup. */
   readonly responseTimeout?: `${number} ${Duration.Unit}` | undefined;
@@ -69,8 +71,8 @@ const investigationUnsupported = (operation: Operation, provider: string) =>
     detail: `${provider} cannot investigate a checkout read-only. Choose another review guide model, or source control writer model when none is set.`,
   });
 
-export type Runner = <S extends Schema.Top>(
-  request: Request<S>,
+export type Runner<Op extends Operation = Operation> = <S extends Schema.Top>(
+  request: Request<S, Op>,
 ) => Effect.Effect<S["Type"], TextGenerationError, S["DecodingServices"]>;
 
 export const withoutInvestigation =
@@ -139,7 +141,7 @@ const generatedThreadTitle = (raw: string) => {
 
 export function fromRunner(
   name: string,
-  runner: Runner,
+  runner: Runner<TextGenerationOperation>,
   options: {
     readonly supportsInvestigation: boolean;
     readonly supportsBlindEvaluation?: boolean;
@@ -148,7 +150,7 @@ export function fromRunner(
     readonly timesResponse?: boolean;
   } = { supportsInvestigation: false },
 ): ProviderTextGenerationRuntime {
-  const run: Runner = options.timesResponse
+  const run: Runner<TextGenerationOperation> = options.timesResponse
     ? runner
     : (request) => runner(request).pipe(timeoutResponse(request));
 

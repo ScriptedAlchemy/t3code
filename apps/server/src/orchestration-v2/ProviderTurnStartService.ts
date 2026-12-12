@@ -32,6 +32,8 @@ import {
   RunAttemptId,
   NodeId,
   ThreadId,
+  threadPolicyBindingOf,
+  ThreadPolicyBinding,
 } from "@t3tools/contracts";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -87,6 +89,7 @@ import {
   handoffTokenCapConfig,
   handoffBudget,
   handoffBudgetAssumptions,
+  attachmentTokenAllowance,
   historyCost,
   contextUsageForHandoff,
   historicalMessage,
@@ -98,6 +101,7 @@ import { resolveProjectSettings } from "@t3tools/shared/projectSettings";
 import { contextRestartDue, contextRestartRefusal } from "./ContextRestart.ts";
 import {
   ContextHandoffEvidenceChangedError,
+  contextMessageFingerprint,
   deliverContextHandoffs,
   formatHistoricalSummary,
   isSlashCommandMessage,
@@ -113,6 +117,8 @@ import {
   messageProvenance,
 } from "@t3tools/provider-core/server/messageProvenance";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
+import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import { unsentManualContinuationSource } from "@t3tools/shared/orchestrationV2ManualContinuation";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import {
@@ -152,6 +158,9 @@ class WorktreeSetupScriptFailedError extends Schema.TaggedError<WorktreeSetupScr
     return `Setup script exited with ${this.exitCode ?? "no exit code"} in '${this.worktreePath}'.`;
   }
 }
+
+const sameThreadPolicyBinding = Schema.toEquivalence(ThreadPolicyBinding);
+const isThreadPolicyResolutionError = Schema.is(ThreadPolicyRegistry.ThreadPolicyResolutionError);
 
 /** Runs that ended without completing: their provider turn may still project as running. */
 const NON_COMPLETING_TERMINAL_RUN_STATUSES: ReadonlySet<OrchestrationV2Run["status"]> = new Set([
@@ -328,6 +337,7 @@ const PROMPT_REFUSAL_TAGS = [
 ] as const;
 
 const refusedBeforePrompt = (error: unknown): boolean =>
+  isThreadPolicyResolutionError(error) ||
   PROMPT_REFUSAL_TAGS.some((tag) => Predicate.isTagged(error, tag)) ||
   (isProviderAdapterTurnStartError(error) && error.refusedBeforePrompt === true) ||
   (isProviderAdapterProtocolError(error) &&
@@ -512,6 +522,8 @@ export const layer: Layer.Layer<
       refreshHistoricalMessageSources(messages).pipe(
         Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
       );
+    const featureContext = yield* Effect.serviceOption(ContextCoordinator.ContextCoordinator);
+    const threadPolicies = yield* Effect.serviceOption(ThreadPolicyRegistry.ThreadPolicyRegistry);
     const providerSessions = yield* ProviderSessionManager.ProviderSessionManagerV2;
     const runExecution = yield* RunExecutionService.RunExecutionServiceV2;
     const runtimePolicy = yield* RuntimePolicy.RuntimePolicyV2;
@@ -520,6 +532,84 @@ export const layer: Layer.Layer<
     const turnItemPositions = yield* TurnItemPositionStore.TurnItemPositionStoreV2;
     const backgroundCompactions = yield* BackgroundCompactionService.BackgroundCompactions;
     const serverSettings = yield* ServerSettings.ServerSettingsService;
+
+    const checkThreadPolicy = Effect.fn("ProviderTurnStartService.assertThreadPolicy")(
+      function* (input: {
+        readonly threadId: ThreadId;
+        readonly policy: ThreadPolicyRegistry.ThreadPolicyPin;
+        readonly run: OrchestrationV2Run;
+      }) {
+        const { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
+        if (
+          thread.deletedAt !== null ||
+          !sameThreadPolicyBinding(threadPolicyBindingOf(thread), input.policy.binding) ||
+          !input.policy.isCurrent()
+        )
+          return yield* new ThreadPolicyRegistry.ThreadPolicyResolutionError({ reason: "stale" });
+        if (input.run.policyWork === undefined) return;
+        const selectedParent = yield* projectionStore
+          .getThread(input.run.policyWork.parentThreadId)
+          .pipe(
+            Effect.tapError((cause) =>
+              Effect.logWarning("Could not read the policy owner thread", { cause }),
+            ),
+            Effect.mapError(
+              () => new ThreadPolicyRegistry.ThreadPolicyResolutionError({ reason: "unavailable" }),
+            ),
+          );
+        const ownerPolicy = yield* ThreadPolicyRegistry.resolveThreadPolicy(
+          threadPolicyBindingOf(selectedParent),
+          Option.getOrUndefined(threadPolicies),
+        );
+        if (input.run.policyWork.origin === "create" && !ownerPolicy.supportsInitialRelatedWork)
+          return yield* new ThreadPolicyRegistry.ThreadPolicyResolutionError({
+            reason: "incompatible",
+          });
+        const parent = yield* projectionStore.assertThreadPolicyWork(input.run, thread).pipe(
+          Effect.mapError(
+            (refusal) =>
+              new ThreadPolicyRegistry.ThreadPolicyResolutionError({
+                reason: refusal.reason === "unavailable" ? "unavailable" : "stale",
+              }),
+          ),
+        );
+        if (parent === undefined)
+          return yield* new ThreadPolicyRegistry.ThreadPolicyResolutionError({ reason: "stale" });
+        if (
+          !input.policy.isCurrent() ||
+          !ownerPolicy.isCurrent() ||
+          !sameThreadPolicyBinding(threadPolicyBindingOf(parent), ownerPolicy.binding) ||
+          !ThreadPolicyRegistry.threadPolicyPinMatchesWorkOwner(
+            ownerPolicy,
+            input.run.policyWork.owner,
+          )
+        )
+          return yield* new ThreadPolicyRegistry.ThreadPolicyResolutionError({ reason: "stale" });
+      },
+    );
+    const checkProviderThreadPolicy = Effect.fn("ProviderTurnStartService.assertProviderPolicy")(
+      (input: {
+        readonly threadId: ThreadId;
+        readonly policy: ThreadPolicyRegistry.ThreadPolicyPin;
+        readonly run: OrchestrationV2Run;
+        readonly runId: RunId;
+        readonly providerThreadId: OrchestrationV2ProviderThread["id"];
+        readonly driver: OrchestrationV2ProviderThread["driver"];
+      }) =>
+        checkThreadPolicy(input).pipe(
+          Effect.mapError(
+            (cause) =>
+              new ProviderAdapter.ProviderAdapterTurnStartError({
+                driver: input.driver,
+                threadId: input.threadId,
+                providerThreadId: input.providerThreadId,
+                runId: input.runId,
+                cause,
+                refusedBeforePrompt: true,
+              }),
+          ),
+        ),
+    );
 
     // Build draining callbacks outside startup scope so they cannot retain full thread history.
     const makeRunControls = (input: {
@@ -647,6 +737,7 @@ export const layer: Layer.Layer<
         input: Parameters<ProviderAdapter.ProviderAdapterV2SessionRuntime["startTurn"]>[0],
         compact?: boolean,
       ) => ReturnType<ProviderAdapter.ProviderAdapterV2SessionRuntime["startTurn"]>,
+      assertPolicy: Effect.Effect<void, ProviderAdapter.ProviderAdapterTurnStartError>,
     ) => {
       let deliveredAttemptId: RunAttemptId | undefined;
       const start = (
@@ -654,35 +745,45 @@ export const layer: Layer.Layer<
         compact = false,
       ) =>
         Effect.suspend(() => {
-          if (deliveredAttemptId === undefined || deliveredAttemptId === input.attemptId) {
-            deliveredAttemptId = input.attemptId;
-            return startWithHandoffs(input, compact);
-          }
-          return compact && session.compactThread !== undefined
-            ? session.compactThread(input)
-            : session.startTurn(input);
+          const delivers =
+            deliveredAttemptId === undefined || deliveredAttemptId === input.attemptId;
+          return assertPolicy.pipe(
+            Effect.andThen(
+              Effect.suspend(() => {
+                if (delivers) {
+                  deliveredAttemptId = input.attemptId;
+                  return startWithHandoffs(input, compact);
+                }
+                return compact && session.compactThread !== undefined
+                  ? session.compactThread(input)
+                  : session.startTurn(input);
+              }),
+            ),
+          );
         });
       return {
         ...session,
         startTurn: (input: Parameters<typeof session.startTurn>[0]) => start(input),
         // Pending context can prompt a resume, so even a session without native resume takes one.
         resumeTurn: (input: ProviderAdapter.ProviderAdapterV2ResumeTurnInput) =>
-          session.resumeTurn === undefined &&
-          deliveredAttemptId !== undefined &&
-          deliveredAttemptId !== input.attemptId
-            ? Effect.fail(
-                new ProviderAdapter.ProviderAdapterTurnStartError({
-                  driver: session.driver,
-                  threadId: input.threadId,
-                  providerThreadId: input.providerThread.id,
-                  runId: input.runId,
-                  cause: new ProviderAdapter.ProviderResumeUnsupportedError({
-                    driver: session.driver,
-                    providerThreadId: input.providerThread.id,
-                  }),
-                }),
-              )
-            : start(ProviderAdapter.resumeTurnInput(input)),
+          Effect.suspend(() =>
+            deliveredAttemptId === undefined || deliveredAttemptId === input.attemptId
+              ? start(ProviderAdapter.resumeTurnInput(input))
+              : session.resumeTurn !== undefined
+                ? assertPolicy.pipe(Effect.andThen(() => session.resumeTurn!(input)))
+                : Effect.fail(
+                    new ProviderAdapter.ProviderAdapterTurnStartError({
+                      driver: session.driver,
+                      threadId: input.threadId,
+                      providerThreadId: input.providerThread.id,
+                      runId: input.runId,
+                      cause: new ProviderAdapter.ProviderResumeUnsupportedError({
+                        driver: session.driver,
+                        providerThreadId: input.providerThread.id,
+                      }),
+                    }),
+                  ),
+          ),
         ...(session.compactThread === undefined
           ? {}
           : {
@@ -989,6 +1090,7 @@ export const layer: Layer.Layer<
         readonly willRetry?: boolean;
       },
       captureStartingRun: (run: OrchestrationV2Run) => void,
+      policy: ThreadPolicyRegistry.ThreadPolicyPin,
     ) {
       const { runId, threadId } = input;
       const projection = yield* projectionStore.getTurnStartContext(input.threadId, runId);
@@ -996,10 +1098,16 @@ export const layer: Layer.Layer<
       if (run === undefined) {
         return yield* new ProviderTurnStartError({ runId, cause: `Run ${runId} was not found.` });
       }
-      if (projection.thread.deletedAt != null || run.status !== "starting") {
+      if (
+        projection.thread.deletedAt != null ||
+        run.status !== "starting" ||
+        run.routingCoordinator !== undefined
+      ) {
         return;
       }
       captureStartingRun(run);
+      const assertPolicy = checkThreadPolicy({ threadId, policy, run });
+      yield* assertPolicy;
       const rootNode = projection.nodes.find((candidate) => candidate.id === run.rootNodeId);
       const attempt = projection.attempts.find((candidate) => candidate.id === run.activeAttemptId);
       const providerThread = projection.providerThreads.find(
@@ -1129,8 +1237,20 @@ export const layer: Layer.Layer<
       const handoffs = projection.contextHandoffs.filter(
         (handoff) =>
           !isSideChatHandoff(handoff) &&
-          (handoff.transferId == null || !subagentResultTransfers.has(handoff.transferId)) &&
-          isPendingForRun(handoff),
+          (handoff.transferId != null && subagentResultTransfers.has(handoff.transferId)
+            ? handoff.strategy === "manual_context" &&
+              handoff.status === "ready" &&
+              (handoff.delivery === undefined || handoff.delivery.status === "pending") &&
+              run.freshContext !== true &&
+              projection.runs.some(
+                (source) =>
+                  source.id === handoff.targetRunId &&
+                  source.routingCoordinator !== undefined &&
+                  source.ordinal < run.ordinal &&
+                  source.ordinal >= contextBoundary &&
+                  source.status !== "rolled_back",
+              )
+            : isPendingForRun(handoff)),
       );
       // Carried forward until a provider turn accepts them, also after a provider switch. A fresh
       // session starts without them, and an unscheduled fresh run retires them. A schedule's fresh
@@ -2090,8 +2210,23 @@ export const layer: Layer.Layer<
           return { handoffs, attachments };
         },
       );
+      let featureTransition: ContextCoordinator.ContextSessionTransition | undefined;
+      const persistedTransition = projection.contextHandoffs.find(
+        (handoff) =>
+          handoff.targetRunId === run.id &&
+          handoff.toProviderThreadId === providerThread.id &&
+          handoff.status === "ready" &&
+          handoff.sessionTransition !== undefined,
+      );
+      let transitionPersisted = persistedTransition !== undefined;
       const prepareRecoveryHandoff = Effect.fn("ProviderTurnStartService.prepareRecoveryHandoff")(
         function* () {
+          if (persistedTransition !== undefined)
+            return {
+              handoff: persistedTransition,
+              transferId: persistedTransition.transferId!,
+              createdAt: persistedTransition.createdAt,
+            };
           const transferId = yield* idAllocator.allocate.contextTransfer({
             sourceThreadId: projection.thread.id,
             targetThreadId: projection.thread.id,
@@ -2142,6 +2277,28 @@ export const layer: Layer.Layer<
             ],
             createdAt,
           });
+          if (featureTransition !== undefined) {
+            const { history: _history, ...summaryHandoff } = handoff;
+            return {
+              handoff: {
+                ...summaryHandoff,
+                coveredRunOrdinals: {
+                  from: featureTransition.coverage.fromRunOrdinal,
+                  to: featureTransition.coverage.throughRunOrdinal,
+                },
+                summaryText: featureTransition.summary,
+                sessionTransition: {
+                  pluginId: featureTransition.pluginId,
+                  contributorId: featureTransition.contributorId,
+                  releaseId: featureTransition.releaseId,
+                  sourceRevision: featureTransition.coverage.revision,
+                  fromNativeThreadId: featureTransition.nativeThreadId,
+                },
+              },
+              transferId,
+              createdAt,
+            };
+          }
           return { handoff, transferId, createdAt };
         },
       );
@@ -2152,9 +2309,13 @@ export const layer: Layer.Layer<
         // earlier runs predate this summary; handoffs for this run (provider-switch
         // delta, merge-back) are newer and must stay last.
         return [
-          ...effectiveHandoffs.filter((candidate) => candidate.targetRunId !== run.id),
+          ...effectiveHandoffs.filter(
+            (candidate) => candidate.targetRunId !== run.id && candidate.id !== handoff.id,
+          ),
           handoff,
-          ...effectiveHandoffs.filter((candidate) => candidate.targetRunId === run.id),
+          ...effectiveHandoffs.filter(
+            (candidate) => candidate.targetRunId === run.id && candidate.id !== handoff.id,
+          ),
         ];
       };
       let resumedRetryHandoff: Effect.Success<ReturnType<typeof prepareRetryHandoff>> | undefined;
@@ -2295,7 +2456,7 @@ export const layer: Layer.Layer<
                 },
               ]),
         ];
-        return { handoff, turnItem: handoffTurnItem, events };
+        return { handoff, turnItem: handoffTurnItem, events: transitionPersisted ? [] : events };
       });
       // A fresh session would orphan background work still running on the native thread.
       const hasPendingWork = (thread: OrchestrationV2ProviderThread) =>
@@ -2710,7 +2871,8 @@ export const layer: Layer.Layer<
           });
         }
         const resumed = yield* Effect.result(
-          uncertainDelivery ||
+          persistedTransition !== undefined ||
+            uncertainDelivery ||
             (nativeSessionLacksKeptTurns && !nativeSessionUnprompted) ||
             rejectedHistory
             ? Effect.fail(
@@ -2719,11 +2881,14 @@ export const layer: Layer.Layer<
                   threadId: projection.thread.id,
                   providerThreadId: providerThread.id,
                   runId,
-                  cause: uncertainDelivery
-                    ? "Uncertain native history injection"
-                    : nativeSessionLacksKeptTurns
-                      ? "Native session holds none of the kept conversation"
-                      : "Rejected native history",
+                  cause:
+                    persistedTransition !== undefined
+                      ? "Persisted plugin context transition requires a fresh native session"
+                      : uncertainDelivery
+                        ? "Uncertain native history injection"
+                        : nativeSessionLacksKeptTurns
+                          ? "Native session holds none of the kept conversation"
+                          : "Rejected native history",
                 }),
               )
             : session.resumeThread({
@@ -2774,7 +2939,112 @@ export const layer: Layer.Layer<
             Effect.catchTags({ ContextHandoffBudgetError: () => Effect.succeed(false) }),
           );
           const restartDue = fits ? yield* dueContextRestart : undefined;
-          if (fits && restartDue === undefined) return resumed.success;
+          if (
+            fits &&
+            !slashCommand &&
+            !manualResume &&
+            attempt.reason !== "steering_restart" &&
+            run.freshContext !== true &&
+            persistedTransition === undefined &&
+            Option.isSome(featureContext) &&
+            (yield* featureContext.value.hasSessionTransitions) &&
+            !(yield* hasPendingWork(resumed.success))
+          ) {
+            const coverage = Effect.gen(function* () {
+              const current = yield* projectionStore.getTurnStartContext(input.threadId, run.id);
+              const boundaryItems = yield* projectionStore.getThreadRecords(
+                input.threadId,
+                ["turnItems"],
+                {
+                  turnItemRunIds: current.runs
+                    .filter((source) => source.freshContext === true)
+                    .map((source) => source.id),
+                  turnItemTypes: ["user_message"],
+                },
+              );
+              const currentRun = current.runs.find((candidate) => candidate.id === run.id);
+              const currentProvider = current.providerThreads.find(
+                (candidate) => candidate.id === providerThread.id,
+              );
+              const boundary = contextBoundaryOrdinal({
+                runs: current.runs,
+                turnItems: boundaryItems.turnItems,
+              });
+              if (
+                currentRun?.status !== "starting" ||
+                currentRun.activeAttemptId !== attempt.id ||
+                current.thread.deletedAt !== null ||
+                !policy.isCurrent() ||
+                !sameThreadPolicyBinding(threadPolicyBindingOf(current.thread), policy.binding) ||
+                currentProvider?.nativeThreadRef?.nativeId !==
+                  resumed.success.nativeThreadRef?.nativeId ||
+                current.thread.historyOrigin === "v1_import" ||
+                (boundary === 0 && current.thread.lineage.parentThreadId !== null) ||
+                current.providerTurns.some(
+                  (turn) => turn.status === "running" || turn.status === "pending",
+                ) ||
+                current.contextHandoffs.some(
+                  (handoff) =>
+                    handoff.status === "pending" ||
+                    (handoff.status === "ready" &&
+                      handoff.toProviderThreadId === providerThread.id &&
+                      (handoff.delivery === undefined || handoff.delivery.status === "pending")),
+                )
+              )
+                return undefined;
+              const from = Math.max(1, boundary);
+              const to = run.ordinal - 1;
+              const covered = current.runs.filter(
+                (source) => source.ordinal >= from && source.ordinal <= to,
+              );
+              if (
+                to < from ||
+                covered.length !== to - from + 1 ||
+                covered.some((source) => isActiveRun(source) || source.status === "queued")
+              )
+                return undefined;
+              if (
+                boundary === 0 &&
+                (yield* projectionStore.getThreadRecords(input.threadId, ["turnItems"], {
+                  turnItemRunIds: [null],
+                })).turnItems.some((item) => item.runId === null)
+              )
+                return undefined;
+              return { fromRunOrdinal: from, throughRunOrdinal: to };
+            }).pipe(Effect.orElseSucceed(() => undefined));
+            const freshBudget = yield* handoffContextForThread({
+              ...resumed.success,
+              nativeThreadRef: null,
+            }).budget;
+            const proposed = yield* featureContext.value.prepareSessionTransition({
+              turn: {
+                threadId: projection.thread.id,
+                projectId: projection.thread.projectId,
+                runId: run.id,
+                attemptId: attempt.id,
+                messageId: message.id,
+                providerThreadId: providerThread.id,
+                ...(resumed.success.nativeThreadRef?.nativeId == null
+                  ? {}
+                  : { nativeThreadId: resumed.success.nativeThreadRef.nativeId }),
+                phase: "start",
+                text: userText,
+              },
+              coverage,
+              budgetBytes: Math.max(0, freshBudget - 4_096),
+              isCurrent: coverage.pipe(Effect.map((value) => value !== undefined)),
+              isGenerationCurrent: policy.isCurrent,
+            });
+            if (Option.isSome(proposed) && !(yield* hasPendingWork(resumed.success)))
+              featureTransition = proposed.value;
+          }
+          if (
+            fits &&
+            restartDue === undefined &&
+            featureTransition === undefined &&
+            persistedTransition === undefined
+          )
+            return resumed.success;
           const freshThread = { ...resumed.success, nativeThreadRef: null };
           const freshContext = handoffContextForThread(freshThread, REPLACEMENT_HANDOFF_TOKEN_CAP);
           const handoff = rewoundHandoff ?? (yield* recoveryHandoff).handoff;
@@ -2790,7 +3060,11 @@ export const layer: Layer.Layer<
             Effect.asSome,
             Effect.catchTags({ ContextHandoffBudgetError: () => Effect.succeedNone }),
           );
-          if (Option.isNone(freshDelivery)) return resumed.success;
+          if (Option.isNone(freshDelivery)) {
+            if (persistedTransition !== undefined)
+              return yield* new ContextCoordinator.ContextPreparationError({ reason: "budget" });
+            return resumed.success;
+          }
           const pendingBackgroundWork = yield* hasPendingWork(resumed.success);
           if (restartDue !== undefined) {
             const refusal = contextRestartRefusal({
@@ -2844,20 +3118,36 @@ export const layer: Layer.Layer<
                 : rejectedHistory
                   ? "rejected_native_history"
                   : resumed._tag === "Success"
-                    ? "handoff_budget_exhausted"
+                    ? featureTransition !== undefined || persistedTransition !== undefined
+                      ? "plugin_context_transition"
+                      : "handoff_budget_exhausted"
                     : "resume_failed",
-          errorTag: resumed._tag === "Failure" ? resumed.failure._tag : "ContextHandoffBudgetError",
+          ...(featureTransition !== undefined || persistedTransition !== undefined
+            ? {}
+            : {
+                errorTag:
+                  resumed._tag === "Failure" ? resumed.failure._tag : "ContextHandoffBudgetError",
+              }),
         });
         // Until a replacement starts, a retry must not resume or prompt the abandoned native
         // session, even when opening the replacement fails (an initialize timeout).
-        if (providerThread.status !== "error") {
+        if (providerThread.status !== "error" || featureTransition !== undefined) {
+          const transitionRecords =
+            featureTransition === undefined ? [] : (yield* recoveryRecords()).events;
           const abandonedAt = yield* DateTime.now;
           const abandoned = yield* eventSink.writeIfRunCurrent({
+            ...(featureTransition === undefined
+              ? {}
+              : {
+                  onlyIf: featureTransition.isCurrent,
+                  finalAdmission: featureTransition.isGenerationCurrent,
+                }),
             threadId: projection.thread.id,
             runId: run.id,
             activeAttemptId: attempt.id,
             expectedStatus: "starting",
             events: [
+              ...transitionRecords,
               {
                 id: yield* idAllocator.allocate.event({ threadId: projection.thread.id }),
                 type: "provider-thread.updated",
@@ -2869,7 +3159,12 @@ export const layer: Layer.Layer<
               },
             ],
           });
-          if (!abandoned.committed) return undefined;
+          if (!abandoned.committed) {
+            if (featureTransition !== undefined && (yield* isCurrentAttemptInStatus("starting")))
+              return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
+            return undefined;
+          }
+          if (featureTransition !== undefined) transitionPersisted = true;
         }
         yield* providerSessions.forgetLoadedProviderThread({
           providerSessionId: session.providerSessionId,
@@ -2957,13 +3252,18 @@ export const layer: Layer.Layer<
         nativeContextEstimate,
       } = handoffContext;
       const retryHandoff = resumedRetryHandoff ?? (yield* prepareRetryHandoff(handoffContext));
+      const hasFeatureContext =
+        !slashCommand &&
+        Option.isSome(featureContext) &&
+        (yield* featureContext.value.hasContributors("start"));
       const carriesPendingContext =
         effectiveHandoffs.length > 0 ||
         retryHandoff.handoffs.length > 0 ||
         retryHandoff.attachments.length > 0 ||
         sideChatHandoff !== undefined ||
         restartNote !== "" ||
-        noteContinuation;
+        noteContinuation ||
+        hasFeatureContext;
       // Pending context turns the resume into a prompted turn, which needs no native resume.
       if (
         manualResume &&
@@ -3326,6 +3626,7 @@ export const layer: Layer.Layer<
         });
         let inlineDeliveredHandoffs: ReadonlyArray<OrchestrationV2ContextHandoff> = [];
         let promptDroppedOnTerminal = false;
+        let featureDeliveryId: string | undefined;
         const inlineDeliveryLock = yield* Semaphore.make(1);
         // A turn recovered in a fresh native session delivers to that session instead.
         let deliveryTarget = {
@@ -3348,6 +3649,7 @@ export const layer: Layer.Layer<
         };
         const startWithHandoffs = Effect.fn("ProviderTurnStartService.startWithHandoffs")(
           function* (turnInput: Parameters<typeof session.startTurn>[0], compact = false) {
+            yield* assertPolicy;
             const { providerThread: targetThread, retryHandoff } = deliveryTarget;
             const retryHandoffIds = new Set(retryHandoff.handoffs.map((handoff) => handoff.id));
             // The wrapper can be retried without rebuilding turn-start context. Read the
@@ -3363,6 +3665,21 @@ export const layer: Layer.Layer<
                 cause: "Uncertain native history injection",
               });
             }
+            const featureTurn: ContextCoordinator.ContextTurn = {
+              threadId: projection.thread.id,
+              projectId: projection.thread.projectId,
+              runId: run.id,
+              attemptId: attempt.id,
+              messageId: turnInput.message.messageId,
+              providerThreadId: targetThread.id,
+              ...(targetThread.nativeThreadRef?.nativeId == null
+                ? {}
+                : { nativeThreadId: targetThread.nativeThreadRef.nativeId }),
+              phase: "start",
+              text: userText,
+            };
+            if (!compact && !slashCommand && Option.isSome(featureContext))
+              yield* featureContext.value.checkReplay(featureTurn);
             let historicalKnowledge:
               | Effect.Success<ReturnType<typeof deliveredKnowledgeForHistory>>
               | undefined;
@@ -3428,14 +3745,20 @@ export const layer: Layer.Layer<
                           }),
                     ),
                   ),
-              ...(session.injectHistory === undefined
+              // Context-bearing turns use one prompt dispatch, after every required source has passed admission.
+              ...(session.injectHistory === undefined ||
+              (hasFeatureContext && !compact && !slashCommand)
                 ? {}
                 : {
                     inject: (history: ProviderAdapter.ProviderAdapterV2HistoricalContext) =>
-                      session.injectHistory!({
-                        providerThread: targetThread,
-                        ...history,
-                      }),
+                      assertPolicy.pipe(
+                        Effect.andThen(() =>
+                          session.injectHistory!({
+                            providerThread: targetThread,
+                            ...history,
+                          }),
+                        ),
+                      ),
                   }),
               persist: persistHandoff,
             });
@@ -3510,7 +3833,7 @@ export const layer: Layer.Layer<
               ),
               ...(sideChatContext === "" || sideChatHandoff === undefined ? [] : [sideChatHandoff]),
             ];
-            const context = [delivery.context, sideChatContext, restartNote]
+            const builtinContext = [delivery.context, sideChatContext, restartNote]
               .filter((part) => part !== "")
               .join("\n\n");
             const { restartContinuationOfRunId: _resumedRunId, ...promptedInput } = turnInput;
@@ -3524,39 +3847,119 @@ export const layer: Layer.Layer<
                     (missed) =>
                       !turnInput.message.attachments.some((current) => current.id === missed.id),
                   );
-            // Like pending history, pending images need a prompt; native resume carries none.
-            const prompted = context !== "" || missedAttachments.length > 0;
-            const requestText =
-              turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
-            const text = slashCommand ? userText : withInlineContext(context, requestText);
+            const sendWithContext = Effect.fn("ProviderTurnStartService.sendWithContext")(
+              function* (pluginContext: string) {
+                yield* assertPolicy;
+                const context = [builtinContext, pluginContext]
+                  .filter((part) => part !== "")
+                  .join("\n\n");
+                // Like pending history, pending images need a prompt; native resume carries none.
+                const prompted = context !== "" || missedAttachments.length > 0;
+                // A resume that must be prompted still needs a request, or the agent has nothing to do.
+                const requestText =
+                  turnInput.resume && prompted && userText === "" ? RESUME_PROMPT : userText;
+                const text = slashCommand ? userText : withInlineContext(context, requestText);
+                const operation =
+                  turnInput.resume && !prompted
+                    ? (session.resumeTurn?.({
+                        ...resumeInput,
+                        messageId: resumeMessage.messageId,
+                      }) ??
+                      Effect.fail(
+                        new ProviderAdapter.ProviderResumeUnsupportedError({
+                          driver: session.driver,
+                          providerThreadId: providerThread.id,
+                        }),
+                      ))
+                    : start({
+                        ...(prompted ? contextInput : startInput),
+                        message: {
+                          ...turnInput.message,
+                          text,
+                          ...(missedAttachments.length === 0
+                            ? {}
+                            : {
+                                attachments: [
+                                  ...missedAttachments,
+                                  ...turnInput.message.attachments,
+                                ],
+                              }),
+                        },
+                        ...(text === userText
+                          ? {}
+                          : { inlineContextLength: text.length - userText.length }),
+                      });
+                return yield* operation;
+              },
+            );
             const operation =
-              turnInput.resume && !prompted
-                ? (session.resumeTurn?.({ ...resumeInput, messageId: resumeMessage.messageId }) ??
-                  Effect.fail(
-                    new ProviderAdapter.ProviderResumeUnsupportedError({
-                      driver: session.driver,
-                      providerThreadId: providerThread.id,
-                    }),
-                  ))
-                : start({
-                    ...(prompted ? contextInput : startInput),
-                    message: {
-                      ...turnInput.message,
-                      text,
-                      ...(missedAttachments.length === 0
-                        ? {}
-                        : {
-                            attachments: [...missedAttachments, ...turnInput.message.attachments],
-                          }),
+              !compact && !slashCommand && Option.isSome(featureContext)
+                ? featureContext.value.deliver(
+                    {
+                      turn: featureTurn,
+                      budgetBytes: Math.max(
+                        0,
+                        (yield* deliveryTarget.budget) -
+                          delivery.consumedBytes -
+                          Buffer.byteLength(sideChatContext) -
+                          attachmentTokenAllowance(missedAttachments) -
+                          32,
+                      ),
+                      isCurrent: Effect.gen(function* () {
+                        const current = yield* projectionStore.getThreadRecords(
+                          projection.thread.id,
+                          ["runs", "providerThreads", "messages"],
+                          {
+                            runIds: [run.id],
+                            providerThreadIds: [targetThread.id],
+                            messageIds: [message.id],
+                          },
+                        );
+                        const currentRun = current.runs.find((entry) => entry.id === run.id);
+                        const currentTarget = current.providerThreads.find(
+                          (entry) => entry.id === targetThread.id,
+                        );
+                        const currentMessage = current.messages.find(
+                          (entry) => entry.id === message.id,
+                        );
+                        if (currentRun?.policyWork !== undefined)
+                          yield* checkThreadPolicy({ threadId, policy, run: currentRun });
+                        return (
+                          current.thread.deletedAt === null &&
+                          sameThreadPolicyBinding(
+                            threadPolicyBindingOf(current.thread),
+                            policy.binding,
+                          ) &&
+                          policy.isCurrent() &&
+                          current.thread.projectId === projection.thread.projectId &&
+                          currentRun?.activeAttemptId === attempt.id &&
+                          currentRun.status === "running" &&
+                          currentTarget?.providerSessionId === targetThread.providerSessionId &&
+                          currentTarget?.nativeThreadRef?.nativeId ===
+                            targetThread.nativeThreadRef?.nativeId &&
+                          currentMessage?.text === message.text &&
+                          (yield* contextMessageFingerprint(currentMessage)) ===
+                            (yield* contextMessageFingerprint(message))
+                        );
+                      }).pipe(Effect.catchCause(() => Effect.succeed(false))),
+                      onPrepared: (deliveryId) => {
+                        featureDeliveryId = deliveryId;
+                      },
                     },
-                    ...(text === userText
-                      ? {}
-                      : { inlineContextLength: text.length - userText.length }),
-                  });
+                    sendWithContext,
+                    (error) =>
+                      refusedBeforePrompt(error) || nativeSessionLoadFailed(error)
+                        ? "unsent"
+                        : "uncertain",
+                  )
+                : sendWithContext("");
             yield* operation.pipe(
               // Clear pending handoff markers for refused prompts so the next turn retains the native session.
               Effect.tapError((error) =>
-                refusedBeforePrompt(error) || nativeSessionLoadFailed(error)
+                error._tag === "ContextPreparationError" ||
+                error._tag === "ContextDeliveryError" ||
+                refusedBeforePrompt(error) ||
+                nativeSessionLoadFailed(error)
                   ? Effect.catchCause(delivery.unsent, () =>
                       Effect.logWarning("Failed to restore unsent context handoffs", {
                         runId: run.id,
@@ -3747,10 +4150,18 @@ export const layer: Layer.Layer<
                 }),
           ),
         );
-        const deliverySession =
-          carriesPendingContext || composer.byteLength > 0 || composer.omissions.length > 0
-            ? makeDeliverySession(session, startWithHandoffs)
-            : session;
+        const deliverySession = makeDeliverySession(
+          session,
+          startWithHandoffs,
+          checkProviderThreadPolicy({
+            driver: session.driver,
+            threadId,
+            providerThreadId: providerThread.id,
+            runId,
+            policy,
+            run,
+          }),
+        );
         return runExecution.startRootRun({
           commandId: CommandId.make(`command:effect:provider-turn.start:${run.id}`),
           appThread: projection.thread,
@@ -3788,8 +4199,10 @@ export const layer: Layer.Layer<
           hasWorkspaceMoved: runControls.hasWorkspaceMoved,
           loadDroppedInlineHandoffs: () =>
             inlineDeliveryLock.withPermits(1)(
-              Effect.sync(() => {
+              Effect.gen(function* () {
                 promptDroppedOnTerminal = true;
+                if (featureDeliveryId !== undefined && Option.isSome(featureContext))
+                  yield* featureContext.value.dropped(featureDeliveryId);
                 return inlineDeliveredHandoffs;
               }),
             ),
@@ -3838,6 +4251,10 @@ export const layer: Layer.Layer<
           // Storage cleanup removes worktrees under the same lease. Only startup
           // holds it; the provider turn runs after it is released.
           const { thread } = yield* projectionStore.getThreadRecords(input.threadId, []);
+          const policy = yield* ThreadPolicyRegistry.resolveThreadPolicy(
+            threadPolicyBindingOf(thread),
+            Option.getOrUndefined(threadPolicies),
+          );
           const cwd =
             thread.worktreePath ??
             (yield* projects
@@ -3845,14 +4262,14 @@ export const layer: Layer.Layer<
               .pipe(Effect.map((project) => Option.getOrUndefined(project)?.workspaceRoot)));
           // Settling a turn a restart cut off, or moving to a compacted session, changes what a
           // start reads, so it starts again; each can happen once.
-          const startSettled = start(input, captureStartingRun).pipe(
+          const startSettled = start(input, captureStartingRun, policy).pipe(
             Effect.filterOrElse(
               (started) => started !== CUT_TURN_SETTLED,
-              () => start(input, captureStartingRun),
+              () => start(input, captureStartingRun, policy),
             ),
             Effect.filterOrElse(
               (started) => started !== CUT_TURN_SETTLED,
-              () => start(input, captureStartingRun),
+              () => start(input, captureStartingRun, policy),
             ),
             Effect.map((started) => (started === CUT_TURN_SETTLED ? undefined : started)),
           );

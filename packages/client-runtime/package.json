@@ -216,6 +216,34 @@
       "types": "./src/errors/index.ts",
       "default": "./src/errors/index.ts"
     },
+    "./rpc/thread-policies": {
+      "types": "./src/rpc/threadPolicies.ts",
+      "default": "./src/rpc/threadPolicies.ts"
+    },
+    "./rpc/thread-policy-approvals": {
+      "types": "./src/rpc/threadPolicyApprovals.ts",
+      "default": "./src/rpc/threadPolicyApprovals.ts"
+    },
+    "./thread-policy-approval": {
+      "types": "./src/threadPolicyApproval.ts",
+      "default": "./src/threadPolicyApproval.ts"
+    },
+    "./thread-policy-default": {
+      "types": "./src/threadPolicyDefault.ts",
+      "default": "./src/threadPolicyDefault.ts"
+    },
+    "./rpc/feature-commands": {
+      "types": "./src/rpc/featureCommands.ts",
+      "import": "./src/rpc/featureCommands.ts"
+    },
+    "./rpc/feature-operations": {
+      "types": "./src/rpc/featureOperations.ts",
+      "default": "./src/rpc/featureOperations.ts"
+    },
+    "./rpc/feature-subscriptions": {
+      "types": "./src/rpc/featureSubscriptions.ts",
+      "default": "./src/rpc/featureSubscriptions.ts"
+    },
     "./rpc": {
       "types": "./src/rpc/index.ts",
       "default": "./src/rpc/index.ts"
@@ -823,6 +851,30 @@
     "./composerModelMentions": {
       "types": "./src/composerModelMentions.ts",
       "default": "./src/composerModelMentions.ts"
+    },
+    "./provider-plugins": {
+      "types": "./src/providerPlugins.ts",
+      "import": "./src/providerPlugins.ts"
+    },
+    "./state/plugin-activity": {
+      "types": "./src/state/pluginActivity.ts",
+      "default": "./src/state/pluginActivity.ts"
+    },
+    "./state/pluginPreviews": {
+      "types": "./src/state/pluginPreviews.ts",
+      "default": "./src/state/pluginPreviews.ts"
+    },
+    "./preview/plugin-preview-image": {
+      "types": "./src/preview/pluginPreviewImage.ts",
+      "default": "./src/preview/pluginPreviewImage.ts"
+    },
+    "./client-feature-services": {
+      "types": "./src/clientFeatureServices.ts",
+      "default": "./src/clientFeatureServices.ts"
+    },
+    "./native-feature-services": {
+      "types": "./src/nativeFeatureServices.ts",
+      "default": "./src/nativeFeatureServices.ts"
     }
   },
   "scripts": {
@@ -833,6 +885,7 @@
     "@pierre/diffs": "catalog:",
     "@t3tools/contracts": "workspace:*",
     "@t3tools/issue-tracker-linear": "workspace:*",
+    "@t3tools/plugin-api": "workspace:*",
     "@t3tools/provider-acp-registry": "workspace:*",
     "@t3tools/provider-core": "workspace:*",
     "@t3tools/provider-cursor": "workspace:*",

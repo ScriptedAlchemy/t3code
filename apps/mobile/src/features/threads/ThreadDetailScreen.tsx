@@ -168,6 +168,7 @@ import {
 import { editPendingThreadMessage } from "../../state/edit-pending-thread-message";
 import { environmentCatalog } from "../../connection/catalog";
 import { useThreadDevicePreviewCount } from "../../state/device";
+import { usePluginPreviewSessionCount } from "../../state/pluginPreviews";
 import { ThreadBrowserFloat } from "../browser/ThreadBrowserFloat";
 import { previewEnvironment, useThreadServerBrowserTabCount } from "../../state/preview";
 import { useHtmlRenderTheme } from "./HtmlRenderWebView";
@@ -204,6 +205,7 @@ import { threadFeedEntryMatchesSource } from "@t3tools/client-runtime/work-log/t
 import { PendingApprovalCard } from "./PendingApprovalCard";
 import { ComposerErrorNotice } from "./ComposerErrorNotice";
 import { ManagedRuntimeModeNotice } from "./ManagedRuntimeModeNotice";
+import { ThreadPolicyRecoveryNotice } from "./ThreadPolicyRecoveryNotice";
 import { FreshSessionNotice } from "./FreshSessionNotice";
 import { ComposerFeedback } from "./ComposerFeedback";
 import { ComposerUsageLimits } from "./ComposerUsageLimits";
@@ -503,6 +505,28 @@ function ThreadDetailBody(
     )
       return;
     navigation.navigate("ThreadDevicePreview", {
+      environmentId: props.environmentId,
+      threadId: props.selectedThread.id,
+    });
+  };
+  const pluginPreviewCount = usePluginPreviewSessionCount(
+    props.environmentId,
+    props.selectedThread.id,
+  );
+  const openPluginPreview = () => {
+    Keyboard.dismiss();
+    if (
+      openInspector(
+        { environmentId: props.environmentId, threadId: props.selectedThread.id },
+        {
+          type: "pluginPreview",
+          environmentId: props.environmentId,
+          threadId: props.selectedThread.id,
+        },
+      )
+    )
+      return;
+    navigation.navigate("ThreadPluginPreview", {
       environmentId: props.environmentId,
       threadId: props.selectedThread.id,
     });
@@ -1051,6 +1075,7 @@ function ThreadDetailBody(
     queuedCount > 0 ||
     agentsSegment !== null ||
     devicePreviewCount > 0 ||
+    pluginPreviewCount > 0 ||
     browserTabCount > 0;
   const selectedThreadFeed = props.selectedThreadFeed;
   // A palette message result opens the thread at that message: earlier
@@ -1878,6 +1903,11 @@ function ThreadDetailBody(
                         ? { count: devicePreviewCount, onPress: openDevicePreview }
                         : null
                     }
+                    pluginPreview={
+                      pluginPreviewCount > 0
+                        ? { count: pluginPreviewCount, onPress: openPluginPreview }
+                        : null
+                    }
                     browserPreview={
                       browserTabCount > 0
                         ? { count: browserTabCount, onPress: () => openBrowserPreview() }
@@ -1985,6 +2015,13 @@ function ThreadDetailBody(
                           )?.supportedRuntimeModes
                         }
                         policy={props.serverConfig?.managedPolicy}
+                      />
+                    ) : null}
+                    {props.canOperateThread ? (
+                      <ThreadPolicyRecoveryNotice
+                        environmentId={props.environmentId}
+                        projectId={props.selectedThread.projectId}
+                        threadId={props.selectedThread.id}
                       />
                     ) : null}
                     {composerError !== null ? (

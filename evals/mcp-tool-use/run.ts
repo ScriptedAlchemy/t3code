@@ -113,6 +113,7 @@ import { type BackgroundWait, makeBackgroundWait } from "./backgroundWait.ts";
 import { ContextHandoffFixture, contextHandoffPrompt } from "./contextHandoff.ts";
 import { DeviceExpect, gradeDevice } from "./device-grading.ts";
 import { FileLinksExpect, gradeFileLinks } from "./file-link-grading.ts";
+import { FeatureFixture, featureSourceTools, featureToolCodecs } from "./features.ts";
 import {
   AGENT_DEVICE_SHELL,
   deviceFailure,
@@ -412,6 +413,8 @@ export const McpToolUseCase = Schema.Struct({
     nativeComputerUseContext: Schema.optional(Schema.Boolean),
     /** false: the project is on no forge T3 reads, so T3 hides its forge tools. */
     forge: Schema.optional(Schema.Boolean),
+    /** Installed federated fixtures whose actual tools join this case's catalog. */
+    features: Schema.optional(Schema.Array(FeatureFixture)),
     /** delegate_task `role` for a delegated child. T3 builds the child's first message from it. */
     delegateRole: Schema.optional(OrchestratorMcpTaskRole),
     context: Schema.optional(Schema.String),
@@ -548,7 +551,8 @@ export const normalizeToolName = (name: string) => {
     : (CODEX_NAMES[bare] ?? bare.slice(bare.lastIndexOf("_") + 1));
 };
 export const normalizeToolInput = (name: string, input: unknown) => {
-  const decode = t3InputDecoders.get(normalizeToolName(name));
+  const bare = normalizeToolName(name);
+  const decode = t3InputDecoders.get(bare) ?? featureToolCodecs.get(bare)?.input;
   if (decode !== undefined) return Option.getOrElse(decode(input), () => input);
   return normalizeToolName(name) === "Bash" && isRecord(input)
     ? { ...input, command: input.command ?? input.cmd }
@@ -589,11 +593,12 @@ const t3InputDecoders = new Map(
     ),
   ]),
 );
-const t3Tools: ReadonlyArray<ApiTool> = t3SourceTools.map((tool) => ({
+const advertisedTool = (tool: Tool.Any): ApiTool => ({
   name: `${T3_PREFIX}${tool.name}`,
   description: Tool.getDescription(tool) ?? "",
   input_schema: advertisedJsonSchema(tool),
-}));
+});
+const t3Tools: ReadonlyArray<ApiTool> = t3SourceTools.map(advertisedTool);
 // T3 gates these on the `preview` capability, which agent browser access decides.
 const PREVIEW_TOOLS = new Set(
   [PreviewToolkit, PreviewControlsToolkit].flatMap((toolkit) =>
@@ -654,9 +659,10 @@ const visibleT3Tools = (options: {
   readonly subagent?: boolean;
   readonly forge?: boolean;
   readonly agentFeedback?: Contracts.AgentFeedbackMode;
+  readonly features?: ReadonlyArray<FeatureFixture>;
   readonly arm?: Arm;
 }) =>
-  t3Tools.filter(
+  [...t3Tools, ...featureSourceTools(options.features).map(advertisedTool)].filter(
     (tool) =>
       !(options.arm === "raw" && forgeToolNames.has(tool.name)) &&
       ((options.agentFeedback ?? "off") !== "off" || !hiddenWhileFeedbackOff.has(tool.name)) &&
@@ -791,6 +797,7 @@ export const buildBase = (
     readonly browserAccess?: boolean;
     /** The Agent feedback mode: on, T3 lists its tools and its text includes the mode's line. */
     readonly agentFeedback?: Contracts.AgentFeedbackMode;
+    readonly features?: ReadonlyArray<FeatureFixture>;
     readonly arm?: Arm;
   },
 ) => {
@@ -897,6 +904,7 @@ const buildCodexBase = (
     readonly browserAccess?: boolean;
     /** The Agent feedback mode: on, T3 lists its tools and its text includes the mode's line. */
     readonly agentFeedback?: Contracts.AgentFeedbackMode;
+    readonly features?: ReadonlyArray<FeatureFixture>;
     readonly arm?: Arm;
   },
 ): Base => {
@@ -2138,7 +2146,7 @@ const capabilities = ({ base }: Sample, value: unknown) =>
       }
     : value;
 
-/** ToolSearch: `select:a,b` loads those tools. Other queries load tools whose name has a word. */
+/** ToolSearch: `select:a,b` loads those tools. Other queries search names and descriptions. */
 const searchTools = (base: Base, query: string, max: number) => {
   if (query.startsWith("select:")) {
     const wanted = query.slice("select:".length).split(",");
@@ -2150,7 +2158,10 @@ const searchTools = (base: Base, query: string, max: number) => {
     .toLowerCase()
     .split(/[\s+]+/)
     .filter(Boolean);
-  const hits = (tool: ApiTool) => words.filter((word) => tool.name.toLowerCase().includes(word));
+  const hits = (tool: ApiTool) =>
+    words.filter((word) =>
+      `${tool.name} ${valueText(tool.description)}`.toLowerCase().includes(word),
+    );
   const found = base.deferred.filter((tool) => hits(tool).length > 0);
   return found.toSorted((a, b) => hits(b).length - hits(a).length).slice(0, max);
 };
@@ -2635,6 +2646,19 @@ export const answerToolCall = Effect.fn("evaluateMcpToolUse.answerToolCall")(fun
     return failed("Give `themeId`, `appearance`, or both. `theme` needs a `themeId`.");
   }
   const mock = nextMock(sample, name, caseMock(testCase.setup.mocks, name, input), input);
+  const feature = isT3Name(call.name) ? featureToolCodecs.get(name) : undefined;
+  if (feature !== undefined) {
+    if (!base.t3.some((tool) => normalizeToolName(tool.name) === name))
+      return failed("The feature tool is not installed in this case.");
+    if (Option.isNone(feature.input(input))) return failed("The feature tool input is invalid.");
+    if (isRecord(mock) && typeof mock.$error === "string") return failed(mock.$error);
+    if (mock === undefined || mock === "default")
+      return failed("This feature eval case has no recorded tool result.");
+    const output = feature.output(mock);
+    return Option.isSome(output)
+      ? toolResult(call.id, output.value)
+      : failed("The feature eval result does not match the installed tool's output schema.");
+  }
   if (isT3Name(call.name) && PREVIEW_TOOLS.has(name)) {
     if (testCase.setup.world?.browserAgentAccess === false)
       return failed(
@@ -3678,6 +3702,7 @@ const main = Effect.gen(function* () {
     browserAccess: boolean,
     forge: boolean,
     agentFeedback: Contracts.AgentFeedbackMode = "off",
+    features: ReadonlyArray<FeatureFixture> = [],
   ): Effect.Effect<Base, Schema.SchemaError> =>
     codex
       ? decodeCodexCapture(template).pipe(
@@ -3691,6 +3716,7 @@ const main = Effect.gen(function* () {
               deviceAccess,
               browserAccess,
               agentFeedback,
+              features,
               arm: flags.arm,
             }),
           ),
@@ -3706,6 +3732,7 @@ const main = Effect.gen(function* () {
               deviceAccess,
               browserAccess,
               agentFeedback,
+              features,
               arm: flags.arm,
             });
             return role === "native-subagent"
@@ -3717,9 +3744,9 @@ const main = Effect.gen(function* () {
         );
   // Codex has no native subagents; its cases with that role run as top-level threads.
   const baseKey = ({ setup }: McpToolUseCase) =>
-    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? "off"}`;
+    `${codex && setup.role === "native-subagent" ? "top" : setup.role}:${setup.world?.deviceAgentAccess !== false}:${setup.world?.browserAgentAccess !== false}:${setup.forge !== false}:${setup.world?.agentFeedback ?? "off"}:${[...new Set(setup.features ?? [])].sort().join(",")}`;
   const base = yield* buildFor("top", true, true, true);
-  const bases = new Map<string, Base>([["top:true:true:true:off", base]]);
+  const bases = new Map<string, Base>([["top:true:true:true:off:", base]]);
   for (const testCase of selected) {
     const key = baseKey(testCase);
     if (bases.has(key)) continue;
@@ -3738,6 +3765,7 @@ const main = Effect.gen(function* () {
         browser === "true",
         forge === "true",
         feedback as Contracts.AgentFeedbackMode,
+        testCase.setup.features,
       ),
     );
   }

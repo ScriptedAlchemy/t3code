@@ -22,6 +22,7 @@ apps/web/playwright-report
 apps/web/src/components/__screenshots__
 .vitest-*
 __screenshots__/
+__videos__/
 .tanstack
 squashfs-root/
 .vercel
@@ -58,3 +59,25 @@ __pycache__/
 /t3code-upstream-merge/
 
 /packages/ssh/.ssh-launcher-test-*/
+
+/apps/web/public/federation/grok/
+/apps/web/public/federation/.grok-stage-*/
+/apps/web/public/federation/fixture/
+/apps/web/public/federation/.fixture-stage-*/
+
+/apps/web/public/federation/composer-layout/
+/apps/web/public/federation/draft-action/
+/apps/web/public/federation/browser-action/
+/apps/web/public/federation/follow/
+/apps/web/public/federation/host-context/
+/apps/web/public/federation/review-queue/
+/apps/web/public/federation/pr-lens/
+/apps/web/public/federation/.composer-stage-*/
+/apps/web/public/federation/thread-context/
+/apps/web/public/federation/transaction-fixture/
+/apps/web/public/federation/result-scoring-fixture/
+/apps/web/public/federation/thread-policy-fixture/
+/apps/web/public/federation/index-progress/
+/apps/web/public/federation/web-service-provider-fixture/
+/apps/web/public/federation/web-service-consumer-fixture/
+/apps/web/public/federation/.feature-stage-*/

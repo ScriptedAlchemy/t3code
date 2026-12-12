@@ -1,0 +1,199 @@
+import type {
+  PluginCommandError,
+  PluginOperationError,
+  PluginSubscriptionError,
+  ThreadPolicyOperationError,
+  ThreadPolicyRebindResult,
+  ThreadPolicyRecoveryResult,
+  ThreadPolicyRefusal,
+  ThreadPolicySelection,
+  ThreadPolicyState,
+} from "@t3tools/contracts";
+import { createContext, createElement, useContext, type ReactNode } from "react";
+
+import type { FeatureOperation, FeaturePluginIdentity } from "./feature.ts";
+import type { FeatureDomainCommandDefinition } from "./featureDomain.ts";
+import type { FeatureServiceDefinition } from "./featureServices.ts";
+import type { FeatureSubscription, FeatureSubscriptionOptions } from "./featureSubscription.ts";
+
+export interface FeatureScope {
+  readonly environmentId: string;
+  readonly projectId: string;
+  readonly threadId: string;
+}
+
+export type FeatureReadScope =
+  | FeatureScope
+  | {
+      readonly type: "project";
+      readonly environmentId: string;
+      readonly projectId: string;
+    };
+
+export type FeatureFailureCode = PluginOperationError["code"] | "cancelled";
+
+export type FeatureSubscriptionResult =
+  | { readonly ok: true; readonly value: void }
+  | {
+      readonly ok: false;
+      readonly code: FeatureFailureCode | PluginSubscriptionError["code"];
+      readonly retryable: boolean;
+      readonly pluginError?: Error;
+    };
+
+export type FeatureResult<Output, Error> =
+  | { readonly ok: true; readonly value: Output }
+  | {
+      readonly ok: false;
+      readonly code: FeatureFailureCode;
+      readonly retryable: boolean;
+      readonly pluginError?: Error;
+    };
+
+export type FeatureAvailability =
+  | { readonly available: true }
+  | {
+      readonly available: false;
+      readonly code: "unavailable" | "incompatible" | "invalid-scope" | "forbidden";
+    };
+
+export interface FeatureInvocationOptions<Scope = FeatureScope> {
+  readonly scope: Scope;
+  readonly signal?: AbortSignal;
+  readonly deadlineMs?: number;
+}
+
+export interface FeatureCommandOptions extends FeatureInvocationOptions {
+  /** Reuse this ID after an uncertain response. A new ID represents a new mutation. */
+  readonly commandId: string;
+  readonly expectedRevision?: number;
+}
+
+export interface FeatureThreadPolicyRebindRequest {
+  readonly scope: FeatureScope;
+  readonly commandId: string;
+  readonly expectedBindingRevision: number;
+  readonly selection: ThreadPolicySelection;
+}
+
+export type FeatureThreadPolicyRequestOptions = Pick<
+  FeatureInvocationOptions,
+  "signal" | "deadlineMs"
+>;
+
+export type FeatureThreadPolicyResult<Value> =
+  | { readonly ok: true; readonly value: Value }
+  | {
+      readonly ok: false;
+      readonly code: ThreadPolicyOperationError["code"] | "cancelled" | "deadline";
+      readonly retryable: boolean;
+      readonly uncertain: boolean;
+      readonly refusal?: ThreadPolicyRefusal;
+    };
+
+export interface FeatureThreadPolicyClient {
+  readonly availability: (
+    scope: FeatureScope,
+    action: "read" | "rebind" | "recover",
+  ) => FeatureAvailability;
+  readonly read: (
+    options: FeatureInvocationOptions & {
+      readonly beforeRevision?: number;
+      readonly limit?: number;
+    },
+  ) => Promise<FeatureThreadPolicyResult<ThreadPolicyState>>;
+  readonly rebind: (
+    request: FeatureThreadPolicyRebindRequest,
+    options?: FeatureThreadPolicyRequestOptions,
+  ) => Promise<FeatureThreadPolicyResult<ThreadPolicyRebindResult>>;
+  /** Recovery only reads a receipt; retrying a missing command requires a separate rebind call. */
+  readonly recover: (
+    request: FeatureThreadPolicyRebindRequest,
+    options?: FeatureThreadPolicyRequestOptions,
+  ) => Promise<FeatureThreadPolicyResult<ThreadPolicyRecoveryResult>>;
+}
+
+export type FeatureCommandResult<Output, Error> =
+  | {
+      readonly ok: true;
+      readonly commandId: string;
+      readonly value: Output;
+      readonly revision: number;
+      readonly replayed: boolean;
+    }
+  | {
+      readonly ok: false;
+      readonly commandId: string;
+      readonly code: PluginCommandError["code"];
+      readonly retryable: boolean;
+      /** The host may have committed; recover the receipt using the same command ID and input. */
+      readonly uncertain: boolean;
+      readonly pluginError?: Error;
+    };
+
+export interface FeatureClient {
+  readonly threadPolicy: FeatureThreadPolicyClient;
+  /**
+   * Calls a web service the named plugin declared for the mounted scope. `localId` is the alias the
+   * plugin declared for this dependency. A web dependency is satisfied only by a web provider; a
+   * service that needs server data calls the authorized operation RPC.
+   */
+  readonly service: <Input, Output, Error>(
+    pluginId: string,
+    localId: string,
+    definition: FeatureServiceDefinition<Input, Output, Error>,
+    input: Input,
+  ) => Promise<FeatureResult<Output, Error>>;
+  readonly subscriptionAvailability: (
+    identity: FeaturePluginIdentity,
+    subscription: Pick<FeatureSubscription<unknown>, "localId" | "version" | "domainId">,
+    scope: FeatureScope,
+  ) => FeatureAvailability;
+  readonly watch: <State>(
+    identity: FeaturePluginIdentity,
+    subscription: FeatureSubscription<State>,
+    options: FeatureSubscriptionOptions<State>,
+  ) => Promise<FeatureSubscriptionResult>;
+  readonly commandAvailability: (
+    identity: FeaturePluginIdentity,
+    domainId: string,
+    command: Pick<FeatureDomainCommandDefinition<unknown, unknown, unknown>, "localId" | "version">,
+    scope: FeatureScope,
+  ) => FeatureAvailability;
+  readonly command: <Input, Output, Error>(
+    identity: FeaturePluginIdentity,
+    domainId: string,
+    command: FeatureDomainCommandDefinition<Input, Output, Error>,
+    input: Input,
+    options: FeatureCommandOptions,
+  ) => Promise<FeatureCommandResult<Output, Error>>;
+  readonly availability: (
+    identity: FeaturePluginIdentity,
+    operation: Pick<
+      FeatureOperation<unknown, unknown, unknown>,
+      "localId" | "version" | "scope" | "access"
+    >,
+    scope: FeatureReadScope,
+  ) => FeatureAvailability;
+  readonly invoke: <Input, Output, Error>(
+    identity: FeaturePluginIdentity,
+    operation: FeatureOperation<Input, Output, Error>,
+    input: Input,
+    options: FeatureInvocationOptions<FeatureReadScope>,
+  ) => Promise<FeatureResult<Output, Error>>;
+}
+
+const FeatureClientContext = createContext<FeatureClient | null>(null);
+
+export function FeatureClientProvider(props: {
+  readonly client: FeatureClient;
+  readonly children?: ReactNode;
+}) {
+  return createElement(FeatureClientContext, { value: props.client }, props.children);
+}
+
+export function useFeatureClient(): FeatureClient {
+  const client = useContext(FeatureClientContext);
+  if (client === null) throw new Error("Feature operations require a host feature client.");
+  return client;
+}

@@ -10,6 +10,7 @@ const reactTests = [
   "src/features/external-history/ExternalHistoryRouteScreen.test.tsx",
   "src/features/conversation-summaries/ConversationSummariesRouteScreen.test.tsx",
   "src/components/ProjectKnowledgeEntry.test.tsx",
+  "src/federation/NativePluginScreen.test.tsx",
   "src/features/browser/LocalPreviewRouteScreen.test.tsx",
   "src/features/settings/ReadAloudSection.test.tsx",
   "src/features/threads/ThreadGuestShareSheet.test.tsx",
@@ -69,7 +70,6 @@ const reactTests = [
   "src/features/usage/useResetCredit.test.tsx",
   "src/widgets/SubscriptionUsageCoordinator.test.tsx",
 ];
-
 const sourceRoot = `${normalizePath(NodeURL.fileURLToPath(new URL("./src", import.meta.url)))}/`;
 const require = NodeModule.createRequire(import.meta.url);
 const babel: {
@@ -80,7 +80,6 @@ const babel: {
 } = require("@babel/core");
 const babelConfig = require("./babel.config.js")({ cache: () => {} });
 const testPlatform = process.env.T3_MOBILE_TEST_PLATFORM === "android" ? "android" : "ios";
-
 export default defineConfig({
   resolve: {
     // gt-react-native loads react-native; its testing entry does not, and renders English with no provider.

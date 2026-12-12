@@ -474,6 +474,7 @@ import {
   type EnvironmentUnavailableState,
   useSystemComposerBanners,
 } from "./chat/useSystemComposerBanners";
+import { useThreadPolicyRecoveryBanner } from "./chat/useThreadPolicyRecoveryBanner";
 import { useDraftHeroLayoutTransition } from "./chat/useDraftHeroLayoutTransition";
 import { useLocalDispatchState } from "./chat/useLocalDispatchState";
 import { draftFanoutSelectionsAtom, draftSendState } from "./chat/chatViewSend";
@@ -1655,6 +1656,12 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadModelInstanceId,
     activeProjectDefaultModelSelection?.instanceId,
   ];
+  const threadPolicyRecoveryBanner = useThreadPolicyRecoveryBanner({
+    environmentId: activeThreadEnvironmentId ?? null,
+    projectId: activeThreadProjectId ?? null,
+    threadId: isServerThread ? (activeThread?.id ?? null) : null,
+    canOperate: canOperateThread,
+  });
   const providerInstanceEntries = providerInstanceEntriesFor(
     providerStatuses,
     settings,
@@ -2363,7 +2370,7 @@ export default function ChatView(props: ChatViewProps) {
     activeThreadRef &&
     activePreviewMiniPlayer &&
     previewMiniPlayerVisible &&
-    (activePreviewMiniPlayer.source.kind === "device" || canOperatePreview)
+    (activePreviewMiniPlayer.source.kind !== "browser" || canOperatePreview)
       ? activePreviewMiniPlayer
       : null;
   const canvasPreview = useThreadPreviewCanvasSource(activeThreadRef, shownPreviewMiniPlayer);
@@ -2863,6 +2870,7 @@ export default function ChatView(props: ChatViewProps) {
   const {
     activateRightPanelSurfaceStable,
     addDeviceSurfaceStable,
+    addPluginPreviewsSurfaceStable,
     addDiffSurfaceStable,
     addFilesSurfaceStable,
     addPullRequestSurfaceStable,
@@ -3210,6 +3218,7 @@ export default function ChatView(props: ChatViewProps) {
         ...projectCloneItems,
         ...freshSessionItems,
         ...heldSendItems,
+        ...(threadPolicyRecoveryBanner === null ? [] : [threadPolicyRecoveryBanner]),
         ...systemComposerBannerItems,
         ...handoffItems,
       ];
@@ -3223,6 +3232,7 @@ export default function ChatView(props: ChatViewProps) {
       ...projectCloneItems,
       ...freshSessionItems,
       ...heldSendItems,
+      ...(threadPolicyRecoveryBanner === null ? [] : [threadPolicyRecoveryBanner]),
       ...systemComposerBannerItems,
       ...handoffItems,
       branchMismatchBannerItem(
@@ -3544,7 +3554,6 @@ export default function ChatView(props: ChatViewProps) {
     threadDetailLoading,
     activeEnvironmentUnavailable,
     runtimeMode,
-    interactionMode,
     localCheckoutBranchMismatch,
     composerRef,
     persistThreadSettingsForNextTurn,
@@ -3804,7 +3813,7 @@ export default function ChatView(props: ChatViewProps) {
     ) : null;
   const resendAfterWorkLocally = () => {
     setWorkLocallyResendDraftId(null);
-    void onComposerSendStable();
+    composerRef.current?.submitMessage();
   };
   const resendAfterWorkLocallyStable = useStableCallback(resendAfterWorkLocally);
   const workLocallyResendReady =
@@ -4849,6 +4858,7 @@ export default function ChatView(props: ChatViewProps) {
           }
           surfaces={renderedRightPanelSurfaces}
           selectionScope={activeThreadKey}
+          pluginThreadRef={activeProject ? activeThreadRef : undefined}
           environmentId={activeThreadRef.environmentId}
           activeSurfaceId={renderedRightPanelSurface?.id ?? null}
           pendingSurfaceIds={pendingFileSurfaceIds}
@@ -4879,6 +4889,9 @@ export default function ChatView(props: ChatViewProps) {
           onAddPullRequest={addPullRequestSurfaceStable}
           onAddPullRequests={addPullRequestsSurfaceStable}
           onAddDevice={addDeviceSurfaceStable}
+          onAddPluginPreviews={
+            serverConfig?.pluginPreviews ? addPluginPreviewsSurfaceStable : undefined
+          }
           onAddSubagents={isServerThread ? addSubagentsSurfaceStable : undefined}
           onAddSideChat={sideChatsOffered ? openSideChatStable : undefined}
           browserAvailable={canOperatePreview && browserAvailable}

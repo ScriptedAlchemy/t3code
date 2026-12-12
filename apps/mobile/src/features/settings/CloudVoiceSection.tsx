@@ -169,7 +169,12 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
     canUseReferences &&
     hasFeatureFlag(environment.serverConfig, "secretProviders") &&
     environment.serverConfig?.secretReferences
-      ? configuredSecretSources(environment.serverConfig.settings.secretProviders, messages)
+      ? configuredSecretSources(
+          environment.serverConfig.settings.secretProviders,
+          messages,
+          environment.serverConfig,
+          { includeUnavailable: true },
+        )
       : [];
   const source = sources.find((candidate) => candidate.id === sourceId);
   const credential =
@@ -402,10 +407,14 @@ export function CloudVoiceSheet({ environment, active, onClose }: Props & { onCl
                   {sources.map((candidate) => (
                     <Chip
                       key={candidate.id}
-                      label={candidate.label}
+                      label={
+                        candidate.available
+                          ? candidate.label
+                          : gt`${{ label: candidate.label }} (unavailable)`
+                      }
                       size="small"
                       selected={sourceId === candidate.id}
-                      disabled={saving}
+                      disabled={saving || !candidate.available}
                       onPress={() => {
                         setDraft("");
                         setSourceId(candidate.id);

@@ -30,6 +30,12 @@ it("exports provider-compatible object schemas", () => {
     if (tool.name === "preview_navigate") {
       expect(schemaHasMultipleAllOfDescriptions(schema)).toBe(false);
     }
+    if (tool.name === "preview_fill_credential") {
+      // The approved binding selects the tab. A caller cannot redirect a fill.
+      expect(schema.properties?.tabId).toBeUndefined();
+      expect(schema.properties?.useId).toBeDefined();
+      continue;
+    }
     expect(
       schema.properties?.tabId,
       `${tool.name} must allow an explicit collaborative browser tab target`,

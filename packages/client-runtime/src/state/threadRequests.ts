@@ -351,6 +351,32 @@ export interface PendingThreadRequests {
   readonly userInputs: ReadonlyArray<ThreadPendingUserInput>;
 }
 
+export interface PendingRequestNavigation extends ScopedThreadRef {
+  readonly requestId: RuntimeRequestId;
+}
+
+/** One ephemeral destination; navigating never responds to or changes the canonical request. */
+export const pendingRequestNavigationAtom = Atom.make<PendingRequestNavigation | null>(null);
+
+export function prioritizePendingThreadRequest<
+  Request extends { readonly requestId: RuntimeRequestId },
+>(
+  requests: Array<Request>,
+  thread: ScopedThreadRef | null,
+  navigation: PendingRequestNavigation | null,
+): Array<Request> {
+  if (
+    !thread ||
+    navigation?.environmentId !== thread.environmentId ||
+    navigation.threadId !== thread.threadId
+  )
+    return requests;
+  const index = requests.findIndex((request) => request.requestId === navigation.requestId);
+  return index <= 0
+    ? requests
+    : [requests[index]!, ...requests.slice(0, index), ...requests.slice(index + 1)];
+}
+
 export function seedUserInputDraftAnswers<Draft extends { readonly customAnswer?: string }>(
   questions: ReadonlyArray<
     Pick<OrchestrationV2UserInputQuestion, "id" | "allowCustomAnswer" | "initialAnswer">

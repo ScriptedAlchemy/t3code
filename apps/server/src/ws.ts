@@ -15,6 +15,8 @@ import {
   type ProjectFileHistoryError,
   ProjectId as ProjectIdSchema,
   ThreadId as ThreadIdSchema,
+  ThreadPolicyOperationError,
+  ThreadPolicyRefusal,
 } from "@t3tools/contracts";
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- A synchronous digest inside the pure provider mapping.
 import * as NodeCrypto from "node:crypto";
@@ -31,6 +33,7 @@ import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
 import * as Orchestrator from "./orchestration-v2/Orchestrator.ts";
+import * as PolicyApproval from "./orchestration-v2/PolicyApproval.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
 import * as PeerLinks from "./peer/PeerLinks.ts";
@@ -243,6 +246,7 @@ import * as ThreadSearch from "./orchestration-v2/ThreadSearch.ts";
 import * as OrchestrationEventStore from "./persistence/OrchestrationEventStore.ts";
 import { userFacingDispatchErrorMessage } from "./orchestration-v2/UserFacingErrors.ts";
 import * as ProviderRegistry from "./provider/ProviderRegistry.ts";
+import * as ProviderDriverCatalog from "./provider/ProviderDriverCatalog.ts";
 import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as AcpRegistrySessions from "./provider/AcpRegistrySessions.ts";
 import * as ProviderInstanceRegistry from "./provider/ProviderInstanceRegistry.ts";
@@ -257,6 +261,7 @@ import * as RelayTracing from "./cloud/relayTracing.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
+import * as SecretProviderCatalog from "./secrets/SecretProviderCatalog.ts";
 import * as ManagedProviders from "./policy/managedProviders.ts";
 import * as ServerSettings from "./serverSettings.ts";
 import { invalidateSettingsSecrets } from "./sourceControl/sourceControlHostSecrets.ts";
@@ -304,6 +309,10 @@ import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
+import { PluginPreviewError } from "@t3tools/contracts";
+import * as FeaturePreviews from "./plugins/FeaturePreviews.ts";
+import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
+import * as DomainCommit from "./plugins/DomainCommit.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as DefectReporter from "./observability/DefectReporter.ts";
@@ -364,6 +373,8 @@ import * as AgentSessionScanner from "./project/AgentSessionScanner.ts";
 import * as AgentSessionImporter from "./project/AgentSessionImporter.ts";
 import * as UsageLimitSources from "./usage/UsageLimitSources.ts";
 import { requestUrl } from "./requestUrl.ts";
+
+const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
 
 const CONFIG_DISCOVERY_TIMEOUT = Duration.seconds(5);
 const isProviderUploadFeedbackError = Schema.is(ProviderUploadFeedbackError);
@@ -2195,6 +2206,11 @@ export const layerWsRpc = (
       const currentSessionId = currentSession.sessionId;
       const sql = yield* SqlClient.SqlClient;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
+      const featureRuntime = yield* FeatureRuntime.FeatureRuntime;
+      const featurePreviews = Option.getOrUndefined(
+        yield* Effect.serviceOption(FeaturePreviews.FeaturePreviews),
+      );
+      const domainCommit = yield* DomainCommit.DomainCommit;
       const intakeContext = yield* Effect.context<
         | ThreadManagementService.ThreadManagementService
         | ThreadLaunchService.ThreadLaunchService
@@ -2319,6 +2335,7 @@ export const layerWsRpc = (
       const databaseStorage = yield* DatabaseStorage.DatabaseStorage;
       const serverSettings = yield* ServerSettings.ServerSettingsService;
       const pstack = yield* PstackPack.PstackPack;
+      const secretProviderCatalog = yield* SecretProviderCatalog.SecretProviderCatalog;
       const hostEnvironment = yield* HostProcess.Environment;
       const secretResolver = yield* SecretResolver.SecretResolver;
       const peerLinks = yield* PeerLinks.PeerLinks;
@@ -2614,6 +2631,8 @@ export const layerWsRpc = (
         readonly catalogDigests?: boolean;
         readonly directEndpoints?: Effect.Effect<ReadonlyArray<ServerDirectEndpoint>>;
       }) {
+        const providerPlugins = (yield* ProviderDriverCatalog.ProviderDriverCatalog)
+          .providerPlugins;
         const {
           keybindingsConfig,
           currentProviders,
@@ -2649,6 +2668,7 @@ export const layerWsRpc = (
         const settings = ServerSettings.redactServerSettingsForClient(
           currentSettings,
           settingsClient,
+          secretProviderCatalog,
         );
         const pstackSkills = yield* pstack.catalog;
         const discovery = yield* resolveOpenDiscoveryForConfig({
@@ -2685,6 +2705,12 @@ export const layerWsRpc = (
           keybindings: keybindingsConfig.keybindings,
           issues: keybindingsConfig.issues,
           providers,
+          ...(providerPlugins === undefined ? {} : { providerPlugins }),
+          featurePlugins: featureRuntime.catalog,
+          pluginPreviews: featurePreviews !== undefined,
+          ...(featureRuntime.distributionThreadPolicyDefault === undefined
+            ? {}
+            : { distributionThreadPolicyDefault: featureRuntime.distributionThreadPolicyDefault }),
           ...discovery,
           observability: {
             logsDirectoryPath: config.logsDir,
@@ -2737,6 +2763,7 @@ export const layerWsRpc = (
           threadFindProgressive: true,
           threadFindServerSkills: true,
           secretProviderSettings: true,
+          secretProviderCatalog: secretProviderCatalog.descriptors,
           secretReferences: true,
           secretRequestReferences: true,
           featureFlags: {
@@ -2850,6 +2877,18 @@ export const layerWsRpc = (
       );
 
       const handlers = ServerCoreWsRpcGroup.of({
+        [WS_METHODS.pluginsInvoke]: (input) => featureRuntime.invoke(input, currentSession),
+        [WS_METHODS.pluginsPreviewWatch]: (input) =>
+          featurePreviews?.watch(input.environmentId, currentSession) ??
+          Stream.fail(new PluginPreviewError({ code: "unavailable" })),
+        [WS_METHODS.pluginsPreviewClick]: (input) =>
+          featurePreviews?.click(input, currentSession) ??
+          Effect.fail(new PluginPreviewError({ code: "unavailable" })),
+        [WS_METHODS.pluginsPreviewStop]: (input) =>
+          featurePreviews?.stop(input, currentSession) ??
+          Effect.fail(new PluginPreviewError({ code: "unavailable" })),
+        [WS_METHODS.pluginsSubscribe]: (input) => featureRuntime.subscribe(input, currentSession),
+        [WS_METHODS.pluginsCommand]: (input) => domainCommit.execute(input, currentSession),
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
         [WS_METHODS.issuesComments]: (input) => issues.comments(input),
@@ -2899,7 +2938,14 @@ export const layerWsRpc = (
                             currentSession.scopes.includes(AuthProvidersManageScope),
                         },
                       )
-                  ).pipe(Effect.provide(intakeContext)),
+                  ).pipe(
+                    Effect.provideService(PolicyApproval.RequestPrincipal, currentSessionId),
+                    Effect.provideService(
+                      ServerEnvironment.ServerEnvironmentIdentity,
+                      serverEnvironment,
+                    ),
+                    Effect.provide(intakeContext),
+                  ),
                 )
                 .pipe(
                   Effect.tap((result) =>
@@ -2912,6 +2958,7 @@ export const layerWsRpc = (
                     return new OrchestrationV2DispatchCommandError({
                       commandId: command.commandId,
                       commandType: command.type,
+                      ...(isThreadPolicyRefusal(cause) ? { policyRefusal: cause } : {}),
                       message: detail ?? "Failed to dispatch orchestration V2 command",
                       ...(detail === undefined ? {} : { detail }),
                       cause,
@@ -2921,6 +2968,77 @@ export const layerWsRpc = (
             ),
           ),
         [ORCHESTRATION_V2_WS_METHODS.stopWorkflow]: (input) => threadManagement.stopWorkflow(input),
+        [ORCHESTRATION_V2_WS_METHODS.getThreadPolicy]: (input) =>
+          threadManagement.getThreadPolicy(input).pipe(
+            Effect.mapError(
+              (cause) =>
+                new OrchestrationV2GetThreadProjectionError({
+                  threadId: input.threadId,
+                  message: "Failed to read the thread policy.",
+                  cause,
+                }),
+            ),
+          ),
+        [ORCHESTRATION_V2_WS_METHODS.getScopedThreadPolicy]: (input) =>
+          threadManagement
+            .getScopedThreadPolicy(input, currentSession.scopes)
+            .pipe(
+              Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, serverEnvironment),
+            ),
+        [ORCHESTRATION_V2_WS_METHODS.rebindThreadPolicy]: (input) =>
+          startup
+            .enqueueCommand(
+              threadManagement
+                .rebindThreadPolicy(input, currentSession.scopes)
+                .pipe(
+                  Effect.provideService(
+                    ServerEnvironment.ServerEnvironmentIdentity,
+                    serverEnvironment,
+                  ),
+                ),
+            )
+            .pipe(
+              Effect.catchTags({
+                ServerRuntimeStartupError: () =>
+                  new ThreadPolicyOperationError({ code: "unavailable" }),
+              }),
+            ),
+        [ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicy]: (input) =>
+          threadManagement
+            .recoverThreadPolicy(input, currentSession.scopes)
+            .pipe(
+              Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, serverEnvironment),
+            ),
+        [ORCHESTRATION_V2_WS_METHODS.listThreadPolicyApprovals]: (input) =>
+          threadManagement
+            .listThreadPolicyApprovals(input, currentSession.scopes)
+            .pipe(
+              Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, serverEnvironment),
+            ),
+        [ORCHESTRATION_V2_WS_METHODS.respondThreadPolicyApproval]: (input) =>
+          startup
+            .enqueueCommand(
+              threadManagement
+                .respondThreadPolicyApproval(input, currentSession.scopes, currentSessionId)
+                .pipe(
+                  Effect.provideService(
+                    ServerEnvironment.ServerEnvironmentIdentity,
+                    serverEnvironment,
+                  ),
+                ),
+            )
+            .pipe(
+              Effect.catchTags({
+                ServerRuntimeStartupError: () =>
+                  new ThreadPolicyOperationError({ code: "unavailable" }),
+              }),
+            ),
+        [ORCHESTRATION_V2_WS_METHODS.recoverThreadPolicyApproval]: (input) =>
+          threadManagement
+            .recoverThreadPolicyApproval(input, currentSession.scopes, currentSessionId)
+            .pipe(
+              Effect.provideService(ServerEnvironment.ServerEnvironmentIdentity, serverEnvironment),
+            ),
         [ORCHESTRATION_V2_WS_METHODS.forceStopThread]: (input) =>
           threadManagement.forceStopThread(input),
         [ORCHESTRATION_V2_WS_METHODS.getWorkflowScript]: (input) =>
@@ -3180,6 +3298,9 @@ export const layerWsRpc = (
                     ),
                     Effect.flatMap((workspaceStrategy) =>
                       ThreadMessageIntake.launchThread({
+                        ...(input.policySelection === undefined
+                          ? {}
+                          : { policySelection: input.policySelection }),
                         commandId: input.commandId,
                         ...(input.threadId === undefined ? {} : { threadId: input.threadId }),
                         ...(input.reuseExistingThread === undefined
@@ -3212,6 +3333,11 @@ export const layerWsRpc = (
                         createdBy: "user",
                         creationSource: input.creationSource ?? "web",
                       }),
+                    ),
+                    Effect.provideService(PolicyApproval.RequestPrincipal, currentSessionId),
+                    Effect.provideService(
+                      ServerEnvironment.ServerEnvironmentIdentity,
+                      serverEnvironment,
                     ),
                     Effect.provide(intakeContext),
                   ),
@@ -3397,7 +3523,7 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.secretsAnswerRequest]: (input) =>
           Effect.annotateCurrentSpan({ "orchestration_v2.thread_id": input.threadId }).pipe(
-            Effect.andThen(secretRequests.answer(input)),
+            Effect.andThen(secretRequests.answer(input, currentSession)),
           ),
         [WS_METHODS.agentFeedbackAnswerRequest]: (input) => feedbackStore.answer(input),
         [WS_METHODS.scheduledTasksListWebhookDeliveries]: (input) =>
@@ -3871,7 +3997,11 @@ export const layerWsRpc = (
           ),
         [WS_METHODS.serverGetSettings]: (_input) =>
           Effect.map(serverSettings.getSettings, (settings) =>
-            ServerSettings.redactServerSettingsForClient(settings, settingsClient),
+            ServerSettings.redactServerSettingsForClient(
+              settings,
+              settingsClient,
+              secretProviderCatalog,
+            ),
           ),
         [WS_METHODS.serverUpdateSettings]:
           /* Request instrumentation already owns the span; keep this helper in that context. */
@@ -3887,10 +4017,23 @@ export const layerWsRpc = (
                 )
               : undefined;
             const nextPatch = { ...patch, ...(deviceHosts ? { deviceHosts } : {}) };
+            const authorization = {
+              allowThreadPolicyDefaultChanges: currentSession.scopes.includes(
+                AuthOrchestrationOperateScope,
+              ),
+            };
             const settings = yield* providerInstanceMutation === undefined
-              ? serverSettings.updateSettings(nextPatch)
-              : serverSettings.updateProviderInstance(providerInstanceMutation, nextPatch);
-            const redacted = ServerSettings.redactServerSettingsForClient(settings, settingsClient);
+              ? serverSettings.updateSettings(nextPatch, authorization)
+              : serverSettings.updateProviderInstance(
+                  providerInstanceMutation,
+                  nextPatch,
+                  authorization,
+                );
+            const redacted = ServerSettings.redactServerSettingsForClient(
+              settings,
+              settingsClient,
+              secretProviderCatalog,
+            );
             return sparseResult === true &&
               settingsDefaultsDigest === SERVER_SETTINGS_DEFAULTS_DIGEST
               ? { ...redacted, sparseWire: true as const }
@@ -3993,6 +4136,8 @@ export const layerWsRpc = (
           withPullRequestViewer(input, pullRequests.threadComments(input)),
         [WS_METHODS.pullRequestsDiffFileContents]: (input) =>
           withPullRequestViewer(input, pullRequests.diffFileContents(input)),
+        [WS_METHODS.pullRequestsReadRevisionFile]: (input) =>
+          withPullRequestViewer(input, pullRequests.readRevisionFile(input)),
         [WS_METHODS.pullRequestsFilesViewed]: (input) =>
           withPullRequestViewer(input, pullRequests.filesViewed(input)),
         [WS_METHODS.pullRequestsChangeBreakdown]: (input) =>
@@ -4745,6 +4890,7 @@ export const layerWsRpc = (
                         settings: ServerSettings.redactServerSettingsForClient(
                           settings,
                           settingsClient,
+                          secretProviderCatalog,
                         ),
                         pstackSkills: yield* pstack.catalog,
                       };
@@ -4755,6 +4901,7 @@ export const layerWsRpc = (
                         settings: ServerSettings.redactServerSettingsForClient(
                           settings,
                           settingsClient,
+                          secretProviderCatalog,
                         ),
                       },
                     } satisfies ServerConfigStreamEvent;

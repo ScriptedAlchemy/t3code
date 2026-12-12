@@ -1,3 +1,4 @@
+import type { PluginPageScope } from "@t3tools/plugin-api/ui";
 import { useLocation, useNavigate } from "@tanstack/react-router";
 import { mFallback, useMessages } from "gt-react";
 import { SettingsIcon } from "lucide-react";
@@ -10,6 +11,12 @@ import {
 } from "./settings/settingsSearch";
 import { useAvailableSettingsSearchItems } from "./settings/useAvailableSettingsSearchItems";
 
+import { usePluginPages } from "./plugins/PluginPageSurface";
+import { usePaletteUiCommands } from "../federation/uiCommands";
+import { getUiComposition } from "../federation/uiComposition";
+import { usePluginSearch } from "./plugins/usePluginSearch";
+import { pluginPageLink } from "./plugins/pluginPageNavigation";
+
 const NO_SETTINGS_ITEMS: ReadonlyArray<CommandPaletteActionItem> = [];
 
 /**
@@ -18,14 +25,32 @@ const NO_SETTINGS_ITEMS: ReadonlyArray<CommandPaletteActionItem> = [];
  * lists settings, so opening the palette does not translate them.
  */
 export function useCommandPaletteSettingsItems(
-  searching: boolean,
+  query: string,
+  scope?: PluginPageScope,
 ): ReadonlyArray<CommandPaletteActionItem> {
   const messages = useMessages();
   const navigate = useNavigate();
   const pathname = useLocation({ select: (location) => location.pathname });
   const availableSettingsSearchItems = useAvailableSettingsSearchItems();
-  if (!searching) return NO_SETTINGS_ITEMS;
-  return settingsForThisPlatform(availableSettingsSearchItems).map((item) => ({
+  const pages = usePluginPages();
+  const matches = usePluginSearch(query, scope);
+  const { commands, runtime } = usePaletteUiCommands(scope);
+  const commandItems = commands
+    .filter(({ available }) => available)
+    .map<CommandPaletteActionItem>(({ command }) => ({
+      kind: "action",
+      value: `plugin-command:${command.id}`,
+      title: command.title,
+      searchTerms: [command.title, ...command.searchTerms],
+      icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await runtime.execute(command.id, command.instanceId);
+      },
+    }));
+  if (!query.trim()) return commandItems.length ? commandItems : NO_SETTINGS_ITEMS;
+  const settings = settingsForThisPlatform(
+    availableSettingsSearchItems,
+  ).map<CommandPaletteActionItem>((item) => ({
     kind: "action",
     value: `setting:${item.id}`,
     // Matches the English and the displayed language, like the settings search.
@@ -49,4 +74,48 @@ export function useCommandPaletteSettingsItems(
       });
     },
   }));
+  return [
+    ...settings,
+    ...commandItems,
+    ...matches.flatMap<CommandPaletteActionItem>((match) => {
+      const page = pages.find((entry) =>
+        match.destination
+          ? entry.id === match.destination.pageId && entry.pluginId === match.pluginId
+          : entry.id === match.pageId,
+      );
+      if (!page) return [];
+      return [
+        {
+          kind: "action",
+          value: JSON.stringify(["plugin-search", match.sourceId, match.id]),
+          title: match.title,
+          searchTerms: [query],
+          icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
+          run: async () => {
+            const current = getUiComposition().getSnapshot();
+            if (
+              current.searchSources.some(
+                (source) => source.id === match.sourceId && source.instanceId === match.instanceId,
+              ) &&
+              current.pages.some(
+                (target) => target.id === page.id && target.instanceId === page.instanceId,
+              )
+            ) {
+              await navigate(pluginPageLink(page, scope, match.destination?.resultKey));
+            }
+          },
+        },
+      ];
+    }),
+    ...pages.map<CommandPaletteActionItem>((page) => ({
+      kind: "action",
+      value: `plugin-page:${page.id}`,
+      title: page.title,
+      searchTerms: [page.title, ...page.searchTerms],
+      icon: <SettingsIcon className={ITEM_ICON_CLASS} />,
+      run: async () => {
+        await navigate(pluginPageLink(page, scope));
+      },
+    })),
+  ];
 }

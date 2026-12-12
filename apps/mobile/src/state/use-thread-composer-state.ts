@@ -536,9 +536,8 @@ export function useThreadComposerState(input: {
   const fullHistoryThreadKeys = useAtomValue(fullHistoryThreadKeysAtom);
   const keepFullHistory =
     selectedThreadKey !== null && fullHistoryThreadKeys[selectedThreadKey] === true;
-  const interruptibleRunId = threadRuntimeHasInterruptibleRun(selectedThreadRuntime)
-    ? (selectedThreadRuntime?.activeRunId ?? null)
-    : null;
+  const canStopThread = threadRuntimeHasInterruptibleRun(selectedThreadRuntime);
+  const interruptibleRunId = canStopThread ? (selectedThreadRuntime?.activeRunId ?? null) : null;
 
   const cancelQueuedRunEdit = () => {
     if (selectedThreadKey === null || savingQueuedEditRef.current) return;
@@ -740,7 +739,7 @@ export function useThreadComposerState(input: {
       return null;
     }
 
-    const contextBlockReason = composerContextSendBlockReason(draft.context);
+    const contextBlockReason = composerContextSendBlockReason(draft.context, draft.text);
     if (contextBlockReason) {
       Dialog.alert(m(msg("Too much context")), contextBlockReason);
       return null;
@@ -1161,6 +1160,7 @@ export function useThreadComposerState(input: {
     runtimeMode,
     interactionMode,
     activeThreadBusy,
+    canStopThread,
     interruptibleRunId,
     onChangeDraftMessage,
     onPickDraftMedia,

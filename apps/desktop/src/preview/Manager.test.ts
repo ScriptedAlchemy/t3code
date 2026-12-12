@@ -1060,6 +1060,84 @@ describe("PreviewManager", () => {
     ),
   );
 
+  effectIt.effect(
+    "applies the executing desktop's origin policy to redirects, frames, direct navigation and new windows",
+    () =>
+      withManager((manager) =>
+        Effect.gen(function* () {
+          const preview = makeFaviconWebContents();
+          const windowOpen = vi.fn<Electron.WebContents["setWindowOpenHandler"]>();
+          Object.assign(preview.webContents, { setWindowOpenHandler: windowOpen });
+          fromId.mockReturnValue(preview.webContents);
+          yield* manager.createTab("policy-tab");
+          yield* manager.registerWebview("policy-tab", 42);
+          for (const event of ["will-redirect", "will-frame-navigate"]) {
+            const preventDefault = vi.fn();
+            preview.listeners.get(event)!({
+              url: "https://blocked.example/path",
+              preventDefault,
+            } as never);
+            preview.listeners.get(event)!({
+              url: "https://allowed.example/",
+              preventDefault,
+            } as never);
+            expect(preventDefault).toHaveBeenCalledTimes(1);
+          }
+          yield* manager.getBrowserSession("policy-download");
+          const listener = previewSession.on.mock.calls.find(
+            ([event]) => event === "will-download",
+          )![1] as (event: object, item: object, source: object) => void;
+          const preventDownload = vi.fn();
+          listener(
+            { preventDefault: preventDownload },
+            { getURLChain: () => ["https://blocked.example/a", "https://allowed.example/file"] },
+            {},
+          );
+          expect(preventDownload).toHaveBeenCalledOnce();
+          const blocked = yield* Effect.exit(
+            manager.navigate("policy-tab", "https://blocked.example"),
+          );
+          expect(Exit.isFailure(blocked)).toBe(true);
+          expect(
+            windowOpen.mock.calls[0]![0]({
+              url: "https://blocked.example/popup",
+              frameName: "",
+              features: "",
+              disposition: "new-window",
+              referrer: { url: "", policy: "default" },
+            }),
+          ).toEqual({ action: "deny" });
+        }),
+      ).pipe(
+        Effect.provideService(HostProcess.Environment, {
+          T3CODE_UI_PLUGINS: JSON.stringify({
+            format: 1,
+            plugins: [
+              {
+                enabled: true,
+                release: {
+                  format: 1,
+                  pluginId: "example/policy",
+                  releaseId: "v1",
+                  hostApiVersion: "1",
+                  reactVersion: "19.3.0",
+                  contributions: [
+                    {
+                      localId: "deny",
+                      order: 0,
+                      kind: "browser.navigation.deny",
+                      origins: ["https://blocked.example"],
+                    },
+                  ],
+                  artifacts: { web: { entry: "/policy/mf-manifest.json", expose: "./ui" } },
+                },
+              },
+            ],
+          }),
+        }),
+      ),
+  );
+
   effectIt.effect("preserves postBody on in-place window-open navigations", () =>
     withManager((manager) =>
       Effect.gen(function* () {
@@ -1738,6 +1816,7 @@ describe("PreviewManager", () => {
       initial.emit("did-start-navigation", { isMainFrame: false, isSameDocument: false });
       initial.emit("did-start-loading");
       replacement.fail("https://second.local/");
+      const attached = { type: "attached", ...serverTab, attachmentId: expect.any(String) };
       const failure = (url: string) => ({
         type: "loadFailed",
         ...serverTab,
@@ -1748,13 +1827,13 @@ describe("PreviewManager", () => {
 
       fromId.mockReturnValue(initial.wc);
       yield* manager.registerWebview("tab_1", 42);
-      expect(JSON.parse(yield* Queue.take(lines))).toEqual({ type: "attached", ...serverTab });
+      expect(JSON.parse(yield* Queue.take(lines))).toEqual(attached);
       expect(JSON.parse(yield* Queue.take(lines))).toEqual(failure("https://first.local/"));
 
       fromId.mockReturnValue(replacement.wc);
       yield* manager.registerWebview("tab_1", 43);
       expect(JSON.parse(yield* Queue.take(lines))).toEqual({ type: "detached", ...serverTab });
-      expect(JSON.parse(yield* Queue.take(lines))).toEqual({ type: "attached", ...serverTab });
+      expect(JSON.parse(yield* Queue.take(lines))).toEqual(attached);
       expect(JSON.parse(yield* Queue.take(lines))).toEqual(failure("https://second.local/"));
 
       // A callback queued by the old guest must not report a failure for its replacement.
@@ -1770,7 +1849,7 @@ describe("PreviewManager", () => {
       fromId.mockReturnValue(retried.wc);
       yield* manager.registerWebview("tab_1", 44);
       expect(JSON.parse(yield* Queue.take(lines))).toEqual({ type: "detached", ...serverTab });
-      expect(JSON.parse(yield* Queue.take(lines))).toEqual({ type: "attached", ...serverTab });
+      expect(JSON.parse(yield* Queue.take(lines))).toEqual(attached);
       expect(statuses.at(-1)?.kind).toBe("Success");
     }).pipe(Effect.provide(managerLayer())),
   );

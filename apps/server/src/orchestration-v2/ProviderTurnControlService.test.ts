@@ -13,12 +13,14 @@ import { claudeProvider, disabledLayer, makeFixture } from "../pstack/PstackPack
 import * as ServerSettings from "../serverSettings.ts";
 import { assert, it } from "@effect/vitest";
 import {
+  CommandId,
   MessageId,
   type ModelSelection,
   NodeId,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2Run,
   type OrchestrationV2ThreadProjection,
+  type ThreadPolicyBinding,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -42,10 +44,13 @@ import * as Stream from "effect/Stream";
 
 import { CodexProviderCapabilitiesV2 } from "./Adapters/CodexAdapterV2.ts";
 import * as McpAppModelContext from "../mcpApps/McpAppModelContext.ts";
+import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
+import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
 import * as ProjectKnowledge from "../project/knowledge/ProjectKnowledge.ts";
+import type { PolicyOwnedInterruptTarget } from "./EffectOutbox.ts";
 import * as ProviderSessionManager from "./ProviderSessionManager.ts";
 import * as ProviderTurnControlService from "./ProviderTurnControlService.ts";
 
@@ -145,11 +150,14 @@ function makeProjection(input: {
 
 function layerProjectionStore(
   getProviderControlContext: ProjectionStore.ProjectionStoreV2["Service"]["getProviderControlContext"],
-  thread?: OrchestrationV2ThreadProjection["thread"],
+  getThread: ProjectionStore.ProjectionStoreV2["Service"]["getThread"] = () =>
+    Effect.die("unused getThread"),
 ) {
   return Layer.succeed(
     ProjectionStore.ProjectionStoreV2,
     ProjectionStore.ProjectionStoreV2.of({
+      readEvidenceRecords: () => Effect.die("unused readEvidenceRecords"),
+      readEvidenceRecord: () => Effect.die("unused readEvidenceRecord"),
       apply: () => Effect.void,
       findThreadIdByNativeThreadId: () => Effect.die("unused findThreadIdByNativeThreadId"),
       findOwnedNativeThreadIds: () => Effect.die("unused findOwnedNativeThreadIds"),
@@ -170,8 +178,11 @@ function layerProjectionStore(
       getThreadTitles: () => Effect.die("unused getThreadTitles"),
       getThreadLinkMetadata: () => Effect.die("unused getThreadLinkMetadata"),
       findGuestShareThreadId: () => Effect.die("unused findGuestShareThreadId"),
-      getThread: () =>
-        thread === undefined ? Effect.die("unused getThread") : Effect.succeed(thread),
+      getThread,
+      getThreadPolicyHistory: () => Effect.die("unused policy history"),
+      assertThreadPolicyRebindAllowed: () => Effect.die("unused policy rebind"),
+      assertThreadPolicyWork: () => Effect.die("unused policy work"),
+      hasThreadPolicyWorkKey: () => Effect.die("unused policy work key"),
       findThread: () => Effect.die("unused findThread"),
       getSettlementCandidates: () => Effect.die("unused getSettlementCandidates"),
       getThreadsWithPullRequests: () => Effect.die("unused getThreadsWithPullRequests"),
@@ -210,6 +221,7 @@ function layerProjectionStore(
       getRuntimeResponseContext: () => Effect.die("unused getRuntimeResponseContext"),
       getPendingNativeUserInputs: () => Effect.die("unused getPendingNativeUserInputs"),
       getProviderControlContext,
+      getPolicyOwnedInterruptContext: () => Effect.die("unused exact interrupt read"),
       getCheckpointContext: () => Effect.die("not used"),
       getCheckpointRefresh: () => Effect.die("not used"),
       getCheckpointRollbackContext: () => Effect.die("unused rollback context"),
@@ -241,6 +253,12 @@ function layerSessions(
       open: () => Effect.die("unused open"),
       get: (providerSessionId) =>
         Effect.succeed(providerSessionId === liveSessionId ? Option.some(runtime) : Option.none()),
+      getExactInterruptRuntime: (providerSessionId) =>
+        Effect.succeed(
+          providerSessionId === liveSessionId
+            ? Option.some({ runtime, generation: "test-generation" })
+            : Option.none(),
+        ),
       isLive: (providerSessionId) => Effect.succeed(providerSessionId === liveSessionId),
       close: () => Effect.void,
       closeInstance: () => Effect.void,
@@ -658,7 +676,12 @@ it.effect.each([
       });
     }).pipe(Effect.provide(Layer.merge(layers, fixture.settingsLayer)));
     const locates = mode === "plain-name";
-    assert.equal(threadReads, shouldExpand || locates || mode === "local-peer" ? 1 : 0);
+    // Thread policy pins the thread when steering starts and checks it again at the boundary.
+    const policyReads = 2;
+    assert.equal(
+      threadReads,
+      policyReads + (shouldExpand || locates || mode === "local-peer" ? 1 : 0),
+    );
     assert.lengthOf(received, 1);
     assert.include(received[0]!, "native:review");
     if (mode === "local-peer" || mode === "linked-peer") {
@@ -1125,14 +1148,15 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
                   activeAttemptId: attemptId,
                 } as OrchestrationV2Run,
               }),
-            {
-              ...projection.thread,
-              lineage: {
-                ...projection.thread.lineage,
-                relationshipToParent: "subagent",
-                parentThreadId: ThreadId.make("thread:steer-sender"),
-              },
-            },
+            () =>
+              Effect.succeed({
+                ...projection.thread,
+                lineage: {
+                  ...projection.thread.lineage,
+                  relationshipToParent: "subagent",
+                  parentThreadId: ThreadId.make("thread:steer-sender"),
+                },
+              }),
           ),
           layerSessions(sessionId, runtime),
           Layer.mock(EventSink.EventSinkV2)({}),
@@ -1180,5 +1204,449 @@ it.effect("steers a running turn with its sender and the thread's MCP app model 
         updatedAt: "2026-11-23T14:02:17.000Z",
       },
     ]);
+  }),
+);
+
+it.effect.each([
+  "ready",
+  "required-source",
+  "project-moved",
+  "thread-deleted",
+  "message-edited",
+  "sender-replaced",
+  "attempt-replaced",
+  "provider-rebound",
+  "scope-read-failed",
+  "policy-unloaded",
+  "policy-rebound",
+  "policy-missing",
+] as const)("checks federated context at the real steering boundary: %s", (change) =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:federated-steer");
+    const sessionId = ProviderSessionId.make("provider-session:federated-steer");
+    const providerTurnId = ProviderTurnId.make("provider-turn:federated-steer");
+    const attemptId = RunAttemptId.make("run-attempt:federated-steer");
+    const messageId = MessageId.make("message:federated-steer");
+    const providerThread = {
+      id: ProviderThreadId.make("provider-thread:federated-steer"),
+      driver,
+      providerInstanceId,
+      providerSessionId: sessionId,
+      nativeThreadRef: { driver, nativeId: "native-thread:federated-steer", strength: "strong" },
+    } as OrchestrationV2ProviderThread;
+    const projection = makeProjection({ now, threadId, providerThread, providerTurnId, attemptId });
+    const binding: ThreadPolicyBinding = {
+      kind: { pluginId: "example/thread-kind", localId: "review", contractVersion: "1" },
+      configVersion: 1,
+      config: { label: "review" },
+      revision: 3,
+    };
+    let thread = { ...projection.thread, policyBinding: binding };
+    let policyLive = true;
+    const registry = ThreadPolicyRegistry.ThreadPolicyRegistry.of({
+      configure: () => Effect.void,
+      ready: Effect.void,
+      finish: Effect.void,
+      resolveDistributionDefault: Effect.die("Unexpected distribution default resolution."),
+      register: () => Effect.void,
+      resolve: (selected) =>
+        Effect.succeed({
+          binding: selected,
+          releaseId: "review-1",
+          generation: "review-generation-1",
+          supportsRelatedWork: false,
+          supportsRelatedWorkInterrupts: false,
+          supportsInitialRelatedWork: false,
+          isCurrent: () => policyLive,
+        }),
+    });
+    let current: ProjectionStore.ProjectionProviderControlContext = {
+      providerThread,
+      providerTurn: projection.providerTurns[0],
+      attempt: projection.attempts[0],
+      message: {
+        id: messageId,
+        threadId,
+        runId: RunId.make("run:federated-steer"),
+        nodeId: null,
+        role: "user",
+        text: "Apply the new constraint.",
+        attachments: [],
+        streaming: false,
+        createdBy: "agent",
+        creationSource: "mcp",
+        senderThreadId: ThreadId.make("thread:steering-sender"),
+        createdAt: now,
+        updatedAt: now,
+      },
+      run: {
+        id: RunId.make("run:federated-steer"),
+        status: "running",
+        activeAttemptId: attemptId,
+      } as OrchestrationV2Run,
+    };
+    let failScopeRead = false;
+    const steered: ProviderAdapter.ProviderAdapterV2SteerInput[] = [];
+    const runtime = {
+      instanceId: providerInstanceId,
+      driver,
+      providerSessionId: sessionId,
+      steerTurn: (input: ProviderAdapter.ProviderAdapterV2SteerInput) =>
+        Effect.sync(() => void steered.push(input)),
+    } as unknown as ProviderAdapter.ProviderAdapterV2SessionRuntime;
+    const coordinator = ContextCoordinator.ContextCoordinator.of({
+      hasSessionTransitions: Effect.succeed(false),
+      prepareSessionTransition: () => Effect.succeedNone,
+      hasContributors: () => Effect.succeed(true),
+      checkReplay: () => Effect.void,
+      deliver: (input, send) =>
+        Effect.gen(function* () {
+          switch (change) {
+            case "project-moved":
+              thread = { ...thread, projectId: ProjectId.make("project:other") };
+              break;
+            case "thread-deleted":
+              thread = { ...thread, deletedAt: now };
+              break;
+            case "message-edited":
+              current = { ...current, message: { ...current.message!, text: "Newer message." } };
+              break;
+            case "sender-replaced":
+              current = {
+                ...current,
+                message: {
+                  ...current.message!,
+                  senderThreadId: ThreadId.make("thread:replacement-sender"),
+                },
+              };
+              break;
+            case "attempt-replaced":
+              current = {
+                ...current,
+                run: { ...current.run!, activeAttemptId: RunAttemptId.make("attempt:replacement") },
+              };
+              break;
+            case "provider-rebound":
+              current = {
+                ...current,
+                providerThread: {
+                  ...providerThread,
+                  providerSessionId: ProviderSessionId.make("session:replacement"),
+                },
+              };
+              break;
+            case "scope-read-failed":
+              failScopeRead = true;
+              break;
+            case "policy-unloaded":
+              policyLive = false;
+              break;
+            case "policy-rebound":
+              thread = { ...thread, policyBinding: { ...binding, revision: 4 } };
+              break;
+          }
+          if (
+            change !== "policy-unloaded" &&
+            change !== "policy-rebound" &&
+            !(yield* input.isCurrent)
+          )
+            return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
+          if (change === "required-source")
+            return yield* new ContextCoordinator.ContextPreparationError({
+              reason: "unavailable",
+              pluginId: "example/required-policy",
+            });
+          return yield* send(`Policy for ${input.turn.phase} in ${input.turn.threadId}`);
+        }),
+      dropped: () => Effect.void,
+    });
+    const layerControl = ProviderTurnControlService.layer.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          layerProjectionStore(
+            () => Effect.succeed(current),
+            () => (failScopeRead ? Effect.die("Scope read failed.") : Effect.succeed(thread)),
+          ),
+          layerSessions(sessionId, runtime),
+          Layer.mock(EventSink.EventSinkV2)({}),
+          Layer.mock(ProjectKnowledge.ProjectKnowledge)({}),
+          ServerSettings.layerTest(),
+          disabledLayer,
+          Layer.mock(McpAppModelContext.McpAppModelContext)({
+            forThread: () => Effect.succeed([]),
+          }),
+          Layer.succeed(ContextCoordinator.ContextCoordinator, coordinator),
+          change === "policy-missing"
+            ? Layer.empty
+            : Layer.succeed(ThreadPolicyRegistry.ThreadPolicyRegistry, registry),
+        ),
+      ),
+    );
+    const result = yield* Effect.gen(function* () {
+      return yield* (yield* ProviderTurnControlService.ProviderTurnControlServiceV2).steer({
+        threadId,
+        providerSessionId: sessionId,
+        providerThreadId: providerThread.id,
+        providerTurnId,
+        messageId,
+      });
+    }).pipe(Effect.provide(layerControl), Effect.result);
+    if (
+      change === "policy-missing" ||
+      change === "policy-unloaded" ||
+      change === "policy-rebound"
+    ) {
+      if (result._tag !== "Failure") throw new Error("Steer succeeded");
+      assert.strictEqual(result.failure._tag, "ProviderTurnControlError");
+      assert.strictEqual(result.failure.operation, "steer");
+      const cause = result.failure.cause;
+      assert.instanceOf(cause, ThreadPolicyRegistry.ThreadPolicyResolutionError);
+      assert.strictEqual(cause.reason, change === "policy-missing" ? "unavailable" : "stale");
+      assert.deepEqual(steered, []);
+      return;
+    }
+    if (change === "ready") {
+      assert.equal(result._tag, "Success");
+      assert.equal(steered.length, 1);
+      assert.equal(steered[0]!.message.messageId, messageId);
+      assert.include(steered[0]!.message.text, "Policy for steer in thread:federated-steer");
+      assert.include(steered[0]!.message.text, "Apply the new constraint.");
+      assert.include(steered[0]!.message.text, "thread:steering-sender");
+    } else {
+      assert.equal(result._tag, "Failure");
+      if (result._tag === "Failure") {
+        assert.equal(result.failure._tag, "ProviderTurnControlError");
+        assert.equal(result.failure.operation, "steer");
+      }
+      assert.deepEqual(steered, []);
+    }
+  }),
+);
+
+it.effect.each([
+  "current",
+  "missing-marker",
+  "new-runtime",
+  "changed-before-native",
+  "timeout",
+] as const)("delivers an accepted exact interrupt only to its captured runtime: %s", (change) =>
+  Effect.gen(function* () {
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:exact-interrupt-control");
+    const providerSessionId = ProviderSessionId.make("session:exact-interrupt-control");
+    const providerThread: OrchestrationV2ProviderThread = {
+      id: ProviderThreadId.make("provider-thread:exact-interrupt-control"),
+      driver,
+      providerInstanceId,
+      providerSessionId,
+      appThreadId: threadId,
+      ownerNodeId: null,
+      nativeThreadRef: { driver, nativeId: "native-thread", strength: "strong" },
+      nativeConversationHeadRef: null,
+      status: "active",
+      firstRunOrdinal: 1,
+      lastRunOrdinal: 1,
+      handoffIds: [],
+      forkedFrom: null,
+      createdAt: now,
+      updatedAt: now,
+    };
+    const target: PolicyOwnedInterruptTarget = {
+      requestId: TurnItemId.make("request:exact-interrupt-control"),
+      sourceCommandId: CommandId.make("command:exact-interrupt-control"),
+      runId: RunId.make("run:exact-interrupt-control"),
+      messageId: MessageId.make("message:exact-interrupt-control"),
+      attemptId: RunAttemptId.make("attempt:exact-interrupt-control"),
+      providerThreadId: providerThread.id,
+      providerTurnId: ProviderTurnId.make("turn:exact-interrupt-control"),
+      providerSessionId,
+      nativeThreadId: "native-thread",
+      nativeTurnId: "native-turn",
+      runtimeGeneration: "generation-1",
+      policyWork: {
+        parentThreadId: ThreadId.make("parent:exact-interrupt-control"),
+        parentRunId: RunId.make("parent-run:exact-interrupt-control"),
+        taskId: NodeId.make("task:exact-interrupt-control"),
+        key: "followup",
+        queuedOrdinal: 1,
+        commandId: CommandId.make("enqueue:exact-interrupt-control"),
+        owner: {
+          pluginId: "example/policy",
+          domainId: "work",
+          kindLocalId: "review",
+          kindContractVersion: "1",
+          bindingRevision: 1,
+          key: "child",
+        },
+      },
+    };
+    const nodeId = NodeId.make("node:exact-interrupt-control");
+    const context: ProjectionStore.PolicyOwnedInterruptContext = {
+      run: {
+        id: target.runId,
+        threadId,
+        ordinal: 1,
+        providerInstanceId,
+        modelSelection,
+        providerThreadId: target.providerThreadId,
+        userMessageId: target.messageId,
+        rootNodeId: nodeId,
+        activeAttemptId: target.attemptId,
+        status: "running",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+        policyWork: target.policyWork,
+        delegatedTaskId: target.policyWork.taskId,
+      },
+      attempt: {
+        id: target.attemptId,
+        runId: target.runId,
+        attemptOrdinal: 1,
+        rootNodeId: nodeId,
+        providerInstanceId,
+        providerThreadId: target.providerThreadId,
+        providerTurnId: target.providerTurnId,
+        nativeThreadId: target.nativeThreadId,
+        reason: "initial",
+        status: "running",
+        startedAt: now,
+        completedAt: null,
+      },
+      providerThread,
+      providerTurn: {
+        id: target.providerTurnId,
+        providerThreadId: target.providerThreadId,
+        nodeId,
+        runAttemptId: target.attemptId,
+        nativeTurnRef: { driver, nativeId: target.nativeTurnId, strength: "strong" },
+        ordinal: 1,
+        status: "running",
+        startedAt: now,
+        completedAt: null,
+      },
+    };
+    let current = change !== "missing-marker";
+    const nativeCalls: Array<{
+      runId: RunId;
+      attemptId: RunAttemptId;
+      providerTurnId: ProviderTurnId;
+      nativeThreadId: string;
+      nativeTurnId: string;
+    }> = [];
+    const runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime = {
+      instanceId: providerInstanceId,
+      driver,
+      providerSessionId,
+      providerSession: {
+        id: providerSessionId,
+        driver,
+        providerInstanceId,
+        status: "running",
+        cwd: "/workspace",
+        model: modelSelection.model,
+        capabilities: CodexProviderCapabilitiesV2,
+        extensionStatuses: [],
+        createdAt: now,
+        updatedAt: now,
+        lastError: null,
+      },
+      events: Stream.empty,
+      ensureThread: () => Effect.die("unused"),
+      resumeThread: () => Effect.die("unused"),
+      forkThread: () => Effect.die("unused"),
+      startTurn: () => Effect.die("unused"),
+      steerTurn: () => Effect.die("unused"),
+      interruptTurn: () => Effect.die("Exact delivery must not use generic Stop."),
+      respondToRuntimeRequest: () => Effect.die("unused"),
+      readThreadSnapshot: () => Effect.die("unused"),
+      rollbackThread: () => Effect.die("unused"),
+      exactInterrupt: {
+        canInterrupt: () => Effect.succeed(true),
+        interrupt: (input) =>
+          Effect.gen(function* () {
+            if (change === "changed-before-native") current = false;
+            if (!(yield* input.isCurrent)) return "stale" as const;
+            nativeCalls.push({
+              runId: input.runId,
+              attemptId: input.attemptId,
+              providerTurnId: input.providerTurnId,
+              nativeThreadId: input.nativeThreadId,
+              nativeTurnId: input.nativeTurnId,
+            });
+            if (change === "timeout")
+              return yield* new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+                driver,
+                providerThreadId: target.providerThreadId,
+                providerTurnId: target.providerTurnId,
+                timeoutMs: 10,
+              });
+            return "interrupted" as const;
+          }),
+      },
+    };
+    const result = yield* Effect.gen(function* () {
+      return yield* (yield* ProviderTurnControlService.ProviderTurnControlServiceV2).interruptExact(
+        { threadId, target },
+      );
+    }).pipe(
+      Effect.provide(
+        ProviderTurnControlService.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(ProjectionStore.ProjectionStoreV2)({
+                getPolicyOwnedInterruptContext: () => Effect.succeed(current ? context : undefined),
+                getProviderControlContext: () =>
+                  Effect.succeed({
+                    ...context,
+                    message: undefined,
+                    providerTurn: { ...context.providerTurn, status: "interrupted" as const },
+                    attempt: { ...context.attempt, status: "interrupted" as const },
+                  }),
+              }),
+              Layer.mock(ProviderSessionManager.ProviderSessionManagerV2)({
+                getExactInterruptRuntime: () =>
+                  Effect.succeedSome({
+                    runtime,
+                    generation: change === "new-runtime" ? "generation-2" : "generation-1",
+                  }),
+              }),
+              Layer.mock(EventSink.EventSinkV2)({ latestSequence: () => Effect.succeed(0) }),
+              Layer.mock(ProjectKnowledge.ProjectKnowledge)({}),
+              ServerSettings.layerTest(),
+              disabledLayer,
+              Layer.mock(McpAppModelContext.McpAppModelContext)({}),
+            ),
+          ),
+        ),
+      ),
+      Effect.result,
+    );
+    assert.deepEqual(
+      nativeCalls,
+      change === "current" || change === "timeout"
+        ? [
+            {
+              runId: target.runId,
+              attemptId: target.attemptId,
+              providerTurnId: target.providerTurnId,
+              nativeThreadId: "native-thread",
+              nativeTurnId: "native-turn",
+            },
+          ]
+        : [],
+    );
+    if (change === "timeout") {
+      assert.equal(result._tag, "Failure");
+      if (result._tag === "Failure")
+        assert.isTrue("unresponsive" in result.failure && result.failure.unresponsive);
+    } else {
+      assert.equal(result._tag, "Success");
+      if (result._tag === "Success")
+        assert.equal(result.success, change === "current" ? "interrupted" : "stale");
+    }
   }),
 );

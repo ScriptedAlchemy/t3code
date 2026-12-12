@@ -58,6 +58,7 @@ import {
   type ScopedThreadRef,
   type ThreadContextRecord,
   type EnvironmentContextRecord,
+  type ExtensionContextRecord,
   type ResponseContextRecord,
   type ThreadId,
   type ThreadLinkedPullRequest,
@@ -185,6 +186,12 @@ export function shouldRenderPreviewMiniPlayer(
       renderedRightPanelSurface.resourceId === source.tabId
     );
   }
+  if (source.kind === "plugin")
+    return !(
+      renderedRightPanelSurface?.kind === "plugin-preview" &&
+      renderedRightPanelSurface.target?.sessionId === source.target.sessionId &&
+      renderedRightPanelSurface.target.incarnation === source.target.incarnation
+    );
   return !(
     renderedRightPanelSurface?.kind === "device" &&
     renderedRightPanelSurface.target?.hostId === source.hostId &&
@@ -1556,6 +1563,7 @@ export interface ComposerSendContents {
   readonly threadContexts: ReadonlyArray<ThreadContextRecord>;
   readonly knowledgeContexts?: ReadonlyArray<ProjectKnowledgeContextRecord>;
   readonly environmentContexts: ReadonlyArray<EnvironmentContextRecord>;
+  readonly extensionContexts?: ReadonlyArray<ExtensionContextRecord>;
   /** The response the message replies to. `prompt` already leads with its reference. */
   readonly replyTo: ResponseContextRecord | null;
 }
@@ -1588,6 +1596,7 @@ export function snapshotComposerSend(contents: ComposerSendContents) {
     threadContexts: [...contents.threadContexts],
     ...(contents.knowledgeContexts ? { knowledgeContexts: [...contents.knowledgeContexts] } : {}),
     environmentContexts: [...contents.environmentContexts],
+    extensionContexts: structuredClone(contents.extensionContexts ?? []),
     replyTo: contents.replyTo,
     messageText,
     /** What a failed send puts back in the composer: the reply returns above it, not in the text. */

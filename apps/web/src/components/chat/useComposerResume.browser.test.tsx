@@ -1,4 +1,10 @@
-import { EnvironmentId, ProviderInstanceId, RunId, ThreadId } from "@t3tools/contracts";
+import {
+  EnvironmentId,
+  ProviderInstanceId,
+  RunId,
+  ThreadId,
+  type ProviderInteractionMode,
+} from "@t3tools/contracts";
 import type { AtomCommandResult } from "@t3tools/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import { expect, it, vi } from "vite-plus/test";
@@ -37,13 +43,18 @@ const threadA = ThreadId.make("thread:a");
 const threadAModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
 const threadBModel = { instanceId: ProviderInstanceId.make("claudeAgent"), model: "claude-opus" };
 
-function composerShowing(selectedModelSelection: typeof threadAModel) {
-  return { getSendContext: () => ({ selectedModelSelection }) } as never;
+function composerShowing(
+  selectedModelSelection: typeof threadAModel,
+  interactionMode?: ProviderInteractionMode,
+) {
+  return { getSendContext: () => ({ selectedModelSelection, interactionMode }) } as never;
 }
 
 function ResumeButton(props: {
   readonly composerRef: ComposerHandleRef;
-  readonly persistSettings: () => Promise<AtomCommandResult<void, unknown>>;
+  readonly persistSettings: Parameters<
+    typeof useComposerResume
+  >[0]["persistThreadSettingsForNextTurn"];
 }) {
   const { onResume } = useComposerResume({
     environmentId: EnvironmentId.make("environment:test"),
@@ -58,7 +69,6 @@ function ResumeButton(props: {
     threadDetailLoading: false,
     activeEnvironmentUnavailable: false,
     runtimeMode: "full-access",
-    interactionMode: "default",
     localCheckoutBranchMismatch: null,
     composerRef: props.composerRef,
     persistThreadSettingsForNextTurn: props.persistSettings,
@@ -73,22 +83,38 @@ function ResumeButton(props: {
   );
 }
 
-it("continues on the resumed thread's model after the composer moves to another thread", async () => {
-  const { startedTurn } = setup();
-  const settingsPersisted = deferred<AtomCommandResult<void, unknown>>();
-  // ChatView keeps one composer across thread routes, so its ref follows navigation.
-  const composerRef: ComposerHandleRef = { current: composerShowing(threadAModel) };
-  await using screen = await render(
-    <ResumeButton composerRef={composerRef} persistSettings={() => settingsPersisted.promise} />,
-  );
+it.each(["plan", undefined] as const)(
+  "retains the resumed thread's model and %s interaction mode after navigation",
+  async (interactionMode) => {
+    const { startedTurn } = setup();
+    const settingsPersisted = deferred<AtomCommandResult<void, unknown>>();
+    // ChatView keeps one composer across thread routes, so its ref follows navigation.
+    const composerRef: ComposerHandleRef = {
+      current: composerShowing(threadAModel, interactionMode),
+    };
+    const persistSettings = vi.fn(() => settingsPersisted.promise);
+    await using screen = await render(
+      <ResumeButton composerRef={composerRef} persistSettings={persistSettings} />,
+    );
 
-  await screen.getByRole("button", { name: "Resume" }).click();
-  composerRef.current = composerShowing(threadBModel);
-  settingsPersisted.resolve(AsyncResult.success(undefined));
+    await screen.getByRole("button", { name: "Resume" }).click();
+    composerRef.current = composerShowing(
+      threadBModel,
+      interactionMode === "plan" ? "default" : "plan",
+    );
+    settingsPersisted.resolve(AsyncResult.success(undefined));
 
-  expect(await startedTurn.promise).toMatchObject({
-    threadId: threadA,
-    manualContinuationOfRunId: "run:interrupted",
-    modelSelection: threadAModel,
-  });
-});
+    expect(await startedTurn.promise).toMatchObject({
+      threadId: threadA,
+      manualContinuationOfRunId: "run:interrupted",
+      modelSelection: threadAModel,
+      interactionMode: interactionMode ?? "default",
+    });
+    expect(persistSettings).toHaveBeenCalledWith(
+      expect.objectContaining({
+        threadId: threadA,
+        interactionMode: interactionMode ?? "default",
+      }),
+    );
+  },
+);

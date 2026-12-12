@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vite-plus/test";
 import {
+  BUILTIN_CHAT_POLICY_BINDING,
+  CommandId,
+  EnvironmentId,
   type ThreadPullRequestLink,
   type OrchestrationV2ConversationMessage,
   type OrchestrationV2DomainEvent,
@@ -48,6 +51,23 @@ const run = {
   checkpointId: null,
   contextHandoffId: null,
 } satisfies OrchestrationV2Run;
+
+const policyWork = {
+  parentThreadId: ThreadId.make("policy-parent"),
+  parentRunId: RunId.make("policy-parent-run"),
+  taskId: NodeId.make("policy-task"),
+  owner: {
+    pluginId: "example/review",
+    domainId: "review",
+    kindLocalId: "review",
+    kindContractVersion: "1",
+    bindingRevision: 1,
+    key: "review",
+  },
+  key: "follow-up",
+  commandId: CommandId.make("policy-enqueue"),
+  queuedOrdinal: 0,
+} satisfies NonNullable<OrchestrationV2Run["policyWork"]>;
 
 function commandItem(id: string, output = "done", ordinal = 1): OrchestrationV2TurnItem {
   return {
@@ -115,6 +135,108 @@ const emptyProjection = {
 } as OrchestrationV2ThreadProjection;
 
 describe("applyOrchestrationV2ProjectionEvent", () => {
+  it.each(["run.created", "run.updated"] as const)(
+    "keeps policy ownership released when a delayed %s carries the old owner",
+    (type) => {
+      const owned = { ...run, status: "queued" as const, policyWork };
+      const released = applyOrchestrationV2ProjectionEvent(
+        { ...emptyProjection, runs: [owned] },
+        {
+          id: EventId.make("policy-release"),
+          type: "run.policy-released",
+          threadId,
+          runId,
+          occurredAt: now,
+          payload: { runId },
+        },
+      );
+      expect(released?.runs[0]?.policyWork).toBeUndefined();
+      const next = applyOrchestrationV2ProjectionEvent(released, {
+        id: EventId.make("policy-stale-run"),
+        type,
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: { ...owned, status: "running" },
+      });
+      expect(next?.runs[0]?.policyWork).toBeUndefined();
+      expect(next?.runs[0]?.status).toBe("running");
+      expect(next?.runs[0]?.userMessageId).toBe(owned.userMessageId);
+      expect(owned.policyWork).toEqual(policyWork);
+    },
+  );
+
+  it("retains the recorded owner when a lifecycle update omits policy ownership", () => {
+    const next = applyOrchestrationV2ProjectionEvent(
+      { ...emptyProjection, runs: [{ ...run, policyWork }] },
+      {
+        id: EventId.make("policy-owner-omitted"),
+        type: "run.updated",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: { ...run, status: "running" },
+      },
+    );
+    expect(next?.runs[0]?.policyWork).toEqual(policyWork);
+    expect(next?.runs[0]?.status).toBe("running");
+  });
+
+  it.each([
+    { threadId: ThreadId.make("different-thread") },
+    { userMessageId: MessageId.make("different-message") },
+  ])("does not transfer policy ownership to changed run identity %j", (identity) => {
+    const next = applyOrchestrationV2ProjectionEvent(
+      { ...emptyProjection, runs: [{ ...run, policyWork }] },
+      {
+        id: EventId.make("policy-owner-identity"),
+        type: "run.updated",
+        threadId,
+        runId,
+        occurredAt: now,
+        payload: { ...run, ...identity, policyWork },
+      },
+    );
+    expect(next?.runs[0]).toMatchObject({ ...identity, id: runId });
+    expect(next?.runs[0]?.policyWork).toBeUndefined();
+  });
+
+  it("keeps a selected policy when later background events carry an old thread copy", () => {
+    const binding = {
+      kind: { pluginId: "example/review", localId: "review", contractVersion: "1" },
+      configVersion: 1,
+      config: { label: "Review" },
+      revision: 2,
+    };
+    const selected = applyOrchestrationV2ProjectionEvent(emptyProjection, {
+      id: EventId.make("policy-bound"),
+      type: "thread.policy-bound",
+      threadId,
+      occurredAt: now,
+      payload: { previousBinding: BUILTIN_CHAT_POLICY_BINDING, binding },
+    });
+    expect(selected?.thread.policyBinding).toEqual(binding);
+    for (const type of [
+      "thread.metadata-updated",
+      "thread.pull-request-synced",
+      "thread.visited",
+    ] as const) {
+      const next = applyOrchestrationV2ProjectionEvent(selected, {
+        id: EventId.make(`policy-stale-copy:${type}`),
+        type,
+        threadId,
+        occurredAt: now,
+        payload: {
+          ...emptyProjection.thread,
+          title: "New title",
+          policyBinding: BUILTIN_CHAT_POLICY_BINDING,
+        },
+      });
+      expect(next?.thread.policyBinding).toEqual(binding);
+      expect(next?.thread.title).toBe("New title");
+    }
+  });
+
   it("applies a compact PR sync without replacing other links or thread metadata", () => {
     const link = (number: number): ThreadPullRequestLink => ({
       host: "github.com",
@@ -450,6 +572,85 @@ describe("applyOrchestrationV2ProjectionEvent", () => {
       } else {
         expect(next).toBe(projection);
       }
+    });
+  });
+
+  describe("partial timeline", () => {
+    it("keeps a retained pending policy notice and lands its later decision below the watermark", () => {
+      const approval = {
+        id: "review-approval:retained",
+        scope: {
+          environmentId: EnvironmentId.make("environment"),
+          projectId: ProjectId.make("project"),
+          threadId,
+        },
+        sourceCommandId: CommandId.make("review-command"),
+        binding: BUILTIN_CHAT_POLICY_BINDING,
+        digest: "review-digest",
+        summary: "Run the proposed review.",
+        requestedAt: "2026-06-20T00:00:00.000Z",
+        expiresAt: "2026-06-21T00:00:00.000Z",
+        status: "pending",
+      } as const;
+      const noticeBase = {
+        id: TurnItemId.make("notice:retained"),
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 10,
+        status: "completed" as const,
+        title: "Approval requested",
+        startedAt: now,
+        completedAt: now,
+        updatedAt: now,
+        message: approval.summary,
+        level: "info" as const,
+      };
+      const pendingNotice: OrchestrationV2TurnItem = {
+        ...noticeBase,
+        type: "system_notice",
+        policyApproval: approval,
+      };
+      const laterReply = commandItem("item-later", "later", 5_000_002);
+      const row = (item: OrchestrationV2TurnItem, position: number) => ({
+        position,
+        visibility: "local" as const,
+        sourceThreadId: threadId,
+        sourceItemId: item.id,
+        item,
+      });
+      // The snapshot retained the notice below the window start; the watermark sits above it.
+      const snapshot: OrchestrationV2ThreadProjection = {
+        ...emptyProjection,
+        turnItems: [pendingNotice, laterReply],
+        visibleTurnItems: [row(pendingNotice, 0), row(laterReply, 1)],
+      };
+      const decided: OrchestrationV2TurnItem = {
+        ...noticeBase,
+        type: "system_notice",
+        policyApproval: { ...approval, status: "approved" },
+      };
+      const next = applyOrchestrationV2ProjectionEvent(
+        snapshot,
+        {
+          id: "event-notice-decided",
+          type: "turn-item.updated",
+          threadId,
+          occurredAt: now,
+          payload: decided,
+        } as OrchestrationV2DomainEvent,
+        { partialTimeline: true, latestLocalTurnOrdinal: 5_000_002 },
+      );
+
+      expect(next?.visibleTurnItems.map((row) => row.sourceItemId)).toEqual([
+        pendingNotice.id,
+        laterReply.id,
+      ]);
+      expect(next?.visibleTurnItems[0]?.item).toBe(decided);
     });
   });
 

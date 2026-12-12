@@ -1,3 +1,4 @@
+import { HostViewSurface } from "../plugins/HostViewSurface";
 import { copySnapshot as copySnapshotToClipboard } from "./copySnapshot";
 import { InlineAudioPreview } from "../files/InlineAudioPreview";
 import { filePreviewKind } from "@t3tools/shared/filePreview";
@@ -814,7 +815,8 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
     event.clipboardData.setData(COMPOSER_CONTEXT_CLIPBOARD_MIME, fragment);
   };
   const renderContextReference = (reference: ChatMarkdownContextReference) => {
-    const record = asKnownContextRecord(resolvedContext.recordsById.get(reference.contextId));
+    const rawRecord = resolvedContext.recordsById.get(reference.contextId);
+    const record = asKnownContextRecord(rawRecord);
     if (record?.kind === "file" && userAudio.some((file) => file.id === record.attachmentId))
       return null;
     const annotationImage =
@@ -834,6 +836,7 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
           record={record}
           messageId={row.message.id}
           sourceThreadId={row.projectedItem?.sourceThreadId}
+          extensionRecord={rawRecord && "payload" in rawRecord ? rawRecord : undefined}
           annotationImage={annotationImage}
           attachment={attachment}
           onExpandImage={(image) => {
@@ -972,66 +975,75 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
   // bubble, so both keep the actions on their own line.
   const floatActions = row.groupedWithNext === true && !coarsePointer;
   const messageActions = (
-    <div
-      className={cn(
-        "flex items-center justify-end gap-x-2 gap-y-0.5",
-        floatActions ? "flex-wrap" : "shrink-0",
-      )}
+    <HostViewSurface
+      surface="timeline.actions"
+      scope={{
+        ...(ctx.threadRef ?? { environmentId: ctx.activeThreadEnvironmentId }),
+        projectId: ctx.projectId ?? null,
+      }}
+      data={{ messageId: row.message.id, role: "user", text: row.message.text, streaming: false }}
     >
-      {folded && senderRef && canOpenSender ? (
-        <InlineButton
-          onClick={() => ctx.onOpenThread(senderRef.threadId, senderRef.environmentId)}
-          tone="muted"
-        >
-          <T>Open thread</T>
-        </InlineButton>
-      ) : null}
-      <SharedTooltipTrigger
-        render={<p className="text-muted-foreground text-xs tabular-nums" />}
-        label={formatChatTimestampTooltip(row.message.createdAt, ctx.timestampFormat, m)}
+      <div
+        className={cn(
+          "flex items-center justify-end gap-x-2 gap-y-0.5",
+          floatActions ? "flex-wrap" : "shrink-0",
+        )}
       >
-        {formatDayAwareTimestamp(
-          row.message.createdAt,
-          ctx.timestampFormat,
-          undefined,
-          undefined,
-          m,
-        )}
-      </SharedTooltipTrigger>
-      <div className={cn("flex items-center gap-0.5", floatActions && "flex-wrap justify-end")}>
-        {typeof revertTurnCount === "number" && (
-          <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
-        )}
-        {copyText && (
-          <MessageCopyButton
-            text={contextClipboardFragment ? copyText : plainText}
-            {...(contextClipboardFragment
-              ? {
-                  extraFlavors: {
-                    [COMPOSER_CONTEXT_CLIPBOARD_MIME]: contextClipboardFragment,
-                  },
-                }
-              : {})}
-            variant="ghost"
-          />
-        )}
-        {promptLink !== null && (
-          <MessageCopyButton
-            text={promptLink}
-            label={gt`Copy prompt link`}
-            icon={LinkIcon}
-            variant="ghost"
-          />
-        )}
-        {resolvedContext.text && !row.message.streaming ? (
-          <RememberMessageButton
-            threadRef={ctx.threadRef}
-            sourceThreadId={row.projectedItem?.sourceThreadId}
-            messageId={row.message.id}
-          />
+        {folded && senderRef && canOpenSender ? (
+          <InlineButton
+            onClick={() => ctx.onOpenThread(senderRef.threadId, senderRef.environmentId)}
+            tone="muted"
+          >
+            <T>Open thread</T>
+          </InlineButton>
         ) : null}
+        <SharedTooltipTrigger
+          render={<p className="text-muted-foreground text-xs tabular-nums" />}
+          label={formatChatTimestampTooltip(row.message.createdAt, ctx.timestampFormat, m)}
+        >
+          {formatDayAwareTimestamp(
+            row.message.createdAt,
+            ctx.timestampFormat,
+            undefined,
+            undefined,
+            m,
+          )}
+        </SharedTooltipTrigger>
+        <div className={cn("flex items-center gap-0.5", floatActions && "flex-wrap justify-end")}>
+          {typeof revertTurnCount === "number" && (
+            <RevertUserMessageButton turnCount={revertTurnCount} messageId={row.message.id} />
+          )}
+          {copyText && (
+            <MessageCopyButton
+              text={contextClipboardFragment ? copyText : plainText}
+              {...(contextClipboardFragment
+                ? {
+                    extraFlavors: {
+                      [COMPOSER_CONTEXT_CLIPBOARD_MIME]: contextClipboardFragment,
+                    },
+                  }
+                : {})}
+              variant="ghost"
+            />
+          )}
+          {promptLink !== null && (
+            <MessageCopyButton
+              text={promptLink}
+              label={gt`Copy prompt link`}
+              icon={LinkIcon}
+              variant="ghost"
+            />
+          )}
+          {resolvedContext.text && !row.message.streaming ? (
+            <RememberMessageButton
+              threadRef={ctx.threadRef}
+              sourceThreadId={row.projectedItem?.sourceThreadId}
+              messageId={row.message.id}
+            />
+          ) : null}
+        </div>
       </div>
-    </div>
+    </HostViewSurface>
   );
   return (
     <div
@@ -1239,13 +1251,27 @@ function UserTimelineRow({ row }: { row: Extract<TimelineRow, { kind: "message" 
             ) : null}
             {fileCardsOnly || audioOnly ? null : (
               <div onCopyCapture={onBodyCopyCapture}>
-                <CollapsibleUserMessageBody
-                  text={resolvedContext.text}
-                  renderContextReference={renderContextReference}
-                  skills={ctx.skills}
-                  markdownCwd={ctx.markdownCwd}
-                  collapsible={!folded}
-                />
+                <HostViewSurface
+                  surface="timeline.message"
+                  scope={{
+                    ...(ctx.threadRef ?? { environmentId: ctx.activeThreadEnvironmentId }),
+                    projectId: ctx.projectId ?? null,
+                  }}
+                  data={{
+                    messageId: row.message.id,
+                    role: "user",
+                    text: resolvedContext.text,
+                    streaming: false,
+                  }}
+                >
+                  <CollapsibleUserMessageBody
+                    text={resolvedContext.text}
+                    renderContextReference={renderContextReference}
+                    skills={ctx.skills}
+                    markdownCwd={ctx.markdownCwd}
+                    collapsible={!folded}
+                  />
+                </HostViewSurface>
               </div>
             )}
           </div>

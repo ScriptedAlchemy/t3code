@@ -225,6 +225,17 @@ layer("157_RemoveGroupConversations", (it) => {
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 156 });
+      // The store records a new thread's policy binding, whose table arrives at 164. Seeding the
+      // baseline rows needs it; the group data under test is overlaid below by raw SQL.
+      yield* sql`
+        CREATE TABLE orchestration_v2_thread_policy_history (
+          thread_id TEXT NOT NULL REFERENCES orchestration_v2_projection_threads(thread_id) ON DELETE CASCADE,
+          revision INTEGER NOT NULL CHECK (revision > 0),
+          binding_json TEXT NOT NULL,
+          selected_at TEXT NOT NULL,
+          PRIMARY KEY (thread_id, revision)
+        )
+      `;
 
       yield* Effect.gen(function* () {
         const projections = yield* ProjectionStore.ProjectionStoreV2;

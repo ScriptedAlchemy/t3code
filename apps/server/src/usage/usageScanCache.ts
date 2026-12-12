@@ -1,4 +1,4 @@
-import type { UsageProviderKind } from "@t3tools/contracts";
+import { UsageProviderKind } from "@t3tools/contracts";
 import type {
   TranscriptUsageFormat,
   UsageRecord,
@@ -10,16 +10,19 @@ import { CLAUDE_SYNTHETIC_MODEL } from "../provider/Drivers/claudeUsage.ts";
 import { mergeUsageCopies } from "./usageAggregation.ts";
 import { GUARD_LENGTH, type TranscriptParsePosition } from "./usageTranscriptReader.ts";
 
-const USAGE_SCAN_CACHE_VERSION = 18 as const;
+const USAGE_SCAN_CACHE_VERSION = 20 as const;
 const SPEED_COMPATIBLE_SINCE_VERSION = 4;
+const isUsageProvider = Schema.is(UsageProviderKind);
 
 /**
  * An older server sharing that directory cannot read a newer cache and would
  * replace it, dropping saved usage for deleted transcripts. Separate files keep
  * the newer one; older files are removed once it is saved.
  */
-export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v18.json";
+export const SCAN_CACHE_FILE_NAME = "usage-scan-cache-v20.json";
 export const LEGACY_SCAN_CACHE_FILE_NAMES = [
+  "usage-scan-cache-v19.json",
+  "usage-scan-cache-v18.json",
   "usage-scan-cache-v17.json",
   "usage-scan-cache-v16.json",
   "usage-scan-cache-v15.json",
@@ -42,6 +45,7 @@ export interface CachedFile {
   readonly size: number;
   readonly mtimeMs: number;
   readonly provider: UsageProviderKind;
+  readonly readerIdentity?: string;
   readonly records: readonly UsageRecord[];
   /** Unterminated tail records stay separate because incremental parsing rereads them. */
   readonly tailRecords: readonly UsageRecord[];
@@ -74,6 +78,7 @@ interface SerializedFile {
   readonly s: number;
   readonly m: number;
   readonly p: UsageProviderKind;
+  readonly ri?: string;
   readonly r: readonly SerializedRecord[];
   readonly t: readonly SerializedRecord[];
   readonly mr: number;
@@ -144,6 +149,7 @@ function serializeFile(entry: CachedFile, tables: InternTables): SerializedFile 
     s: entry.size,
     m: entry.mtimeMs,
     p: entry.provider,
+    ...(entry.readerIdentity === undefined ? {} : { ri: entry.readerIdentity }),
     r: entry.records.map(serializeRecord),
     t: entry.tailRecords.map(serializeRecord),
     mr: entry.malformedRecords.length,
@@ -187,6 +193,7 @@ function isRecordArray(value: unknown): value is readonly unknown[] {
 export function decodeScanCache(
   document: unknown,
   formats: ReadonlyMap<UsageProviderKind, TranscriptUsageFormat<unknown>>,
+  readerIdentities?: ReadonlyMap<UsageProviderKind, string>,
 ): ScanCache {
   const cache: ScanCache = new Map();
   const isValidState = makeStateValidators(formats);
@@ -329,9 +336,8 @@ export function decodeScanCache(
     if (typeof raw !== "object" || raw === null) continue;
     const entry = raw as Partial<SerializedFile>;
     if (typeof entry.s !== "number" || typeof entry.m !== "number") continue;
-    if (entry.p === undefined) continue;
+    if (!isUsageProvider(entry.p)) continue;
     const format = formats.get(entry.p);
-    if (format === undefined) continue;
     if (!isRecordArray(entry.r) || !isRecordArray(entry.t)) continue;
     const malformedCount = entry.mr === undefined ? 0 : entry.mr;
     if (!Number.isSafeInteger(malformedCount) || malformedCount < 0) continue;
@@ -367,9 +373,11 @@ export function decodeScanCache(
     // v13 1h cache writes, v14 Codex ledgers, v15 rewound Codex counters,
     // v17 time-keyed Grok turns, v18 Grok modelCalls for per-call context tiers.
     const legacy =
+      format === undefined ||
+      entry.ri !== readerIdentities?.get(entry.p) ||
       (entry.p === "claude" && version < 13) ||
       (entry.p === "grok" && version < 18) ||
-      (format.state !== undefined &&
+      (format?.state !== undefined &&
         (version < 6 ||
           (entry.p === "codex" && (version < 14 || (version < 15 && malformedCount > 0)))));
     // A corrupt state disqualifies the entry: resuming with it would attach
@@ -389,6 +397,7 @@ export function decodeScanCache(
       size: legacy || undated ? -1 : entry.s,
       mtimeMs: entry.m,
       provider,
+      ...(typeof entry.ri === "string" ? { readerIdentity: entry.ri } : {}),
       records,
       tailRecords,
       malformedRecords: malformedRecords ?? [],

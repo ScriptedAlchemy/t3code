@@ -203,13 +203,20 @@ export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
   };
 
 export function layerWithOptions(options: ConnectionLayerOptions) {
-  const layerDriver = ConnectionDriver.layer.pipe(
+  const layerDefaultDriver = ConnectionDriver.layer.pipe(
     Layer.provide(
       Layer.mergeAll(
         ConnectionResolver.layer,
         RpcSession.layer(options),
         Layer.succeed(ConnectionDriver.ConnectionRouteOrder, options.routeOrder ?? "responsive"),
       ),
+    ),
+  );
+  const layerDriver = Layer.unwrap(
+    Effect.map(Effect.serviceOption(ConnectionDriver.ConnectionDriver), (driver) =>
+      Option.isSome(driver)
+        ? Layer.succeed(ConnectionDriver.ConnectionDriver, driver.value)
+        : layerDefaultDriver,
     ),
   );
   const layerRegistry = EnvironmentRegistry.layer.pipe(Layer.provide(layerDriver));

@@ -86,6 +86,7 @@ import * as CommandOutputHub from "./CommandOutputHub.ts";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
 import * as ProviderAdapter from "@t3tools/provider-core/server/ProviderAdapter";
+import { randomUuidV4 } from "@t3tools/provider-core/server/randomUuid";
 import { makeProviderFailure } from "@t3tools/provider-core/server/failure";
 import {
   endOrphanedNativeSubagent,
@@ -287,6 +288,12 @@ export interface ProviderSessionManagerV2Shape {
     Option.Option<ProviderAdapter.ProviderAdapterV2SessionRuntime>,
     ProviderSessionManagerV2Error
   >;
+  readonly getExactInterruptRuntime: (providerSessionId: ProviderSessionId) => Effect.Effect<
+    Option.Option<{
+      readonly runtime: ProviderAdapter.ProviderAdapterV2SessionRuntime;
+      readonly generation: string;
+    }>
+  >;
   readonly isLive: (providerSessionId: ProviderSessionId) => Effect.Effect<boolean>;
   readonly close: (
     providerSessionId: ProviderSessionId,
@@ -352,6 +359,7 @@ export class ProviderSessionManagerV2 extends Context.Service<
 
 interface LiveSessionEntry {
   readonly continuationKey: string | undefined;
+  readonly runtimeGeneration: string;
   readonly attachedThreadIds: ReadonlySet<ThreadId>;
   readonly loadedProviderThreadKeyByThread: ReadonlyMap<ThreadId, string>;
   /** Scope revocation to recorded credential ids so superseded sessions cannot revoke replacements opened before detach. */
@@ -2778,6 +2786,32 @@ export const layerWithOptions = (
               modelFamily: normalizeModelMetricLabel(model),
             },
           });
+        // A provider starved of memory can stop answering, so no caller may wait on it unbounded.
+        const interrupt = <A>(
+          operation: "interrupt" | "interrupt-exact",
+          input: ProviderAdapter.ProviderAdapterV2InterruptInput,
+          effect: Effect.Effect<A, ProviderAdapter.ProviderAdapterV2Error>,
+        ) =>
+          observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
+            Effect.andThen(
+              effect.pipe(
+                Effect.timeoutOrElse({
+                  duration: PROVIDER_INTERRUPT_TIMEOUT_MS,
+                  orElse: () =>
+                    Effect.fail(
+                      new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
+                        driver: runtime.driver,
+                        providerThreadId: input.providerThread.id,
+                        providerTurnId: input.providerTurnId,
+                        timeoutMs: PROVIDER_INTERRUPT_TIMEOUT_MS,
+                      }),
+                    ),
+                }),
+                turnMetrics(operation),
+              ),
+            ),
+          );
+        const exactInterrupt = runtime.exactInterrupt;
         const trackTurnStart =
           <
             Input extends
@@ -3023,27 +3057,16 @@ export const layerWithOptions = (
             observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
               Effect.andThen(runtime.steerTurn(input).pipe(turnMetrics("steer"))),
             ),
-          // A provider starved of memory can stop answering, so no caller may wait on it unbounded.
-          interruptTurn: (input) =>
-            observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
-              Effect.andThen(
-                runtime.interruptTurn(input).pipe(
-                  Effect.timeoutOrElse({
-                    duration: PROVIDER_INTERRUPT_TIMEOUT_MS,
-                    orElse: () =>
-                      Effect.fail(
-                        new ProviderAdapter.ProviderAdapterInterruptTimeoutError({
-                          driver: runtime.driver,
-                          providerThreadId: input.providerThread.id,
-                          providerTurnId: input.providerTurnId,
-                          timeoutMs: PROVIDER_INTERRUPT_TIMEOUT_MS,
-                        }),
-                      ),
-                  }),
-                  turnMetrics("interrupt"),
-                ),
-              ),
-            ),
+          interruptTurn: (input) => interrupt("interrupt", input, runtime.interruptTurn(input)),
+          ...(exactInterrupt === undefined
+            ? {}
+            : {
+                exactInterrupt: {
+                  canInterrupt: (input) => exactInterrupt.canInterrupt(input),
+                  interrupt: (input) =>
+                    interrupt("interrupt-exact", input, exactInterrupt.interrupt(input)),
+                },
+              }),
           respondToRuntimeRequest: (input) =>
             observeActivity(providerSessionId, touchActivity(providerSessionId)).pipe(
               Effect.andThen(
@@ -3733,6 +3756,7 @@ export const layerWithOptions = (
               );
               const entry: LiveSessionEntry = {
                 continuationKey: adapter.continuationKey,
+                runtimeGeneration: yield* randomUuidV4,
                 attachedThreadIds: new Set([input.threadId]),
                 loadedProviderThreadKeyByThread: new Map(),
                 mcpCredentialIdByThread:
@@ -3836,6 +3860,18 @@ export const layerWithOptions = (
               ),
             ),
         ),
+        getExactInterruptRuntime: (providerSessionId) =>
+          Ref.get(sessions).pipe(
+            Effect.map((current) => {
+              const entry = current.get(sessionKey(providerSessionId));
+              return entry === undefined
+                ? Option.none()
+                : Option.some({
+                    runtime: entry.exposedRuntime,
+                    generation: entry.runtimeGeneration,
+                  });
+            }),
+          ),
         close: (providerSessionId) =>
           releaseEntry({ providerSessionId, reason: "manual_shutdown" }).pipe(
             Effect.mapError(

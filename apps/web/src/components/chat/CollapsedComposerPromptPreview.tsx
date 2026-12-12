@@ -5,6 +5,7 @@ import { formatProviderSkillDisplayName } from "@t3tools/shared/inlineSkills";
 import { fileDisplayName } from "@t3tools/shared/path";
 import {
   BookOpenIcon,
+  PuzzleIcon,
   CircleDashedIcon,
   ImageIcon,
   MessageCircleIcon,
@@ -34,6 +35,7 @@ const CONTEXT_REFERENCE_ICONS: Record<
   ComposerDraftContextRecord["kind"],
   (label: string, theme: Theme) => ReactElement
 > = {
+  extension: () => <PuzzleIcon />,
   image: () => <ImageIcon />,
   file: (label, theme) => <PierreEntryIcon pathValue={label} kind="file" theme={theme} />,
   terminal: () => <TerminalIcon />,
@@ -51,7 +53,11 @@ function resolvedContextRecord(
   contextId: string,
 ): ComposerDraftContextRecord | null {
   const entry = records.get(contextId);
-  if (entry === undefined || entry.kind !== kind) return null;
+  if (
+    entry === undefined ||
+    (entry.kind === "extension" ? entry.record.kind !== kind : entry.kind !== kind)
+  )
+    return null;
   if (entry.kind === "file" && composerFileNeedsReattach(entry.record)) return null;
   return entry;
 }
@@ -99,7 +105,9 @@ export function CollapsedComposerPromptPreview(props: {
         return entry ? (
           <ContextChipShell
             key={key}
-            {...(entry.kind === "project-knowledge" ? {} : { kind: entry.kind })}
+            {...(entry.kind === "project-knowledge"
+              ? {}
+              : { kind: entry.kind === "extension" ? ("thread" as const) : entry.kind })}
             icon={CONTEXT_REFERENCE_ICONS[entry.kind](segment.label, props.theme)}
             label={segment.label}
           />

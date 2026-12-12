@@ -593,6 +593,18 @@ const resolvePrimaryStartConfig = Effect.fn("desktop.backendConfiguration.resolv
         T3CODE_DESKTOP_SHELL_DISCOVERY_PENDING: "1",
         T3CODE_CLI_PATH: Option.getOrUndefined(input.cliPath),
         [PSTACK_SOURCE_ROOT_ENV]: hasPstackSource ? pstackSourceRoot : undefined,
+        ...(environment.isPackaged
+          ? {
+              T3CODE_PACKAGED_PLUGIN_ARTIFACT_STORE: environment.path.join(
+                environment.resourcesPath,
+                "plugin-artifacts",
+              ),
+              T3CODE_PLUGIN_RESOURCE_ROOT: environment.path.join(
+                environment.resourcesPath,
+                "plugin-resources",
+              ),
+            }
+          : {}),
         [DESKTOP_HOST_SCOPE_ENV]: input.hostScope,
       },
       extendEnv: true,

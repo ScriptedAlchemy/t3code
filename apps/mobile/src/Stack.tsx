@@ -1,4 +1,5 @@
 import { isDraftThreadRoute } from "./features/threads/thread-route-state";
+import { NativePluginRouteScreen } from "./federation/NativePluginScreen";
 import { ComponentCatalogScreen } from "./features/development/ComponentCatalogScreen";
 import { PullRequestGuideStopScreen } from "./features/pull-requests/guide/PullRequestGuideScreen";
 import { PullRequestInlineCommentScreen } from "./features/pull-requests/PullRequestInlineCommentScreen";
@@ -62,6 +63,7 @@ import { ReviewCommentComposerSheet } from "./features/review/ReviewCommentCompo
 import { ReviewSheet } from "./features/review/ReviewSheet";
 import { ThreadTerminalRouteScreen } from "./features/terminal/ThreadTerminalRouteScreen";
 import { DevicePreviewRouteScreen } from "./features/devices/DevicePreviewRouteScreen";
+import { PluginPreviewRouteScreen } from "./features/previews/PluginPreviewScreen";
 import { BrowserPreviewRouteScreen } from "./features/browser/BrowserPreviewRouteScreen";
 import { LocalPreviewRouteScreen } from "./features/browser/LocalPreviewRouteScreen";
 import { GitBranchesSheet } from "./features/threads/git/GitBranchesSheet";
@@ -610,6 +612,16 @@ const RootStackConfig = createWorkspaceStackNavigator({
   layout: (props) => <RootStackLayout {...props} />,
   screenOptions: { headerShown: false },
   screens: {
+    NativePluginPage: createNativeStackScreen({
+      screen: NativePluginRouteScreen,
+      linking: "extensions/:pluginId/:pageId",
+      options: pageRoute(),
+    }),
+    NativePluginSheet: createNativeStackScreen({
+      screen: NativePluginRouteScreen,
+      linking: "extension-sheets/:pluginId/:pageId",
+      options: sheetRoute({ detent: 0.75, android: "card" }),
+    }),
     ...(__DEV__
       ? {
           ComponentCatalog: createNativeStackScreen({
@@ -785,6 +797,11 @@ const RootStackConfig = createWorkspaceStackNavigator({
       screen: DevicePreviewRouteScreen,
       linking: `${THREAD_LINKING_PREFIX}/devices`,
       options: immersiveRoute({ hideSystemBars: true }),
+    }),
+    ThreadPluginPreview: createNativeStackScreen({
+      screen: PluginPreviewRouteScreen,
+      linking: `${THREAD_LINKING_PREFIX}/previews`,
+      options: pageRoute({ header: "solid" }),
     }),
     ThreadBrowserPreview: createNativeStackScreen({
       screen: BrowserPreviewRouteScreen,

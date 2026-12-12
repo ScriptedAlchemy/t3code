@@ -1,0 +1,284 @@
+import {
+  MessageId,
+  PluginOperationDeclaration,
+  PluginOperationScope,
+  ProviderThreadId,
+  RunAttemptId,
+  RunId,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import type * as Effect from "effect/Effect";
+import * as Predicate from "effect/Predicate";
+import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
+import type { FeatureEvidence } from "./featureEvidence.ts";
+
+import type { FeatureDomainSnapshot } from "./featureDomain.ts";
+import type { FeatureDomainReadError } from "./featureServer.ts";
+import type { FeatureProjectStorage } from "./featureProjectStorage.ts";
+import type { FeatureServiceInvocation, FeatureServices } from "./featureServices.ts";
+
+export const FeatureContextPhase = Schema.Literals(["start", "steer"]);
+export const FeatureContextDeclaration = Schema.Struct({
+  localId: PluginOperationDeclaration.fields.localId,
+  version: Schema.Int.check(Schema.isGreaterThan(0)),
+  order: Schema.Int.check(Schema.isBetween({ minimum: -10_000, maximum: 10_000 })),
+  policy: Schema.Literals(["optional", "required"]),
+  maxTokens: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 16_000 })),
+  phases: Schema.NonEmptyArray(FeatureContextPhase).check(Schema.isMaxLength(2)),
+  sessionTransition: Schema.optionalKey(Schema.Literal("1")),
+});
+export type FeatureContextDeclaration = typeof FeatureContextDeclaration.Type;
+
+export const FeatureContextRequest = Schema.Struct({
+  scope: PluginOperationScope,
+  runId: RunId,
+  attemptId: RunAttemptId,
+  messageId: MessageId,
+  providerThreadId: ProviderThreadId,
+  nativeThreadId: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2048))),
+  phase: FeatureContextPhase,
+  text: Schema.String.check(Schema.isMaxLength(256_000)),
+});
+export type FeatureContextRequest = typeof FeatureContextRequest.Type;
+
+export const FeatureContextCoverage = Schema.Struct({
+  revision: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128)),
+  fromRunOrdinal: Schema.Int.check(Schema.isGreaterThan(0)),
+  throughRunOrdinal: Schema.Int.check(Schema.isGreaterThan(0)),
+});
+export type FeatureContextCoverage = typeof FeatureContextCoverage.Type;
+
+export const FeatureContextTransitionRequest = Schema.Struct({
+  turn: FeatureContextRequest,
+  coverage: FeatureContextCoverage,
+  maxSummaryBytes: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 65_536 })),
+});
+export type FeatureContextTransitionRequest = typeof FeatureContextTransitionRequest.Type;
+
+export const FeatureContextTransition = Schema.Union([
+  Schema.Struct({ action: Schema.Literal("continue") }),
+  Schema.Struct({
+    action: Schema.Literal("restart"),
+    coverage: FeatureContextCoverage,
+    summary: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(65_536)),
+  }),
+]);
+export type FeatureContextTransition = typeof FeatureContextTransition.Type;
+
+const SourceIdentifier = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2048));
+export const FeatureContextItem = Schema.Struct({
+  localId: PluginOperationDeclaration.fields.localId,
+  sourceId: SourceIdentifier,
+  sourceRevision: SourceIdentifier,
+  text: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(65_536)),
+});
+export type FeatureContextItem = typeof FeatureContextItem.Type;
+export const FeatureContextReceipt = Schema.Struct({
+  deliveryId: Schema.String,
+  planDigest: Schema.String,
+  phase: FeatureContextPhase,
+  runId: RunId,
+  attemptId: RunAttemptId,
+  messageId: MessageId,
+  providerThreadId: ProviderThreadId,
+  nativeThreadId: Schema.optionalKey(Schema.String),
+  status: Schema.Literals(["accepted", "unsent", "uncertain", "dropped"]),
+  releaseId: Schema.String,
+  contributorId: Schema.String,
+  contributorVersion: Schema.Int,
+  sources: Schema.Array(
+    Schema.Struct({
+      localId: FeatureContextItem.fields.localId,
+      sourceId: SourceIdentifier,
+      sourceRevision: SourceIdentifier,
+    }),
+  ),
+});
+export type FeatureContextReceipt = typeof FeatureContextReceipt.Type;
+
+export const FeatureContextNativeSession = Schema.Struct({
+  id: Schema.String,
+  continuityEpoch: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  nativeThreadId: Schema.optionalKey(Schema.String),
+  retention: Schema.Literal("unknown"),
+});
+export type FeatureContextNativeSession = typeof FeatureContextNativeSession.Type;
+
+export const FeatureContextDeliveryQuery = Schema.Struct({
+  source: Schema.optionalKey(
+    Schema.Struct({
+      sourceId: SourceIdentifier,
+      sourceRevision: Schema.optionalKey(SourceIdentifier),
+    }),
+  ),
+  nativeSession: Schema.optionalKey(
+    Schema.Struct({
+      id: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2048)),
+      continuityEpoch: Schema.optionalKey(Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))),
+    }),
+  ),
+  cursor: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2048))),
+  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+});
+export type FeatureContextDeliveryQuery = typeof FeatureContextDeliveryQuery.Type;
+
+export const FeatureContextDeliveryObservation = Schema.Struct({
+  sequence: Schema.Int.check(Schema.isGreaterThan(0)),
+  kind: Schema.Literals(["delivery", "native-boundary", "erasure"]),
+  receipt: FeatureContextReceipt,
+  nativeSession: FeatureContextNativeSession,
+  contentErased: Schema.Boolean,
+  nativeBoundary: Schema.optionalKey(
+    Schema.Struct({
+      session: FeatureContextNativeSession,
+      reason: Schema.Literals(["identified", "replaced", "compacted", "closed"]),
+    }),
+  ),
+});
+export type FeatureContextDeliveryObservation = typeof FeatureContextDeliveryObservation.Type;
+
+export const FeatureContextDeliveryPage = Schema.Struct({
+  items: Schema.Array(FeatureContextDeliveryObservation),
+  watermark: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  nextCursor: Schema.NullOr(Schema.String),
+  coverage: Schema.Literals(["complete", "unknown", "expired"]),
+});
+export type FeatureContextDeliveryPage = typeof FeatureContextDeliveryPage.Type;
+
+export const FeatureContextObservationQuery = Schema.Struct({
+  cursor: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(2048))),
+  limit: Schema.optionalKey(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }))),
+});
+export type FeatureContextObservationQuery = typeof FeatureContextObservationQuery.Type;
+export const FeatureContextObservationPage = Schema.Struct({
+  items: Schema.Array(FeatureContextDeliveryObservation),
+  cursor: Schema.String,
+  watermark: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  hasMore: Schema.Boolean,
+  resync: Schema.optionalKey(Schema.Literals(["expired", "invalid-cursor"])),
+});
+export type FeatureContextObservationPage = typeof FeatureContextObservationPage.Type;
+export const FeatureContextItems = Schema.Array(FeatureContextItem).check(
+  Schema.isMaxLength(64),
+  Schema.makeFilter(
+    (items) => new TextEncoder().encode(JSON.stringify(items)).byteLength <= 65_536,
+    { message: "Context contribution exceeds its encoded byte limit." },
+  ),
+);
+
+/** Read capabilities are bound to the contributor and the host's persisted turn scope. */
+export class FeatureContextInvocation extends Context.Service<
+  FeatureContextInvocation,
+  {
+    readonly scope: PluginOperationScope;
+    /** Host identity for this persisted provider thread; retention is never inferred from delivery. */
+    readonly readNativeSession: Effect.Effect<FeatureContextNativeSession, FeatureDomainReadError>;
+    /**
+     * This plugin's most recent 100 delivery receipts. Use queryDeliveries for complete history.
+     * Acceptance records transport delivery, not current native-session context retention.
+     */
+    readonly readDeliveries: Effect.Effect<
+      ReadonlyArray<FeatureContextReceipt>,
+      FeatureDomainReadError
+    >;
+    /**
+     * Filters apply before pagination. Follow nextCursor to exhaust the fixed watermark.
+     * Complete covers the journal, not provider retention; uncertain sends yield unknown.
+     * Expired requires a fresh query after source erasure or journal replacement.
+     */
+    readonly queryDeliveries: (
+      query: FeatureContextDeliveryQuery,
+    ) => Effect.Effect<FeatureContextDeliveryPage, FeatureDomainReadError>;
+    /** Durable metadata catch-up. On resync, rebuild from queryDeliveries before using the cursor. */
+    readonly readDeliveryObservations: (
+      query: FeatureContextObservationQuery,
+    ) => Effect.Effect<FeatureContextObservationPage, FeatureDomainReadError>;
+    readonly readDomainSnapshot: (
+      domainId: string,
+    ) => Effect.Effect<FeatureDomainSnapshot, FeatureDomainReadError>;
+  }
+>()("@t3tools/plugin-api/featureContext/FeatureContextInvocation") {}
+
+export interface FeatureContextImplementation {
+  /**
+   * Proposes a fresh native session before a normal turn. The host supplies the entire eligible
+   * history range and fences its canonical revision before persisting a durable handoff.
+   * The host can refuse when history is incomplete, imported, inherited, or still has work running.
+   */
+  readonly transition?: (
+    request: FeatureContextTransitionRequest,
+  ) => Effect.Effect<
+    FeatureContextTransition,
+    unknown,
+    | FeatureContextInvocation
+    | FeatureEvidence
+    | FeatureProjectStorage
+    | FeatureServiceInvocation
+    | FeatureServices
+    | Scope.Scope
+  >;
+  readonly declaration: FeatureContextDeclaration;
+  readonly collect: (
+    request: FeatureContextRequest,
+  ) => Effect.Effect<
+    ReadonlyArray<FeatureContextItem>,
+    unknown,
+    | FeatureContextInvocation
+    | FeatureEvidence
+    | FeatureProjectStorage
+    | FeatureServiceInvocation
+    | FeatureServices
+    | Scope.Scope
+  >;
+  /** A false result invalidates this contributor's entire selected snapshot. */
+  readonly revalidate: (
+    request: FeatureContextRequest,
+    items: ReadonlyArray<FeatureContextItem>,
+  ) => Effect.Effect<
+    boolean,
+    unknown,
+    | FeatureContextInvocation
+    | FeatureEvidence
+    | FeatureProjectStorage
+    | FeatureServiceInvocation
+    | FeatureServices
+    | Scope.Scope
+  >;
+}
+
+const Implementation = Schema.Struct({
+  declaration: FeatureContextDeclaration,
+  transition: Schema.optionalKey(
+    Schema.declare((value): value is NonNullable<FeatureContextImplementation["transition"]> =>
+      Predicate.isFunction(value),
+    ),
+  ),
+  collect: Schema.declare((value): value is FeatureContextImplementation["collect"] =>
+    Predicate.isFunction(value),
+  ),
+  revalidate: Schema.declare((value): value is FeatureContextImplementation["revalidate"] =>
+    Predicate.isFunction(value),
+  ),
+});
+const decodeImplementation = Schema.decodeUnknownSync(Implementation);
+
+export function validateFeatureContextImplementation(
+  value: unknown,
+  declaration: FeatureContextDeclaration,
+): FeatureContextImplementation {
+  const implementation = decodeImplementation(value);
+  const actual = implementation.declaration;
+  if (
+    actual.localId !== declaration.localId ||
+    actual.version !== declaration.version ||
+    actual.order !== declaration.order ||
+    actual.policy !== declaration.policy ||
+    actual.maxTokens !== declaration.maxTokens ||
+    actual.sessionTransition !== declaration.sessionTransition ||
+    (implementation.transition !== undefined) !== (declaration.sessionTransition !== undefined) ||
+    [...actual.phases].sort().join() !== [...declaration.phases].sort().join()
+  )
+    throw new Error("A feature exported a different context declaration.");
+  return implementation;
+}

@@ -1,8 +1,17 @@
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
 import * as WorktreeBranchSync from "./WorktreeBranchSync.ts";
 import * as GuestShareService from "../guest/GuestShareService.ts";
 import * as UsageLimitRecoveryWorker from "./UsageLimitRecoveryWorker.ts";
 import * as Scheduler from "../scheduling/Scheduler.ts";
 import * as Layer from "effect/Layer";
+import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
+import * as ThreadPolicyRouting from "../plugins/ThreadPolicyRouting.ts";
+import * as ThreadPolicyContinuation from "../plugins/ThreadPolicyContinuation.ts";
+import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
+import * as ThreadPolicyApprovalStore from "../plugins/ThreadPolicyApprovalStore.ts";
+import * as ThreadPolicyContinuationWorker from "./ThreadPolicyContinuationWorker.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as OrchestrationCommandReceipts from "../persistence/OrchestrationCommandReceipts.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
@@ -13,6 +22,7 @@ import * as McpSignInNotices from "../mcp/McpSignInNotices.ts";
 import * as McpSignIn from "../mcpApps/McpSignIn.ts";
 import * as ProviderSessionRuntime from "../persistence/ProviderSessionRuntime.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
+import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 import * as ProviderAuthService from "../provider/ProviderAuthService.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as AgentSessionImporter from "../project/AgentSessionImporter.ts";
@@ -30,6 +40,7 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as ContextHandoffService from "./ContextHandoffService.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EffectWorker from "./EffectWorker.ts";
+import * as FeaturePreviews from "../plugins/FeaturePreviews.ts";
 import * as EventSink from "./EventSink.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as EventStore from "./EventStore.ts";
@@ -70,9 +81,22 @@ import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
 import * as WorktreeBranches from "./WorktreeBranches.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as ApprovedSecretUse from "../secrets/ApprovedSecretUse.ts";
 import * as FeedbackStore from "../feedback/FeedbackStore.ts";
 import * as WorkspaceFolders from "../workspace/WorkspaceFolders.ts";
 import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import * as DomainCommit from "../plugins/DomainCommit.ts";
+import * as DomainRegistry from "../plugins/DomainRegistry.ts";
+import * as DomainStore from "../plugins/DomainStore.ts";
+import * as TaskRegistry from "../plugins/TaskRegistry.ts";
+import * as FinalizationContributions from "../plugins/FinalizationContributions.ts";
+import * as ContextRegistry from "../plugins/ContextRegistry.ts";
+import * as ContextDeliveryStore from "../plugins/ContextDeliveryStore.ts";
+import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
+import * as GenerationPort from "../plugins/GenerationPort.ts";
+import * as FeatureEvidenceHost from "../plugins/FeatureEvidenceHost.ts";
+import * as FeatureProjectWorkers from "../plugins/FeatureProjectWorkers.ts";
+import * as FeatureWorkerResources from "../plugins/FeatureWorkerResources.ts";
 
 export const layerEventInfrastructure = Layer.mergeAll(
   OrchestrationEventStore.layer,
@@ -101,12 +125,78 @@ const layerStores = Layer.mergeAll(
   ProjectStore.layer,
   layerCommandReceiptStoreProvided,
   EffectOutbox.layer,
+  DomainStore.layer,
   TurnItemPositionStore.layer,
 );
 
+const layerStoresWithProjections = Layer.merge(layerStores, ProjectionStore.layer);
+
+// Reuse these layer objects for admission, command execution, and task dispatch.
+export const layerFeatureDomainRegistries = Layer.merge(DomainRegistry.layer, TaskRegistry.layer);
+export const layerFeatureEvidence = FeatureEvidenceHost.layer.pipe(
+  Layer.provide(layerStoresWithProjections),
+);
+export const layerFeatureProjectWorkers = FeatureProjectWorkers.layer.pipe(
+  Layer.provide(layerStores),
+  Layer.provide(FeatureWorkerResources.layer.pipe(Layer.provide(ProcessRunner.streamLayer))),
+);
+export const layerFeaturePreviews = FeaturePreviews.layer.pipe(
+  Layer.provide(Layer.merge(ProjectionStore.layer, ProjectStore.layer)),
+);
+export const layerFeatureContextRegistry = ContextRegistry.layer;
+export const layerThreadPolicyRegistry = ThreadPolicyRegistry.layer;
+export const layerFeatureContextDeliveries = ContextDeliveryStore.layer;
+const layerFeatureContext = ContextCoordinator.layer.pipe(
+  Layer.provide(Layer.merge(layerFeatureContextRegistry, layerFeatureContextDeliveries)),
+);
+export const layerFeatureFinalizations = FinalizationContributions.layer.pipe(
+  Layer.provide(layerStoresWithProjections),
+);
+export const layerThreadPolicyContinuations = ThreadPolicyContinuationStore.layer.pipe(
+  Layer.provide(layerStoresWithProjections),
+);
+export const layerThreadPolicyApprovals = ThreadPolicyApprovalStore.layer;
+const layerFeatureGeneration = GenerationPort.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerStores, TextGenerators.layer, VcsProcess.layer)),
+);
+
 // The server provides this same layer to thread subscriptions; memoized, they share one registry.
-export const layerEventSink = EventSink.layerFromStores.pipe(
-  Layer.provide(Layer.mergeAll(layerStores, ProjectionStore.layer, ThreadViewers.layer)),
+const layerEventSinkDefault = EventSink.layerFromStoresWithFeatures.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerStores,
+      ProjectionStore.layer,
+      ThreadViewers.layer,
+      layerFeatureFinalizations,
+      layerFeaturePreviews,
+      layerThreadPolicyContinuations,
+      layerThreadPolicyApprovals,
+      layerFeatureContextDeliveries,
+    ),
+  ),
+);
+export const EventSinkTransform = Context.Reference<
+  (sink: EventSink.EventSinkV2Shape) => EventSink.EventSinkV2Shape
+>("t3/orchestration/EventSinkTransform", { defaultValue: () => (sink) => sink });
+
+export const layerEventSink = Layer.effect(
+  EventSink.EventSinkV2,
+  Effect.gen(function* () {
+    const transform = yield* EventSinkTransform;
+    return transform(yield* EventSink.EventSinkV2);
+  }),
+).pipe(Layer.provide(layerEventSinkDefault));
+export const layerDomainCommit = DomainCommit.layer.pipe(
+  Layer.provide(Layer.mergeAll(layerFeatureDomainRegistries, layerStores, layerEventSink)),
+);
+const layerPolicyDependencies = Layer.merge(
+  layerFeatureDomainRegistries,
+  layerStoresWithProjections,
+);
+export const layerPolicyServices = Layer.mergeAll(
+  ThreadPolicyRouting.layer.pipe(Layer.provide(layerPolicyDependencies)),
+  ThreadPolicyContinuation.layer.pipe(Layer.provide(layerPolicyDependencies)),
+  layerThreadPolicyContinuations,
 );
 const layerProjectionMaintenanceProvided = ProjectionMaintenance.layer.pipe(
   Layer.provide(layerStores),
@@ -184,7 +274,9 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
   Layer.provide(
     Layer.mergeAll(
       BackgroundCompactionService.layer,
+      layerThreadPolicyRegistry,
       layerContextHandoffServiceProvided,
+      layerFeatureContext,
       layerEventSink,
       IdAllocator.layer,
       layerProviderSessionManagerProvided,
@@ -197,7 +289,13 @@ const layerProviderTurnStartServiceProvided = ProviderTurnStartService.layer.pip
 
 const layerProviderTurnControlServiceProvided = ProviderTurnControlService.layer.pipe(
   Layer.provide(
-    Layer.mergeAll(layerEventSink, McpAppModelContext.layer, layerProviderSessionManagerProvided),
+    Layer.mergeAll(
+      layerThreadPolicyRegistry,
+      layerEventSink,
+      McpAppModelContext.layer,
+      layerFeatureContext,
+      layerProviderSessionManagerProvided,
+    ),
   ),
 );
 const layerRuntimeRequestServiceProvided = RuntimeRequestService.layer.pipe(
@@ -228,6 +326,8 @@ const layerCheckpointCaptureServiceProvided = CheckpointCaptureService.layer.pip
 const layerOrchestratorProvided = Orchestrator.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      layerThreadPolicyRegistry,
+      layerThreadPolicyApprovals,
       layerCheckpointServiceProvided,
       CommandPolicy.layer,
       layerStores,
@@ -241,6 +341,7 @@ const layerOrchestratorProvided = Orchestrator.layer.pipe(
       layerProviderSessionManagerProvided,
       ProviderSwitchService.layer,
       layerRunExecutionServiceProvided,
+      layerProviderTurnControlServiceProvided,
       ThreadForkService.layer,
     ),
   ),
@@ -320,7 +421,9 @@ const layerWorkflowsProvided = WorkflowRuntime.layer.pipe(
   Layer.provide(PeerMcpClient.layer.pipe(Layer.provideMerge(PeerLinks.layer))),
 );
 const layerSecretRequestsProvided = SecretRequests.layer.pipe(
+  Layer.provide(ApprovedSecretUse.layer.pipe(Layer.provide(layerThreadManagementProvided))),
   Layer.provide(layerThreadManagementProvided),
+  Layer.provide(ThreadCommandExecutor.layer),
 );
 // Cards are shown from /mcp and answered over WebSocket; one instance serializes both.
 const layerFeedbackStoreProvided = FeedbackStore.layer.pipe(
@@ -329,6 +432,7 @@ const layerFeedbackStoreProvided = FeedbackStore.layer.pipe(
 const layerScheduledTaskProvided = ScheduledTaskService.layer.pipe(
   Layer.provide(
     Layer.mergeAll(
+      ThreadCommandExecutor.layer,
       layerThreadLaunchProvided,
       layerThreadManagementProvided,
       layerManagedProjectFolders,
@@ -349,12 +453,22 @@ const layerThreadWorkspaceServiceProvided = ThreadWorkspaceService.layer.pipe(
 const layerProviderContinuationWorkerProvided = ProviderContinuationService.layer.pipe(
   Layer.provide(Layer.merge(layerThreadManagementProvided, IdAllocator.layer)),
 );
+const layerThreadPolicyContinuationWorkerProvided = ThreadPolicyContinuationWorker.layer.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerThreadPolicyRegistry,
+      layerThreadPolicyContinuations,
+      layerOrchestratorProvided,
+    ),
+  ),
+);
 const layerThreadTitleRegenerationProvided = ThreadTitleRegenerationService.layer.pipe(
   Layer.provide(Layer.merge(layerThreadManagementProvided, ProjectStore.layer)),
 );
 const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
   Layer.provide(
     Layer.mergeAll(
+      layerThreadPolicyRegistry,
       layerRunFinalizationServiceProvided,
       layerCheckpointRollbackServiceProvided,
       layerProviderSessionManagerProvided,
@@ -367,8 +481,16 @@ const layerEffectExecutorProvided = EffectWorker.layerExecutor.pipe(
     ),
   ),
 );
-const layerEffectWorkerProvided = EffectWorker.layer.pipe(
-  Layer.provide(Layer.merge(layerStores, layerEffectExecutorProvided)),
+const layerEffectWorkerProvided = EffectWorker.layerWithFeatures.pipe(
+  Layer.provide(
+    Layer.mergeAll(
+      layerStores,
+      layerEffectExecutorProvided,
+      layerFeatureDomainRegistries,
+      layerDomainCommit,
+      layerFeatureGeneration,
+    ),
+  ),
 );
 const layerProviderRuntimeRecoveryProvided = ProviderRuntimeRecoveryService.layer.pipe(
   Layer.provide(
@@ -399,12 +521,12 @@ const layerMcpSignInProvided = McpSignIn.layer.pipe(
 );
 
 /**
- * The orchestration graph over the services it reads and drives but does not own: provider
- * adapters and their continuation queue, runtime policy, projections, command output, text
- * generation, and worktree restore.
- * Production provides them with `layerLeaves`; tests provide their own, so both run this graph.
+ * The orchestration graph over the services it reads and drives but does not own. Production
+ * provides them with `layerLeaves`; tests provide their own, so both run this graph. Replays
+ * that read the continuation queue themselves leave out its worker.
  */
-const layerCoreWithoutContinuationWorker = Layer.mergeAll(
+export const layerCoreWithoutContinuationWorker = Layer.mergeAll(
+  layerDomainCommit,
   BackgroundCompactionService.layer,
   layerOrchestratorProvided,
   layerMcpAppRequestsProvided,
@@ -418,13 +540,13 @@ const layerCoreWithoutContinuationWorker = Layer.mergeAll(
   layerLegacyV1ThreadImporterProvided,
   layerThreadTitleRegenerationProvided,
 );
-
 export const layerCore = Layer.merge(
   layerCoreWithoutContinuationWorker,
   layerProviderContinuationWorkerProvided,
 );
 
 const layerLeaves = Layer.mergeAll(
+  layerPolicyServices,
   ProviderAdapterRegistry.layerFromProviderInstanceRegistry,
   // The adapters' drivers take this same layer, so memoization shares one queue.
   ProviderContinuationRequests.layer,
@@ -460,6 +582,7 @@ export const layerProduction = Layer.mergeAll(
   UsageLimitRecoveryWorker.layer.pipe(
     Layer.provide(Layer.merge(layerThreadManagementProvided, layerOrchestratorProvided)),
   ),
+  layerThreadPolicyContinuationWorkerProvided,
   layerAgentSessionScannerProvided,
   layerAgentSessionImporterProvided,
   EffectOutbox.layerPruneWorker.pipe(Layer.provide(EffectOutbox.layer)),

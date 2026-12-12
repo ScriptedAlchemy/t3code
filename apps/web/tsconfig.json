@@ -16,16 +16,20 @@
   },
   "include": [
     "src",
-    "vite",
+    "rsbuild",
+    "rsbuild.config.ts",
     "vite.config.ts",
     "vercel.ts",
     "gt.config.json",
     "test",
     "scripts/verify-built-boot.ts",
-    "scripts/warm-dep-cache.ts",
     "../../scripts/lib/cli-test-files.ts",
     "../../scripts/lib/public-config.ts",
+    "../../scripts/browser/composer-layout.ts",
     "../../scripts/lib/tagged-source-version.ts",
-    "../../scripts/lib/third-party-licenses.ts"
+    "../../scripts/lib/third-party-licenses.ts",
+    "../../scripts/lib/plugin-artifact-staging.ts",
+    "../server/src/plugins/artifactFiles.ts",
+    "../server/src/cloud/serviceSelectionLock.ts"
   ]
 }

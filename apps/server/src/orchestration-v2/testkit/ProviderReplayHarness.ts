@@ -1,19 +1,22 @@
 import * as ProjectKnowledge from "../../project/knowledge/ProjectKnowledge.ts";
 import * as ModelEvaluations from "../../modelEvaluations/ModelEvaluations.ts";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import type {
-  ManagedPolicyDocument,
-  ProviderDriverKind,
-  ProviderInstanceId,
-  ProviderReplayTranscript,
-  ResponseStreamingMode,
+import {
+  EnvironmentId,
+  type ManagedPolicyDocument,
+  type ProviderDriverKind,
+  type ProviderInstanceId,
+  type ProviderReplayTranscript,
+  type ResponseStreamingMode,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Path from "effect/Path";
 import * as PlatformError from "effect/PlatformError";
 import type * as Scope from "effect/Scope";
@@ -26,6 +29,7 @@ import * as McpProviderSessions from "@t3tools/provider-core/server/McpProviderS
 import * as ProviderContinuationRequests from "@t3tools/provider-core/server/ProviderContinuationRequests";
 import * as CheckpointStore from "../../checkpointing/CheckpointStore.ts";
 import * as ServerConfig from "../../config.ts";
+import * as ServerEnvironment from "../../environment/ServerEnvironment.ts";
 import * as McpSessionRegistryTestkit from "../../mcp/McpSessionRegistry.testkit.ts";
 import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../../policy/ManagedPolicy.ts";
@@ -40,13 +44,15 @@ import * as VcsProcess from "../../vcs/VcsProcess.ts";
 import { ThreadWorktreeRestore } from "../../workspace/restoreMissingWorktree.ts";
 import * as EffectOutbox from "../EffectOutbox.ts";
 import * as EffectWorker from "../EffectWorker.ts";
-import type * as EventSink from "../EventSink.ts";
+import * as EventSink from "../EventSink.ts";
 import * as Orchestrator from "../Orchestrator.ts";
 import * as ProjectionStore from "../ProjectionStore.ts";
 import type * as ProviderAdapterRegistry from "../ProviderAdapterRegistry.ts";
 import * as ProviderRuntimeRecoveryService from "../ProviderRuntimeRecoveryService.ts";
 import type * as ProviderSessionManager from "../ProviderSessionManager.ts";
 import * as ProviderTurnStartServiceTestkit from "../ProviderTurnStartService.testkit.ts";
+import * as ContextRegistry from "../../plugins/ContextRegistry.ts";
+import * as ThreadPolicyRegistry from "../../plugins/ThreadPolicyRegistry.ts";
 import * as RuntimeLayer from "../runtimeLayer.ts";
 import * as RuntimePolicy from "../RuntimePolicy.ts";
 import * as ThreadCommandExecutor from "../ThreadCommandExecutor.ts";
@@ -195,12 +201,20 @@ export interface ProviderReplayLayerOptions {
   >;
   /** Runs the effect worker's daemon; tests that leave it off claim work with `runOnce`. */
   readonly runEffectWorker?: boolean;
+  readonly runContinuationWorker?: boolean;
+  readonly policyServices?: Layer.Layer<
+    Layer.Success<typeof RuntimeLayer.layerPolicyServices>,
+    MigrationError | SqlError
+  >;
   readonly recoverOnStartup?: boolean;
   readonly continueThreadsAfterServerUpdate?: boolean;
   readonly threadGroupsEnabled?: boolean;
   readonly responseStreamingMode?: ResponseStreamingMode;
   /** Server settings over the harness defaults, such as to enable a provider instance. */
   readonly settings?: Parameters<typeof ServerSettings.layerTest>[0];
+  /** Serves these settings as they are, ignoring `settings` and the managed policy. */
+  readonly serverSettings?: ServerSettings.ServerSettingsService["Service"];
+  readonly wrapEventSink?: (sink: EventSink.EventSinkV2Shape) => EventSink.EventSinkV2Shape;
   /** Lets a test hold a projection read open to order concurrent dispatches. */
   readonly wrapProjectionStore?: (
     store: ProjectionStore.ProjectionStoreV2Shape,
@@ -290,7 +304,18 @@ export const layerTestIntelligence = Layer.mergeAll(
   }),
 );
 
-export function layerWithRegistry<Error>(
+export function layerWithRegistry<Error>(...args: Parameters<typeof replayLayers<Error>>) {
+  return replayLayers(...args).runtime;
+}
+
+export function layerWithRegistryAndSettings<Error>(
+  ...args: Parameters<typeof replayLayers<Error>>
+) {
+  const { runtime, settings } = replayLayers(...args);
+  return Layer.merge(runtime, settings);
+}
+
+function replayLayers<Error>(
   scenario: Pick<OrchestratorV2ProviderReplayScenario, "name" | "runtimePolicyOverride">,
   registryLayer: Layer.Layer<
     ProviderAdapterRegistry.ProviderAdapterRegistryV2,
@@ -321,7 +346,7 @@ export function layerWithRegistry<Error>(
       };
     }),
   );
-  const layerServerSettings = Layer.unwrap(
+  const layerManagedServerSettings = Layer.unwrap(
     Effect.map(ManagedPolicy.fromDocument("/test/policy.json", options.managedPolicy), (policy) =>
       ServerSettings.layerTest(
         {
@@ -341,6 +366,10 @@ export function layerWithRegistry<Error>(
       ),
     ),
   ).pipe(Layer.orDie);
+  const layerServerSettings =
+    options.serverSettings === undefined
+      ? layerManagedServerSettings
+      : Layer.succeed(ServerSettings.ServerSettingsService, options.serverSettings);
   const wrapProjectionStore = options.wrapProjectionStore;
   // Projection writes go through the event sink's own store; the graph reads through this one.
   const layerProjectionStore =
@@ -358,9 +387,22 @@ export function layerWithRegistry<Error>(
       set: () => Effect.void,
     })),
   ).pipe(Layer.provide(McpProviderSessions.layer));
+  // The feature services scope their records to the server's environment. A caller that provides
+  // its own identity keeps it, so the runtime and the caller's stores agree on it.
+  const layerServerEnvironment = Layer.effect(
+    ServerEnvironment.ServerEnvironmentIdentity,
+    Effect.map(Effect.serviceOption(ServerEnvironment.ServerEnvironmentIdentity), (provided) =>
+      Option.getOrElse(provided, () => ({
+        getEnvironmentId: Effect.succeed(EnvironmentId.make("environment:replay-harness")),
+      })),
+    ),
+  );
   const layerContinuationRequests =
     options.continuationRequests ?? ProviderContinuationRequests.layer;
+  const replaySink = RuntimeLayer.layerEventSink;
   const layerLeaves = Layer.mergeAll(
+    options.policyServices ?? RuntimeLayer.layerPolicyServices,
+    replaySink,
     registryLayer.pipe(
       Layer.provide(Layer.merge(layerContinuationRequests, layerMcpProviderSessions)),
     ),
@@ -375,9 +417,7 @@ export function layerWithRegistry<Error>(
       ),
     ),
     layerProjectionStore,
-    CommandOutputRecorder.layer.pipe(
-      Layer.provide(Layer.merge(RuntimeLayer.layerEventSink, ProjectionStore.layer)),
-    ),
+    CommandOutputRecorder.layer.pipe(Layer.provide(Layer.merge(replaySink, ProjectionStore.layer))),
     Layer.mock(TextGeneration.TextGeneration)(options.textGeneration ?? {}),
     Layer.mock(ThreadWorktreeRestore)({
       restore: () => Effect.void,
@@ -388,9 +428,24 @@ export function layerWithRegistry<Error>(
       runSetupOnce: (_worktreePath, setup) => setup,
     }),
   );
-  const layerReplayRuntime = Layer.mergeAll(
-    RuntimeLayer.layerCore,
-    RuntimeLayer.layerEventSink,
+  const layerCore =
+    options.runContinuationWorker === false
+      ? RuntimeLayer.layerCoreWithoutContinuationWorker
+      : RuntimeLayer.layerCore;
+  // Replay builds the orchestration graph without the server startup step that seals registrations.
+  const registrations = Layer.effectDiscard(
+    Effect.gen(function* () {
+      yield* (yield* ContextRegistry.ContextRegistry).finish;
+      yield* (yield* ThreadPolicyRegistry.ThreadPolicyRegistry).finish;
+    }),
+  ).pipe(
+    Layer.provide(
+      Layer.merge(RuntimeLayer.layerFeatureContextRegistry, RuntimeLayer.layerThreadPolicyRegistry),
+    ),
+  );
+  const layerRuntimeWithoutSettings = Layer.mergeAll(
+    registrations,
+    layerCore,
     EffectOutbox.layer,
     // The same memoized instances the orchestrator and run execution service use.
     PreviewAgentActivity.layer,
@@ -420,16 +475,26 @@ export function layerWithRegistry<Error>(
             ),
         layerMcpProviderSessions,
         McpSessionRegistryTestkit.layer,
-        layerServerSettings,
         layerServerConfig,
+        layerServerEnvironment,
+        // The title generators read it for requests this replay never sends.
+        FetchHttpClient.layer,
       ),
+    ),
+  );
+  const layerReplayRuntime = layerRuntimeWithoutSettings.pipe(
+    Layer.provide(layerServerSettings),
+    Layer.provide(
+      options.wrapEventSink === undefined
+        ? Layer.empty
+        : Layer.succeed(RuntimeLayer.EventSinkTransform, options.wrapEventSink),
     ),
     Layer.provide(options.databaseLayer ?? SqlitePersistence.layerMemory),
     Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
   );
 
   if (options.runEffectWorker === false) {
-    return layerReplayRuntime;
+    return { runtime: layerReplayRuntime, settings: layerServerSettings };
   }
   // Build recovery before runtime so it commits before the effect worker claims work.
   const layerStartupRecovery =
@@ -440,7 +505,7 @@ export function layerWithRegistry<Error>(
           ).pipe(Effect.orDie),
         ).pipe(Layer.provide(layerReplayRuntime))
       : Layer.empty;
-  return Layer.effect(
+  const runtime = Layer.effect(
     Orchestrator.OrchestratorV2,
     Effect.gen(function* () {
       const orchestrator = yield* Orchestrator.OrchestratorV2;
@@ -449,4 +514,5 @@ export function layerWithRegistry<Error>(
       return orchestrator;
     }),
   ).pipe(Layer.provideMerge(layerReplayRuntime), Layer.provide(layerStartupRecovery));
+  return { runtime, settings: layerServerSettings };
 }

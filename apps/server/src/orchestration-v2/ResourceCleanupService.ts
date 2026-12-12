@@ -101,37 +101,40 @@ export const layer = Layer.effect(
         if (failure !== undefined)
           return yield* new ResourceCleanupError({ operation: "device", threadId, cause: failure });
       }),
-      cleanupAttachments: Effect.fn("ResourceCleanupService.cleanupAttachments")(function (
-        attachmentIds: ReadonlyArray<string>,
-      ) {
-        return Effect.forEach(
-          attachmentIds,
-          (attachmentId) => {
-            const extension = parseAttachmentFileExtension(attachmentId);
-            const path =
-              resolveAttachmentPathById({
-                attachmentsDir: config.attachmentsDir,
-                attachmentId,
-              }) ??
-              (extension
-                ? resolveAttachmentRelativePath({
-                    attachmentsDir: config.attachmentsDir,
-                    relativePath: `${attachmentId}.${extension}`,
-                  })
-                : null);
-            return path === null
-              ? Effect.void
-              : fileSystem.remove(path, { force: true }).pipe(
-                  Effect.andThen(fileSystem.remove(`${path}.txt`, { force: true })),
-                  Effect.mapError(
-                    (cause) =>
-                      new ResourceCleanupError({ operation: "attachment", attachmentId, cause }),
-                  ),
-                );
-          },
-          { discard: true, concurrency: 4 },
-        );
-      }),
+      cleanupAttachments: makeAttachmentCleanup(fileSystem, config.attachmentsDir),
     };
   }),
 );
+
+export const makeAttachmentCleanup = (fileSystem: FileSystem.FileSystem, attachmentsDir: string) =>
+  Effect.fn("ResourceCleanupService.cleanupAttachments")(function (
+    attachmentIds: ReadonlyArray<string>,
+  ) {
+    return Effect.forEach(
+      attachmentIds,
+      (attachmentId) => {
+        const extension = parseAttachmentFileExtension(attachmentId);
+        const path =
+          resolveAttachmentPathById({
+            attachmentsDir,
+            attachmentId,
+          }) ??
+          (extension
+            ? resolveAttachmentRelativePath({
+                attachmentsDir,
+                relativePath: `${attachmentId}.${extension}`,
+              })
+            : null);
+        return path === null
+          ? Effect.void
+          : fileSystem.remove(path, { force: true }).pipe(
+              Effect.andThen(fileSystem.remove(`${path}.txt`, { force: true })),
+              Effect.mapError(
+                (cause) =>
+                  new ResourceCleanupError({ operation: "attachment", attachmentId, cause }),
+              ),
+            );
+      },
+      { discard: true, concurrency: 4 },
+    );
+  });

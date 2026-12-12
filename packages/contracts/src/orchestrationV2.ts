@@ -1,4 +1,5 @@
 import { ConversationSummaryId } from "./conversationSummaries.ts";
+import { BrowserCredentialBinding } from "./browserCredential.ts";
 import { OrchestrationMessageContext } from "./composerContext.ts";
 import { withRecordIdTable } from "./orchestrationV2IdTable.ts";
 import { withCompactShellWire } from "./orchestrationV2ShellWire.ts";
@@ -55,6 +56,26 @@ import { ThreadGuestShare } from "./guestShare.ts";
 import { StoredThreadTags, ThreadTag } from "./threadTags.ts";
 import { ThreadTitleRegenerationOutcome } from "./threadTitle.ts";
 import { ThreadToolOverrides } from "./agentTools.ts";
+import {
+  ThreadPolicyBinding,
+  ThreadPolicySelection,
+  ThreadPolicySummary,
+  ThreadPolicyHistoryInput,
+  ThreadPolicyState,
+  ThreadPolicyRefusal,
+  ThreadPolicyReadInput,
+  ThreadPolicyRebindRequest,
+  ThreadPolicyRebindResult,
+  ThreadPolicyRecoveryResult,
+  ThreadPolicyWorkOwner,
+  ThreadPolicyRunWork,
+  ThreadPolicyInterruptMarker,
+  ThreadPolicyApproval,
+  ThreadPolicyApprovalListInput,
+  ThreadPolicyApprovalRespondRequest,
+  ThreadPolicyApprovalRespondResult,
+  ThreadPolicyApprovalRecoveryResult,
+} from "./threadPolicy.ts";
 import {
   OrchestrationSearchThreadsInput,
   OrchestrationSearchThreadsResult,
@@ -573,6 +594,7 @@ export const OrchestrationV2AppThread = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
   projectId: ProjectId,
+  policyBinding: Schema.optional(ThreadPolicyBinding),
   title: TrimmedNonEmptyString,
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
@@ -930,6 +952,16 @@ export const OrchestrationV2Run = Schema.Struct({
   manualContinuationOfRunId: Schema.optional(RunId),
   usageLimitContinuationOfRunId: Schema.optional(RunId),
   delegatedTaskId: Schema.optional(NodeId),
+  policyWork: Schema.optionalKey(ThreadPolicyRunWork),
+  /** The host runs this message by delegating its execution to this exact child. */
+  routingCoordinator: Schema.optionalKey(
+    Schema.Struct({
+      owner: ThreadPolicyWorkOwner,
+      taskId: NodeId,
+      childThreadId: ThreadId,
+      childRunId: RunId,
+    }),
+  ),
   workStartedAt: Schema.optional(Schema.DateTimeUtc),
   restartCancelledBackgroundWork: Schema.optional(
     Schema.Array(OrchestrationV2RestartCancelledBackgroundWork),
@@ -959,6 +991,14 @@ export const OrchestrationV2RunOutputSubmitted = Schema.Struct({
   output: OrchestrationV2RunOutput,
 });
 export type OrchestrationV2RunOutputSubmitted = typeof OrchestrationV2RunOutputSubmitted.Type;
+
+/**
+ * The user took over a policy-owned queued run, so the policy no longer controls it. Its own
+ * event: lifecycle writers hold a copy of the run from when it was queued and must not restore
+ * the released ownership.
+ */
+export const OrchestrationV2RunPolicyReleased = Schema.Struct({ runId: RunId });
+export type OrchestrationV2RunPolicyReleased = typeof OrchestrationV2RunPolicyReleased.Type;
 
 export function orchestrationV2RunWorkStartedAt(
   run: Pick<OrchestrationV2Run, "workStartedAt" | "startedAt" | "requestedAt">,
@@ -1127,6 +1167,7 @@ export const OrchestrationV2Subagent = Schema.Struct({
   runId: Schema.NullOr(RunId),
   parentNodeId: NodeId,
   origin: Schema.Literals(["provider_native", "app_owned"]),
+  policyOwnership: Schema.optionalKey(ThreadPolicyWorkOwner),
   createdBy: OrchestrationV2Actor,
   driver: ProviderDriverKind,
   providerInstanceId: ProviderInstanceId,
@@ -1434,6 +1475,15 @@ export const OrchestrationV2ContextHandoff = Schema.Struct({
   status: Schema.Literals(["pending", "ready", "failed", "superseded"]),
   summaryMessageId: Schema.NullOr(MessageId),
   summaryText: Schema.String,
+  sessionTransition: Schema.optional(
+    Schema.Struct({
+      pluginId: Schema.String,
+      contributorId: Schema.String,
+      releaseId: Schema.String,
+      sourceRevision: Schema.String,
+      fromNativeThreadId: Schema.String,
+    }),
+  ),
   history: Schema.optional(
     Schema.Struct({
       messages: Schema.Array(OrchestrationV2HistoricalMessage),
@@ -2014,6 +2064,13 @@ export const OrchestrationV2SecretRequestStatus = Schema.Literals([
 ]);
 export type OrchestrationV2SecretRequestStatus = typeof OrchestrationV2SecretRequestStatus.Type;
 
+/**
+ * Why a saved request can no longer be used. The server records it when the agent's
+ * use succeeds or is refused, so the card can say when a fresh request is needed.
+ */
+export const OrchestrationV2SecretRequestEnd = Schema.Literals(["used", "expired", "revoked"]);
+export type OrchestrationV2SecretRequestEnd = typeof OrchestrationV2SecretRequestEnd.Type;
+
 /** `file`: the value goes to an owner-only file the agent's shell commands can read. */
 export const OrchestrationV2SecretRequestDelivery = Schema.Literal("file");
 
@@ -2034,7 +2091,9 @@ const OrchestrationV2SecretRequestFields = {
   placeholder: Schema.optional(Schema.String),
   delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
   fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
+  browserUse: Schema.optional(BrowserCredentialBinding),
   secretStatus: OrchestrationV2SecretRequestStatus,
+  secretEnd: Schema.optionalKey(OrchestrationV2SecretRequestEnd),
 } as const;
 
 export const OrchestrationV2LinkRequestStatus = Schema.Literals([
@@ -2262,6 +2321,8 @@ export const OrchestrationV2TurnItem = Schema.Union([
     ...OrchestrationV2TurnItemBaseFields,
     type: Schema.Literal("system_notice"),
     message: Schema.String,
+    policyInterrupt: Schema.optionalKey(ThreadPolicyInterruptMarker),
+    policyApproval: Schema.optionalKey(ThreadPolicyApproval),
     level: Schema.optional(OrchestrationV2SystemNoticeLevel),
     mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
   }),
@@ -2416,6 +2477,14 @@ const OrchestrationV2EventBase = Schema.Struct({
 export const OrchestrationV2DomainEvent = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("thread.policy-bound"),
+    payload: Schema.Struct({
+      previousBinding: ThreadPolicyBinding,
+      binding: ThreadPolicyBinding,
+    }),
+  }),
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
     type: Schema.Literal("thread.created"),
     payload: OrchestrationV2AppThread,
   }),
@@ -2478,6 +2547,11 @@ export const OrchestrationV2DomainEvent = Schema.Union([
     ...OrchestrationV2EventBase.fields,
     type: Schema.Literal("run.output-submitted"),
     payload: OrchestrationV2RunOutputSubmitted,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2EventBase.fields,
+    type: Schema.Literal("run.policy-released"),
+    payload: OrchestrationV2RunPolicyReleased,
   }),
   Schema.Struct({
     ...OrchestrationV2EventBase.fields,
@@ -2639,6 +2713,7 @@ export const OrchestrationV2ThreadShell = Schema.Struct({
   ...OrchestrationV2CreationFields,
   id: ThreadId,
   projectId: ProjectId,
+  policySummary: Schema.optional(ThreadPolicySummary),
   title: Schema.String,
   providerInstanceId: ProviderInstanceId,
   modelSelection: ModelSelection,
@@ -2803,6 +2878,7 @@ export const OrchestrationV2ThreadShellPatch = Schema.Struct({
   tags: OrchestrationV2ThreadShell.fields.tags,
   group: OrchestrationV2ThreadShell.fields.group,
   toolOverrides: OrchestrationV2ThreadShell.fields.toolOverrides,
+  policySummary: OrchestrationV2ThreadShell.fields.policySummary,
   lastVisitedAt: OrchestrationV2ThreadShell.fields.lastVisitedAt,
   opens: OrchestrationV2ThreadShell.fields.opens,
   titleRegeneration: OrchestrationV2ThreadShell.fields.titleRegeneration,
@@ -3319,6 +3395,8 @@ export const OrchestrationV2TurnItemJson = Schema.Union([
     ...OrchestrationV2TurnItemJsonBaseFields,
     type: Schema.Literal("system_notice"),
     message: Schema.String,
+    policyInterrupt: Schema.optionalKey(ThreadPolicyInterruptMarker),
+    policyApproval: Schema.optionalKey(ThreadPolicyApproval),
     level: Schema.optional(OrchestrationV2SystemNoticeLevel),
     mcpSignIn: Schema.optional(OrchestrationV2McpSignIn),
   }),
@@ -3534,6 +3612,14 @@ const OrchestrationV2JsonEventBaseFields = {
 export const OrchestrationV2DomainEventJson = Schema.Union([
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,
+    type: Schema.Literal("thread.policy-bound"),
+    payload: Schema.Struct({
+      previousBinding: ThreadPolicyBinding,
+      binding: ThreadPolicyBinding,
+    }),
+  }),
+  Schema.Struct({
+    ...OrchestrationV2JsonEventBaseFields,
     type: Schema.Literal("thread.created"),
     payload: OrchestrationV2AppThreadJson,
   }),
@@ -3596,6 +3682,11 @@ export const OrchestrationV2DomainEventJson = Schema.Union([
     ...OrchestrationV2JsonEventBaseFields,
     type: Schema.Literal("run.output-submitted"),
     payload: OrchestrationV2RunOutputSubmitted,
+  }),
+  Schema.Struct({
+    ...OrchestrationV2JsonEventBaseFields,
+    type: Schema.Literal("run.policy-released"),
+    payload: OrchestrationV2RunPolicyReleased,
   }),
   Schema.Struct({
     ...OrchestrationV2JsonEventBaseFields,
@@ -3692,6 +3783,13 @@ export type OrchestrationV2DomainEventJson = typeof OrchestrationV2DomainEventJs
 
 export const OrchestrationV2Command = Schema.Union([
   Schema.Struct({
+    type: Schema.Literal("thread.policy.rebind"),
+    commandId: CommandId,
+    threadId: ThreadId,
+    expectedBindingRevision: PositiveInt,
+    selection: ThreadPolicySelection,
+  }),
+  Schema.Struct({
     type: Schema.Literal("thread.stop"),
     commandId: CommandId,
     threadId: ThreadId,
@@ -3708,6 +3806,7 @@ export const OrchestrationV2Command = Schema.Union([
     commandId: CommandId,
     threadId: ThreadId,
     projectId: ProjectId,
+    policySelection: Schema.optional(ThreadPolicySelection),
     title: TrimmedNonEmptyString,
     titleRenamed: Schema.optional(Schema.Boolean),
     modelSelection: ModelSelection,
@@ -4499,7 +4598,9 @@ const OrchestrationV2InternalCommand = Schema.Union([
     placeholder: Schema.optional(Schema.String),
     delivery: Schema.optional(OrchestrationV2SecretRequestDelivery),
     fields: Schema.optional(Schema.Array(OrchestrationV2SecretRequestField)),
+    browserUse: Schema.optional(BrowserCredentialBinding),
     secretStatus: OrchestrationV2SecretRequestStatus,
+    secretEnd: Schema.optionalKey(OrchestrationV2SecretRequestEnd),
   }),
   /** Internal so no client can mark a report sent without it being stored and sent. */
   Schema.Struct({
@@ -4584,6 +4685,13 @@ export const ORCHESTRATION_V2_WS_METHODS = {
   getWorktreeThreadIds: "orchestration.getWorktreeThreadIds",
   getOlderSettledThreads: "orchestration.getOlderSettledThreads",
   getThreadProjection: "orchestration.getThreadProjection",
+  getThreadPolicy: "orchestration.getThreadPolicy",
+  getScopedThreadPolicy: "orchestration.getScopedThreadPolicy",
+  rebindThreadPolicy: "orchestration.rebindThreadPolicy",
+  recoverThreadPolicy: "orchestration.recoverThreadPolicy",
+  listThreadPolicyApprovals: "orchestration.listThreadPolicyApprovals",
+  respondThreadPolicyApproval: "orchestration.respondThreadPolicyApproval",
+  recoverThreadPolicyApproval: "orchestration.recoverThreadPolicyApproval",
   getWorkflowScript: "orchestration.getWorkflowScript",
   getNativeChildWork: "orchestration.getNativeChildWork",
   stopWorkflow: "orchestration.stopWorkflow",
@@ -4658,6 +4766,7 @@ export const OrchestrationV2ArchivedShellSnapshot = withCompactShellWire(
 export type OrchestrationV2ArchivedShellSnapshot = typeof OrchestrationV2ArchivedShellSnapshot.Type;
 
 export const OrchestrationV2ThreadLaunchInput = Schema.Struct({
+  policySelection: Schema.optional(ThreadPolicySelection),
   commandId: CommandId,
   creationSource: Schema.optional(OrchestrationV2CreationSource),
   threadId: Schema.optional(ThreadId),
@@ -5069,6 +5178,7 @@ export class OrchestrationV2DispatchCommandError extends Schema.TaggedError<Orch
   {
     commandId: CommandId,
     commandType: Schema.String,
+    policyRefusal: Schema.optional(ThreadPolicyRefusal),
     message: Schema.String,
     detail: Schema.optional(Schema.String),
     cause: Schema.optional(Schema.Defect()),
@@ -5378,6 +5488,25 @@ export class OrchestrationV2SearchThreadError extends Schema.TaggedError<Orchest
 }
 
 export const OrchestrationV2RpcSchemas = {
+  getThreadPolicy: {
+    input: ThreadPolicyHistoryInput,
+    output: ThreadPolicyState,
+  },
+  getScopedThreadPolicy: { input: ThreadPolicyReadInput, output: ThreadPolicyState },
+  rebindThreadPolicy: { input: ThreadPolicyRebindRequest, output: ThreadPolicyRebindResult },
+  recoverThreadPolicy: { input: ThreadPolicyRebindRequest, output: ThreadPolicyRecoveryResult },
+  listThreadPolicyApprovals: {
+    input: ThreadPolicyApprovalListInput,
+    output: Schema.Array(ThreadPolicyApproval),
+  },
+  respondThreadPolicyApproval: {
+    input: ThreadPolicyApprovalRespondRequest,
+    output: ThreadPolicyApprovalRespondResult,
+  },
+  recoverThreadPolicyApproval: {
+    input: ThreadPolicyApprovalRespondRequest,
+    output: ThreadPolicyApprovalRecoveryResult,
+  },
   searchThread: {
     input: OrchestrationV2SearchThreadInput,
     output: OrchestrationV2SearchThreadResult,

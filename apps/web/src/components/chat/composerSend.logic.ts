@@ -31,6 +31,7 @@ export function composerDraftContentChanged(
     (before.knowledgeContexts !== after.knowledgeContexts &&
       ((before.knowledgeContexts?.length ?? 0) > 0 ||
         (after.knowledgeContexts?.length ?? 0) > 0)) ||
+    before.extensionContexts !== after.extensionContexts ||
     before.replyTo !== after.replyTo
   );
 }

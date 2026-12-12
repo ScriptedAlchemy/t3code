@@ -1484,8 +1484,16 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
 
       yield* assertCrossThreadProjection;
       assert.isTrue((yield* maintenance.verify).valid);
+      const providerInvalidation = yield* sql`
+        SELECT thread_id, sequence FROM orchestration_v2_execution_evidence_changes
+        WHERE thread_id = ${childThreadId}
+      `;
+      assert.lengthOf(providerInvalidation, 1);
+      yield* sql`INSERT INTO orchestration_v2_execution_evidence_changes (thread_id, sequence)
+        VALUES ('orphaned-evidence-index-owner', 999999)`;
       yield* sql`
-        UPDATE orchestration_v2_projection_provider_threads SET payload_json = '{}'
+        UPDATE orchestration_v2_projection_provider_threads
+        SET payload_json = '{}', evidence_owner_thread_id = 'orphaned-evidence-index-owner'
         WHERE provider_thread_id = ${childProviderThreadId}
       `;
       assert.deepEqual(
@@ -1494,6 +1502,21 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
       );
       assert.isTrue((yield* maintenance.rebuild).valid);
       yield* assertCrossThreadProjection;
+      assert.deepEqual(
+        yield* sql`SELECT evidence_owner_thread_id FROM orchestration_v2_projection_provider_threads
+          WHERE provider_thread_id = ${childProviderThreadId}`,
+        [{ evidence_owner_thread_id: childThreadId }],
+      );
+      assert.deepEqual(
+        yield* sql`SELECT thread_id, sequence FROM orchestration_v2_execution_evidence_changes
+          WHERE thread_id = ${childThreadId}`,
+        providerInvalidation,
+      );
+      assert.deepEqual(
+        yield* sql`SELECT thread_id FROM orchestration_v2_execution_evidence_changes
+          WHERE thread_id = 'orphaned-evidence-index-owner'`,
+        [],
+      );
     }),
   );
 
@@ -2216,6 +2239,68 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
       );
       assert.equal(yield* Ref.get(executionCount), 0);
     }),
+  );
+
+  it.effect(
+    "defers policy-blocked provider work without spending attempts and still permits Stop",
+    () =>
+      Effect.gen(function* () {
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const id = "effect:foundation-policy-defer";
+        const threadId = ThreadId.make("thread:foundation-policy-defer");
+        const workerId = "worker:foundation-policy-defer";
+        yield* outbox.enqueue([
+          {
+            id,
+            commandId: CommandId.make("command:foundation-policy-defer"),
+            threadId,
+            request: {
+              type: "provider-turn.start",
+              runId: RunId.make("run:foundation-policy-defer"),
+            },
+          },
+        ]);
+        const claimed = yield* outbox.claimNext({ workerId });
+        assert.isTrue(Option.isSome(claimed));
+        if (Option.isNone(claimed)) return;
+        assert.equal(claimed.value.attemptCount, 1);
+        assert.isFalse(
+          yield* outbox.deferFenced({
+            effectId: id,
+            workerId: "other-worker",
+            attemptCount: 1,
+            delayMs: 30_000,
+          }),
+        );
+        assert.isTrue(
+          yield* outbox.deferFenced({ effectId: id, workerId, attemptCount: 1, delayMs: 30_000 }),
+        );
+        const pending = yield* outbox.get(id);
+        assert.isTrue(Option.isSome(pending));
+        if (Option.isNone(pending)) return;
+        assert.equal(pending.value.status, "pending");
+        assert.equal(pending.value.attemptCount, 0);
+        assert.isTrue(Option.isNone(yield* outbox.claimNext({ workerId })));
+        yield* TestClock.adjust("30 seconds");
+        const resumed = yield* outbox.claimNext({ workerId });
+        assert.isTrue(Option.isSome(resumed));
+        if (Option.isNone(resumed)) return;
+        assert.equal(resumed.value.attemptCount, 1);
+        assert.isTrue(
+          yield* outbox.deferFenced({ effectId: id, workerId, attemptCount: 1, delayMs: 30_000 }),
+        );
+        assert.deepEqual(
+          yield* outbox.cancelUnsettled({
+            threadId,
+            effectTypes: ["provider-turn.start"],
+            reason: "Thread stopped.",
+          }),
+          [id],
+        );
+        const stopped = yield* outbox.get(id);
+        assert.isTrue(Option.isSome(stopped));
+        if (Option.isSome(stopped)) assert.equal(stopped.value.status, "cancelled");
+      }),
   );
 
   it.effect("allows only one worker to claim an available effect", () =>

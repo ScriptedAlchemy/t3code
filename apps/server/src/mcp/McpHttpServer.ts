@@ -52,6 +52,7 @@ import * as MilestoneEvents from "../milestones/MilestoneEvents.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as FeatureRuntime from "../plugins/FeatureRuntime.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
 import * as PullRequestWatchService from "../pullRequest/PullRequestWatchService.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
@@ -69,9 +70,11 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
 import * as ToolFailures from "./ToolFailures.ts";
+import * as FeatureToolkit from "./toolkits/features/toolkit.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
 import {
+  activityTargetsFromToolItem,
   compactT3McpToolOutput,
   MAX_TOOL_OUTPUT_IMAGE_BASE64_LENGTH,
   MAX_TOOL_OUTPUT_IMAGES,
@@ -834,9 +837,14 @@ const registerPreviewSnapshot = Effect.fn("McpHttpServer.registerPreviewSnapshot
                   : undefined;
               // Providers replay images on later requests, and some reject them; include images only when requested.
               if (screenshotPath !== undefined && !includeImage) {
+                const activityTargets = activityTargetsFromToolItem({
+                  toolName: tool.name,
+                  output: page,
+                });
                 const saved = {
                   url: cutText(snapshot.url, MAX_SNAPSHOT_IDENTIFIER_CHARS),
                   screenshotPath,
+                  ...(activityTargets.length > 0 ? { activityTargets } : {}),
                 };
                 return new McpSchema.CallToolResult({
                   isError: false,
@@ -1395,7 +1403,7 @@ const withToolResultCapture = Effect.fn("McpHttpServer.withToolResultCapture")(f
                     : undefined;
                 const output =
                   exit._tag === "Success"
-                    ? (screenshot ?? compactT3McpToolOutput(toolName, exit.value))
+                    ? (screenshot ?? compactT3McpToolOutput(toolName, exit.value, payload))
                     : { isError: true };
                 if (output === undefined) return;
                 yield* mcpSessions.value.recordToolResult(
@@ -1526,13 +1534,17 @@ const provideRegistrationServices = <Services>() =>
 export const toolkitRegistration = <Tools extends Record<string, Tool.Any>, EX, RX>(
   toolkit: Toolkit.Toolkit<Tools>,
   handlers: McpToolAccess.HandlersLayer<Tools, EX, RX>,
+  options?: Parameters<typeof McpServer.registerToolkit<Tools>>[1],
 ) =>
   Layer.effectDiscard(
     withToolAnalytics(
       withToolResultCapture(
         withToolSpans(
           withClientInput(
-            withAdvertisedSchemas(toolkit, McpServer.registerToolkit(decodeAsAdvertised(toolkit))),
+            withAdvertisedSchemas(
+              toolkit,
+              McpServer.registerToolkit(decodeAsAdvertised(toolkit), options),
+            ),
           ),
         ),
       ),
@@ -1581,6 +1593,23 @@ export const layerOrchestratorToolkit = toolkitRegistration(
 ).pipe(Layer.provide(OrchestratorMcpService.layer), Layer.provide(ThreadMetadataMcpService.layer));
 
 export const layerThreadToolkit = toolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
+export const layerFeatureToolkit = Layer.unwrap(
+  Effect.serviceOption(FeatureRuntime.FeatureRuntime).pipe(
+    Effect.map((runtime) => {
+      if (Option.isNone(runtime)) return Layer.empty;
+      const { toolkit, handlers, content } = FeatureToolkit.make(runtime.value.tools);
+      return toolkitRegistration(toolkit, handlers, { content }).pipe(
+        Layer.provide(Layer.succeed(FeatureRuntime.FeatureRuntime, runtime.value)),
+      );
+    }),
+  ),
+);
+export const withFeatureRuntime = <A, E, R>(registrations: Layer.Layer<A, E, R>) =>
+  Layer.unwrap(
+    Effect.map(FeatureRuntime.FeatureRuntime, (runtime) =>
+      registrations.pipe(Layer.provide(Layer.succeed(FeatureRuntime.FeatureRuntime, runtime))),
+    ),
+  );
 const layerWorkflowToolkit = toolkitRegistration(WorkflowToolkit, WorkflowHandlers.layer);
 
 export const layerMessageToolkit = toolkitRegistration(MessageToolkit, MessageHandlers.layer);
@@ -1702,6 +1731,7 @@ export const layerTools = Layer.mergeAll(
   layerPreviewToolkit,
   layerOrchestratorToolkit,
   layerThreadToolkit,
+  layerFeatureToolkit,
   layerWorkflowToolkit,
   layerAttachmentToolkit,
   layerProjectRegistration,
@@ -1989,4 +2019,4 @@ export const layer = layerMcpTransport(
   Layer.mergeAll(layerTools, layerToolSearch, layerMilestoneEvents).pipe(
     Layer.provide(ToolFailures.layer),
   ),
-);
+).pipe(withFeatureRuntime);

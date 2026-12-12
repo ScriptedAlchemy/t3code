@@ -7,6 +7,10 @@
       "types": "./src/pstack.ts",
       "import": "./src/pstack.ts"
     },
+    "./usageProviders": {
+      "types": "./src/usageProviders.ts",
+      "import": "./src/usageProviders.ts"
+    },
     "./read-aloud": "./src/readAloud.ts",
     "./formatBytes": {
       "types": "./src/formatBytes.ts",

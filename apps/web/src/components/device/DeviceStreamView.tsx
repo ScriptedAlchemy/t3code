@@ -9,7 +9,7 @@ import { Button } from "~/components/ui/button";
 import { renewDeviceHubAccess, useDeviceHubAccess } from "~/state/device";
 import { resolveDeviceShape } from "@t3tools/client-runtime/device/shape-profile";
 import { deviceKeyboard, deviceModel } from "./deviceModels";
-import { fitDeviceFrame } from "./deviceFrameLayout";
+import { deviceScreenRotation, fitDeviceFrame } from "./deviceFrameLayout";
 import { DeviceDuoViewport } from "./DeviceDuoViewport";
 import { DeviceDuoControls } from "./DeviceDuoControls";
 import { DeviceAndroidFoldControls } from "./DeviceAndroidFoldControls";
@@ -46,21 +46,6 @@ function screenAspect(platform: DevicePlatform, screen: DeviceScreenSize | null)
     ? Math.min(screen.width, screen.height)
     : Math.max(screen.width, screen.height);
   return w / h;
-}
-
-// serve-sim sends raw portrait framebuffers even when iOS reports landscape; rotate the display.
-function screenRotation(platform: DevicePlatform, screen: DeviceScreenSize | null): number {
-  if (platform !== "ios" || !screen || screen.width > screen.height) return 0;
-  switch (screen.orientation) {
-    case "landscape_left":
-      return 90;
-    case "landscape_right":
-      return -90;
-    case "portrait_upside_down":
-      return 180;
-    default:
-      return 0;
-  }
 }
 
 export interface DeviceViewControls {
@@ -182,7 +167,7 @@ export function DeviceStreamView(props: {
   };
   const frame = fitDeviceFrame(aspect, host.width, host.height, controlsInset);
 
-  const rotation = screenRotation(props.platform, screen);
+  const rotation = deviceScreenRotation(props.platform, screen);
 
   const sideways = rotation === 90 || rotation === -90;
   const mediaStyle: React.CSSProperties = sideways

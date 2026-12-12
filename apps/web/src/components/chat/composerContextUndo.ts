@@ -2,6 +2,7 @@ import type {
   ChatAttachment,
   ComposerContextId,
   EnvironmentContextRecord,
+  ExtensionContextRecord,
   PreviewAnnotationPayload,
   ThreadContextRecord,
   ProjectKnowledgeContextRecord,
@@ -37,6 +38,7 @@ export interface RetainedContextPayloads extends RetainedAttachmentContextPayloa
   threads: Map<string, ThreadContextRecord>;
   knowledge: Map<string, ProjectKnowledgeContextRecord>;
   environments: Map<string, EnvironmentContextRecord>;
+  extensions: Map<string, ExtensionContextRecord>;
 }
 
 function createRetainedContextPayloads(): RetainedContextPayloads {
@@ -46,6 +48,7 @@ function createRetainedContextPayloads(): RetainedContextPayloads {
     threads: new Map(),
     knowledge: new Map(),
     environments: new Map(),
+    extensions: new Map(),
     files: new Map(),
     previewAnnotations: new Map(),
     restoredQueuedImageIds: new Set(),
@@ -73,6 +76,7 @@ export function useRetainedContextPayloads(draftTargetKey: string): RetainedCont
 }
 
 export function reconcileAttachmentContextReferences(input: {
+  previousReferencedContextIds: ReadonlySet<string>;
   referencedContextIds: ReadonlySet<string>;
   files: ReadonlyArray<ComposerFileAttachment>;
   /** Attachments of a queued message being edited, and those removed during the edit. */
@@ -97,7 +101,12 @@ export function reconcileAttachmentContextReferences(input: {
   const filesToRemove: string[] = [];
   for (const file of input.files) {
     const contextId = fileContextReference(file).contextId;
-    if (input.referencedContextIds.has(contextId)) continue;
+    if (
+      !input.previousReferencedContextIds.has(contextId) ||
+      input.referencedContextIds.has(contextId)
+    ) {
+      continue;
+    }
     input.retained.files.set(contextId, file);
     filesToRemove.push(file.id);
   }
