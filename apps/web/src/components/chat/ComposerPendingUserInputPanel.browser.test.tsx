@@ -3,7 +3,7 @@ import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
+import { act, render } from "../../../test/render";
 import type { PendingUserInput } from "../../session-logic";
 import type { ChatComposerHandle } from "./ChatComposer";
 import { ComposerPendingUserInputPanel } from "./ComposerPendingUserInputPanel";
@@ -194,6 +194,17 @@ it("lets active option digits answer the question before type-to-focus types int
   await userEvent.click(screen.getByLabelText("Timeline"));
   await userEvent.keyboard("1");
 
+  expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
+  expect(composerKeys).toEqual(["2", "a", "1"]);
+
+  // A host request destination reveals a collapsed question without selecting an answer.
+  await act(() =>
+    screen.container
+      .querySelector<HTMLElement>(`[data-runtime-request-id="${prompt.requestId}"]`)!
+      .focus(),
+  );
+  await expect.element(screen.getByTitle("Hide the question and its options")).toBeVisible();
+  await expect.element(screen.getByText("Incremental")).toBeVisible();
   expect(onToggleOption.mock.calls).toEqual([["question", "Incremental"]]);
   expect(composerKeys).toEqual(["2", "a", "1"]);
 });

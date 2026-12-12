@@ -228,7 +228,7 @@ export function nativeContextHistory(
   };
 }
 
-function attachmentTokenAllowance(attachments: ReadonlyArray<ChatAttachment>): number {
+export function attachmentTokenAllowance(attachments: ReadonlyArray<ChatAttachment>): number {
   // Without image metadata, estimate 8k tokens; original-resolution/custom models may exceed this.
   // https://developers.openai.com/api/docs/guides/image-cost-calculator
   // https://platform.claude.com/docs/en/build-with-claude/vision

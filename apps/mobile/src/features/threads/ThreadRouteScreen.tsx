@@ -1113,7 +1113,7 @@ function ThreadRouteContent(
       !selectedThread ||
       scopedThreadKey(selectedThread.environmentId, selectedThread.id) !== threadKey ||
       !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope) ||
-      composer.interruptibleRunId === null ||
+      !composer.canStopThread ||
       (confirmedRunId !== null && confirmedRunId !== composer.interruptibleRunId)
     ) {
       return;
@@ -1129,7 +1129,8 @@ function ThreadRouteContent(
       environmentId: selectedThread.environmentId,
       input: {
         threadId: selectedThread.id,
-        runId: composer.interruptibleRunId,
+        // Held policy work has no run to name; the host's thread stop cancels it.
+        ...(composer.interruptibleRunId === null ? {} : { runId: composer.interruptibleRunId }),
       },
     });
   });
@@ -1363,7 +1364,7 @@ function ThreadRouteContent(
     });
   };
   const stopTarget =
-    selectedThread && (awaitingBootstrapTurn || composer.interruptibleRunId !== null)
+    selectedThread && (awaitingBootstrapTurn || composer.canStopThread)
       ? JSON.stringify([
           selectedThread.environmentId,
           selectedThread.id,

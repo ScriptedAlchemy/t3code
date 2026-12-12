@@ -60,7 +60,8 @@ import {
   type ScopedProjectRef,
 } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
-import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
+import { useLocation, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
+import type { PluginPageScope } from "@t3tools/plugin-api/ui";
 import {
   AppWindowIcon,
   ArrowLeftIcon,
@@ -161,6 +162,7 @@ import {
   useEnvironmentThreadRefs,
   useProjects,
   useQuietThreadProjection,
+  useQuietThreadShell,
   useServerConfigs,
   useVisibleThreadShells,
   waitForProject,
@@ -208,7 +210,7 @@ import {
   isWindowsPlatform,
   newProjectId,
 } from "../lib/utils";
-import { buildThreadRouteParams } from "../threadRoutes";
+import { buildThreadRouteParams, resolveThreadRouteTarget } from "../threadRoutes";
 import {
   applyWslEnvironmentConfiguration,
   parseWslUncPath,
@@ -316,6 +318,8 @@ import { IssueGlyph } from "~/components/issue/issuePresentation";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
+import { useUiCommandRuntime } from "../federation/uiCommands";
+import { validatePluginPageSearch } from "./plugins/pluginPageNavigation";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
 const ADD_PROJECT_ENTRY_GROUP = "add-project";
@@ -359,6 +363,59 @@ function isRunningCustomFrontend(): boolean {
   return runningCustomFrontend;
 }
 
+function usePluginCommandScope(fallback?: PluginPageScope): PluginPageScope | undefined {
+  // This host is above the route outlet. Its nearest match can retain root params,
+  // so command authority must follow the leaf route, including before its shell arrives.
+  const params = useRouterState({ select: (state) => state.matches.at(-1)?.params });
+  const pluginSearch = useRouterState({
+    select: (state) => {
+      const route = state.matches.at(-1);
+      return route?.routeId === "/_chat/extensions/$" ||
+        route?.routeId === "/_chat/settings/extensions/$"
+        ? route.search
+        : null;
+    },
+  });
+  const target = resolveThreadRouteTarget(params ?? {});
+  const ref = target?.kind === "server" ? target.threadRef : null;
+  const thread = useQuietThreadShell(ref);
+  const draft = useComposerDraftStore((state) =>
+    target?.kind === "draft"
+      ? state.getDraftSession(target.draftId)
+      : ref
+        ? state.getDraftThread(ref)
+        : null,
+  );
+  if (ref) {
+    const projectId = thread?.projectId ?? draft?.projectId;
+    return { ...ref, ...(projectId && { projectId }) };
+  }
+  if (target?.kind === "draft") {
+    return draft
+      ? {
+          environmentId: draft.environmentId,
+          projectId: draft.projectId,
+          threadId: draft.threadId,
+        }
+      : undefined;
+  }
+  if (pluginSearch !== null) return validatePluginPageSearch({ ...pluginSearch });
+  return fallback;
+}
+
+// The dialog portal mounts only while open; shortcuts must keep the active route's
+// authority while the normal workspace has focus too.
+function PluginCommandShortcuts() {
+  const primaryEnvironmentId = usePrimaryEnvironmentId();
+  const { defaultProjectRef } = useHandleNewThread();
+  const scope = usePluginCommandScope(
+    defaultProjectRef ??
+      (primaryEnvironmentId ? { environmentId: primaryEnvironmentId } : undefined),
+  );
+  useUiCommandRuntime(scope, true);
+  return null;
+}
+
 export function CommandPalette({ children }: { children: ReactNode }) {
   useCommandPaletteMount();
   const state = useCommandPaletteStore();
@@ -369,6 +426,7 @@ export function CommandPalette({ children }: { children: ReactNode }) {
 
   return (
     <ComposerHandleContext value={composerHandleRef}>
+      <PluginCommandShortcuts />
       <ThreadContextDragGhost />
       <CommandDialog
         open={state.open}
@@ -440,6 +498,15 @@ function CommandPaletteDialog(props: {
         const composer = composerHandleRef?.current;
         // Behind the Settings modal the composer is inert and cannot take focus.
         if (!composer || document.querySelector("[data-app-modal]")) return returnFocus;
+        const active = document.activeElement;
+        // Closing can finish after the user has focused or selected text outside the palette.
+        if (
+          active &&
+          active !== document.body &&
+          active !== document.documentElement &&
+          !active.closest("[data-command-palette]")
+        )
+          return false;
         composer.focusAtEnd();
         return false;
       }}
@@ -564,9 +631,13 @@ function OpenCommandPaletteDialog(props: {
   });
   const desktopLocalBootstraps = useDesktopLocalBootstraps();
   const primaryEnvironmentId = usePrimaryEnvironmentId();
-  const settingsSearchItems = useCommandPaletteSettingsItems(deferredQuery.trim().length > 0);
   const { activeDraftThread, activeThread, defaultProjectRef, handleNewThread } =
     useHandleNewThread();
+  const pluginCommandScope = usePluginCommandScope(
+    defaultProjectRef ??
+      (primaryEnvironmentId ? { environmentId: primaryEnvironmentId } : undefined),
+  );
+  const settingsSearchItems = useCommandPaletteSettingsItems(deferredQuery, pluginCommandScope);
   const paletteRouteTarget = useThreadRouteTarget();
   const projects = useProjects();
   const issuesPanelEnvironmentId =

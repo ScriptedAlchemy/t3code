@@ -494,21 +494,29 @@ describe("ServerBrowserSurface frames", () => {
 
 async function growPanel(screen: Awaited<ReturnType<typeof renderSurface>>["screen"]) {
   // Created after the surface's observer, so it is told of the new size after the surface.
-  let observed = 0;
-  const observer = new ResizeObserver(() => observed++);
-  observer.observe(screen.container.querySelector("canvas")!.parentElement!);
-  await vi.waitFor(() => expect(observed).toBe(1));
-  screen.container.style.width = "800px";
-  screen.container.style.height = "600px";
-  await vi.waitFor(() => expect(observed).toBe(2));
-  observer.disconnect();
+  const panel = screen.container.querySelector("canvas")!.parentElement!;
+  const measured = Promise.withResolvers<void>();
+  const grown = Promise.withResolvers<void>();
+  const observer = new ResizeObserver(([entry]) => {
+    if (entry?.contentRect.width === 400) measured.resolve();
+    if (entry?.contentRect.width === 800) grown.resolve();
+  });
+  try {
+    observer.observe(panel);
+    await measured.promise;
+    screen.container.style.width = "800px";
+    screen.container.style.height = "600px";
+    await grown.promise;
+  } finally {
+    observer.disconnect();
+  }
   await act(() => vi.advanceTimersByTime(1_000));
 }
 
 describe("ServerBrowserSurface frame cap", () => {
   it("keeps its stream connection, and the control it holds, when the panel grows", async () => {
     setup();
-    using _timers = fakeTimers({ shouldAdvanceTime: true });
+    using _timers = fakeTimers();
     const { screen } = await renderSurface("you");
     await using _screen = screen;
     await act(() => vi.advanceTimersByTime(1_000));
@@ -524,7 +532,7 @@ describe("ServerBrowserSurface frame cap", () => {
   it("reconnects with the larger cap when the server cannot change it in place", async () => {
     setup();
     mocks.setFrameCap.mockReturnValue(false);
-    using _timers = fakeTimers({ shouldAdvanceTime: true });
+    using _timers = fakeTimers();
     const { screen } = await renderSurface("you");
     await using _screen = screen;
     await act(() => vi.advanceTimersByTime(1_000));

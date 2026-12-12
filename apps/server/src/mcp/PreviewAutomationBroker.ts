@@ -164,7 +164,9 @@ const selectorDiagnosticsFromInput = (
 };
 
 /** Codex/OpenCode share sessions across threads; include thread id to isolate tabs and ownership. */
-const hostAssignmentKey = (scope: McpInvocationContext.McpThreadInvocationScope): string =>
+export const hostAssignmentKey = (
+  scope: Pick<McpInvocationContext.McpThreadInvocationScope, "environmentId" | "thread">,
+): string =>
   `${scope.environmentId}\u0000${scope.thread.providerSessionId}\u0000${scope.thread.threadId}`;
 
 const isPreviewTabId = Schema.is(PreviewTabId);
@@ -732,7 +734,8 @@ export const make = Effect.gen(function* PreviewAutomationBrokerMake() {
       if (requestContext.tabId !== undefined) yield* rememberCurrentTab(null, requestContext.tabId);
       return result;
     }
-    const responseTabId = readResultTabId(result);
+    // Page scripts may return arbitrary objects, including tabId; only their request selects a tab.
+    const responseTabId = input.operation === "evaluate" ? undefined : readResultTabId(result);
     const resultTabId = responseTabId === undefined ? input.tabId : responseTabId;
     if (resultTabId !== undefined) yield* rememberCurrentTab(resultTabId);
     return result;

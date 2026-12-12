@@ -1,4 +1,13 @@
-import type { UsageProviderKind } from "@t3tools/contracts";
+import type {
+  BuiltInUsageProviderKind,
+  UsageProviderKind,
+  UsageProviderDescriptor,
+} from "@t3tools/contracts";
+import {
+  BUILT_IN_USAGE_PROVIDER_ORDER,
+  orderUsageProviders,
+  usageProviderColor,
+} from "@t3tools/shared/usageProviders";
 
 import { PROVIDER_DISPLAY_NAMES, ProviderDriverKind } from "@t3tools/contracts";
 
@@ -51,9 +60,25 @@ export const PROVIDER_PRESENTATION = {
     color: "#0866ff",
     driverKind: ProviderDriverKind.make("muse"),
   },
-} satisfies Record<UsageProviderKind, UsageProviderPresentation>;
+} satisfies Record<BuiltInUsageProviderKind, UsageProviderPresentation>;
 
-export const PROVIDER_ORDER = Object.keys(PROVIDER_PRESENTATION) as UsageProviderKind[];
+export const PROVIDER_ORDER = BUILT_IN_USAGE_PROVIDER_ORDER;
+
+export function providerPresentation(
+  provider: UsageProviderKind,
+  descriptors?: ReadonlyMap<UsageProviderKind, UsageProviderDescriptor>,
+): UsageProviderPresentation {
+  const known = Object.hasOwn(PROVIDER_PRESENTATION, provider)
+    ? PROVIDER_PRESENTATION[provider as BuiltInUsageProviderKind]
+    : undefined;
+  if (known !== undefined) return known;
+  const descriptor = descriptors?.get(provider);
+  return {
+    label: descriptor?.displayName ?? provider,
+    color: usageProviderColor(provider, {}),
+    driverKind: descriptor?.driverKind ?? ProviderDriverKind.make("unknown"),
+  };
+}
 
 export function providersWithUsage(
   totals: readonly {
@@ -67,7 +92,7 @@ export function providersWithUsage(
       .filter((entry) => entry.totalTokens > 0 || entry.costUsd > 0)
       .map((entry) => entry.provider),
   );
-  return PROVIDER_ORDER.filter((provider) => active.has(provider));
+  return orderUsageProviders(active);
 }
 
 export function rankProvidersByMetric(

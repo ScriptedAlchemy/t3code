@@ -42,11 +42,19 @@ import {
 const PreviewPanel = lazy(() =>
   import("../preview/PreviewPanel").then((module) => ({ default: module.PreviewPanel })),
 );
+const PluginPreviewPanel = lazy(() =>
+  import("../preview/PluginPreviewView").then((module) => ({ default: module.PluginPreviewPanel })),
+);
 const DiffPanel = lazy(() => import("../DiffPanel"));
 const DevicePanel = lazy(() =>
   import("../device/DevicePanel").then((module) => ({ default: module.DevicePanel })),
 );
 const FilePreviewPanel = lazy(() => import("../files/FilePreviewPanel"));
+const HostWorkspacePanel = lazy(() =>
+  import("../plugins/HostWorkspacePanel").then((module) => ({
+    default: module.HostWorkspacePanel,
+  })),
+);
 const PullRequestDetailPanel = lazy(() => trackRequiredChunkLoad(loadPullRequestDetailPanel));
 const IssueDetailPanel = lazy(() => trackRequiredChunkLoad(loadIssueDetailPanel));
 const ThreadPullRequestsPanel = lazy(() => trackRequiredChunkLoad(loadThreadPullRequestsPanel));
@@ -111,6 +119,28 @@ export function RightPanelSurfaceContent(props: {
   const gt = useGT();
   if (surface === null) return null;
   switch (surface.kind) {
+    case "plugin-panel":
+      return props.files.projectId && visible && props.activeSurfaceId === surface.id ? (
+        <Suspense fallback={null}>
+          <HostWorkspacePanel
+            contributionId={surface.contributionId}
+            threadRef={threadRef}
+            projectId={props.files.projectId}
+            composerDraftTarget={props.composerDraftTarget}
+          />
+        </Suspense>
+      ) : null;
+    case "plugin-preview":
+      return (
+        <Suspense fallback={null}>
+          <PluginPreviewPanel
+            threadRef={threadRef}
+            ownerThreadId={surface.ownerThreadId}
+            target={surface.target}
+            visible={visible}
+          />
+        </Suspense>
+      );
     case "preview":
       return (
         <Suspense fallback={null}>

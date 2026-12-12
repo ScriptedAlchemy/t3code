@@ -561,11 +561,13 @@ const makeHarness = Effect.fn("makeThreadSettlementHarness")(function* (options:
   };
 
   const serverSettings = ServerSettings.ServerSettingsService.of({
+    getSecretUseSnapshot: () => Effect.die("Unexpected secret approval"),
     start: Effect.void,
     ready: Effect.void,
     getSettings: Ref.update(settingsReadCount, (count) => count + 1).pipe(
       Effect.andThen(Ref.get(settings)),
     ),
+    getDefaultThreadPolicySelection: () => Effect.die("Unexpected thread policy lookup"),
     updateSettings,
     updateProviderInstance: () => Effect.die("Unexpected provider mutation"),
     updateProjectMcpServer: () => Effect.die("Unexpected MCP server update"),

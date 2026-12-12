@@ -8,6 +8,7 @@ import "./src/features/files/text-decoder-polyfill";
 import "./src/features/observability/observe";
 // Pin the splash screen and start storage/connection startup before evaluating App's UI graph.
 import { waitForEarlyStartup } from "./src/startup";
+import { withAsyncStartup } from "./src/federation/bootstrap";
 import { registerRootComponent } from "expo";
 import { createElement, useEffect, useState, type ComponentType } from "react";
 import { LogBox } from "react-native";
@@ -34,7 +35,8 @@ function startAppLoad(): Promise<ComponentType> {
   return loadAppPromise;
 }
 
-void startAppLoad();
+const selected = process.env.EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS?.trim();
+if (!selected) void startAppLoad();
 
 function LaunchRoot() {
   const [App, setApp] = useState<ComponentType | null>(() => loadedApp);
@@ -51,4 +53,4 @@ function LaunchRoot() {
   return App === null ? null : createElement(App);
 }
 
-registerRootComponent(LaunchRoot);
+registerRootComponent(selected ? withAsyncStartup(() => ({ default: LaunchRoot }))() : LaunchRoot);

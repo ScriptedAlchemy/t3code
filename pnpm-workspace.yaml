@@ -6,6 +6,10 @@ packages:
   - oxlint-plugin-t3code
   - packages/*
   - scripts
+  - scripts/fixtures/native-federation
+
+# The pinned Core preview links its sibling packages through pkg.pr.new URLs.
+blockExoticSubdeps: false
 
 # Successor to onlyBuiltDependencies/ignoredBuiltDependencies (pnpm 11+).
 # true = allowed to run build scripts; false mirrors the pnpm 10 behavior
@@ -68,6 +72,7 @@ catalog:
   "@tailwindcss/node": 4.3.3
   "@tailwindcss/oxide": 4.3.3
   "@tailwindcss/vite": 4.3.3
+  "@tailwindcss/webpack": 4.3.3
   "@types/node": 24.12.4
   "@types/plist": 3.0.5
   "@types/react": ~19.3.0
@@ -199,6 +204,7 @@ overrides:
   "@tailwindcss/node": "catalog:"
   "@tailwindcss/oxide": "catalog:"
   "@tailwindcss/vite": "catalog:"
+  "@tailwindcss/webpack": "catalog:"
   "@types/node": "catalog:"
   effect: "catalog:"
   # OpenCode 2's protocol and schema packages hard-pin an exact Effect version as a
@@ -230,6 +236,9 @@ overrides:
   # zod 3 has a high advisory (GHSA-mrhx-c7xc-m3w5) fixed only in 4.6.6. @vercel/config only
   # builds a z.object of z.string().regex() and calls parse, which zod 4 keeps unchanged.
   "@vercel/config>zod": 4.6.7
+  # @rsbuild/core's tilde range drifts to a release whose @rspack/binding-wasm32-wasi pins
+  # @emnapi/core 2.0.0-beta.4, outside @napi-rs/wasm-runtime@1.2.7's peer range.
+  "@rspack/core": 2.3.4
 
 packageExtensions:
   # Our patch makes @effect/vitest import vite-plus/test. A catalog: spec here

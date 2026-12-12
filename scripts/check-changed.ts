@@ -617,9 +617,9 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       path.basename(file) === "package.json",
   );
 
-  // Resolve without the lockfile in a temp copy to preserve the working tree and lockfile.
+  // Resolve from the current lockfile in a temp copy to preserve the working tree and lockfile.
   // Copy mobile modules too: they are file: dependencies, not workspace packages.
-  // Cached registry metadata limits this to patches stranded by local changes, not registry drift.
+  // Keep compatible locked versions so unrelated registry releases cannot change this check.
   const checkPatches = Effect.scoped(
     Effect.gen(function* () {
       const temp = yield* fs.makeTempDirectoryScoped({ prefix: "t3-patch-check-" });
@@ -630,6 +630,7 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       });
       yield* copy("package.json");
       yield* copy("pnpm-workspace.yaml");
+      yield* copy("pnpm-lock.yaml");
       for (const pkg of packages) yield* copy(`${pkg.dir}/package.json`);
       const modulesDir = "apps/mobile/modules";
       if (yield* fs.exists(inRoot(modulesDir))) {
@@ -641,7 +642,10 @@ const checkChanged = Effect.fn("checkChanged")(function* (input: {
       for (const extra of ["apps/mobile/deps", "apps/web/deps", "patches", ".pnpmfile.cjs"]) {
         if (yield* fs.exists(inRoot(extra))) yield* copy(extra);
       }
-      const result = yield* vp(["install", "--lockfile-only", "--ignore-scripts"], temp);
+      const result = yield* vp(
+        ["install", "--lockfile-only", "--ignore-scripts", "--no-frozen-lockfile"],
+        temp,
+      );
       if (result.ok || !result.output.includes("ERR_PNPM_UNUSED_PATCH")) return result;
       return {
         ok: false,

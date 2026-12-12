@@ -19,6 +19,7 @@ import type {
   ComposerContextId,
   ComposerContextRecord,
   EnvironmentContextRecord,
+  ExtensionContextRecord,
   EnvironmentId,
   FileContextRecord,
   ImageContextRecord,
@@ -637,6 +638,7 @@ export function buildMessageContext(input: {
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
   knowledgeContexts?: ReadonlyArray<ProjectKnowledgeContextRecord>;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
+  extensionContexts?: ReadonlyArray<ExtensionContextRecord>;
   replyTo?: ResponseContextRecord | null;
   attachments?: ReadonlyArray<BoundComposerAttachment>;
 }): OrchestrationMessageContext | undefined {
@@ -651,6 +653,7 @@ export function buildMessageContext(input: {
     ...(input.threadContexts ?? []),
     ...(input.knowledgeContexts ?? []),
     ...(input.environmentContexts ?? []),
+    ...(input.extensionContexts ?? []),
     ...(input.replyTo ? [input.replyTo] : []),
     ...input.previewAnnotations.map((annotation) =>
       previewAnnotationContextRecord(annotation, {

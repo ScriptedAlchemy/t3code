@@ -19,6 +19,7 @@ import {
   WS_METHODS,
   WsRpcGroup,
   type VcsStatusStreamEvent,
+  type AuthEnvironmentScope,
   type ModelSelection,
   type OrchestrationProjectShell,
   type OrchestrationV2Command,
@@ -112,11 +113,12 @@ const makeServerConfig = (
   supportsIssues = false,
   settings: Record<string, unknown> = {},
   scratchWorkspaceRoot?: string,
+  capabilities?: Partial<ServerConfig["environment"]["capabilities"]>,
 ): ServerConfig => ({
   ...decodeServerConfig({
     environment: {
       ...descriptor,
-      capabilities: { ...descriptor.capabilities, issues: supportsIssues },
+      capabilities: { ...descriptor.capabilities, issues: supportsIssues, ...capabilities },
     },
     auth,
     cwd: "/workspace/render",
@@ -255,6 +257,8 @@ export interface FakeThread {
   readonly delegatedFrom?: OrchestrationV2ThreadShell["delegatedFrom"];
   readonly runs: ReadonlyArray<OrchestrationV2Run>;
   readonly items: ReadonlyArray<OrchestrationV2TurnItem>;
+  /** Canonical messages are read by queue editing, independently from timeline items. */
+  readonly messages?: OrchestrationV2ThreadProjection["messages"];
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
 }
 
@@ -380,7 +384,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
     providerThreads: [...(thread.providerThreads ?? [])],
     providerTurns: [],
     runtimeRequests: [...(thread.runtimeRequests ?? [])],
-    messages: [],
+    messages: [...(thread.messages ?? [])],
     plans: [],
     turnItems: [...thread.items],
     checkpointScopes: [],
@@ -566,15 +570,20 @@ const client = new Proxy(handlers, {
     }),
 });
 
-const session: EnvironmentConnectionLease["session"] = {
-  client: client as unknown as WsRpcProtocolClient,
-  initialConfig: Effect.sync(serverConfig),
-  subscribeServerConfig: subscribeConfig,
-  ready: Effect.void,
-  probe: Effect.void,
-  inboundFrames: Effect.succeed(0),
-  awaitingReply: Effect.succeed(false),
-  closed: Effect.never,
+const sessionClosers = new Set<Deferred.Deferred<never, ConnectionAttemptError>>();
+const makeSession = (): EnvironmentConnectionLease["session"] => {
+  const closed = Deferred.makeUnsafe<never, ConnectionAttemptError>();
+  sessionClosers.add(closed);
+  return {
+    client: client as unknown as WsRpcProtocolClient,
+    initialConfig: Effect.sync(serverConfig),
+    subscribeServerConfig: subscribeConfig,
+    ready: Effect.void,
+    probe: Effect.void,
+    inboundFrames: Effect.succeed(0),
+    awaitingReply: Effect.succeed(false),
+    closed: Deferred.await(closed),
+  };
 };
 
 /** Stands in for client-runtime's ConnectionDriver: every connection opens the session above. */
@@ -582,26 +591,36 @@ export const fakeDriver = {
   connect: (
     entry: ConnectionCatalogEntry,
   ): Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope> =>
-    // Like the real driver, a connection is not up until its session is ready.
-    session.ready.pipe(
-      Effect.as({
-        prepared: {
-          environmentId: ENVIRONMENT_ID,
-          label: descriptor.label,
-          httpBaseUrl: window.location.origin,
-          socketUrl: window.location.origin.replace(/^http/, "ws"),
-          httpAuthorization: null,
-          target: entry.target,
-        },
-        session,
-        refusedRouteIds: [],
-      }),
-    ),
-  preflight: () => Effect.succeed(true),
+    Effect.suspend(() => {
+      const session = makeSession();
+      // Like the real driver, a connection is not up until its session is ready.
+      return session.ready.pipe(
+        Effect.as({
+          prepared: {
+            environmentId: ENVIRONMENT_ID,
+            label: descriptor.label,
+            httpBaseUrl: window.location.origin,
+            socketUrl: window.location.origin.replace(/^http/, "ws"),
+            httpAuthorization: null,
+            target: entry.target,
+          },
+          session,
+          refusedRouteIds: [],
+        }),
+      );
+    }),
+  preflight: () => Effect.succeed("ready" as const),
   checkHost: () => Effect.succeed<RouteCheck>("unchecked"),
   mintLanCredential: () => Effect.die("Fake environments report no LAN routes."),
 };
 export type FakeDriver = typeof fakeDriver;
+
+export function disconnectFakeSessions(error: ConnectionAttemptError): void {
+  for (const closer of sessionClosers) {
+    Deferred.doneUnsafe(closer, Effect.fail(error));
+  }
+  sessionClosers.clear();
+}
 
 const realFetch = globalThis.fetch;
 // The app polls for its environment from import, before a test installs one. Hold that
@@ -627,8 +646,11 @@ export function installFakeEnvironment(
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
+    readonly featurePlugins?: ServerConfig["featurePlugins"];
     readonly settings?: Record<string, unknown>;
     readonly scratchWorkspaceRoot?: string;
+    readonly capabilities?: Partial<ServerConfig["environment"]["capabilities"]>;
+    readonly sessionScopes?: () => ReadonlyArray<AuthEnvironmentScope>;
   },
 ): Disposable {
   threads = fixtures;
@@ -638,8 +660,10 @@ export function installFakeEnvironment(
       fixtures.some((thread) => (thread.issues?.length ?? 0) > 0),
       options?.settings,
       options?.scratchWorkspaceRoot,
+      options?.capabilities,
     ),
     keybindings: options?.keybindings ?? DEFAULT_RESOLVED_KEYBINDINGS,
+    ...(options?.featurePlugins === undefined ? {} : { featurePlugins: options.featurePlugins }),
   };
   dispatched = [];
   acceptCommands = options?.acceptCommands === true;
@@ -656,12 +680,17 @@ export function installFakeEnvironment(
   globalThis.fetch = async (input, init) => {
     const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
     if (url.origin !== window.location.origin) return realFetch(input, init);
-    if (url.pathname === "/.well-known/t3/environment") return json(encodedDescriptor);
+    if (url.pathname === "/.well-known/t3/environment") {
+      return json({
+        ...encodedDescriptor,
+        capabilities: { ...encodedDescriptor.capabilities, ...options?.capabilities },
+      });
+    }
     if (url.pathname === "/api/auth/session") {
       return json({
         authenticated: true,
         auth,
-        scopes: AuthStandardClientScopes,
+        scopes: options?.sessionScopes?.() ?? AuthStandardClientScopes,
         sessionMethod: "browser-session-cookie",
         expiresAt: "2099-01-01T00:00:00.000Z",
       });
@@ -681,9 +710,23 @@ export function installFakeEnvironment(
       projects = [project];
       holdCommand = () => false;
       pendingDispatches = [];
+      sessionClosers.clear();
       publishSnapshots();
     },
   };
+}
+
+export function publishThreadSnapshot(thread: FakeThread) {
+  const subscriber = threadSubscribers.get(thread.id);
+  if (!subscriber) throw new Error("No subscription for " + thread.id);
+  threads = threads.map((existing) => (existing.id === thread.id ? thread : existing));
+  Effect.runSync(
+    Queue.offer(subscriber, {
+      kind: "snapshot",
+      snapshotSequence: ++sequence,
+      projection: projectionOf(thread),
+    }),
+  );
 }
 
 /** Answers the oldest unanswered command with the server's rejection. */

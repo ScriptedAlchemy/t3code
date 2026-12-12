@@ -44,6 +44,7 @@ describe("reconcileAttachmentContextReferences", () => {
   it("restores an annotation and its screenshot attachment after undo", () => {
     const retained = retention();
     const removed = reconcileAttachmentContextReferences({
+      previousReferencedContextIds: new Set([previewAnnotationContextId(annotation.id)]),
       referencedContextIds: new Set(),
       files: [],
       images: [image],
@@ -53,6 +54,7 @@ describe("reconcileAttachmentContextReferences", () => {
     expect(removed.annotationIdsToRemove).toEqual(["annotation-1"]);
 
     const restored = reconcileAttachmentContextReferences({
+      previousReferencedContextIds: new Set(),
       referencedContextIds: new Set([previewAnnotationContextId(annotation.id)]),
       files: [],
       images: [],

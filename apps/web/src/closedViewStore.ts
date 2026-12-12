@@ -3,7 +3,9 @@ import {
   ChatFileAttachment,
   INCOGNITO_BROWSER_PROFILE_ID,
   PreviewSessionSnapshot,
+  PluginPreviewHandle,
   ScopedThreadRef,
+  ThreadId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
@@ -12,7 +14,12 @@ import { createJSONStorage, persist } from "zustand/middleware";
 import { decodeLinkedThreadSurface } from "./linkedThreadSurface";
 import { createMemoryStorage, resolveStorage } from "./lib/storage";
 import { randomUUID } from "./lib/utils";
-import { decodeThreadSurface, type RightPanelSurface } from "./rightPanelStore";
+import {
+  decodePluginPanelSurface,
+  decodeThreadSurface,
+  pluginPreviewSurface,
+  type RightPanelSurface,
+} from "./rightPanelStore";
 
 export type ClosedView =
   | {
@@ -53,6 +60,8 @@ const isPersistentView = (entry: ClosedViewEntry) =>
 const isThreadRef = Schema.is(ScopedThreadRef);
 const isSnapshot = Schema.is(PreviewSessionSnapshot);
 const isAttachment = Schema.is(ChatFileAttachment);
+const isThreadId = Schema.is(ThreadId);
+const isPluginPreviewHandle = Schema.is(PluginPreviewHandle);
 
 const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
   const view = entry as ClosedViewEntry | null;
@@ -62,6 +71,8 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
   const surface = view.surface;
   if (!surface || typeof surface.id !== "string") return false;
   switch (surface.kind) {
+    case "plugin-panel":
+      return decodePluginPanelSurface(surface)?.id === surface.id;
     case "diff":
     case "files":
     case "pull-requests":
@@ -75,6 +86,15 @@ const isClosedViewEntry = (entry: unknown): entry is ClosedViewEntry => {
         (surface.revealLine === null || Number.isSafeInteger(surface.revealLine)) &&
         Number.isSafeInteger(surface.revealRequestId) &&
         (surface.attachment === undefined || isAttachment(surface.attachment))
+      );
+    case "plugin-preview":
+      return (
+        typeof surface.title === "string" &&
+        (surface.ownerThreadId === undefined || isThreadId(surface.ownerThreadId)) &&
+        (surface.target === null
+          ? surface.id === "plugin-preview"
+          : isPluginPreviewHandle(surface.target) &&
+            surface.id === pluginPreviewSurface(surface.target, surface.title).id)
       );
     case "device":
       return (
@@ -131,6 +151,29 @@ const renamedSideChatTab = (entry: unknown): unknown => {
   return { ...view, surface: decodeThreadSurface(view.surface) };
 };
 
+const cleanPluginView = <T extends ClosedView>(view: T): T =>
+  view.kind === "panel-tab" && view.surface.kind === "plugin-preview"
+    ? {
+        ...view,
+        surface:
+          view.surface.target === null
+            ? {
+                id: "plugin-preview",
+                kind: "plugin-preview",
+                target: null,
+                title: view.surface.title,
+                ...(view.surface.ownerThreadId === undefined
+                  ? {}
+                  : { ownerThreadId: view.surface.ownerThreadId }),
+              }
+            : pluginPreviewSurface(
+                view.surface.target,
+                view.surface.title,
+                view.surface.ownerThreadId,
+              ),
+      }
+    : view;
+
 export const useClosedViewStore = create<ClosedViewStoreState>()(
   persist(
     (set) => ({
@@ -139,7 +182,7 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
         const id = randomUUID();
         set((state) => ({
           entries: [
-            { ...view, id },
+            { ...cleanPluginView(view), id },
             ...state.entries.filter((entry) => !sameTarget(entry, view)),
           ].slice(0, 20),
         }));
@@ -169,17 +212,23 @@ export const useClosedViewStore = create<ClosedViewStoreState>()(
           return createMemoryStorage();
         }
       }),
-      version: 3,
+      version: 4,
       migrate: (persisted) => {
         const entries = (persisted as Partial<Pick<ClosedViewStoreState, "entries">> | null)
           ?.entries;
         return {
           entries: Array.isArray(entries)
-            ? entries.map(renamedSideChatTab).filter(isClosedViewEntry).filter(isPersistentView)
+            ? entries
+                .map(renamedSideChatTab)
+                .filter(isClosedViewEntry)
+                .filter(isPersistentView)
+                .map(cleanPluginView)
             : [],
         };
       },
-      partialize: ({ entries }) => ({ entries: entries.filter(isPersistentView) }),
+      partialize: ({ entries }) => ({
+        entries: entries.filter(isPersistentView).map(cleanPluginView),
+      }),
     },
   ),
 );

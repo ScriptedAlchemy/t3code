@@ -21,7 +21,7 @@ import {
   SecretProviderId,
   UsageDay,
   type UsageSource,
-  type UsageSummary,
+  UsageSummary,
   type UsageSummaryInput,
 } from "@t3tools/contracts";
 import * as Duration from "effect/Duration";
@@ -51,6 +51,12 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as AntigravityUsage from "../provider/Drivers/AntigravityUsage.ts";
 import * as ProviderHostLive from "../provider/ProviderHostLive.ts";
+import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
+import { claudeUsageFormat } from "../provider/Drivers/claudeUsage.ts";
+import { createPreparedProviderInputs } from "../plugins/providerPreparation.ts";
+import { loadProviderPlugins } from "../plugins/providerPlugins.ts";
+import { fixtureUsageRelease } from "@t3tools/provider-fixture/release";
+import * as UsageFixture from "@t3tools/provider-fixture/usage";
 import { totalTokens, type UsageRecord } from "@t3tools/provider-core/server/usage";
 import * as UsageService from "./UsageService.ts";
 import * as MuseSdk from "../../../../packages/provider-muse/src/server/sdk.ts";
@@ -76,6 +82,7 @@ vi.mock("../../../../packages/provider-muse/src/server/sdk.ts", async (importOri
 const encodeUnknownJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeUnknownJsonString = Schema.encodeSync(Schema.fromJsonString(Schema.Unknown));
 const decodeUnknownJsonString = Schema.decodeSync(Schema.fromJsonString(Schema.Unknown));
+const decodeUsageSummary = Schema.decodeSync(UsageSummary);
 
 function claudeLine(
   id: number,
@@ -478,6 +485,365 @@ describe("Codex usage history", () => {
 });
 
 describe("UsageService", () => {
+  it.effect("does not cache an intervening prepared context under a restored context key", () =>
+    Effect.gen(function* () {
+      const { home } = yield* setup;
+      yield* TestClock.setTime(CURSOR_NOW);
+      const base = UsageFixture.UsageFixtureDriver;
+      const instanceId = ProviderInstanceId.make("fixture");
+      const inputs = createPreparedProviderInputs(new Set([base.driverKind]));
+      const cacheReadStarted = Deferred.makeUnsafe<void>();
+      const cacheReadRelease = Deferred.makeUnsafe<void>();
+      const scanStarted = Deferred.makeUnsafe<void>();
+      const scanRelease = Deferred.makeUnsafe<void>();
+      const observed: string[] = [];
+      const driver = {
+        ...base,
+        usage: {
+          ...base.usage,
+          scan: Effect.fn("FixtureUsage.contextCaptureScan")(function* (
+            input: Parameters<typeof base.usage.scan>[0],
+          ) {
+            const model = input.instances[0]?.config?.model ?? "missing";
+            observed.push(model);
+            if (observed.length === 1) {
+              yield* Deferred.succeed(scanStarted, undefined);
+              yield* Deferred.await(scanRelease);
+            }
+            return yield* base.usage.scan(input);
+          }),
+        },
+      };
+      const publish = (model: string) =>
+        inputs.publish(
+          base.driverKind,
+          {
+            instanceId,
+            enabled: true,
+            displayName: undefined,
+            config: { ...base.defaultConfig(), model },
+            environment: [],
+          },
+          `prepared-${model}`,
+        );
+      yield* Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        let blocked = false;
+        const service = yield* UsageService.make.pipe(
+          Effect.provideService(FileSystem.FileSystem, {
+            ...fs,
+            readFileString: (filePath, ...args) => {
+              if (!blocked && filePath.endsWith(SCAN_CACHE_FILE_NAME)) {
+                blocked = true;
+                return Effect.gen(function* () {
+                  yield* Deferred.succeed(cacheReadStarted, undefined);
+                  yield* Deferred.await(cacheReadRelease);
+                  return yield* fs.readFileString(filePath, ...args);
+                });
+              }
+              return fs.readFileString(filePath, ...args);
+            },
+          }),
+        );
+        yield* publish("context-a");
+        const read = yield* service.readSummary(WINDOW).pipe(Effect.forkChild);
+        yield* Deferred.await(cacheReadStarted);
+        yield* publish("context-b");
+        yield* Deferred.succeed(cacheReadRelease, undefined);
+        yield* Deferred.await(scanStarted);
+        yield* publish("context-a");
+        yield* Deferred.succeed(scanRelease, undefined);
+        yield* Fiber.join(read);
+        const current = yield* service.readSummary({ ...WINDOW, maxStaleMs: 60_000 });
+        assert.deepStrictEqual(
+          current.buckets.map((bucket) => bucket.model),
+          ["context-a"],
+        );
+        assert.deepStrictEqual(observed, ["context-a"]);
+        yield* service.awaitPersisted;
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(ProviderDriverCatalog.ProviderDriverCatalog, {
+          drivers: [driver],
+          usageDrivers: [driver],
+          preparedInputs: inputs,
+        }),
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-context-capture",
+            home,
+            settings: {
+              providerInstances: {
+                [instanceId]: {
+                  driver: base.driverKind,
+                  enabled: true,
+                  usageAccess: "allowed",
+                  config: base.defaultConfig(),
+                },
+              },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect(
+    "reparses changed reader releases while retaining deleted transcripts through rollback",
+    () =>
+      Effect.gen(function* () {
+        const { transcript, home } = yield* setup;
+        const deleted = NodePath.join(NodePath.dirname(transcript), "deleted.jsonl");
+        yield* Effect.promise(async () => {
+          await NodeFSP.writeFile(transcript, claudeLine(1, 5));
+          await NodeFSP.writeFile(deleted, claudeLine(2, 7));
+        });
+        const base = UsageFixture.UsageFixtureDriver;
+        const provider = base.usage.provider;
+        const readRelease = (factor: number, releaseId: string, provisional = false) => {
+          const convert = (records: readonly UsageRecord[]) =>
+            records.map((record) => ({
+              ...record,
+              provider,
+              totals: { ...record.totals, outputTokens: record.totals.outputTokens * factor },
+            }));
+          const driver = {
+            ...base,
+            usage: {
+              kind: "transcripts" as const,
+              provider,
+              directories: () => Effect.succeed([{ dir: NodePath.dirname(transcript) }]),
+              format: {
+                ...claudeUsageFormat,
+                parseLine: (line: string) => convert(claudeUsageFormat.parseLine(line, undefined)),
+                parseProjected: (projected: unknown) =>
+                  convert(claudeUsageFormat.parseProjected(projected, undefined)),
+              },
+            },
+          };
+          return Effect.gen(function* () {
+            const service = yield* UsageService.make;
+            const summary = yield* service.readSummary({ ...WINDOW, provisional });
+            yield* service.awaitPersisted;
+            return totalOutputTokens(summary);
+          }).pipe(
+            Effect.scoped,
+            Effect.provideService(ProviderDriverCatalog.ProviderDriverCatalog, {
+              drivers: [driver],
+              usageDrivers: [driver],
+              providerPlugins: [
+                {
+                  pluginId: "t3/reference-provider",
+                  releaseId,
+                  hostApiVersion: "1",
+                  driverKinds: [base.driverKind],
+                  available: true,
+                },
+              ],
+            }),
+          );
+        };
+        yield* Effect.gen(function* () {
+          assert.strictEqual(yield* readRelease(1, "v1"), 12);
+          yield* Effect.promise(() => NodeFSP.rm(deleted));
+          assert.strictEqual(yield* readRelease(2, "v2", true), 17);
+          yield* Effect.promise(() => NodeFSP.appendFile(transcript, claudeLine(3, 3)));
+          assert.strictEqual(yield* readRelease(2, "v2"), 23);
+          assert.strictEqual(yield* readRelease(1, "v1", true), 15);
+        }).pipe(
+          Effect.provide(
+            layerService({
+              prefix: "usage-service-reader-upgrade",
+              home,
+              settings: {
+                providerInstances: {
+                  [ProviderInstanceId.make("fixture")]: {
+                    driver: base.driverKind,
+                    enabled: true,
+                    usageAccess: "allowed",
+                    config: base.defaultConfig(),
+                  },
+                },
+              },
+            }),
+          ),
+        );
+      }),
+  );
+
+  it.effect("keeps concurrent scans and fresh summaries separate across prepared contexts", () =>
+    Effect.gen(function* () {
+      const { home } = yield* setup;
+      yield* TestClock.setTime(CURSOR_NOW);
+      const base = UsageFixture.UsageFixtureDriver;
+      const instanceId = ProviderInstanceId.make("fixture");
+      const inputs = createPreparedProviderInputs(new Set([base.driverKind]));
+      const oldReady = yield* Deferred.make<void>();
+      const oldRelease = yield* Deferred.make<void>();
+      const scanStarted = yield* Deferred.make<void>();
+      const scanRelease = yield* Deferred.make<void>();
+      const observed: string[] = [];
+      const driver = {
+        ...base,
+        usage: {
+          ...base.usage,
+          scan: Effect.fn("FixtureUsage.preparedScan")(function* (
+            input: Parameters<typeof base.usage.scan>[0],
+          ) {
+            const model = input.instances[0]?.config?.model ?? "missing";
+            observed.push(model);
+            if (model === "old") {
+              yield* Deferred.succeed(scanStarted, undefined);
+              yield* Deferred.await(scanRelease);
+            }
+            return yield* base.usage.scan(input);
+          }),
+        },
+      };
+      const publish = (model: string) =>
+        inputs.publish(
+          base.driverKind,
+          {
+            instanceId,
+            enabled: true,
+            displayName: undefined,
+            config: { ...base.defaultConfig(), model },
+            environment: [],
+          },
+          `prepared-${model}`,
+        );
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const oldContext = yield* Effect.gen(function* () {
+          yield* publish("old");
+          yield* Deferred.succeed(oldReady, undefined);
+          yield* Deferred.await(oldRelease);
+        }).pipe(Effect.scoped, Effect.forkChild);
+        yield* Deferred.await(oldReady);
+        const oldScan = yield* service.readSummary(WINDOW).pipe(Effect.forkChild);
+        yield* Deferred.await(scanStarted);
+        yield* Deferred.succeed(oldRelease, undefined);
+        yield* Fiber.join(oldContext);
+        yield* publish("new");
+        const current = yield* service.readSummary(WINDOW);
+        assert.deepStrictEqual(
+          current.buckets.map((bucket) => bucket.model),
+          ["new"],
+        );
+        yield* Deferred.succeed(scanRelease, undefined);
+        assert.deepStrictEqual(
+          (yield* Fiber.join(oldScan)).buckets.map((bucket) => bucket.model),
+          ["old"],
+        );
+        const cached = yield* service.readSummary({ ...WINDOW, maxStaleMs: 60_000 });
+        assert.deepStrictEqual(cached.buckets, current.buckets);
+        assert.deepStrictEqual(observed, ["old", "new"]);
+        yield* service.awaitPersisted;
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(ProviderDriverCatalog.ProviderDriverCatalog, {
+          drivers: [driver],
+          usageDrivers: [driver],
+          preparedInputs: inputs,
+        }),
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-prepared-replacement",
+            home,
+            settings: {
+              providerInstances: {
+                [instanceId]: {
+                  driver: base.driverKind,
+                  enabled: true,
+                  usageAccess: "allowed",
+                  config: base.defaultConfig(),
+                },
+              },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("reads an independent provider with its descriptor and honors withdrawn access", () =>
+    Effect.gen(function* () {
+      const { home, settings } = yield* setup;
+      yield* TestClock.setTime(CURSOR_NOW);
+      const driver = UsageFixture.UsageFixtureDriver;
+      const instanceId = ProviderInstanceId.make("usageFixture");
+      const instance = {
+        driver: driver.driverKind,
+        enabled: true,
+        usageAccess: "allowed" as const,
+        config: driver.defaultConfig(),
+      };
+      const release = fixtureUsageRelease("https://example.test/mf-manifest.json", "/fixture.json");
+      const catalog = yield* loadProviderPlugins(
+        { format: 1, plugins: [{ enabled: true, release }] },
+        () => Promise.resolve(UsageFixture),
+      );
+      assert.isTrue(catalog.providerPlugins[0]?.available);
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const summary = yield* service.readSummary(WINDOW);
+        const own = summary.buckets.filter((bucket) => bucket.provider === driver.usage.provider);
+        assert.strictEqual(own.length, 1);
+        assert.strictEqual(own[0]?.costUsd, 0.25);
+        assert.strictEqual(own[0]?.totals.outputTokens, 50);
+        assert.deepStrictEqual(
+          summary.providers?.find(({ provider }) => provider === driver.usage.provider),
+          {
+            provider: driver.usage.provider,
+            driverKind: driver.driverKind,
+            displayName: "Federated usage fixture",
+          },
+        );
+        const merged = mergeUsage(
+          [
+            {
+              environmentId: EnvironmentId.make("fixture"),
+              label: "fixture",
+              summary: decodeUsageSummary(summary),
+            },
+          ],
+          summary.contractVersion,
+        );
+        assert.strictEqual(merged.totalTokens, 200);
+
+        const settingsService = yield* ServerSettings.ServerSettingsService;
+        const current = yield* settingsService.getSettings;
+        yield* settingsService.updateSettings({
+          providerInstances: {
+            ...current.providerInstances,
+            [instanceId]: { ...instance, usageAccess: "denied" },
+          },
+        });
+        const denied = yield* service.readSummary(WINDOW);
+        assert.isFalse(denied.buckets.some((bucket) => bucket.provider === driver.usage.provider));
+        assert.isFalse(
+          denied.sources.some((source) => source.fingerprint.provider === driver.usage.provider),
+        );
+        assert.isFalse(
+          denied.accessRequests?.some((request) => request.provider === driver.usage.provider),
+        );
+        yield* service.awaitPersisted;
+      }).pipe(
+        Effect.provideService(ProviderDriverCatalog.ProviderDriverCatalog, catalog),
+        Effect.provide(
+          layerService({
+            prefix: "usage-independent-provider",
+            home,
+            settings: {
+              ...settings,
+              providerInstances: { [instanceId]: instance },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect("counts compressed Codex rollouts across refresh, rewrites, and cache restarts", () =>
     Effect.gen(function* () {
       const { home, settings } = yield* setup;
@@ -1652,6 +2018,99 @@ describe("UsageService", () => {
     }),
   );
 
+  it.effect("reads the prepared provider home and refuses a missing prepared context", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      const preparedHome = NodePath.join(home, "prepared-claude");
+      const preparedTranscript = NodePath.join(
+        preparedHome,
+        "projects",
+        "fixture",
+        "session.jsonl",
+      );
+      yield* Effect.promise(async () => {
+        await NodeFSP.writeFile(transcript, claudeLine(1, 5));
+        await NodeFSP.mkdir(NodePath.dirname(preparedTranscript), { recursive: true });
+        await NodeFSP.writeFile(preparedTranscript, claudeLine(2, 17));
+      });
+      const driverKind = ProviderDriverKind.make("claudeAgent");
+      const preparedInputs = createPreparedProviderInputs(new Set([driverKind]));
+      const catalog = ProviderDriverCatalog.ProviderDriverCatalog.defaultValue();
+      const driver = catalog.usageDrivers.find((entry) => entry.driverKind === driverKind)!;
+      const decodePreparedConfig = Schema.decodeUnknownEffect(driver.configSchema);
+      yield* Effect.gen(function* () {
+        const unavailable = yield* UsageService.make;
+        const missing = yield* unavailable.readSummary(WINDOW);
+        assert.isFalse(missing.sources.some((source) => source.fingerprint.provider === "claude"));
+        assert.isFalse(
+          missing.accessRequests?.some((request) => request.driver === driverKind) ?? false,
+        );
+        yield* unavailable.awaitPersisted;
+        const available = yield* UsageService.make;
+        yield* Effect.gen(function* () {
+          yield* preparedInputs.publish(
+            driverKind,
+            {
+              instanceId: ProviderInstanceId.make("claudeAgent"),
+              displayName: undefined,
+              enabled: true,
+              environment: [],
+              config: yield* decodePreparedConfig({ homePath: preparedHome }),
+            },
+            "prepared-home",
+          );
+          const summary = yield* available.readSummary(WINDOW);
+          assert.strictEqual(totalOutputTokens(summary), 17);
+          assert.isTrue(
+            summary.sources.some(
+              (source) =>
+                source.fingerprint.resolvedHomePath === NodePath.join(preparedHome, "projects"),
+            ),
+          );
+          assert.isFalse(
+            summary.sources.some(
+              (source) =>
+                source.fingerprint.resolvedHomePath === NodePath.join(home, "claude", "projects"),
+            ),
+          );
+          yield* available.awaitPersisted;
+        }).pipe(Effect.scoped);
+        const restarted = yield* UsageService.make;
+        assert.strictEqual(
+          totalOutputTokens(yield* restarted.readSummary({ ...WINDOW, provisional: true })),
+          0,
+        );
+        assert.strictEqual(
+          totalOutputTokens(yield* available.readSummary({ ...WINDOW, maxStaleMs: 60_000 })),
+          0,
+        );
+        yield* preparedInputs.publish(
+          driverKind,
+          {
+            instanceId: ProviderInstanceId.make("claudeAgent"),
+            displayName: undefined,
+            enabled: true,
+            environment: [],
+            config: yield* decodePreparedConfig({ homePath: NodePath.join(home, "claude") }),
+          },
+          "restored-home",
+        );
+        assert.strictEqual(
+          totalOutputTokens(yield* available.readSummary({ ...WINDOW, maxStaleMs: 60_000 })),
+          5,
+        );
+        yield* available.awaitPersisted;
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(ProviderDriverCatalog.ProviderDriverCatalog, {
+          ...catalog,
+          preparedInputs,
+        }),
+        Effect.provide(layerService({ prefix: "usage-service-prepared-home", home, settings })),
+      );
+    }),
+  );
+
   it.effect("asks before reading an enabled instance's history and reads it once allowed", () =>
     Effect.gen(function* () {
       const { transcript, settings, home } = yield* setup;
@@ -2194,7 +2653,7 @@ describe("UsageService", () => {
       }),
   );
 
-  it.effect.each([4, 14])(
+  it.effect.each([4, 14, 18, 19])(
     "upgrades a v%s cache: reparses live Codex usage, keeps deleted rollouts, removes the old file",
     (version) =>
       Effect.gen(function* () {
@@ -2251,6 +2710,7 @@ describe("UsageService", () => {
               files: Record<string, { r: unknown[][]; mr: number; cs: Record<string, unknown> }>;
             };
             for (const [path, file] of Object.entries(document.files)) {
+              if (version >= 18) continue;
               file.r = file.r.map((row) => [
                 ...row.slice(0, 6),
                 path === livePath ? 99 : row[6],
@@ -2293,16 +2753,30 @@ describe("UsageService", () => {
           assert.strictEqual(totalOutputTokens(summary), 30);
           assert.strictEqual(
             summary.buckets.reduce((sum, bucket) => sum + bucket.costUsd, 0),
-            60 + 20 * (version === 4 ? 1 : 2),
+            version >= 18 ? 180 : 60 + 20 * (version === 4 ? 1 : 2),
           );
           yield* upgraded.awaitPersisted;
-          assert.strictEqual(SCAN_CACHE_FILE_NAME, "usage-scan-cache-v18.json");
+          assert.strictEqual(SCAN_CACHE_FILE_NAME, "usage-scan-cache-v20.json");
           assert.deepStrictEqual(
             (yield* Effect.promise(() => NodeFSP.readdir(stateDir)))
               .filter((name) => name.startsWith("usage-scan-cache"))
               .toSorted(),
             [SCAN_CACHE_FILE_NAME, `${SCAN_CACHE_FILE_NAME}.active`],
           );
+          if (version >= 18) {
+            yield* Effect.promise(() =>
+              NodeFSP.writeFile(
+                legacyPath,
+                encodeUnknownJsonString({ version, models: [], sessions: [], files: {} }),
+              ),
+            );
+            const afterRollback = yield* UsageService.make;
+            assert.deepStrictEqual(
+              (yield* afterRollback.readSummary(WINDOW)).buckets,
+              summary.buckets,
+            );
+            yield* afterRollback.awaitPersisted;
+          }
         }).pipe(
           Effect.provide(
             layerService({
@@ -2423,6 +2897,137 @@ describe("UsageService", () => {
           }),
         ),
       );
+    }),
+  );
+
+  it.effect("retains legacy Grok usage independently of the Grok Build remote", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      const grokTranscript = NodePath.join(home, "grok", "sessions", "session", "updates.jsonl");
+      yield* Effect.promise(async () => {
+        await NodeFSP.writeFile(transcript, claudeLine(1, 5));
+        await NodeFSP.mkdir(NodePath.dirname(grokTranscript), { recursive: true });
+        await NodeFSP.writeFile(
+          grokTranscript,
+          encodeUnknownJsonString({
+            timestamp: Date.parse("2026-08-01T10:00:00Z") / 1000,
+            method: "_x.ai/session/update",
+            params: {
+              sessionId: "retained-grok-session",
+              update: {
+                sessionUpdate: "turn_completed",
+                prompt_id: "prompt-1",
+                usage: { inputTokens: 10, outputTokens: 13 },
+              },
+            },
+          }) + "\n",
+        );
+      });
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const first = yield* service.readSummary(WINDOW);
+        assert.deepStrictEqual(
+          first.buckets
+            .filter((bucket) => bucket.provider === "grok")
+            .map((bucket) => bucket.totals.outputTokens),
+          [13],
+        );
+        yield* service.awaitPersisted;
+
+        yield* Effect.promise(async () => {
+          await NodeFSP.rm(grokTranscript);
+          await NodeFSP.appendFile(transcript, claudeLine(2, 7));
+        });
+        const unavailable = yield* UsageService.make.pipe(
+          Effect.provideService(ProviderDriverCatalog.ProviderDriverCatalog, {
+            ...ProviderDriverCatalog.ProviderDriverCatalog.defaultValue(),
+            usageDrivers:
+              ProviderDriverCatalog.ProviderDriverCatalog.defaultValue().usageDrivers.filter(
+                (driver) => driver.driverKind !== "cursor",
+              ),
+          }),
+        );
+        const otherProviders = yield* unavailable.readSummary(WINDOW);
+        assert.strictEqual(totalOutputTokens(otherProviders), 25);
+        assert.isTrue(otherProviders.buckets.some((bucket) => bucket.provider === "grok"));
+        yield* unavailable.awaitPersisted;
+
+        const restored = yield* UsageService.make;
+        const afterRestart = yield* restored.readSummary(WINDOW);
+        assert.deepStrictEqual(
+          afterRestart.buckets
+            .filter((bucket) => bucket.provider === "grok")
+            .map((bucket) => bucket.totals.outputTokens),
+          [13],
+        );
+        assert.strictEqual(totalOutputTokens(afterRestart), 25);
+        yield* restored.awaitPersisted;
+      }).pipe(
+        Effect.provide(
+          layerService({
+            prefix: "usage-service-unavailable-provider",
+            home,
+            settings: withDefaultInstances(settings, "grok"),
+          }),
+        ),
+      );
+    }),
+  );
+
+  it.effect("preserves deleted transcripts while a usage reader is unavailable", () =>
+    Effect.gen(function* () {
+      const { transcript, settings, home } = yield* setup;
+      yield* Effect.promise(() => NodeFSP.writeFile(transcript, claudeLine(1, 5)));
+      yield* Effect.gen(function* () {
+        const first = yield* UsageService.make;
+        const expected = yield* first.readSummary(WINDOW);
+        yield* first.awaitPersisted;
+        yield* Effect.promise(async () => {
+          await NodeFSP.rm(transcript);
+          const codexTranscript = NodePath.join(home, "codex", "sessions", "added.jsonl");
+          await NodeFSP.mkdir(NodePath.dirname(codexTranscript), { recursive: true });
+          await NodeFSP.writeFile(
+            codexTranscript,
+            [
+              { type: "session_meta", payload: { id: "added" } },
+              { type: "turn_context", payload: { model: "gpt-6-astra" } },
+              {
+                type: "event_msg",
+                timestamp: "2026-08-01T10:00:00Z",
+                payload: {
+                  type: "token_count",
+                  info: { last_token_usage: { input_tokens: 0, output_tokens: 7 } },
+                },
+              },
+            ]
+              .map((line) => encodeUnknownJsonString(line))
+              .join("\n") + "\n",
+          );
+        });
+
+        const catalog = ProviderDriverCatalog.ProviderDriverCatalog.defaultValue();
+        const absent = yield* UsageService.make.pipe(
+          Effect.provideService(ProviderDriverCatalog.ProviderDriverCatalog, {
+            ...catalog,
+            usageDrivers: catalog.usageDrivers.filter(
+              (driver) => driver.usage?.provider !== "claude",
+            ),
+          }),
+        );
+        const withoutReader = yield* absent.readSummary(WINDOW);
+        assert.isFalse(withoutReader.buckets.some((bucket) => bucket.provider === "claude"));
+        assert.strictEqual(totalOutputTokens(withoutReader), 7);
+        yield* absent.awaitPersisted;
+
+        const restored = yield* UsageService.make;
+        const summary = yield* restored.readSummary(WINDOW);
+        assert.deepStrictEqual(
+          summary.buckets.filter((bucket) => bucket.provider === "claude"),
+          expected.buckets,
+        );
+        assert.strictEqual(totalOutputTokens(summary), 12);
+        yield* restored.awaitPersisted;
+      }).pipe(Effect.provide(layerService({ prefix: "usage-reader-absence", home, settings })));
     }),
   );
 

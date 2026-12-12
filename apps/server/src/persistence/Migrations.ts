@@ -176,6 +176,23 @@ import Migration0156 from "./Migrations/156_StripStoredToolOutputImageBytes.ts";
 import Migration0157 from "./Migrations/157_RemoveGroupConversations.ts";
 import Migration0158 from "./Migrations/158_RefreshLinkLabelSearchText.ts";
 import Migration0159 from "./Migrations/159_ScheduledTaskGateScript.ts";
+import Migration0160 from "./Migrations/160_FeaturePluginState.ts";
+import Migration0161 from "./Migrations/161_FeatureDomainTransactions.ts";
+import Migration0162 from "./Migrations/162_FeatureFinalizationContributions.ts";
+import Migration0163 from "./Migrations/163_FeatureContextDeliveries.ts";
+import Migration0164 from "./Migrations/164_ThreadPolicyBindings.ts";
+import Migration0165 from "./Migrations/165_ThreadPolicyCommands.ts";
+import Migration0166 from "./Migrations/166_ThreadPolicyContinuations.ts";
+import Migration0167 from "./Migrations/167_ThreadPolicyWorkKeys.ts";
+import Migration0168 from "./Migrations/168_ThreadPolicyApprovals.ts";
+import Migration0169 from "./Migrations/169_FeatureContextHistory.ts";
+import Migration0170 from "./Migrations/170_FeatureTaskScheduling.ts";
+import Migration0171 from "./Migrations/171_FeatureDomainMigrations.ts";
+import Migration0172 from "./Migrations/172_ThreadRoutingCoordinators.ts";
+import Migration0173 from "./Migrations/173_FeatureProjectCollections.ts";
+import Migration0174 from "./Migrations/174_ThreadProjectEvidenceIndex.ts";
+import Migration0175 from "./Migrations/175_ExecutionEvidenceIndexes.ts";
+import Migration0176 from "./Migrations/176_ExecutionEvidenceOwners.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -338,6 +355,23 @@ const migrationEntries = [
   [157, "RemoveGroupConversations", Migration0157],
   [158, "RefreshLinkLabelSearchText", Migration0158],
   [159, "ScheduledTaskGateScript", Migration0159],
+  [160, "FeaturePluginState", Migration0160],
+  [161, "FeatureDomainTransactions", Migration0161],
+  [162, "FeatureFinalizationContributions", Migration0162],
+  [163, "FeatureContextDeliveries", Migration0163],
+  [164, "ThreadPolicyBindings", Migration0164],
+  [165, "ThreadPolicyCommands", Migration0165],
+  [166, "ThreadPolicyContinuations", Migration0166],
+  [167, "ThreadPolicyWorkKeys", Migration0167],
+  [168, "ThreadPolicyApprovals", Migration0168],
+  [169, "FeatureContextHistory", Migration0169],
+  [170, "FeatureTaskScheduling", Migration0170],
+  [171, "FeatureDomainMigrations", Migration0171],
+  [172, "ThreadRoutingCoordinators", Migration0172],
+  [173, "FeatureProjectCollections", Migration0173],
+  [174, "ThreadProjectEvidenceIndex", Migration0174],
+  [175, "ExecutionEvidenceIndexes", Migration0175],
+  [176, "ExecutionEvidenceOwners", Migration0176],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -353,6 +387,7 @@ const makeMigrationLoader = (throughId?: number) =>
 
 const FIRST_V2_MIGRATION_ID = 55;
 const FIRST_DIVERGENT_MIGRATION_ID = 68;
+const FIRST_FEDERATION_MIGRATION_ID = 160;
 const migrationNames = new Map<number, string>(migrationManifest);
 
 const upstreamMigrationTargets: ReadonlyArray<number | string> = [
@@ -426,6 +461,14 @@ const upstreamMigrationTargets: ReadonlyArray<number | string> = [
   159,
 ];
 
+// The federation pilot build appended its plugin migrations to upstream's history as 134-150, ids
+// upstream main later gave other migrations. Their names are unique to it, so they are read by name.
+const federationPilotMigrationIds = new Map<string, number>(
+  migrationManifest
+    .filter(([id]) => id >= FIRST_FEDERATION_MIGRATION_ID)
+    .map(([id, name]) => [name, id]),
+);
+
 function upstreamMigrationReceipts<Receipt extends { readonly id: number; readonly name: string }>(
   recorded: ReadonlyArray<Receipt>,
 ) {
@@ -438,6 +481,11 @@ function upstreamMigrationReceipts<Receipt extends { readonly id: number; readon
     if (row === undefined) return null;
     if (id < FIRST_DIVERGENT_MIGRATION_ID) {
       if (row.name !== migrationNames.get(id)) return null;
+      continue;
+    }
+    const pilotTarget = federationPilotMigrationIds.get(row.name);
+    if (pilotTarget !== undefined) {
+      receipts.set(pilotTarget, row);
       continue;
     }
     const target = upstreamMigrationTargets[id - FIRST_DIVERGENT_MIGRATION_ID];

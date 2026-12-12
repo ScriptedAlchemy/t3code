@@ -5,6 +5,7 @@ import {
   type DeviceId,
   type DevicePlatform,
   type DeviceServiceState,
+  type DeviceSession,
   type DeviceSummary,
   DeviceToolUnavailableError,
   LOCAL_DEVICE_HOST_ID,
@@ -21,6 +22,17 @@ import { threadWorkspaceRoot } from "../../../project/threadWorkspaceRoot.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
 import { DeviceScreenshotToolkit, DeviceStandardToolkit, DeviceToolkit } from "./tools.ts";
+
+export function resolveOpenedDevice(
+  session: Pick<DeviceSession, "hostId" | "deviceId">,
+  devices: ReadonlyArray<DeviceSummary>,
+  target: DeviceSummary,
+): DeviceSummary {
+  const current = devices.find(
+    (candidate) => candidate.hostId === session.hostId && candidate.id === session.deviceId,
+  );
+  return current ?? { ...target, hostId: session.hostId, id: session.deviceId };
+}
 
 function agentDeviceTargetArgs(device: DeviceSummary): ReadonlyArray<string> {
   return device.platform === "ios"
@@ -361,10 +373,7 @@ const handlers = {
           ),
         );
       const after = yield* devices.state;
-      const device =
-        after.devices.find(
-          (candidate) => candidate.hostId === session.hostId && candidate.id === session.deviceId,
-        ) ?? target;
+      const device = resolveOpenedDevice(session, after.devices, target);
       // Target the opened device: an Expo device and its agent-device daemon
       // exist only once its session runs, and Android ids change on boot.
       const opened = {

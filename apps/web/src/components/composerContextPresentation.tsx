@@ -1,3 +1,4 @@
+import { ExtensionContextChip } from "./ExtensionContextChip";
 import { ProjectKnowledgeContextChip } from "./projectKnowledge/ProjectKnowledgeContextChip";
 import type { ProjectKnowledgeContextRecord } from "@t3tools/contracts";
 import ChatMarkdown from "./ChatMarkdown";
@@ -8,6 +9,7 @@ import type {
   ChatAttachment,
   ComposerContextId,
   EnvironmentContextRecord,
+  ExtensionContextRecord,
   EnvironmentId,
   PreviewAnnotationPayload,
   ThreadContextRecord,
@@ -73,6 +75,7 @@ export interface ComposerImageContextAttachment extends Omit<ComposerImageAttach
 }
 
 export type ComposerDraftContextRecord =
+  | { kind: "extension"; record: ExtensionContextRecord }
   | { kind: "terminal"; record: TerminalContextDraft }
   | { kind: "review-comment"; record: ReviewCommentContext }
   | {
@@ -124,6 +127,7 @@ export function composerContextRecordsFromDraft(input: {
   threadContexts?: ReadonlyArray<ThreadContextRecord>;
   knowledgeContexts?: ReadonlyArray<ProjectKnowledgeContextRecord>;
   environmentContexts?: ReadonlyArray<EnvironmentContextRecord>;
+  extensionContexts?: ReadonlyArray<ExtensionContextRecord>;
   images?: ReadonlyArray<ComposerImageAttachment>;
   files?: ReadonlyArray<ComposerFileAttachment>;
   existingAttachments?:
@@ -137,6 +141,8 @@ export function composerContextRecordsFromDraft(input: {
   uploadsByImageId?: Readonly<Record<string, AttachmentUploadState>>;
 }): ComposerDraftContextRecords {
   const records = new Map<string, ComposerDraftContextRecord>();
+  for (const record of input.extensionContexts ?? [])
+    records.set(record.contextId, { kind: "extension", record });
   for (const entry of input.existingAttachments ?? []) {
     for (const contextId of entry.contextIds ?? []) {
       if (isQueuedImageAttachment(entry.attachment)) {
@@ -679,7 +685,9 @@ export function ComposerContextReferenceChip(props: {
   label: string;
 }): ReactElement {
   const records = use(ComposerContextRecordsContext);
-  return composerContextPresentationRegistry.render(props.kind, records.get(props.contextId), {
+  const entry = records.get(props.contextId);
+  if (entry?.kind === "extension") return <ExtensionContextChip record={entry.record} />;
+  return composerContextPresentationRegistry.render(props.kind, entry, {
     label: props.label,
   });
 }

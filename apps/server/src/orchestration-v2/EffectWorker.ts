@@ -1,4 +1,28 @@
-import { CommandId, type RunId } from "@t3tools/contracts";
+import {
+  CommandId,
+  ThreadPolicyRefusal,
+  threadPolicyBindingOf,
+  type RunId,
+} from "@t3tools/contracts";
+import { FeatureTaskContext, type FeatureTaskClaim } from "@t3tools/plugin-api/feature-domain";
+import {
+  FeatureProjectStorage,
+  FeatureProjectStorageWriter,
+  FeatureProjectStorageError,
+} from "@t3tools/plugin-api/feature-project-storage";
+import {
+  ProjectStorageTask,
+  unavailableProjectStorage,
+} from "../plugins/FeatureProjectStorageStore.ts";
+import {
+  FeatureServiceError,
+  FeatureServiceInvocation,
+  FeatureServices,
+} from "@t3tools/plugin-api/feature-services";
+import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
+import { unavailableEvidence } from "../plugins/FeatureEvidenceHost.ts";
+import { FeatureGeneration, FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
+import { FeatureResources, FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
@@ -32,6 +56,10 @@ import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as DomainCommit from "../plugins/DomainCommit.ts";
+import * as TaskRegistry from "../plugins/TaskRegistry.ts";
+import * as GenerationPort from "../plugins/GenerationPort.ts";
+import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 import {
   DeliveryScrubRunner,
@@ -56,6 +84,25 @@ export class OrchestrationEffectExecutionError extends Schema.TaggedError<Orches
 ) {}
 
 const isOrchestrationEffectExecutionError = Schema.is(OrchestrationEffectExecutionError);
+const isThreadPolicyResolutionError = Schema.is(ThreadPolicyRegistry.ThreadPolicyResolutionError);
+const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
+
+function isThreadPolicyFailure(error: unknown, reason?: ThreadPolicyRefusal["reason"]): boolean {
+  if (isThreadPolicyResolutionError(error)) return reason === undefined;
+  if (isThreadPolicyRefusal(error)) return reason === undefined || error.reason === reason;
+  if (
+    isOrchestrationEffectExecutionError(error) ||
+    ProviderTurnStartService.isProviderTurnStartError(error) ||
+    isProviderTurnControlError(error)
+  )
+    return isThreadPolicyFailure(error.cause, reason);
+  return false;
+}
+
+const hasThreadPolicyFailure = (
+  cause: Cause.Cause<unknown>,
+  reason?: ThreadPolicyRefusal["reason"],
+) => Option.exists(Cause.findErrorOption(cause), (error) => isThreadPolicyFailure(error, reason));
 
 /**
  * Do not apply this to `provider-turn.restart`: that compound effect also runs
@@ -137,14 +184,34 @@ export const layerExecutor: Layer.Layer<
     const deliveryScrubber = yield* DeliveryScrubRunner;
     const conversationSummaries = yield* ConversationSummaryRuntime;
     const modelEvaluations = yield* ModelEvaluations.ModelEvaluations;
+    const threadPolicies = yield* Effect.serviceOption(ThreadPolicyRegistry.ThreadPolicyRegistry);
+    const preflightPolicy = Effect.fn("OrchestrationEffectExecutorV2.preflightPolicy")(function* (
+      effect: EffectOutbox.OrchestrationEffectV2,
+    ) {
+      if (
+        Option.isNone(threadPolicies) ||
+        (!ownsStartingRun(effect.request) &&
+          effect.request.type !== "provider-turn.steer" &&
+          effect.request.type !== "provider-runtime.continue")
+      )
+        return;
+      const thread = yield* projectionStore.getThread(effect.threadId);
+      yield* threadPolicies.value.resolve(threadPolicyBindingOf(thread));
+    });
+    const withPolicy =
+      (effect: EffectOutbox.OrchestrationEffectV2) =>
+      <A, E, R>(operation: Effect.Effect<A, E, R>) =>
+        preflightPolicy(effect).pipe(Effect.andThen(operation));
     const startRun = (
       effect: EffectOutbox.OrchestrationEffectV2,
       runId: RunId,
       willRetry: boolean,
     ) =>
       providerTurnStart.start({ threadId: effect.threadId, runId, willRetry }).pipe(
+        withPolicy(effect),
         Effect.catchCauseIf(
-          (cause) => !willRetry && !Cause.hasInterruptsOnly(cause),
+          (cause) =>
+            !willRetry && !Cause.hasInterruptsOnly(cause) && !hasThreadPolicyFailure(cause),
           (cause) =>
             Effect.logWarning(
               "Last run start attempt failed",
@@ -152,7 +219,7 @@ export const layerExecutor: Layer.Layer<
               cause,
             ).pipe(
               Effect.andThen(
-                Effect.suspend(() => {
+                Effect.gen(function* () {
                   const failure = Option.getOrUndefined(Cause.findErrorOption(cause));
                   // A failed read cannot identify the attempt. Keep retry ownership
                   // rather than settling whichever attempt happens to be current.
@@ -161,9 +228,9 @@ export const layerExecutor: Layer.Layer<
                     failure.attemptId === undefined ||
                     failure.rootNodeId === undefined
                   ) {
-                    return Effect.failCause(cause);
+                    return yield* Effect.failCause(cause);
                   }
-                  return providerTurnStart.failStartingRun({
+                  return yield* providerTurnStart.failStartingRun({
                     threadId: effect.threadId,
                     runId,
                     attemptId: failure.attemptId,
@@ -178,6 +245,14 @@ export const layerExecutor: Layer.Layer<
       execute: Effect.fn("OrchestrationEffectExecutorV2.execute")(function (effect, options) {
         const willRetry = options?.willRetry ?? false;
         switch (effect.request.type) {
+          case "plugin.task":
+            return Effect.fail(
+              new OrchestrationEffectExecutionError({
+                effectId: effect.id,
+                effectType: effect.request.type,
+                cause: "Plugin tasks require the domain commit executor.",
+              }),
+            );
           case "provider-runtime.continue": {
             const sourceRunId = effect.request.sourceRunId;
             return continueRestartedRun({
@@ -190,11 +265,12 @@ export const layerExecutor: Layer.Layer<
             }).pipe(
               Effect.provideService(ThreadManagementService.ThreadManagementService, threads),
               Effect.provideService(ServerSettings.ServerSettingsService, settings),
-              Effect.tapError(() =>
-                willRetry
+              Effect.tapError((error) =>
+                willRetry || isThreadPolicyFailure(error)
                   ? Effect.void
                   : threads.recoverDelegatedTask(effect.threadId, { sourceRunId }),
               ),
+              withPolicy(effect),
               Effect.mapError(
                 (cause) =>
                   new OrchestrationEffectExecutionError({
@@ -247,6 +323,7 @@ export const layerExecutor: Layer.Layer<
                 ),
               );
             }).pipe(
+              withPolicy(effect),
               Effect.mapError(
                 (cause) =>
                   new OrchestrationEffectExecutionError({
@@ -299,6 +376,20 @@ export const layerExecutor: Layer.Layer<
                   }),
               ),
             );
+          case "provider-turn.interrupt-exact":
+            return providerTurnControl
+              .interruptExact({ threadId: effect.threadId, target: effect.request.target })
+              .pipe(
+                Effect.asVoid,
+                Effect.mapError(
+                  (cause) =>
+                    new OrchestrationEffectExecutionError({
+                      effectId: effect.id,
+                      effectType: effect.request.type,
+                      cause,
+                    }),
+                ),
+              );
           case "provider-turn.interrupt": {
             const request = effect.request;
             return providerTurnControl
@@ -414,6 +505,7 @@ export const layerExecutor: Layer.Layer<
                 Effect.catch((error) =>
                   Effect.gen(function* () {
                     if (
+                      isThreadPolicyFailure(error) ||
                       !isProviderTurnControlError(error) ||
                       (!error.turnCompleted && !error.steerDeclined) ||
                       effect.request.type !== "provider-turn.steer"
@@ -494,6 +586,7 @@ export const layerExecutor: Layer.Layer<
                       );
                   }),
                 ),
+                withPolicy(effect),
                 Effect.mapError(
                   (cause) =>
                     new OrchestrationEffectExecutionError({
@@ -538,6 +631,7 @@ export const layerExecutor: Layer.Layer<
                   // Failed interruption or detach must not report the old process stopped.
                   startRun(effect, effect.request.runId, willRetry),
                 ),
+                withPolicy(effect),
                 Effect.mapError(
                   (cause) =>
                     new OrchestrationEffectExecutionError({
@@ -850,6 +944,7 @@ export const layerExecutor: Layer.Layer<
                 threadId: effect.threadId,
                 commandId: effect.commandId,
                 reason: effect.request.reason,
+                scope: effect.request.scope,
               })
               .pipe(
                 Effect.mapError(
@@ -914,8 +1009,253 @@ const retryWhileLocked = <A>(settlement: Effect.Effect<A, EffectOutbox.EffectOut
     Effect.retry(settlement, { schedule: lockRetrySchedule, while: isLockTimeout }),
   );
 
+class PluginTaskExecution extends Context.Service<
+  PluginTaskExecution,
+  {
+    readonly available: () => ReadonlyArray<EffectOutbox.PluginTaskEligibility>;
+    readonly awaitAvailable: Effect.Effect<void>;
+    readonly isCurrent: (effect: EffectOutbox.OrchestrationEffectV2) => boolean;
+    readonly execute: (
+      effect: EffectOutbox.OrchestrationEffectV2,
+      workerId: string,
+    ) => Effect.Effect<"settled", OrchestrationEffectExecutionError>;
+  }
+>()("t3/orchestration-v2/EffectWorker/PluginTaskExecution") {}
+
+const layerWithoutPluginTasks = Layer.succeed(PluginTaskExecution, {
+  available: () => [],
+  awaitAvailable: Effect.never,
+  isCurrent: () => false,
+  execute: Effect.fn("PluginTaskExecution.execute")((effect) =>
+    Effect.fail(
+      new OrchestrationEffectExecutionError({
+        effectId: effect.id,
+        effectType: effect.request.type,
+        cause: "Plugin task execution is unavailable.",
+      }),
+    ),
+  ),
+});
+
+const layerPluginTaskExecution = Layer.effect(
+  PluginTaskExecution,
+  Effect.gen(function* () {
+    const registry = yield* TaskRegistry.TaskRegistry;
+    const commits = yield* DomainCommit.DomainCommit;
+    const outbox = yield* EffectOutbox.EffectOutboxV2;
+    const generationPort = Option.getOrUndefined(
+      yield* Effect.serviceOption(GenerationPort.GenerationPort),
+    );
+    const find = (effect: EffectOutbox.OrchestrationEffectV2) =>
+      effect.request.type !== "plugin.task" || effect.pluginTaskGeneration === undefined
+        ? undefined
+        : registry.get(effect.request, effect.pluginTaskGeneration);
+
+    return PluginTaskExecution.of({
+      available: registry.available,
+      awaitAvailable: registry.awaitAvailable,
+      isCurrent: (effect) => find(effect) !== undefined,
+      execute: Effect.fn("EffectWorker.executePluginTask")(
+        function* (effect, workerId) {
+          if (effect.request.type !== "plugin.task") {
+            return yield* new OrchestrationEffectExecutionError({
+              effectId: effect.id,
+              effectType: effect.request.type,
+            });
+          }
+          const request = effect.request;
+          const fence = { effectId: effect.id, workerId, attemptCount: effect.attemptCount };
+          const registered = find(effect);
+          if (registered === undefined) {
+            yield* outbox.deferFenced(fence);
+            return "settled" as const;
+          }
+          const claim: FeatureTaskClaim = Object.freeze({
+            taskId: effect.id,
+            commandId: effect.commandId,
+            workerId,
+            attempt: effect.attemptCount,
+            pluginId: request.pluginId,
+            domainId: request.domainId,
+            generation: registered.generation,
+            scope: Object.freeze({ ...request.scope }),
+            ...(request.task.sources === undefined
+              ? {}
+              : {
+                  sources: Object.freeze(
+                    request.task.sources.map((source) => Object.freeze({ ...source })),
+                  ),
+                }),
+          });
+          const execution = Effect.gen(function* () {
+            const preparation = yield* commits.prepareTask(claim).pipe(
+              Effect.asSome,
+              Effect.catchTags({
+                DomainError: (error) =>
+                  error.operation === "task-sources" && error.reason === "stale"
+                    ? outbox.cancelFenced(fence).pipe(Effect.as(Option.none()))
+                    : error.reason === "unavailable" || error.reason === "stale"
+                      ? outbox.deferFenced(fence).pipe(Effect.as(Option.none()))
+                      : Effect.fail(error),
+              }),
+            );
+            if (Option.isNone(preparation)) return "settled" as const;
+            if (!registered.isCurrent()) {
+              yield* outbox.deferFenced(fence);
+              return "settled" as const;
+            }
+            const payload = yield* registered.decodePayload(request.task.payload);
+            const generation =
+              generationPort === undefined
+                ? FeatureGeneration.of({
+                    capabilities: Effect.fn("FeatureGeneration.capabilities")(() =>
+                      Effect.fail(
+                        new FeatureGenerationError({ code: "unavailable", retryable: true }),
+                      ),
+                    ),
+                    generate: Effect.fn("FeatureGeneration.generate")(() =>
+                      Effect.fail(
+                        new FeatureGenerationError({ code: "unavailable", retryable: true }),
+                      ),
+                    ),
+                  })
+                : yield* generationPort.forTask({ claim, isCurrent: registered.isCurrent });
+            // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The remote task's unknown failure is wrapped at this executor boundary.
+            const plan = yield* Effect.suspend(() => registered.handler.run(payload)).pipe(
+              Effect.provideService(
+                FeatureServices,
+                registered.services ?? {
+                  resolve: () => Effect.fail(new FeatureServiceError({ reason: "undeclared" })),
+                },
+              ),
+              Effect.provideService(FeatureServiceInvocation, {
+                scope: Object.freeze({ type: "thread", ...claim.scope }),
+                principal: Object.freeze({ taskId: claim.taskId, commandId: claim.commandId }),
+                pluginId: claim.pluginId,
+                consumerPluginId: claim.pluginId,
+              }),
+              Effect.provideService(FeatureGeneration, generation),
+              Effect.provideService(
+                FeatureEvidence,
+                registered.evidence?.(
+                  claim.scope,
+                  Effect.suspend(() =>
+                    registered.isCurrent()
+                      ? outbox.isClaimCurrent(fence).pipe(Effect.orElseSucceed(() => false))
+                      : Effect.succeed(false),
+                  ),
+                ) ?? unavailableEvidence("undeclared"),
+              ),
+              Effect.provideService(
+                FeatureProjectStorage,
+                registered.projectStorage?.reader ?? unavailableProjectStorage.reader,
+              ),
+              Effect.provideService(
+                FeatureProjectStorageWriter,
+                registered.projectStorage?.writer ?? unavailableProjectStorage.writer,
+              ),
+              Effect.provideService(ProjectStorageTask, {
+                taskId: claim.taskId,
+                commandId: claim.commandId,
+                projectId: claim.scope.projectId,
+                isCurrent: Effect.suspend(() =>
+                  registered.isCurrent()
+                    ? outbox.isClaimCurrent(fence).pipe(
+                        Effect.tapError((cause) =>
+                          Effect.logWarning("Feature claim check failed", { cause }),
+                        ),
+                        Effect.mapError(
+                          () => new FeatureProjectStorageError({ reason: "storage" }),
+                        ),
+                      )
+                    : Effect.succeed(false),
+                ),
+              }),
+              Effect.provideService(FeatureResources, {
+                run: Effect.fn("FeatureResources.runForTask")(function* (resourceId, input) {
+                  const resources = registered.domain.resources;
+                  if (resources === undefined) {
+                    return yield* new FeatureResourceError({ code: "unavailable" });
+                  }
+                  const current = outbox.isClaimCurrent(fence).pipe(
+                    Effect.tapError((cause) =>
+                      Effect.logWarning("Feature resource claim check failed", { cause }),
+                    ),
+                    Effect.mapError(() => new FeatureResourceError({ code: "internal" })),
+                  );
+                  if (!registered.isCurrent() || !(yield* current)) {
+                    return yield* new FeatureResourceError({ code: "stale" });
+                  }
+                  const result = yield* resources.run(resourceId, input);
+                  if (!registered.isCurrent() || !(yield* current)) {
+                    return yield* new FeatureResourceError({ code: "stale" });
+                  }
+                  return result;
+                }),
+              }),
+              Effect.mapError(
+                (cause) =>
+                  new OrchestrationEffectExecutionError({
+                    effectId: effect.id,
+                    effectType: effect.request.type,
+                    cause,
+                  }),
+              ),
+              Effect.provideService(
+                FeatureTaskContext,
+                Object.freeze({
+                  claim,
+                  snapshot: preparation.value.snapshot,
+                  logicalTime: preparation.value.logicalTime,
+                  allocatedIds: Object.freeze([...preparation.value.allocatedIds]),
+                }),
+              ),
+            );
+            const completed = yield* commits
+              .completeTask({ claim, plan, ...preparation.value })
+              .pipe(
+                Effect.catchIf(
+                  (error) => error.operation === "task-sources" && error.reason === "stale",
+                  () => outbox.cancelFenced(fence).pipe(Effect.as(true)),
+                ),
+              );
+            if (!completed && (yield* outbox.isClaimCurrent(fence))) {
+              return yield* new OrchestrationEffectExecutionError({
+                effectId: effect.id,
+                effectType: effect.request.type,
+                cause: "The task admission changed before its outcome could commit.",
+              });
+            }
+            return "settled" as const;
+          }).pipe(Effect.scoped, Effect.timeout(request.policy.timeoutMs));
+          return yield* Effect.acquireUseRelease(
+            Effect.forkIn(execution, registered.domain.scope),
+            Fiber.join,
+            Fiber.interrupt,
+          );
+        },
+        (effect, task) =>
+          effect.pipe(
+            Effect.mapError((cause) =>
+              isOrchestrationEffectExecutionError(cause)
+                ? cause
+                : new OrchestrationEffectExecutionError({
+                    effectId: task.id,
+                    effectType: task.request.type,
+                    cause,
+                  }),
+            ),
+          ),
+      ),
+    });
+  }),
+);
+
 type ClaimFilter = Omit<Parameters<EffectOutbox.EffectOutboxV2Shape["claimNext"]>[0], "workerId">;
-type ClaimLimits = Pick<ClaimFilter, "maxRunningTitleGenerations">;
+type ClaimLimits = Pick<
+  ClaimFilter,
+  "maxRunningTitleGenerations" | "maxRunningMaintenance" | "maxRunningResources"
+>;
 
 export interface OrchestrationEffectWorkerV2Shape {
   readonly awaitWork: (lane: "turn" | "maintenance") => Effect.Effect<void>;
@@ -927,6 +1267,8 @@ export interface OrchestrationEffectWorkerV2Shape {
   readonly runRecoveryOnce: Effect.Effect<boolean, OrchestrationEffectWorkerError>;
   readonly nextClaimableAt: (input?: {
     readonly maxRunningTitleGenerations?: number;
+    readonly maxRunningMaintenance?: number;
+    readonly maxRunningResources?: EffectOutbox.PluginTaskResourceLimits;
   }) => Effect.Effect<Option.Option<DateTime.Utc>, OrchestrationEffectWorkerError>;
   readonly drain: (maxEffects?: number) => Effect.Effect<number, OrchestrationEffectWorkerError>;
 }
@@ -941,12 +1283,12 @@ export interface OrchestrationEffectWorkerOptions {
   readonly maxAttempts?: number;
 }
 
-export const layerWithOptions = (
+const layerWorkerWithOptions = (
   options: OrchestrationEffectWorkerOptions = {},
 ): Layer.Layer<
   OrchestrationEffectWorkerV2,
   never,
-  EffectOutbox.EffectOutboxV2 | OrchestrationEffectExecutorV2
+  EffectOutbox.EffectOutboxV2 | OrchestrationEffectExecutorV2 | PluginTaskExecution
 > =>
   Layer.effect(
     OrchestrationEffectWorkerV2,
@@ -955,6 +1297,7 @@ export const layerWithOptions = (
       const executor = yield* OrchestrationEffectExecutorV2;
       const deliveryScrubber = yield* DeliveryScrubRunner;
       const conversationSummaries = yield* ConversationSummaryRuntime;
+      const pluginTasks = yield* PluginTaskExecution;
       const workerId = options.workerId ?? `orchestration-v2:${process.pid}`;
       const maxAttempts = Math.max(1, options.maxAttempts ?? 5);
       const wasCancelled = (effectId: string) =>
@@ -969,37 +1312,53 @@ export const layerWithOptions = (
       const requeueClaim = (
         effect: EffectOutbox.OrchestrationEffectV2,
         cause: Cause.Cause<unknown>,
-      ) =>
-        Cause.hasInterruptsOnly(cause)
-          ? Effect.void
-          : outbox
-              .retry({
+      ) => {
+        if (Cause.hasInterruptsOnly(cause)) return Effect.void;
+        const exhausted =
+          effect.request.type === "plugin.task" &&
+          effect.attemptCount >= effect.request.policy.maxAttempts;
+        const error =
+          effect.request.type === "plugin.task"
+            ? "Worker failed before settling the claimed plugin task."
+            : `Worker failed before settling the claimed effect: ${Cause.pretty(cause)}`;
+        return (
+          exhausted
+            ? outbox.fail({
                 effectId: effect.id,
                 workerId,
-                error: `Worker failed before settling the claimed effect: ${Cause.pretty(cause)}`,
+                attemptCount: effect.attemptCount,
+                error,
+              })
+            : outbox.retry({
+                effectId: effect.id,
+                workerId,
+                attemptCount: effect.attemptCount,
+                error,
                 delayMs: 0,
               })
-              .pipe(
-                retryWhileLocked,
-                Effect.flatMap((requeued) =>
-                  requeued
-                    ? Effect.logWarning("Requeued effect after unexpected worker failure", {
-                        effectId: effect.id,
-                        effectType: effect.request.type,
-                      })
-                    : Effect.logWarning("Could not requeue effect after worker lost its lease", {
-                        effectId: effect.id,
-                        effectType: effect.request.type,
-                      }),
-                ),
-                Effect.catchCause((requeueCause) =>
-                  Effect.logError("Failed to requeue effect after unexpected worker failure", {
-                    effectId: effect.id,
-                    effectType: effect.request.type,
-                    error: Cause.pretty(requeueCause),
-                  }),
-                ),
-              );
+        ).pipe(
+          retryWhileLocked,
+          Effect.flatMap((settled) =>
+            settled
+              ? Effect.logWarning("Recovered effect after unexpected worker failure", {
+                  effectId: effect.id,
+                  effectType: effect.request.type,
+                  outcome: exhausted ? "failed" : "pending",
+                })
+              : Effect.logWarning("Could not recover effect after worker lost its lease", {
+                  effectId: effect.id,
+                  effectType: effect.request.type,
+                }),
+          ),
+          Effect.catchCause((requeueCause) =>
+            Effect.logError("Failed to recover effect after unexpected worker failure", {
+              effectId: effect.id,
+              effectType: effect.request.type,
+              error: Cause.pretty(requeueCause),
+            }),
+          ),
+        );
+      };
       const terminalizeClaim = (
         effect: EffectOutbox.OrchestrationEffectV2,
         cause: Cause.Cause<unknown>,
@@ -1009,7 +1368,11 @@ export const layerWithOptions = (
           .fail({
             effectId: effect.id,
             workerId,
-            error: `Worker failed to settle a process-bound effect after execution started: ${Cause.pretty(cause)}`,
+            attemptCount: effect.attemptCount,
+            error:
+              effect.request.type === "plugin.task"
+                ? "Worker failed to settle the claimed plugin task."
+                : `Worker failed to settle a process-bound effect after execution started: ${Cause.pretty(cause)}`,
           })
           .pipe(
             retryWhileLocked,
@@ -1043,8 +1406,12 @@ export const layerWithOptions = (
         effect: EffectOutbox.OrchestrationEffectV2,
         cause: Cause.Cause<unknown>,
       ) =>
-        EffectOutbox.REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS.some(
-          (effectType) => effectType === effect.request.type,
+        (
+          effect.request.type === "plugin.task"
+            ? effect.request.policy.recovery === "replay-safe"
+            : EffectOutbox.REPLAY_SAFE_EFFECT_TYPES_AFTER_PROCESS_LOSS.some(
+                (effectType) => effectType === effect.request.type,
+              )
         )
           ? requeueClaim(effect, cause)
           : terminalizeClaim(effect, cause);
@@ -1052,7 +1419,13 @@ export const layerWithOptions = (
       // The worker probes for work repeatedly, including when the outbox is empty.
       const runOnce = Effect.fnUntraced(
         function* (filter: ClaimFilter = {}) {
-          const claimExit = yield* Effect.exit(outbox.claimNext({ workerId, ...filter }));
+          const claimExit = yield* Effect.exit(
+            outbox.claimNext({
+              workerId,
+              ...filter,
+              pluginTasks: pluginTasks.available(),
+            }),
+          );
           yield* increment(orchestrationEffectClaimsTotal, {
             result: Exit.isFailure(claimExit)
               ? "error"
@@ -1066,6 +1439,8 @@ export const layerWithOptions = (
             return false;
           }
           const effect = claimed.value;
+          const attemptLimit =
+            effect.request.type === "plugin.task" ? effect.request.policy.maxAttempts : maxAttempts;
           // Arm cancellation before rereading durable state to close the read-to-registration race.
           const cancellation = outbox
             .awaitCancellation(effect.id)
@@ -1092,91 +1467,99 @@ export const layerWithOptions = (
           }).pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
           if (cancelledBeforeExecution) return true;
 
-          const execution = (
-            effect.request.type === "project-knowledge.scrub-deliveries"
-              ? Effect.gen(function* () {
-                  const request = effect.request;
-                  if (request.type !== "project-knowledge.scrub-deliveries") return;
-                  const afterId = yield* deliveryScrubber.scrubPage(request);
-                  if (afterId !== null) {
-                    yield* outbox.enqueue([
-                      deliveryScrubEffect({
-                        projectId: request.projectId,
-                        removalId: request.removalId,
-                        afterId,
-                      }),
-                    ]);
-                    yield* outbox.notifyAvailable();
-                  }
-                }).pipe(
-                  Effect.mapError(
-                    (cause) =>
-                      new OrchestrationEffectExecutionError({
-                        effectId: effect.id,
-                        effectType: effect.request.type,
-                        cause,
-                      }),
-                  ),
-                )
-              : effect.request.type === "conversation-summary.generate"
-                ? Effect.gen(function* () {
-                    const request = effect.request;
-                    if (request.type !== "conversation-summary.generate") return;
-                    const result = yield* conversationSummaries.summarizeThread({
-                      threadId: effect.threadId,
-                      runId: request.runId,
-                      retry: request.retry,
-                    });
-                    const stalled =
-                      result.summarizedWithModelKey === undefined
-                        ? []
-                        : yield* conversationSummaries.stalledThreads({
-                            modelKey: result.summarizedWithModelKey,
-                            limit: STALLED_SUMMARY_RETRIES_PER_SUCCESS,
-                          });
-                    const next = [
-                      ...(result.hasMore
-                        ? [
-                            conversationSummaryEffect({
-                              threadId: effect.threadId,
-                              runId: request.runId,
-                              pass: (request.pass ?? 0) + 1,
-                              ...(request.retry === undefined ? {} : { retry: request.retry }),
-                              ...(request.retryAt === undefined
-                                ? {}
-                                : { retryAt: request.retryAt }),
+          const execution =
+            effect.request.type === "plugin.task"
+              ? pluginTasks.execute(effect, workerId)
+              : (effect.request.type === "project-knowledge.scrub-deliveries"
+                  ? Effect.gen(function* () {
+                      const request = effect.request;
+                      if (request.type !== "project-knowledge.scrub-deliveries") return;
+                      const afterId = yield* deliveryScrubber.scrubPage(request);
+                      if (afterId !== null) {
+                        yield* outbox.enqueue([
+                          deliveryScrubEffect({
+                            projectId: request.projectId,
+                            removalId: request.removalId,
+                            afterId,
+                          }),
+                        ]);
+                        yield* outbox.notifyAvailable();
+                      }
+                    }).pipe(
+                      Effect.mapError(
+                        (cause) =>
+                          new OrchestrationEffectExecutionError({
+                            effectId: effect.id,
+                            effectType: effect.request.type,
+                            cause,
+                          }),
+                      ),
+                    )
+                  : effect.request.type === "conversation-summary.generate"
+                    ? Effect.gen(function* () {
+                        const request = effect.request;
+                        if (request.type !== "conversation-summary.generate") return;
+                        const result = yield* conversationSummaries.summarizeThread({
+                          threadId: effect.threadId,
+                          runId: request.runId,
+                          retry: request.retry,
+                        });
+                        const stalled =
+                          result.summarizedWithModelKey === undefined
+                            ? []
+                            : yield* conversationSummaries.stalledThreads({
+                                modelKey: result.summarizedWithModelKey,
+                                limit: STALLED_SUMMARY_RETRIES_PER_SUCCESS,
+                              });
+                        const next = [
+                          ...(result.hasMore
+                            ? [
+                                conversationSummaryEffect({
+                                  threadId: effect.threadId,
+                                  runId: request.runId,
+                                  pass: (request.pass ?? 0) + 1,
+                                  ...(request.retry === undefined ? {} : { retry: request.retry }),
+                                  ...(request.retryAt === undefined
+                                    ? {}
+                                    : { retryAt: request.retryAt }),
+                                }),
+                              ]
+                            : []),
+                          ...stalled
+                            .filter((thread) => thread.threadId !== effect.threadId)
+                            .map((thread) => conversationSummaryEffect(thread)),
+                        ];
+                        if (next.length > 0) {
+                          yield* outbox.enqueue(next);
+                          yield* outbox.notifyAvailable();
+                        }
+                      }).pipe(
+                        Effect.mapError(
+                          (cause) =>
+                            new OrchestrationEffectExecutionError({
+                              effectId: effect.id,
+                              effectType: effect.request.type,
+                              cause,
                             }),
-                          ]
-                        : []),
-                      ...stalled
-                        .filter((thread) => thread.threadId !== effect.threadId)
-                        .map((thread) => conversationSummaryEffect(thread)),
-                    ];
-                    if (next.length > 0) {
-                      yield* outbox.enqueue(next);
-                      yield* outbox.notifyAvailable();
-                    }
-                  }).pipe(
-                    Effect.mapError(
-                      (cause) =>
-                        new OrchestrationEffectExecutionError({
-                          effectId: effect.id,
-                          effectType: effect.request.type,
-                          cause,
-                        }),
-                    ),
-                  )
-                : executor.execute(effect, { willRetry: effect.attemptCount < maxAttempts })
-          ).pipe(boundExecution(effect), Effect.as("executed" as const));
-          const exit = yield* Effect.exit(Effect.raceFirst(execution, cancellation)).pipe(
-            Effect.ensuring(outbox.clearCancellation(effect.id)),
-          );
-          if (Exit.isSuccess(exit) && exit.value === "cancelled") {
+                        ),
+                      )
+                    : executor.execute(effect, { willRetry: effect.attemptCount < attemptLimit })
+                ).pipe(boundExecution(effect), Effect.as("executed" as const));
+          const raced = Effect.exit(Effect.raceFirst(execution, cancellation));
+          // A deferred plugin task may already have been reclaimed under the same effect ID.
+          const exit = yield* effect.request.type === "plugin.task"
+            ? raced
+            : raced.pipe(Effect.ensuring(outbox.clearCancellation(effect.id)));
+          if (Exit.isSuccess(exit) && (exit.value === "cancelled" || exit.value === "settled")) {
             return true;
           }
           if (Exit.isSuccess(exit)) {
             return yield* Effect.gen(function* () {
-              const completed = yield* outbox.succeed({ effectId: effect.id, workerId });
+              const completed = yield* outbox.succeed({
+                effectId: effect.id,
+                workerId,
+                attemptCount: effect.attemptCount,
+              });
               if (!completed) {
                 if (yield* wasCancelled(effect.id)) return true;
                 return yield* new OrchestrationEffectWorkerError({
@@ -1189,8 +1572,37 @@ export const layerWithOptions = (
             }).pipe(Effect.onError((cause) => recoverPostSuccessSettlement(effect, cause)));
           }
 
-          const error = Cause.pretty(exit.cause);
+          const policyWait =
+            effect.request.type === "delegated-tasks.stop"
+              ? effect.request.scope !== undefined && hasThreadPolicyFailure(exit.cause, "busy")
+              : hasThreadPolicyFailure(exit.cause);
+          if (policyWait) {
+            const deferred = yield* outbox
+              .deferFenced({
+                effectId: effect.id,
+                workerId,
+                attemptCount: effect.attemptCount,
+                delayMs: 30_000,
+                ...(effect.request.type === "provider-turn.start" ? { policyAdmission: true } : {}),
+              })
+              .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
+            if (deferred || (yield* wasCancelled(effect.id))) return true;
+            return yield* new OrchestrationEffectWorkerError({
+              operation: "defer-policy",
+              effectId: effect.id,
+              cause: "The worker no longer owns the effect lease.",
+            });
+          }
+
+          const error =
+            effect.request.type === "plugin.task"
+              ? "Plugin task execution failed."
+              : Cause.pretty(exit.cause);
           const nonRetryable = isNonRetryableProviderTurnControlFailure(effect.request.type, error);
+          const lostProcessTask =
+            effect.request.type === "plugin.task" &&
+            effect.request.policy.recovery === "process-bound" &&
+            !pluginTasks.isCurrent(effect);
           yield* Effect.logWarning("Orchestration effect execution failed", {
             effectId: effect.id,
             effectType: effect.request.type,
@@ -1200,19 +1612,23 @@ export const layerWithOptions = (
           });
           const updated = nonRetryable
             ? yield* outbox
-                .succeed({ effectId: effect.id, workerId })
+                .succeed({ effectId: effect.id, workerId, attemptCount: effect.attemptCount })
                 .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
-            : effect.attemptCount >= maxAttempts &&
+            : (lostProcessTask || effect.attemptCount >= attemptLimit) &&
                 (!ownsStartingRun(effect.request) || cannotSettleRun(exit.cause))
               ? yield* outbox
-                  .fail({ effectId: effect.id, workerId, error })
+                  .fail({ effectId: effect.id, workerId, attemptCount: effect.attemptCount, error })
                   .pipe(Effect.onError((cause) => terminalizeClaim(effect, cause)))
               : yield* outbox
                   .retry({
                     effectId: effect.id,
                     workerId,
+                    attemptCount: effect.attemptCount,
                     error,
-                    delayMs: Math.min(30_000, 100 * 2 ** Math.max(0, effect.attemptCount - 1)),
+                    delayMs:
+                      effect.request.type === "plugin.task"
+                        ? effect.request.policy.retryDelayMs
+                        : Math.min(30_000, 100 * 2 ** Math.max(0, effect.attemptCount - 1)),
                   })
                   .pipe(Effect.onError((cause) => requeueClaim(effect, cause)));
           if (!updated) {
@@ -1236,7 +1652,9 @@ export const layerWithOptions = (
       );
 
       return OrchestrationEffectWorkerV2.of({
-        awaitWork: outbox.awaitAvailable,
+        awaitWork: Effect.fn("OrchestrationEffectWorkerV2.awaitWork")((lane) =>
+          Effect.raceFirst(outbox.awaitAvailable(lane), pluginTasks.awaitAvailable),
+        ),
         runOnce,
         // Idle workers poll this; a span per poll would bury useful traces.
         runTurnOnce: Effect.fnUntraced(function* (limits?: ClaimLimits) {
@@ -1247,7 +1665,10 @@ export const layerWithOptions = (
         // Idle workers poll this; a span per poll would bury useful traces.
         nextClaimableAt: Effect.fnUntraced(
           function* (input) {
-            return yield* outbox.nextClaimableAt(input);
+            return yield* outbox.nextClaimableAt({
+              ...input,
+              pluginTasks: pluginTasks.available(),
+            });
           },
           Effect.mapError(
             (cause) =>
@@ -1268,6 +1689,21 @@ export const layerWithOptions = (
     }),
   );
 
+export const layerWithOptions = (options: OrchestrationEffectWorkerOptions = {}) =>
+  layerWorkerWithOptions(options).pipe(Layer.provide(layerWithoutPluginTasks));
+
+export const layerWithTasksAndOptions = (options: OrchestrationEffectWorkerOptions = {}) =>
+  layerWorkerWithOptions(options).pipe(Layer.provide(layerPluginTaskExecution));
+
+export const layerWithFeaturesAndOptions = (options: OrchestrationEffectWorkerOptions = {}) =>
+  Layer.unwrap(
+    Effect.map(GenerationPort.GenerationPort, (port) =>
+      layerWithTasksAndOptions(options).pipe(
+        Layer.provide(Layer.succeed(GenerationPort.GenerationPort, port)),
+      ),
+    ),
+  );
+export const layerWithFeatures = layerWithFeaturesAndOptions();
 export const layer = layerWithOptions();
 
 export interface OrchestrationEffectDaemonOptions {
@@ -1295,9 +1731,12 @@ export const runDaemonWithOptions = (options: OrchestrationEffectDaemonOptions =
       const livenessPollIntervalMs = Number.isFinite(requestedLivenessPollIntervalMs)
         ? Math.max(1, Math.floor(requestedLivenessPollIntervalMs))
         : DEFAULT_EFFECT_WORKER_LIVENESS_POLL_INTERVAL_MS;
-      // Title generation runs on the turn lane and can take minutes; leave at least one turn
-      // worker free for turn work.
-      const claimLimits = concurrency > 1 ? { maxRunningTitleGenerations: concurrency - 1 } : {};
+      // Title generation and maintenance-lane plugin tasks run on the turn lane and can take
+      // minutes; leave at least one turn worker free for turn work.
+      const claimLimits =
+        concurrency > 1
+          ? { maxRunningTitleGenerations: concurrency - 1, maxRunningMaintenance: concurrency - 1 }
+          : { maxRunningMaintenance: 1 };
       // Post-commit notifications are the low-latency path. `availableAt` is the
       // durable retry schedule, and the long liveness poll only recovers from a
       // missed in-process notification or work inserted by another process.

@@ -661,6 +661,41 @@ describe("handoff budget", () => {
 });
 
 describe("handoff delivery", () => {
+  it.effect(
+    "refuses to omit a durable transition summary when the next prompt has too little room",
+    () =>
+      Effect.gen(function* () {
+        const { history: _history, ...base } = handoff;
+        const transition = {
+          ...base,
+          summaryText: "Preserved context. ".repeat(100),
+          sessionTransition: {
+            pluginId: "example/summary",
+            contributorId: "summary",
+            releaseId: "v1",
+            sourceRevision: "core:1",
+            fromNativeThreadId: "native:before",
+          },
+        };
+        let writes = 0;
+        const input = {
+          handoffs: [transition],
+          providerThread,
+          alreadyDeliveredItemIds: new Set<string>(),
+          persist: () =>
+            Effect.sync(() => {
+              writes++;
+            }),
+        };
+        const rejected = yield* deliverContextHandoffs({ ...input, budget: 1_024 }).pipe(
+          Effect.result,
+        );
+        assert.equal(rejected._tag, "Failure");
+        assert.equal(writes, 0);
+        const delivered = yield* deliverContextHandoffs({ ...input, budget: 8_192 });
+        assert.include(delivered.context, transition.summaryText);
+      }),
+  );
   it.effect.each([true, false])(
     "reserves earlier summarized evidence in later budgets without native telemetry (inject=%s)",
     (native) =>

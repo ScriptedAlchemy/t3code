@@ -1,5 +1,15 @@
 import * as Fiber from "effect/Fiber";
 import { competingCliEnvironment } from "./provider/cliProxyEnvironment.ts";
+import {
+  BUILT_IN_PROVIDER_PLUGIN_ID,
+  type ProviderPluginRelease,
+  type ProviderPluginSelection,
+} from "@t3tools/plugin-api/release";
+import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
+import { ProviderDriverCatalog } from "./provider/ProviderDriverCatalog.ts";
+import { loadProviderPlugins } from "./plugins/providerPlugins.ts";
+import { reserveProviderOwnership } from "./plugins/providerOwnership.ts";
+import { restoreProviderSecretFields } from "./settingsSecrets.ts";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -12,12 +22,17 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   SecretProviderId,
+  SecretProviderKind,
+  ServerSettingsError,
   ServerSettings,
   ServerSettingsPatch,
   UsageLimitSourceConfig,
   UsageLimitSourceId,
-  type SettingsSecretValue,
+  makeProviderSettingsSchema,
+  secretSetting,
+  SettingsSecretValue,
   type SimlockDeviceHostConfig,
+  type ThreadPolicySelection,
 } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
 import { assert, it } from "@effect/vitest";
@@ -37,6 +52,7 @@ import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
 import { sourceControlHostSecretName } from "./sourceControl/sourceControlHostSecrets.ts";
 import * as ServerConfig from "./config.ts";
 import * as SqlitePersistence from "./persistence/Sqlite.ts";
+import * as SecretProviderCatalog from "./secrets/SecretProviderCatalog.ts";
 import { writeFileStringAtomically } from "@t3tools/shared/atomicWrite";
 import { redactConfiguredUrl } from "@t3tools/shared/httpObservability";
 import * as ServerSettingsModule from "./serverSettings.ts";
@@ -55,6 +71,7 @@ const decodePreHttpUsageLimitSources = Schema.decodeUnknownSync(
 const decodeServerSettings = Schema.decodeUnknownEffect(ServerSettings);
 const decodeServerSettingsJson = Schema.decodeUnknownEffect(Schema.fromJsonString(ServerSettings));
 const decodeServerSettingsPatch = Schema.decodeUnknownEffect(ServerSettingsPatch);
+const encodeServerSettingsError = Schema.encodeSync(ServerSettingsError);
 
 const layerServerSettings = (policy?: ManagedPolicyDocument) =>
   ServerSettingsModule.layer.pipe(
@@ -112,6 +129,56 @@ function strictSecretReferencePaths(
   }
   if (SchemaAST.isSuspend(ast)) return strictSecretReferencePaths(ast.thunk(), path, seen);
   return [];
+}
+
+const ContributedSettings = makeProviderSettingsSchema({
+  apiKey: SettingsSecretValue.pipe(
+    secretSetting,
+    Schema.withDecodingDefault(Effect.succeed("")),
+    Schema.annotateKey({ title: "API key" }),
+  ),
+});
+
+function contributedProviderFixture(kind: "cursor" | "contributedProvider") {
+  const driverKind = ProviderDriverKind.make(kind);
+  const pluginId = kind === "cursor" ? BUILT_IN_PROVIDER_PLUGIN_ID : "example/contributed";
+  const release: ProviderPluginRelease = {
+    format: 1,
+    pluginId,
+    releaseId: "contributed-v1",
+    ...providerHostCompatibility,
+    providers: [{ localId: kind, driverKind, driverOrder: 3 }],
+    artifacts: {
+      node: {
+        entry: "https://plugins.example.test/contributed/v1/mf-manifest.json",
+        expose: "./provider",
+      },
+      web: { entry: "/federation/contributed/v1/mf-manifest.json", expose: "./provider" },
+    },
+  };
+  const selection: ProviderPluginSelection = { format: 1, plugins: [{ enabled: true, release }] };
+  const remote = {
+    providerPlugin: {
+      pluginId,
+      releaseId: release.releaseId,
+      hostApiVersion: release.hostApiVersion,
+      target: "node",
+      providers: [
+        {
+          localId: kind,
+          driverKind,
+          driver: {
+            driverKind,
+            metadata: { displayName: "Contributed" },
+            configSchema: ContributedSettings,
+            defaultConfig: () => ({ apiKey: "" }),
+            create: () => Effect.die("A settings test never launches this driver."),
+          },
+        },
+      ],
+    },
+  };
+  return { driverKind, selection, remote };
 }
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings", (it) => {
@@ -546,6 +613,209 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettings())),
   );
 
+  it.effect("withholds private configuration when a vault validator fails", () => {
+    const privateToken = "synthetic-private-vault-token";
+    const kind = SecretProviderKind.make("one_password");
+    const catalog = SecretProviderCatalog.SecretProviderCatalog.defaultValue();
+    const [definition] = catalog.definitions.definitions;
+    const faultyDefinition = {
+      ...definition!,
+      configSchema: Schema.Struct({ account: Schema.String, privateToken: Schema.String }).check(
+        Schema.makeFilter((config) => {
+          throw new Error(config.privateToken);
+        }),
+      ),
+    };
+    return Effect.gen(function* () {
+      const { settingsPath } = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const initial = {
+        kind,
+        label: "Personal",
+        config: { account: "my", privateToken },
+      };
+      const id = SecretProviderId.make("personal");
+      yield* fs.writeFileString(
+        settingsPath,
+        JSON.stringify({ secretProviders: { [id]: initial } }),
+      );
+      const error = yield* service
+        .updateSettings({
+          secretProviders: { [id]: { ...initial, config: { account: "work" } } },
+        })
+        .pipe(Effect.flip);
+      assert.deepInclude(error, {
+        _tag: "ServerSettingsError",
+        operation: "write-secret-provider",
+      });
+      assert.notInclude(JSON.stringify(encodeServerSettingsError(error)), privateToken);
+      assert.deepStrictEqual((yield* service.getSettings).secretProviders[id], initial);
+    }).pipe(
+      Effect.provide(
+        layerServerSettings().pipe(
+          Layer.provide(
+            Layer.succeed(SecretProviderCatalog.SecretProviderCatalog, {
+              ...catalog,
+              definitions: { definitions: [faultyDefinition], find: () => faultyDefinition },
+            }),
+          ),
+        ),
+      ),
+    );
+  });
+
+  it.effect(
+    "edits public vault configuration without losing hidden fields or unavailable provider envelopes",
+    () =>
+      Effect.gen(function* () {
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const personal = SecretProviderId.make("personal");
+        const external = SecretProviderId.make("external");
+        yield* fs.writeFileString(
+          config.settingsPath,
+          JSON.stringify({
+            secretProviders: {
+              [personal]: {
+                kind: "one_password",
+                label: "Personal",
+                config: { account: "my", retainedHint: "private-metadata" },
+              },
+              [external]: {
+                kind: "future_vault",
+                label: "External",
+                config: { privateToken: "private-token" },
+              },
+            },
+          }),
+        );
+        const current = yield* service.getSettings;
+        const visible = ServerSettingsModule.redactServerSettingsForClient(current, {
+          secretReferences: true,
+        });
+        assert.deepStrictEqual(visible.secretProviders[personal]?.config, { account: "my" });
+        assert.isUndefined(visible.secretProviders[external]?.config);
+        yield* service.updateSettings({
+          secretProviders: {
+            [personal]: { ...current.secretProviders[personal]!, config: { account: "work" } },
+            [external]: visible.secretProviders[external]!,
+          },
+        });
+        const saved = yield* service.getSettings;
+        assert.deepStrictEqual(saved.secretProviders[personal]?.config, {
+          account: "work",
+          retainedHint: "private-metadata",
+        });
+        assert.deepStrictEqual(saved.secretProviders[external], current.secretProviders[external]);
+        const failed = yield* service
+          .updateSettings({
+            secretProviders: {
+              [personal]: {
+                ...saved.secretProviders[personal]!,
+                config: { account: "other", retainedHint: "overwrite" },
+              },
+            },
+          })
+          .pipe(Effect.result);
+        assert.equal(failed._tag, "Failure");
+        assert.deepStrictEqual(
+          (yield* service.getSettings).secretProviders[personal],
+          saved.secretProviders[personal],
+        );
+        const switched = yield* service
+          .updateSettings({
+            secretProviders: {
+              [personal]: visible.secretProviders[external]!,
+            },
+          })
+          .pipe(Effect.result);
+        assert.equal(switched._tag, "Failure");
+        const persisted = yield* decodeServerSettingsJson(
+          yield* fs.readFileString(config.settingsPath),
+        );
+        assert.deepStrictEqual(persisted.secretProviders, saved.secretProviders);
+      }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect("creates secret providers with ids that also name inherited object properties", () =>
+    Effect.gen(function* () {
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const ids = ["constructor", "toString", "valueOf"].map((id) => SecretProviderId.make(id));
+      const instances = Object.fromEntries(
+        ids.map((id) => [
+          id,
+          { kind: SecretProviderKind.make("one_password"), label: id, config: { account: "my" } },
+        ]),
+      );
+      yield* service.updateSettings(
+        yield* decodeServerSettingsPatch({ secretProviders: instances }),
+      );
+      const saved = yield* service.getSettings;
+      for (const id of ids) {
+        assert.isTrue(Object.hasOwn(saved.secretProviders, id));
+        assert.deepStrictEqual(saved.secretProviders[id], instances[id]);
+      }
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect(
+    "secret-use fences survive unrelated writes but never restore after relevant replacements",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const secretProviderId = SecretProviderId.make("approval-vault");
+        const providerInstanceId = ProviderInstanceId.make("codex");
+        const projectId = ProjectId.make("approval-project");
+        const selection = { secretProviderId, providerInstanceId, projectId };
+        const provider = {
+          kind: SecretProviderKind.make("one_password"),
+          label: "Personal",
+          config: { account: "one" },
+        };
+        yield* service.updateSettings({ secretProviders: { [secretProviderId]: provider } });
+        const original = yield* service.getSecretUseSnapshot(selection);
+        // Every write reloads and decodes the file, so this also exercises fresh object allocation.
+        yield* service.updateSettings({ enableAgentBrowserAccess: true });
+        const unrelated = yield* service.getSecretUseSnapshot(selection);
+        assert.equal(unrelated.revision, original.revision);
+        assert.notStrictEqual(unrelated.settings, original.settings);
+        yield* service.updateSettings({ secretProviders: { [secretProviderId]: provider } });
+        const replaced = yield* service.getSecretUseSnapshot(selection);
+        assert.notEqual(replaced.revision, original.revision);
+        for (const enabled of [false, true]) {
+          yield* service.updateSettings({
+            projectSettingsOverrides: {
+              [projectId]: {
+                providerInstances: { [providerInstanceId]: { enabled } },
+              },
+            },
+          });
+        }
+        const restored = yield* service.getSecretUseSnapshot(selection);
+        assert.notEqual(restored.revision, replaced.revision);
+        const instance = restored.settings.providerInstances[providerInstanceId];
+        yield* service.updateProviderInstance({
+          operation: "upsert",
+          instanceId: providerInstanceId,
+          instance: {
+            ...(instance ?? { driver: ProviderDriverKind.make("codex") }),
+            enabled: false,
+          },
+        });
+        yield* service.updateProviderInstance(
+          instance === undefined
+            ? { operation: "remove", instanceId: providerInstanceId }
+            : { operation: "upsert", instanceId: providerInstanceId, instance },
+        );
+        assert.notEqual(
+          (yield* service.getSecretUseSnapshot(selection)).revision,
+          restored.revision,
+        );
+      }).pipe(Effect.provide(layerServerSettings())),
+  );
+
   it.effect("saves through a symlinked settings file without replacing the link", () =>
     Effect.gen(function* () {
       const config = yield* ServerConfig.ServerConfig;
@@ -770,6 +1040,161 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
           ),
         );
       }),
+  );
+
+  it.effect("reads policy defaults after an external edit without waiting for the watcher", () =>
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const fs = yield* FileSystem.FileSystem;
+      const service = yield* ServerSettingsModule.ServerSettingsService;
+      const selection: ThreadPolicySelection = {
+        kind: { pluginId: "example/policy", localId: "review", contractVersion: "1" },
+        configVersion: 1,
+        config: { label: "Review" },
+      };
+      const read = service.getDefaultThreadPolicySelection(null);
+      assert.isNull((yield* service.getSettings).defaultThreadPolicySelection);
+      assert.isNull(yield* read);
+
+      yield* fs.writeFileString(config.settingsPath, '{"defaultThreadPolicySelection":');
+      const invalid = yield* read.pipe(Effect.result);
+      assert.equal(invalid._tag, "Failure");
+      if (invalid._tag === "Failure") assert.equal(invalid.failure.operation, "read-file");
+
+      yield* fs.writeFileString(
+        config.settingsPath,
+        JSON.stringify({ defaultThreadPolicySelection: selection }),
+      );
+      assert.deepEqual(yield* read, selection);
+    }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect.each(["persisted", "in-memory"] as const)(
+    "authorizes actual thread-policy default changes in %s settings",
+    (storage) => {
+      const program = Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const projectId = ProjectId.make("policy-default-auth");
+        const selection: ThreadPolicySelection = {
+          kind: { pluginId: "example/policy", localId: "review", contractVersion: "1" },
+          configVersion: 1,
+          config: { label: "Review", nested: { first: 1, second: 2 } },
+        };
+        yield* service.updateSettings(
+          {
+            defaultThreadPolicySelection: selection,
+            projectSettingsOverrides: {
+              [projectId]: { defaultThreadPolicySelection: null, defaultAutoPull: true },
+            },
+          },
+          { allowThreadPolicyDefaultChanges: true },
+        );
+        const unrelated = yield* service.updateSettings(
+          {
+            responseStreamingMode: "turn",
+            defaultThreadPolicySelection: {
+              ...selection,
+              config: { nested: { second: 2, first: 1 }, label: "Review" },
+            },
+            projectSettingsOverrides: {
+              [projectId]: { defaultThreadPolicySelection: null, defaultAutoPull: false },
+            },
+          },
+          { allowThreadPolicyDefaultChanges: false },
+        );
+        assert.equal(unrelated.responseStreamingMode, "turn");
+        assert.deepEqual(unrelated.projectSettingsOverrides[projectId], {
+          defaultThreadPolicySelection: null,
+          defaultAutoPull: false,
+        });
+        const stored =
+          storage === "persisted" ? yield* fs.readFileString(config.settingsPath) : undefined;
+        const forbidden: ReadonlyArray<ServerSettingsPatch> = [
+          { defaultThreadPolicySelection: null },
+          { defaultThreadPolicySelection: "distribution" },
+          { projectSettingsOverrides: { [projectId]: { defaultAutoPull: true } } },
+          { projectSettingsOverrides: { [projectId]: null } },
+          {
+            projectSettingsOverrides: {
+              [projectId]: { defaultThreadPolicySelection: selection },
+            },
+          },
+          {
+            projectSettingsOverrides: {
+              [projectId]: { defaultThreadPolicySelection: "distribution" },
+            },
+          },
+        ];
+        for (const patch of forbidden) {
+          const error = yield* service
+            .updateSettings(patch, { allowThreadPolicyDefaultChanges: false })
+            .pipe(Effect.flip);
+          assert.deepInclude(error, {
+            _tag: "ServerSettingsError",
+            operation: "write-thread-policy-default",
+          });
+          assert.deepEqual(yield* service.getSettings, unrelated);
+          if (storage === "persisted")
+            assert.equal(yield* fs.readFileString(config.settingsPath), stored);
+        }
+
+        const mutation = {
+          operation: "create" as const,
+          instanceId: ProviderInstanceId.make("codex_policy_defaults"),
+          instance: { driver: ProviderDriverKind.make("codex") },
+        };
+        const reset = { projectSettingsOverrides: { [projectId]: null } };
+        const blockedProvider = yield* service
+          .updateProviderInstance(mutation, reset, { allowThreadPolicyDefaultChanges: false })
+          .pipe(Effect.flip);
+        assert.deepInclude(blockedProvider, {
+          _tag: "ServerSettingsError",
+          operation: "write-thread-policy-default",
+        });
+        assert.deepEqual(yield* service.getSettings, unrelated);
+        if (storage === "persisted")
+          assert.equal(yield* fs.readFileString(config.settingsPath), stored);
+
+        const allowed = yield* service.updateProviderInstance(mutation, reset, {
+          allowThreadPolicyDefaultChanges: true,
+        });
+        assert.isUndefined(allowed.projectSettingsOverrides[projectId]);
+        assert.equal(
+          allowed.providerInstances[mutation.instanceId]?.driver,
+          mutation.instance.driver,
+        );
+        assert.deepEqual(allowed.defaultThreadPolicySelection, selection);
+        yield* service.updateSettings(
+          {
+            defaultThreadPolicySelection: "distribution",
+            projectSettingsOverrides: {
+              [projectId]: { defaultThreadPolicySelection: "distribution" },
+            },
+          },
+          { allowThreadPolicyDefaultChanges: true },
+        );
+        const distributionSettings = yield* service.getSettings;
+        assert.equal(distributionSettings.defaultThreadPolicySelection, "distribution");
+        assert.deepEqual(distributionSettings.projectSettingsOverrides[projectId], {
+          defaultThreadPolicySelection: "distribution",
+        });
+        const cleared = yield* service.updateSettings({ defaultThreadPolicySelection: null });
+        assert.isNull(cleared.defaultThreadPolicySelection);
+      });
+      return storage === "persisted"
+        ? program.pipe(Effect.provide(layerServerSettings()))
+        : program.pipe(
+            Effect.provide(
+              ServerSettingsModule.layerTest().pipe(
+                Layer.provideMerge(
+                  ServerConfig.layerTest(process.cwd(), { prefix: "t3code-policy-default-auth-" }),
+                ),
+              ),
+            ),
+          );
+    },
   );
 
   it.effect.each(["codex"])(
@@ -1228,6 +1653,137 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
         serverPassword: "legacy-password",
       });
     }).pipe(Effect.provide(layerServerSettings())),
+  );
+
+  it.effect.each([
+    { kind: "contributedProvider", available: true },
+    { kind: "contributedProvider", available: false },
+    { kind: "cursor", available: true },
+    { kind: "cursor", available: false },
+  ] as const)(
+    "retains a contributed credential on the server while redacting it (%j)",
+    ({ kind, available }) =>
+      Effect.gen(function* () {
+        const { driverKind, selection, remote } = contributedProviderFixture(kind);
+        const loaded = yield* loadProviderPlugins(selection, () => Promise.resolve(remote));
+        assert.isTrue(loaded.providerPlugins[0]?.available);
+
+        const catalog = available
+          ? loaded
+          : yield* loadProviderPlugins(selection, () =>
+              Promise.reject(new Error("artifact unavailable")),
+            );
+
+        yield* Effect.gen(function* () {
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+          const { settingsPath } = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const instance = ProviderInstanceId.make("contributed");
+          yield* fs.writeFileString(
+            settingsPath,
+            JSON.stringify({
+              providerInstances: {
+                [instance]: {
+                  driver: driverKind,
+                  config: { apiKey: "contributed-key" },
+                },
+              },
+            }),
+          );
+
+          const saved = yield* service.getSettings;
+          assert.propertyVal(
+            saved.providerInstances[instance]?.config,
+            "apiKey",
+            "contributed-key",
+          );
+          const client = ServerSettingsModule.redactServerSettingsForClient(saved, {
+            secretReferences: true,
+          });
+          assert.deepInclude(client.providerInstances[instance]?.config, {
+            apiKey: SECRET_REDACTED,
+          });
+          assert.notInclude(JSON.stringify(client), "contributed-key");
+          assert.notInclude(yield* fs.readFileString(settingsPath), "contributed-key");
+
+          const reloaded = yield* Effect.gen(function* () {
+            const fresh = yield* ServerSettingsModule.ServerSettingsService;
+            return yield* fresh.getSettings;
+          }).pipe(
+            Effect.provide(
+              Layer.fresh(ServerSettingsModule.layer).pipe(
+                Layer.provide(ManagedPolicy.layerTest()),
+              ),
+            ),
+          );
+          assert.propertyVal(
+            reloaded.providerInstances[instance]?.config,
+            "apiKey",
+            "contributed-key",
+          );
+        }).pipe(
+          Effect.provide(layerServerSettingsWithSecrets()),
+          Effect.provideService(ProviderDriverCatalog, catalog),
+        );
+      }),
+  );
+
+  it.effect(
+    "keeps a contributed driver's secret fields classified after a cold start without its artifact",
+    () => {
+      const config = ServerConfig.layerTest(process.cwd(), {
+        prefix: "t3code-cold-start-secrets-test-",
+      });
+      return Effect.gen(function* () {
+        const { driverKind, selection, remote } = contributedProviderFixture("contributedProvider");
+        // A previous run loaded the plugin and recorded what it owns, and which of its config
+        // fields are secrets, in the ledger.
+        const previous = yield* loadProviderPlugins(selection, () => Promise.resolve(remote));
+        yield* reserveProviderOwnership(selection, previous.owners);
+        const { stateDir } = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const ledger = yield* fs.readFileString(`${stateDir}/provider-plugin-owners.json`);
+        assert.deepInclude(JSON.parse(ledger), {
+          pluginId: "example/contributed",
+          localId: "contributedProvider",
+          driverKind,
+          secretFields: ["apiKey"],
+        });
+
+        // This run starts with the artifact unavailable; only the ledger survives. The catalog
+        // layer restores the ledger's classification before any settings are read or written.
+        const owners = yield* reserveProviderOwnership(selection);
+        restoreProviderSecretFields(owners);
+        const catalog = yield* loadProviderPlugins(selection, () =>
+          Promise.reject(new Error("artifact unavailable")),
+        );
+        assert.isFalse(catalog.providerPlugins[0]?.available);
+
+        yield* Effect.gen(function* () {
+          const service = yield* ServerSettingsModule.ServerSettingsService;
+          const { settingsPath } = yield* ServerConfig.ServerConfig;
+          const fs = yield* FileSystem.FileSystem;
+          const instance = ProviderInstanceId.make("cold-start");
+          const saved = yield* service.updateSettings({
+            providerInstances: {
+              [instance]: { driver: driverKind, config: { apiKey: "cold-start-key" } },
+            },
+          });
+          assert.propertyVal(saved.providerInstances[instance]?.config, "apiKey", "cold-start-key");
+          const stored = yield* fs.readFileString(settingsPath);
+          assert.notInclude(stored, "cold-start-key");
+          const client = ServerSettingsModule.redactServerSettingsForClient(saved, {
+            secretReferences: true,
+          });
+          assert.deepInclude(client.providerInstances[instance]?.config, {
+            apiKey: SECRET_REDACTED,
+          });
+        }).pipe(
+          Effect.provide(layerServerSettingsWithSecrets()),
+          Effect.provideService(ProviderDriverCatalog, catalog),
+        );
+      }).pipe(Effect.provide(config));
+    },
   );
 
   it.effect(
@@ -2238,6 +2794,11 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
   it.effect.each([
     { label: "malformed JSON", broken: '{"defaultAutoPull": tru' },
     { label: "invalid retention", broken: '{"usageHistoryRetentionDays": 0}' },
+    {
+      label: "invalid thread policy selection",
+      broken:
+        '{"defaultThreadPolicySelection":{"kind":{"pluginId":"example/policy","localId":"review","contractVersion":"1"},"configVersion":0,"config":{}}}',
+    },
   ])("leaves settings.json with $label untouched and disables destructive defaults", ({ broken }) =>
     Effect.gen(function* () {
       const serverConfig = yield* ServerConfig.ServerConfig;
@@ -2265,6 +2826,16 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
       assert.isFalse(settings.promptSuggestionsEnabled);
       assert.equal(settings.defaultRuntimeMode, "approval-required");
       assert.deepEqual(settings.projectSettingsOverrides, {});
+
+      const strict = yield* serverSettings.getDefaultThreadPolicySelection(null).pipe(Effect.flip);
+      assert.equal(strict.operation, "read-file");
+      assert.equal(strict.settingsPath, serverConfig.settingsPath);
+      assert.instanceOf(strict.cause, Error);
+      assert.isFalse(
+        yield* serverSettings.withSettingsSnapshot((snapshot) =>
+          Effect.succeed(snapshot.defaultAutoPull),
+        ),
+      );
 
       assert.equal(yield* fileSystem.readFileString(serverConfig.settingsPath), broken);
     }).pipe(Effect.provide(layerServerSettings())),
@@ -2931,8 +3502,13 @@ it.effect("publishes edits made before the restored settings watch is registered
       );
       yield* TestClock.adjust("1 second");
 
-      const published = yield* changes.pipe(Stream.runHead);
-      assert.equal(Option.getOrThrow(published).responseStreamingMode, "paragraph");
+      // Switching to the replaced directory revalidates once before the edit lands; the edit is
+      // what must be published, so wait for that value rather than the first change.
+      const published = yield* changes.pipe(
+        Stream.filter((settings) => settings.responseStreamingMode === "paragraph"),
+        Stream.runHead,
+      );
+      assert.isTrue(Option.isSome(published));
     }).pipe(Effect.provide(settingsLayer));
   }).pipe(Effect.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))),
 );

@@ -37,6 +37,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { tryOpenExternalUrl } from "../../lib/openExternalUrl";
 import { Button } from "../../components/ui/Button";
 import { Chip } from "../../components/ui/Chip";
+import { ThemedSwitch } from "../../components/ui/ThemedSwitch";
 
 const LOCK_SYMBOL: AppSymbolName = { ios: "lock", android: "lock" };
 const PRIVATE_SYMBOL: AppSymbolName = { ios: "checkmark.shield", android: "lock" };
@@ -54,6 +55,7 @@ export function SecretRequestCard(props: {
   if (display.kind === "pending") {
     return (
       <PendingSecretRequestForm
+        key={item.id}
         environmentId={props.environmentId}
         item={item}
         iconColor={props.iconColor}
@@ -63,9 +65,11 @@ export function SecretRequestCard(props: {
   const icon: AppSymbolName =
     display.kind === "pending-elsewhere"
       ? LOCK_SYMBOL
-      : display.outcome === "saved"
-        ? "checkmark"
-        : "minus";
+      : display.kind === "ended"
+        ? "clock"
+        : display.outcome === "saved"
+          ? "checkmark"
+          : "minus";
   return (
     <View className="mb-3 min-h-9 flex-row items-center gap-2 px-1">
       <SymbolView name={icon} size={13} tintColor={props.iconColor} type="monochrome" />
@@ -104,6 +108,7 @@ function PendingSecretRequestForm(props: {
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});
   const [reference, setReference] = useState("");
+  const [allowInteraction, setAllowInteraction] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Submit then a tap can both run before a re-render; this guard is synchronous.
@@ -134,19 +139,26 @@ function PendingSecretRequestForm(props: {
     }
   };
   const save = (typed: Readonly<Record<string, string>>) => {
-    if (source === null) {
+    if (sourceId !== null && !source?.available) return;
+    if (sourceId === null) {
       void send({ type: "save", values: typed });
-    } else if (secretRequestReference(source, reference) === undefined) {
+    } else if (source && secretRequestReference(source, reference) === undefined) {
       setError(source.invalidReferenceMessage);
-    } else {
-      void send({ type: "reference", source, reference });
+    } else if (source) {
+      void send({
+        type: "reference",
+        source,
+        reference,
+        allowInteraction: source.interactiveRead && allowInteraction,
+      });
     }
   };
   const canSave =
-    source === null
+    sourceId === null
       ? secretRequestAnswerInput(item, { type: "save", values }) !== null
-      : reference.trim().length > 0;
-  const link = secretRequestLink(item);
+      : source?.available === true && reference.trim().length > 0;
+  const browserUse = item.browserUse;
+  const link = browserUse === undefined ? secretRequestLink(item) : null;
 
   return (
     <View className="mb-3 gap-3 rounded-[20px] border border-border bg-card-alt p-4">
@@ -158,6 +170,26 @@ function PendingSecretRequestForm(props: {
           </Text>
         ) : null}
       </View>
+      {browserUse !== undefined ? (
+        <View className="gap-1.5">
+          <Text className="font-sans text-xs text-foreground-muted">{gt`Destination`}</Text>
+          <Text selectable className="font-mono text-sm text-foreground">
+            {browserUse.origin}
+          </Text>
+          <Text className="font-sans text-xs text-foreground-muted">{gt`Form destination`}</Text>
+          <Text selectable className="font-mono text-sm text-foreground">
+            {browserUse.formActionOrigin}
+          </Text>
+          <Text className="font-sans text-xs text-foreground-muted">{gt`Field`}</Text>
+          <Text selectable className="font-sans text-sm text-foreground">
+            {browserUse.fieldName}
+          </Text>
+          <Text className="font-sans text-xs text-foreground-muted">{gt`Browser host`}</Text>
+          <Text selectable className="font-mono text-sm text-foreground">
+            {browserUse.executionHostId}
+          </Text>
+        </View>
+      ) : null}
       {link !== null ? (
         <View className="gap-1.5">
           <Button
@@ -174,34 +206,40 @@ function PendingSecretRequestForm(props: {
           ) : null}
         </View>
       ) : null}
-      {sources.length > 0 ? (
+      {sources.length > 0 || sourceId !== null ? (
         <View className="flex-row flex-wrap gap-2">
           <Chip
             label={gt({ context: "noun, enter the secret value directly" })`Value`}
             size="small"
-            selected={source === null}
+            selected={sourceId === null}
             disabled={submitting}
             onPress={() => {
               setSourceId(null);
+              setAllowInteraction(false);
               setError(null);
             }}
           />
           {sources.map((candidate) => (
             <Chip
               key={candidate.id}
-              label={candidate.label}
+              label={
+                candidate.available
+                  ? candidate.label
+                  : gt`${{ label: candidate.label }} (unavailable)`
+              }
               size="small"
-              selected={candidate.id === source?.id}
-              disabled={submitting}
+              selected={candidate.id === sourceId}
+              disabled={submitting || !candidate.available}
               onPress={() => {
                 setSourceId(candidate.id);
+                setAllowInteraction(false);
                 setError(null);
               }}
             />
           ))}
         </View>
       ) : null}
-      {source === null ? (
+      {sourceId === null ? (
         inputs.map((input, index) => {
           const last = index === inputs.length - 1;
           const field = (
@@ -236,15 +274,16 @@ function PendingSecretRequestForm(props: {
         })
       ) : (
         <TextInput
-          key={source.id}
-          accessibilityLabel={gt`${{ label: item.label }} reference in ${{ source: source.label }}`}
-          placeholder={source.referencePlaceholder}
+          key={sourceId}
+          accessibilityLabel={gt`${{ label: item.label }} reference in ${{ source: source?.label ?? sourceId }}`}
+          placeholder={source?.referencePlaceholder}
           value={reference}
           onChangeText={(next) => {
             setReference(next);
+            setAllowInteraction(false);
             setError(null);
           }}
-          editable={!submitting}
+          editable={!submitting && source?.available === true}
           autoCorrect={false}
           autoCapitalize="none"
           autoComplete="off"
@@ -255,6 +294,19 @@ function PendingSecretRequestForm(props: {
           onSubmitEditing={() => save(values)}
         />
       )}
+      {source?.interactiveRead === true ? (
+        <View className="flex-row items-center justify-between gap-3">
+          <Text className="flex-1 font-sans text-sm text-foreground-muted">
+            {gt`Allow vault prompts on the connected server`}
+          </Text>
+          <ThemedSwitch
+            accessibilityLabel={gt`Allow vault prompts on the connected server`}
+            disabled={submitting || !source.available}
+            value={allowInteraction}
+            onValueChange={setAllowInteraction}
+          />
+        </View>
+      ) : null}
       {error !== null ? (
         <Text
           accessibilityRole="alert"
@@ -265,7 +317,7 @@ function PendingSecretRequestForm(props: {
         </Text>
       ) : null}
       <Button
-        label={gt`Save securely`}
+        label={browserUse === undefined ? gt`Save securely` : gt`Approve fill`}
         tone="primary"
         fullWidth
         disabled={submitting || !canSave}

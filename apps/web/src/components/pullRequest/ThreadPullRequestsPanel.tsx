@@ -1,3 +1,4 @@
+import { HostViewSurface } from "../plugins/HostViewSurface";
 import { useAtom, useAtomValue } from "@effect/atom-react";
 import { Atom } from "effect/reactivity";
 import {
@@ -770,169 +771,196 @@ function EnabledThreadPullRequestsPanel({ threadRef }: { threadRef: ScopedThread
 
   if (linkCount === 0 && allIssues.length === 0) {
     return (
-      <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
-        <PullRequestGlyph.link aria-hidden className="size-6 text-muted-foreground/60" />
-        <p className="text-sm font-medium">
-          <T>No linked pull requests</T>
-        </p>
-        <p className="max-w-60 text-xs text-muted-foreground">
-          <T>
-            Pull requests the agent opens from this thread land here. Link one yourself from a URL
-            or a number.
-          </T>
-        </p>
-        <Button size="sm" variant="outline" onClick={openLinkDialog}>
-          <PlusIcon className="size-3.5" />
-          <T>Link pull request</T>
-        </Button>
-      </div>
+      <HostViewSurface
+        surface="thread.linked-items"
+        scope={{ ...threadRef, projectId: thread?.projectId ?? null }}
+        data={{ items: [] }}
+      >
+        <div className="flex h-full flex-col items-center justify-center gap-2 p-6 text-center">
+          <PullRequestGlyph.link aria-hidden className="size-6 text-muted-foreground/60" />
+          <p className="text-sm font-medium">
+            <T>No linked pull requests</T>
+          </p>
+          <p className="max-w-60 text-xs text-muted-foreground">
+            <T>
+              Pull requests the agent opens from this thread land here. Link one yourself from a URL
+              or a number.
+            </T>
+          </p>
+          <Button size="sm" variant="outline" onClick={openLinkDialog}>
+            <PlusIcon className="size-3.5" />
+            <T>Link pull request</T>
+          </Button>
+        </div>
+      </HostViewSurface>
     );
   }
 
   return (
     <PullRequestSpeedModeContext value={speedMode}>
-      <div className="flex h-full min-h-0 flex-col">
-        <LinkedItemsControls
-          query={query}
-          sort={sort}
-          hiddenStatuses={hiddenStatuses}
-          showStatusFilter={linkCount > 0}
-          onSearch={search}
-          onSort={sortItems}
-          onToggleStatus={toggleStatus}
-        />
-        <p className="sr-only" role="status">
-          {gt`${plural(
-            {
-              count: visibleCount,
-            },
-            {
-              one: part`${{
+      <HostViewSurface
+        surface="thread.linked-items"
+        scope={{ ...threadRef, projectId: thread?.projectId ?? null }}
+        data={{
+          items: [
+            ...links.map((link) => ({
+              id: `${link.host}/${link.repository}#${link.number}`,
+              title: link.snapshot?.title ?? `${link.repository}#${link.number}`,
+              kind: "pull-request" as const,
+              url: link.url,
+            })),
+            ...allIssues.map((issue) => ({
+              id: `${issue.tracker}/${issue.host}/${issue.scope}/${issue.key}`,
+              title: issue.title,
+              kind: "issue" as const,
+              url: issue.url,
+            })),
+          ],
+        }}
+      >
+        <div className="flex h-full min-h-0 flex-col">
+          <LinkedItemsControls
+            query={query}
+            sort={sort}
+            hiddenStatuses={hiddenStatuses}
+            showStatusFilter={linkCount > 0}
+            onSearch={search}
+            onSort={sortItems}
+            onToggleStatus={toggleStatus}
+          />
+          <p className="sr-only" role="status">
+            {gt`${plural(
+              {
                 count: visibleCount,
-              }} linked item`,
-              other: part`${{
-                count: visibleCount,
-              }} linked items`,
-            },
-          )}. Sort order: ${{
-            sort: resolve(SORT_LABELS[sort]),
-          }}.`}
-        </p>
-        {/* Threads that run a stack or a sweep link hundreds of pull requests; only the rows in
-          view are mounted. */}
-        <LegendList<PullRequestListLine>
-          ref={listRef}
-          data={lines}
-          keyExtractor={lineKey}
-          extraData={rowInputs}
-          ListHeaderComponent={
-            issues.length > 0 ? (
-              <>
-                <section aria-label={gt`Linked issues`} className="flex flex-col">
-                  <h2 className="px-2 py-1 text-xs font-medium text-muted-foreground">
-                    <T>Issues</T>
-                  </h2>
-                  <ThreadDetailsIssueRows
-                    links={issues}
-                    threadRef={threadRef}
-                    compact={false}
-                    mountScope="linked-items"
-                    onUnlink={canUnlinkIssue ? handleUnlinkIssue : undefined}
-                  />
-                </section>
-                {lines.length > 0 ? (
-                  <h2 className="mt-2 border-t border-border/60 px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
-                    <T>Pull requests</T>
-                  </h2>
-                ) : null}
-              </>
-            ) : null
-          }
-          ListEmptyComponent={
-            visibleCount === 0 ? (
-              <div className="px-2 py-6 text-center text-sm text-muted-foreground">
-                <T>No matching linked items</T>
-              </div>
-            ) : null
-          }
-          renderItem={({ item: line }) => (
-            <LinkRow
-              line={line}
-              threadRef={threadRef}
-              reference={references.get(line.link) ?? null}
-              speedMode={speedMode}
-              onUnlink={handleUnlink}
-              onSetWatching={supportsWatch ? handleSetWatching : null}
-              onIntent={intendLink}
-              canStartWatch={canStartWatch}
-            />
-          )}
-          estimatedItemSize={44}
-          drawDistance={440}
-          className="min-h-0 flex-1 overscroll-contain p-1.5"
-        />
-        <footer className="flex items-center justify-between gap-1 border-t border-border/60 px-2 py-1.5 text-2xs text-muted-foreground">
-          {filtered ? (
-            <div className="flex min-w-0 flex-wrap items-center gap-1">
-              <span>
-                {gt`${{
-                  visible: visibleCount,
-                }} of ${{
-                  total: linkCount + allIssues.length,
-                }} linked`}
-              </span>
-              <Button size="xs" variant="ghost" onClick={clearFilters}>
-                <T>Clear filters</T>
-              </Button>
-            </div>
-          ) : (
-            <span>
-              {linkCount > 0
-                ? gt`${plural(
-                    {
-                      openCount,
-                    },
-                    {
-                      one: part`${{
-                        openCount,
-                      }} open`,
-                      other: part`${{
-                        openCount,
-                      }} open`,
-                    },
-                  )} · ${plural(
-                    {
-                      linkCount,
-                    },
-                    {
-                      one: part`${{
-                        linkCount,
-                      }} linked`,
-                      other: part`${{
-                        linkCount,
-                      }} linked`,
-                    },
-                  )}`
-                : null}
-              {lastSynced ? (
+              },
+              {
+                one: part`${{
+                  count: visibleCount,
+                }} linked item`,
+                other: part`${{
+                  count: visibleCount,
+                }} linked items`,
+              },
+            )}. Sort order: ${{
+              sort: resolve(SORT_LABELS[sort]),
+            }}.`}
+          </p>
+          {/* Threads that run a stack or a sweep link hundreds of pull requests; only the rows in
+            view are mounted. */}
+          <LegendList<PullRequestListLine>
+            ref={listRef}
+            data={lines}
+            keyExtractor={lineKey}
+            extraData={rowInputs}
+            ListHeaderComponent={
+              issues.length > 0 ? (
                 <>
-                  {" · "}
-                  <T context="followed by a relative time such as 5m ago or just now">
-                    synced{" "}
-                    <Var>
-                      <RelativeTime timestamp={lastSynced} />
-                    </Var>
-                  </T>
+                  <section aria-label={gt`Linked issues`} className="flex flex-col">
+                    <h2 className="px-2 py-1 text-xs font-medium text-muted-foreground">
+                      <T>Issues</T>
+                    </h2>
+                    <ThreadDetailsIssueRows
+                      links={issues}
+                      threadRef={threadRef}
+                      compact={false}
+                      mountScope="linked-items"
+                      onUnlink={canUnlinkIssue ? handleUnlinkIssue : undefined}
+                    />
+                  </section>
+                  {lines.length > 0 ? (
+                    <h2 className="mt-2 border-t border-border/60 px-3 pt-2 pb-1 text-xs font-medium text-muted-foreground">
+                      <T>Pull requests</T>
+                    </h2>
+                  ) : null}
                 </>
-              ) : null}
-            </span>
-          )}
-          <Button size="xs" variant="ghost" onClick={openLinkDialog}>
-            <PlusIcon className="size-3.5" />
-            <T context="verb, button">Link pull request</T>
-          </Button>
-        </footer>
-      </div>
+              ) : null
+            }
+            ListEmptyComponent={
+              visibleCount === 0 ? (
+                <div className="px-2 py-6 text-center text-sm text-muted-foreground">
+                  <T>No matching linked items</T>
+                </div>
+              ) : null
+            }
+            renderItem={({ item: line }) => (
+              <LinkRow
+                line={line}
+                threadRef={threadRef}
+                reference={references.get(line.link) ?? null}
+                speedMode={speedMode}
+                onUnlink={handleUnlink}
+                onSetWatching={supportsWatch ? handleSetWatching : null}
+                onIntent={intendLink}
+                canStartWatch={canStartWatch}
+              />
+            )}
+            estimatedItemSize={44}
+            drawDistance={440}
+            className="min-h-0 flex-1 overscroll-contain p-1.5"
+          />
+          <footer className="flex items-center justify-between gap-1 border-t border-border/60 px-2 py-1.5 text-2xs text-muted-foreground">
+            {filtered ? (
+              <div className="flex min-w-0 flex-wrap items-center gap-1">
+                <span>
+                  {gt`${{
+                    visible: visibleCount,
+                  }} of ${{
+                    total: linkCount + allIssues.length,
+                  }} linked`}
+                </span>
+                <Button size="xs" variant="ghost" onClick={clearFilters}>
+                  <T>Clear filters</T>
+                </Button>
+              </div>
+            ) : (
+              <span>
+                {linkCount > 0
+                  ? gt`${plural(
+                      {
+                        openCount,
+                      },
+                      {
+                        one: part`${{
+                          openCount,
+                        }} open`,
+                        other: part`${{
+                          openCount,
+                        }} open`,
+                      },
+                    )} · ${plural(
+                      {
+                        linkCount,
+                      },
+                      {
+                        one: part`${{
+                          linkCount,
+                        }} linked`,
+                        other: part`${{
+                          linkCount,
+                        }} linked`,
+                      },
+                    )}`
+                  : null}
+                {lastSynced ? (
+                  <>
+                    {" · "}
+                    <T context="followed by a relative time such as 5m ago or just now">
+                      synced{" "}
+                      <Var>
+                        <RelativeTime timestamp={lastSynced} />
+                      </Var>
+                    </T>
+                  </>
+                ) : null}
+              </span>
+            )}
+            <Button size="xs" variant="ghost" onClick={openLinkDialog}>
+              <PlusIcon className="size-3.5" />
+              <T context="verb, button">Link pull request</T>
+            </Button>
+          </footer>
+        </div>
+      </HostViewSurface>
     </PullRequestSpeedModeContext>
   );
 }

@@ -1,0 +1,1 @@
+export { nativePlugin } from "./native";

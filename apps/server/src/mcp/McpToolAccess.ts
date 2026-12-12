@@ -231,13 +231,15 @@ export const writes = <P, A, E, R>(
 export const writesOwnerWork = <P, A, E, R>(
   what: string,
   handle: (params: P) => Effect.Effect<A, E, R>,
+  threads?: (params: P) => ReadonlyArray<ThreadId | undefined>,
 ) => {
   const check = orchestratingCaller.pipe(
     Effect.tap((caller) => assertNotLinked(caller, what)),
     Effect.tap((caller) => assertBroadestAccess(caller, what)),
   );
+  const checked = threads === undefined ? handle : checkedHandler(writesThreads(threads, handle));
   return declare(
-    (params: P) => check.pipe(Effect.flatMap(() => handle(params))),
+    (params: P) => check.pipe(Effect.flatMap(() => checked(params))),
     () => check,
   );
 };
@@ -273,7 +275,7 @@ export const writesThreads = <P, A, E, R>(
             yield* assertSameLink(caller, target);
           }
         }
-        // Modes can rise after this check; the orchestrator rechecks under lock and records refusal before handlers wrap errors.
+        // Modes can rise after preflight; command committers recheck under their write lock before handlers wrap errors.
         const refused = yield* Ref.make<DispatchModeRefusal | undefined>(undefined);
         return yield* handle(params).pipe(
           Effect.provideService(DispatchModeLimit, { ...caller.limits, refused }),

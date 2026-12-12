@@ -1,3 +1,4 @@
+import { usageProviderColor } from "@t3tools/shared/usageProviders";
 import type { DailyTotals } from "@t3tools/shared/usageMerge";
 import { useMemo } from "react";
 
@@ -31,7 +32,7 @@ export function UsageDailyChart(props: UsageDailyChartProps) {
         segments: bucket.values.map((entry) => ({
           provider: entry.provider,
           value: entry.value,
-          color: colors[entry.provider],
+          color: usageProviderColor(entry.provider, colors),
         })),
       })),
     );

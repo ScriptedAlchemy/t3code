@@ -267,8 +267,9 @@ describe("DesktopBrowserHost", () => {
       const host = yield* makeDrawnHost;
       host.attach(key, makeDebuggee().tab);
 
-      expect(yield* takeEvents(host, 1)).toEqual([{ type: "attached", ...key }]);
-      expect(yield* takeEvents(host, 1)).toEqual([{ type: "attached", ...key }]);
+      const first = yield* takeEvents(host, 1);
+      expect(first).toEqual([{ type: "attached", ...key, attachmentId: expect.any(String) }]);
+      expect(yield* takeEvents(host, 1)).toEqual(first);
     }),
   );
 
@@ -286,8 +287,8 @@ describe("DesktopBrowserHost", () => {
       loading.domReady();
 
       expect(yield* Fiber.join(reader)).toEqual([
-        { type: "attached", ...other },
-        { type: "attached", ...key },
+        { type: "attached", ...other, attachmentId: expect.any(String) },
+        { type: "attached", ...key, attachmentId: expect.any(String) },
         { type: "shown", ...key, shown: true },
       ]);
     }),
@@ -305,11 +306,70 @@ describe("DesktopBrowserHost", () => {
       host.attach(key, makeDebuggee().tab);
 
       expect(yield* Fiber.join(reader)).toEqual([
-        { type: "attached", ...key },
+        { type: "attached", ...key, attachmentId: expect.any(String) },
         { type: "shown", ...key, shown: true },
         { type: "detached", ...key },
-        { type: "attached", ...key },
+        { type: "attached", ...key, attachmentId: expect.any(String) },
         { type: "shown", ...key, shown: true },
+      ]);
+    }),
+  );
+
+  it.effect("refuses a delayed fill for a replaced guest and returns only the native outcome", () =>
+    Effect.gen(function* () {
+      const host = yield* makeDrawnHost;
+      host.attach(key, makeDebuggee().tab);
+      const [previous] = yield* takeEvents(host, 1);
+      if (previous?.type !== "attached") throw new Error("Missing previous guest");
+      const native = makeDebuggee({
+        answer: (method) =>
+          method === "Runtime.callFunctionOn"
+            ? { result: { value: true }, discarded: "synthetic-password" }
+            : undefined,
+      });
+      host.attach(key, native.tab);
+      const [current] = yield* takeEvents(host, 1);
+      if (current?.type !== "attached") throw new Error("Missing replacement guest");
+      expect(current.attachmentId).not.toBe(previous.attachmentId);
+      const reader = yield* takeEvents(host, 3).pipe(Effect.forkScoped);
+      yield* Effect.yieldNow;
+      yield* host.handleCommandLine(
+        encodeJson({
+          type: "cdp",
+          ...key,
+          message: "{}",
+        }),
+      );
+      const fill = (requestId: string, attachmentId: string | undefined) =>
+        host.handleCommandLine(
+          encodeJson({
+            type: "credentialFill",
+            ...key,
+            requestId,
+            attachmentId,
+            objectId: "isolated-world-field",
+            deadline: Number.MAX_SAFE_INTEGER,
+            value: "synthetic-password",
+          }),
+        );
+      yield* fill("old", previous.attachmentId);
+      yield* fill("new", current.attachmentId);
+      expect(yield* Fiber.join(reader)).toEqual([
+        current,
+        {
+          type: "credentialFillResult",
+          ...key,
+          requestId: "old",
+          attachmentId: previous.attachmentId,
+          outcome: "refused",
+        },
+        {
+          type: "credentialFillResult",
+          ...key,
+          requestId: "new",
+          attachmentId: current.attachmentId,
+          outcome: "filled",
+        },
       ]);
     }),
   );

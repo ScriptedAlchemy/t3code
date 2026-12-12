@@ -128,6 +128,7 @@ function shouldPublishAgentAwarenessEvent(
     case "thread.interaction-mode-updated":
     case "run.background-work-cancelled":
     case "run.output-submitted":
+    case "run.policy-released":
     case "run-attempt.created":
     case "run-attempt.updated":
     case "node.updated":
@@ -141,6 +142,7 @@ function shouldPublishAgentAwarenessEvent(
         (turnItemUpdateCanEndBackgroundWork(event.payload) ||
           turnItemCanChangeUserWait(event.payload))
       );
+    case "thread.policy-bound":
     case "message.updated":
     case "plan.updated":
     case "checkpoint-scope.created":

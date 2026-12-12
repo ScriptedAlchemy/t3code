@@ -1,5 +1,10 @@
 import {
   BrowserNavigationTarget,
+  BrowserCredentialBinding,
+  BrowserCredentialError,
+  BrowserCredentialPrepareInput,
+  BrowserCredentialFillInput,
+  BrowserCredentialReceipt,
   OrchestratorMcpFailure,
   ToolActivityIcon,
   PreviewAutomationActInput,
@@ -20,6 +25,7 @@ import {
   PreviewAutomationStatus,
   PreviewAutomationTabTargetInput,
   PreviewAutomationWaitForInput,
+  PreviewTabId,
 } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import * as FileSystem from "effect/FileSystem";
@@ -38,7 +44,22 @@ const dependencies = [
 
 const PreviewToolFailure = Schema.Union([PreviewAutomationError, OrchestratorMcpFailure]);
 
-const presentationFields = { toolIcon: Schema.optional(ToolActivityIcon) };
+const presentationFields = {
+  toolIcon: Schema.optional(ToolActivityIcon),
+  activityTargets: Schema.optional(
+    Schema.Array(
+      Schema.Struct({
+        kind: Schema.Literal("preview"),
+        tabId: PreviewTabId.check(Schema.isMaxLength(256)),
+      }),
+    ).check(Schema.isMaxLength(16)),
+  ),
+};
+
+const PreviewStatusResult = Schema.Struct({
+  ...PreviewAutomationStatus.fields,
+  ...presentationFields,
+});
 
 const PreviewActionResult = Schema.Struct(presentationFields);
 
@@ -61,7 +82,7 @@ const PreviewStatusTool = Tool.make("preview_status", {
   description:
     "Report tab state: owner, dialog, URL, title, loading and viewport. No tab (`tabId:null`): try `preview_open`. `tabs`: thread tabs; `profiles`: logins. Read any tab; act on yours or unclaimed tabs without human control.",
   parameters: PreviewAutomationTabTargetInput,
-  success: PreviewAutomationStatus,
+  success: PreviewStatusResult,
   failure: PreviewToolFailure,
   dependencies,
 })
@@ -82,7 +103,7 @@ const PreviewOpenTool = browserTool(
       (fields) => ({ ...fields, target: Schema.optional(EnvironmentPortTarget) }),
       { unsafePreserveChecks: true },
     ),
-    success: PreviewAutomationStatus,
+    success: PreviewStatusResult,
     failure: PreviewToolFailure,
     dependencies,
   })
@@ -95,7 +116,7 @@ const PreviewDialogTool = browserTool(
     description:
       "Answer `preview_status` dialogs with `promptText` for prompts. HTTP sign-in is user-only. Dismiss it with its `authChallengeId`.",
     parameters: PreviewAutomationDialogInput,
-    success: PreviewAutomationStatus,
+    success: PreviewStatusResult,
     failure: PreviewToolFailure,
     dependencies,
   }).annotate(Tool.Title, "Resolve browser dialog"),
@@ -106,7 +127,7 @@ const PreviewNavigateTool = safeBrowserTool(
     description:
       "Navigate the chosen tab. Pass `url` for a website, or `target:{kind:'environment-port',port}` for a dev server. Exactly one of `url` and `target`.",
     parameters: PreviewAutomationNavigateInput,
-    success: PreviewAutomationStatus,
+    success: PreviewStatusResult,
     failure: PreviewToolFailure,
     dependencies,
   }).annotate(Tool.Title, "Navigate browser preview"),
@@ -159,7 +180,10 @@ export const PreviewSnapshotTool = safeBrowserTool(
         }),
       ),
     }),
-    success: Schema.Union([PreviewAutomationSnapshot, PreviewAutomationSnapshotMetadata]),
+    success: Schema.Union([
+      Schema.Struct({ ...PreviewAutomationSnapshot.fields, ...presentationFields }),
+      Schema.Struct({ ...PreviewAutomationSnapshotMetadata.fields, ...presentationFields }),
+    ]),
     failure: PreviewToolFailure,
     dependencies,
   }).annotate(Tool.Title, "Inspect browser page"),
@@ -234,7 +258,31 @@ const PreviewRecordingStopTool = safeBrowserTool(
   }).annotate(Tool.Title, "Stop browser recording"),
 );
 
+const PreviewPrepareCredentialTool = safeBrowserTool(
+  Tool.make("preview_prepare_credential", {
+    description:
+      "Capture an exact input in your browser tab. Pass useId to request_secret as browserUseId, then its secretRef to preview_fill_credential. Unsupported browsers refuse capture.",
+    parameters: BrowserCredentialPrepareInput,
+    success: BrowserCredentialBinding,
+    failure: Schema.Union([PreviewToolFailure, BrowserCredentialError]),
+    dependencies,
+  }).annotate(Tool.Title, "Capture browser credential destination"),
+);
+
+const PreviewFillCredentialTool = browserTool(
+  Tool.make("preview_fill_credential", {
+    description:
+      "Fill the captured field once using its approved secretRef. Never submits. A repeated call returns its receipt without another fill; uncertain means inspect the page without retrying the secret.",
+    parameters: BrowserCredentialFillInput,
+    success: BrowserCredentialReceipt,
+    failure: Schema.Union([PreviewToolFailure, BrowserCredentialError]),
+    dependencies,
+  }).annotate(Tool.Title, "Fill approved browser credential"),
+);
+
 export const PreviewToolkit = Toolkit.make(
+  PreviewPrepareCredentialTool,
+  PreviewFillCredentialTool,
   PreviewDialogTool,
   PreviewStatusTool,
   PreviewOpenTool,
@@ -250,6 +298,8 @@ export const PreviewToolkit = Toolkit.make(
 );
 
 export const PreviewStandardToolkit = Toolkit.make(
+  PreviewPrepareCredentialTool,
+  PreviewFillCredentialTool,
   PreviewDialogTool,
   PreviewStatusTool,
   PreviewOpenTool,

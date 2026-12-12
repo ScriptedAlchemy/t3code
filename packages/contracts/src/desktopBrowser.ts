@@ -7,11 +7,24 @@ const TabKey = {
   tabId: TrimmedNonEmptyString,
 };
 
+const CredentialFillOutcome = Schema.Literals(["filled", "refused", "uncertain"]);
+
 export const DesktopBrowserEvent = Schema.Union([
-  Schema.Struct({ type: Schema.Literal("attached"), ...TabKey }),
+  Schema.Struct({
+    type: Schema.Literal("attached"),
+    ...TabKey,
+    attachmentId: Schema.optionalKey(Schema.String),
+  }),
   /** Its `<webview>` went away: closed, crashed, swapped, or devtools took the debugger. */
   Schema.Struct({ type: Schema.Literal("detached"), ...TabKey }),
   Schema.Struct({ type: Schema.Literal("cdp"), ...TabKey, message: Schema.String }),
+  Schema.Struct({
+    type: Schema.Literal("credentialFillResult"),
+    ...TabKey,
+    attachmentId: Schema.String,
+    requestId: Schema.String,
+    outcome: CredentialFillOutcome,
+  }),
   /**
    * The tab's page failed to load. The desktop starts a tab's first load before
    * the server connects, so the server cannot always observe the failure itself.
@@ -30,6 +43,17 @@ export type DesktopBrowserEvent = typeof DesktopBrowserEvent.Type;
 
 export const DesktopBrowserCommand = Schema.Union([
   Schema.Struct({ type: Schema.Literal("cdp"), ...TabKey, message: Schema.String }),
+  // Private bootstrap pipe only. Never send credentials through the Playwright CDP relay,
+  // where protocol debugging can log arguments.
+  Schema.Struct({
+    type: Schema.Literal("credentialFill"),
+    ...TabKey,
+    attachmentId: Schema.String,
+    requestId: Schema.String,
+    objectId: Schema.String,
+    deadline: Schema.Int,
+    value: Schema.RedactedFromValue(Schema.String),
+  }),
   Schema.Struct({ type: Schema.Literal("release"), ...TabKey }),
   Schema.Struct({
     type: Schema.Literal("pointer"),

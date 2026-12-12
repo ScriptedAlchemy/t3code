@@ -1,3 +1,5 @@
+import { it as effectIt } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 import {
   chromium,
   type Browser,
@@ -18,6 +20,7 @@ import {
 
 import * as NodeVM from "node:vm";
 
+import * as ServerBrowserCredentialTarget from "./ServerBrowserCredentialTarget.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
 import { SessionControl } from "./SessionControl.ts";
 
@@ -152,6 +155,26 @@ describe("server browser element refs", () => {
       networkEntries: [],
       actionTimeline: [],
     });
+  const captureCredential = async (field: string) => {
+    await page.route("**/*", (route) => route.fulfill({ contentType: "text/html", body: field }));
+    await page.goto("https://credential-fixture.invalid/");
+    return ServerBrowserCredentialTarget.capture({
+      cdp,
+      selector: "#credential",
+      identity: {
+        adapterId: "server-browser",
+        executionHostId: "test-host",
+        browserSessionId: "test-session",
+        sessionGeneration: 1,
+        profileId: "test-profile",
+        tabId: "test-tab",
+        tabIncarnation: "test-incarnation",
+      },
+      isCurrent: () => true,
+      enqueue: (operation) => operation(),
+      onInvalidation: () => () => {},
+    });
+  };
   const locators = (tree: unknown) => {
     expect(typeof tree).toBe("string");
     return Array.from(
@@ -299,6 +322,78 @@ describe("server browser element refs", () => {
     await ServerBrowserPage.type(page, { locator: locators(line)[0]!, text: "next", clear: true });
     expect(await page.locator("#pw").inputValue()).toBe("next");
   });
+
+  for (const [attributes, type] of [
+    ['type="password"', "password"],
+    ['type="text" style="-webkit-text-security: disc"', "text"],
+    ['type="email" style="-webkit-text-security: square"', "email"],
+    ['type="text"', null],
+    ['type="email" style="-webkit-text-security: none"', null],
+  ] as const) {
+    effectIt.live(`only fills inputs whose values the browser masks (${attributes})`, () =>
+      Effect.gen(function* () {
+        const field = page.locator("#credential");
+        const capture = yield* Effect.promise(() =>
+          captureCredential(`<input aria-label="Code" id="credential" ${attributes}>`),
+        );
+        if (type === null) {
+          const result = yield* Effect.result(capture);
+          expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "unsupported" } });
+          expect(yield* Effect.promise(() => field.inputValue())).toBe("");
+          return;
+        }
+        const value = "synthetic@example.invalid";
+        const approve = vi.fn();
+        const target = yield* capture;
+        expect(target.identity.fieldType).toBe(type);
+        expect(yield* target.fill(value, Effect.sync(approve))).toBe("filled");
+        expect(approve).toHaveBeenCalledOnce();
+        expect(yield* Effect.promise(() => field.inputValue())).toBe(value);
+        const snapshot = yield* Effect.promise(() =>
+          ServerBrowserPage.snapshotMetadata({
+            page,
+            cdp,
+            renderScale: 1,
+            consoleEntries: [],
+            networkEntries: [],
+            actionTimeline: [],
+          }),
+        );
+        expect(snapshot.accessibilityTree).toMatch(/textbox "Code" [^\n]*: •+$/m);
+        expect(snapshot.accessibilityTree).not.toContain(value);
+      }).pipe(Effect.scoped),
+    );
+  }
+
+  effectIt.live(
+    "refuses an approved fill if the field loses its mask before the native write",
+    () =>
+      Effect.gen(function* () {
+        const send = cdp.send.bind(cdp);
+        using _send = vi.spyOn(cdp, "send").mockImplementation(async (method, params) => {
+          if (
+            method === "Runtime.callFunctionOn" &&
+            params !== undefined &&
+            "functionDeclaration" in params &&
+            params.functionDeclaration === "function (value) { return this.fill(value); }"
+          ) {
+            await page.addStyleTag({ content: "#credential { -webkit-text-security: none }" });
+          }
+          return send(method, params);
+        });
+        const capture = yield* Effect.promise(() =>
+          captureCredential(
+            '<style>input { -webkit-text-security: disc }</style><input id="credential">',
+          ),
+        );
+        const target = yield* capture;
+        const approve = vi.fn();
+        const result = yield* target.fill("synthetic-value", Effect.sync(approve));
+        expect(approve).toHaveBeenCalledOnce();
+        expect(result).toBe("refused");
+        expect(yield* Effect.promise(() => page.locator("#credential").inputValue())).toBe("");
+      }).pipe(Effect.scoped),
+  );
 
   it("shows a data: link or blocked data: navigation by media type only", async () => {
     // Chromium keeps raw spaces and quotes in both, so a payload can't be cut at either.

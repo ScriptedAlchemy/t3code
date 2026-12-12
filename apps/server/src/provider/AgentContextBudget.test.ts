@@ -39,6 +39,7 @@ import { ThreadImportService } from "../orchestration-v2/ThreadImportService.ts"
 import { ThreadManagementService } from "../orchestration-v2/ThreadManagementService.ts";
 import { ThreadSearch } from "../orchestration-v2/ThreadSearch.ts";
 import { ToolSearch } from "../orchestration-v2/ToolSearch.ts";
+import * as DomainCommit from "../plugins/DomainCommit.ts";
 import { PeerForwarding } from "../peer/PeerForwarding.ts";
 import { PeerLinkRequests } from "../peer/PeerLinkRequests.ts";
 import { PeerLinks } from "../peer/PeerLinks.ts";
@@ -88,6 +89,7 @@ const toolHandlerServices = Layer.mergeAll(
   Layer.mock(AssetSigner)({}),
   Layer.mock(DeviceService)({}),
   Layer.mock(DocumentText)({}),
+  Layer.mock(DomainCommit.DomainCommit)({}),
   Layer.mock(EnvironmentThemeService)({}),
   Layer.mock(GitManager)({}),
   Layer.mock(GitVcsDriver)({}),

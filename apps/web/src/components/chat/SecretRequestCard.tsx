@@ -30,6 +30,7 @@ import { T, useGT, useMessages } from "gt-react";
 import {
   ArrowUpRightIcon,
   CheckIcon,
+  ClockIcon,
   EyeIcon,
   EyeOffIcon,
   KeyRoundIcon,
@@ -44,6 +45,7 @@ import { serverEnvironment } from "../../state/server";
 import { useEnvironmentScope } from "../../state/session";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Button } from "../ui/button";
+import { Checkbox } from "../ui/checkbox";
 import { InputGroup, InputGroupAddon, InputGroupInput } from "../ui/input-group";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SecretSourceSelect } from "../settings/SecretSourceInput";
@@ -57,13 +59,19 @@ export function SecretRequestCard(props: {
   const { item } = props;
   const messages = useMessages();
   const display = secretRequestDisplay(item, props.visibility, messages);
-  if (display.kind === "answered" || display.kind === "pending-elsewhere") {
+  if (
+    display.kind === "answered" ||
+    display.kind === "pending-elsewhere" ||
+    display.kind === "ended"
+  ) {
     const Icon =
       display.kind === "pending-elsewhere"
         ? LockIcon
-        : display.outcome === "saved"
-          ? CheckIcon
-          : MinusIcon;
+        : display.kind === "ended"
+          ? ClockIcon
+          : display.outcome === "saved"
+            ? CheckIcon
+            : MinusIcon;
     return (
       <WorkLogRow
         data-v2-item-type={item.type}
@@ -77,7 +85,7 @@ export function SecretRequestCard(props: {
       />
     );
   }
-  return <PendingSecretRequestForm environmentId={props.environmentId} item={item} />;
+  return <PendingSecretRequestForm key={item.id} environmentId={props.environmentId} item={item} />;
 }
 
 const NO_SOURCES: ReadonlyArray<SecretRequestSource> = [];
@@ -128,6 +136,7 @@ function PendingSecretRequestForm(props: {
   const formId = useId();
   const errorId = useId();
   const privacyId = useId();
+  const interactionId = useId();
   const answer = useAtomCommand(serverEnvironment.answerSecretRequest, {
     label: "answer secret request",
     // The failure cause holds the request; keep it out of the console.
@@ -142,6 +151,7 @@ function PendingSecretRequestForm(props: {
   const source = sources.find((candidate) => candidate.id === sourceId) ?? null;
   const [values, setValues] = useState<Readonly<Record<string, string>>>({});
   const [reference, setReference] = useState("");
+  const [allowInteraction, setAllowInteraction] = useState(false);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   // Enter and click can both submit before a render.
@@ -150,9 +160,9 @@ function PendingSecretRequestForm(props: {
   const inputId = (index: number) => `${formId}-${index}`;
   const describedBy = error !== null ? `${privacyId} ${errorId}` : privacyId;
   const canSave =
-    source === null
+    sourceId === null
       ? secretRequestAnswerInput(item, { type: "save", values }) !== null
-      : reference.trim().length > 0;
+      : source?.available === true && reference.trim().length > 0;
 
   const send = async (reply: SecretRequestReply) => {
     const input = secretRequestAnswerInput(item, reply);
@@ -184,16 +194,26 @@ function PendingSecretRequestForm(props: {
 
   const onSubmit = (event: FormEvent<HTMLFormElement>) => {
     event.preventDefault();
-    if (source === null) {
+    if (sourceId !== null && !source?.available) return;
+    if (sourceId === null) {
       void send({ type: "save", values });
-    } else if (secretRequestReference(source, reference) === undefined) {
+    } else if (source && secretRequestReference(source, reference) === undefined) {
       setError(source.invalidReferenceMessage);
-    } else {
-      void send({ type: "reference", source, reference });
+    } else if (source) {
+      void send({
+        type: "reference",
+        source,
+        reference,
+        allowInteraction: source.interactiveRead && allowInteraction,
+      });
     }
   };
 
-  const reason = secretRequestReasonParts(item);
+  const browserUse = item.browserUse;
+  const reason =
+    browserUse === undefined
+      ? secretRequestReasonParts(item)
+      : { before: item.reason.trim(), link: null, after: "" };
   const prefix = !multiple && VARIABLE_NAME.test(item.label) ? item.label : null;
   const field = (input: SecretRequestInput, index: number) => (
     <SecretRequestField
@@ -260,23 +280,50 @@ function PendingSecretRequestForm(props: {
             {reason.after}
           </p>
         ) : null}
+        {browserUse !== undefined ? (
+          <dl className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] gap-x-3 gap-y-1 px-1 text-xs">
+            <dt className="text-muted-foreground">
+              <T>Destination</T>
+            </dt>
+            <dd className="min-w-0 font-mono wrap-anywhere" dir="ltr">
+              {browserUse.origin}
+            </dd>
+            <dt className="text-muted-foreground">
+              <T>Form destination</T>
+            </dt>
+            <dd className="min-w-0 font-mono wrap-anywhere" dir="ltr">
+              {browserUse.formActionOrigin}
+            </dd>
+            <dt className="text-muted-foreground">
+              <T>Field</T>
+            </dt>
+            <dd className="min-w-0 wrap-anywhere">{browserUse.fieldName}</dd>
+            <dt className="text-muted-foreground">
+              <T>Browser host</T>
+            </dt>
+            <dd className="min-w-0 font-mono wrap-anywhere" dir="ltr">
+              {browserUse.executionHostId}
+            </dd>
+          </dl>
+        ) : null}
         {multiple ? <div className="flex min-w-0 flex-col gap-2">{inputs.map(field)}</div> : null}
         <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-          {sources.length > 0 ? (
+          {sources.length > 0 || sourceId !== null ? (
             <SecretSourceSelect
-              value={source?.id ?? null}
+              value={sourceId}
               sources={sources}
               label={item.label}
               disabled={submitting}
               onValueChange={(next) => {
                 setSourceId(next);
+                setAllowInteraction(false);
                 setError(null);
               }}
             />
           ) : null}
           {multiple ? null : (
             <div className={prefix ? "min-w-0 grow basis-72" : "min-w-40 flex-1"}>
-              {source === null ? (
+              {sourceId === null ? (
                 inputs.map(field)
               ) : (
                 <InputGroup>
@@ -288,13 +335,14 @@ function PendingSecretRequestForm(props: {
                     autoCorrect="off"
                     autoCapitalize="off"
                     spellCheck={false}
-                    placeholder={source.referencePlaceholder}
+                    placeholder={source?.referencePlaceholder}
                     value={reference}
-                    disabled={submitting}
+                    disabled={submitting || source?.available !== true}
                     aria-invalid={error !== null || undefined}
                     aria-describedby={describedBy}
                     onChange={(event) => {
                       setReference(event.currentTarget.value);
+                      setAllowInteraction(false);
                       setError(null);
                     }}
                   />
@@ -305,7 +353,7 @@ function PendingSecretRequestForm(props: {
           {/* One group, so a narrow pane wraps both buttons together. */}
           <div className="ms-auto flex max-w-full flex-wrap items-center justify-end gap-1">
             <Button type="submit" disabled={submitting || !canSave}>
-              <T>Save securely</T>
+              {browserUse === undefined ? <T>Save securely</T> : <T>Approve fill</T>}
             </Button>
             <Button
               type="button"
@@ -317,6 +365,19 @@ function PendingSecretRequestForm(props: {
             </Button>
           </div>
         </div>
+        {source?.interactiveRead === true ? (
+          <div className="flex items-start gap-2 px-1">
+            <Checkbox
+              id={interactionId}
+              checked={allowInteraction}
+              disabled={submitting || !source.available}
+              onCheckedChange={setAllowInteraction}
+            />
+            <label htmlFor={interactionId} className="text-xs text-muted-foreground">
+              <T>Allow vault prompts on the connected server</T>
+            </label>
+          </div>
+        ) : null}
         {error !== null ? (
           <p id={errorId} role="alert" className="px-1 text-xs text-destructive">
             {error}

@@ -18,6 +18,7 @@ import {
   ComposerContextId,
   type ComposerContextRecord,
   OrchestrationMessageContext,
+  PluginContextRecord,
   type ServerProviderSkill,
   type EnvironmentContextRecord,
   type EnvironmentId,
@@ -36,6 +37,7 @@ import {
 } from "@t3tools/shared/composerInlineTokens";
 import { markdownMathRanges } from "@t3tools/shared/markdownMath";
 
+const isPluginContextRecord = Schema.is(PluginContextRecord);
 export { reidentifyComposerContext } from "@t3tools/shared/composerContextReferences";
 
 const isMessageContext = Schema.is(OrchestrationMessageContext);
@@ -50,11 +52,33 @@ export function assistantCitationDraftWithinLimit(text: string): boolean {
 
 export function composerContextSendBlockReason(
   context?: OrchestrationMessageContext,
+  text?: string,
 ): string | null {
+  if (
+    text &&
+    collectComposerContextReferences(text).some(
+      (reference) =>
+        reference.kind === "plugin" &&
+        !context?.records.some((record) => record.contextId === reference.contextId),
+    )
+  ) {
+    return m(
+      msg(
+        "A context item is unavailable. Restore it on a supported device or remove it before sending.",
+      ),
+    );
+  }
   if (!context) return null;
   if (context.records.length > COMPOSER_CONTEXT_MAX_RECORDS) {
     return m(
       msg`Remove context items until there are at most ${{ max: COMPOSER_CONTEXT_MAX_RECORDS }}.`,
+    );
+  }
+  if (context.records.some((record) => isPluginContextRecord(record) && record.required)) {
+    return m(
+      msg(
+        "A required context extension is unavailable on this device. Restore it on a supported device or remove its context item before sending.",
+      ),
     );
   }
   return !isMessageContext(context) || decodeMessageContext(context)._tag === "None"

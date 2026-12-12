@@ -1,0 +1,257 @@
+import {
+  PluginOperationScope,
+  PullRequestActivity,
+  PullRequestChecks,
+  PullRequestDetail,
+  RunId,
+  ThreadId,
+  ThreadPullRequestKey,
+} from "@t3tools/contracts";
+import * as Context from "effect/Context";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+
+const position = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0));
+const identifier = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(512));
+const revision = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128));
+const limit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }));
+
+export const FeatureEvidenceDeclaration = Schema.Struct({
+  version: Schema.Literals(["1", "2", "3"]),
+});
+
+export class FeatureEvidenceError extends Schema.TaggedError<
+  FeatureEvidenceError,
+  { readonly brand: unique symbol }
+>()("FeatureEvidenceError", {
+  reason: Schema.Literals([
+    "undeclared",
+    "unavailable",
+    "invalid-scope",
+    "invalid-input",
+    "not-found",
+    "stale",
+    "internal",
+  ]),
+}) {}
+
+export const FeatureEvidenceKind = Schema.Literals([
+  "thread",
+  "message",
+  "run",
+  "turn-item",
+  "node",
+  "subagent",
+  "runtime-request",
+  "provider-thread",
+]);
+export type FeatureEvidenceKind = typeof FeatureEvidenceKind.Type;
+
+export const FeatureEvidenceQuery = Schema.Struct({
+  kind: FeatureEvidenceKind,
+  runId: Schema.optionalKey(RunId),
+  /**
+   * Version 3: pending/running/waiting nodes and subagents; pending runtime requests;
+   * queued/preparing/starting/running/waiting runs; active provider threads or native pending
+   * background tasks. Stored statuses do not prove the enclosing run is still active.
+   * Invalid for thread/message/turn-item. Absence includes settled records.
+   */
+  activeOnly: Schema.optionalKey(Schema.Literal(true)),
+  revision: Schema.optionalKey(revision),
+  cursor: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4_096))),
+  limit,
+});
+export type FeatureEvidenceQuery = typeof FeatureEvidenceQuery.Type;
+
+export const FeatureEvidencePage = Schema.Struct({
+  revision,
+  watermark: position,
+  items: Schema.Array(
+    Schema.Struct({ id: identifier, runId: Schema.NullOr(RunId), characters: position }),
+  ).check(Schema.isMaxLength(100)),
+  nextCursor: Schema.NullOr(Schema.String.check(Schema.isMaxLength(4_096))),
+  completeness: Schema.Literals(["complete", "more"]),
+});
+export type FeatureEvidencePage = typeof FeatureEvidencePage.Type;
+
+export const FeatureEvidenceRecordQuery = Schema.Struct({
+  kind: FeatureEvidenceKind,
+  id: identifier,
+  revision,
+  offset: position,
+  limit: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 8_192 })),
+});
+export type FeatureEvidenceRecordQuery = typeof FeatureEvidenceRecordQuery.Type;
+
+export const FeatureEvidenceRecord = Schema.Struct({
+  revision,
+  encoding: Schema.Literal("orchestration-v2-json"),
+  json: Schema.String.check(Schema.isMaxLength(16_384)),
+  characters: position,
+  nextOffset: Schema.NullOr(position),
+  completeness: Schema.Literals(["complete", "more"]),
+});
+export type FeatureEvidenceRecord = typeof FeatureEvidenceRecord.Type;
+
+export const FeatureEvidenceWorkspace = Schema.Struct({
+  scope: PluginOperationScope,
+  revision,
+  watermark: position,
+  projectTitle: Schema.String.check(Schema.isMaxLength(2_048)),
+  threadTitle: Schema.String.check(Schema.isMaxLength(2_048)),
+  workspaceRoot: Schema.String.check(Schema.isMaxLength(8_192)),
+  cwd: Schema.String.check(Schema.isMaxLength(8_192)),
+  worktreePath: Schema.NullOr(Schema.String.check(Schema.isMaxLength(8_192))),
+  branch: Schema.NullOr(Schema.String.check(Schema.isMaxLength(1_024))),
+  projectDeleted: Schema.Boolean,
+  threadDeleted: Schema.Boolean,
+  projectArchived: Schema.Boolean,
+  threadArchived: Schema.Boolean,
+});
+export type FeatureEvidenceWorkspace = typeof FeatureEvidenceWorkspace.Type;
+
+export const FeatureEvidenceChangesQuery = Schema.Struct({
+  afterSequence: position,
+  throughSequence: Schema.optionalKey(position),
+  limit,
+});
+export type FeatureEvidenceChangesQuery = typeof FeatureEvidenceChangesQuery.Type;
+
+export const FeatureEvidenceChanges = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      sequence: position,
+      subject: Schema.Literals(["thread", "project"]),
+      eventType: Schema.String.check(Schema.isMaxLength(128)),
+      entityId: Schema.NullOr(identifier),
+    }),
+  ).check(Schema.isMaxLength(100)),
+  nextSequence: position,
+  throughSequence: position,
+  prunedThroughSequence: position,
+  completeness: Schema.Literals(["complete", "more", "resync-required"]),
+});
+export type FeatureEvidenceChanges = typeof FeatureEvidenceChanges.Type;
+
+export const FeatureLinkedPullRequestQuery = Schema.Struct({
+  linkKey: ThreadPullRequestKey,
+  part: Schema.Literals(["detail", "activity", "checks"]),
+});
+export type FeatureLinkedPullRequestQuery = typeof FeatureLinkedPullRequestQuery.Type;
+
+const linkedPullRequestSource = { revision, linkKey: ThreadPullRequestKey };
+export const FeatureLinkedPullRequest = Schema.Union([
+  Schema.Struct({
+    ...linkedPullRequestSource,
+    part: Schema.Literal("detail"),
+    value: PullRequestDetail,
+  }),
+  Schema.Struct({
+    ...linkedPullRequestSource,
+    part: Schema.Literal("activity"),
+    value: PullRequestActivity,
+  }),
+  Schema.Struct({
+    ...linkedPullRequestSource,
+    part: Schema.Literal("checks"),
+    value: Schema.NullOr(PullRequestChecks),
+  }),
+]);
+export type FeatureLinkedPullRequest = typeof FeatureLinkedPullRequest.Type;
+
+/** Bound to an admitted invocation's environment, project and thread; no caller-selected scope. */
+export class FeatureEvidence extends Context.Service<
+  FeatureEvidence,
+  {
+    /** Revision covers persisted project/thread state, not uncommitted filesystem contents. */
+    readonly readWorkspace: Effect.Effect<FeatureEvidenceWorkspace, FeatureEvidenceError>;
+    /**
+     * Canonical records owned by this thread, ordered by id; inherited fork history is excluded.
+     * Version 3 adds execution records; a provider without appThreadId belongs through its owner node.
+     * Requests stay owned by this scope; node ancestry identifies implicated work, not request authority.
+     * runId filters apply only to message/run/turn-item/node/subagent.
+     */
+    readonly query: (
+      query: FeatureEvidenceQuery,
+    ) => Effect.Effect<FeatureEvidencePage, FeatureEvidenceError>;
+    /**
+     * Concatenate slices before decoding the public OrchestrationV2…Json schema for the kind.
+     * Offsets count Unicode code points; follow nextOffset rather than JavaScript string.length.
+     * A changed revision fails stale instead of combining content from two versions.
+     */
+    readonly readRecord: (
+      query: FeatureEvidenceRecordQuery,
+    ) => Effect.Effect<FeatureEvidenceRecord, FeatureEvidenceError>;
+    /**
+     * Durable metadata catch-up through a fixed watermark, including deletion/workspace changes.
+     * Version 3 includes coalesced execution-owner invalidations, not a replay of every mutation.
+     * Resync-required after pruning or incomplete coverage means rebuild before advancing.
+     */
+    readonly readChanges: (
+      query: FeatureEvidenceChangesQuery,
+    ) => Effect.Effect<FeatureEvidenceChanges, FeatureEvidenceError>;
+    /**
+     * Version 2: host credentials/cache read canonical links; link/membership/workspace changes fail stale.
+     * Revision is the local scope after I/O; message/run traffic does not invalidate the read.
+     * Parts are independent: retain optional observedAt/headSha, truncation and null (unavailable) checks.
+     * Neither exact base SHA nor head-pinned checks is guaranteed; resolve exact attribution through Git.
+     */
+    readonly readLinkedPullRequest: (
+      query: FeatureLinkedPullRequestQuery,
+    ) => Effect.Effect<FeatureLinkedPullRequest, FeatureEvidenceError>;
+  }
+>()("@t3tools/plugin-api/featureEvidence") {}
+
+export const FeatureProjectEvidenceDeclaration = Schema.Struct({
+  version: Schema.Literals(["1", "2"]),
+});
+
+export const FeatureProjectEvidenceChangesQuery = Schema.Struct({
+  cursor: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4_096))),
+  limit,
+});
+export type FeatureProjectEvidenceChangesQuery = typeof FeatureProjectEvidenceChangesQuery.Type;
+
+export const FeatureProjectEvidenceChanges = Schema.Struct({
+  items: Schema.Array(
+    Schema.Struct({
+      sequence: position,
+      subject: Schema.Literals(["thread", "project"]),
+      eventType: Schema.String.check(Schema.isMaxLength(128)),
+      threadId: Schema.NullOr(ThreadId),
+      membership: Schema.Literals(["present", "removed"]),
+    }),
+  ).check(Schema.isMaxLength(100)),
+  cursor: Schema.String.check(Schema.isMaxLength(4_096)),
+  watermark: position,
+  completeness: Schema.Literals(["complete", "more", "resync-required"]),
+});
+export type FeatureProjectEvidenceChanges = typeof FeatureProjectEvidenceChanges.Type;
+
+/** Canonical reads for one admitted project worker; cursors survive its legitimate restarts. */
+export class FeatureProjectEvidence extends Context.Service<
+  FeatureProjectEvidence,
+  {
+    /**
+     * Every read rechecks project membership. Declaration 1 grants thread evidence 2;
+     * declaration 2 grants thread evidence 3, including execution records and active queries.
+     */
+    readonly thread: (
+      threadId: ThreadId,
+    ) => Effect.Effect<FeatureEvidence["Service"], FeatureEvidenceError>;
+    /**
+     * Rebuild missing/expired cursors from current worktrees before persisting; consume empty `more` pages.
+     * Removed membership deletes derived data without granting access to the departed thread.
+     * Version 2 includes coalesced execution invalidations, not a full execution event log.
+     * Changes beyond a pinned watermark appear in the next window.
+     */
+    readonly readChanges: (
+      query: FeatureProjectEvidenceChangesQuery,
+    ) => Effect.Effect<FeatureProjectEvidenceChanges, FeatureEvidenceError>;
+    /**
+     * Interruptible, coalesced wake hint after a completed read. A hint may concern another
+     * project: drain readChanges again and persist its cursor before waiting; never spin on it.
+     */
+    readonly awaitChange: (cursor: string) => Effect.Effect<void, FeatureEvidenceError>;
+  }
+>()("@t3tools/plugin-api/featureEvidence/FeatureProjectEvidence") {}

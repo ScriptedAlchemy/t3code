@@ -121,6 +121,9 @@ export async function reopenClosedView(
   )
     return false;
   switch (surface.kind) {
+    case "plugin-panel":
+      panels.openPluginPanel(ref, surface.contributionId, surface.title);
+      break;
     case "preview":
       if (surface.resourceId !== null) return false;
       panels.openBrowser(ref, null);
@@ -145,6 +148,9 @@ export async function reopenClosedView(
       }
       break;
     }
+    case "plugin-preview":
+      panels.openPluginPreview(ref, surface.target, surface.title, false, surface.ownerThreadId);
+      break;
     case "device":
       if (surface.target) {
         panels.openDevice(ref, surface.target);

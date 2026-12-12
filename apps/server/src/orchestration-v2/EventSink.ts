@@ -1,4 +1,12 @@
 import {
+  ThreadPolicyRefusal,
+  ThreadPolicyBinding,
+  ThreadPolicyOperationError,
+  type ThreadPolicyApproval,
+  type ThreadPolicyApprovalRespondRequest,
+  type ThreadPolicyScope,
+  type ThreadPolicyRebindRequest,
+  threadPolicyBindingOf,
   CommandId,
   type OrchestrationV2Run,
   OrchestrationV2DomainEvent,
@@ -15,14 +23,20 @@ import {
   ProviderUserInputAnswers,
   ThreadId,
 } from "@t3tools/contracts";
+import type { ThreadPolicyPin } from "../plugins/ThreadPolicyRegistry.ts";
+import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as ProviderCommitBatch from "./ProviderCommitBatch.ts";
+import * as ThreadRoutingCoordinator from "./ThreadRoutingCoordinator.ts";
 import * as ThreadViewers from "./ThreadViewers.ts";
 import * as Context from "effect/Context";
+import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Ref from "effect/Ref";
 import * as Semaphore from "effect/Semaphore";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -40,8 +54,24 @@ import * as CommandReceiptStore from "./CommandReceiptStore.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
 import * as EventStore from "./EventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
+import { DispatchModeLimit, exceededDispatchModeLimit } from "./DispatchModeLimit.ts";
+import type { DelegatedStopScope, PolicyWorkStopTarget } from "./PolicyWorkStop.ts";
+import { isBeforeProviderStart } from "./ProviderStartEvidence.ts";
 import * as ProjectStore from "./ProjectStore.ts";
 import * as TurnItemPositionStore from "./TurnItemPositionStore.ts";
+import * as FeaturePreviews from "../plugins/FeaturePreviews.ts";
+import * as DomainStore from "../plugins/DomainStore.ts";
+import * as DomainPlanner from "../plugins/DomainPlanner.ts";
+import * as FinalizationContributions from "../plugins/FinalizationContributions.ts";
+import * as ThreadPolicyContinuationStore from "../plugins/ThreadPolicyContinuationStore.ts";
+import * as ThreadPolicyApprovalStore from "../plugins/ThreadPolicyApprovalStore.ts";
+import * as ContextDeliveryStore from "../plugins/ContextDeliveryStore.ts";
+import * as PolicyApproval from "./PolicyApproval.ts";
+import type {
+  CapturedContinuationApproval,
+  ContinuationReadSet,
+} from "../plugins/ThreadPolicyContinuation.ts";
+const isDomainError = Schema.is(DomainStore.DomainError);
 
 export class EventSinkWriteError extends Schema.TaggedError<EventSinkWriteError>()(
   "EventSinkWriteError",
@@ -74,8 +104,12 @@ export class EventSinkStreamError extends Schema.TaggedError<EventSinkStreamErro
 export const EventSinkV2Error = Schema.Union([EventSinkWriteError, EventSinkStreamError]);
 export type EventSinkV2Error = typeof EventSinkV2Error.Type;
 
+// These synchronous checks are host-owned; plugin callbacks never run at admission.
+type CommitAdmissionRefusal = ThreadPolicyRefusal | DomainStore.DomainError | EventSinkWriteError;
+
 interface ProviderBatchPublication {
   readonly publish: Array<Effect.Effect<void>>;
+  readonly finalAdmission: Array<() => CommitAdmissionRefusal | undefined>;
   readonly projection: ProjectionStore.ProviderBatchProjection;
   /** The projection high-water mark, recorded once before the batch commits. */
   projectedSequence: number | undefined;
@@ -94,6 +128,12 @@ const projectedThreadIds = (events: ReadonlyArray<OrchestrationV2DomainEvent>) =
   );
 
 export interface EventSinkV2Shape {
+  readonly commitFeatureCommand: (
+    input: DomainPlanner.CompiledDomainPlan,
+  ) => Effect.Effect<
+    { readonly receipt: DomainStore.DomainReceipt; readonly replayed: boolean },
+    DomainStore.DomainError
+  >;
   /** Items that are not provider snapshots, such as a consumer's own control items, never batch. */
   readonly consumeProviderEvents: <A extends { readonly type: string }, E, R, E2, R2>(
     source: Stream.Stream<A, E, R>,
@@ -126,6 +166,10 @@ export interface EventSinkV2Shape {
     readonly moveTurnItemToEnd?: OrchestrationV2TurnItem["id"];
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
   readonly writeWithEffects: (input: {
+    readonly threadPolicyPins?: ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly pin: ThreadPolicyPin;
+    }>;
     /**
      * Rebuilds each run.updated from the stored row with only its delegatedCompletion replaced.
      * The batch must not also change that run's lifecycle.
@@ -142,12 +186,18 @@ export interface EventSinkV2Shape {
     readonly effects: ReadonlyArray<EffectOutbox.PendingOrchestrationEffectV2>;
   }) => Effect.Effect<ReadonlyArray<OrchestrationV2StoredEvent>, EventSinkV2Error>;
   readonly writeIfRunCurrent: (input: {
+    /** Host-only source fence, evaluated before writes in the same transaction as the events. */
+    readonly onlyIf?: Effect.Effect<boolean>;
+    /** Pure host lifetime check after writes and the publication-lane wait, before SQL COMMIT. */
+    readonly finalAdmission?: () => boolean;
     readonly guardPendingUserInputCancellations?: boolean;
     readonly commandId?: CommandId;
     readonly threadId: ThreadId;
     readonly runId: RunId;
-    readonly activeAttemptId: RunAttemptId;
+    readonly activeAttemptId: RunAttemptId | null;
     readonly expectedStatus: OrchestrationV2Run["status"];
+    /** Cancel only this run's start after proving that its attempt never reached provider I/O. */
+    readonly cancelUnstartedRun?: true;
     /** Also refuse while this run interrupt request is stored without its result. */
     readonly unlessInterruptRequested?: {
       readonly requestId: OrchestrationV2TurnItem["id"];
@@ -212,6 +262,37 @@ export interface EventSinkV2Shape {
     EventSinkV2Error
   >;
   readonly commitCommand: (input: {
+    readonly policyRequest?: ThreadPolicyRebindRequest;
+    readonly approvalProposal?: {
+      readonly record: ThreadPolicyApprovalStore.StoredApproval;
+      readonly plan: DomainPlanner.CompiledDomainPlan;
+      readonly continuationClaim?: ThreadPolicyContinuationStore.ContinuationClaim;
+    };
+    readonly approvalResolution?: {
+      readonly request: ThreadPolicyApprovalRespondRequest;
+      readonly principal: string;
+      readonly sourceCommandId: CommandId;
+      readonly status: Exclude<ThreadPolicyApproval["status"], "pending">;
+      readonly continuation?: {
+        readonly outcome: "complete" | "continue";
+        readonly followupRunId?: RunId;
+      };
+    };
+    readonly approvalExpiryScope?: ThreadPolicyScope;
+    readonly domainPlan?: DomainPlanner.CompiledDomainPlan;
+    /** The host consumes the observation in the same transaction as its decision. */
+    readonly continuation?: {
+      readonly claim: ThreadPolicyContinuationStore.ContinuationClaim;
+      readonly outcome: "complete" | "continue" | "refused";
+      readonly followupRunId?: RunId;
+      readonly isCurrent: () => boolean;
+      readonly readSet?: ContinuationReadSet;
+    };
+    /** Host-owned registration fences; no plugin callback executes in the transaction. */
+    readonly threadPolicyPins?: ReadonlyArray<{
+      readonly threadId: ThreadId;
+      readonly pin: ThreadPolicyPin;
+    }>;
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
     readonly commandType: string;
@@ -222,6 +303,8 @@ export interface EventSinkV2Shape {
       readonly threadIds?: ReadonlyArray<ThreadId>;
       readonly effectTypes: ReadonlyArray<EffectOutbox.OrchestrationEffectRequestV2["type"]>;
       readonly reason: string;
+      readonly preservePolicyAdmission?: true;
+      readonly deferredOnly?: true;
     };
     /** Like writeWithEffects' updateDelegatedCompletionOnly, for this run's run.updated only. */
     readonly updateDelegatedCompletionOnlyRunId?: RunId;
@@ -235,6 +318,8 @@ export interface EventSinkV2Shape {
     EventSinkV2Error
   >;
   readonly commitRejectedCommand: (input: {
+    readonly policyRequest?: ThreadPolicyRebindRequest;
+    readonly policyRefusal?: ThreadPolicyRefusal;
     readonly commandId: CommandId;
     readonly threadId: ThreadId;
     readonly commandType: string;
@@ -296,6 +381,26 @@ const layerBase: Layer.Layer<
   EventSinkV2,
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
+    const idAllocator = yield* IdAllocator.IdAllocatorV2;
+    const clock = yield* Clock.Clock;
+    const featureDomains = Option.getOrUndefined(
+      yield* Effect.serviceOption(DomainStore.DomainStore),
+    );
+    const finalizations = Option.getOrUndefined(
+      yield* Effect.serviceOption(FinalizationContributions.FinalizationContributions),
+    );
+    const continuations = Option.getOrUndefined(
+      yield* Effect.serviceOption(ThreadPolicyContinuationStore.ThreadPolicyContinuationStore),
+    );
+    const approvals = Option.getOrUndefined(
+      yield* Effect.serviceOption(ThreadPolicyApprovalStore.ThreadPolicyApprovalStore),
+    );
+    const previews = Option.getOrUndefined(
+      yield* Effect.serviceOption(FeaturePreviews.FeaturePreviews),
+    );
+    const contextDeliveries = Option.getOrUndefined(
+      yield* Effect.serviceOption(ContextDeliveryStore.ContextDeliveryStore),
+    );
     const threadViewers = yield* ThreadViewers.ThreadViewers;
     const commandReceipts = yield* CommandReceiptStore.CommandReceiptStoreV2;
     const effectOutbox = yield* EffectOutbox.EffectOutboxV2;
@@ -340,9 +445,10 @@ const layerBase: Layer.Layer<
 
     // Serialize commit and publish; reordered publication makes clients drop earlier sequences.
     const publishLane = yield* Semaphore.make(1);
-    const commitThenPublishNow = <A, E, R>(
+    const commitThenPublishNow = <A, E, R, E2 extends CommitAdmissionRefusal = never>(
       transaction: Effect.Effect<A, E, R>,
       publish: (committed: A) => Effect.Effect<void>,
+      finalAdmission?: (committed: A) => E2 | undefined,
     ) =>
       Effect.uninterruptibleMask((restore) => {
         let holdsLane = false;
@@ -358,7 +464,22 @@ const layerBase: Layer.Layer<
         // every subscriber must hear about it before this writer can exit.
         // Otherwise a failed child run can leave its parent's task running.
         return sql
-          .withTransaction(Effect.tap(restore(transaction), () => takeLane))
+          .withTransaction(
+            Effect.tap(restore(transaction), (committed) =>
+              finalAdmission === undefined
+                ? takeLane
+                : takeLane.pipe(
+                    Effect.andThen(
+                      Effect.suspend(() => {
+                        // Waiting for publication can outlive a selected generation.
+                        // This is the last host admission point before SQL COMMIT.
+                        const refusal = finalAdmission(committed);
+                        return refusal === undefined ? Effect.void : Effect.fail(refusal);
+                      }),
+                    ),
+                  ),
+            ),
+          )
           .pipe(
             Effect.tap(publish),
             Effect.ensuring(
@@ -460,10 +581,16 @@ const layerBase: Layer.Layer<
       return event;
     });
 
-    const normalizeEvents = (
-      events: ReadonlyArray<OrchestrationV2DomainEvent>,
+    const normalizeEvents = Effect.fnUntraced(function* (
+      input: ReadonlyArray<OrchestrationV2DomainEvent>,
       moveTurnItemToEnd?: OrchestrationV2TurnItem["id"],
-    ) => {
+    ) {
+      const events = yield* ThreadRoutingCoordinator.addSettlements(
+        input,
+        sql,
+        projectionStore,
+        idAllocator,
+      );
       const runOrdinals = new Map(
         events.flatMap((event) =>
           event.type === "run.created" || event.type === "run.updated"
@@ -471,7 +598,7 @@ const layerBase: Layer.Layer<
             : [],
         ),
       );
-      return Effect.forEach(
+      return yield* Effect.forEach(
         events,
         (input) =>
           Effect.gen(function* (): Effect.fn.Return<OrchestrationV2DomainEvent, unknown> {
@@ -486,7 +613,7 @@ const layerBase: Layer.Layer<
           }),
         { concurrency: 1 },
       );
-    };
+    });
 
     // The enclosing write or commit span already traces this projection bookkeeping.
     const recordProjectedSequence = Effect.fnUntraced(function* (sequence: number) {
@@ -515,6 +642,36 @@ const layerBase: Layer.Layer<
     const applyStoredEvents =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(function* (storedEvents: ReadonlyArray<OrchestrationV2StoredEvent>) {
+        const activeRuns = new Map(
+          storedEvents.flatMap(({ event }) =>
+            ((event.type === "run.created" && event.payload.policyWork !== undefined) ||
+              event.type === "run.updated") &&
+            ["preparing", "starting", "running"].includes(event.payload.status)
+              ? [[event.payload.id, event.payload] as const]
+              : [],
+          ),
+        );
+        const previousRuns =
+          activeRuns.size === 0
+            ? []
+            : yield* sql<{
+                readonly run_id: RunId;
+                readonly status: OrchestrationV2Run["status"];
+                readonly owned: number;
+              }>`SELECT run_id, status, json_type(payload_json, '$.policyWork') IS NOT NULL AS owned
+          FROM orchestration_v2_projection_runs WHERE run_id IN ${sql.in([...activeRuns.keys()])}`;
+        const previous = new Map(previousRuns.map((run) => [run.run_id, run]));
+        const startingPolicyRuns = [...activeRuns.values()].filter((run) => {
+          const current = previous.get(run.id);
+          return (
+            (run.policyWork !== undefined || current?.owned === 1) &&
+            (current === undefined || current.status === "queued")
+          );
+        });
+        const triggers =
+          finalizations === undefined ? [] : yield* finalizations.prepare(storedEvents);
+        const continuationTriggers =
+          continuations === undefined ? [] : yield* continuations.prepare(storedEvents);
         const removals = new Map<ProjectId, string>();
         for (const stored of storedEvents) {
           const event = stored.event;
@@ -541,6 +698,31 @@ const layerBase: Layer.Layer<
             deliveryScrubEffect({ projectId, removalId }),
           ),
         );
+        if (contextDeliveries !== undefined)
+          yield* contextDeliveries.recordHostEvents(storedEvents);
+        for (const starting of startingPolicyRuns) {
+          const run = yield* projectionStore.getRun(starting.threadId, starting.id);
+          if (run !== undefined && ["preparing", "starting", "running"].includes(run.status)) {
+            if (run.policyWork === undefined)
+              return yield* new ThreadPolicyRefusal({
+                threadId: starting.threadId,
+                reason: "invalid-decision",
+              });
+            yield* projectionStore.assertThreadPolicyWork(
+              run,
+              yield* projectionStore.getThread(starting.threadId),
+            );
+          }
+        }
+        if (finalizations !== undefined && triggers.length > 0)
+          yield* finalizations.enqueue(triggers);
+        if (continuations !== undefined && continuationTriggers.length > 0)
+          yield* continuations.capture(continuationTriggers);
+        if (featureDomains !== undefined && storedEvents.length > 0) {
+          yield* featureDomains.bumpCoreRevisions(
+            storedEvents.map((stored) => stored.event.threadId),
+          );
+        }
         const sequence = storedEvents.at(-1)?.sequence;
         if (sequence !== undefined) {
           const batch = yield* CurrentProviderBatch;
@@ -573,6 +755,65 @@ const layerBase: Layer.Layer<
       );
     });
 
+    const bindingsEqual = Schema.toEquivalence(ThreadPolicyBinding);
+    const threadPolicyGenerationRefusal = (input: {
+      readonly threadPolicyPins?: ReadonlyArray<{
+        readonly threadId: ThreadId;
+        readonly pin: ThreadPolicyPin;
+      }>;
+    }): ThreadPolicyRefusal | undefined => {
+      for (const { threadId, pin } of input.threadPolicyPins ?? []) {
+        if (!pin.isCurrent()) return new ThreadPolicyRefusal({ threadId, reason: "unavailable" });
+      }
+      return undefined;
+    };
+    const checkThreadPolicyPins = Effect.fn("EventSink.checkThreadPolicyPins")(function* (
+      input: {
+        readonly threadPolicyPins?: ReadonlyArray<{
+          readonly threadId: ThreadId;
+          readonly pin: ThreadPolicyPin;
+        }>;
+        readonly events: ReadonlyArray<OrchestrationV2DomainEvent>;
+      },
+      applied = false,
+    ) {
+      for (const { threadId, pin } of input.threadPolicyPins ?? []) {
+        if (!pin.isCurrent())
+          return yield* new ThreadPolicyRefusal({ threadId, reason: "unavailable" });
+        const creation = input.events.find(
+          (event) => event.type === "thread.created" && event.threadId === threadId,
+        );
+        if (!applied && creation?.type === "thread.created") {
+          if (!bindingsEqual(threadPolicyBindingOf(creation.payload), pin.binding))
+            return yield* new ThreadPolicyRefusal({ threadId, reason: "stale-binding" });
+          continue;
+        }
+        const rebind = input.events.find(
+          (event) => event.type === "thread.policy-bound" && event.threadId === threadId,
+        );
+        const expected =
+          !applied && rebind?.type === "thread.policy-bound"
+            ? rebind.payload.previousBinding
+            : pin.binding;
+        const thread = yield* projectionStore.findThread(threadId);
+        if (
+          thread === null ||
+          thread.deletedAt !== null ||
+          !bindingsEqual(threadPolicyBindingOf(thread), expected)
+        )
+          return yield* new ThreadPolicyRefusal({
+            threadId,
+            reason: "stale-binding",
+            expectedRevision: expected.revision,
+            ...(thread === null ? {} : { actualRevision: threadPolicyBindingOf(thread).revision }),
+          });
+      }
+      // Reads can yield while another activation closes. Recheck every generation
+      // after the last read, without another asynchronous boundary in this fence.
+      const refusal = threadPolicyGenerationRefusal(input);
+      if (refusal !== undefined) return yield* refusal;
+    });
+
     const writeEffect = Effect.fn("orchestrationV2.EventSink.write")(function* (
       input: Parameters<EventSinkV2Shape["writeWithEffects"]>[0] &
         Pick<Parameters<EventSinkV2Shape["write"]>[0], "moveTurnItemToEnd">,
@@ -591,6 +832,7 @@ const layerBase: Layer.Layer<
           if (input.onlyIf !== undefined && !(yield* input.onlyIf)) {
             return { committed: [], outcomes: [] };
           }
+          yield* checkThreadPolicyPins(input);
           // Check ownership in the same transaction that claims the native session.
           const imported = input.unlessNativeThreadOwned;
           if (imported?.nativeThreadRef != null) {
@@ -622,6 +864,7 @@ const layerBase: Layer.Layer<
           });
           const outcomes = yield* applyStoredEvents(committed);
           yield* effectOutbox.enqueue(input.effects);
+          yield* checkThreadPolicyPins(input, true);
           return { committed, outcomes };
         }).pipe(Effect.withTracerEnabled(false)),
         ({ committed, outcomes }) =>
@@ -631,12 +874,16 @@ const layerBase: Layer.Layer<
             }
             yield* publishStoredEvents(committed, outcomes);
           }),
+        input.threadPolicyPins === undefined
+          ? undefined
+          : () => threadPolicyGenerationRefusal(input),
       );
       return committed;
     });
 
     const writeIfRunCurrentEffect = Effect.fn("orchestrationV2.EventSink.writeIfRunCurrent")(
       function* (input: Parameters<EventSinkV2Shape["writeIfRunCurrent"]>[0]) {
+        const finalAdmission = input.finalAdmission;
         yield* Effect.annotateCurrentSpan({
           "orchestration_v2.command_id": input.commandId ?? null,
           "orchestration_v2.event_count": input.events.length,
@@ -670,6 +917,11 @@ const layerBase: Layer.Layer<
                 storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
               };
             }
+            if (input.onlyIf !== undefined && !(yield* input.onlyIf))
+              return {
+                committed: false as const,
+                storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+              };
             if (input.unlessInterruptRequested !== undefined) {
               const { requestId, resultId } = input.unlessInterruptRequested;
               const pending = yield* sql<{ readonly pending: number }>`
@@ -689,6 +941,32 @@ const layerBase: Layer.Layer<
               }
             }
 
+            // The running boundary precedes provider I/O. A pending attempt with no
+            // native evidence can be ended here; an in-flight start must retain its
+            // exact cleanup obligation until its native turn is known.
+            let cancelledEffectIds: ReadonlyArray<string> = [];
+            if (input.cancelUnstartedRun === true) {
+              const unstarted = yield* sql`
+                SELECT 1 FROM orchestration_v2_projection_runs AS run
+                JOIN orchestration_v2_projection_run_attempts AS attempt
+                  ON attempt.thread_id = run.thread_id AND attempt.run_id = run.run_id
+                  AND attempt.attempt_id = json_extract(run.payload_json, '$.activeAttemptId')
+                WHERE run.thread_id = ${input.threadId} AND run.run_id = ${input.runId}
+                  AND run.status IN ('preparing', 'starting')
+                  AND ${isBeforeProviderStart(sql, { runningAttemptsAreEvidence: true })}
+              `;
+              if (unstarted.length === 0)
+                return {
+                  committed: false as const,
+                  storedEvents: [] as ReadonlyArray<OrchestrationV2StoredEvent>,
+                };
+              cancelledEffectIds = yield* effectOutbox.cancelUnsettled({
+                threadId: input.threadId,
+                providerStartRunId: input.runId,
+                reason: "Owned execution stopped before provider start.",
+              });
+            }
+
             const normalized = yield* normalizeEvents(
               input.guardPendingUserInputCancellations === true
                 ? yield* guardUserInputCancellations(input.events)
@@ -700,16 +978,26 @@ const layerBase: Layer.Layer<
             });
             const outcomes = yield* applyStoredEvents(storedEvents);
             yield* effectOutbox.enqueue(input.effects ?? []);
-            return { committed: true as const, storedEvents, outcomes };
+            return { committed: true as const, storedEvents, outcomes, cancelledEffectIds };
           }),
           (result) =>
             Effect.gen(function* () {
               if (!result.committed) return;
+              yield* effectOutbox.signalCancellations(result.cancelledEffectIds);
               if (input.effects !== undefined && input.effects.length > 0) {
                 yield* effectOutbox.notifyAvailable(input.effects.length);
               }
               yield* publishStoredEvents(result.storedEvents, result.outcomes);
             }),
+          finalAdmission === undefined
+            ? undefined
+            : (result) =>
+                result.committed && !finalAdmission()
+                  ? new EventSinkWriteError({
+                      eventCount: input.events.length,
+                      ...(input.commandId === undefined ? {} : { commandId: input.commandId }),
+                    })
+                  : undefined,
         );
       },
     );
@@ -884,12 +1172,310 @@ const layerBase: Layer.Layer<
         return { receipt: existing.value, storedEvents };
       });
 
+    const captureDelegatedStopScope = Effect.fn("EventSink.captureDelegatedStopScope")(function* (
+      rootThreadId: ThreadId,
+    ) {
+      const taskIds = new Set<NodeId>();
+      const threads: Array<DelegatedStopScope["threads"][number]> = [];
+      const policyWork: Array<PolicyWorkStopTarget> = [];
+      const stopSources = new Map<RunId, OrchestrationV2Run>();
+      const visited = new Map<ThreadId, Set<RunId> | null>();
+      const capturedRuns = new Set<RunId>();
+      const pending: Array<{
+        readonly threadId: ThreadId;
+        readonly runIds?: ReadonlyArray<RunId>;
+        readonly policySubtree: boolean;
+      }> = [{ threadId: rootThreadId, policySubtree: false }];
+      for (let index = 0; index < pending.length; index++) {
+        const next = pending[index]!;
+        const previous = visited.get(next.threadId);
+        if (previous === null) continue;
+        const runIds = next.runIds?.filter((runId) => !previous?.has(runId));
+        if (runIds?.length === 0) continue;
+        visited.set(
+          next.threadId,
+          runIds === undefined ? null : new Set([...(previous ?? []), ...runIds]),
+        );
+        const thread = yield* projectionStore.findThread(next.threadId);
+        if (thread === null || thread.deletedAt !== null) continue;
+        const readRecords = projectionStore.getThreadRecords(next.threadId, ["runs", "subagents"], {
+          runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+          includeLatestRun: true,
+        });
+        // An unreadable ordinary child must not prevent stopping its parent.
+        // Policy-owned work still needs an atomic snapshot before admission closes.
+        const records = yield* next.policySubtree || next.threadId === rootThreadId
+          ? readRecords
+          : readRecords.pipe(
+              Effect.catchTags({
+                ProjectionStoreReadError: (error) =>
+                  Effect.logWarning("Cannot capture delegated child for Stop", {
+                    threadId: next.threadId,
+                    error,
+                  }).pipe(Effect.as(null)),
+              }),
+            );
+        if (records === null) continue;
+        if (next.policySubtree) {
+          // The ordinary freshness snapshot includes unrelated runs on a shared
+          // policy child. Admission closes only the traversal's owned source IDs.
+          const sources =
+            runIds === undefined
+              ? records.runs
+              : (yield* projectionStore.getThreadRecords(next.threadId, ["runs"], { runIds })).runs;
+          for (const run of sources) stopSources.set(run.id, run);
+          if (runIds === undefined) {
+            // Remote completed-task follow-ups use followUpOwnerRun, whose fallback
+            // is the latest executed run rather than the newest ordinal or shell source.
+            const executed = yield* projectionStore.getThreadRecords(next.threadId, ["runs"], {
+              runStatuses: [],
+              includeLatestExecutedRun: true,
+            });
+            for (const run of executed.runs) stopSources.set(run.id, run);
+            // backgroundSubagentOutlivesRun uses the shell's presented source.
+            // A newer held queue can hide it from the ordinary freshness read.
+            const sourceId = (yield* projectionStore.getThreadShell(next.threadId))?.latestRunId;
+            if (sourceId != null && !stopSources.has(sourceId)) {
+              const source = yield* projectionStore.getRun(next.threadId, sourceId);
+              if (source !== undefined) stopSources.set(source.id, source);
+            }
+          }
+        }
+        if (previous === undefined)
+          threads.push({
+            threadId: next.threadId,
+            lastRunOrdinal: records.runs.reduce(
+              (ordinal, run) => Math.max(ordinal, run.ordinal),
+              0,
+            ),
+            runs: records.runs.map((run) => ({ runId: run.id, attemptId: run.activeAttemptId })),
+          });
+        const policyChildren = new Set(
+          records.subagents.flatMap((task) =>
+            task.policyOwnership !== undefined && task.childThreadId !== null
+              ? [task.childThreadId]
+              : [],
+          ),
+        );
+        for (const task of records.subagents) {
+          if (runIds !== undefined && (task.runId === null || !runIds.includes(task.runId)))
+            continue;
+          if (task.origin !== "app_owned") continue;
+          if (task.policyOwnership === undefined) {
+            if (task.childThreadId !== null && policyChildren.has(task.childThreadId)) continue;
+            taskIds.add(task.id);
+            if (task.childThreadId !== null)
+              pending.push({ threadId: task.childThreadId, policySubtree: next.policySubtree });
+            continue;
+          }
+          // Legacy initial runs carry no immutable execution ownership. They never
+          // acquire broad control authority through a Stop replay.
+          if (task.childThreadId === null || task.runId === null) continue;
+          const child = yield* projectionStore.findThread(task.childThreadId);
+          if (child === null || child.deletedAt !== null) continue;
+          const owned = yield* projectionStore.getThreadRecords(task.childThreadId, ["runs"], {
+            runPolicyWork: {
+              parentThreadId: next.threadId,
+              parentRunId: task.runId,
+              taskId: task.id,
+              owner: task.policyOwnership,
+              includeInitial: true,
+            },
+          });
+          for (const run of owned.runs) {
+            if (
+              run.policyWork === undefined ||
+              capturedRuns.has(run.id) ||
+              !["queued", "preparing", "starting", "running", "waiting"].includes(run.status)
+            )
+              continue;
+            capturedRuns.add(run.id);
+            const turns =
+              run.activeAttemptId === null
+                ? []
+                : (yield* projectionStore.getThreadRecords(task.childThreadId, ["providerTurns"], {
+                    providerTurnAttemptIds: [run.activeAttemptId],
+                    providerTurnStatuses: ["running"],
+                    providerTurnLimit: 2,
+                  })).providerTurns;
+            policyWork.push({
+              parentThreadId: next.threadId,
+              childThreadId: task.childThreadId,
+              runId: run.id,
+              messageId: run.userMessageId,
+              policyWork: run.policyWork,
+              attemptId: run.activeAttemptId,
+              providerTurnId: turns.length === 1 ? turns[0]!.id : null,
+            });
+          }
+          // Descendants belong to the captured executions, not to later user runs
+          // that happen to reuse this same child thread.
+          if (owned.runs.length > 0)
+            pending.push({
+              threadId: task.childThreadId,
+              policySubtree: true,
+              runIds: owned.runs.map((run) => run.id),
+            });
+        }
+      }
+      return {
+        scope: { taskIds: [...taskIds], threads, policyWork } satisfies DelegatedStopScope,
+        stopSources: Array.from(stopSources.values()),
+      };
+    });
+
+    const delegatedStopMarkers = Effect.fn("EventSink.delegatedStopMarkers")(function* (
+      input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
+      sources: ReadonlyArray<OrchestrationV2Run>,
+    ) {
+      const markers: Array<OrchestrationV2DomainEvent> = [];
+      const planned = new Set(
+        input.events.flatMap((event) =>
+          event.type === "turn-item.updated" && event.payload.type === "run_interrupt_request"
+            ? [event.payload.runId]
+            : [],
+        ),
+      );
+      const ordinals = new Map<ThreadId, number>();
+      for (const run of sources) {
+        if (
+          planned.has(run.id) ||
+          (yield* projectionStore.hasRunInterruptRequest(run.threadId, run.id))
+        )
+          continue;
+        const ordinal =
+          ordinals.get(run.threadId) ??
+          (yield* projectionStore.getNextTurnItemOrdinal(run.threadId));
+        ordinals.set(run.threadId, ordinal + 1);
+        // This is an admission fence, not fabricated native completion evidence.
+        // It survives plugin unloading and closes late tool calls before cleanup runs.
+        markers.push({
+          id: yield* idAllocator.allocate.event({
+            threadId: run.threadId,
+            commandId: input.commandId,
+          }),
+          type: "turn-item.updated",
+          threadId: run.threadId,
+          runId: run.id,
+          ...(run.rootNodeId === null ? {} : { nodeId: run.rootNodeId }),
+          providerInstanceId: run.providerInstanceId,
+          occurredAt: input.acceptedAt,
+          payload: {
+            id: idAllocator.derive.runSignalTurnItem({
+              runId: run.id,
+              signal: "interrupt-request",
+            }),
+            threadId: run.threadId,
+            runId: run.id,
+            nodeId: run.rootNodeId,
+            providerThreadId: run.providerThreadId,
+            providerTurnId: null,
+            nativeItemRef: null,
+            parentItemId: null,
+            ordinal,
+            status: "completed",
+            title: "Interrupt requested",
+            startedAt: input.acceptedAt,
+            completedAt: input.acceptedAt,
+            updatedAt: input.acceptedAt,
+            type: "run_interrupt_request",
+            message: "Stopped with its parent.",
+          },
+        });
+      }
+      return markers;
+    });
+
+    const assertDelegatedTaskAdmission = Effect.fn("EventSink.assertDelegatedTaskAdmission")(
+      function* (input: Parameters<EventSinkV2Shape["commitCommand"]>[0]) {
+        const createdChildren = new Set(
+          input.events.flatMap((event) =>
+            event.type === "thread.created" ? [event.threadId] : [],
+          ),
+        );
+        for (const event of input.events) {
+          if (event.type !== "subagent.updated") continue;
+          const task = event.payload;
+          if (
+            task.origin !== "app_owned" ||
+            task.runId === null ||
+            (input.commandType !== "delegated_task.request" &&
+              input.commandType !== "delegated_task.remote.request" &&
+              (task.childThreadId === null || !createdChildren.has(task.childThreadId)))
+          )
+            continue;
+          // User follow-ups create task metadata for an existing child. They are
+          // separate intake, not fresh delegation from the historical source run.
+          const existing = yield* sql`
+            SELECT 1 FROM orchestration_v2_projection_subagents
+            WHERE thread_id = ${event.threadId} AND subagent_id = ${task.id} LIMIT 1
+          `;
+          if (existing.length > 0) continue;
+          const stoppedInPlan = input.events.some(
+            (candidate) =>
+              candidate.type === "turn-item.updated" &&
+              candidate.threadId === event.threadId &&
+              candidate.payload.type === "run_interrupt_request" &&
+              candidate.payload.runId === task.runId,
+          );
+          if (
+            stoppedInPlan ||
+            (!createdChildren.has(event.threadId) &&
+              (yield* projectionStore.hasRunInterruptRequest(event.threadId, task.runId)))
+          )
+            return yield* new ThreadPolicyRefusal({
+              threadId: event.threadId,
+              reason: "stale-decision",
+            });
+        }
+      },
+    );
+
+    // A policy request only authorizes the one rebind command it was issued for.
+    const admitPolicyRequest = Effect.fn("EventSink.admitPolicyRequest")(function* (input: {
+      readonly policyRequest?: ThreadPolicyRebindRequest;
+      readonly commandId: CommandId;
+      readonly threadId: ThreadId;
+      readonly commandType: string;
+    }) {
+      const request = input.policyRequest;
+      if (request === undefined) return;
+      if (
+        input.commandType !== "thread.policy.rebind" ||
+        input.commandId !== request.commandId ||
+        input.threadId !== request.scope.threadId
+      )
+        return yield* new ThreadPolicyOperationError({ code: "command-conflict" });
+      yield* commandReceipts.assertPolicyScope(request.scope);
+    });
+
     const commitCommandEffect = Effect.fn("orchestrationV2.EventSink.commitCommand")(function* (
       input: Parameters<EventSinkV2Shape["commitCommand"]>[0],
     ) {
+      let approvedExpiresAt: string | undefined;
       const result = yield* commitThenPublish(
-        [input.threadId, ...projectedThreadIds(input.events)],
+        [
+          input.threadId,
+          ...projectedThreadIds(input.events),
+          ...(input.domainPlan?.write.coreRevisions.map((entry) => entry.threadId) ?? []),
+          ...(input.approvalProposal?.plan.write.coreRevisions.map((entry) => entry.threadId) ??
+            []),
+        ],
         Effect.gen(function* () {
+          const resolution = input.approvalResolution;
+          if (resolution !== undefined) {
+            if (
+              approvals === undefined ||
+              input.continuation !== undefined ||
+              input.commandType !== "thread.policy.approval.respond" ||
+              input.commandId !== resolution.request.commandId ||
+              input.threadId !== resolution.request.scope.threadId
+            )
+              return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
+            yield* commandReceipts.assertPolicyScope(resolution.request.scope);
+            yield* approvals.recoverResponse(resolution.request, resolution.principal);
+          }
+          yield* admitPolicyRequest(input);
           const reserved = yield* commandReceipts.insertIfAbsent({
             commandId: input.commandId,
             threadId: input.threadId,
@@ -900,8 +1486,516 @@ const layerBase: Layer.Layer<
             error: null,
           });
           if (!reserved) {
+            if (
+              resolution !== undefined &&
+              (approvals === undefined ||
+                (yield* approvals.recoverResponse(resolution.request, resolution.principal)) ===
+                  null)
+            )
+              return yield* new ThreadPolicyOperationError({ code: "command-conflict" });
+            if (input.policyRequest !== undefined)
+              yield* commandReceipts.recoverPolicyCommand(input.policyRequest);
             const existing = yield* existingCommandResult(input.commandId);
+            if (input.approvalProposal !== undefined) {
+              const proposal = input.approvalProposal.record;
+              const stored =
+                approvals === undefined
+                  ? null
+                  : yield* approvals.getBySourceCommandId(input.commandId);
+              const sourceMatches = yield* Effect.try({
+                try: () => {
+                  if (
+                    stored === null ||
+                    existing.receipt.threadId !== input.threadId ||
+                    existing.receipt.commandType !== input.commandType ||
+                    proposal.sourceCommandId !== input.commandId ||
+                    proposal.scope.threadId !== input.threadId
+                  )
+                    return false;
+                  const payload = PolicyApproval.readPayload(proposal);
+                  if (!("routing" in payload)) return false;
+                  return PolicyApproval.matchesSource(stored, {
+                    command: payload.command,
+                    principal: proposal.requestingPrincipal,
+                    scope: proposal.scope,
+                    ...(payload.sourceFingerprint === undefined
+                      ? {}
+                      : { sourceFingerprint: payload.sourceFingerprint }),
+                  });
+                },
+                catch: () => new ThreadPolicyOperationError({ code: "command-conflict" }),
+              });
+              if (!sourceMatches)
+                return yield* new ThreadPolicyOperationError({ code: "command-conflict" });
+            }
             return { ...existing, committed: false as const, cancelledEffectIds: [] };
+          }
+
+          yield* checkThreadPolicyPins(input);
+          const domainPlan = input.domainPlan;
+          const commitNow = yield* DateTime.now;
+          const resolvedAt = DateTime.formatIso(commitNow);
+          let resolvingApproval: ThreadPolicyApprovalStore.StoredApproval | undefined;
+          let approvedContinuation:
+            | {
+                readonly identity: ThreadPolicyContinuationStore.ContinuationApprovalIdentity;
+                readonly capture: CapturedContinuationApproval;
+                readonly outcome: "complete" | "continue";
+                readonly followupRunId?: RunId;
+              }
+            | undefined;
+          if (resolution !== undefined && approvals !== undefined) {
+            const record = yield* approvals.get(
+              resolution.request.proposalId,
+              resolution.request.scope,
+            );
+            if (
+              record === null ||
+              record.digest !== resolution.request.digest ||
+              record.sourceCommandId !== resolution.sourceCommandId
+            )
+              return yield* new ThreadPolicyOperationError({ code: "command-conflict" });
+            if (record.status !== "pending") {
+              if (domainPlan !== undefined || input.events.length > 0 || input.effects.length > 0)
+                return yield* new ThreadPolicyRefusal({
+                  threadId: input.threadId,
+                  reason: "stale-decision",
+                });
+              const sequence =
+                record.resultSequence ??
+                (yield* eventStore.latestSequence({ threadId: input.threadId }));
+              const receipt: CommandReceiptStore.CommandReceiptV2 = {
+                commandId: input.commandId,
+                threadId: input.threadId,
+                commandType: input.commandType,
+                acceptedAt: input.acceptedAt,
+                resultSequence: sequence,
+                status: "accepted",
+                error: null,
+              };
+              yield* commandReceipts.upsert(receipt);
+              yield* approvals.recordResponse(resolution.request, resolution.principal, {
+                commandId: input.commandId,
+                sequence,
+                approval: ThreadPolicyApprovalStore.toPublicApproval(record),
+              });
+              return {
+                receipt,
+                storedEvents: [],
+                outcomes: [],
+                committed: true as const,
+                cancelledEffectIds: [],
+              };
+            }
+            if ((resolution.status === "approved") !== (domainPlan !== undefined))
+              return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
+            if (
+              resolution.status !== "approved" &&
+              (input.events.length > 0 ||
+                input.effects.length > 0 ||
+                resolution.continuation !== undefined)
+            )
+              return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
+            if (resolution.status === "stale") {
+              const payload = yield* Effect.try({
+                try: () => PolicyApproval.readPayload(record),
+                catch: () => new ThreadPolicyOperationError({ code: "invalid-input" }),
+              });
+              if ("continuation" in payload) {
+                if (continuations === undefined)
+                  return yield* new ThreadPolicyOperationError({ code: "unavailable" });
+                // A temporary provider-side blocker can arrive between preparation reads.
+                // It must not turn a captured decision into a terminal stale result.
+                if (
+                  (yield* continuations.checkApproval(
+                    PolicyApproval.continuationIdentity(record, payload.continuation),
+                  )) === "blocked"
+                )
+                  return yield* new ThreadPolicyRefusal({
+                    threadId: input.threadId,
+                    reason: "busy",
+                  });
+              }
+            }
+            if (resolution.status === "approved") {
+              if (resolution.request.decision !== "approve" || record.expiresAt <= resolvedAt)
+                return yield* new ThreadPolicyRefusal({
+                  threadId: input.threadId,
+                  reason: "stale-decision",
+                });
+              const payload = yield* Effect.try({
+                try: () => PolicyApproval.readPayload(record),
+                catch: () => new ThreadPolicyOperationError({ code: "invalid-input" }),
+              });
+              if ("continuation" in payload) {
+                const outcome = resolution.continuation;
+                if (
+                  continuations === undefined ||
+                  outcome === undefined ||
+                  outcome.outcome !== payload.continuation.decision.type
+                )
+                  return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
+                const identity = PolicyApproval.continuationIdentity(record, payload.continuation);
+                const admission = yield* continuations.checkApproval(identity);
+                if (admission !== "ready")
+                  return yield* new ThreadPolicyRefusal({
+                    threadId: input.threadId,
+                    reason: admission === "blocked" ? "busy" : "stale-decision",
+                  });
+                approvedContinuation = { identity, capture: payload.continuation, ...outcome };
+              } else if (resolution.continuation !== undefined) {
+                return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
+              }
+              const witness = yield* PolicyApproval.readWitness(input.threadId).pipe(
+                Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
+              );
+              const captured = PolicyApproval.capturedPlan(payload);
+              if (
+                witness !== payload.witness ||
+                domainPlan === undefined ||
+                domainPlan.write.logicalTime !== captured.logicalTime ||
+                DomainPlanner.canonicalJson(domainPlan.write.plan) !==
+                  DomainPlanner.canonicalJson(captured.plan)
+              )
+                return yield* new ThreadPolicyRefusal({
+                  threadId: input.threadId,
+                  reason: "stale-decision",
+                });
+              approvedExpiresAt = record.expiresAt;
+            }
+            resolvingApproval = record;
+          }
+          const proposal = input.approvalProposal;
+          if (proposal !== undefined) {
+            if (
+              approvals === undefined ||
+              featureDomains === undefined ||
+              domainPlan !== undefined ||
+              resolution !== undefined ||
+              input.events.length > 0 ||
+              input.effects.length > 0 ||
+              input.continuation !== undefined ||
+              input.commandType !==
+                (proposal.continuationClaim === undefined
+                  ? "message.dispatch"
+                  : "thread.policy.continue") ||
+              input.commandId !== proposal.record.sourceCommandId ||
+              input.threadId !== proposal.record.scope.threadId ||
+              proposal.plan.write.commandId !== input.commandId ||
+              DomainPlanner.canonicalJson(proposal.plan.write.scope) !==
+                DomainPlanner.canonicalJson(proposal.record.scope) ||
+              !proposal.plan.isCurrent()
+            )
+              return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
+            yield* commandReceipts.assertPolicyScope(proposal.record.scope);
+            const payload = yield* Effect.try({
+              try: () => PolicyApproval.readPayload(proposal.record),
+              catch: () => new ThreadPolicyOperationError({ code: "invalid-input" }),
+            });
+            const witness = yield* PolicyApproval.readWitness(input.threadId).pipe(
+              Effect.provideService(ProjectionStore.ProjectionStoreV2, projectionStore),
+            );
+            const captured = PolicyApproval.capturedPlan(payload);
+            if (
+              witness !== payload.witness ||
+              captured.logicalTime !== proposal.plan.write.logicalTime ||
+              DomainPlanner.canonicalJson(captured.plan) !==
+                DomainPlanner.canonicalJson(proposal.plan.write.plan) ||
+              (yield* featureDomains.check(proposal.plan.write)) !== null
+            )
+              return yield* new ThreadPolicyRefusal({
+                threadId: input.threadId,
+                reason: "stale-decision",
+              });
+            const claim = proposal.continuationClaim;
+            if ("continuation" in payload) {
+              const owner = input.threadPolicyPins?.find(
+                (entry) => entry.threadId === input.threadId,
+              )?.pin;
+              if (
+                continuations === undefined ||
+                claim === undefined ||
+                owner?.supportsContinuationApprovals !== true ||
+                owner.continuation === undefined ||
+                claim.commandId !== input.commandId ||
+                claim.observation.threadId !== input.threadId ||
+                !bindingsEqual(claim.binding, payload.continuation.binding) ||
+                !bindingsEqual(owner.binding, claim.binding) ||
+                DomainPlanner.canonicalJson(claim.observation) !==
+                  DomainPlanner.canonicalJson(payload.continuation.request.observation) ||
+                owner.continuation.declaration.localId !== payload.continuation.handler.localId ||
+                owner.continuation.declaration.contractVersion !==
+                  payload.continuation.handler.contractVersion ||
+                owner.continuation.declaration.domainId !== payload.continuation.handler.domainId ||
+                (payload.continuation.decision.type === "continue" &&
+                  claim.observation.lineage.depth >=
+                    Math.min(
+                      claim.observation.lineage.maxContinuations,
+                      owner.continuation.declaration.maxContinuations,
+                    ))
+              )
+                return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
+              if (!(yield* continuations.isClaimCurrent(claim)))
+                return yield* new ThreadPolicyRefusal({
+                  threadId: input.threadId,
+                  reason: "stale-decision",
+                });
+            } else if (claim !== undefined) {
+              return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
+            }
+            yield* approvals.insert(proposal.record);
+          }
+          const continuation = input.continuation;
+          const continuationSource =
+            continuation === undefined
+              ? approvedContinuation === undefined
+                ? undefined
+                : {
+                    binding: approvedContinuation.capture.binding,
+                    observation: approvedContinuation.capture.request.observation,
+                    commandId: approvedContinuation.identity.commandId,
+                    outcome: approvedContinuation.outcome,
+                    followupRunId: approvedContinuation.followupRunId,
+                  }
+              : {
+                  binding: continuation.claim.binding,
+                  observation: continuation.claim.observation,
+                  commandId: continuation.claim.commandId,
+                  outcome: continuation.outcome,
+                  followupRunId: continuation.followupRunId,
+                };
+          if (continuationSource !== undefined) {
+            const owner = input.threadPolicyPins?.find(
+              (entry) => entry.threadId === input.threadId,
+            )?.pin;
+            const handler = continuationSource.observation.lineage.handler;
+            const lineage = continuationSource.observation.lineage;
+            const invalidCreatedRun = input.events.some((event) => {
+              if (event.type !== "run.created") return false;
+              if (event.threadId === input.threadId)
+                return (
+                  continuationSource.outcome !== "continue" ||
+                  event.payload.id !== continuationSource.followupRunId
+                );
+              const work = event.payload.policyWork;
+              return (
+                owner?.supportsRelatedWork !== true ||
+                continuationSource.outcome === "refused" ||
+                work === undefined ||
+                work.parentThreadId !== input.threadId ||
+                work.commandId !== continuationSource.commandId ||
+                work.queuedOrdinal !== event.payload.ordinal ||
+                event.payload.delegatedTaskId !== work.taskId ||
+                work.owner.pluginId !== owner.binding.kind.pluginId ||
+                work.owner.domainId !== handler.domainId ||
+                work.owner.kindLocalId !== owner.binding.kind.localId ||
+                work.owner.kindContractVersion !== owner.binding.kind.contractVersion ||
+                work.owner.bindingRevision !== owner.binding.revision ||
+                !domainPlan?.write.coreRevisions.some(
+                  (revision) => revision.threadId === event.threadId,
+                ) ||
+                !domainPlan.write.plan.intents.some(
+                  (intent) =>
+                    intent.type === "related-work.enqueue" &&
+                    intent.target.childThreadId === event.threadId &&
+                    intent.target.parentRunId === work.parentRunId &&
+                    intent.target.taskId === work.taskId &&
+                    intent.target.key === work.owner.key &&
+                    intent.key === work.key,
+                )
+              );
+            });
+            if (
+              continuations === undefined ||
+              owner?.continuation === undefined ||
+              !bindingsEqual(owner.binding, continuationSource.binding) ||
+              owner.continuation.declaration.localId !== handler.localId ||
+              owner.continuation.declaration.contractVersion !== handler.contractVersion ||
+              owner.continuation.declaration.domainId !== handler.domainId ||
+              (continuationSource.outcome === "continue" &&
+                lineage.depth >=
+                  Math.min(
+                    lineage.maxContinuations,
+                    owner.continuation.declaration.maxContinuations,
+                  )) ||
+              (continuation !== undefined &&
+                (continuationSource.commandId !== input.commandId ||
+                  input.commandType !== "thread.policy.continue")) ||
+              continuationSource.observation.threadId !== input.threadId ||
+              (continuationSource.outcome !== "refused" && domainPlan === undefined) ||
+              (continuationSource.outcome === "refused" &&
+                (domainPlan !== undefined || continuation?.readSet === undefined)) ||
+              invalidCreatedRun ||
+              (continuationSource.outcome === "continue"
+                ? continuationSource.followupRunId === undefined ||
+                  !input.events.some(
+                    (event) =>
+                      event.type === "run.created" &&
+                      event.threadId === input.threadId &&
+                      event.payload.id === continuationSource.followupRunId,
+                  )
+                : continuationSource.followupRunId !== undefined)
+            )
+              return yield* new ThreadPolicyRefusal({
+                threadId: input.threadId,
+                reason: "invalid-decision",
+              });
+            if (
+              continuation !== undefined &&
+              (!continuation.isCurrent() ||
+                !(yield* continuations.isClaimCurrent(continuation.claim)))
+            )
+              return yield* new ThreadPolicyRefusal({
+                threadId: input.threadId,
+                reason: "stale-decision",
+              });
+            const readSet = continuation?.readSet;
+            if (readSet !== undefined) {
+              if (
+                featureDomains === undefined ||
+                readSet.scope.threadId !== input.threadId ||
+                readSet.pluginId !== continuationSource.binding.kind.pluginId ||
+                readSet.domainId !== continuationSource.observation.lineage.handler.domainId ||
+                !readSet.coreRevisions.some((entry) => entry.threadId === input.threadId)
+              )
+                return yield* new ThreadPolicyRefusal({
+                  threadId: input.threadId,
+                  reason: "invalid-decision",
+                });
+              const snapshot = yield* featureDomains.inspect(readSet);
+              const revisions = yield* featureDomains.coreRevisions(
+                readSet.coreRevisions.map((entry) => entry.threadId),
+              );
+              if (
+                (snapshot?.revision ?? 0) !== readSet.expectedRevision ||
+                (snapshot !== null && snapshot.stateVersion !== readSet.stateVersion) ||
+                revisions.some(
+                  (entry) =>
+                    !readSet.coreRevisions.some(
+                      (expected) =>
+                        expected.threadId === entry.threadId &&
+                        expected.revision === entry.revision,
+                    ),
+                )
+              )
+                return yield* new ThreadPolicyRefusal({
+                  threadId: input.threadId,
+                  reason: "stale-decision",
+                });
+            }
+          }
+          if (domainPlan !== undefined) {
+            if (featureDomains === undefined)
+              return yield* new DomainStore.DomainError({
+                operation: "commit",
+                reason: "unavailable",
+              });
+            if (
+              domainPlan.write.commandId !== (resolution?.sourceCommandId ?? input.commandId) ||
+              domainPlan.write.scope.threadId !== input.threadId ||
+              domainPlan.taskClaim !== undefined ||
+              !domainPlan.write.coreRevisions.some((entry) => entry.threadId === input.threadId) ||
+              domainPlan.events.some(
+                (event) => !input.events.some((entry) => entry.id === event.id),
+              ) ||
+              domainPlan.effects.some(
+                (effect) =>
+                  !input.effects.some(
+                    (entry) =>
+                      entry.id === effect.id &&
+                      DomainPlanner.canonicalJson(entry) === DomainPlanner.canonicalJson(effect),
+                  ),
+              )
+            )
+              return yield* new DomainStore.DomainError({
+                operation: "commit",
+                reason: "invalid-input",
+              });
+            if (!domainPlan.isCurrent())
+              return yield* new DomainStore.DomainError({ operation: "commit", reason: "stale" });
+            const createdThreadIds = new Set<ThreadId>();
+            for (const event of input.events) {
+              if (event.type !== "thread.created") continue;
+              if (event.payload.id !== event.threadId || createdThreadIds.has(event.threadId))
+                return yield* new DomainStore.DomainError({
+                  operation: "commit",
+                  reason: "invalid-input",
+                });
+              createdThreadIds.add(event.threadId);
+              const existing = yield* sql`
+                SELECT 1 FROM orchestration_v2_projection_threads
+                WHERE thread_id = ${event.threadId} LIMIT 1
+              `;
+              if (existing.length > 0)
+                return yield* new DomainStore.DomainError({
+                  operation: "commit",
+                  reason: "conflict",
+                });
+            }
+            const previous = yield* featureDomains.check(domainPlan.write);
+            if (previous !== null)
+              return yield* new DomainStore.DomainError({
+                operation: "commit",
+                reason: "command-conflict",
+              });
+            const project = yield* projectStore.get(domainPlan.write.scope.projectId);
+            if (Option.isNone(project))
+              return yield* new DomainStore.DomainError({
+                operation: "commit",
+                reason: "invalid-scope",
+              });
+            for (const { threadId } of domainPlan.write.coreRevisions) {
+              const thread = yield* projectionStore.findThread(threadId);
+              const creation =
+                threadId === input.threadId
+                  ? input.events.find(
+                      (event) => event.type === "thread.created" && event.threadId === threadId,
+                    )
+                  : undefined;
+              const scopedThread =
+                thread ?? (creation?.type === "thread.created" ? creation.payload : null);
+              if (
+                scopedThread === null ||
+                scopedThread.deletedAt !== null ||
+                scopedThread.projectId !== domainPlan.write.scope.projectId
+              )
+                return yield* new DomainStore.DomainError({
+                  operation: "commit",
+                  reason: "invalid-scope",
+                });
+            }
+            for (const effect of domainPlan.effects) {
+              const existing = yield* effectOutbox.get(effect.id);
+              if (Option.isNone(existing)) continue;
+              if (
+                existing.value.request.type !== "plugin.task" ||
+                effect.request.type !== "plugin.task"
+              )
+                return yield* new DomainStore.DomainError({
+                  operation: "task-key",
+                  reason: "command-conflict",
+                });
+              const { releaseId: _oldRelease, ...oldRequest } = existing.value.request;
+              const { releaseId: _newRelease, ...newRequest } = effect.request;
+              if (
+                DomainPlanner.canonicalJson(oldRequest) !== DomainPlanner.canonicalJson(newRequest)
+              )
+                return yield* new DomainStore.DomainError({
+                  operation: "task-key",
+                  reason: "command-conflict",
+                });
+            }
+          }
+          // Domain task commits do not hold the orchestrator's thread lock. Recheck
+          // owned work in this transaction before a binding change can commit.
+          for (const event of input.events) {
+            if (event.type === "thread.policy-bound") {
+              if (continuations !== undefined) yield* continuations.reconcile;
+              yield* projectionStore.assertThreadPolicyRebindAllowed(
+                event.threadId,
+                event.payload.previousBinding.revision,
+              );
+            }
           }
 
           // Planning does not lock the source. Once deletion commits, maintenance
@@ -936,20 +2030,99 @@ const layerBase: Layer.Layer<
             }
           }
 
+          // A request can finish planning before an ancestor Stop commits. Check
+          // the source again with the new task, child, receipt and outbox still atomic.
+          yield* assertDelegatedTaskAdmission(input);
+          // Freeze cleanup authority before Stop changes the projections or closes
+          // admission. This snapshot, the receipt and the Stop fence commit together.
+          const stopCapture =
+            (input.commandType === "thread.stop" || input.commandType === "run.interrupt") &&
+            input.effects.some((effect) => effect.request.type === "delegated-tasks.stop")
+              ? yield* captureDelegatedStopScope(input.threadId)
+              : undefined;
+          const stopScope = stopCapture?.scope;
+          const effects = input.effects.map((effect) =>
+            stopScope !== undefined && effect.request.type === "delegated-tasks.stop"
+              ? { ...effect, request: { ...effect.request, scope: stopScope } }
+              : effect,
+          );
+          const events: Array<OrchestrationV2DomainEvent> =
+            stopCapture === undefined
+              ? [...input.events]
+              : [...input.events, ...(yield* delegatedStopMarkers(input, stopCapture.stopSources))];
+          if (proposal !== undefined)
+            events.push(
+              PolicyApproval.notice(
+                ThreadPolicyApprovalStore.toPublicApproval(proposal.record),
+                input.commandId,
+                commitNow,
+              ),
+            );
+          if (resolvingApproval !== undefined && resolution !== undefined)
+            events.push(
+              PolicyApproval.notice(
+                {
+                  ...ThreadPolicyApprovalStore.toPublicApproval(resolvingApproval),
+                  status: resolution.status,
+                  resolvedAt,
+                },
+                input.commandId,
+                commitNow,
+              ),
+            );
+          if (approvals !== undefined && input.approvalExpiryScope !== undefined) {
+            if (
+              input.commandType !== "thread.policy.approvals.expire" ||
+              input.approvalExpiryScope.threadId !== input.threadId ||
+              domainPlan !== undefined ||
+              resolution !== undefined ||
+              proposal !== undefined ||
+              input.events.length > 0 ||
+              input.effects.length > 0
+            )
+              return yield* new ThreadPolicyOperationError({ code: "invalid-input" });
+            yield* commandReceipts.assertPolicyScope(input.approvalExpiryScope);
+            for (const expired of yield* approvals.expire(input.approvalExpiryScope, resolvedAt))
+              events.push(PolicyApproval.notice(expired, input.commandId, commitNow));
+          }
+          if (
+            approvals !== undefined &&
+            (input.commandType === "thread.stop" ||
+              input.commandType === "thread.delete" ||
+              stopScope !== undefined)
+          ) {
+            for (const cancelled of yield* approvals.cancelThread(input.threadId, resolvedAt)) {
+              if (input.commandType !== "thread.delete")
+                events.push(PolicyApproval.notice(cancelled, input.commandId, commitNow));
+            }
+          }
           const runId = input.updateDelegatedCompletionOnlyRunId;
           const normalized = yield* normalizeEvents(
             runId === undefined
-              ? input.events
-              : yield* updateDelegatedCompletionOnly(input.events, (id) => id === runId),
+              ? events
+              : yield* updateDelegatedCompletionOnly(events, (id) => id === runId),
           );
           const storedEvents = yield* eventStore.append({
             commandId: input.commandId,
             events: normalized,
           });
+          const featureCancelled =
+            featureDomains !== undefined &&
+            (input.commandType === "thread.stop" ||
+              input.commandType === "thread.delete" ||
+              stopScope !== undefined)
+              ? yield* featureDomains.cancelThreadWork(input.threadId, {
+                  deleted: input.commandType === "thread.delete",
+                })
+              : [];
           // A Stop that changes nothing can still queue the stop of its delegated tasks.
           const sequence =
             storedEvents.at(-1)?.sequence ??
-            (input.effects.length === 0
+            (input.effects.length === 0 &&
+            input.continuation === undefined &&
+            input.approvalExpiryScope === undefined &&
+            input.commandType !== "thread.stop" &&
+            input.commandType !== "thread.delete"
               ? undefined
               : yield* eventStore.latestSequence({ threadId: input.threadId }));
           if (sequence === undefined) {
@@ -958,14 +2131,31 @@ const layerBase: Layer.Layer<
             );
           }
           const outcomes = yield* applyStoredEvents(storedEvents);
-          const cancelledEffectIds =
+          const unsettledCancelled =
             input.cancelUnsettledEffects === undefined
               ? []
               : yield* effectOutbox.cancelUnsettled({
                   threadId: input.threadId,
                   ...input.cancelUnsettledEffects,
                 });
-          yield* effectOutbox.enqueue(input.effects);
+          // Cancellation follows capture so Stop's own terminal updates cannot schedule a wake.
+          if (
+            continuations !== undefined &&
+            (input.commandType === "thread.stop" ||
+              input.commandType === "thread.delete" ||
+              stopScope !== undefined)
+          )
+            yield* continuations.cancelThread(
+              input.threadId,
+              input.commandType === "thread.delete" ? "deleted" : "stopped",
+            );
+          const domainCancelled =
+            domainPlan === undefined || featureDomains === undefined
+              ? []
+              : yield* featureDomains.cancelOwnedWork(domainPlan.write);
+          if (domainPlan !== undefined && featureDomains !== undefined)
+            yield* featureDomains.persist(domainPlan.write, sequence);
+          yield* effectOutbox.enqueue(effects);
           const receipt: CommandReceiptStore.CommandReceiptV2 = {
             commandId: input.commandId,
             threadId: input.threadId,
@@ -976,16 +2166,157 @@ const layerBase: Layer.Layer<
             error: null,
           };
           yield* commandReceipts.upsert(receipt);
+          if (
+            resolution !== undefined &&
+            resolvingApproval !== undefined &&
+            approvals !== undefined
+          ) {
+            const approval = yield* approvals.finalize({
+              proposalId: resolution.request.proposalId,
+              scope: resolution.request.scope,
+              digest: resolution.request.digest,
+              status: resolution.status,
+              resolvedAt,
+              resultSequence: sequence,
+            });
+            if (approval === null)
+              return yield* new ThreadPolicyRefusal({
+                threadId: input.threadId,
+                reason: "stale-decision",
+              });
+            yield* approvals.recordResponse(resolution.request, resolution.principal, {
+              commandId: input.commandId,
+              sequence,
+              approval,
+            });
+          }
+          if (approvals !== undefined && input.commandType === "thread.delete")
+            for (const event of input.events)
+              if (event.type === "thread.deleted") yield* approvals.purgeThread(event.threadId);
+          if (
+            proposal?.continuationClaim !== undefined &&
+            (continuations === undefined ||
+              !(yield* continuations.transferApproval(proposal.continuationClaim, {
+                proposalId: proposal.record.id,
+                resultSequence: sequence,
+              })))
+          )
+            return yield* new ThreadPolicyRefusal({
+              threadId: input.threadId,
+              reason: "stale-decision",
+            });
+          if (
+            approvedContinuation !== undefined &&
+            (continuations === undefined ||
+              !(yield* continuations.completeApproval(approvedContinuation.identity, {
+                outcome: approvedContinuation.outcome,
+                commandId: approvedContinuation.identity.commandId,
+                resultSequence: sequence,
+                ...(approvedContinuation.followupRunId === undefined
+                  ? {}
+                  : { followupRunId: approvedContinuation.followupRunId }),
+              })))
+          )
+            return yield* new ThreadPolicyRefusal({
+              threadId: input.threadId,
+              reason: "stale-decision",
+            });
+          if (
+            continuation !== undefined &&
+            continuations !== undefined &&
+            !(yield* continuations.complete(continuation.claim, {
+              outcome: continuation.outcome,
+              commandId: input.commandId,
+              resultSequence: sequence,
+              ...(continuation.followupRunId === undefined
+                ? {}
+                : { followupRunId: continuation.followupRunId }),
+            }))
+          )
+            return yield* new ThreadPolicyRefusal({
+              threadId: input.threadId,
+              reason: "stale-decision",
+            });
+          if (input.policyRequest !== undefined) {
+            const policyEvent = input.events.find((event) => event.type === "thread.policy-bound");
+            if (
+              policyEvent?.type !== "thread.policy-bound" ||
+              policyEvent.threadId !== input.threadId
+            )
+              return yield* new ThreadPolicyOperationError({ code: "internal" });
+            yield* commandReceipts.recordPolicyCommand(input.policyRequest, {
+              status: "committed",
+              commandId: input.commandId,
+              binding: policyEvent.payload.binding,
+              sequence,
+            });
+          }
+          const cancelledEffectIds = [
+            ...featureCancelled,
+            ...domainCancelled,
+            ...unsettledCancelled,
+          ];
+          yield* checkThreadPolicyPins(input, true);
+          if (domainPlan !== undefined && !domainPlan.isCurrent())
+            return yield* new DomainStore.DomainError({ operation: "commit", reason: "stale" });
+          if (proposal !== undefined && !proposal.plan.isCurrent())
+            return yield* new ThreadPolicyRefusal({
+              threadId: input.threadId,
+              reason: "unavailable",
+            });
           return { receipt, storedEvents, outcomes, committed: true as const, cancelledEffectIds };
         }),
         (result) =>
           Effect.gen(function* () {
+            if (
+              result.committed &&
+              previews !== undefined &&
+              (input.commandType === "thread.stop" ||
+                input.commandType === "run.interrupt" ||
+                input.commandType === "thread.delete")
+            ) {
+              yield* previews.stopThread(input.threadId, input.commandType === "thread.delete");
+              for (const { event } of result.storedEvents) {
+                if (event.type === "thread.deleted" && event.threadId !== input.threadId)
+                  yield* previews.stopThread(event.threadId, true);
+              }
+            }
             yield* effectOutbox.signalCancellations(result.cancelledEffectIds);
             if (result.committed && input.effects.length > 0) {
               yield* effectOutbox.notifyAvailable(input.effects.length);
             }
             if (result.committed) yield* publishStoredEvents(result.storedEvents, result.outcomes);
           }),
+        (result) => {
+          if (!result.committed) return undefined;
+          const policyRefusal = threadPolicyGenerationRefusal(input);
+          if (policyRefusal !== undefined) return policyRefusal;
+          if (input.approvalProposal !== undefined && !input.approvalProposal.plan.isCurrent())
+            return new ThreadPolicyRefusal({ threadId: input.threadId, reason: "unavailable" });
+          if (
+            input.approvalProposal?.continuationClaim !== undefined &&
+            clock.currentTimeMillisUnsafe() >=
+              Date.parse(input.approvalProposal.continuationClaim.expiresAt)
+          )
+            return new ThreadPolicyRefusal({ threadId: input.threadId, reason: "stale-decision" });
+          if (
+            approvedExpiresAt !== undefined &&
+            clock.currentTimeMillisUnsafe() >= Date.parse(approvedExpiresAt)
+          )
+            return new ThreadPolicyRefusal({ threadId: input.threadId, reason: "stale-decision" });
+          if (
+            input.continuation !== undefined &&
+            (!input.continuation.isCurrent() ||
+              clock.currentTimeMillisUnsafe() >= Date.parse(input.continuation.claim.expiresAt))
+          )
+            return new ThreadPolicyRefusal({
+              threadId: input.threadId,
+              reason: "stale-decision",
+            });
+          return input.domainPlan !== undefined && !input.domainPlan.isCurrent()
+            ? new DomainStore.DomainError({ operation: "commit", reason: "stale" })
+            : undefined;
+        },
       );
       return {
         receipt: result.receipt,
@@ -993,6 +2324,168 @@ const layerBase: Layer.Layer<
         committed: result.committed,
         cancelledEffectCount: result.cancelledEffectIds.length,
       };
+    });
+
+    const commitFeatureCommand = Effect.fn("EventSink.commitFeatureCommand")(function* (
+      input: DomainPlanner.CompiledDomainPlan,
+    ) {
+      if (featureDomains === undefined) {
+        return yield* new DomainStore.DomainError({ operation: "commit", reason: "unavailable" });
+      }
+      const fence =
+        input.taskClaim === undefined
+          ? undefined
+          : {
+              effectId: input.taskClaim.taskId,
+              workerId: input.taskClaim.workerId,
+              attemptCount: input.taskClaim.attempt,
+            };
+      const result = yield* commitThenPublish(
+        input.write.coreRevisions.map((entry) => entry.threadId),
+        Effect.gen(function* () {
+          if (
+            !input.isCurrent() ||
+            (fence !== undefined && !(yield* effectOutbox.isClaimCurrent(fence)))
+          ) {
+            return yield* new DomainStore.DomainError({ operation: "commit", reason: "stale" });
+          }
+          const previous = yield* featureDomains.check(input.write);
+          if (previous !== null) {
+            if (fence !== undefined && !(yield* effectOutbox.succeedFenced(fence))) {
+              return yield* new DomainStore.DomainError({ operation: "commit", reason: "stale" });
+            }
+            return { receipt: previous, replayed: true, events: [], outcomes: [], cancelled: [] };
+          }
+          const project = yield* projectStore.get(input.write.scope.projectId);
+          if (Option.isNone(project)) {
+            return yield* new DomainStore.DomainError({
+              operation: "commit",
+              reason: "invalid-scope",
+            });
+          }
+          const modeLimit = yield* DispatchModeLimit;
+          for (const { threadId } of input.write.coreRevisions) {
+            const thread = yield* projectionStore.findThread(threadId);
+            if (
+              thread === null ||
+              thread.deletedAt !== null ||
+              thread.projectId !== input.write.scope.projectId
+            ) {
+              return yield* new DomainStore.DomainError({
+                operation: "commit",
+                reason: "invalid-scope",
+              });
+            }
+            if (threadId === input.write.scope.threadId && modeLimit !== undefined) {
+              const exceeded = exceededDispatchModeLimit(modeLimit, thread);
+              if (exceeded !== undefined) {
+                if (modeLimit.refused !== undefined) {
+                  yield* Ref.set(modeLimit.refused, {
+                    threadId,
+                    mode: exceeded,
+                    runtimeMode: thread.runtimeMode,
+                    interactionMode: thread.interactionMode,
+                  });
+                }
+                return yield* new DomainStore.DomainError({
+                  operation: "commit",
+                  reason: "refused",
+                });
+              }
+            }
+          }
+          for (const effect of input.effects) {
+            const existing = yield* effectOutbox.get(effect.id);
+            if (Option.isNone(existing)) continue;
+            if (
+              existing.value.request.type !== "plugin.task" ||
+              effect.request.type !== "plugin.task"
+            ) {
+              return yield* new DomainStore.DomainError({
+                operation: "task-key",
+                reason: "command-conflict",
+              });
+            }
+            const { releaseId: _oldRelease, ...oldRequest } = existing.value.request;
+            const { releaseId: _newRelease, ...newRequest } = effect.request;
+            if (
+              DomainPlanner.canonicalJson(oldRequest) !== DomainPlanner.canonicalJson(newRequest)
+            ) {
+              return yield* new DomainStore.DomainError({
+                operation: "task-key",
+                reason: "command-conflict",
+              });
+            }
+          }
+          if (input.projectWrites !== undefined) {
+            yield* input.projectWrites.pipe(
+              Effect.mapError(
+                (cause) =>
+                  new DomainStore.DomainError({
+                    operation: "project-writes",
+                    reason:
+                      cause.reason === "conflict"
+                        ? "conflict"
+                        : cause.reason === "stale"
+                          ? "stale"
+                          : cause.reason === "replay-conflict"
+                            ? "command-conflict"
+                            : cause.reason === "unavailable"
+                              ? "invalid-scope"
+                              : cause.reason === "incompatible" ||
+                                  cause.reason === "migration-history"
+                                ? "incompatible"
+                                : "storage",
+                    cause,
+                  }),
+              ),
+            );
+          }
+          const normalized = yield* normalizeEvents(input.events);
+          const events = yield* eventStore.append({
+            commandId: CommandId.make(input.write.commandId),
+            events: normalized,
+          });
+          const outcomes = yield* applyStoredEvents(events);
+          const coreSequence =
+            events.at(-1)?.sequence ??
+            (yield* eventStore.latestSequence({ threadId: input.write.scope.threadId }));
+          const cancelled = yield* featureDomains.cancelOwnedWork(
+            input.write,
+            input.taskClaim?.taskId,
+          );
+          const receipt = yield* featureDomains.persist(input.write, coreSequence);
+          if (fence !== undefined && !(yield* effectOutbox.succeedFenced(fence))) {
+            return yield* new DomainStore.DomainError({ operation: "commit", reason: "stale" });
+          }
+          yield* effectOutbox.enqueue(input.effects);
+          if (!input.isCurrent()) {
+            return yield* new DomainStore.DomainError({ operation: "commit", reason: "stale" });
+          }
+          return { receipt, replayed: false, events, outcomes, cancelled };
+        }),
+        (committed) =>
+          Effect.gen(function* () {
+            yield* effectOutbox.signalCancellations(committed.cancelled);
+            if (fence !== undefined) yield* effectOutbox.notifySettled([fence.effectId]);
+            if (!committed.replayed) {
+              if (input.effects.length > 0)
+                yield* effectOutbox.notifyAvailable(input.effects.length);
+              yield* publishStoredEvents(committed.events, committed.outcomes);
+            }
+          }),
+        (committed) =>
+          committed.replayed || input.isCurrent()
+            ? undefined
+            : new DomainStore.DomainError({ operation: "commit", reason: "stale" }),
+      ).pipe(
+        Effect.mapError((cause) =>
+          isDomainError(cause)
+            ? cause
+            : new DomainStore.DomainError({ operation: "commit", reason: "storage", cause }),
+        ),
+      );
+      return { receipt: result.receipt, replayed: result.replayed };
     });
 
     const commitRejectedCommandEffect = Effect.fn(
@@ -1010,10 +2503,19 @@ const layerBase: Layer.Layer<
             status: "rejected",
             error: input.error,
           };
+          yield* admitPolicyRequest(input);
           const inserted = yield* commandReceipts.insertIfAbsent(receipt);
           if (inserted) {
+            if (input.policyRequest !== undefined)
+              yield* commandReceipts.recordPolicyCommand(input.policyRequest, {
+                status: "rejected",
+                commandId: input.commandId,
+                ...(input.policyRefusal === undefined ? {} : { refusal: input.policyRefusal }),
+              });
             return receipt;
           }
+          if (input.policyRequest !== undefined)
+            yield* commandReceipts.recoverPolicyCommand(input.policyRequest);
           const existing = yield* commandReceipts.getByCommandId(input.commandId);
           return Option.getOrElse(existing, () => receipt);
         }),
@@ -1205,21 +2707,27 @@ const layerBase: Layer.Layer<
     };
 
     // Waits only for queued provider snapshots of `threadIds`, the threads this write touches.
-    const commitThenPublish = <A, E, R>(
+    const commitThenPublish = <A, E, R, E2 extends CommitAdmissionRefusal = never>(
       threadIds: ReadonlyArray<ThreadId>,
       transaction: Effect.Effect<A, E, R>,
       publish: (committed: A) => Effect.Effect<void>,
+      finalAdmission?: (committed: A) => E2 | undefined,
     ) =>
       Effect.flatMap(CurrentProviderBatch, (batch) =>
         batch === undefined
           ? Effect.flatMap(Effect.serviceOption(sql.transactionService), (existing) =>
               Option.isSome(existing)
-                ? commitThenPublishNow(transaction, publish)
-                : coordinator.barrier(commitThenPublishNow(transaction, publish), threadIds),
+                ? commitThenPublishNow(transaction, publish, finalAdmission)
+                : coordinator.barrier(
+                    commitThenPublishNow(transaction, publish, finalAdmission),
+                    threadIds,
+                  ),
             )
           : transaction.pipe(
               Effect.tap((committed) =>
                 Effect.sync(() => {
+                  if (finalAdmission !== undefined)
+                    batch.finalAdmission.push(() => finalAdmission(committed));
                   batch.publish.push(publish(committed));
                 }),
               ),
@@ -1232,6 +2740,7 @@ const layerBase: Layer.Layer<
       if ((yield* CurrentProviderBatch) !== undefined) return yield* effect;
       const batch: ProviderBatchPublication = {
         publish: [],
+        finalAdmission: [],
         eventCount: 0,
         projection: { nodeReads: new Map(), threadTouches: new Map() },
         projectedSequence: undefined,
@@ -1258,6 +2767,14 @@ const layerBase: Layer.Layer<
           ),
         ),
         () => Effect.forEach(batch.publish, (publish) => publish, { discard: true }),
+        () => {
+          for (const admit of batch.finalAdmission) {
+            const cause = admit();
+            if (cause !== undefined)
+              return new EventSinkWriteError({ eventCount: batch.eventCount, cause });
+          }
+          return undefined;
+        },
       ).pipe(
         // Normalization mutates run-local state, so only retry before its transaction body starts.
         Effect.retry({
@@ -1294,6 +2811,7 @@ const layerBase: Layer.Layer<
       ) {
         const batch = yield* CurrentProviderBatch;
         const publicationCount = batch?.publish.length ?? 0;
+        const admissionCount = batch?.finalAdmission.length ?? 0;
         const eventCount = batch?.eventCount ?? 0;
         const projectedSequence = batch?.projectedSequence;
         const threadTouches = new Map(batch?.projection.threadTouches);
@@ -1302,6 +2820,7 @@ const layerBase: Layer.Layer<
             Effect.sync(() => {
               if (batch !== undefined) {
                 batch.publish.length = publicationCount;
+                batch.finalAdmission.length = admissionCount;
                 batch.eventCount = eventCount;
                 batch.projectedSequence = projectedSequence;
                 batch.projection.nodeReads.clear();
@@ -1322,6 +2841,7 @@ const layerBase: Layer.Layer<
     );
 
     return EventSinkV2.of({
+      commitFeatureCommand,
       consumeProviderEvents: coordinator.consume,
       withProviderBatch,
       write: (input) =>
@@ -1456,10 +2976,72 @@ const layerBase: Layer.Layer<
         ),
     } satisfies EventSinkV2Shape);
   }),
+).pipe(
+  // Admission markers are the only ids the sink mints; it brings its own source so every
+  // composition of the sink, test or production, keeps the same dependencies.
+  Layer.provide(IdAllocator.layer.pipe(Layer.provide(SecureRandom.layerWebCrypto))),
 );
 
 /** Share the worker's outbox instance: enqueue wakeups are in-memory. */
 export const layerFromStores = layerBase;
+
+export const layerFromStoresWithDomains = Layer.unwrap(
+  Effect.gen(function* () {
+    const domains = yield* DomainStore.DomainStore;
+    const continuations = yield* Effect.serviceOption(
+      ThreadPolicyContinuationStore.ThreadPolicyContinuationStore,
+    );
+    const contextDeliveries = yield* Effect.serviceOption(
+      ContextDeliveryStore.ContextDeliveryStore,
+    );
+    return layerBase.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(DomainStore.DomainStore, domains),
+          Option.isNone(continuations)
+            ? Layer.empty
+            : Layer.succeed(
+                ThreadPolicyContinuationStore.ThreadPolicyContinuationStore,
+                continuations.value,
+              ),
+          Option.isNone(contextDeliveries)
+            ? Layer.empty
+            : Layer.succeed(ContextDeliveryStore.ContextDeliveryStore, contextDeliveries.value),
+        ),
+      ),
+    );
+  }),
+);
+
+export const layerFromStoresWithFeatures = Layer.unwrap(
+  Effect.gen(function* () {
+    const domains = yield* DomainStore.DomainStore;
+    const finalizations = yield* FinalizationContributions.FinalizationContributions;
+    const continuations = yield* Effect.serviceOption(
+      ThreadPolicyContinuationStore.ThreadPolicyContinuationStore,
+    );
+    const contextDeliveries = yield* Effect.serviceOption(
+      ContextDeliveryStore.ContextDeliveryStore,
+    );
+    return layerBase.pipe(
+      Layer.provide(
+        Layer.mergeAll(
+          Layer.succeed(DomainStore.DomainStore, domains),
+          Layer.succeed(FinalizationContributions.FinalizationContributions, finalizations),
+          Option.isNone(continuations)
+            ? Layer.empty
+            : Layer.succeed(
+                ThreadPolicyContinuationStore.ThreadPolicyContinuationStore,
+                continuations.value,
+              ),
+          Option.isNone(contextDeliveries)
+            ? Layer.empty
+            : Layer.succeed(ContextDeliveryStore.ContextDeliveryStore, contextDeliveries.value),
+        ),
+      ),
+    );
+  }),
+);
 
 export const layer: Layer.Layer<
   EventSinkV2,

@@ -1,15 +1,24 @@
-import type { CodeViewItem, File as FileInstance, FileDiff, PostRenderPhase } from "@pierre/diffs";
+import {
+  VirtualizedFile,
+  type CodeViewItem,
+  type File as FileInstance,
+  type FileDiff,
+  type PostRenderPhase,
+} from "@pierre/diffs";
 import type { FileOptions } from "@pierre/diffs/react";
 import { type ClipboardEvent, type KeyboardEvent, useEffect, useRef, useState } from "react";
 
 import { StyledDiffCodeView } from "~/components/diffs/StyledDiffCodeView";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useRenderedAppearance } from "~/hooks/useTheme";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 
 import { FILE_LINK_REVEAL_UNSAFE_CSS, isScopedSelectAllEvent } from "./fileSurfaceChrome";
 import { SourceSelection } from "./sourceSelection";
+import { HostViewSurface } from "../plugins/HostViewSurface";
+import type { UiViewScope } from "@t3tools/plugin-api/ui";
 
 function isEditableElement(node: EventTarget) {
   return (
@@ -38,22 +47,43 @@ const READ_ONLY_SOURCE_UNSAFE_CSS = `${FILE_LINK_REVEAL_UNSAFE_CSS}
 }
 `;
 
-export default function ReadOnlySourcePreview(props: {
+interface ReadOnlySourcePreviewProps {
   readonly name: string;
   readonly text: string;
   readonly cacheKey?: string;
   readonly onPostRender?: FileOptions<unknown, undefined>["onPostRender"];
+  readonly onSelectionChange?: ((text: string | null) => void) | undefined;
+  readonly initialLine?: number | undefined;
   /** A preview's own wrap toggle; omitted follows the word wrap setting. */
   readonly wordWrap?: boolean;
   /** Files with more lines than this render without highlighting; omitted keeps Pierre's limit. */
   readonly tokenizeMaxLength?: number;
-}) {
+  readonly viewScope?: UiViewScope;
+}
+
+export default function ReadOnlySourcePreview(props: ReadOnlySourcePreviewProps) {
+  return (
+    <HostViewSurface
+      surface="file.preview"
+      scope={props.viewScope ?? {}}
+      data={{ path: props.name, text: props.text, initialLine: props.initialLine ?? null }}
+    >
+      <HostSourcePreview {...props} />
+    </HostViewSurface>
+  );
+}
+
+function HostSourcePreview(props: ReadOnlySourcePreviewProps) {
   const resolvedTheme = useRenderedAppearance();
   const diffThemeName = useDiffThemeName(resolvedTheme);
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const wordWrap = props.wordWrap ?? defaultWordWrap;
-  const { text, onPostRender } = props;
+  const { text, onPostRender, onSelectionChange } = props;
+  const reportSelection = useStableCallback((selectedText: string | null) =>
+    onSelectionChange?.(selectedText),
+  );
   const wrapper = useRef<HTMLDivElement>(null);
+  const revealedLine = useRef<number | null>(null);
   const [selection] = useState(() => new SourceSelection());
   // CodeView only re-renders a reused item when its version changes; bump it as streaming or
   // refreshed files update text without remounting and losing scroll position.
@@ -74,12 +104,18 @@ export default function ReadOnlySourcePreview(props: {
     const root = () => wrapper.current?.querySelector("diffs-container")?.shadowRoot;
     const sync = () => {
       const shadowRoot = root();
-      if (shadowRoot) selection.sync(shadowRoot, text);
+      if (shadowRoot) {
+        selection.sync(shadowRoot, text);
+        reportSelection(selection.selectedText(shadowRoot, text));
+      }
     };
     // A drag that autoscrolls is usually released outside the preview.
     const release = () => {
       const shadowRoot = root();
-      if (shadowRoot) selection.release(shadowRoot, text);
+      if (shadowRoot) {
+        selection.release(shadowRoot, text);
+        reportSelection(selection.selectedText(shadowRoot, text));
+      }
     };
     // The preview's own document: a thread pop-out is another one.
     const doc = wrapper.current?.ownerDocument ?? document;
@@ -91,8 +127,9 @@ export default function ReadOnlySourcePreview(props: {
       doc.removeEventListener("selectionchange", sync);
       view.removeEventListener("pointerup", release, true);
       view.removeEventListener("pointercancel", release, true);
+      reportSelection(null);
     };
-  }, [selection, text]);
+  }, [selection, text, reportSelection]);
   const copySelection = (event: ClipboardEvent<HTMLDivElement>) => {
     if (isEditableOrSearchTarget(event.nativeEvent)) return;
     const root =
@@ -119,6 +156,18 @@ export default function ReadOnlySourcePreview(props: {
     phase: PostRenderPhase,
   ) => {
     if (phase !== "unmount" && node.shadowRoot) selection.render(node.shadowRoot, text);
+    const line = props.initialLine;
+    if (
+      phase !== "unmount" &&
+      line !== undefined &&
+      Number.isInteger(line) &&
+      line > 0 &&
+      revealedLine.current !== line &&
+      instance instanceof VirtualizedFile
+    ) {
+      revealedLine.current = line;
+      instance.scrollToLine(line, "center", () => undefined);
+    }
     if (onPostRender && "file" in instance) return onPostRender(node, instance, phase);
   };
   const items: CodeViewItem<unknown>[] = [

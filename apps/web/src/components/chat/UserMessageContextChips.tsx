@@ -1,4 +1,6 @@
+import { ExtensionContextChip } from "../ExtensionContextChip";
 import { ProjectKnowledgeContextChip } from "../projectKnowledge/ProjectKnowledgeContextChip";
+import type { ExtensionContextRecord } from "@t3tools/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import type { MessageResolver } from "~/i18n/messages";
 import { useNativeFileDrag } from "../../useNativeFileDrag";
@@ -585,6 +587,7 @@ export function UserMessageContextReferenceChip(props: {
   record: KnownComposerContextRecord | undefined;
   messageId?: MessageId;
   sourceThreadId?: ThreadId | undefined;
+  extensionRecord?: ExtensionContextRecord | undefined;
   annotationImage: ChatImageAttachment | null;
   attachment: ChatImageAttachment | ChatFileAttachment | null;
   onExpandImage: (image: ChatImageAttachment) => void;
@@ -598,6 +601,8 @@ export function UserMessageContextReferenceChip(props: {
     contextId: props.reference.contextId as ComposerContextId,
     label: props.reference.label,
   });
+  if (props.extensionRecord)
+    return <ExtensionContextChip record={props.extensionRecord} sent copyMarkdown={copyMarkdown} />;
   return userMessageContextPresentationRegistry.render(props.reference.kind, props.record, {
     reference: props.reference,
     messageId: props.messageId,

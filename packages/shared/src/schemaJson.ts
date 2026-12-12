@@ -56,7 +56,8 @@ export const fromLenientJson = <S extends Schema.Top>(schema: S) =>
 
 const decodeLenientUnknown = Schema.decodeExit(fromLenientJson(Schema.Unknown));
 
-function balancedObjectEnd(text: string, start: number): number {
+function balancedJsonEnd(text: string, start: number): number {
+  const closing = text[start] === "{" ? "}" : "]";
   let depth = 0;
   let inString = false;
   let escaping = false;
@@ -72,30 +73,40 @@ function balancedObjectEnd(text: string, start: number): number {
       }
     } else if (char === '"') {
       inString = true;
-    } else if (char === "{") {
+    } else if (char === "{" || char === "[") {
       depth += 1;
-    } else if (char === "}") {
+    } else if (char === "}" || char === "]") {
       depth -= 1;
       if (depth === 0) {
-        return index;
+        return char === closing ? index : -1;
       }
     }
   }
   return -1;
 }
 
+function nextJsonStart(text: string, from: number): number {
+  const objectStart = text.indexOf("{", from);
+  const arrayStart = text.indexOf("[", from);
+  return objectStart < 0
+    ? arrayStart
+    : arrayStart < 0
+      ? objectStart
+      : Math.min(objectStart, arrayStart);
+}
+
 export function extractJsonObject(raw: string): string {
   const trimmed = raw.trim();
-  const firstStart = trimmed.indexOf("{");
+  const firstStart = nextJsonStart(trimmed, 0);
   if (firstStart < 0) {
     return trimmed;
   }
 
-  // Try every brace in order: a brace quoted in prose (`Use the "{" placeholder`) shifts the
+  // Try every opener in order: a brace quoted in prose (`Use the "{" placeholder`) shifts the
   // string state, so its scan may never balance or may balance on a brace inside the object.
   let firstObject: string | undefined;
-  for (let start = firstStart; start >= 0; start = trimmed.indexOf("{", start + 1)) {
-    const end = balancedObjectEnd(trimmed, start);
+  for (let start = firstStart; start >= 0; start = nextJsonStart(trimmed, start + 1)) {
+    const end = balancedJsonEnd(trimmed, start);
     if (end < 0) {
       continue;
     }

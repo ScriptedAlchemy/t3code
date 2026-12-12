@@ -1682,6 +1682,16 @@ function settleSupersededReasoning(entries: ReadonlyArray<TimelineEntry>) {
   });
 }
 
+function workIsPendingProviderApproval(
+  entry: WorkLogEntry,
+  pendingApprovalRequestIds: ReadonlySet<RuntimeRequestId> | undefined,
+): boolean {
+  const item = entry.projectedItem?.item;
+  return (
+    item?.type === "approval_request" && pendingApprovalRequestIds?.has(item.requestId) === true
+  );
+}
+
 function workShownAsFinalAnswerOnly(
   entry: TimelineEntry,
   pendingApprovalRequestIds: ReadonlySet<RuntimeRequestId> | undefined,
@@ -1691,8 +1701,8 @@ function workShownAsFinalAnswerOnly(
   const work = entry.entry;
   const item = work.projectedItem?.item;
   return (
-    (item?.type === "approval_request" &&
-      pendingApprovalRequestIds?.has(item.requestId) === true) ||
+    workIsPendingProviderApproval(work, pendingApprovalRequestIds) ||
+    (item?.type === "system_notice" && item.policyApproval?.status === "pending") ||
     work.questionAnswer !== undefined ||
     timelineEntryIsCompaction(entry) ||
     timelineEntryStartsResponse(entry) ||
@@ -1883,13 +1893,8 @@ export function deriveMessagesTimelineRows(
       embeddedResultRunIds.add(entry.runId);
     }
   }
-  const isPendingApproval = (entry: WorkLogEntry) => {
-    const item = entry.projectedItem?.item;
-    return (
-      item?.type === "approval_request" &&
-      input.pendingApprovalRequestIds?.has(item.requestId) === true
-    );
-  };
+  const isPendingApproval = (entry: WorkLogEntry) =>
+    workIsPendingProviderApproval(entry, input.pendingApprovalRequestIds);
   const unsettledRunId = deriveUnsettledRunId(input.latestRun ?? null, input.runningRunId ?? null);
   const revertTurnCountByUserMessageId = input.supportsConversationRollback
     ? deriveRevertTurnCountByUserMessageId({

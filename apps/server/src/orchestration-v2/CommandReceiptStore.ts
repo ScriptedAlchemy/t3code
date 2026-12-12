@@ -65,6 +65,10 @@ export type ProjectCommandReceiptV2 = typeof ProjectCommandReceiptV2.Type;
 type AnyCommandReceiptV2 = CommandReceiptV2 | ProjectCommandReceiptV2;
 
 export interface CommandReceiptStoreV2Shape {
+  readonly assertPolicyScope: OrchestrationCommandReceipts.OrchestrationCommandReceiptRepository["Service"]["assertPolicyScope"];
+  readonly getPolicyRequest: OrchestrationCommandReceipts.OrchestrationCommandReceiptRepository["Service"]["getPolicyRequest"];
+  readonly recoverPolicyCommand: OrchestrationCommandReceipts.OrchestrationCommandReceiptRepository["Service"]["recoverPolicyCommand"];
+  readonly recordPolicyCommand: OrchestrationCommandReceipts.OrchestrationCommandReceiptRepository["Service"]["recordPolicyCommand"];
   readonly insertIfAbsent: (
     receipt: AnyCommandReceiptV2,
   ) => Effect.Effect<boolean, CommandReceiptStoreV2Error>;
@@ -137,6 +141,10 @@ const layerBase: Layer.Layer<
     const receipts = yield* OrchestrationCommandReceipts.OrchestrationCommandReceiptRepository;
 
     return CommandReceiptStoreV2.of({
+      assertPolicyScope: receipts.assertPolicyScope,
+      getPolicyRequest: receipts.getPolicyRequest,
+      recoverPolicyCommand: receipts.recoverPolicyCommand,
+      recordPolicyCommand: receipts.recordPolicyCommand,
       insertIfAbsent: (receipt) =>
         receipts.insertIfAbsent(toApplicationReceipt(receipt)).pipe(
           Effect.mapError(

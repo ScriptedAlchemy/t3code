@@ -5,9 +5,6 @@ import * as NodePath from "node:path";
 import * as NodeURL from "node:url";
 import * as NodeModule from "node:module";
 
-import type { Plugin } from "vite-plus";
-
-const THIRD_PARTY_LICENSES_FILE_NAME = "third-party-licenses.json";
 const SPDX_LICENSE_LIST_VERSION = "v3.28.0";
 const SPDX_LICENSE_LIST_REVISION = "c4a7237ec8f4654e867546f9f409749300f1bf4c";
 const SPDX_TEMPLATE_DIRECTORY = "third-party-licenses/spdx";
@@ -30,12 +27,6 @@ export interface ThirdPartyLicenseManifest {
 export interface ThirdPartyLicensePackageManifest {
   readonly bundle: string;
   readonly path: string | URL;
-}
-
-export interface ThirdPartyLicensesPluginOptions {
-  readonly configFile?: string | URL;
-  readonly packageManifests: ReadonlyArray<ThirdPartyLicensePackageManifest>;
-  readonly bundleName: string;
 }
 
 interface GeneratedNoticeConfigEntry {
@@ -131,6 +122,17 @@ const NOTICE_TEXT_EXTENSIONS = new Set([
   ".unlicense",
 ]);
 const FIRST_PARTY_PACKAGE_PREFIX = "@t3tools/";
+// These implementations are repository-owned; their generated upstream schemas
+// retain separate notices in third-party-licenses.config.json.
+const FIRST_PARTY_WORKSPACE_PACKAGES = new Set(["effect-acp", "effect-codex-app-server"]);
+
+function isFirstPartyPackage(name: string, packageRoot: string, workspaceRoot: string): boolean {
+  return (
+    name.startsWith(FIRST_PARTY_PACKAGE_PREFIX) ||
+    (FIRST_PARTY_WORKSPACE_PACKAGES.has(name) &&
+      packageRoot === NodePath.join(workspaceRoot, "packages", name))
+  );
+}
 
 function isNoticeTextFile(fileName: string): boolean {
   return (
@@ -581,6 +583,7 @@ async function isTypeOnlyPackage(packageJson: PackageJson, packageRoot: string):
 
 async function collectProductionDependencyPackages(
   packageManifests: ReadonlyArray<ThirdPartyLicensePackageManifest>,
+  workspaceRoot: string,
 ): Promise<PackageCollection> {
   const collection: PackageCollection = {
     byIdentity: new Map(),
@@ -601,7 +604,7 @@ async function collectProductionDependencyPackages(
         typeof resolved.packageJson.name === "string" ? resolved.packageJson.name : dependencyName;
       // Type-only packages ship nothing, but what they depend on may, so the walk goes on below.
       if (
-        !name.startsWith(FIRST_PARTY_PACKAGE_PREFIX) &&
+        !isFirstPartyPackage(name, resolved.packageRoot, workspaceRoot) &&
         !(await isTypeOnlyPackage(resolved.packageJson, resolved.packageRoot))
       ) {
         const identity = packageIdentity(resolved.packageJson, resolved.packageRoot);
@@ -646,6 +649,7 @@ async function addBundledModulePackages(
   collection: PackageCollection,
   moduleIds: ReadonlyArray<string>,
   bundle: string,
+  workspaceRoot: string,
 ): Promise<void> {
   for (const moduleId of moduleIds) {
     const filePath = moduleFilePath(moduleId);
@@ -659,7 +663,7 @@ async function addBundledModulePackages(
       throw error;
     }
     if (!found || typeof found.packageJson.name !== "string") continue;
-    if (found.packageJson.name.startsWith(FIRST_PARTY_PACKAGE_PREFIX)) continue;
+    if (isFirstPartyPackage(found.packageJson.name, found.packageRoot, workspaceRoot)) continue;
     const identity = packageIdentity(found.packageJson, found.packageRoot);
     const existing = collection.byIdentity.get(identity);
     if (existing) {
@@ -976,12 +980,19 @@ export async function generateThirdPartyLicenseManifest(input: {
   readonly bundledModuleIds?: ReadonlyArray<string>;
   readonly bundleName?: string;
 }): Promise<ThirdPartyLicenseManifest> {
-  const [{ config, directory }, collection] = await Promise.all([
-    readConfig(input.configFile),
-    collectProductionDependencyPackages(input.packageManifests),
-  ]);
+  const { config, directory } = await readConfig(input.configFile);
+  const workspaceRoot = await NodeFSP.realpath(directory);
+  const collection = await collectProductionDependencyPackages(
+    input.packageManifests,
+    workspaceRoot,
+  );
   if (input.bundledModuleIds && input.bundleName) {
-    await addBundledModulePackages(collection, input.bundledModuleIds, input.bundleName);
+    await addBundledModulePackages(
+      collection,
+      input.bundledModuleIds,
+      input.bundleName,
+      workspaceRoot,
+    );
   }
 
   const packageNotices = new Map<string, Promise<string | null>>();
@@ -1013,66 +1024,5 @@ export async function generateThirdPartyLicenseManifest(input: {
   return {
     schemaVersion: 1,
     entries,
-  };
-}
-
-function moduleIdsFromBundle(bundle: unknown): ReadonlyArray<string> {
-  const ids = new Set<string>();
-  if (!isRecord(bundle)) return [];
-  for (const output of Object.values(bundle)) {
-    if (!isRecord(output) || output.type !== "chunk" || !isRecord(output.modules)) continue;
-    for (const id of Object.keys(output.modules)) ids.add(id);
-  }
-  return [...ids];
-}
-
-function serializeManifest(manifest: ThirdPartyLicenseManifest): string {
-  return `${JSON.stringify(manifest)}\n`;
-}
-
-export function thirdPartyLicensesPlugin(options: ThirdPartyLicensesPluginOptions): Plugin {
-  return {
-    name: "t3code:third-party-licenses",
-    configureServer(server) {
-      let manifestPromise: Promise<ThirdPartyLicenseManifest> | null = null;
-      server.middlewares.use((request, response, next) => {
-        if (request.url?.split("?", 1)[0] !== `/${THIRD_PARTY_LICENSES_FILE_NAME}`) {
-          next();
-          return;
-        }
-        manifestPromise ??= generateThirdPartyLicenseManifest({
-          packageManifests: options.packageManifests,
-          bundleName: options.bundleName,
-          ...(options.configFile !== undefined ? { configFile: options.configFile } : {}),
-        }).catch((error: unknown) => {
-          manifestPromise = null;
-          throw error;
-        });
-        void manifestPromise.then(
-          (manifest) => {
-            response.statusCode = 200;
-            response.setHeader("Content-Type", "application/json; charset=utf-8");
-            response.setHeader("Cache-Control", "no-store");
-            response.end(serializeManifest(manifest));
-          },
-          (error: unknown) => {
-            next(error instanceof Error ? error : new Error(String(error)));
-          },
-        );
-      });
-    },
-    async generateBundle(_outputOptions, bundle) {
-      const manifest = await generateThirdPartyLicenseManifest({
-        packageManifests: options.packageManifests,
-        bundledModuleIds: moduleIdsFromBundle(bundle),
-        bundleName: options.bundleName,
-        ...(options.configFile !== undefined ? { configFile: options.configFile } : {}),
-      });
-      this.emitFile({
-        type: "asset",
-        fileName: THIRD_PARTY_LICENSES_FILE_NAME,
-        source: serializeManifest(manifest),
-      });
-    },
   };
 }

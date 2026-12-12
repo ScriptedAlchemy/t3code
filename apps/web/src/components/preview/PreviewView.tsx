@@ -1,3 +1,4 @@
+import type { BrowserSnapshot } from "@t3tools/plugin-api/ui";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m } from "~/i18n/messages";
 import { useAtomValue } from "@effect/atom-react";
@@ -78,6 +79,8 @@ import { closePreviewSession } from "./closePreviewSession";
 import { openPreviewSession } from "./openPreviewSession";
 import { showPreviewPopup } from "./showPreviewPopup";
 import { PreviewChromeRow } from "./PreviewChromeRow";
+import { getUiComposition } from "~/federation/uiComposition";
+import { BrowserExtensionSurface } from "./BrowserExtensionSurface";
 import { PreviewEmptyState } from "./PreviewEmptyState";
 import { PreviewMoreMenu, type PreviewMoreMenuActions } from "./PreviewMoreMenu";
 import { commitBrowserViewportChange } from "~/browser/browserViewportActions";
@@ -202,6 +205,7 @@ export function PreviewView({
   const messages = useMessages();
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   const [find, setFind] = useState<{ tabId: string; requestId: number } | null>(null);
+  const [extensionPanels, setExtensionPanels] = useState<HTMLDivElement | null>(null);
   const [pickActive, setPickActive] = useState(false);
   const canSendAnnotation =
     useEnvironmentScope(threadRef.environmentId, AuthOrchestrationOperateScope) &&
@@ -260,7 +264,12 @@ export function PreviewView({
       setServerToolbarWidth(Math.max(1, Math.round(entry?.contentRect.width ?? 0))),
     );
   }, [serverToolbarShown]);
-  const [serverControlledTabId, setServerControlledTabId] = useState<string | null>(null);
+  const [serverExtensionControl, setServerExtensionControl] = useState<{
+    readonly runtimeTabId: string;
+    readonly controller: BrowserSnapshot["control"];
+  } | null>(null);
+  const serverControlledTabId =
+    serverExtensionControl?.controller === "human" ? serverExtensionControl.runtimeTabId : null;
   const serverInputDisabled = isServerTab && serverControlledTabId !== runtimeTabId;
   const [serverStreamSettledTabId, setServerStreamSettledTabId] = useState<string | null>(null);
   // A desktop page that mounted before its tab went headless leaves its stale state here.
@@ -293,6 +302,10 @@ export function PreviewView({
 
   /** Resolves to the profile of the tab that loaded the URL, or null when nothing opened. */
   const navigateToResolvedUrl = async (resolvedUrl: string) => {
+    if (getUiComposition().deniesPreviewNavigation(resolvedUrl)) {
+      toastManager.add({ type: "error", title: gt`A browser extension blocked this address` });
+      return null;
+    }
     if (isServerTab && serverSurfaceRef.current) {
       if (serverInputDisabled) return null;
       serverSurfaceRef.current.navigate(resolvedUrl);
@@ -1047,6 +1060,26 @@ export function PreviewView({
             </SharedTooltipTrigger>
           ) : null
         }
+        extensionActions={
+          snapshot && runtimeTabId ? (
+            <BrowserExtensionSurface
+              panelContainer={extensionPanels}
+              threadRef={threadRef}
+              session={snapshot}
+              serverEpoch={previewState.serverEpoch}
+              desktopOverlay={desktopOverlay}
+              renderer={isServerTab ? "streamed" : previewBridge ? "native" : "unavailable"}
+              streamControl={
+                serverExtensionControl?.runtimeTabId === runtimeTabId
+                  ? serverExtensionControl.controller
+                  : "none"
+              }
+              followActiveTab={requestedTabId == null}
+              visible={visible}
+              serverSurfaceRef={serverSurfaceRef}
+            />
+          ) : null
+        }
         trailingActions={
           moreMenuActions ? (
             <PreviewMoreMenu
@@ -1078,6 +1111,7 @@ export function PreviewView({
         }
       />
 
+      <div ref={setExtensionPanels} className="shrink-0" />
       <div ref={serverBodyRef} className="relative min-h-0 flex-1 overflow-hidden">
         {runtimeTabId && snapshot && isServerTab ? (
           <>
@@ -1119,9 +1153,23 @@ export function PreviewView({
                 visible={visible}
                 onFirstFrame={() => setServerStreamSettledTabId(runtimeTabId)}
                 onNoFrames={() => setServerStreamSettledTabId(runtimeTabId)}
-                onControl={(control) =>
-                  setServerControlledTabId(control?.controller === "you" ? runtimeTabId : null)
-                }
+                onControl={(control) => {
+                  setServerExtensionControl((previous) => {
+                    if (control === null)
+                      return previous?.runtimeTabId === runtimeTabId ? null : previous;
+                    return {
+                      runtimeTabId,
+                      controller:
+                        control.controller === "you" && control.canOperate
+                          ? "human"
+                          : control.controller === "agent"
+                            ? "agent"
+                            : control.controller === "another-viewer"
+                              ? "other"
+                              : "none",
+                    };
+                  });
+                }}
                 onPopup={(popupTabId) => showPreviewPopup(threadRef, popupTabId, "panel")}
                 // Stays connected under the empty state so a URL picked there reaches the page.
                 className="absolute inset-0 h-full w-full"

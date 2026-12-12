@@ -1,6 +1,5 @@
 import { spawnAndCollect } from "@t3tools/provider-core/server/snapshotProbe";
 import { defineSecretProviderDriver } from "@t3tools/secret-provider-core/server/driver";
-import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
@@ -18,10 +17,9 @@ const READ_TIMEOUT = Duration.seconds(45);
 const runOnePassword = Effect.fn("OnePasswordDriver.runOnePassword")(function* (
   args: ReadonlyArray<string>,
 ) {
-  const spawnCommand = yield* resolveSpawnCommand(ONE_PASSWORD_BINARY, ["--cache=false", ...args]);
   return yield* spawnAndCollect(
     ONE_PASSWORD_BINARY,
-    ChildProcess.make(spawnCommand.command, spawnCommand.args, { shell: spawnCommand.shell }),
+    ChildProcess.make(ONE_PASSWORD_BINARY, ["--cache=false", ...args], { shell: false }),
   );
 });
 
@@ -94,14 +92,28 @@ export const driver = defineSecretProviderDriver({
   read: Effect.fn("OnePasswordDriver.read")(function* ({ account }, references) {
     // One deadline covers the batch and the fallback; a reference not read by then is unreadable.
     const values: Array<string | undefined> = references.map(() => undefined);
+    const valid = references.flatMap((reference, index) =>
+      definition.isReference(reference) ? [{ reference, index }] : [],
+    );
     const outcome = yield* Effect.gen(function* () {
-      if (references.length > 1) {
-        const together = yield* recover("inject", readTogether(account, references));
-        if (together !== undefined) return together;
+      if (valid.length > 1) {
+        const together = yield* recover(
+          "inject",
+          readTogether(
+            account,
+            valid.map(({ reference }) => reference),
+          ),
+        );
+        if (together !== undefined) {
+          valid.forEach(({ index }, position) => {
+            values[index] = together[position];
+          });
+          return values;
+        }
       }
       yield* Effect.forEach(
-        references,
-        (reference, index) =>
+        valid,
+        ({ reference, index }) =>
           recover("read", readOne(account, reference)).pipe(
             Effect.map((value) => {
               values[index] = value;

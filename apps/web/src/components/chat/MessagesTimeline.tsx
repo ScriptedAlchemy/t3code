@@ -6,6 +6,10 @@ import { T, useGT, useMessages, Var } from "gt-react";
 import type { SideThreadOpenIntent } from "@t3tools/client-runtime/side-thread";
 import type { ThreadRunSummary } from "@t3tools/client-runtime/state/models";
 import {
+  pendingRequestNavigationAtom,
+  type PendingRequestNavigation,
+} from "@t3tools/client-runtime/state/thread-requests";
+import {
   historyGapSeamsByRow,
   INITIAL_THREAD_HISTORY_AUTO_LOAD_STATE,
   threadErrorText,
@@ -17,6 +21,7 @@ import {
   type ThreadHistoryGapSeam,
 } from "@t3tools/client-runtime/state/threads";
 import { threadEnvironment } from "../../state/threads";
+import { useQuietThreadShell } from "../../state/entities";
 import { useAtomCommand } from "../../state/use-atom-command";
 import type { ToolCallDiffTarget } from "../../diffPanelStore";
 import { AudioPreviewUnmountContext } from "../files/AudioPreview";
@@ -545,6 +550,13 @@ const ConversationTimeline = memo(function ConversationTimeline({
     setExpandedAttemptIds(paintedExpandedAttemptIds);
   }
   const citationThreadRef = parseScopedThreadKey(routeThreadKey);
+  const requestedNavigation = useAtomValue(pendingRequestNavigationAtom);
+  const requestNavigation =
+    requestedNavigation?.environmentId === citationThreadRef?.environmentId &&
+    requestedNavigation?.threadId === citationThreadRef?.threadId
+      ? requestedNavigation
+      : null;
+  const timelineProjectId = useQuietThreadShell(citationThreadRef)?.projectId ?? null;
   const openPullRequest = useOpenPrLink(citationThreadRef ?? undefined);
   const [minimapStripMap] = useState(() => new Map<string, HTMLSpanElement>());
   const normalizedFindQuery = findQuery.trim();
@@ -805,12 +817,16 @@ const ConversationTimeline = memo(function ConversationTimeline({
           },
         };
   const matchedApprovalRequestIds = new Set<string>();
-  for (const row of pendingApprovalRequestIds.size > 0 ? rows : []) {
+  let requestNavigationRowIndex = -1;
+  for (const [index, row] of (pendingApprovalRequestIds.size > 0 ? rows : []).entries()) {
     const entries =
       row.kind === "work" ? row.groupedEntries : row.kind === "work-live" ? [row.entry] : [];
     for (const entry of entries) {
       const item = entry.projectedItem?.item;
-      if (item?.type === "approval_request") matchedApprovalRequestIds.add(item.requestId);
+      if (item?.type === "approval_request") {
+        matchedApprovalRequestIds.add(item.requestId);
+        if (item.requestId === requestNavigation?.requestId) requestNavigationRowIndex = index;
+      }
     }
   }
   const unmatchedPendingApprovals = pendingApprovals.filter(
@@ -896,6 +912,39 @@ const ConversationTimeline = memo(function ConversationTimeline({
     onManualNavigation: navigateTimeline,
   });
   const [findListReady, setFindListReady] = useState(false);
+  const navigatedRequest = useRef<PendingRequestNavigation | null>(null);
+  const pendingApprovalNavigation =
+    requestNavigation && pendingApprovalRequestIds.has(requestNavigation.requestId)
+      ? requestNavigation
+      : null;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- reveals the host navigation destination in the virtualized timeline without changing its request or response controls
+  useLayoutEffect(() => {
+    const list = listRef.current;
+    if (
+      !findListReady ||
+      (restoringThreadPosition && rows.length > 0) ||
+      !list ||
+      !pendingApprovalNavigation ||
+      navigatedRequest.current === pendingApprovalNavigation
+    )
+      return;
+    navigatedRequest.current = pendingApprovalNavigation;
+    viewportRef.current?.navigate({ releasesFollow: true });
+    if (requestNavigationRowIndex >= 0)
+      void list.scrollToIndex({
+        index: requestNavigationRowIndex,
+        animated: false,
+        viewPosition: 0.5,
+      });
+    else void list.scrollToEnd({ animated: false });
+  }, [
+    findListReady,
+    restoringThreadPosition,
+    rows.length,
+    listRef,
+    pendingApprovalNavigation,
+    requestNavigationRowIndex,
+  ]);
   const handleListLoad = () => {
     onCitationListLoad();
     setFindListReady(true);
@@ -923,6 +972,9 @@ const ConversationTimeline = memo(function ConversationTimeline({
       ? [lastMessageRow.id]
       : []),
     ...(citationAlwaysRender?.keys ?? []),
+    ...(pendingApprovalNavigation && requestNavigationRowIndex >= 0
+      ? [rows[requestNavigationRowIndex]!.id]
+      : []),
     ...(fullscreenAppRowId === null ? [] : [fullscreenAppRowId]),
     ...new Set(
       [...playingAudioRows].filter(([audio]) => audio.isConnected).map(([, rowId]) => rowId),
@@ -1340,6 +1392,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
     timestampFormat,
     routeThreadKey,
     threadRef: citationThreadRef,
+    projectId: timelineProjectId,
     markdownCwd,
     resolvedTheme,
     workspaceRoot,

@@ -4,6 +4,7 @@
   "private": true,
   "main": "index.ts",
   "scripts": {
+    "bundle:federation": "node scripts/federation-cli.cjs bundle-mf-host --dev false --max-workers 2",
     "dev": "expo start",
     "dev:client": "APP_VARIANT=development expo start --dev-client --scheme t3code-dev --lan",
     "dev:client:reset": "APP_VARIANT=development expo start --dev-client --scheme t3code-dev --clear --lan",
@@ -52,6 +53,7 @@
     "test": "vp test run --project unit --project react"
   },
   "dependencies": {
+    "@babel/runtime": "7.29.7",
     "@clerk/expo": "catalog:",
     "@clerk/expo-native-components": "1.0.0",
     "@effect/atom-react": "catalog:",
@@ -65,6 +67,8 @@
     "@formatjs/intl-pluralrules": "catalog:",
     "@legendapp/list": "catalog:",
     "@material/material-color-utilities": "0.3.0",
+    "@module-federation/metro": "https://pkg.pr.new/module-federation/core/@module-federation/metro@0535058",
+    "@module-federation/runtime": "https://pkg.pr.new/module-federation/core/@module-federation/runtime@0535058",
     "@pierre/diffs": "catalog:",
     "@pierre/highlights": "catalog:",
     "@react-native-menu/menu": "^2.0.0",
@@ -77,6 +81,7 @@
     "@t3tools/mobile-review-diff-native": "file:./modules/t3-review-diff",
     "@t3tools/mobile-source-text": "file:./modules/t3-source-text",
     "@t3tools/mobile-terminal-native": "file:./modules/t3-terminal",
+    "@t3tools/plugin-api": "workspace:*",
     "@t3tools/shared": "workspace:*",
     "@tabler/icons-react-native": "^3.44.0",
     "clsx": "^2.1.1",
@@ -156,6 +161,11 @@
     "babel-preset-expo": "~58.0.26",
     "gt": "3.0.0-samsara.16",
     "jsdom": "^30.0.1",
+    "metro": "0.87.1",
+    "metro-config": "0.87.1",
+    "metro-file-map": "0.87.1",
+    "metro-resolver": "0.87.1",
+    "metro-source-map": "0.87.1",
     "nitrogen": "0.37.2",
     "tailwindcss": "^4.0.0"
   },

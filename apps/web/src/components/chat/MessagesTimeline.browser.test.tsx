@@ -1,6 +1,8 @@
 import { AudioPreview } from "../files/AudioPreview";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
 import { RegistryContext } from "@effect/atom-react";
+import { parseScopedThreadKey } from "@t3tools/client-runtime/environment";
+import { pendingRequestNavigationAtom } from "@t3tools/client-runtime/state/thread-requests";
 import {
   CheckpointId,
   CheckpointRef,
@@ -2135,6 +2137,8 @@ it("shows T3 Code's push hooks approval as its own question and another server's
 
 it("keeps concurrent approvals actionable outside collapsed work and restores settled rows", async () => {
   setup();
+  const registry = AtomRegistry.make();
+  using _registry = { [Symbol.dispose]: () => registry.dispose() };
   const fixture = makeStreamingTimelineFixture();
   const source = fixture.visibleTurnItems[4]!;
   if (source.item.type !== "dynamic_tool") throw new Error("Expected fixture tool");
@@ -2191,20 +2195,58 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
       optimisticMessages: [],
     });
   const props = baseProps();
+  const destination = { ...parseScopedThreadKey(props.routeThreadKey)!, requestId: appRequest };
+  registry.set(pendingRequestNavigationAtom, destination);
   const onRespondToApproval = vi.fn(async () => {});
   const ui = (overrides: Partial<TimelineProps> = {}) => (
-    <MessagesTimeline
-      {...props}
-      timelineEntries={entries()}
-      pendingApprovals={approvals}
-      canOperateThread
-      onRespondToApproval={onRespondToApproval}
-      isWorking
-      runningRunId={fixture.runId}
-      {...overrides}
-    />
+    <RegistryContext value={registry}>
+      <MessagesTimeline
+        {...props}
+        timelineEntries={entries()}
+        pendingApprovals={approvals}
+        canOperateThread
+        onRespondToApproval={onRespondToApproval}
+        isWorking
+        runningRunId={fixture.runId}
+        {...overrides}
+      />
+    </RegistryContext>
   );
-  await using screen = await renderElement(ui());
+  const laterEntries = Array.from({ length: 40 }, (_, index) =>
+    message(`Later activity ${index}`, { createdAt: fixture.time(index + 8) }, `later-${index}`),
+  );
+  await using screen = await renderElement(
+    ui({ timelineEntries: [...entries(), ...laterEntries] }),
+  );
+  const requestIsVisible = () => {
+    const request = screen.container.querySelector<HTMLElement>(
+      `[data-runtime-request-id="${appRequest}"]`,
+    );
+    const viewport = props.listRef.current?.getScrollableNode();
+    if (!request || !viewport) return false;
+    const box = request.getBoundingClientRect();
+    const bounds = viewport.getBoundingClientRect();
+    return box.bottom > bounds.top && box.top < bounds.bottom;
+  };
+  await vi.waitFor(() => expect(requestIsVisible()).toBe(true));
+  expect(onRespondToApproval).not.toHaveBeenCalled();
+  await act(() => {
+    void props.listRef.current!.scrollToEnd({ animated: false });
+  });
+  await vi.waitFor(() => expect(requestIsVisible()).toBe(false));
+  await screen.rerender(
+    ui({
+      timelineEntries: [
+        message("Earlier context", { createdAt: fixture.time(0) }, "earlier-context"),
+        ...entries(),
+        ...laterEntries,
+      ],
+    }),
+  );
+  expect(requestIsVisible()).toBe(false);
+  await act(() => registry.set(pendingRequestNavigationAtom, { ...destination }));
+  await vi.waitFor(() => expect(requestIsVisible()).toBe(true));
+  await screen.rerender(ui());
   await expect.element(screen.getByRole("group", { name: "Command approval" })).toBeVisible();
   await expect
     .element(screen.getByRole("group", { name: "App permission approval" }))

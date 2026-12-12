@@ -1,7 +1,10 @@
+import { browserHostPolicy } from "@t3tools/plugin-api/browser-host-policy";
+import * as ArtifactStore from "../plugins/ArtifactStore.ts";
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- Playwright callbacks run outside the Effect runtime.
 // Screencasts ignore emulated device scale; real 2x keeps captures sharp.
 // --disable-gpu uses cheaper software compositing while preserving SwiftShader WebGL.
 import {
+  BrowserCredentialError,
   BrowserProfile,
   BrowserProfileId,
   BUILT_IN_BROWSER_PROFILES,
@@ -66,6 +69,7 @@ import * as FileSystem from "effect/FileSystem";
 import { constVoid } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import type * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
@@ -90,6 +94,8 @@ import { resolveRootCliCommand } from "../cli/invocation.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as PreviewAutomationBroker from "../mcp/PreviewAutomationBroker.ts";
 import * as DesktopBrowserChannel from "./DesktopBrowserChannel.ts";
+import * as BrowserCredentialTargets from "./BrowserCredentialTargets.ts";
+import * as ServerBrowserCredentialTarget from "./ServerBrowserCredentialTarget.ts";
 import * as PreviewAgentActivity from "./PreviewAgentActivity.ts";
 import * as PreviewManager from "./Manager.ts";
 import * as ServerBrowserPage from "./ServerBrowserPage.ts";
@@ -508,7 +514,10 @@ interface ServerTab {
 
   readonly isolatedContext: boolean;
 
-  readonly desktop: { readonly close: () => Promise<void> } | null;
+  readonly desktop: {
+    readonly close: () => Promise<void>;
+    readonly attachmentId: string | undefined;
+  } | null;
   /** A desktop app was connected but did not take the tab, so it runs without the user's profile. */
   readonly desktopMissed: boolean;
   readonly profileId: string | undefined;
@@ -750,6 +759,7 @@ const CLIPBOARD_SCRIPT = `(() => {
 })();`;
 
 const make = Effect.gen(function* () {
+  const originPolicy = browserHostPolicy(yield* ArtifactStore.selectedEnvironment);
   const config = yield* ServerConfig.ServerConfig;
   const host = { platform: yield* HostProcess.Platform, arch: yield* HostProcess.Architecture };
   const manager = yield* PreviewManager.PreviewManager;
@@ -1340,15 +1350,14 @@ const make = Effect.gen(function* () {
 
   const connectDesktop = async (snapshot: PreviewSessionSnapshot) => {
     const scope = await runPromise(Scope.make());
+    const key = { threadId: snapshot.threadId, tabId: snapshot.tabId };
+    const attachmentId = desktopChannel.attachmentId(key);
     try {
-      const endpoint = await runPromise(
-        desktopChannel
-          .endpoint({ threadId: snapshot.threadId, tabId: snapshot.tabId })
-          .pipe(Scope.provide(scope)),
-      );
+      const endpoint = await runPromise(desktopChannel.endpoint(key).pipe(Scope.provide(scope)));
       const connected = await contexts.connectDesktopPage(endpoint);
       return {
         page: connected.page,
+        attachmentId,
         close: async () => {
           await connected.browser.close().catch(constVoid);
           await runPromise(Scope.close(scope, Exit.void));
@@ -1444,7 +1453,8 @@ const make = Effect.gen(function* () {
           .catch(constVoid);
       },
       isolatedContext,
-      desktop: desktop === null ? null : { close: desktop.close },
+      desktop:
+        desktop === null ? null : { close: desktop.close, attachmentId: desktop.attachmentId },
       desktopMissed: adopted?.desktopMissed ?? (desktopChannel.available && desktop === null),
       profileId: snapshot.profileId,
       openerTabId: adopted?.openerTabId,
@@ -1783,6 +1793,11 @@ const make = Effect.gen(function* () {
   };
 
   const saveDownload = async (tab: ServerTab, download: Download) => {
+    if (originPolicy.denies(download.url())) {
+      await download.cancel().catch(constVoid);
+      await download.delete().catch(constVoid);
+      return;
+    }
     const id = NodeCrypto.randomUUID();
     const path = NodePath.join(downloadDir(tab), id);
     const navigation =
@@ -1958,11 +1973,25 @@ const make = Effect.gen(function* () {
         : Option.some({ path: download.path, fileName: download.fileName });
     });
 
-  const preparedContexts = new WeakSet<BrowserContext>();
-  const prepareContext = async (context: BrowserContext) => {
-    if (preparedContexts.has(context)) return;
-    preparedContexts.add(context);
-    await context.grantPermissions(["clipboard-write"]);
+  const contextPreparation = new WeakMap<BrowserContext, Promise<void>>();
+  const prepareContext = (context: BrowserContext) => {
+    const existing = contextPreparation.get(context);
+    if (existing) return existing;
+    const preparation = (async () => {
+      await context.grantPermissions(["clipboard-write"]);
+      if (originPolicy.active) {
+        await context.route("**/*", (route) =>
+          route.request().isNavigationRequest() && originPolicy.denies(route.request().url())
+            ? route.abort("blockedbyclient")
+            : route.fallback(),
+        );
+      }
+    })().catch((error: unknown) => {
+      contextPreparation.delete(context);
+      throw error;
+    });
+    contextPreparation.set(context, preparation);
+    return preparation;
   };
 
   const recordCopies = async (cdp: CDPSession) => {
@@ -2032,7 +2061,7 @@ const make = Effect.gen(function* () {
   };
 
   const adoptPopup = async (opener: ServerTab, popup: Page) => {
-    if (opener.closing) {
+    if (opener.closing || originPolicy.denies(popup.url())) {
       await popup.close().catch(constVoid);
       return;
     }
@@ -4223,6 +4252,92 @@ const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
   const environmentId = yield* environment.getEnvironmentId;
+  const credentialTargets = yield* Effect.serviceOption(
+    BrowserCredentialTargets.BrowserCredentialTargets,
+  );
+  if (Option.isSome(credentialTargets)) {
+    const browserSessionId = NodeCrypto.randomUUID();
+    const incarnations = new WeakMap<Page, string>();
+    yield* credentialTargets.value
+      .register({
+        id: "server-browser",
+        capture: Effect.fn("ServerBrowser.captureCredential")(function* (caller, input) {
+          const key = tabKey(caller.threadId, input.tabId);
+          const tab = tabs.get(key);
+          if (tab === undefined || (tab.desktop !== null && tab.desktop.attachmentId === undefined))
+            return yield* new BrowserCredentialError({ reason: "unsupported" });
+          const desktopKey = { threadId: caller.threadId, tabId: input.tabId };
+          const attachmentId = tab.desktop?.attachmentId;
+          const agentId = PreviewAutomationBroker.hostAssignmentKey({
+            environmentId,
+            thread: caller,
+          });
+          const generation = tab.control.generation;
+          const navigation = tab.navigationGeneration;
+          const isCurrent = () =>
+            tabs.get(key) === tab &&
+            !tab.closing &&
+            !tab.page.isClosed() &&
+            !tab.loading &&
+            tab.dialog === null &&
+            tab.control.generation === generation &&
+            tab.navigationGeneration === navigation &&
+            (attachmentId === undefined ||
+              desktopChannel.attachmentId(desktopKey) === attachmentId) &&
+            tab.control.agentCanActNow(agentId);
+          if (!isCurrent()) return yield* new BrowserCredentialError({ reason: "stale" });
+          let incarnation = incarnations.get(tab.page);
+          if (incarnation === undefined) {
+            incarnation = NodeCrypto.randomUUID();
+            incarnations.set(tab.page, incarnation);
+          }
+          return yield* ServerBrowserCredentialTarget.capture({
+            cdp: tab.cdp,
+            selector: input.selector,
+            identity: {
+              adapterId: "server-browser",
+              executionHostId: `environment:${environmentId}`,
+              browserSessionId,
+              sessionGeneration: generation,
+              profileId:
+                tab.profileId ?? (tab.isolatedContext ? `isolated:${incarnation}` : "default"),
+              tabId: input.tabId,
+              tabIncarnation: attachmentId ?? incarnation,
+            },
+            isCurrent,
+            enqueue: (operation) => tab.control.agent(agentId, operation),
+            ...(attachmentId === undefined
+              ? {}
+              : {
+                  deliver: (objectId, value, current, signal) =>
+                    runPromise(
+                      desktopChannel.fillCredential(
+                        desktopKey,
+                        attachmentId,
+                        objectId,
+                        Redacted.make(value),
+                        current,
+                      ),
+                      { signal },
+                    ),
+                }),
+            onInvalidation: (listener) => {
+              const unsubscribe = tab.control.subscribeGeneration(listener);
+              tab.page.on("close", listener);
+              tab.page.on("crash", listener);
+              tab.page.on("dialog", listener);
+              return () => {
+                unsubscribe();
+                tab.page.off("close", listener);
+                tab.page.off("crash", listener);
+                tab.page.off("dialog", listener);
+              };
+            },
+          });
+        }),
+      })
+      .pipe(Effect.orDie);
+  }
   const hostSession = broker
     .connect(
       {

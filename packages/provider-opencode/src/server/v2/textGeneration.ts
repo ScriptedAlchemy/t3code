@@ -1,6 +1,6 @@
 // Generate endpoints return 403 on the free tier; use and remove a temporary prompt session.
 import { AbsolutePath, Location, Model, Provider, Session } from "@opencode/client/effect";
-import { TextGenerationError } from "@t3tools/contracts";
+import { TextGenerationError, type TextGenerationOperation } from "@t3tools/contracts";
 import * as NodeURL from "node:url";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -301,7 +301,7 @@ export const make = Effect.fn("OpenCode2TextGeneration.make")(function* (
   const fileSystem = yield* FileSystem.FileSystem;
   const runIsolated = Effect.fn("OpenCode2TextGeneration.runIsolated")(function* <
     S extends Schema.Top,
-  >(input: TextGenerationOperations.Request<S>) {
+  >(input: TextGenerationOperations.Request<S, TextGenerationOperation>) {
     const { environment, directory } = yield* BlindEvaluation.makeIsolatedGenerationEnvironment({
       generation: "v2",
       operation: input.operation,
@@ -320,7 +320,7 @@ export const make = Effect.fn("OpenCode2TextGeneration.make")(function* (
     );
     return yield* TextGenerationOperations.decodeJsonReply(input, "OpenCode", raw);
   }, Effect.scoped);
-  const run: TextGenerationOperations.Runner = (input) => {
+  const run: TextGenerationOperations.Runner<TextGenerationOperation> = (input) => {
     const generated = BlindEvaluation.runsIsolated(input.operation)
       ? input.operation === "checkFactStanding"
         ? runIsolated(input)
