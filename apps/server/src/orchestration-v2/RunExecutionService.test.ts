@@ -3299,16 +3299,15 @@ it.effect.each(["completed", "failed"] as const)(
         events: (ids) => Stream.make(rootTerminalEvent(ids, status)),
       });
       const types = committedEffects.map((effect) => effect.request.type);
+      assert.include(types, "checkpoint.capture");
       if (status === "failed") {
         assert.include(types, "model-evaluation.generate");
-        assert.notInclude(types, "checkpoint.capture");
         assert.equal(
           committedEffects.find((effect) => effect.request.type === "model-evaluation.generate")
             ?.request.type,
           "model-evaluation.generate",
         );
       } else {
-        assert.include(types, "checkpoint.capture");
         assert.notInclude(types, "model-evaluation.generate");
       }
     }),
