@@ -60,9 +60,9 @@ describe("Spec: Queue and Holds", () => {
 
       // A new turn completing releases the held agent message while leaving the user's held.
       Story.when(Thread.send(t1, "tick", { createdBy: "agent", creationSource: "server" })),
-      Story.turnStarts(t1, "tick"),
+      Story.turnStarts(t1, /tick$/),
       Story.emit(Provider.turnCompleted(t1)),
-      Story.turnStarts(t1, "agent-issue"),
+      Story.turnStarts(t1, /agent-issue$/),
       Story.emit(Provider.turnCompleted(t1)),
       Story.runs(t1, ["failed", "queued:held", "completed", "completed"]),
     );
@@ -241,7 +241,7 @@ describe("Spec: Queue and Holds", () => {
 
         // When the active run fails, the provider wake still starts while the user's message is held.
         Story.emit(Provider.turnFailed(t1, { message: "HTTP 502" })),
-        Story.turnStarts(t1, "provider-wake"),
+        Story.turnStarts(t1, /provider-wake$/),
         Story.emit(Provider.turnCompleted(t1)),
         Story.runs(t1, ["failed", "completed", "queued:held"]),
       );

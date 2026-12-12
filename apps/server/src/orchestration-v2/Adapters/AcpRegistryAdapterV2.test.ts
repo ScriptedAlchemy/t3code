@@ -1492,11 +1492,12 @@ describe("AcpRegistryAdapterV2", () => {
           ],
         },
       ];
-      const proxyStdio = (authorization: string) => [
+      const proxyStdio = (authorization: string, decision?: string) => [
         {
           ...stdio(authorization)[0]!,
           env: [
             ...stdio(authorization)[0]!.env,
+            ...(decision === undefined ? [] : [{ name: "T3_INCOMING_DECISION", value: decision }]),
             { name: "T3_ACP_MCP_TOOL_EXPOSURE", value: "deferred-proxy" },
           ],
         },
@@ -1512,14 +1513,12 @@ describe("AcpRegistryAdapterV2", () => {
         model: "candidate",
         device: "metal",
       });
-      const shadowStdio = (authorization: string) =>
-        stdio(authorization).map((server) => ({
-          ...server,
-          env: [...server.env, { name: "T3_INCOMING_DECISION", value: decisionConfig }],
-        }));
       assert.deepEqual(
         yield* sessionMcpServers({ agentId: "gemini" }, { T3_INCOMING_DECISION: decisionConfig }),
-        { new: shadowStdio("Bearer opened-token"), load: shadowStdio("Bearer rotated-token") },
+        {
+          new: proxyStdio("Bearer opened-token", decisionConfig),
+          load: proxyStdio("Bearer rotated-token", decisionConfig),
+        },
       );
       const acp = [{ type: "acp", name: "t3-code", serverId: "t3-code" }];
       assert.deepEqual(

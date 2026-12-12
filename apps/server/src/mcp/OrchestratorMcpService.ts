@@ -1223,7 +1223,7 @@ function threadRun(
 
 function jsonText(value: unknown): string {
   try {
-    return conversationEvidenceText(JSON.stringify(value, null, 2));
+    return conversationEvidenceText(JSON.stringify(value));
   } catch {
     return String(value);
   }
