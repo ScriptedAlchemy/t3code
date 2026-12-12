@@ -3,6 +3,7 @@ import { NativePageHost, type NativePageController } from "@t3tools/plugin-api/n
 import type { NativePageEntry } from "@t3tools/plugin-api/native-registry";
 import {
   decodeNativePageRouteParams,
+  NATIVE_SERVER_READ_CAPABILITY,
   nativePageRouteParams,
   type NativePageRouteParams,
   type NativePageTarget,
@@ -25,6 +26,7 @@ import {
 } from "./nativePlugins";
 import { openNativePage } from "./navigation";
 import { createNativePageSession } from "./pageController";
+import { bindNativeServerRead } from "./serverReads";
 
 export function NativePluginRouteScreen({ route }: StaticScreenProps<NativePageRouteParams>) {
   const gt = useGT();
@@ -45,6 +47,7 @@ export function NativePluginRouteScreen({ route }: StaticScreenProps<NativePageR
             page.release.pluginId === target.pluginId && page.declaration.localId === target.pageId,
         );
   const back = () => navigation.goBack();
+  const subscribeClose = (listener: () => void) => navigation.addListener("beforeRemove", listener);
   const targetKey = target ? JSON.stringify(nativePageRouteParams(target)) : "invalid";
   const fallback = (
     <EmptyState
@@ -73,6 +76,7 @@ export function NativePluginRouteScreen({ route }: StaticScreenProps<NativePageR
               entry={entry}
               target={target}
               back={back}
+              subscribeClose={subscribeClose}
               fallback={fallback}
             />
           </RenderErrorBoundary>
@@ -90,10 +94,25 @@ type NativePageSession = ReturnType<typeof createNativePageSession> & {
   readonly composer: ReturnType<typeof createNativeComposerTokenInserter>;
 };
 
+function subscribeServerReadClose(
+  session: ReturnType<typeof createNativePageSession>,
+  entry: NativePageEntry,
+  subscribe: (listener: () => void) => () => void,
+) {
+  const unsubscribe = entry.release.requiredCapabilities.includes(NATIVE_SERVER_READ_CAPABILITY)
+    ? subscribe(session.closeServerRead)
+    : undefined;
+  return () => {
+    unsubscribe?.();
+    session.dispose();
+  };
+}
+
 function NativePageBody(props: {
   readonly entry: NativePageEntry;
   readonly target: NativePageTarget;
   readonly back: () => void;
+  readonly subscribeClose: (listener: () => void) => () => void;
   readonly fallback: ReactNode;
 }) {
   // The route/release key owns this activation. Parent renders must not renew a revoked draft lease.
@@ -103,7 +122,7 @@ function NativePageBody(props: {
   // Owns the page's public controller and draft lease; StrictMode and native navigation revoke each mount independently.
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- binds and disposes the plugin's page lifetime to its host route.
   useEffect(() => {
-    const { entry, target, back } = activation;
+    const { entry, target, back, subscribeClose } = activation;
     const registry = currentNativePluginRegistry();
     const composer = createNativeComposerTokenInserter(target);
     try {
@@ -112,6 +131,7 @@ function NativePageBody(props: {
         target,
         registry,
         services: currentNativePluginServices(),
+        bindServerRead: bindNativeServerRead,
         composer,
         isCurrent: () => currentNativePluginRegistry() === registry,
         open: (next, route) => openNativePage(next, route, route.parameters),
@@ -119,7 +139,7 @@ function NativePageBody(props: {
       });
       // oxlint-disable-next-line react/set-state-in-effect -- Acquiring subscribed draft/page resources must happen after mount, with cleanup for each mounted lifetime.
       setSession({ ...mounted, composer });
-      return () => mounted.dispose();
+      return subscribeServerReadClose(mounted, entry, subscribeClose);
     } catch {
       composer.dispose();
       setFailed(true);

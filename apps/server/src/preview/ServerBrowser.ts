@@ -69,6 +69,7 @@ import * as FileSystem from "effect/FileSystem";
 import { constVoid } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Redacted from "effect/Redacted";
 import type * as Path from "effect/Path";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
@@ -511,7 +512,10 @@ interface ServerTab {
 
   readonly isolatedContext: boolean;
 
-  readonly desktop: { readonly close: () => Promise<void> } | null;
+  readonly desktop: {
+    readonly close: () => Promise<void>;
+    readonly attachmentId: string | undefined;
+  } | null;
   /** A desktop app was connected but did not take the tab, so it runs without the user's profile. */
   readonly desktopMissed: boolean;
   readonly profileId: string | undefined;
@@ -1334,15 +1338,14 @@ const make = Effect.gen(function* () {
 
   const connectDesktop = async (snapshot: PreviewSessionSnapshot) => {
     const scope = await runPromise(Scope.make());
+    const key = { threadId: snapshot.threadId, tabId: snapshot.tabId };
+    const attachmentId = desktopChannel.attachmentId(key);
     try {
-      const endpoint = await runPromise(
-        desktopChannel
-          .endpoint({ threadId: snapshot.threadId, tabId: snapshot.tabId })
-          .pipe(Scope.provide(scope)),
-      );
+      const endpoint = await runPromise(desktopChannel.endpoint(key).pipe(Scope.provide(scope)));
       const connected = await contexts.connectDesktopPage(endpoint);
       return {
         page: connected.page,
+        attachmentId,
         close: async () => {
           await connected.browser.close().catch(constVoid);
           await runPromise(Scope.close(scope, Exit.void));
@@ -1438,7 +1441,8 @@ const make = Effect.gen(function* () {
           .catch(constVoid);
       },
       isolatedContext,
-      desktop: desktop === null ? null : { close: desktop.close },
+      desktop:
+        desktop === null ? null : { close: desktop.close, attachmentId: desktop.attachmentId },
       desktopMissed: adopted?.desktopMissed ?? (desktopChannel.available && desktop === null),
       profileId: snapshot.profileId,
       openerTabId: adopted?.openerTabId,
@@ -4218,9 +4222,10 @@ const make = Effect.gen(function* () {
         capture: Effect.fn("ServerBrowser.captureCredential")(function* (caller, input) {
           const key = tabKey(caller.threadId, input.tabId);
           const tab = tabs.get(key);
-          // Attached Electron guests stay unsupported until their native driver proof is executed.
-          if (tab === undefined || tab.desktop !== null)
+          if (tab === undefined || (tab.desktop !== null && tab.desktop.attachmentId === undefined))
             return yield* new BrowserCredentialError({ reason: "unsupported" });
+          const desktopKey = { threadId: caller.threadId, tabId: input.tabId };
+          const attachmentId = tab.desktop?.attachmentId;
           const agentId = PreviewAutomationBroker.hostAssignmentKey({
             environmentId,
             thread: caller,
@@ -4235,6 +4240,8 @@ const make = Effect.gen(function* () {
             tab.dialog === null &&
             tab.control.generation === generation &&
             tab.navigationGeneration === navigation &&
+            (attachmentId === undefined ||
+              desktopChannel.attachmentId(desktopKey) === attachmentId) &&
             tab.control.agentCanActNow(agentId);
           if (!isCurrent()) return yield* new BrowserCredentialError({ reason: "stale" });
           let incarnation = incarnations.get(tab.page);
@@ -4253,10 +4260,25 @@ const make = Effect.gen(function* () {
               profileId:
                 tab.profileId ?? (tab.isolatedContext ? `isolated:${incarnation}` : "default"),
               tabId: input.tabId,
-              tabIncarnation: incarnation,
+              tabIncarnation: attachmentId ?? incarnation,
             },
             isCurrent,
             enqueue: (operation) => tab.control.agent(agentId, operation),
+            ...(attachmentId === undefined
+              ? {}
+              : {
+                  deliver: (objectId, value, current, signal) =>
+                    runPromise(
+                      desktopChannel.fillCredential(
+                        desktopKey,
+                        attachmentId,
+                        objectId,
+                        Redacted.make(value),
+                        current,
+                      ),
+                      { signal },
+                    ),
+                }),
             onInvalidation: (listener) => {
               const unsubscribe = tab.control.subscribeGeneration(listener);
               tab.page.on("close", listener);

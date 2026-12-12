@@ -67,6 +67,7 @@ export interface RegisteredUiComponent {
   readonly id: string;
   readonly pluginId: string;
   readonly releaseId: string;
+  readonly instanceId: number;
   readonly Component: ComponentType<ComposerSurfaceProps>;
 }
 
@@ -500,6 +501,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
         id: entry.id,
         pluginId: entry.release.pluginId,
         releaseId: entry.release.releaseId,
+        instanceId: registration.instanceId,
         Component: contribution.Component,
       });
       switch (contribution.kind) {

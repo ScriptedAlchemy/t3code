@@ -62,6 +62,7 @@ export function createHostThreadPolicyClient(
 ): FeatureThreadPolicyClient {
   const owner = Object.freeze({ ...options.owner });
   const availability: FeatureThreadPolicyClient["availability"] = (scope, action) => {
+    if (!options.lifetime.isActive()) return { available: false, code: "unavailable" };
     if (
       !isScope(scope) ||
       scope.environmentId !== owner.environmentId ||
@@ -84,7 +85,7 @@ export function createHostThreadPolicyClient(
     requestOptions: FeatureThreadPolicyRequestOptions,
     run: (input: Input, options: RequestOptions) => Promise<FeatureThreadPolicyResult<Output>>,
   ): Promise<FeatureThreadPolicyResult<Output>> => {
-    if (requestOptions.signal?.aborted) return failure("cancelled");
+    if (!options.lifetime.isActive() || requestOptions.signal?.aborted) return failure("cancelled");
     let captured: Input;
     try {
       // The public Promise call must capture caller-owned data before its first asynchronous wait.

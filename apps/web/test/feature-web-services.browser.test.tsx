@@ -1,3 +1,4 @@
+import { featureOperationCatalog } from "@t3tools/plugin-api/feature-release";
 import { createMemoryHistory } from "@tanstack/react-router";
 import { EnvironmentId } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -318,7 +319,7 @@ it("gives emitted views and pages scoped clients, leases shared services, and re
         ...webServiceViewsIdentity,
         available: true,
         generation: "view-generation",
-        operations: release.operations,
+        ...featureOperationCatalog(release.operations),
       },
     ],
   });

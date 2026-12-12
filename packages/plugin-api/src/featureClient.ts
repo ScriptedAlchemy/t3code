@@ -22,6 +22,14 @@ export interface FeatureScope {
   readonly threadId: string;
 }
 
+export type FeatureReadScope =
+  | FeatureScope
+  | {
+      readonly type: "project";
+      readonly environmentId: string;
+      readonly projectId: string;
+    };
+
 export type FeatureFailureCode = PluginOperationError["code"] | "cancelled";
 
 export type FeatureSubscriptionResult =
@@ -49,8 +57,8 @@ export type FeatureAvailability =
       readonly code: "unavailable" | "incompatible" | "invalid-scope" | "forbidden";
     };
 
-export interface FeatureInvocationOptions {
-  readonly scope: FeatureScope;
+export interface FeatureInvocationOptions<Scope = FeatureScope> {
+  readonly scope: Scope;
   readonly signal?: AbortSignal;
   readonly deadlineMs?: number;
 }
@@ -165,13 +173,13 @@ export interface FeatureClient {
       FeatureOperation<unknown, unknown, unknown>,
       "localId" | "version" | "scope" | "access"
     >,
-    scope: FeatureScope,
+    scope: FeatureReadScope,
   ) => FeatureAvailability;
   readonly invoke: <Input, Output, Error>(
     identity: FeaturePluginIdentity,
     operation: FeatureOperation<Input, Output, Error>,
     input: Input,
-    options: FeatureInvocationOptions,
+    options: FeatureInvocationOptions<FeatureReadScope>,
   ) => Promise<FeatureResult<Output, Error>>;
 }
 

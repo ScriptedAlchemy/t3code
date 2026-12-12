@@ -1,3 +1,4 @@
+import { featureOperationCatalog } from "@t3tools/plugin-api/feature-release";
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   CheckpointId,
@@ -83,7 +84,7 @@ it("displays scores in the narrow composer and cancels reads on navigation or un
         hostApiVersion: release.hostApiVersion,
         available: true,
         generation: "scoring-browser-generation",
-        operations: release.operations,
+        ...featureOperationCatalog(release.operations),
         domains: [
           {
             localId: scoringDomain.localId,

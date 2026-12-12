@@ -157,6 +157,7 @@ export function createCdpRelayConnection(
   const sessions = new Map<string, "browser" | "page">([[PAGE_SESSION_ID, "page"]]);
   const extraNetworkEnabled = new Set<string>();
   const extraRuntimeEnabled = new Set<string>();
+  const bindingsBySession = new Map<string, Set<string>>();
   // Each page session holds one unacknowledged frame and keeps the newest one skipped meanwhile.
   const unackedFrames = new Map<string, number>();
   const skippedFrames = new Map<string, Record<string, unknown>>();
@@ -240,6 +241,7 @@ export function createCdpRelayConnection(
           sessions.delete(sessionId);
           extraNetworkEnabled.delete(sessionId);
           extraRuntimeEnabled.delete(sessionId);
+          bindingsBySession.delete(sessionId);
           unackedFrames.delete(sessionId);
           skippedFrames.delete(sessionId);
           releaseHeldFramesWithoutHolders();
@@ -272,6 +274,25 @@ export function createCdpRelayConnection(
     if (owner !== undefined) {
       if (command.method === "Network.enable") extraNetworkEnabled.add(owner);
       else if (command.method === "Runtime.enable") extraRuntimeEnabled.add(owner);
+    }
+    if (child === undefined && command.sessionId !== undefined) {
+      const session = command.sessionId;
+      const name = command.params?.["name"];
+      if (typeof name === "string" && command.method === "Runtime.addBinding") {
+        const bindings = bindingsBySession.get(session) ?? new Set<string>();
+        bindingsBySession.set(session, bindings);
+        return target
+          .send(command.method, command.params ?? {}, undefined, owner)
+          .then((result) => {
+            bindings.add(name);
+            return result;
+          });
+      }
+      if (typeof name === "string" && command.method === "Runtime.removeBinding") {
+        if (!bindingsBySession.get(session)?.delete(name)) return Promise.resolve({});
+        if ([...bindingsBySession.values()].some((bindings) => bindings.has(name)))
+          return Promise.resolve({});
+      }
     }
     // Child frames/workers pause on auto-attach until resumed; only the main page can skip this command.
     if (command.method === "Runtime.runIfWaitingForDebugger" && child === undefined) {
@@ -407,6 +428,14 @@ export function createCdpRelayConnection(
       // Electron reports the page's own events with an empty session id.
       if (sessionId) {
         send({ method, params, sessionId });
+        return;
+      }
+      if (method === "Runtime.bindingCalled") {
+        // Logical sessions share Electron's debugger, but their binding payloads have different formats.
+        const name = (params as { readonly name?: unknown } | null)?.name;
+        if (typeof name === "string")
+          for (const [id, bindings] of bindingsBySession)
+            if (bindings.has(name)) send({ method, params, sessionId: id });
         return;
       }
       if (method === "Page.screencastFrame") {

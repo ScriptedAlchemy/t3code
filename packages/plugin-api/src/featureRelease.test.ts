@@ -1,15 +1,17 @@
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
-import { describe, expect, it } from "vite-plus/test";
+import { describe, expect, expectTypeOf, it } from "vite-plus/test";
 
 import { defineFeatureOperation } from "./feature.ts";
 import {
   decodeFeaturePluginSelection,
+  featureOperationCatalog,
   type FeaturePluginRelease,
   toFeatureUiRelease,
   validateFeatureReleaseCompatibility,
 } from "./featureRelease.ts";
 import {
+  FeatureInvocation,
   implementFeatureOperation,
   validateFeatureOperationHandlers,
   validateServerFeaturePluginIdentity,
@@ -26,6 +28,27 @@ const operation = defineFeatureOperation({
   input: Schema.Struct({}),
   output: Schema.String,
   error: Schema.Never,
+});
+
+it("keeps project reads out of the catalog decoded by thread-only clients", () => {
+  const projectRead = defineFeatureOperation({
+    ...operation,
+    localId: "project-summary",
+    scope: "project",
+  });
+  expect(featureOperationCatalog([operation, projectRead])).toEqual({
+    operations: [{ localId: "summary", version: "1", scope: "thread", access: "read" }],
+    projectOperations: [
+      { localId: "project-summary", version: "1", scope: "project", access: "read" },
+    ],
+  });
+  const threadHandler = () =>
+    Effect.map(FeatureInvocation, (invocation) => invocation.scope.threadId);
+  implementFeatureOperation(operation, threadHandler);
+  type ProjectHandler = Parameters<
+    typeof implementFeatureOperation<unknown, string, never, typeof projectRead.scope>
+  >[1];
+  expectTypeOf(threadHandler).not.toExtend<ProjectHandler>();
 });
 
 const release: FeaturePluginRelease = {

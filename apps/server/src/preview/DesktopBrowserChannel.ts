@@ -5,16 +5,20 @@ import * as NodeSocketServer from "@effect/platform-node/NodeSocketServer";
 import {
   DesktopBrowserCommand,
   DesktopBrowserEvent,
+  type BrowserCredentialReceipt,
   type DesktopBrowserCommand as DesktopBrowserCommandType,
   type PreviewAutomationLoadError,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Semaphore from "effect/Semaphore";
@@ -52,6 +56,14 @@ export class DesktopBrowserChannel extends Context.Service<
     /** A load failure the desktop saw, possibly before the server connected to the tab. */
     readonly loadFailure: (key: DesktopTabKey) => PreviewAutomationLoadError | undefined;
     readonly endpoint: (key: DesktopTabKey) => Effect.Effect<string, never, Scope.Scope>;
+    readonly attachmentId: (key: DesktopTabKey) => string | undefined;
+    readonly fillCredential: (
+      key: DesktopTabKey,
+      attachmentId: string,
+      objectId: string,
+      value: Redacted.Redacted<string>,
+      isCurrent: () => boolean,
+    ) => Effect.Effect<BrowserCredentialReceipt["outcome"]>;
     readonly pointer: (
       key: DesktopTabKey,
       pointer: { readonly phase: "move" | "click"; readonly x: number; readonly y: number },
@@ -70,13 +82,22 @@ const make = Effect.gen(function* () {
   const inputFd = config.desktopBrowserFd;
   const controlFd = config.desktopBrowserControlFd;
   const changes = yield* PubSub.unbounded<{ key: DesktopTabKey; attached: boolean }>();
-  const attachedTabs = new Set<string>();
+  const attachedTabs = new Map<string, string | undefined>();
   // Missing reports protect desktop tabs until the renderer explicitly marks them hidden.
   const shownTabs = new Map<string, boolean>();
   const shownReports = yield* PubSub.unbounded<string>();
   const loadFailures = new Map<string, PreviewAutomationLoadError>();
   const inbound = new Map<string, Queue.Queue<string>>();
   const writeLock = yield* Semaphore.make(1);
+  type Outcome = BrowserCredentialReceipt["outcome"];
+  const fills = new Map<
+    string,
+    {
+      readonly tab: string;
+      readonly attachmentId: string;
+      readonly result: Deferred.Deferred<Outcome>;
+    }
+  >();
 
   if (inputFd === undefined || controlFd === undefined) {
     return DesktopBrowserChannel.of({
@@ -91,6 +112,10 @@ const make = Effect.gen(function* () {
       }),
       endpoint: Effect.fn("DesktopBrowserChannel.endpoint")(function () {
         return Effect.die("No desktop app is attached to this server.");
+      }),
+      attachmentId: () => undefined,
+      fillCredential: Effect.fn("DesktopBrowserChannel.fillCredential")(function () {
+        return Effect.succeed("refused" as const);
       }),
       turn: Effect.fn("DesktopBrowserChannel.turn")(function () {
         return Effect.void;
@@ -142,8 +167,14 @@ const make = Effect.gen(function* () {
           return queue ? Queue.offer(queue, event.message).pipe(Effect.asVoid) : Effect.void;
         }
         case "attached":
-          attachedTabs.add(id);
+          attachedTabs.set(id, event.attachmentId);
           return PubSub.publish(changes, { key, attached: true });
+        case "credentialFillResult": {
+          const pending = fills.get(event.requestId);
+          return pending?.tab === id && pending.attachmentId === event.attachmentId
+            ? Deferred.succeed(pending.result, event.outcome).pipe(Effect.asVoid)
+            : Effect.void;
+        }
         case "loadFailed":
           loadFailures.set(id, {
             url: event.url.slice(0, 2048),
@@ -168,6 +199,7 @@ const make = Effect.gen(function* () {
     Effect.catchCause((cause) => Effect.logWarning("desktop browser channel stopped", { cause })),
     Effect.ensuring(
       Effect.sync(() => {
+        attachedTabs.clear();
         shownTabs.clear();
         loadFailures.clear();
       }),
@@ -285,6 +317,51 @@ const make = Effect.gen(function* () {
     }),
     loadFailure: (key) => loadFailures.get(keyOf(key)),
     endpoint,
+    attachmentId: (key) => attachedTabs.get(keyOf(key)),
+    fillCredential: Effect.fn("DesktopBrowserChannel.fillCredential")(
+      function* (key, attachmentId, objectId, value, isCurrent) {
+        const tab = keyOf(key);
+        const requestId = NodeCrypto.randomUUID();
+        const result = yield* Deferred.make<Outcome>();
+        const deadline = (yield* Clock.currentTimeMillis) + 5_000;
+        fills.set(requestId, { tab, attachmentId, result });
+        const send = Effect.gen(function* (): Effect.fn.Return<Outcome | "sent"> {
+          const line = yield* encodeCommand({
+            type: "credentialFill",
+            ...key,
+            requestId,
+            attachmentId,
+            objectId,
+            deadline,
+            value,
+          }).pipe(Effect.option);
+          const now = yield* Clock.currentTimeMillis;
+          if (
+            Option.isNone(line) ||
+            !isCurrent() ||
+            attachedTabs.get(tab) !== attachmentId ||
+            now >= deadline
+          )
+            return "refused";
+          // Let the complete frame drain even if the caller stops waiting mid-write.
+          const written = yield* writeAllToFileDescriptor(
+            controlFd,
+            Buffer.from(`${line.value}\n`),
+          ).pipe(Effect.option, Effect.uninterruptible);
+          return Option.isSome(written) ? "sent" : "uncertain";
+        });
+        return yield* Effect.gen(function* (): Effect.fn.Return<Outcome> {
+          const state = yield* writeLock.withPermits(1)(send);
+          return state === "sent" ? yield* Deferred.await(result) : state;
+        }).pipe(
+          Effect.timeoutOrElse({
+            duration: "5 seconds",
+            orElse: () => Effect.succeed("uncertain" as const),
+          }),
+          Effect.ensuring(Effect.sync(() => fills.delete(requestId))),
+        );
+      },
+    ),
     turn: Effect.fn("DesktopBrowserChannel.turn")(function (threadId, active) {
       return command({ type: "turn", threadId, active });
     }),

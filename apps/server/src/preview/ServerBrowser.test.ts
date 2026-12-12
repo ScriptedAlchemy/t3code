@@ -561,6 +561,8 @@ const dependencies = Layer.mergeAll(
         }),
       ),
     pointer: () => Effect.void,
+    attachmentId: () => undefined,
+    fillCredential: () => Effect.succeed("refused"),
     viewerSize: (_key, size) =>
       Effect.sync(() => {
         desktopViewerSizes.push(size && `${size.width}x${size.height}`);

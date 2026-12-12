@@ -21,6 +21,8 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
+import * as ChildProcess from "effect/process/ChildProcess";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../processRunner.ts";
 import * as Resources from "./FeatureWorkerResources.ts";
@@ -132,8 +134,10 @@ describe("verified project worker resources", () => {
           .open("watch", "index")
           .pipe(Stream.take(1), Stream.runCollect);
         const ready = decodeReady(output[0]);
+        expect(yield* fs.realPath(ready.cwd)).toBe(
+          yield* fs.realPath(fixture.context.project.workspaceRoot),
+        );
         expect(ready).toMatchObject({
-          cwd: fixture.context.project.workspaceRoot,
           input: "index",
           hasPath: false,
         });
@@ -210,8 +214,30 @@ describe("verified project worker resources", () => {
         if (platform === "win32") return;
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
+        const compilerOutput = path.join(yield* fs.makeTempDirectoryScoped(), "echo-worker");
+        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+        // macOS can kill staged copies of system binaries such as /bin/cat.
+        const compiler = yield* spawner.spawn(
+          ChildProcess.make("cc", ["-x", "c", "-", "-o", compilerOutput], {
+            stdin: Stream.make(
+              encode(`
+#include <stdio.h>
+int main(void) {
+  int byte;
+  while ((byte = getchar()) != EOF) {
+    if (putchar(byte) == EOF) return 1;
+  }
+  return ferror(stdin) || fflush(stdout) == EOF;
+}
+`),
+            ),
+            stdout: "inherit",
+            stderr: "inherit",
+          }),
+        );
+        expect(yield* compiler.exitCode).toBe(0);
         const fixture = yield* prepare([
-          { id: "native", kind: "native-worker", bytes: yield* fs.readFile("/bin/cat") },
+          { id: "native", kind: "native-worker", bytes: yield* fs.readFile(compilerOutput) },
         ]);
         const resources = (yield* fixture.host.prepare(identity, fixture.declaration)).bind(
           fixture.context,

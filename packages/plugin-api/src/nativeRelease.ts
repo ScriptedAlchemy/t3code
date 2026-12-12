@@ -4,11 +4,13 @@ import { ProviderPluginRelease, validateManifestUrl } from "./release.ts";
 import { FeatureProvidedService, FeatureServiceDependency } from "./featureServices.ts";
 
 export const NATIVE_PLUGIN_API_VERSION = "1";
+export const NATIVE_SERVER_READ_CAPABILITY = "server.read.v1";
 export const NATIVE_PLUGIN_CAPABILITIES = [
   "navigation.pages.v1",
   "navigation.sheets.v1",
   "composer.tokens.v1",
   "services.scoped.v1",
+  NATIVE_SERVER_READ_CAPABILITY,
 ] as const;
 
 const Identifier = Schema.String.check(

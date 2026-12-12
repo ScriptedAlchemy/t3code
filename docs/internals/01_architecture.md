@@ -68,10 +68,12 @@ Its target generation tracks the renderer surface and connection lifetime. Retai
 lose access when their contribution, selected tab, connection or control ownership changes.
 Credential fill requires its own host capability and destination checks.
 
-Keep values out of plugin state, transcripts and ordinary RPC. Preventing agent readback also
-requires mediation of browser observations. The broker relies on trusted native plugins and hands
-control of a filled value to the destination site. Chrome extension compatibility requires a
-proof for the exact packaged browser and extension.
+Keep values out of plugin state, transcripts and ordinary RPC. Server Chromium and server-owned
+Electron guests require an input that Chromium masks visually and the structured snapshot redacts.
+For an Electron guest, the approved value crosses the private server–desktop pipe. Electron main
+checks the guest attachment and dispatch deadline before writing. The approved site can read the
+filled value. The broker relies on trusted native plugins. Chrome extension compatibility requires
+a proof for the exact packaged browser and extension.
 
 ## Durable intent and side effects
 

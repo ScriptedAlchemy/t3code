@@ -1,5 +1,6 @@
 import { createContext, createElement, use, type ComponentType, type ReactNode } from "react";
 
+import type { FeatureOperation } from "./feature.ts";
 import type { FeatureResult } from "./featureClient.ts";
 import type { FeatureServiceDefinition, FeatureServiceImplementation } from "./featureServices.ts";
 
@@ -16,6 +17,11 @@ export interface NativePageController {
   readonly openPage: (localId: string, parameters?: NativePageParameters) => boolean;
   readonly insertComposerToken: (token: NativeComposerToken) => boolean;
   readonly back: () => void;
+  readonly readServer: <Input, Output, Error>(
+    operation: FeatureOperation<Input, Output, Error>,
+    input: Input,
+    options?: { readonly signal?: AbortSignal },
+  ) => Promise<FeatureResult<Output, Error>>;
   readonly service: <Input, Output, Error>(
     localId: string,
     definition: FeatureServiceDefinition<Input, Output, Error>,

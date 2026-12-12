@@ -34,6 +34,7 @@ on:
       - apps/server/scripts/check-feature-federation.ts
       - apps/server/scripts/check-feature-preview-runtime.ts
       - apps/server/scripts/check-feature-domain-runtime.ts
+      - scripts/check-project-index-search.ts
       - apps/server/scripts/check-feature-project-worker-runtime.ts
       - apps/server/scripts/check-feature-scoring-runtime.ts
       - apps/server/scripts/check-feature-index-runtime.ts
@@ -740,6 +741,10 @@ jobs:
       - name: Restore an emitted project worker and its durable index cache
         timeout-minutes: 3
         run: node apps/server/scripts/check-feature-project-worker-runtime.ts
+
+      - name: Open project index search results in an authenticated browser with zero threads
+        timeout-minutes: 4
+        run: node scripts/check-project-index-search.ts
 
       - name: Score a checkpoint through controlled HTTP generation and read it through UI and MCP
         timeout-minutes: 3

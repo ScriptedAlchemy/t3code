@@ -14,6 +14,7 @@ import {
   type BrowserActions,
   type BrowserSnapshot,
   type BrowserController,
+  type UiViewScope,
 } from "@t3tools/plugin-api/ui";
 import * as Option from "effect/Option";
 import { AsyncResult } from "effect/reactivity";
@@ -106,6 +107,7 @@ function ExtensionMenuItem(props: BrowserActionButtonProps) {
 
 function PreviewExtensionSlots(props: {
   readonly controller: BrowserController;
+  readonly scope: UiViewScope;
   readonly panelContainer?: HTMLDivElement | null | undefined;
 }) {
   const registry = getUiComposition();
@@ -122,6 +124,8 @@ function PreviewExtensionSlots(props: {
   const shared = {
     registry,
     controller: props.controller,
+    clientScope: props.scope,
+    Provider: HostFeatureClientProvider,
     locale,
     onError: (error: unknown, contributionId: string) => {
       console.error("A browser extension failed to render.", { contributionId, error });
@@ -188,6 +192,7 @@ function PreviewExtensionSlots(props: {
 function ExtensionOwner(props: {
   readonly snapshot: BrowserSnapshot;
   readonly actions: BrowserActions;
+  readonly scope: UiViewScope;
   readonly panelContainer?: HTMLDivElement | null | undefined;
 }) {
   const [owner] = useState(() => createBrowserController(props.snapshot, props.actions));
@@ -199,7 +204,11 @@ function ExtensionOwner(props: {
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- publishes committed preview observations to federated consumers
   useLayoutEffect(() => owner.publish(props.snapshot), [owner, props.snapshot]);
   return (
-    <PreviewExtensionSlots controller={owner.controller} panelContainer={props.panelContainer} />
+    <PreviewExtensionSlots
+      controller={owner.controller}
+      scope={props.scope}
+      panelContainer={props.panelContainer}
+    />
   );
 }
 
@@ -310,12 +319,14 @@ export function BrowserExtensionSurface(props: {
         recordVisitForThread(threadRef, url);
     },
   });
+  if (!props.visible) return null;
   return (
-    <HostFeatureClientProvider
+    <ExtensionOwner
       key={snapshot.target.generation}
       scope={{ ...threadRef, projectId: thread?.projectId ?? null }}
-    >
-      <ExtensionOwner snapshot={snapshot} actions={actions} panelContainer={props.panelContainer} />
-    </HostFeatureClientProvider>
+      snapshot={snapshot}
+      actions={actions}
+      panelContainer={props.panelContainer}
+    />
   );
 }

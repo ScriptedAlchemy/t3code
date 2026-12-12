@@ -3,11 +3,13 @@ import * as NodeModule from "node:module";
 const require = NodeModule.createRequire(
   new URL("../../../apps/mobile/package.json", import.meta.url),
 );
-const [entry, runtimeVersion, platform = "ios"] = process.argv.slice(2);
+const [entry, runtimeVersion, platform = "ios", variant] = process.argv.slice(2);
+const bridge = variant === "--server-read";
+if (variant !== undefined && !bridge) throw new Error("Expected --server-read.");
 const token = { id: "example/native-scoped-note", version: "1", target: "native", scope: "thread" };
 if (!entry || !runtimeVersion)
   throw new Error(
-    "Usage: node selection.mjs <native manifest URL> <installed runtimeVersion> [ios|android]",
+    "Usage: node selection.mjs <native manifest URL> <installed runtimeVersion> [ios|android] [--server-read]",
   );
 if (platform !== "ios" && platform !== "android") throw new Error("Expected ios or android.");
 console.log(
@@ -18,8 +20,8 @@ console.log(
         enabled: true,
         release: {
           format: 2,
-          pluginId: "example/native-notes",
-          releaseId: "v1",
+          pluginId: bridge ? "t3/transaction-fixture" : "example/native-notes",
+          releaseId: bridge ? "transaction-v1" : "v1",
           hostApiVersion: "1",
           reactVersion: require("react/package.json").version,
           reactNativeVersion: require("react-native/package.json").version,
@@ -30,6 +32,7 @@ console.log(
             "navigation.pages.v1",
             "navigation.sheets.v1",
             "composer.tokens.v1",
+            ...(bridge ? ["server.read.v1"] : []),
           ],
           requiredServices: [{ localId: "note", token, providers: ["example/native-services"] }],
           pages: [

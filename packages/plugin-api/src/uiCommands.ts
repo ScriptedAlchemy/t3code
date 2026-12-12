@@ -62,6 +62,11 @@ export interface UiCommandSource {
 
 export type UiCommandResult = "completed" | "unavailable" | "changed" | "failed";
 
+interface CommandLease {
+  readonly isCurrent: () => boolean;
+  readonly getSignal: () => AbortSignal;
+}
+
 export interface UiCommandRuntime {
   readonly getSnapshot: () => ReadonlyArray<{
     readonly command: RegisteredUiCommand;
@@ -69,7 +74,11 @@ export interface UiCommandRuntime {
     readonly running: boolean;
   }>;
   readonly subscribe: (listener: () => void) => () => void;
-  readonly execute: (id: string, instanceId: number) => Promise<UiCommandResult>;
+  readonly execute: (
+    id: string,
+    instanceId: number,
+    lease?: CommandLease,
+  ) => Promise<UiCommandResult>;
   readonly resume: () => void;
   readonly dispose: () => void;
 }
@@ -186,12 +195,13 @@ export function createUiCommandRuntime(
         unsubscribeSource();
       };
     },
-    execute: (id, instanceId) => {
+    execute: (id, instanceId, lease) => {
       const command = currentCommand(id, instanceId);
       const context = source.getSnapshot();
       const snapshot = commandSnapshot(context);
       if (
         disposed ||
+        lease?.isCurrent() === false ||
         registry.getSnapshot().disposed ||
         !command ||
         !isAvailable(command, snapshot)
@@ -202,12 +212,17 @@ export function createUiCommandRuntime(
       if (previous) return previous.result;
       const abort = new AbortController();
       owned.add(abort);
-      const signal = AbortSignal.any([abort.signal, AbortSignal.timeout(30_000)]);
+      const signal = AbortSignal.any([
+        abort.signal,
+        AbortSignal.timeout(30_000),
+        ...(lease ? [lease.getSignal()] : []),
+      ]);
       const isCurrent = () => {
         const now = source.getSnapshot();
         return (
           !disposed &&
           !signal.aborted &&
+          lease?.isCurrent() !== false &&
           !registry.getSnapshot().disposed &&
           currentCommand(id, instanceId)?.execute === command.execute &&
           now.scope.environmentId === snapshot.scope.environmentId &&
@@ -298,6 +313,7 @@ export function createUiCommandRuntime(
 }
 
 const UiCommands = createContext<UiCommandRuntime | null>(null);
+export const UiCommandLease = createContext<CommandLease | null>(null);
 
 export function UiCommandProvider(props: {
   readonly runtime: UiCommandRuntime;
@@ -308,6 +324,7 @@ export function UiCommandProvider(props: {
 
 export function useUiCommand(id: string) {
   const runtime = useContext(UiCommands);
+  const lease = useContext(UiCommandLease);
   if (!runtime) throw new Error("UI commands require a host command scope.");
   const commands = useSyncExternalStore(
     runtime.subscribe,
@@ -320,7 +337,7 @@ export function useUiCommand(id: string) {
     running: selected?.running ?? false,
     execute: () =>
       selected
-        ? runtime.execute(id, selected.command.instanceId)
+        ? runtime.execute(id, selected.command.instanceId, lease ?? undefined)
         : Promise.resolve("unavailable" as const),
   };
 }

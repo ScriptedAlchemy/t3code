@@ -7,12 +7,14 @@ import {
   type PreviewAutomationLoadError,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
+import * as NodeCrypto from "node:crypto";
 import * as NodePath from "node:path";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
+import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
@@ -124,6 +126,7 @@ type DownloadCopy = (source: string, fileName: string) => Effect.Effect<void>;
 
 interface AttachedTab {
   readonly key: DesktopBrowserTabKey;
+  readonly attachmentId: string;
   readonly debuggee: DesktopBrowserTabDebugger;
   relay: CdpRelayConnection | null;
   screenshotTurn: object | null;
@@ -836,6 +839,7 @@ export const make = Effect.gen(function* () {
     detach(key);
     const tab: AttachedTab = {
       key,
+      attachmentId: NodeCrypto.randomUUID(),
       debuggee,
       relay: null,
       screenshotTurn: null,
@@ -924,7 +928,7 @@ export const make = Effect.gen(function* () {
     debuggee.webContents.on("will-prevent-unload", tab.onPreventUnload);
     debuggee.webContents.on("did-start-navigation", tab.onNavigationStarted);
     const announce = () => {
-      emit({ type: "attached", ...key });
+      emit({ type: "attached", ...key, attachmentId: tab.attachmentId });
       const shown = shownTabs.get(id);
       if (shown !== undefined) emit({ type: "shown", ...key, shown });
     };
@@ -993,6 +997,50 @@ export const make = Effect.gen(function* () {
     if (tabs.has(keyOf(key))) emit({ type: "loadFailed", ...key, ...failure });
   };
 
+  const fillCredential = (
+    command: Extract<DesktopBrowserCommand, { type: "credentialFill" }>,
+    tab: AttachedTab | undefined,
+  ) => {
+    const { threadId, tabId, requestId, attachmentId, objectId, deadline } = command;
+    const reply = (outcome: "filled" | "refused" | "uncertain") =>
+      emit({ type: "credentialFillResult", threadId, tabId, requestId, attachmentId, outcome });
+    if (
+      !tab?.relay ||
+      tab.attachmentId !== attachmentId ||
+      tab.debuggee.webContents.isDestroyed() ||
+      tab.debuggee.webContents.isLoadingMainFrame() ||
+      tab.debuggee.annotating?.() ||
+      tab.leave?.state === "blocked" ||
+      performance.timeOrigin + performance.now() >= deadline
+    )
+      return reply("refused");
+
+    // The root debugger owns the isolated-world object captured through the relay.
+    // Never forward native errors: Chromium may include the command's arguments.
+    void tab.debuggee.debugger
+      .sendCommand("Runtime.callFunctionOn", {
+        objectId,
+        functionDeclaration: "function (value, deadline) { return this.fill(value, deadline); }",
+        arguments: [{ value: Redacted.value(command.value) }, { value: deadline }],
+        returnByValue: true,
+        silent: true,
+      })
+      .then(
+        (result: {
+          readonly exceptionDetails?: unknown;
+          readonly result?: { readonly value?: unknown };
+        }) =>
+          reply(
+            result.exceptionDetails === undefined && typeof result.result?.value === "boolean"
+              ? result.result.value
+                ? "filled"
+                : "refused"
+              : "uncertain",
+          ),
+        () => reply("uncertain"),
+      );
+  };
+
   const handleCommandLine = (line: string) =>
     Effect.sync(() => {
       const command = decodeCommand(line);
@@ -1003,6 +1051,10 @@ export const make = Effect.gen(function* () {
         return;
       }
       const tab = tabs.get(keyOf(command.value));
+      if (command.value.type === "credentialFill") {
+        fillCredential(command.value, tab);
+        return;
+      }
       if (!tab) return;
       if (command.value.type === "pointer") {
         const { threadId, tabId, phase, x, y } = command.value;
@@ -1041,7 +1093,11 @@ export const make = Effect.gen(function* () {
         // Announced once its first page is up.
         if (tab.stopWaiting !== null) return Effect.void;
         const shown = shownTabs.get(keyOf(tab.key));
-        return PubSub.publish(outbox, { type: "attached", ...tab.key }).pipe(
+        return PubSub.publish(outbox, {
+          type: "attached",
+          ...tab.key,
+          attachmentId: tab.attachmentId,
+        }).pipe(
           Effect.andThen(
             shown !== undefined
               ? PubSub.publish(outbox, { type: "shown", ...tab.key, shown })
