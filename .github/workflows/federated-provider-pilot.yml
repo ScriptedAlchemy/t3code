@@ -137,6 +137,11 @@ on:
       - apps/web/src/components/chat/ComposerExtension*
       - apps/web/src/components/chat/composerSubmission*
       - apps/web/src/components/chat/useComposerSend*
+      - apps/web/src/components/chat/useComposerResume*
+      - apps/web/src/components/chat/useMultipleModelSend*
+      - apps/web/src/components/Sidebar*
+      - apps/web/src/components/sidebar/SidebarListMarkers*
+      - apps/web/src/state/olderSettledShelf*
       - apps/web/src/components/chat/useQueuedRunEdit*
       - apps/web/src/components/chat/preparingComposerImages*
       - apps/web/src/components/CommandPalette*
@@ -567,6 +572,7 @@ jobs:
           src/federation/uiPlugins.test.ts
           src/federation/featurePlugins.test.ts
           src/federation/featureClientLifetime.test.ts
+          src/federation/sidebarCollection.test.ts
           src/federation/hostThreadPolicyClient.test.ts
           src/components/chat/composerSubmission.test.ts
           src/components/chat/preparingComposerImages.test.ts
@@ -612,6 +618,14 @@ jobs:
           src/components/plugins/WorkspaceResourceView.browser.test.tsx
           src/components/plugins/WorkspaceMediaView.browser.test.tsx
           src/components/chat/useQueuedRunEdit.browser.test.tsx
+
+      - name: Verify sidebar and composer behavior hooks
+        working-directory: apps/web
+        timeout-minutes: 5
+        run: >-
+          vp test run --project browser --maxWorkers=1
+          src/components/Sidebar.browser.test.tsx
+          src/components/chat/useComposerResume.browser.test.tsx
 
       - name: Load the real browser artifact in Chromium
         working-directory: apps/web

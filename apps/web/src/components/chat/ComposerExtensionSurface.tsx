@@ -1,5 +1,9 @@
 import { mergeProps } from "@base-ui/react/merge-props";
-import { type ExtensionContextRecord, type RuntimeMode } from "@t3tools/contracts";
+import {
+  type ExtensionContextRecord,
+  type ProviderInteractionMode,
+  type RuntimeMode,
+} from "@t3tools/contracts";
 import type { UiUnavailableReason } from "@t3tools/plugin-api/ui-registry";
 import {
   ComposerExtensionSurface as PublicComposerExtensionSurface,
@@ -12,6 +16,7 @@ import {
   type ComposerActionButtonProps,
   type ComposerSnapshot,
   type ComposerSubmitOptions,
+  type ComposerModelChoice,
 } from "@t3tools/plugin-api/ui";
 import { msg, useMessages } from "gt-react";
 import {
@@ -48,6 +53,14 @@ type ComposerExtensionSubmit = (
 ) => boolean;
 type ComposerExtensionCancel = (origin: ComposerExtensionOrigin) => boolean;
 type ComposerExtensionRuntimeMode = (origin: ComposerExtensionOrigin, mode: RuntimeMode) => boolean;
+type ComposerExtensionInteractionMode = (
+  origin: ComposerExtensionOrigin,
+  mode: ProviderInteractionMode,
+) => boolean;
+type ComposerExtensionModelSelection = (
+  origin: ComposerExtensionOrigin,
+  choice: ComposerModelChoice,
+) => boolean;
 type ComposerExtensionContextEdit = (
   origin: ComposerExtensionOrigin,
   change: { readonly add: ExtensionContextRecord } | { readonly remove: string },
@@ -72,6 +85,10 @@ export function useComposerExtensionSnapshot(input: Omit<ComposerSnapshot, "revi
     snapshot.runId !== input.runId ||
     snapshot.runtimeMode !== input.runtimeMode ||
     snapshot.availableRuntimeModes?.join() !== input.availableRuntimeModes?.join() ||
+    snapshot.interactionMode !== input.interactionMode ||
+    snapshot.availableInteractionModes?.join() !== input.availableInteractionModes?.join() ||
+    JSON.stringify(snapshot.modelSelection) !== JSON.stringify(input.modelSelection) ||
+    JSON.stringify(snapshot.availableModels) !== JSON.stringify(input.availableModels) ||
     snapshot.extensionContexts !== input.extensionContexts
   ) {
     const next = Object.freeze({
@@ -94,6 +111,8 @@ function createHostComposerController(
   editContext?: ComposerExtensionContextEdit,
   cancel?: ComposerExtensionCancel,
   runtimeMode?: ComposerExtensionRuntimeMode,
+  interactionMode?: ComposerExtensionInteractionMode,
+  modelSelection?: ComposerExtensionModelSelection,
 ) {
   const origin = Object.freeze({
     environmentId: snapshot.environmentId,
@@ -105,6 +124,8 @@ function createHostComposerController(
     requestSubmit: (options) => submit(actionOrigin(), options?.dispatchMode),
     requestCancel: () => cancel?.(actionOrigin()) ?? false,
     requestRuntimeMode: (mode) => runtimeMode?.(actionOrigin(), mode) ?? false,
+    requestInteractionMode: (mode) => interactionMode?.(actionOrigin(), mode) ?? false,
+    requestModelSelection: (choice) => modelSelection?.(actionOrigin(), choice) ?? false,
     addContext: (record) => editContext?.(actionOrigin(), { add: record }) ?? false,
     removeContext: (contextId) => editContext?.(actionOrigin(), { remove: contextId }) ?? false,
   });
@@ -191,6 +212,8 @@ export function ComposerExtensionProvider({
   onContextEdit,
   onCancel,
   onRuntimeMode,
+  onInteractionMode,
+  onModelSelection,
   children,
 }: {
   readonly snapshot: ComposerSnapshot;
@@ -199,6 +222,8 @@ export function ComposerExtensionProvider({
   readonly onContextEdit?: ComposerExtensionContextEdit;
   readonly onCancel?: ComposerExtensionCancel;
   readonly onRuntimeMode?: ComposerExtensionRuntimeMode;
+  readonly onInteractionMode?: ComposerExtensionInteractionMode;
+  readonly onModelSelection?: ComposerExtensionModelSelection;
   readonly children?: ReactNode;
 }) {
   // Child layout effects run before this provider publishes its new snapshot. The host callback
@@ -222,8 +247,23 @@ export function ComposerExtensionProvider({
   const runtimeMode = useStableCallback<Parameters<ComposerExtensionRuntimeMode>, boolean>(
     (origin, mode) => isCurrent(origin) && (onRuntimeMode?.(origin, mode) ?? false),
   );
+  const interactionMode = useStableCallback<Parameters<ComposerExtensionInteractionMode>, boolean>(
+    (origin, mode) => isCurrent(origin) && (onInteractionMode?.(origin, mode) ?? false),
+  );
+  const modelSelection = useStableCallback<Parameters<ComposerExtensionModelSelection>, boolean>(
+    (origin, choice) => isCurrent(origin) && (onModelSelection?.(origin, choice) ?? false),
+  );
   const [owner] = useState(() =>
-    createHostComposerController(snapshot, edit, submit, editContext, cancel, runtimeMode),
+    createHostComposerController(
+      snapshot,
+      edit,
+      submit,
+      editContext,
+      cancel,
+      runtimeMode,
+      interactionMode,
+      modelSelection,
+    ),
   );
 
   const commands = useComposerUiCommands(owner.controller);

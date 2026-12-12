@@ -244,6 +244,8 @@ export function createUiCommandRuntime(
             requestSubmit: guard(actions.requestSubmit),
             requestCancel: guard(actions.requestCancel),
             requestRuntimeMode: guard(actions.requestRuntimeMode),
+            requestInteractionMode: guard(actions.requestInteractionMode),
+            requestModelSelection: guard(actions.requestModelSelection),
             addContext: guard(actions.addContext),
             removeContext: guard(actions.removeContext),
           }),

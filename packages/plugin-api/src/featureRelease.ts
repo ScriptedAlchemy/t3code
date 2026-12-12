@@ -67,7 +67,7 @@ export type FeatureToolDeclaration = typeof FeatureToolDeclaration.Type;
 
 export const FeaturePluginRelease = Schema.Struct({
   format: Schema.Literals([
-    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25,
+    1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24, 25, 26,
   ]),
   pluginId: ProviderPluginRelease.fields.pluginId,
   releaseId: ProviderPluginRelease.fields.releaseId,
@@ -317,6 +317,11 @@ export function validateFeatureReleaseState(release: FeaturePluginRelease): void
     release.previews === undefined
   )
     throw new Error("A feature must declare an executable capability.");
+  if (
+    release.contributions.some((contribution) => contribution.kind === "sidebar.collection") &&
+    release.format < 26
+  )
+    throw new Error("Sidebar collection policies require manifest format 26 or later.");
   if (
     release.contributions.some((contribution) => contribution.kind === "composer.context.codec") &&
     release.format < 19

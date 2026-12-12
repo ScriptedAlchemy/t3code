@@ -25,6 +25,10 @@ import {
   ThreadId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
+import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
+import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
+import type { UiPlugin } from "@t3tools/plugin-api/ui";
+import { installUiComposition } from "../federation/uiComposition";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
 import { AsyncResult } from "effect/reactivity";
@@ -460,6 +464,142 @@ describe("sidebar thread click", () => {
 });
 
 describe("sidebar settled pagination", () => {
+  it("applies a public collection policy before pagination and keeps an open hidden-kind thread reachable", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, sidebarWorkingShelfEnabled: false });
+    const activeProject = project("policy-project");
+    const threads = Array.from({ length: 70 }, (_, index) => {
+      const thread = makeThreadFixture({
+        environmentId: activeProject.environmentId,
+        projectId: activeProject.id,
+        id: ThreadId.make(`policy-settled-${String(index).padStart(2, "0")}`),
+        title: `Policy thread ${index}`,
+        settledOverride: "settled",
+        settledAt: "2026-01-01T00:00:00.000Z",
+      });
+      return {
+        ...thread,
+        source: {
+          ...thread.source,
+          policySummary: {
+            configVersion: 1,
+            revision: 1,
+            kind: {
+              pluginId: "example/sidebar",
+              localId: index % 2 === 1 ? "worker" : "chat",
+              contractVersion: "1",
+            },
+          },
+        },
+      };
+    });
+    const routed = threads[69]!;
+    const keyOf = (thread: EnvironmentThreadShell) =>
+      scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
+    const release: UiPluginRelease = {
+      format: 1,
+      pluginId: "example/sidebar",
+      releaseId: "collection-v1",
+      hostApiVersion: "1",
+      reactVersion: "19.3.0",
+      contributions: [
+        {
+          localId: "collection",
+          kind: "sidebar.collection",
+          fields: ["visibility", "order"],
+          order: 0,
+        },
+      ],
+      artifacts: { web: { entry: "/fixture/sidebar.json", expose: "./ui" } },
+    };
+    const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
+    let sawUnloadedHistory = false;
+    registry.register(release, {
+      uiPlugin: {
+        pluginId: release.pluginId,
+        releaseId: release.releaseId,
+        hostApiVersion: release.hostApiVersion,
+        target: "web",
+        contributions: [
+          {
+            localId: "collection",
+            kind: "sidebar.collection",
+            select: (input) => {
+              sawUnloadedHistory ||= input.hasUnloadedSettledThreads;
+              return {
+                hiddenKeys: input.threads
+                  .filter((thread) => thread.policy.localId === "worker")
+                  .map((thread) => thread.key),
+                orderedKeys: input.threads.toReversed().map((thread) => thread.key),
+              };
+            },
+          },
+        ],
+      } satisfies UiPlugin,
+    });
+    stack.defer(installUiComposition(registry));
+    const originalShelf = vi.mocked(shelfHooks.useOlderSettledShelf).getMockImplementation()!;
+    using _shelf = vi.spyOn(shelfHooks, "useOlderSettledShelf").mockImplementation((input) => ({
+      ...originalShelf(input),
+      hasUnloadedSettledThreads: true,
+      unloadedCount: () => 400,
+      isListed: () => true,
+    }));
+    vi.mocked(useProjects).mockReturnValue([activeProject]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(threads);
+    vi.mocked(useThreadRouteTarget).mockReturnValue({
+      kind: "server",
+      threadRef: scopeThreadRef(routed.environmentId, routed.id),
+    });
+    vi.mocked(useServerConfigs).mockReturnValue(
+      new Map([
+        [
+          activeProject.environmentId,
+          {
+            scratchWorkspaceRoot: null,
+            shellThreadFamilies: false,
+          } as unknown as EnvironmentServerConfig,
+        ],
+      ]),
+    );
+    stack.defer(() => {
+      vi.mocked(useProjects).mockReset();
+      vi.mocked(useQuietThreadShells).mockReset();
+      vi.mocked(useThreadRouteTarget).mockReset();
+      vi.mocked(useServerConfigs).mockReset();
+    });
+    await using screen = await render(
+      <SidebarProvider>
+        <Sidebar routeReveal={{ observedKey: null, pendingKey: null }} />
+      </SidebarProvider>,
+    );
+    const shelf = screen.container.querySelector<HTMLElement>(
+      '[data-sidebar-row="shelf:settled"]',
+    )!;
+    if (shelf.getAttribute("aria-expanded") === "false") await act(() => shelf.click());
+    const rows = () =>
+      [
+        ...screen.container.querySelectorAll<HTMLElement>(
+          '[data-sidebar-parent="shelf:settled"][data-sidebar-row]:not([data-sidebar-row="settled:more"])',
+        ),
+      ].map((row) => row.dataset.sidebarRow);
+    const visible = threads
+      .filter((thread, index) => index % 2 === 0 || thread === routed)
+      .toReversed();
+    await expect.poll(rows).toEqual(visible.slice(0, 10).map(keyOf));
+    expect(sawUnloadedHistory).toBe(true);
+    expect(shelf.textContent).not.toMatch(/\d/);
+    const more = screen.getByRole("button", { name: "Show more", exact: true });
+    await act(() => (more.element() as HTMLButtonElement).click());
+    await expect.poll(rows).toEqual(visible.slice(0, 35).map(keyOf));
+    await expect.element(screen.getByText(routed.title, { exact: true })).toBeInTheDocument();
+    await expect
+      .element(screen.getByText(threads[67]!.title, { exact: true }))
+      .not.toBeInTheDocument();
+  });
+
   it("retries a failed page without revealing another one", async () => {
     // Threads below `loaded` are listed; a page past them fails while `failing` is set.
     let loaded = 0;

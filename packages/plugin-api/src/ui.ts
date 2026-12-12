@@ -1,5 +1,17 @@
 import type { UiCommandContribution } from "./uiCommands.ts";
 import type { ComposerPrepareContribution } from "./uiIntent.ts";
+import type { SidebarCollectionContribution } from "./uiCollections.ts";
+export {
+  orderSidebarCollection,
+  selectSidebarCollection,
+  type SidebarCollectionContribution,
+  type SidebarCollectionField,
+  type SidebarCollectionInput,
+  type SidebarCollectionPatch,
+  type SidebarCollectionPolicy,
+  type SidebarCollectionResult,
+  type SidebarCollectionThread,
+} from "./uiCollections.ts";
 export type {
   ComposerIntentField,
   ComposerIntentPatch,
@@ -103,6 +115,8 @@ import type {
   ProjectId,
   ThreadId,
   RuntimeMode,
+  ModelSelection,
+  ProviderInteractionMode,
   ExtensionContextRecord,
 } from "@t3tools/contracts";
 import { freezeContextData } from "./composerContext.ts";
@@ -136,7 +150,18 @@ export interface ComposerSnapshot {
   readonly runId?: string | null;
   readonly runtimeMode?: RuntimeMode;
   readonly availableRuntimeModes?: ReadonlyArray<RuntimeMode>;
+  readonly interactionMode?: ProviderInteractionMode;
+  readonly availableInteractionModes?: ReadonlyArray<ProviderInteractionMode>;
+  readonly modelSelection?: ModelSelection;
+  readonly availableModels?: ReadonlyArray<ComposerModelChoice>;
   readonly extensionContexts?: ReadonlyArray<ExtensionContextRecord>;
+}
+
+/** A model picker choice. The host resolves the selected model's provider options. */
+export interface ComposerModelChoice {
+  readonly instanceId: string;
+  readonly model: string;
+  readonly label?: string;
 }
 
 export interface ComposerActionOptions {
@@ -156,6 +181,14 @@ export interface ComposerActions {
   readonly requestCancel: (options?: ComposerActionOptions) => boolean | void;
   readonly requestRuntimeMode: (
     mode: RuntimeMode,
+    options?: ComposerActionOptions,
+  ) => boolean | void;
+  readonly requestInteractionMode: (
+    mode: ProviderInteractionMode,
+    options?: ComposerActionOptions,
+  ) => boolean | void;
+  readonly requestModelSelection: (
+    choice: ComposerModelChoice,
     options?: ComposerActionOptions,
   ) => boolean | void;
   readonly addContext: (
@@ -254,6 +287,7 @@ export type UiContribution =
   | UiViewContribution
   | UiCommandContribution
   | ComposerPrepareContribution
+  | SidebarCollectionContribution
   | PullRequestCodeViewPlugin["contributions"][number]
   | {
       readonly localId: string;
@@ -319,7 +353,15 @@ export function createComposerController(
   initialSnapshot: ComposerSnapshot,
   actions: Pick<ComposerActions, "appendText" | "replaceText" | "requestSubmit"> &
     Partial<
-      Pick<ComposerActions, "addContext" | "removeContext" | "requestCancel" | "requestRuntimeMode">
+      Pick<
+        ComposerActions,
+        | "addContext"
+        | "removeContext"
+        | "requestCancel"
+        | "requestRuntimeMode"
+        | "requestInteractionMode"
+        | "requestModelSelection"
+      >
     >,
 ) {
   const freezeSnapshot = (value: ComposerSnapshot) =>
@@ -327,6 +369,15 @@ export function createComposerController(
       ...value,
       ...(value.availableRuntimeModes
         ? { availableRuntimeModes: Object.freeze([...value.availableRuntimeModes]) }
+        : {}),
+      ...(value.availableInteractionModes
+        ? { availableInteractionModes: Object.freeze([...value.availableInteractionModes]) }
+        : {}),
+      ...(value.modelSelection
+        ? { modelSelection: freezeContextData(structuredClone(value.modelSelection)) }
+        : {}),
+      ...(value.availableModels
+        ? { availableModels: freezeContextData(structuredClone(value.availableModels)) }
         : {}),
       ...(value.extensionContexts
         ? { extensionContexts: freezeContextData(structuredClone(value.extensionContexts)) }
@@ -359,6 +410,12 @@ export function createComposerController(
       requestRuntimeMode: (mode: RuntimeMode, options?: ComposerActionOptions) =>
         isCurrent(options) &&
         (actions.requestRuntimeMode ? actions.requestRuntimeMode(mode, options) : false),
+      requestInteractionMode: (mode: ProviderInteractionMode, options?: ComposerActionOptions) =>
+        isCurrent(options) &&
+        (actions.requestInteractionMode ? actions.requestInteractionMode(mode, options) : false),
+      requestModelSelection: (choice: ComposerModelChoice, options?: ComposerActionOptions) =>
+        isCurrent(options) &&
+        (actions.requestModelSelection ? actions.requestModelSelection(choice, options) : false),
       addContext: (record: ExtensionContextRecord, options?: ComposerActionOptions) =>
         isCurrent(options) && (actions.addContext ? actions.addContext(record, options) : false),
       removeContext: (contextId: string, options?: ComposerActionOptions) =>

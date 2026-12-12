@@ -1,6 +1,12 @@
 import { uiCommandShortcutKey } from "./uiCommandMetadata.ts";
 import type { RegisteredUiCommand } from "./uiCommands.ts";
 import { prepareComposerIntent, type ComposerPreparationResult } from "./uiIntent.ts";
+import {
+  selectSidebarCollection,
+  type SidebarCollectionInput,
+  type SidebarCollectionPolicy,
+  type SidebarCollectionResult,
+} from "./uiCollections.ts";
 import { compileBrowserOriginPolicy } from "./uiMetadata.ts";
 import type { ComponentType } from "react";
 import {
@@ -98,6 +104,7 @@ export interface RegisteredPluginSearch {
 }
 
 export interface ComposerUiRegistrySnapshot {
+  readonly sidebarCollections: ReadonlyArray<SidebarCollectionPolicy>;
   readonly views: ReadonlyArray<RegisteredUiView>;
   readonly commands: ReadonlyArray<RegisteredUiCommand>;
   readonly searchSources: ReadonlyArray<RegisteredPluginSearch>;
@@ -127,6 +134,7 @@ export interface RegisteredWorkspacePanel {
 }
 
 export interface ComposerUiRegistry {
+  readonly selectSidebarCollection: (input: SidebarCollectionInput) => SidebarCollectionResult;
   /** Narrows host-initiated preview requests using the distribution's selected release declarations. */
   readonly deniesPreviewNavigation: (url: string) => boolean;
   readonly register: (release: UiPluginRelease, module: unknown) => () => void;
@@ -232,7 +240,17 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
   const selection = decodeUiPluginSelection(input);
   const planned = orderContributions(selection);
   const intentFields = new Map<string, string>();
+  let sidebarOrderOwner: string | undefined;
   for (const { id, declaration } of planned) {
+    if (declaration.kind === "sidebar.collection") {
+      if (new Set(declaration.fields).size !== declaration.fields.length)
+        throw new Error("A sidebar collection policy declares a field more than once.");
+      if (declaration.fields.includes("order")) {
+        if (sidebarOrderOwner !== undefined)
+          throw new Error(`Sidebar policies '${sidebarOrderOwner}' and '${id}' both own ordering.`);
+        sidebarOrderOwner = id;
+      }
+    }
     if (declaration.kind !== "composer.intent.prepare") continue;
     for (const field of declaration.fields) {
       const owner = intentFields.get(field);
@@ -314,6 +332,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       )
       .map((entry) => entry.id);
   const buildSnapshot = (): ComposerUiRegistrySnapshot => {
+    const sidebarCollections: SidebarCollectionPolicy[] = [];
     const views: RegisteredUiView[] = [];
     const commands: RegisteredUiCommand[] = [];
     const searchSources: RegisteredPluginSearch[] = [];
@@ -341,6 +360,18 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
         failedRenders.has(entry.id)
       )
         continue;
+      if (contribution.kind === "sidebar.collection") {
+        if (entry.declaration.kind === "sidebar.collection") {
+          sidebarCollections.push(
+            Object.freeze({
+              id: entry.id,
+              fields: entry.declaration.fields,
+              select: contribution.select,
+            }),
+          );
+        }
+        continue;
+      }
       if (contribution.kind === "command") {
         const declaration = entry.declaration;
         if (declaration.kind !== "command") continue;
@@ -490,6 +521,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       }
     }
     return Object.freeze({
+      sidebarCollections: Object.freeze(sidebarCollections),
       views: Object.freeze(views),
       commands: Object.freeze(commands),
       pages: Object.freeze(pages),
@@ -681,6 +713,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
         !entry ||
         entry.declaration.kind === "command" ||
         entry.declaration.kind === "browser.navigation.deny" ||
+        entry.declaration.kind === "sidebar.collection" ||
         entry.declaration.kind === "composer.context.codec" ||
         entry.declaration.kind === "composer.intent.prepare" ||
         entry.declaration.kind === "composer.intent.validate" ||
@@ -696,6 +729,8 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
       });
       publish();
     },
+    selectSidebarCollection: (input: SidebarCollectionInput) =>
+      selectSidebarCollection(input, disposed ? [] : snapshot.sidebarCollections),
     prepare: (intent: ComposerIntent) => {
       const captured = snapshot;
       return prepareComposerIntent(

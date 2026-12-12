@@ -55,6 +55,11 @@ export function validateUiPluginIdentity(module: unknown, release: UiPluginRelea
         throw new Error(
           "A UI command must export an execute function and optional availability function.",
         );
+    } else if (declared.kind === "sidebar.collection") {
+      if (typeof contribution.select !== "function")
+        throw new Error(
+          "A sidebar collection policy must export a synchronous selection function.",
+        );
     } else if (declared.kind === "composer.context.codec") {
       if (
         !isRecord(contribution.codec) ||

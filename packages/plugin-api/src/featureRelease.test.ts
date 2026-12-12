@@ -56,6 +56,24 @@ describe("paired feature release admission", () => {
     expect(() => decode({ ...evidenceRelease, format: 21 })).toThrow("format 22");
     expect(decode(release).plugins[0]?.release.evidence).toBeUndefined();
   });
+  it("requires format 26 before admitting sidebar collection behavior", () => {
+    const collectionRelease = {
+      ...release,
+      format: 26 as const,
+      contributions: [
+        {
+          localId: "collection",
+          kind: "sidebar.collection" as const,
+          fields: ["visibility", "order"] as const,
+          order: 0,
+        },
+      ],
+    };
+    const decode = (value: unknown) =>
+      decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release: value }] });
+    expect(decode(collectionRelease).plugins[0]?.release).toEqual(collectionRelease);
+    expect(() => decode({ ...collectionRelease, format: 24 })).toThrow("format 26");
+  });
   it("requires format 19 for a composer context codec so older hosts reject it", () => {
     const codecRelease = {
       ...release,

@@ -2,11 +2,23 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import {
   EnvironmentId,
   ChatAttachmentId,
+  AuthOrchestrationOperateScope,
+  AuthStandardClientScopes,
+  ORCHESTRATION_V2_WS_METHODS,
+  ProviderInstanceId,
+  sessionGrantsScope,
+  type AuthEnvironmentScope,
+  type OrchestrationV2ThreadLaunchInput,
   type PreviewAnnotationPayload,
   type ThreadId,
   type PluginOperationInput,
   WS_METHODS,
 } from "@t3tools/contracts";
+import {
+  scopeProjectRef,
+  scopeThreadRef,
+  scopedThreadKey,
+} from "@t3tools/client-runtime/environment";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import {
   ComposerExtensionSurface,
@@ -14,6 +26,7 @@ import {
   useComposerController,
   useUiCommand,
   type ComposerActionButtonProps,
+  type ComposerActions,
   type ComposerSurfaceProps,
   type PluginPageScope,
   type UiCommandInvocation,
@@ -45,6 +58,7 @@ import { isCommandPaletteMounted } from "~/commandPaletteStore";
 import { ComposerControl } from "~/components/chat/ComposerControl";
 import { ComposerExtensionProvider } from "~/components/chat/ComposerExtensionSurface";
 import { RightPanelSurfaceContent } from "~/components/chat/RightPanelSurfaceContent";
+import { draftFanoutSelectionsAtom } from "~/components/chat/chatViewSend";
 import {
   addPreparingComposerImages,
   joinPreparedImagesToDraft,
@@ -52,6 +66,7 @@ import {
 } from "~/components/chat/preparingComposerImages";
 import {
   composerTargetKey,
+  DraftId,
   queuedRunEditDraftId,
   useComposerDraftStore,
   type ComposerImageAttachment,
@@ -63,6 +78,8 @@ import { isMacPlatform } from "~/lib/utils";
 import { initializeFederatedFeaturePlugins } from "~/federation/featurePlugins";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { getRouter } from "~/router";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentSession } from "~/state/session";
 import { useRightPanelStore } from "~/rightPanelStore";
 import {
   ENVIRONMENT_ID,
@@ -175,7 +192,7 @@ async function openAnnotationPanel(threadId: ThreadId) {
 // can deadlock this module's ChatView -> SideThreadPane -> ChatView import cycle.
 vi.mock(import("~/components/chat/RightPanelSurfaceContent"), { spy: true });
 
-function acceptAttachmentUploads(): Disposable {
+function acceptAttachmentUploads(beforeLoad?: () => Promise<void>): Disposable {
   const mint = answerRpc(WS_METHODS.attachmentsCreateUploadUrl, () =>
     Effect.succeed({ attachmentId: "composer-ui-image", relativeUrl: "/upload", expiresAt: 0 }),
   );
@@ -183,7 +200,9 @@ function acceptAttachmentUploads(): Disposable {
   const send = vi.spyOn(XMLHttpRequest.prototype, "send").mockImplementation(function (
     this: XMLHttpRequest,
   ) {
-    queueMicrotask(() => this.dispatchEvent(new ProgressEvent("load")));
+    const loaded = () => this.dispatchEvent(new ProgressEvent("load"));
+    if (beforeLoad) void beforeLoad().then(loaded);
+    else queueMicrotask(loaded);
   });
   return {
     [Symbol.dispose]() {
@@ -207,6 +226,286 @@ function ResolvedComposerFooter({ Original }: ComposerSurfaceProps) {
     </div>
   );
 }
+
+it.each(["thread", "draft", "multiple models", "side chat"] as const)(
+  "dispatches the public composer's selected model and interaction mode for %s",
+  async (destination) => {
+    await using _viewport = await desktopViewport();
+    createTestFederationHost();
+    const accepted = vi.fn<(result: boolean | void) => void>();
+    const selectedModel = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.5" };
+    let retainedActions: ComposerActions | undefined;
+    function ModeAndModelActions() {
+      const { snapshot, actions } = useComposerController();
+      useLayoutEffect(() => {
+        retainedActions ??= actions;
+      }, [actions]);
+      return (
+        <>
+          <output data-testid="composer-mode-model-choice">
+            {snapshot.interactionMode} / {snapshot.modelSelection?.model}
+          </output>
+          <button
+            type="button"
+            onClick={() =>
+              accepted(
+                actions.requestInteractionMode("plan", { expectedRevision: snapshot.revision }),
+              )
+            }
+          >
+            Use fixture plan mode
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              accepted(
+                actions.requestModelSelection(selectedModel, {
+                  expectedRevision: snapshot.revision,
+                }),
+              )
+            }
+          >
+            Select fixture model
+          </button>
+          <button
+            type="button"
+            onClick={() =>
+              accepted(
+                actions.requestModelSelection(
+                  { instanceId: "codex", model: "unavailable-fixture-model" },
+                  { expectedRevision: snapshot.revision },
+                ),
+              )
+            }
+          >
+            Select unavailable fixture model
+          </button>
+        </>
+      );
+    }
+    const release: UiPluginRelease = {
+      ...draftActionRelease(),
+      pluginId: "test/composer-mode-model",
+      contributions: [{ localId: "choose", kind: "toolbar", order: 0 }],
+    };
+    const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
+    registry.register(release, {
+      uiPlugin: {
+        pluginId: release.pluginId,
+        releaseId: release.releaseId,
+        hostApiVersion: release.hostApiVersion,
+        target: "web",
+        contributions: [{ localId: "choose", kind: "toolbar", Component: ModeAndModelActions }],
+      },
+    });
+    using _composition = { [Symbol.dispose]: installUiComposition(registry) };
+    const thread = threadWithHistory(`composer-mode-${destination.replaceAll(" ", "-")}`, 1);
+    const usesExistingThread = destination === "thread" || destination === "side chat";
+    const submitted = Promise.withResolvers<void>();
+    const uploadStarted = Promise.withResolvers<void>();
+    const finishUpload = Promise.withResolvers<void>();
+    using _uploads =
+      destination === "side chat"
+        ? acceptAttachmentUploads(async () => {
+            uploadStarted.resolve();
+            await finishUpload.promise;
+          })
+        : null;
+    const launches: OrchestrationV2ThreadLaunchInput[] = [];
+    let sessionScopes: ReadonlyArray<AuthEnvironmentScope> = AuthStandardClientScopes;
+    using _environment = installFakeEnvironment(usesExistingThread ? [thread] : [], {
+      acceptCommands: true,
+      capabilities: { requiredWorktreeBootstrap: true },
+      sessionScopes: () => sessionScopes,
+      holdCommand: (command) => {
+        if (command.type === "message.dispatch") submitted.resolve();
+        return false;
+      },
+    });
+    using _layoutCommands = answerRpc(WS_METHODS.workspaceLayoutCommands, () =>
+      Effect.succeed({ commands: [] }),
+    );
+    using _launches = answerRpc(
+      ORCHESTRATION_V2_WS_METHODS.launchThread,
+      (input: OrchestrationV2ThreadLaunchInput) =>
+        Effect.suspend(() => {
+          launches.push(input);
+          if (launches.length === (destination === "multiple models" ? 2 : 1)) submitted.resolve();
+          return Effect.never;
+        }),
+    );
+    __setClientSettingsForTests({
+      ...DEFAULT_CLIENT_SETTINGS,
+      onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+    });
+    const draftId = DraftId.make(thread.id);
+    const store = useComposerDraftStore.getState();
+    const threadRef = scopeThreadRef(ENVIRONMENT_ID, thread.id);
+    const target = usesExistingThread ? threadRef : draftId;
+    if (!usesExistingThread) {
+      store.setProjectDraftThreadId(scopeProjectRef(ENVIRONMENT_ID, PROJECT_ID), draftId, {
+        threadId: thread.id,
+        branch: "main",
+        envMode: "local",
+        environmentSelection: "manual",
+        workspaceExplicit: true,
+        runtimeMode: "full-access",
+      });
+    }
+    store.setModelSelection(target, { instanceId: selectedModel.instanceId, model: "gpt-5.4" });
+    const prompt = "Use the selected planning model";
+    store.setPrompt(target, destination === "side chat" ? `/side ${prompt}` : prompt);
+    if (destination === "side chat") {
+      const data =
+        "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=";
+      const file = new File(
+        [Uint8Array.from(atob(data), (character) => character.charCodeAt(0))],
+        "side-chat.png",
+        { type: "image/png" },
+      );
+      store.addImages(target, [
+        {
+          type: "image",
+          id: "side-chat-upload",
+          name: file.name,
+          mimeType: file.type,
+          sizeBytes: file.size,
+          file,
+          previewUrl: `data:image/png;base64,${data}`,
+        },
+      ]);
+    }
+    const fanout = draftFanoutSelectionsAtom(scopedThreadKey(threadRef));
+    using _draft = {
+      [Symbol.dispose]() {
+        store.clearDraftThread(target);
+        appAtomRegistry.set(fanout, null);
+      },
+    };
+    const router = getRouter(
+      createMemoryHistory({
+        initialEntries: [
+          usesExistingThread ? `/${ENVIRONMENT_ID}/${thread.id}` : `/draft/${draftId}`,
+        ],
+      }),
+    );
+    await router.load();
+    await using _app = await render(<AppRoot router={router} />, { router: false });
+    using _pendingUpload = { [Symbol.dispose]: () => finishUpload.resolve() };
+    await page.getByRole("button", { name: "Use fixture plan mode", exact: true }).click();
+    await expect
+      .element(page.getByTestId("composer-mode-model-choice"))
+      .toHaveTextContent("plan / gpt-5.4");
+    await page.getByRole("button", { name: "Select fixture model", exact: true }).click();
+    await expect
+      .element(page.getByTestId("composer-mode-model-choice"))
+      .toHaveTextContent("plan / gpt-5.5");
+    await page
+      .getByRole("button", { name: "Select unavailable fixture model", exact: true })
+      .click();
+    expect(accepted.mock.calls).toEqual([[true], [true], [false]]);
+    await expect
+      .element(page.getByTestId("composer-mode-model-choice"))
+      .toHaveTextContent("plan / gpt-5.5");
+    if (destination === "thread") {
+      const refreshSession = async (canOperate: boolean) => {
+        const checked = Promise.withResolvers<void>();
+        const session = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
+        using _subscription = {
+          [Symbol.dispose]: appAtomRegistry.subscribe(session, (result) => {
+            if (
+              result._tag === "Success" &&
+              !result.waiting &&
+              sessionGrantsScope(result.value, AuthOrchestrationOperateScope) === canOperate
+            )
+              checked.resolve();
+          }),
+        };
+        await act(() => appAtomRegistry.refresh(session));
+        await checked.promise;
+      };
+      sessionScopes = AuthStandardClientScopes.filter(
+        (scope) => scope !== AuthOrchestrationOperateScope,
+      );
+      await refreshSession(false);
+      if (!retainedActions) throw new Error("The real composer must publish its public actions.");
+      expect(retainedActions.requestInteractionMode("default")).toBe(false);
+      expect(retainedActions.requestModelSelection({ instanceId: "codex", model: "gpt-5.4" })).toBe(
+        false,
+      );
+      expect(store.getComposerDraft(target)?.interactionMode).toBe("plan");
+      expect(dispatchedCommands().filter((command) => command.type === "message.dispatch")).toEqual(
+        [],
+      );
+      sessionScopes = AuthStandardClientScopes;
+      await refreshSession(true);
+    }
+    if (destination === "multiple models") {
+      await act(() =>
+        appAtomRegistry.set(fanout, [
+          selectedModel,
+          { instanceId: selectedModel.instanceId, model: "gpt-5.4" },
+        ]),
+      );
+    }
+    await page.getByRole("button", { name: "Submit message", exact: true }).click();
+    if (destination === "side chat") {
+      await uploadStarted.promise;
+      await expect.element(page.getByTestId("composer-editor")).toMatchTextContent(/^$/);
+      const actions = retainedActions;
+      if (!actions) throw new Error("The real composer must publish its public actions.");
+      await act(() =>
+        expect(actions.requestModelSelection({ instanceId: "codex", model: "gpt-5.4" })).toBe(true),
+      );
+      await expect
+        .element(page.getByTestId("composer-mode-model-choice"))
+        .toHaveTextContent("plan / gpt-5.4");
+      finishUpload.resolve();
+    }
+    await submitted.promise;
+    if (usesExistingThread) {
+      const commands = dispatchedCommands();
+      const fork = commands.find((command) => command.type === "thread.fork");
+      const targetThreadId = destination === "side chat" ? fork?.targetThreadId : thread.id;
+      if (destination === "side chat") {
+        expect(fork).toMatchObject({ sourceThreadId: thread.id, sideChat: true });
+        expect(targetThreadId).toBeDefined();
+      }
+      const modeIndex = commands.findIndex(
+        (command) => command.type === "thread.interaction-mode.set",
+      );
+      const messageIndex = commands.findIndex((command) => command.type === "message.dispatch");
+      expect(commands[modeIndex]).toMatchObject({
+        threadId: targetThreadId,
+        interactionMode: "plan",
+      });
+      expect(messageIndex).toBeGreaterThan(modeIndex);
+      expect(commands[messageIndex]).toMatchObject({
+        threadId: targetThreadId,
+        text: prompt,
+        modelSelection: selectedModel,
+      });
+    } else {
+      expect(launches).toHaveLength(destination === "multiple models" ? 2 : 1);
+      for (const launch of launches) {
+        expect(launch).toMatchObject({
+          projectId: PROJECT_ID,
+          runtimeMode: "full-access",
+          interactionMode: "plan",
+          initialMessage: { text: "Use the selected planning model", attachments: [] },
+          workspaceStrategy:
+            destination === "multiple models"
+              ? { type: "worktree", baseRef: "main" }
+              : { type: "root", branch: "main" },
+        });
+      }
+      expect(launches.map((launch) => launch.modelSelection.model).toSorted()).toEqual(
+        destination === "multiple models" ? ["gpt-5.4", "gpt-5.5"] : ["gpt-5.5"],
+      );
+      expect(new Set(launches.map((launch) => launch.threadId)).size).toBe(launches.length);
+    }
+  },
+);
 
 function CancelDuringCommit({
   revision,
