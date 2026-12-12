@@ -3949,6 +3949,7 @@ export const layerWithOptions = (
                 const reboundProviderThreads = projection.value.providerThreads.filter(
                   (thread) =>
                     !providerThreads.has(thread.id) &&
+                    thread.providerInstanceId !== currentEntry.runtime.instanceId &&
                     isLoadKeyFor(
                       currentEntry.loadedProviderThreadKeyByThread.get(input.threadId),
                       thread,
