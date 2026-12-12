@@ -85,6 +85,7 @@ describe("workspace contribution lifetimes", () => {
         label: "File",
         resource: { ...scope, kind: "file" as const, path: "src/a.ts" },
       };
+      const request = { ...scope, kind: "runtime-request" as const, requestId: "pending-request" };
       let retained: WorkspacePanelProps;
       const cleanupResults: WorkspaceActionResult[] = [];
       const cleanupStatuses: string[] = [];
@@ -96,13 +97,13 @@ describe("workspace contribution lifetimes", () => {
             onCleanup(() => {
               cleanupResults.push(
                 retained.actions.attachObservation(observation),
-                retained.actions.openResource(observation.resource),
+                retained.actions.openResource(request),
               );
               cleanupStatuses.push(retained.activity.getSnapshot().status);
               if (operation !== "dispose") {
                 registry.register(release, module);
                 replacementInstance = registry.getSnapshot().workspacePanels[0]!.instanceId;
-                cleanupResults.push(retained.actions.openResource(observation.resource));
+                cleanupResults.push(retained.actions.openResource(request));
               }
             });
           },
@@ -134,7 +135,7 @@ describe("workspace contribution lifetimes", () => {
           registry,
           registry.getSnapshot().workspacePanels[0]!,
         );
-        expect(replacement.actions.openResource(observation.resource)).toEqual({
+        expect(replacement.actions.openResource(request)).toEqual({
           status: "completed",
         });
       }

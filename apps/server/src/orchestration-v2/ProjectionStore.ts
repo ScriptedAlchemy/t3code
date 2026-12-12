@@ -687,12 +687,23 @@ export interface OlderSettledThreadsListing {
   readonly counts: ReadonlyArray<OrchestrationV2OlderSettledCount>;
 }
 
+type ProjectionEvidenceKind =
+  | "thread"
+  | "message"
+  | "run"
+  | "turn-item"
+  | "node"
+  | "subagent"
+  | "runtime-request"
+  | "provider-thread";
+
 export interface ProjectionStoreV2Shape {
   readonly readEvidenceRecords: (input: {
     readonly threadId: ThreadId;
-    readonly kind: "thread" | "message" | "run" | "turn-item";
+    readonly kind: ProjectionEvidenceKind;
     readonly afterId?: string;
     readonly runId?: RunId;
+    readonly activeOnly?: true;
     readonly limit: number;
   }) => Effect.Effect<
     ReadonlyArray<{
@@ -704,7 +715,7 @@ export interface ProjectionStoreV2Shape {
   >;
   readonly readEvidenceRecord: (input: {
     readonly threadId: ThreadId;
-    readonly kind: "thread" | "message" | "run" | "turn-item";
+    readonly kind: ProjectionEvidenceKind;
     readonly id: string;
     readonly offset: number;
     readonly limit: number;
@@ -2975,6 +2986,22 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       { readonly sequence: number; readonly index: TimelineIndex }
     >();
 
+    const invalidateExecutionEvidence = (
+      eventId: OrchestrationV2DomainEvent["id"],
+      owners: ReadonlyArray<ThreadId | null>,
+    ) => {
+      const ids = [...new Set(owners.filter((owner) => owner !== null))];
+      if (ids.length === 0) return Effect.void;
+      return sql`INSERT INTO orchestration_v2_execution_evidence_changes (thread_id, sequence)
+        SELECT owner.value, source.sequence FROM json_each(${JSON.stringify(ids)}) AS owner
+        CROSS JOIN orchestration_events AS source
+        WHERE source.event_id = ${eventId} AND source.aggregate_kind = 'thread'
+          AND source.application_event_version = 2
+        ON CONFLICT(thread_id) DO UPDATE SET sequence = MAX(
+          orchestration_v2_execution_evidence_changes.sequence, excluded.sequence
+        )`.pipe(Effect.asVoid);
+    };
+
     const apply: ProjectionStoreV2Shape["apply"] =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(
@@ -3344,6 +3371,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "node.updated": {
+              const previous = yield* sql<{ thread_id: ThreadId }>`
+                SELECT thread_id FROM orchestration_v2_projection_nodes
+                WHERE node_id = ${event.payload.id}
+              `;
               const payloadJson = yield* encodeNodePayload(event.payload);
               const payload = parseEncodedPayload(payloadJson);
               yield* sql`
@@ -3390,9 +3421,33 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 payload_json = excluded.payload_json
             `;
               batch?.nodeReads.set(event.payload.id, payloadJson);
+              if (previous[0]?.thread_id !== event.payload.threadId) {
+                const providers = yield* sql<{ evidence_owner_thread_id: ThreadId | null }>`
+                  SELECT evidence_owner_thread_id FROM orchestration_v2_projection_provider_threads
+                  WHERE thread_id IS NULL AND owner_node_id = ${event.payload.id}
+                    AND evidence_owner_thread_id IS NOT ${event.payload.threadId}
+                `;
+                if (providers.length > 0) {
+                  yield* sql`UPDATE orchestration_v2_projection_provider_threads
+                    SET evidence_owner_thread_id = ${event.payload.threadId}
+                    WHERE thread_id IS NULL AND owner_node_id = ${event.payload.id}
+                      AND evidence_owner_thread_id IS NOT ${event.payload.threadId}`;
+                }
+                yield* invalidateExecutionEvidence(event.id, [
+                  previous[0]?.thread_id ?? null,
+                  ...providers.map((provider) => provider.evidence_owner_thread_id),
+                  event.payload.threadId,
+                ]);
+              } else if (event.threadId !== event.payload.threadId) {
+                yield* invalidateExecutionEvidence(event.id, [event.payload.threadId]);
+              }
               break;
             }
             case "subagent.updated": {
+              const previous = yield* sql<{ thread_id: ThreadId }>`
+                SELECT thread_id FROM orchestration_v2_projection_subagents
+                WHERE subagent_id = ${event.payload.id}
+              `;
               const payloadJson = yield* encodeSubagentPayload(event.payload);
               const payload = parseEncodedPayload(payloadJson);
               yield* sql`
@@ -3465,6 +3520,15 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ELSE excluded.payload_json
                 END`)}
             `;
+              if (
+                previous[0]?.thread_id !== event.payload.threadId ||
+                event.threadId !== event.payload.threadId
+              ) {
+                yield* invalidateExecutionEvidence(event.id, [
+                  previous[0]?.thread_id ?? null,
+                  event.payload.threadId,
+                ]);
+              }
               break;
             }
             case "provider-session.attached":
@@ -3522,21 +3586,29 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "provider-thread.updated": {
-              const existingRows = pendingBackgroundTasksNeedStamps(
+              const needsStamps = pendingBackgroundTasksNeedStamps(
                 event.payload.pendingBackgroundTasks ?? [],
-              )
-                ? yield* sql<PayloadRow>`
-                    SELECT payload_json
-                    FROM orchestration_v2_projection_provider_threads
-                    WHERE provider_thread_id = ${event.payload.id}
-                    LIMIT 1
-                  `
-                : [];
+              );
+              const existingRows = yield* sql<{
+                evidence_owner_thread_id: ThreadId | null;
+                payload_json: string | null;
+              }>`SELECT evidence_owner_thread_id,
+                  CASE WHEN ${needsStamps ? 1 : 0} THEN payload_json ELSE NULL END AS payload_json
+                FROM orchestration_v2_projection_provider_threads
+                WHERE provider_thread_id = ${event.payload.id} LIMIT 1`;
               const existing = existingRows[0];
+              const evidenceOwner =
+                event.payload.appThreadId ??
+                (event.payload.ownerNodeId === null
+                  ? null
+                  : ((yield* sql<{ thread_id: ThreadId }>`
+                      SELECT thread_id FROM orchestration_v2_projection_nodes
+                      WHERE node_id = ${event.payload.ownerNodeId}
+                    `)[0]?.thread_id ?? null));
               const payloadJson = yield* encodeProviderThreadPayload(
                 attributePendingBackgroundTasks(
                   event.payload,
-                  existing === undefined
+                  existing?.payload_json == null
                     ? undefined
                     : yield* decodeProviderThreadPayload(existing.payload_json),
                   event,
@@ -3548,6 +3620,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 provider_thread_id,
                 thread_id,
                 owner_node_id,
+                evidence_owner_thread_id,
                 provider,
                 driver,
                 provider_instance_id,
@@ -3562,6 +3635,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 ${event.payload.id},
                 ${event.payload.appThreadId},
                 ${event.payload.ownerNodeId},
+                ${evidenceOwner},
                 ${event.payload.providerInstanceId},
                 ${event.payload.driver},
                 ${event.payload.providerInstanceId},
@@ -3576,6 +3650,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               DO UPDATE SET
                 thread_id = excluded.thread_id,
                 owner_node_id = excluded.owner_node_id,
+                evidence_owner_thread_id = excluded.evidence_owner_thread_id,
                 provider = excluded.provider,
                 driver = excluded.driver,
                 provider_instance_id = excluded.provider_instance_id,
@@ -3586,6 +3661,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 updated_at = excluded.updated_at,
                 payload_json = excluded.payload_json
             `;
+              yield* invalidateExecutionEvidence(event.id, [
+                existing?.evidence_owner_thread_id ?? null,
+                evidenceOwner,
+              ]);
               if (
                 event.payload.appThreadId !== null &&
                 !isQueuedProviderThreadPlaceholder(event.payload)
@@ -3677,6 +3756,10 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               break;
             }
             case "runtime-request.updated": {
+              const previous = yield* sql<{ thread_id: ThreadId }>`
+                SELECT thread_id FROM orchestration_v2_projection_runtime_requests
+                WHERE runtime_request_id = ${event.payload.id}
+              `;
               const payloadJson = yield* encodeRuntimeRequestPayload(event.payload);
               const payload = parseEncodedPayload(payloadJson);
               yield* sql`
@@ -3713,6 +3796,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 resolved_at = excluded.resolved_at,
                 payload_json = excluded.payload_json
             `;
+              if (previous[0]?.thread_id !== event.threadId) {
+                yield* invalidateExecutionEvidence(event.id, [
+                  previous[0]?.thread_id ?? null,
+                  event.threadId,
+                ]);
+              }
               break;
             }
             case "message.updated": {
@@ -12879,14 +12968,54 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )
         .pipe(Effect.mapError((cause) => new ProjectionStoreReadError({ threadId, cause })));
 
-    const evidenceTable = (kind: "thread" | "message" | "run" | "turn-item") =>
-      kind === "thread"
-        ? { table: "orchestration_v2_projection_threads", id: "thread_id" }
-        : kind === "message"
-          ? { table: "orchestration_v2_projection_messages", id: "message_id" }
-          : kind === "run"
-            ? { table: "orchestration_v2_projection_runs", id: "run_id" }
-            : { table: "orchestration_v2_projection_turn_items", id: "turn_item_id" };
+    const evidenceTable = (kind: ProjectionEvidenceKind) => {
+      switch (kind) {
+        case "thread":
+          return { table: "orchestration_v2_projection_threads", id: "thread_id", run: false };
+        case "message":
+          return { table: "orchestration_v2_projection_messages", id: "message_id", run: true };
+        case "run":
+          return { table: "orchestration_v2_projection_runs", id: "run_id", run: true };
+        case "turn-item":
+          return { table: "orchestration_v2_projection_turn_items", id: "turn_item_id", run: true };
+        case "node":
+          return { table: "orchestration_v2_projection_nodes", id: "node_id", run: true };
+        case "subagent":
+          return { table: "orchestration_v2_projection_subagents", id: "subagent_id", run: true };
+        case "runtime-request":
+          return {
+            table: "orchestration_v2_projection_runtime_requests",
+            id: "runtime_request_id",
+            run: false,
+          };
+        case "provider-thread":
+          return {
+            table: "orchestration_v2_projection_provider_threads",
+            id: "provider_thread_id",
+            run: false,
+          };
+      }
+    };
+    const evidenceActive = (kind: ProjectionEvidenceKind) => {
+      switch (kind) {
+        case "run":
+          return sql`status IN ('queued', 'preparing', 'starting', 'running', 'waiting')`;
+        case "node":
+        case "subagent":
+          return sql`status IN ('pending', 'running', 'waiting')`;
+        case "runtime-request":
+          return sql`status = 'pending'`;
+        case "provider-thread":
+          return sql`(status = 'active' OR CASE WHEN json_valid(payload_json)
+            THEN json_array_length(payload_json, '$.pendingBackgroundTasks') > 0 ELSE 0 END)`;
+        default:
+          return sql`0`;
+      }
+    };
+    const evidenceOwner = (kind: ProjectionEvidenceKind, threadId: ThreadId) =>
+      kind === "provider-thread"
+        ? sql`evidence_owner_thread_id = ${threadId}`
+        : sql`thread_id = ${threadId}`;
 
     const readEvidenceRecords: ProjectionStoreV2Shape["readEvidenceRecords"] = Effect.fn(
       "ProjectionStore.readEvidenceRecords",
@@ -12894,9 +13023,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
       function* (input) {
         const table = evidenceTable(input.kind);
         return yield* sql<{ id: string; runId: RunId | null; characters: number }>`
-          SELECT ${sql(table.id)} AS id, ${input.kind === "thread" ? sql`NULL` : sql`run_id`} AS "runId", length(payload_json) AS characters
+          SELECT ${sql(table.id)} AS id, ${table.run ? sql`run_id` : sql`NULL`} AS "runId", length(payload_json) AS characters
           FROM ${sql(table.table)}
-          WHERE thread_id = ${input.threadId}
+            ${input.activeOnly === true ? sql`INDEXED BY ${sql(`${table.table}_evidence_active_idx`)}` : sql``}
+          WHERE ${evidenceOwner(input.kind, input.threadId)}
+            ${input.activeOnly === true ? sql`AND ${evidenceActive(input.kind)}` : sql``}
             ${input.afterId === undefined ? sql`` : sql`AND ${sql(table.id)} > ${input.afterId}`}
             ${input.runId === undefined ? sql`` : sql`AND run_id = ${input.runId}`}
           ORDER BY ${sql(table.id)} ASC
@@ -12922,7 +13053,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             length(payload_json) AS characters,
             length(substr(payload_json, ${input.offset + 1}, ${input.limit})) AS "readCharacters"
           FROM ${sql(table.table)}
-          WHERE thread_id = ${input.threadId} AND ${sql(table.id)} = ${input.id}
+          WHERE ${evidenceOwner(input.kind, input.threadId)} AND ${sql(table.id)} = ${input.id}
           LIMIT 1
         `;
         return rows[0] ?? null;

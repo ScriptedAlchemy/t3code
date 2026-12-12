@@ -559,6 +559,7 @@ function ScopedResource(props: WorkspaceResourceViewProps) {
     case "pull-request":
       return <ReferenceResource {...props} resource={resource} />;
     case "thread":
+    case "runtime-request":
       return (
         <ResourceNotice>
           <T>Open the agent's conversation to explore its work.</T>

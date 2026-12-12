@@ -13,9 +13,12 @@ import {
 } from "@t3tools/contracts";
 import {
   derivePendingThreadRequests,
+  pendingRequestNavigationAtom,
+  prioritizePendingThreadRequest,
   seedUserInputDraftAnswers,
   userInputDraftKey,
 } from "@t3tools/client-runtime/state/thread-requests";
+import { useAtomValue } from "@effect/atom-react";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
@@ -328,20 +331,31 @@ export function usePendingThreadRequests(input: {
   >([]);
   const setPendingUserInputAnswersByRequestId = usePendingUserInputAnswers.setState;
   const setPendingUserInputQuestionIndexByRequestId = usePendingUserInputQuestionIndex.setState;
+  const navigation = useAtomValue(pendingRequestNavigationAtom);
   const pendingRequests =
     serverProjection !== null && serverProjection.thread.id === activeThreadId
       ? derivePendingThreadRequests(serverProjection)
       : NO_PENDING_REQUESTS;
+  const requestThread =
+    activeThreadId === null ? null : { environmentId, threadId: activeThreadId };
   // The projection changes on every streamed event, so shared empties keep the
   // composer and approval panel from re-rendering while nothing is pending.
   const pendingApprovals =
     pendingRequests.approvals.length === 0
       ? NO_PENDING_APPROVALS
-      : derivePendingApprovals(pendingRequests.approvals);
+      : prioritizePendingThreadRequest(
+          derivePendingApprovals(pendingRequests.approvals),
+          requestThread,
+          navigation,
+        );
   const pendingUserInputs =
     pendingRequests.userInputs.length === 0
       ? NO_PENDING_USER_INPUTS
-      : derivePendingUserInputs(pendingRequests.userInputs);
+      : prioritizePendingThreadRequest(
+          derivePendingUserInputs(pendingRequests.userInputs),
+          requestThread,
+          navigation,
+        );
   const activePendingUserInput = pendingUserInputs[0] ?? null;
   const activePendingRequestKey = userInputDraftKey(
     environmentId,

@@ -1482,8 +1482,16 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
 
       yield* assertCrossThreadProjection;
       assert.isTrue((yield* maintenance.verify).valid);
+      const providerInvalidation = yield* sql`
+        SELECT thread_id, sequence FROM orchestration_v2_execution_evidence_changes
+        WHERE thread_id = ${childThreadId}
+      `;
+      assert.lengthOf(providerInvalidation, 1);
+      yield* sql`INSERT INTO orchestration_v2_execution_evidence_changes (thread_id, sequence)
+        VALUES ('orphaned-evidence-index-owner', 999999)`;
       yield* sql`
-        UPDATE orchestration_v2_projection_provider_threads SET payload_json = '{}'
+        UPDATE orchestration_v2_projection_provider_threads
+        SET payload_json = '{}', evidence_owner_thread_id = 'orphaned-evidence-index-owner'
         WHERE provider_thread_id = ${childProviderThreadId}
       `;
       assert.deepEqual(
@@ -1492,6 +1500,21 @@ it.layer(layerTest)("orchestration V2 foundation persistence", (it) => {
       );
       assert.isTrue((yield* maintenance.rebuild).valid);
       yield* assertCrossThreadProjection;
+      assert.deepEqual(
+        yield* sql`SELECT evidence_owner_thread_id FROM orchestration_v2_projection_provider_threads
+          WHERE provider_thread_id = ${childProviderThreadId}`,
+        [{ evidence_owner_thread_id: childThreadId }],
+      );
+      assert.deepEqual(
+        yield* sql`SELECT thread_id, sequence FROM orchestration_v2_execution_evidence_changes
+          WHERE thread_id = ${childThreadId}`,
+        providerInvalidation,
+      );
+      assert.deepEqual(
+        yield* sql`SELECT thread_id FROM orchestration_v2_execution_evidence_changes
+          WHERE thread_id = 'orphaned-evidence-index-owner'`,
+        [],
+      );
     }),
   );
 

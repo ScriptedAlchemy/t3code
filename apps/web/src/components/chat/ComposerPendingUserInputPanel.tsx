@@ -226,6 +226,11 @@ const ComposerPendingUserInputCard = memo(function ComposerPendingUserInputCard(
     <Collapsible
       dir={promptDirection}
       open={!isCollapsed}
+      data-runtime-request-id={prompt.requestId}
+      tabIndex={-1}
+      onFocus={(event) => {
+        if (event.target === event.currentTarget) setCollapsedQuestionId(null);
+      }}
       data-pending-user-input-options={shortcutOptionCount > 0 ? shortcutOptionCount : undefined}
       onOpenChange={(open) => {
         setCollapsedQuestionId(open ? null : activeQuestion.id);

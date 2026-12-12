@@ -127,4 +127,16 @@ it("identifies resource versions and environments without depending on property 
   expect(workspaceResourceKey({ ...resource, environmentId: "remote" })).not.toBe(
     workspaceResourceKey(resource),
   );
+  const request: WorkspaceResource = {
+    kind: "runtime-request",
+    environmentId: "environment",
+    threadId: "owner",
+    requestId: "request",
+  };
+  for (const other of [
+    { ...request, environmentId: "remote" },
+    { ...request, threadId: "other-owner" },
+    { ...request, requestId: "other-request" },
+  ])
+    expect(workspaceResourceKey(other)).not.toBe(workspaceResourceKey(request));
 });

@@ -18,6 +18,49 @@ const MAX_TARGETS = 16;
 const MAX_LABEL = 256;
 const MAX_LOCATION = 4096;
 
+export function resolveWorkspaceRuntimeRequest(input: {
+  readonly scope: ActivityScope;
+  readonly resource: Extract<WorkspaceResource, { kind: "runtime-request" }>;
+  readonly sourceThreadIds: ReadonlyArray<string>;
+  readonly root: Pick<ThreadStructure, "thread"> | null;
+  readonly rootStatus: ActivitySnapshot["status"];
+  readonly owner: Pick<ThreadStructure, "thread" | "runtimeRequests" | "turnItems"> | null;
+  readonly ownerStatus: ActivitySnapshot["status"];
+}) {
+  const { resource, scope, root, owner } = input;
+  if (
+    resource.environmentId !== scope.environmentId ||
+    !input.sourceThreadIds.includes(resource.threadId) ||
+    input.rootStatus !== "live" ||
+    root?.thread.id !== scope.threadId ||
+    root.thread.projectId !== scope.projectId ||
+    root.thread.deletedAt !== null ||
+    input.ownerStatus !== "live" ||
+    owner?.thread.id !== resource.threadId ||
+    owner.thread.deletedAt !== null
+  )
+    return null;
+  const request = owner.runtimeRequests.find((candidate) => candidate.id === resource.requestId);
+  if (
+    !request ||
+    request.status !== "pending" ||
+    request.kind === "auth_refresh" ||
+    request.kind === "dynamic_tool_call"
+  )
+    return null;
+  if (
+    request.kind === "user_input" &&
+    !owner.turnItems.some(
+      (item) =>
+        item.type === "user_input_request" &&
+        item.requestId === request.id &&
+        item.questions.length > 0,
+    )
+  )
+    return null;
+  return request;
+}
+
 export interface PluginActivityLabels {
   readonly agent: string;
   readonly fileChange: string;

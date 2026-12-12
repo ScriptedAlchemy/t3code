@@ -38,6 +38,7 @@ import {
 /** Projection metadata rows: events at or below the pruned-through sequence may be gone. */
 export const EVENT_LOG_PRUNED_THROUGH = "event-log-pruned-through";
 export const EVENT_LOG_PRUNE_MARK = "event-log-prune-mark";
+const EXECUTION_EVIDENCE_COVERED_AFTER = "execution-evidence-covered-after";
 
 export type UnsequencedProjectEvent = ApplicationProjectEvent extends infer Event
   ? Event extends ApplicationProjectEvent
@@ -60,8 +61,10 @@ export class OrchestrationEventStore extends Context.Service<
     readonly readProjectChanges: (input: {
       readonly projectId: ProjectId;
       readonly afterSequence: number;
+      readonly afterThreadId?: string;
       readonly throughSequence: number;
       readonly limit: number;
+      readonly includeExecutionInvalidations?: true;
     }) => Effect.Effect<
       {
         readonly items: ReadonlyArray<{
@@ -72,6 +75,7 @@ export class OrchestrationEventStore extends Context.Service<
           readonly membership: "present" | "removed";
         }>;
         readonly nextSequence: number;
+        readonly nextThreadId?: string;
         readonly more: boolean;
         readonly resync: boolean;
       },
@@ -125,10 +129,12 @@ export class OrchestrationEventStore extends Context.Service<
 
     /** Replay from a cursor below this misses pruned events; resync from a snapshot instead. */
     readonly prunedThroughSequence: Effect.Effect<number, OrchestrationEventStoreError>;
+    readonly executionEvidenceCoveredAfter: Effect.Effect<number, OrchestrationEventStoreError>;
 
     readonly scopeRevision: (scope: {
       readonly projectId: ProjectId;
       readonly threadId: ThreadId;
+      readonly includeExecutionInvalidations?: true;
     }) => Effect.Effect<number, OrchestrationEventStoreError>;
 
     /** PR authorization changes exclude message/run traffic but detect unlink/relink and move ABA. */
@@ -143,6 +149,7 @@ export class OrchestrationEventStore extends Context.Service<
       readonly afterSequence: number;
       readonly throughSequence: number;
       readonly limit: number;
+      readonly includeExecutionInvalidations?: true;
     }) => Effect.Effect<
       ReadonlyArray<{
         readonly sequence: number;
@@ -777,6 +784,17 @@ const makeEventStore = Effect.gen(function* () {
     Effect.scoped,
   );
 
+  const executionEvidenceCoveredAfter = sql<{ readonly last_sequence: number }>`
+    SELECT last_sequence FROM orchestration_v2_projection_metadata
+    WHERE projection_name = ${EXECUTION_EVIDENCE_COVERED_AFTER}
+  `.pipe(
+    NodeSqliteClient.readOnly,
+    Effect.map((rows) => rows[0]?.last_sequence ?? 0),
+    Effect.mapError(
+      toPersistenceSqlError("OrchestrationEventStore.executionEvidenceCoveredAfter:query"),
+    ),
+  );
+
   const scopeRevision: OrchestrationEventStore["Service"]["scopeRevision"] = Effect.fn(
     "OrchestrationEventStore.scopeRevision",
   )((scope) =>
@@ -786,6 +804,12 @@ const makeEventStore = Effect.gen(function* () {
           WHERE aggregate_kind = 'project' AND stream_id = ${scope.projectId}), 0),
         COALESCE((SELECT MAX(sequence) FROM orchestration_events
           WHERE aggregate_kind = 'thread' AND application_event_version = 2 AND stream_id = ${scope.threadId}), 0)
+        ${
+          scope.includeExecutionInvalidations === true
+            ? sql`, COALESCE((SELECT sequence FROM orchestration_v2_execution_evidence_changes
+              WHERE thread_id = ${scope.threadId}), 0)`
+            : sql``
+        }
       ) AS sequence
     `.pipe(
       NodeSqliteClient.readOnly,
@@ -821,6 +845,7 @@ const makeEventStore = Effect.gen(function* () {
       sequence: number;
       subject: "thread" | "project";
       streamId: string;
+      sortKey: string;
       eventType: string;
       projectId: string | null;
       previousProjectId: string | null;
@@ -830,11 +855,38 @@ const makeEventStore = Effect.gen(function* () {
       WITH window AS MATERIALIZED (
         SELECT sequence, aggregate_kind, stream_id, event_type, payload_json
         FROM orchestration_events INDEXED BY idx_orchestration_events_application_high_water
-        WHERE sequence > ${input.afterSequence} AND sequence <= ${input.throughSequence}
+        WHERE sequence ${input.includeExecutionInvalidations === true && input.afterThreadId !== undefined ? sql`>=` : sql`>`} ${input.afterSequence}
+          AND sequence <= ${input.throughSequence}
           AND (aggregate_kind = 'project' OR (application_event_version = 2 AND aggregate_kind = 'thread'))
-        ORDER BY sequence ASC LIMIT ${input.limit + 1}
+        ORDER BY sequence ASC LIMIT ${input.limit + 2}
+      ), candidates AS (
+        SELECT sequence, aggregate_kind, stream_id, event_type, payload_json,
+          CASE WHEN aggregate_kind = 'project' THEN '' ELSE stream_id END AS sort_key
+        FROM window
+        ${
+          input.includeExecutionInvalidations === true
+            ? sql`UNION ALL
+            SELECT changed.sequence, 'thread', changed.thread_id,
+              'execution-evidence.invalidated', '{}', changed.thread_id
+            FROM window AS source
+            CROSS JOIN orchestration_v2_execution_evidence_changes AS changed
+              INDEXED BY orchestration_v2_execution_evidence_changes_sequence_idx
+              ON changed.sequence = source.sequence
+            WHERE source.aggregate_kind <> 'thread' OR source.stream_id <> changed.thread_id`
+            : sql``
+        }
+      ), page AS MATERIALIZED (
+        SELECT * FROM candidates
+        ${
+          input.includeExecutionInvalidations === true && input.afterThreadId !== undefined
+            ? sql`WHERE sequence > ${input.afterSequence}
+              OR (sequence = ${input.afterSequence} AND sort_key > ${input.afterThreadId})`
+            : sql``
+        }
+        ORDER BY sequence ASC, sort_key ASC LIMIT ${input.limit + 1}
       )
       SELECT e.sequence, e.aggregate_kind AS subject, e.stream_id AS "streamId",
+        e.sort_key AS "sortKey",
         e.event_type AS "eventType", CASE WHEN e.event_type IN ('thread.created', 'thread.metadata-updated', 'thread.deleted')
           THEN json_extract(e.payload_json, '$.projectId') ELSE NULL END AS "projectId",
         CASE WHEN e.event_type = 'thread.metadata-updated' THEN (
@@ -846,9 +898,9 @@ const makeEventStore = Effect.gen(function* () {
           ORDER BY previous.sequence DESC LIMIT 1
         ) ELSE NULL END AS "previousProjectId",
         t.project_id AS "currentProjectId", t.deleted_at IS NOT NULL AS deleted
-      FROM window AS e LEFT JOIN orchestration_v2_projection_threads AS t
+      FROM page AS e LEFT JOIN orchestration_v2_projection_threads AS t
         ON e.aggregate_kind = 'thread' AND t.thread_id = e.stream_id
-      ORDER BY e.sequence ASC
+      ORDER BY e.sequence ASC, e.sort_key ASC
     `.pipe(
       NodeSqliteClient.readOnly,
       Effect.mapError(toPersistenceSqlError("OrchestrationEventStore.readProjectChanges:query")),
@@ -876,6 +928,9 @@ const makeEventStore = Effect.gen(function* () {
               : ("removed" as const),
         })),
       nextSequence: more ? page.at(-1)!.sequence : input.throughSequence,
+      ...(more && input.includeExecutionInvalidations === true
+        ? { nextThreadId: page.at(-1)!.sortKey }
+        : {}),
       more,
       // A pruned predecessor cannot prove which project must remove a moved thread.
       resync: page.some(
@@ -900,6 +955,21 @@ const makeEventStore = Effect.gen(function* () {
       WHERE sequence > ${input.afterSequence} AND sequence <= ${input.throughSequence}
         AND ((aggregate_kind = 'project' AND stream_id = ${input.projectId})
           OR (aggregate_kind = 'thread' AND application_event_version = 2 AND stream_id = ${input.threadId}))
+      ${
+        input.includeExecutionInvalidations === true
+          ? sql`UNION ALL
+          SELECT changed.sequence, 'thread', 'execution-evidence.invalidated', NULL
+          FROM orchestration_v2_execution_evidence_changes AS changed
+          WHERE changed.thread_id = ${input.threadId}
+            AND changed.sequence > ${input.afterSequence}
+            AND changed.sequence <= ${input.throughSequence}
+            AND NOT EXISTS (
+              SELECT 1 FROM orchestration_events AS source
+              WHERE source.sequence = changed.sequence AND source.aggregate_kind = 'thread'
+                AND source.application_event_version = 2 AND source.stream_id = ${input.threadId}
+            )`
+          : sql``
+      }
       ORDER BY sequence ASC LIMIT ${input.limit}
     `.pipe(
       NodeSqliteClient.readOnly,
@@ -988,6 +1058,7 @@ const makeEventStore = Effect.gen(function* () {
     latestApplicationSequence,
     awaitApplicationChange,
     prunedThroughSequence,
+    executionEvidenceCoveredAfter,
     scopeRevision,
     linkedPullRequestRevision,
     readProjectChanges,

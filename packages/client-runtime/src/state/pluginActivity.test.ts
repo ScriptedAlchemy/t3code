@@ -5,16 +5,18 @@ import {
   ProviderDriverKind,
   ProviderInstanceId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2ExecutionNode,
   type OrchestrationV2ProjectedTurnItem,
+  type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
   type OrchestrationV2TurnItem,
 } from "@t3tools/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { derivePluginActivity } from "./pluginActivity.ts";
+import { derivePluginActivity, resolveWorkspaceRuntimeRequest } from "./pluginActivity.ts";
 import { v2Now, v2Projection, v2ThreadId } from "./orchestrationV2TestFixtures.ts";
 
 const scope = {
@@ -98,6 +100,112 @@ function node(id: string, parentNodeId: string | null): OrchestrationV2Execution
     completedAt: null,
   };
 }
+
+describe("workspace request navigation", () => {
+  const request: OrchestrationV2RuntimeRequest = {
+    id: RuntimeRequestId.make("nested-approval"),
+    nodeId: NodeId.make("native-child-tool"),
+    providerTurnId: null,
+    nativeRequestRef: null,
+    kind: "command",
+    status: "pending",
+    responseCapability: { type: "not_resumable", reason: "Provider session ended" },
+    createdAt: v2Now,
+    resolvedAt: null,
+  };
+  const owner = {
+    ...v2Projection,
+    runtimeRequests: [request],
+    nodes: [node("native-child-tool", "native-child")],
+    subagents: [subagent("native-child", null)],
+  };
+  const input = {
+    scope,
+    resource: {
+      kind: "runtime-request" as const,
+      environmentId: scope.environmentId,
+      threadId: scope.threadId,
+      requestId: request.id,
+    },
+    sourceThreadIds: [scope.threadId],
+    root: owner,
+    rootStatus: "live" as const,
+    owner,
+    ownerStatus: "live" as const,
+  };
+
+  it("reveals the canonical owner, including unavailable native-child approvals, without guessing a child thread", () => {
+    expect(resolveWorkspaceRuntimeRequest(input)).toBe(request);
+    expect(
+      resolveWorkspaceRuntimeRequest({
+        ...input,
+        resource: { ...input.resource, threadId: "native-child" },
+      }),
+    ).toBeNull();
+    const childId = ThreadId.make("app-child");
+    // Activity deliberately follows canonical app children across project moves.
+    const child = {
+      ...owner,
+      thread: { ...owner.thread, id: childId, projectId: ProjectId.make("child-project") },
+    };
+    const childInput = {
+      ...input,
+      resource: { ...input.resource, threadId: childId },
+      owner: child,
+      sourceThreadIds: [scope.threadId, childId],
+    };
+    expect(resolveWorkspaceRuntimeRequest(childInput)).toBe(request);
+    // A previously visible child is no longer an admitted navigation target.
+    expect(
+      resolveWorkspaceRuntimeRequest({ ...childInput, sourceThreadIds: [scope.threadId] }),
+    ).toBeNull();
+  });
+
+  it("rechecks live membership and request state instead of trusting a retained resource", () => {
+    const refused: ReadonlyArray<Parameters<typeof resolveWorkspaceRuntimeRequest>[0]> = [
+      { ...input, resource: { ...input.resource, environmentId: "other-environment" } },
+      { ...input, resource: { ...input.resource, requestId: "missing-request" } },
+      { ...input, rootStatus: "synchronizing" },
+      { ...input, ownerStatus: "cached" },
+      { ...input, root: null },
+      { ...input, owner: null },
+      {
+        ...input,
+        root: { ...owner, thread: { ...owner.thread, projectId: ProjectId.make("moved") } },
+      },
+      { ...input, owner: { ...owner, thread: { ...owner.thread, deletedAt: v2Now } } },
+      ...(["resolved", "expired", "cancelled"] as const).map((status) => ({
+        ...input,
+        owner: { ...owner, runtimeRequests: [{ ...request, status, resolvedAt: v2Now }] },
+      })),
+      ...(["auth_refresh", "dynamic_tool_call", "user_input"] as const).map((kind) => ({
+        ...input,
+        owner: { ...owner, runtimeRequests: [{ ...request, kind }] },
+      })),
+    ];
+    for (const candidate of refused) expect(resolveWorkspaceRuntimeRequest(candidate)).toBeNull();
+    const question = { ...request, kind: "user_input" as const };
+    expect(
+      resolveWorkspaceRuntimeRequest({
+        ...input,
+        owner: {
+          ...owner,
+          runtimeRequests: [question],
+          turnItems: [
+            {
+              ...command(1),
+              type: "user_input_request",
+              requestId: question.id,
+              questions: [
+                { id: "next", header: "Next", question: "What happens next?", options: [] },
+              ],
+            },
+          ],
+        },
+      }),
+    ).toBe(question);
+  });
+});
 
 describe("plugin activity projection", () => {
   it("keeps local work references without including inherited history or source bodies", () => {
