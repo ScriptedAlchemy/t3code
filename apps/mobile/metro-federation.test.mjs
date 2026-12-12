@@ -228,7 +228,7 @@ describe("Expo federation development bundles", () => {
       expect(
         resolve(
           {
-            originModulePath: NodePath.join(resolved.rootDir, "."),
+            originModulePath: `${resolved.rootDir}/.`,
             resolveRequest: () => {
               throw new Error("The federation host was bypassed.");
             },

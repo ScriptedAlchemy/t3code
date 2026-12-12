@@ -10,7 +10,7 @@ module.exports = function nativeFederation({ types }) {
         )
           return;
         // Metro's loadEntry hook owns native artifacts. The browser ESM fallback
-        // in runtime 2.9.6 contains import(url), which Hermes cannot even parse.
+        // contains import(url), which Hermes cannot even parse.
         path
           .get("body")
           .replaceWith(
