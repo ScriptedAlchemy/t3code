@@ -835,6 +835,14 @@
     "./preview/plugin-preview-image": {
       "types": "./src/preview/pluginPreviewImage.ts",
       "default": "./src/preview/pluginPreviewImage.ts"
+    },
+    "./client-feature-services": {
+      "types": "./src/clientFeatureServices.ts",
+      "default": "./src/clientFeatureServices.ts"
+    },
+    "./native-feature-services": {
+      "types": "./src/nativeFeatureServices.ts",
+      "default": "./src/nativeFeatureServices.ts"
     }
   },
   "scripts": {

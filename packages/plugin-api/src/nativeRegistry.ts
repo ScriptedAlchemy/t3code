@@ -5,6 +5,10 @@ import {
   type NativeRuntimeIdentity,
 } from "./native.ts";
 import type { NativePluginRelease, NativePluginSelection } from "./nativeRelease.ts";
+import {
+  validateFeatureServiceImplementations,
+  type FeatureServiceImplementation,
+} from "./featureServices.ts";
 
 export interface NativePageEntry {
   readonly release: NativePluginRelease;
@@ -19,6 +23,13 @@ export function createNativePluginRegistry(
 ) {
   const listeners = new Set<() => void>();
   let disposed = false;
+  const loaded = new Map<
+    string,
+    {
+      readonly release: NativePluginRelease;
+      readonly services: readonly FeatureServiceImplementation[];
+    }
+  >();
   let snapshot: readonly NativePageEntry[] = selection.plugins.flatMap(({ enabled, release }) =>
     enabled
       ? release.pages.map((declaration) => ({ release, declaration, status: "loading" as const }))
@@ -29,6 +40,7 @@ export function createNativePluginRegistry(
     for (const notify of listeners) notify();
   };
   const unavailable = (pluginId: string) => {
+    loaded.delete(pluginId);
     if (!disposed)
       publish(
         snapshot.map((entry) =>
@@ -47,13 +59,17 @@ export function createNativePluginRegistry(
       };
     },
     isActive: (pluginId: string, releaseId: string) =>
-      !disposed &&
-      snapshot.some(
-        (entry) =>
-          entry.release.pluginId === pluginId &&
-          entry.release.releaseId === releaseId &&
-          entry.status === "available",
+      !disposed && loaded.get(pluginId)?.release.releaseId === releaseId,
+    serviceCatalog: () => ({
+      definitions: selection.plugins.filter(({ enabled }) => enabled).map(({ release }) => release),
+      loaded: new Set(loaded.keys()),
+      implementations: new Map(
+        [...loaded].map(([pluginId, plugin]) => [pluginId, plugin.services]),
       ),
+      releaseIds: new Map(
+        [...loaded].map(([pluginId, plugin]) => [pluginId, plugin.release.releaseId]),
+      ),
+    }),
     markUnavailable: unavailable,
     register(release: NativePluginRelease, module: unknown) {
       if (
@@ -93,6 +109,12 @@ export function createNativePluginRegistry(
         )
           throw new Error("Native plugin contains an invalid page.");
       }
+      const services = validateFeatureServiceImplementations(
+        candidate.services,
+        release.providedServices,
+        "native",
+      );
+      loaded.set(release.pluginId, { release, services });
       publish(
         snapshot.map((entry) =>
           entry.release === release
@@ -108,6 +130,7 @@ export function createNativePluginRegistry(
     dispose() {
       if (disposed) return;
       disposed = true;
+      loaded.clear();
       publish(
         snapshot.map((entry) => ({
           release: entry.release,

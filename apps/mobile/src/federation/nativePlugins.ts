@@ -1,3 +1,4 @@
+import type { ClientServiceContainer } from "@t3tools/client-runtime/client-feature-services";
 import { getInstance } from "@module-federation/runtime";
 import {
   createNativePluginRegistry,
@@ -19,6 +20,7 @@ import { initializeNativePluginRuntime } from "./nativeLoader";
 
 const identity = { react: createElement, reactNative: View, effect: Effect.succeed };
 let registry = createNativePluginRegistry({ format: 1, plugins: [] }, identity);
+let services: Promise<ClientServiceContainer | undefined> = Promise.resolve(undefined);
 const listeners = new Set<() => void>();
 const notify = () => {
   for (const listener of listeners) listener();
@@ -33,6 +35,7 @@ const subscribe = (listener: () => void) => {
 const getSnapshot = () => registry.getSnapshot();
 
 export const currentNativePluginRegistry = () => registry;
+export const currentNativePluginServices = () => services;
 export const useNativePluginPages = (): readonly NativePageEntry[] =>
   useSyncExternalStore(subscribe, getSnapshot, getSnapshot);
 
@@ -64,6 +67,7 @@ export function installNativePlugins(): () => void {
     observe();
     registry.dispose();
     registry = runtime.registry;
+    services = runtime.services;
     observe = registry.subscribe(notify);
     notify();
     return () => {
