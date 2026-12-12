@@ -177,7 +177,7 @@ export function readFeatureProviderDeliverySmokeEvidence(
       "[Plugin context: t3/context-notes-fixture/notes/note]\nProject note: Prefer small changes that keep existing behavior.",
     ].join("\n\n");
     NodeAssert.ok(
-      input.consumed.messageText.endsWith(`${context}\n\nUser message:\n${input.rawText}`),
+      input.consumed.messageText.endsWith(`${context}\n\nCurrent message:\n${input.rawText}`),
     );
     for (const marker of [
       "[Plugin context: t3/context-policy-fixture/",

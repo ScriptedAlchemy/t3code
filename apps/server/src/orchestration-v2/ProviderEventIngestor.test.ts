@@ -4,6 +4,7 @@ import { assert, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import {
+  BUILTIN_CHAT_POLICY_BINDING,
   type ServerProvider,
   CheckpointId,
   CheckpointRef,
@@ -1922,7 +1923,12 @@ layer("ProviderEventIngestorV2", (it) => {
           ["thread.metadata-updated"],
         );
         const thread = yield* projectionStore.getThread(childThreadId);
-        assert.deepEqual(thread, { ...saved, ...metadata, updatedAt: thread.updatedAt });
+        assert.deepEqual(thread, {
+          ...saved,
+          ...metadata,
+          policyBinding: BUILTIN_CHAT_POLICY_BINDING,
+          updatedAt: thread.updatedAt,
+        });
       }
       assert.deepEqual(
         yield* ingest({

@@ -1184,7 +1184,8 @@ const layerBase: Layer.Layer<
       const pending: Array<{
         readonly threadId: ThreadId;
         readonly runIds?: ReadonlyArray<RunId>;
-      }> = [{ threadId: rootThreadId }];
+        readonly policySubtree: boolean;
+      }> = [{ threadId: rootThreadId, policySubtree: false }];
       for (let index = 0; index < pending.length; index++) {
         const next = pending[index]!;
         const previous = visited.get(next.threadId);
@@ -1197,15 +1198,25 @@ const layerBase: Layer.Layer<
         );
         const thread = yield* projectionStore.findThread(next.threadId);
         if (thread === null || thread.deletedAt !== null) continue;
-        const records = yield* projectionStore.getThreadRecords(
-          next.threadId,
-          ["runs", "subagents"],
-          {
-            runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
-            includeLatestRun: true,
-          },
-        );
-        if (next.threadId !== rootThreadId) {
+        const readRecords = projectionStore.getThreadRecords(next.threadId, ["runs", "subagents"], {
+          runStatuses: ["queued", "preparing", "starting", "running", "waiting"],
+          includeLatestRun: true,
+        });
+        // An unreadable ordinary child must not prevent stopping its parent.
+        // Policy-owned work still needs an atomic snapshot before admission closes.
+        const records = yield* next.policySubtree || next.threadId === rootThreadId
+          ? readRecords
+          : readRecords.pipe(
+              Effect.catchTags({
+                ProjectionStoreReadError: (error) =>
+                  Effect.logWarning("Cannot capture delegated child for Stop", {
+                    threadId: next.threadId,
+                    error,
+                  }).pipe(Effect.as(null)),
+              }),
+            );
+        if (records === null) continue;
+        if (next.policySubtree) {
           // The ordinary freshness snapshot includes unrelated runs on a shared
           // policy child. Admission closes only the traversal's owned source IDs.
           const sources =
@@ -1253,7 +1264,8 @@ const layerBase: Layer.Layer<
           if (task.policyOwnership === undefined) {
             if (task.childThreadId !== null && policyChildren.has(task.childThreadId)) continue;
             taskIds.add(task.id);
-            if (task.childThreadId !== null) pending.push({ threadId: task.childThreadId });
+            if (task.childThreadId !== null)
+              pending.push({ threadId: task.childThreadId, policySubtree: next.policySubtree });
             continue;
           }
           // Legacy initial runs carry no immutable execution ownership. They never
@@ -1299,7 +1311,11 @@ const layerBase: Layer.Layer<
           // Descendants belong to the captured executions, not to later user runs
           // that happen to reuse this same child thread.
           if (owned.runs.length > 0)
-            pending.push({ threadId: task.childThreadId, runIds: owned.runs.map((run) => run.id) });
+            pending.push({
+              threadId: task.childThreadId,
+              policySubtree: true,
+              runIds: owned.runs.map((run) => run.id),
+            });
         }
       }
       return {

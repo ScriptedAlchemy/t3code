@@ -31,6 +31,7 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Stream from "effect/Stream";
+import * as EventSink from "./EventSink.ts";
 import * as EventStore from "./EventStore.ts";
 import * as TestClock from "effect/testing/TestClock";
 import { McpSchema, McpServer } from "effect/ai";
@@ -2285,6 +2286,8 @@ it.effect.each([
         );
 
         // The first run's provider never confirms the stop; the follow-up's turn ends normally.
+        const sink = yield* EventSink.EventSinkV2;
+        const afterSequence = yield* sink.latestSequence();
         yield* Queue.offer(eventQueues.get(providerSessionId)!, {
           type: "turn.terminal",
           driver,
@@ -2295,6 +2298,16 @@ it.effect.each([
           failure: null,
           threadDisposition: "reusable",
         });
+        yield* sink.stream({ threadId, afterSequence, eventType: "run.updated" }).pipe(
+          Stream.filter(
+            ({ event }) =>
+              event.type === "run.updated" &&
+              event.payload.ordinal === followUp.runOrdinal &&
+              event.payload.status === "completed",
+          ),
+          Stream.take(1),
+          Stream.runDrain,
+        );
         yield* worker.drain();
         yield* TestClock.adjust("31 minutes");
         assert.equal(

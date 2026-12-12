@@ -3404,6 +3404,9 @@ importers:
       '@t3tools/plugin-thread-context':
         specifier: workspace:*
         version: link:../packages/plugin-thread-context
+      '@t3tools/provider-core':
+        specifier: workspace:*
+        version: link:../packages/provider-core
       '@t3tools/provider-cursor':
         specifier: workspace:*
         version: link:../packages/provider-cursor

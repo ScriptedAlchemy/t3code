@@ -574,7 +574,7 @@ export const layer: Layer.Layer<EffectOutboxV2, never, SqlClient.SqlClient> = La
                   AND orchestration_v2_effect_outbox.attempt_count = 0
                   AND EXISTS (
                     SELECT 1 FROM orchestration_v2_projection_runs AS parent
-                    WHERE json_type(parent.payload_json, '$.routingCoordinator') = 'object'
+                    WHERE json_valid(parent.payload_json) AND json_type(parent.payload_json, '$.routingCoordinator') = 'object'
                       AND json_extract(parent.payload_json, '$.routingCoordinator.childRunId') = run.run_id
                       AND json_extract(parent.payload_json, '$.routingCoordinator.childThreadId') = run.thread_id
                       AND parent.run_id = json_extract(run.payload_json, '$.policyWork.parentRunId')

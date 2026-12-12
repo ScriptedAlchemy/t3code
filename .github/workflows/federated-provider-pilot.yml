@@ -61,15 +61,19 @@ on:
       - apps/server/src/persistence/Migrations/161_FeatureDomainTransactions.ts
       - apps/server/src/persistence/Migrations/162_FeatureFinalizationContributions.ts
       - apps/server/src/persistence/Migrations/163_FeatureContextDeliveries.ts
-      - apps/server/src/persistence/Migrations/138_ThreadPolicyBindings*
-      - apps/server/src/persistence/Migrations/139_ThreadPolicyCommands*
-      - apps/server/src/persistence/Migrations/140_ThreadPolicyContinuations*
-      - apps/server/src/persistence/Migrations/141_ThreadPolicyWorkKeys*
-      - apps/server/src/persistence/Migrations/142_ThreadPolicyApprovals*
-      - apps/server/src/persistence/Migrations/143_FeatureContextHistory*
-      - apps/server/src/persistence/Migrations/144_FeatureTaskScheduling*
-      - apps/server/src/persistence/Migrations/145_FeatureDomainMigrations*
-      - apps/server/src/persistence/Migrations/146_ThreadRoutingCoordinators*
+      - apps/server/src/persistence/Migrations/164_ThreadPolicyBindings*
+      - apps/server/src/persistence/Migrations/165_ThreadPolicyCommands*
+      - apps/server/src/persistence/Migrations/166_ThreadPolicyContinuations*
+      - apps/server/src/persistence/Migrations/167_ThreadPolicyWorkKeys*
+      - apps/server/src/persistence/Migrations/168_ThreadPolicyApprovals*
+      - apps/server/src/persistence/Migrations/169_FeatureContextHistory*
+      - apps/server/src/persistence/Migrations/170_FeatureTaskScheduling*
+      - apps/server/src/persistence/Migrations/171_FeatureDomainMigrations*
+      - apps/server/src/persistence/Migrations/172_ThreadRoutingCoordinators*
+      - apps/server/src/persistence/Migrations/173_FeatureProjectCollections*
+      - apps/server/src/persistence/Migrations/174_ThreadProjectEvidenceIndex*
+      - apps/server/src/persistence/Migrations/175_ExecutionEvidenceIndexes*
+      - apps/server/src/persistence/Migrations/176_ExecutionEvidenceOwners*
       - apps/server/src/persistence/OrchestrationCommandReceipts*
       - apps/server/src/orchestration-v2/CommandReceiptStore*
       - apps/server/src/orchestration-v2/ThreadPolicyCommand*
@@ -277,7 +281,7 @@ jobs:
       - name: Set up the pinned toolchain and dependencies
         uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter=@t3tools/oxlint-plugin-t3code... --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/secret-provider-onepassword... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-browser-action... --filter=@t3tools/plugin-follow... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/evals... --filter=@t3tools/plugin-pr-lens...
+          install-args: --frozen-lockfile --filter=@t3tools/oxlint-plugin-t3code... --filter=@t3tools/mobile... --filter=@t3tools/mobile-nitro... --filter=t3... --filter=@t3tools/web... --filter=@t3tools/provider-cursor... --filter=@t3tools/provider-fixture... --filter=@t3tools/secret-provider-fixture... --filter=@t3tools/secret-provider-onepassword... --filter=@t3tools/plugin-composer-layout... --filter=@t3tools/plugin-draft-action... --filter=@t3tools/plugin-browser-action... --filter=@t3tools/plugin-follow... --filter=@t3tools/plugin-thread-context... --filter=@t3tools/plugin-index-progress... --filter=@t3tools/desktop... --filter=@t3tools/scripts... --filter=@t3tools/evals... --filter=@t3tools/plugin-pr-lens...
 
       - name: Check formatting and lint for changed sources
         shell: bash
@@ -455,8 +459,9 @@ jobs:
           src/orchestration-v2/UserFacingErrors.test.ts
           src/mcp/threadAccess.test.ts
           src/relay/AgentAwarenessRelay.test.ts
-          src/persistence/Migrations/138_ThreadPolicyBindings.test.ts
-          src/persistence/Migrations/141_ThreadPolicyWorkKeys.test.ts
+          src/persistence/Migrations/164_ThreadPolicyBindings.test.ts
+          src/persistence/Migrations/167_ThreadPolicyWorkKeys.test.ts
+          src/persistence/Migrations/176_ExecutionEvidenceOwners.test.ts
           src/orchestration-v2/ProviderTurnStartService.test.ts
           src/orchestration-v2/ProviderTurnControlService.test.ts
           src/orchestration-v2/ProviderSessionManager.test.ts

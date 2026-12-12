@@ -4,6 +4,8 @@ import * as NodeSqlite from "node:sqlite";
 
 import {
   BUILTIN_CHAT_POLICY_BINDING,
+  OrchestrationV2AppThreadJson,
+  OrchestrationV2ConversationMessageJson,
   PluginOperationScope,
   ThreadPolicyApproval,
   ThreadPolicyApprovalRespondRequest,
@@ -19,6 +21,11 @@ import {
   threadContinuationIdentity,
 } from "@t3tools/plugin-thread-context/thread-continuation-metadata";
 import { threadRoutingIdentity } from "@t3tools/plugin-thread-context/thread-routing-metadata";
+import {
+  formatMessageWithProvenance,
+  liveMessagePurpose,
+  messageProvenance,
+} from "@t3tools/provider-core/server/messageProvenance";
 import {
   FIXTURE_PROVIDER_EVIDENCE_PREFIX,
   FixtureProviderEvidence,
@@ -52,6 +59,10 @@ export interface FeatureCompositionSmokeEvidenceInput {
   };
 }
 
+const decodeThread = Schema.decodeUnknownSync(Schema.fromJsonString(OrchestrationV2AppThreadJson));
+const decodeMessage = Schema.decodeUnknownSync(
+  Schema.fromJsonString(OrchestrationV2ConversationMessageJson),
+);
 const decodeEvidence = Schema.decodeUnknownSync(FixtureProviderEvidence);
 const decodeRequest = Schema.decodeUnknownSync(Schema.fromJsonString(FeatureContextRequest));
 const decodePlan = Schema.decodeUnknownSync(
@@ -68,7 +79,6 @@ const decodePlan = Schema.decodeUnknownSync(
     ),
   ),
 );
-const decodeBinding = Schema.decodeUnknownSync(Schema.fromJsonString(ThreadPolicyBinding));
 const decodeApproval = Schema.decodeUnknownSync(Schema.fromJsonString(ThreadPolicyApproval));
 const decodeApprovalRequest = Schema.decodeUnknownSync(
   Schema.fromJsonString(ThreadPolicyApprovalRespondRequest),
@@ -106,14 +116,19 @@ export function readFeatureCompositionSmokeEvidence(
       projectId: input.projectId,
       threadId,
     });
-    const thread = (threadId: string) => {
+    const readThread = (threadId: string) => {
       const row = database
-        .prepare(`SELECT project_id, json_extract(payload_json, '$.policyBinding') AS binding
+        .prepare(`SELECT project_id, payload_json
           FROM orchestration_v2_projection_threads WHERE thread_id = ? AND deleted_at IS NULL`)
         .get(threadId);
       NodeAssert.ok(row, `Thread ${threadId} must remain readable.`);
       NodeAssert.equal(row.project_id, input.projectId);
-      return decodeBinding(row.binding);
+      return decodeThread(row.payload_json);
+    };
+    const binding = (threadId: string) => {
+      const { policyBinding } = readThread(threadId);
+      NodeAssert.ok(policyBinding);
+      return policyBinding;
     };
     const runs = (threadId: string) =>
       database
@@ -127,7 +142,7 @@ export function readFeatureCompositionSmokeEvidence(
         .all(threadId);
     const message = (threadId: string, messageId: string, expected?: string) => {
       const row = database
-        .prepare(`SELECT message_id, run_id, role, json_extract(payload_json, '$.text') AS text,
+        .prepare(`SELECT message_id, run_id, role, payload_json, json_extract(payload_json, '$.text') AS text,
           json_extract(payload_json, '$.createdBy') AS created_by,
           json_extract(payload_json, '$.creationSource') AS creation_source
           FROM orchestration_v2_projection_messages WHERE thread_id = ? AND message_id = ?`)
@@ -178,7 +193,13 @@ export function readFeatureCompositionSmokeEvidence(
       NodeAssert.equal(request.providerThreadId, run.provider_thread_id);
       const sourceMessage = message(threadId, messageId);
       NodeAssert.equal(sourceMessage.run_id, runId);
-      NodeAssert.equal(request.text, sourceMessage.text);
+      const original = decodeMessage(sourceMessage.payload_json);
+      const rendered = formatMessageWithProvenance(
+        original.text,
+        messageProvenance(original),
+        liveMessagePurpose(original, readThread(threadId)),
+      );
+      NodeAssert.equal(request.text, rendered);
       NodeAssert.deepEqual(
         plan.map((entry) => [
           entry.pluginId,
@@ -263,7 +284,7 @@ export function readFeatureCompositionSmokeEvidence(
             ]
           : []),
       ].join("\n\n");
-      const userMessage = `\n\nUser message:\n${sourceMessage.text}`;
+      const userMessage = `\n\nCurrent message:\n${rendered}`;
       const deliveryLabel = `${phase} delivery for ${threadId}, message ${messageId}`;
       NodeAssert.ok(
         evidence.messageText.endsWith(`${context}${userMessage}`),
@@ -331,7 +352,7 @@ export function readFeatureCompositionSmokeEvidence(
       NodeAssert.ok(typeof approval.resolved_at === "string");
       const captured = decodeApproval(approval.record_json);
       NodeAssert.deepEqual(captured.scope, scope(threadId));
-      NodeAssert.deepEqual(captured.binding, thread(threadId));
+      NodeAssert.deepEqual(captured.binding, binding(threadId));
       const receipt = one(
         database
           .prepare(`SELECT command_id, principal, request_json, result_json
@@ -375,7 +396,7 @@ export function readFeatureCompositionSmokeEvidence(
 
     const ordinaryRuns = runs(input.ordinary.threadId);
     NodeAssert.equal(ordinaryRuns.length, 2);
-    NodeAssert.deepEqual(thread(input.ordinary.threadId), BUILTIN_CHAT_POLICY_BINDING);
+    NodeAssert.deepEqual(binding(input.ordinary.threadId), BUILTIN_CHAT_POLICY_BINDING);
     const completed = one(
       ordinaryRuns.filter((run) => run.run_id === input.ordinary.runId),
       "The steered run is retained.",
@@ -463,7 +484,7 @@ export function readFeatureCompositionSmokeEvidence(
     );
     for (const run of continuationRuns) NodeAssert.equal(run.status, "completed");
     NodeAssert.equal(
-      thread(input.continuation.threadId).kind.pluginId,
+      binding(input.continuation.threadId).kind.pluginId,
       threadContinuationIdentity.pluginId,
     );
     message(input.continuation.threadId, input.continuation.originMessageId, "[fixture:complete]");
@@ -482,7 +503,7 @@ export function readFeatureCompositionSmokeEvidence(
       NodeAssert.equal(row.attempt_count, 1);
       NodeAssert.equal(row.run_id, continuationRuns[depth]?.run_id);
       NodeAssert.deepEqual(payload.scope, scope(input.continuation.threadId));
-      NodeAssert.deepEqual(payload.binding, thread(input.continuation.threadId));
+      NodeAssert.deepEqual(payload.binding, binding(input.continuation.threadId));
       NodeAssert.equal(payload.observation.runId, row.run_id);
       NodeAssert.equal(payload.observation.attemptId, continuationRuns[depth]?.attempt_id);
       NodeAssert.equal(payload.observation.lineage.originRunId, input.continuation.originRunId);
@@ -577,7 +598,7 @@ export function readFeatureCompositionSmokeEvidence(
         : (() => {
             const selected = input.routing!;
             NodeAssert.equal(
-              thread(selected.threadId).kind.pluginId,
+              binding(selected.threadId).kind.pluginId,
               threadRoutingIdentity.pluginId,
             );
             message(selected.threadId, selected.messageId, "test-approval");
@@ -596,7 +617,7 @@ export function readFeatureCompositionSmokeEvidence(
             NodeAssert.equal(child.child_thread_id, selected.childThreadId);
             NodeAssert.equal(child.run_id, selected.runId);
             NodeAssert.equal(child.plugin_id, threadRoutingIdentity.pluginId);
-            NodeAssert.equal(child.binding_revision, thread(selected.threadId).revision);
+            NodeAssert.equal(child.binding_revision, binding(selected.threadId).revision);
             NodeAssert.equal(child.work_key, "review");
             NodeAssert.equal(child.completion_state, "delivered");
             const parentRuns = runs(selected.threadId);
@@ -609,7 +630,7 @@ export function readFeatureCompositionSmokeEvidence(
             NodeAssert.equal(completionMessage.run_id, selected.completionRunId);
             NodeAssert.equal(completionMessage.created_by, "agent");
             NodeAssert.equal(completionMessage.creation_source, "server");
-            NodeAssert.deepEqual(thread(selected.childThreadId), BUILTIN_CHAT_POLICY_BINDING);
+            NodeAssert.deepEqual(binding(selected.childThreadId), BUILTIN_CHAT_POLICY_BINDING);
             const childRun = one(
               runs(selected.childThreadId),
               "The owned child starts one execution.",

@@ -51,7 +51,7 @@ jobs:
         uses: ./.github/actions/drop-checkout-credentials
       - uses: ./.github/actions/setup-ci-deps
         with:
-          install-args: --frozen-lockfile --filter @t3tools/mobile... --filter @t3tools/native-contract-fixture... --filter @t3tools/scripts...
+          install-args: --frozen-lockfile --filter @t3tools/oxlint-plugin-t3code... --filter @t3tools/mobile... --filter @t3tools/native-contract-fixture... --filter @t3tools/scripts...
       - name: Verify public native admission and page lifecycle
         working-directory: apps/mobile
         run: |
