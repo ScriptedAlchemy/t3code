@@ -268,6 +268,10 @@ const startupFixture = Effect.fn("device.nativeStartupFixture")(function* (
     afterAccept: undefined as (() => void) | undefined,
     nativeCommands: [] as ReadonlyArray<string>[],
   };
+  const open = Effect.suspend(() => {
+    state.openCalls++;
+    return state.openFailure === null ? Effect.succeed("opened") : state.openFailure;
+  });
   const observed: Parameters<typeof openNativeClient>[0]["observed"] = {
     openFailure: null,
     lastProbeFailure: null,
@@ -288,13 +292,10 @@ const startupFixture = Effect.fn("device.nativeStartupFixture")(function* (
         diagnostics,
         observed,
         device: {
-          run: () =>
-            Effect.suspend(() => {
-              state.openCalls++;
-              return state.openFailure === null ? Effect.succeed("opened") : state.openFailure;
-            }),
+          run: () => open,
           runOnce: (args) =>
             Effect.suspend(() => {
+              if (args[0] === "open") return open;
               state.nativeCommands.push(args);
               return native.runOnce(args).pipe(
                 Effect.tap(() =>
@@ -322,6 +323,9 @@ describe("native startup after an uncertain open", () => {
       Effect.gen(function* () {
         const native = yield* fixture();
         const startup = yield* startupFixture(native);
+        startup.state.openFailure = new DeviceError({
+          message: "The Simulator has not completed the launch URL. May have reached the device.",
+        });
         startup.state.probeResult = "object";
         startup.state.afterAccept = () => {
           startup.state.probeResult = "undefined";
@@ -335,8 +339,8 @@ describe("native startup after an uncertain open", () => {
         startup.state.probeResult = "object";
         yield* TestClock.adjust("2 seconds");
         yield* Fiber.join(opening);
-        expect(startup.state.openCalls).toBe(3);
-        expect(startup.observed.openFailure).toBe(startup.failure);
+        expect(startup.state.openCalls).toBe(1);
+        expect(startup.observed.openFailure).toBe(startup.state.openFailure);
         expect(startup.observed.lastProbeResult).toBe("object");
         expect(yield* startup.prompt("open-failed")).toMatchObject({ decision: "accepted" });
         expect(yield* startup.prompt("ready")).toMatchObject({ decision: "absent" });
@@ -396,7 +400,7 @@ describe("native startup after an uncertain open", () => {
           expect(error.message).toContain(
             condition === "unexpected alert" ? "unexpected iOS alert" : "response unavailable",
           );
-          expect(startup.state.openCalls).toBe(3);
+          expect(startup.state.openCalls).toBe(1);
           expect(native.state.openPresses).toBe(condition === "unexpected alert" ? 0 : 1);
           expect(startup.observed.lastProbeResult).toBeNull();
         }),
@@ -418,6 +422,22 @@ describe("native startup after an uncertain open", () => {
         expect(yield* startup.prompt("ready")).toMatchObject({ decision: "accepted" });
       }),
     ),
+  );
+
+  it.effect("retries an iOS open only when the runner confirms it was not dispatched", () =>
+    Effect.gen(function* () {
+      const native = yield* fixture();
+      native.state.alertVisible = false;
+      const startup = yield* startupFixture(native);
+      startup.state.openFailure = new DeviceError({
+        message: "Worker unavailable. Not dispatched.",
+      });
+      startup.state.probeResult = "object";
+      expect(yield* startup.run().pipe(Effect.flip)).toBe(startup.state.openFailure);
+      expect(startup.state.openCalls).toBe(3);
+      expect(startup.observed.lastProbeResult).toBeNull();
+      expect(startup.state.nativeCommands).toEqual([]);
+    }),
   );
 
   it.effect("keeps Android open failure fatal without inspecting iOS alerts", () =>

@@ -195,30 +195,32 @@ export const openNativeClient = Effect.fn("session.openNativeClient")(function* 
     );
   return yield* Effect.gen(function* () {
     const metroUrl = new URL(metro);
-    yield* device
-      .run(
-        [
-          "open",
-          APP_ID,
-          "--relaunch",
-          ...(platform === "android" ? ["--no-test-ime"] : []),
-          "--metro-host",
-          metroUrl.hostname,
-          "--metro-port",
-          metroUrl.port,
-          "--launch-url",
-          launchUrl,
-        ],
-        240_000,
-      )
-      .pipe(
-        Effect.retry({ times: 2 }),
-        Effect.catch((error) => {
-          if (platform !== "ios") return Effect.fail(error);
-          observed.openFailure = error;
-          return Effect.void;
-        }),
-      );
+    // A relaunch can tear down the client while iOS is still confirming its URL.
+    const open = platform === "ios" ? device.runOnce : device.run;
+    const canRetry = (error: DeviceError) =>
+      platform === "android" || error.message.includes("Not dispatched.");
+    yield* open(
+      [
+        "open",
+        APP_ID,
+        "--relaunch",
+        ...(platform === "android" ? ["--no-test-ime"] : []),
+        "--metro-host",
+        metroUrl.hostname,
+        "--metro-port",
+        metroUrl.port,
+        "--launch-url",
+        launchUrl,
+      ],
+      240_000,
+    ).pipe(
+      Effect.retry({ times: 2, while: canRetry }),
+      Effect.catch((error) => {
+        if (canRetry(error)) return Effect.fail(error);
+        observed.openFailure = error;
+        return Effect.void;
+      }),
+    );
     // iOS can deliver the link before its launch acknowledgement fails. Inspect once before
     // waiting for the same owned Metro/app probe; an absent alert is not proof of readiness.
     if (observed.openFailure !== null) yield* acceptLaunch("open-failed");
