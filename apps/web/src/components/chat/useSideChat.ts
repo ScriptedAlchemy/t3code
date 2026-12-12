@@ -35,7 +35,13 @@ const unconfirmedForks = makeUnconfirmedSideChatForks(() => window.sessionStorag
 export type SideChatMessage = Pick<
   StartThreadTurnInput["message"],
   "text" | "attachments" | "context"
-> & { readonly titleSeed: string };
+> & {
+  readonly titleSeed: string;
+  readonly settings?: Pick<
+    StartThreadTurnInput,
+    "runtimeMode" | "interactionMode" | "modelSelection"
+  >;
+};
 
 /** What a new side chat starts with: a message it sends, or a prompt left unsent in its composer. */
 type SideChatStart = { readonly message?: SideChatMessage; readonly draft?: string };
@@ -60,6 +66,9 @@ export function useSideChat(input: {
   const setThreadRuntimeMode = useOrchestrationCommand(threadEnvironment.setRuntimeMode, {
     reportFailure: false,
   });
+  const setThreadInteractionMode = useOrchestrationCommand(threadEnvironment.setInteractionMode, {
+    reportFailure: false,
+  });
   const startThreadTurn = useOrchestrationCommand(threadEnvironment.startTurn, {
     reportFailure: false,
   });
@@ -77,7 +86,8 @@ export function useSideChat(input: {
     reuseUnconfirmed = true,
   ): Promise<boolean> => {
     const { message, draft } = content;
-    const { runtimeMode, modelSelection } = input.readSettings();
+    const { runtimeMode, modelSelection } = message?.settings ?? input.readSettings();
+    const interactionMode = message?.settings?.interactionMode;
     const reused = reuseUnconfirmed
       ? unconfirmedForks.readReusable(threadRef, (targetThreadId) =>
           readThreadShell(scopeThreadRef(threadRef.environmentId, targetThreadId)),
@@ -140,18 +150,35 @@ export function useSideChat(input: {
         return false;
       }
     }
+    if (interactionMode !== undefined && interactionMode !== sideChat.interactionMode) {
+      const mode = await setThreadInteractionMode({
+        environmentId: threadRef.environmentId,
+        input: { threadId: targetThreadId, interactionMode, createdAt: new Date().toISOString() },
+      });
+      if (mode._tag === "Failure") {
+        reportFailure(mode, m(msg("Could not start a side chat.")));
+        discard();
+        return false;
+      }
+    }
     // Send before showing the tab: closing a tab whose side chat has no run deletes it.
     if (message) {
-      const { titleSeed, ...content } = message;
+      const { titleSeed, text, attachments, context } = message;
       const turn = await startThreadTurn({
         environmentId: threadRef.environmentId,
         input: {
           threadId: targetThreadId,
-          message: { messageId: newMessageId(), role: "user", ...content },
+          message: {
+            messageId: newMessageId(),
+            role: "user",
+            text,
+            attachments,
+            ...(context === undefined ? {} : { context }),
+          },
           ...(modelSelection === undefined ? {} : { modelSelection }),
           titleSeed,
           runtimeMode,
-          interactionMode: "default",
+          interactionMode: interactionMode ?? "default",
           createdAt: new Date().toISOString(),
           // The server confirms a resent command id from its receipt, so a lost reply cannot
           // restore a question it already accepted.
