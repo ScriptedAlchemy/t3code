@@ -129,6 +129,7 @@ type FeaturePeerAccess =
 
 interface FeatureToolInput {
   readonly peer?: FeaturePeerAccess;
+  readonly projectId?: PluginOperationScope["projectId"];
   readonly name: string;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -136,7 +137,7 @@ interface FeatureToolInput {
   readonly input: unknown;
 }
 
-interface FeatureCommandToolInput extends Omit<FeatureToolInput, "peer"> {
+interface FeatureCommandToolInput extends Omit<FeatureToolInput, "peer" | "projectId"> {
   readonly commandId: CommandId;
   readonly expectedRevision?: number;
 }
@@ -1286,10 +1287,18 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         Effect.flatMap(decodeJson),
         Effect.mapError(() => failure("internal")),
       );
-      if (peer) {
-        yield* resolveScope;
-        if (!admitted()) return yield* failure("unavailable");
-      }
+      const latest = yield* resolveScope;
+      if (!principal.scopes.includes(AuthOrchestrationReadScope))
+        return yield* failure("forbidden");
+      if (!admitted()) return yield* failure("unavailable");
+      if (
+        latest.project.value.workspaceRoot !== project.value.workspaceRoot ||
+        latest.project.value.createdAt !== project.value.createdAt ||
+        latest.project.value.archivedAt !== project.value.archivedAt ||
+        (latest.thread?.archivedAt === null) !== (thread?.archivedAt === null) ||
+        latest.thread?.worktreePath !== thread?.worktreePath
+      )
+        return yield* failure("invalid-scope");
       return { requestId: request.requestId, value: encoded };
     }).pipe(
       Effect.scoped,
@@ -1402,7 +1411,12 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     const thread = yield* threads
       .findThread(input.threadId)
       .pipe(Effect.mapError(() => failure("internal")));
-    if (thread === null || thread.deletedAt !== null) return yield* failure("invalid-scope");
+    if (
+      thread === null ||
+      thread.deletedAt !== null ||
+      (input.projectId !== undefined && input.projectId !== thread.projectId)
+    )
+      return yield* failure("invalid-scope");
     const value = yield* decodeJson(input.input).pipe(
       Effect.mapError(() => failure("invalid-input")),
     );

@@ -12,6 +12,7 @@ import {
   PluginOperationResult,
   PluginPreviewClickInput,
   PluginPreviewError,
+  ProjectId,
   ThreadId,
 } from "@t3tools/contracts";
 import { FeaturePreviewGeometry } from "@t3tools/plugin-api/feature-preview";
@@ -157,6 +158,7 @@ export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>)
               expectedRevision: PluginCommandInput.fields.expectedRevision,
             })
           : Schema.Struct({
+              projectId: Schema.optionalKey(ProjectId),
               ...(linkedEnvironments
                 ? {
                     environmentId: OrchestratorMcpEnvironmentTarget,
@@ -224,6 +226,7 @@ export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>)
       const binding = bindings[index]!;
       const invoke = Effect.fn("FeatureMcpTool.invoke")(function* (input: {
         readonly threadId?: ThreadId;
+        readonly projectId?: ProjectId;
         readonly peerOperation?: string;
         readonly input: unknown;
         readonly commandId?: CommandId;
@@ -279,6 +282,7 @@ export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>)
         const read = runtime.invokeTool(
           {
             ...(peer && { peer }),
+            ...(input.projectId !== undefined && { projectId: input.projectId }),
             name: tool.name,
             environmentId: invocation.environmentId,
             threadId,

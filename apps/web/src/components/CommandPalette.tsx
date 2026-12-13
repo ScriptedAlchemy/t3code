@@ -62,7 +62,7 @@ import {
 } from "@t3tools/contracts";
 import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
 import { useLocation, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
-import type { PluginPageScope } from "@t3tools/plugin-api/ui";
+import { useWorkspacePanels, type PluginPageScope } from "@t3tools/plugin-api/ui";
 import {
   ArrowLeftIcon,
   BotIcon,
@@ -312,6 +312,7 @@ import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
 import { threadRecentUse } from "@t3tools/shared/paletteSearch";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { useUiCommandRuntime } from "../federation/uiCommands";
+import { getUiComposition } from "../federation/uiComposition";
 import { validatePluginPageSearch } from "./plugins/pluginPageNavigation";
 
 const EMPTY_BROWSE_ENTRIES: FilesystemBrowseResult["entries"] = [];
@@ -625,6 +626,7 @@ function OpenCommandPaletteDialog(props: {
     defaultProjectRef ??
       (primaryEnvironmentId ? { environmentId: primaryEnvironmentId } : undefined),
   );
+  const workspacePanels = useWorkspacePanels(getUiComposition());
   const settingsSearchItems = useCommandPaletteSettingsItems(deferredQuery, pluginCommandScope);
   const paletteRouteTarget = useThreadRouteTarget();
   const projects = useProjects();
@@ -1795,6 +1797,26 @@ function OpenCommandPaletteDialog(props: {
 
   if (activeThread != null) {
     const threadRef = scopeThreadRef(activeThread.environmentId, activeThread.id);
+    for (const panel of workspacePanels) {
+      actionItems.push({
+        kind: "action",
+        value: `plugin-panel:${panel.id}`,
+        searchTerms: [panel.title, "workspace", "panel"],
+        title: panel.title,
+        icon: <PlugIcon className={ITEM_ICON_CLASS} />,
+        run: async () => {
+          if (
+            getUiComposition()
+              .getSnapshot()
+              .workspacePanels.some(
+                (current) => current.id === panel.id && current.instanceId === panel.instanceId,
+              )
+          ) {
+            useRightPanelStore.getState().openPluginPanel(threadRef, panel.id, panel.title);
+          }
+        },
+      });
+    }
     const hasSubagents =
       activeThread.pendingBackgroundTasks.some((task) => task.kind === "subagent") ||
       (activeThread.runningSubagentCount ?? 0) > 0 ||
