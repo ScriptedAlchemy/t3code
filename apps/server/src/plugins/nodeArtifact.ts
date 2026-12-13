@@ -3,6 +3,7 @@ import * as NodeCrypto from "node:crypto";
 
 import type { createInstance } from "@module-federation/runtime";
 import { validateManifestUrl } from "@t3tools/plugin-api/release";
+import { verifiedNodeInventory } from "./artifactFiles.ts";
 
 interface NodePluginArtifact {
   readonly pluginId: string;
@@ -13,6 +14,7 @@ interface NodePluginArtifact {
 // The Node chunk loader resolves compiled container names across runtime instances and
 // plugin contribution families. Pin each name to one producer and artifact until restart.
 const nodeContainers = new Map<string, { readonly pluginId: string; readonly entry: string }>();
+const installedModules = new Map<string, Promise<unknown>>();
 
 export function validateNodePluginArtifact(artifact: NodePluginArtifact["artifact"]): void {
   validateManifestUrl(artifact.entry);
@@ -26,6 +28,30 @@ export async function loadNodePluginArtifact(
   shared: NonNullable<Parameters<typeof createInstance>[0]["shared"]>,
 ): Promise<unknown> {
   validateNodePluginArtifact(input.artifact);
+  const inventorySha256 = verifiedNodeInventory(input.artifact.entry);
+  if (inventorySha256 === undefined) return loadRemote(input, shared);
+
+  // Federation caches the compiled container and its chunks for this process.
+  const key = JSON.stringify([
+    input.pluginId,
+    input.releaseId,
+    inventorySha256,
+    input.artifact.expose,
+  ]);
+  const loaded = installedModules.get(key);
+  if (loaded !== undefined) return loaded;
+  const pending = loadRemote(input, shared).catch((error: unknown) => {
+    installedModules.delete(key);
+    throw error;
+  });
+  installedModules.set(key, pending);
+  return pending;
+}
+
+async function loadRemote(
+  input: NodePluginArtifact,
+  shared: NonNullable<Parameters<typeof createInstance>[0]["shared"]>,
+): Promise<unknown> {
   const { createInstance } = await import("@module-federation/runtime");
   const identity = NodeCrypto.createHash("sha256")
     .update(JSON.stringify([input.pluginId, input.releaseId, input.artifact]))

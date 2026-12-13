@@ -213,6 +213,22 @@ describe("pinned feature distribution", () => {
       }).pipe(Effect.scoped, provide),
   );
 
+  it.live("rejects an incompatible host share before fetching the inventory", () =>
+    Effect.gen(function* () {
+      const f = yield* setup;
+      f.bodies.set(
+        manifestPath,
+        manifestBody({
+          ...manifest,
+          variants: [{ ...variant, release: { ...release, effectVersion: "5.0.0" } }],
+        }),
+      );
+      expect(yield* f.install().pipe(Effect.flip)).toMatchObject({ reason: "unsupported" });
+      expect(f.requests).toEqual([manifestPath]);
+      expect(yield* f.fs.readDirectory(f.parent)).toEqual([]);
+    }).pipe(Effect.scoped, provide),
+  );
+
   it.live("rejects untrusted origins, redirects and a pin over different manifest bytes", () =>
     Effect.gen(function* () {
       const f = yield* setup;
@@ -288,6 +304,10 @@ describe("pinned feature distribution", () => {
       const f = yield* setup;
       const started = Promise.withResolvers<void>();
       const closed = Promise.withResolvers<void>();
+      const orphan = f.path.join(f.parent, ".plugin-install-" + sha(f.output) + "-orphan");
+      const other = f.path.join(f.parent, ".plugin-install-" + sha(f.output + "-other") + "-live");
+      yield* f.fs.makeDirectory(orphan);
+      yield* f.fs.makeDirectory(other);
       f.handlers.set(addon, (res) => {
         res.once("close", closed.resolve);
         res.write("partial");
@@ -301,7 +321,7 @@ describe("pinned feature distribution", () => {
       expect(yield* f.fs.exists(f.output)).toBe(false);
       yield* Fiber.interrupt(request);
       yield* Effect.promise(() => closed.promise);
-      expect(yield* f.fs.readDirectory(f.parent)).toEqual([]);
+      expect(yield* f.fs.readDirectory(f.parent)).toEqual([f.path.basename(other)]);
       f.handlers.delete(addon);
       expect((yield* f.install()).release).toEqual(release);
     }).pipe(Effect.scoped, provide),

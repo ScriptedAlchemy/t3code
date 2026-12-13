@@ -12,7 +12,7 @@ import {
 } from "@t3tools/plugin-api/artifacts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { ArtifactFiles } from "./artifactFiles.ts";
+import { ArtifactFiles, verifiedNodeInventory } from "./artifactFiles.ts";
 
 const checksum = (value: string) => NodeCrypto.createHash("sha256").update(value).digest("hex");
 
@@ -113,6 +113,8 @@ describe("installed plugin artifact sets", () => {
     await using f = await fixture();
     const store = f.open();
     const entry = await store.nodeEntry(f.release);
+    expect(verifiedNodeInventory(entry)).toBe(f.digest);
+    expect(verifiedNodeInventory(new URL("chunk.js", entry).href)).toBeUndefined();
     expect(await (await fetch(entry)).json()).toMatchObject({ metaData: { publicPath: "auto" } });
     expect(await (await fetch(new URL("chunk.js", entry))).text()).toBe(
       f.contents["node/chunk.js"],
@@ -132,9 +134,11 @@ describe("installed plugin artifact sets", () => {
     ).toBe(f.contents["web/style.css"]);
     await NodeFSP.rm(NodePath.join(f.root, "staged"), { recursive: true });
     await store.close();
+    expect(verifiedNodeInventory(entry)).toBeUndefined();
     const restarted = f.open();
     const nextEntry = await restarted.nodeEntry(f.release);
     expect(nextEntry).not.toBe(entry);
+    expect(verifiedNodeInventory(nextEntry)).toBe(f.digest);
     expect(await (await fetch(new URL("chunk.js", nextEntry))).text()).toBe(
       f.contents["node/chunk.js"],
     );

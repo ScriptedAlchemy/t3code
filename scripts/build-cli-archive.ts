@@ -1,6 +1,5 @@
 #!/usr/bin/env node
 /** Runtime archives must run without host Node, npm, or compilers. */
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Config from "effect/Config";
@@ -16,10 +15,6 @@ import * as Stream from "effect/Stream";
 import { Command, Flag } from "effect/cli";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import {
-  readArtifactSelection,
-  resolvePluginEnvironment,
-} from "@t3tools/plugin-api/artifact-selection";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { fromYaml } from "@t3tools/shared/schemaYaml";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
@@ -297,27 +292,14 @@ export const stageCliClientAndPlugins = Effect.fn("stageCliClientAndPlugins")(fu
   const configuredLock = environment.T3CODE_PLUGIN_ARTIFACT_LOCK?.trim();
   if (!source && !configuredLock) return;
 
-  const selection =
-    source && !configuredLock
-      ? yield* readArtifactSelection(source).pipe(
-          Effect.provide(NodeCrypto.layer),
-          Effect.mapError((cause) => new CliArchivePluginStagingError({ cause })),
-          Effect.map((defaults) => resolvePluginEnvironment(defaults, environment)),
-        )
-      : environment;
-
   const store = path.join(input.contentDir, "plugin-artifacts");
   const platform = nodePlatform[input.platform];
   yield* Effect.tryPromise({
     try: async () => {
-      await stageInstalledPluginStore(store, selection, platform, input.arch);
+      await stageInstalledPluginStore(store, environment, platform, input.arch);
       await stageInstalledPluginWebArtifacts(
         client,
-        {
-          ...selection,
-          T3CODE_PLUGIN_ARTIFACT_STORE: store,
-          T3CODE_PLUGIN_ARTIFACT_LOCK: undefined,
-        },
+        { T3CODE_PLUGIN_ARTIFACT_STORE: store },
         platform,
         input.arch,
       );

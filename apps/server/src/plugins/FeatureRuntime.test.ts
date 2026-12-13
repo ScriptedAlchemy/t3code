@@ -1913,7 +1913,9 @@ describe("feature activation and operations", () => {
           });
         } else if (kind === "host-close") {
           yield* Scope.close(host, Exit.void);
-          yield* Fiber.interrupt(fiber);
+          expect(yield* Fiber.join(fiber).pipe(Effect.flip)).toMatchObject({
+            code: "unavailable",
+          });
           expect(yield* runtime.invoke(input, principal).pipe(Effect.flip)).toMatchObject({
             code: "unavailable",
           });

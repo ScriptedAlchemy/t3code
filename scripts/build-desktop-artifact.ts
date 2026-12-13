@@ -45,7 +45,10 @@ import { selectDesktopRuntimeExternalDependencies } from "./lib/desktop-external
 import { resolveCatalogDependencies } from "./lib/resolve-catalog.ts";
 import { resolveTaggedSourceVersion } from "./lib/tagged-source-version.ts";
 import { stageSelectedFeatureResources } from "./lib/feature-resource-staging.ts";
-import { stageInstalledPluginStore } from "./lib/plugin-artifact-staging.ts";
+import {
+  resolveInstalledPluginEnvironment,
+  stageInstalledPluginStore,
+} from "./lib/plugin-artifact-staging.ts";
 
 import * as NodeRuntime from "@effect/platform-node/NodeRuntime";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -1889,6 +1892,11 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  const environment = yield* HostProcess.Environment;
+  const pluginEnvironment = yield* Effect.tryPromise({
+    try: () => resolveInstalledPluginEnvironment(environment),
+    catch: (cause) => new DesktopPluginArtifactStagingError({ cause }),
+  });
   const spawnCommand = yield* resolveSpawnCommand("vp", ["run", "build:desktop"]);
   yield* Effect.acquireUseRelease(
     Effect.forEach(releasePackageFiles, (relativePath) =>
@@ -1912,6 +1920,7 @@ const buildDesktopBundlesUnlocked = Effect.fn("buildDesktopBundlesUnlocked")(fun
             cwd: repoRoot,
             shell: spawnCommand.shell,
             env: {
+              ...pluginEnvironment,
               APP_VERSION: appVersion,
               ...(pluginTarget === undefined
                 ? {}
