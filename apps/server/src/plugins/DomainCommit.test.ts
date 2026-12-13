@@ -1724,11 +1724,24 @@ describe("domain command transactions", () => {
             }),
           );
           yield* seedThreads;
-          const request = command("duplicate");
+          const request = command("duplicate", {}, { expectedRevision: 0 });
           const firstCall = yield* commits.execute(request, principal).pipe(Effect.forkScoped);
           yield* Deferred.await(entered);
           const secondCall = yield* commits
-            .execute({ ...request, requestId: "request:duplicate-retry" }, principal)
+            .execute(
+              {
+                ...request,
+                requestId: "request:duplicate-retry",
+                input: {
+                  metadata: { note: "original input" },
+                  taskKey: "duplicate",
+                  targetThreadId: relatedThreadId,
+                  text: "Notice duplicate",
+                },
+              },
+              principal,
+              { effects: "host" },
+            )
             .pipe(Effect.forkScoped({ startImmediately: true }));
           yield* Deferred.succeed(release, undefined);
           const replies = [yield* Fiber.join(firstCall), yield* Fiber.join(secondCall)];
@@ -1739,10 +1752,22 @@ describe("domain command transactions", () => {
           ]);
           expect(decisions).toBe(1);
           const before = yield* readOutcome("duplicate");
-          const conflict = yield* commits
-            .execute(command("duplicate", { text: "Changed input" }), principal)
+          for (const change of [
+            { input: command("duplicate", { metadata: { note: "Changed input" } }).input },
+            { scope: { ...scope, projectId: otherProjectId, threadId: otherThreadId } },
+            { commandName: "different" },
+            { commandVersion: "2" },
+            { expectedRevision: 1 },
+          ]) {
+            const conflict = yield* commits
+              .execute({ ...request, ...change }, principal)
+              .pipe(Effect.flip);
+            expect(conflict.code).toBe("command-conflict");
+          }
+          const effectsConflict = yield* commits
+            .execute(request, principal, { effects: "data" })
             .pipe(Effect.flip);
-          expect(conflict.code).toBe("command-conflict");
+          expect(effectsConflict.code).toBe("command-conflict");
           const denied = yield* commits
             .execute(request, {
               sessionId: "read-only",
@@ -1774,6 +1799,72 @@ describe("domain command transactions", () => {
           ),
         );
       }).pipe(Effect.scoped),
+  );
+
+  it.effect.each(["host", "data"] as const)(
+    "replays an exact legacy %s receipt in place",
+    (effects) =>
+      Effect.gen(function* () {
+        const commits = yield* DomainCommit.DomainCommit;
+        const sql = yield* SqlClient.SqlClient;
+        yield* seedThreads;
+        const input = { note: "legacy receipt canary" };
+        const request = command(
+          `legacy-${effects}`,
+          {},
+          {
+            commandName: "remember",
+            expectedRevision: 0,
+            input,
+          },
+        );
+        const commandKey = JSON.stringify({
+          commandName: "remember",
+          commandVersion: "1",
+          domainId,
+          expectedRevision: 0,
+          input,
+          pluginId,
+          scope: { environmentId, projectId, threadId },
+        });
+        const receipt = JSON.stringify({
+          pluginId,
+          domainId,
+          scope,
+          commandId: request.commandId,
+          commandName: "remember",
+          commandVersion: "1",
+          fingerprint: effects === "data" ? JSON.stringify({ commandKey, effects }) : commandKey,
+          value: { count: 7 },
+          revision: 1,
+          coreSequence: 0,
+        });
+        yield* sql`
+        INSERT INTO plugin_domain_commands (plugin_id, domain_id, command_id, receipt_json)
+        VALUES (${pluginId}, ${domainId}, ${request.commandId}, ${receipt})
+      `;
+        expect(yield* commits.execute(request, principal, { effects })).toMatchObject({
+          value: { count: 7 },
+          revision: 1,
+          replayed: true,
+        });
+        const otherEffects = effects === "data" ? "host" : "data";
+        expect(
+          (yield* commits.execute(request, principal, { effects: otherEffects }).pipe(Effect.flip))
+            .code,
+        ).toBe("command-conflict");
+        expect(
+          (yield* commits
+            .execute({ ...request, input: { note: "changed" } }, principal, { effects })
+            .pipe(Effect.flip)).code,
+        ).toBe("command-conflict");
+        expect(
+          yield* sql`
+        SELECT receipt_json FROM plugin_domain_commands
+        WHERE plugin_id = ${pluginId} AND domain_id = ${domainId} AND command_id = ${request.commandId}
+      `,
+        ).toEqual([{ receipt_json: receipt }]);
+      }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
 
   it.effect(
@@ -2476,6 +2567,8 @@ describe("durable domain tasks", () => {
         const path = yield* Path.Path;
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "feature-domain-reopen-" });
         const filename = path.join(root, "state.sqlite");
+        const inputOnly = "durable-input-only-canary";
+        const durable = command("durable", { metadata: { note: inputOnly } });
         let decisions = 0;
         let taskRuns = 0;
         const legacyRuns: string[] = [];
@@ -2488,7 +2581,7 @@ describe("durable domain tasks", () => {
           const outbox = yield* EffectOutbox.EffectOutboxV2;
           yield* registry.register(yield* register(original));
           yield* seedThreads;
-          const reply = yield* commits.execute(command("durable"), principal);
+          const reply = yield* commits.execute(durable, principal);
           const claim = yield* claimTask("old-process-worker");
           yield* commits.execute(command("never-claimed"), principal);
           const pending = (yield* outbox.listByCommandId(CommandId.make("never-claimed")))[0]!;
@@ -2511,15 +2604,12 @@ describe("durable domain tasks", () => {
           });
           expect(
             yield* commits.execute(
-              command(
-                "durable",
-                {},
-                {
-                  requestId: "request:after-reopen",
-                  releaseId: "removed-release",
-                  generation: "removed-generation",
-                },
-              ),
+              {
+                ...durable,
+                requestId: "request:after-reopen",
+                releaseId: "removed-release",
+                generation: "removed-generation",
+              },
               principal,
             ),
           ).toMatchObject({
@@ -2656,6 +2746,16 @@ describe("durable domain tasks", () => {
         yield* Effect.gen(function* () {
           const commits = yield* DomainCommit.DomainCommit;
           const outbox = yield* EffectOutbox.EffectOutboxV2;
+          const sql = yield* SqlClient.SqlClient;
+          const [row] = yield* sql<{ receipt_json: string }>`
+            SELECT receipt_json FROM plugin_domain_commands
+            WHERE plugin_id = ${pluginId} AND domain_id = ${domainId} AND command_id = ${durable.commandId}
+          `;
+          expect(row?.receipt_json).not.toContain(inputOnly);
+          expect(JSON.parse(row!.receipt_json)).toMatchObject({
+            fingerprint: expect.stringMatching(/^sha256:v1:[a-f0-9]{64}$/),
+            value: { count: 1 },
+          });
           expect(yield* commits.snapshot({ pluginId, domainId, scope })).toMatchObject({
             revision: 4,
             state: { count: 4 },
@@ -2669,13 +2769,65 @@ describe("durable domain tasks", () => {
               ({ revision }) => revision,
             ),
           ).toEqual([1, 2, 3, 4]);
-          expect(yield* commits.execute(command("durable"), principal)).toMatchObject({
+          expect(yield* commits.execute(durable, principal)).toMatchObject({
             value: { count: 1 },
             revision: 1,
             replayed: true,
           });
         }).pipe(Effect.provide(testLayer({ filename })), Effect.scoped);
       }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+  );
+
+  it.effect.each(["move", "archive", "move-back"] as const)(
+    "rejects an old task outcome after a project %s without a thread event",
+    (change) =>
+      Effect.gen(function* () {
+        const commits = yield* DomainCommit.DomainCommit;
+        const registry = yield* TaskRegistry.TaskRegistry;
+        const sink = yield* EventSink.EventSinkV2;
+        yield* registry.register(yield* register());
+        yield* seedThreads;
+        yield* commits.execute(command("pending"), principal);
+        const claim = yield* claimTask();
+        const preparation = yield* commits.prepareTask(claim);
+        const time = DateTime.formatIso(now);
+        const update = (id: string, patch: { workspaceRoot: string } | { archivedAt: string }) => {
+          const commandId = CommandId.make(id);
+          return sink.commitProjectCommand({
+            commandId,
+            projectId,
+            commandType: "project.meta.update",
+            acceptedAt: now,
+            event: {
+              eventId: EventId.make(id),
+              aggregateKind: "project",
+              aggregateId: projectId,
+              commandId,
+              causationEventId: null,
+              correlationId: null,
+              metadata: {},
+              occurredAt: time,
+              type: "project.meta-updated",
+              payload: { projectId, updatedAt: time, ...patch },
+            },
+          });
+        };
+        yield* update(
+          change,
+          change === "archive" ? { archivedAt: time } : { workspaceRoot: "/moved" },
+        );
+        if (change === "move-back")
+          yield* update("restore", { workspaceRoot: `/workspace/${projectId}` });
+        const before = yield* readOutcome("pending");
+        expect(
+          yield* commits.completeTask({
+            ...preparation,
+            claim,
+            plan: completionPlan(preparation.snapshot, "From the former workspace"),
+          }),
+        ).toBe(false);
+        expect(yield* readOutcome("pending")).toEqual(before);
+      }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
 
   it.effect("commits a finalization task before the domain has received any user command", () =>

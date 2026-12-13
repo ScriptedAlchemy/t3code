@@ -145,6 +145,15 @@ export const FeatureEvidenceWorkspace = Schema.Struct({
 });
 export type FeatureEvidenceWorkspace = typeof FeatureEvidenceWorkspace.Type;
 
+const sha256 = Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/));
+export const FeatureCheckoutIdentity = Schema.Struct({
+  /** SHA-256 of the UTF-8 canonical checkout root, distinct for linked worktrees. */
+  digest: sha256,
+  /** Opaque token for rechecking the physical checkout and project binding. */
+  binding: sha256,
+});
+export type FeatureCheckoutIdentity = typeof FeatureCheckoutIdentity.Type;
+
 export const FeatureEvidenceChangesQuery = Schema.Struct({
   afterSequence: position,
   throughSequence: Schema.optionalKey(position),
@@ -200,6 +209,11 @@ export class FeatureEvidence extends Context.Service<
   {
     /** Revision covers persisted project/thread state, not uncommitted filesystem contents. */
     readonly readWorkspace: Effect.Effect<FeatureEvidenceWorkspace, FeatureEvidenceError>;
+    /** Resolve this workspace revision's Git checkout with no caller-supplied path. Compare
+     * binding on a fresh read before use. Missing or unverified checkouts fail unavailable. */
+    readonly readCheckoutIdentity?: (
+      revision: string,
+    ) => Effect.Effect<FeatureCheckoutIdentity, FeatureEvidenceError>;
     /**
      * Canonical records owned by this thread, ordered by id; inherited fork history is excluded.
      * Version 3 adds execution records; a provider without appThreadId belongs through its owner node.

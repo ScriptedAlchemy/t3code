@@ -8,6 +8,7 @@ import {
   type OrchestrationV2DomainEvent,
 } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
@@ -15,15 +16,87 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import { PersistenceDecodeError } from "./Errors.ts";
+import { runMigrations } from "./Migrations.ts";
+import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import { toShellApplicationEvent } from "../orchestration-v2/ShellStream.ts";
 import * as OrchestrationEventStore from "./OrchestrationEventStore.ts";
 import * as SqlitePersistence from "./Sqlite.ts";
 const isPersistenceDecodeError = Schema.is(PersistenceDecodeError);
 
-const layerTest = OrchestrationEventStore.layer.pipe(
+const layerTest = Layer.merge(OrchestrationEventStore.layer, ProjectionMaintenance.layer).pipe(
   Layer.provideMerge(SqlitePersistence.layerMemory),
 );
 const layer = it.layer(layerTest);
+
+const prompt = "Audit the repository. ".repeat(200);
+
+function promptEvents(threadId: ThreadId, now: DateTime.Utc) {
+  const id = NodeId.make("node:subagent-prompt");
+  const driver = ProviderDriverKind.make("claudeAgent");
+  const providerInstanceId = ProviderInstanceId.make("claudeAgent");
+  const subagent = (index: number, progress: string, nextPrompt = prompt) =>
+    ({
+      id: EventId.make(`event:${threadId}:subagent:${index}`),
+      type: "subagent.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id,
+        threadId,
+        runId: null,
+        parentNodeId: NodeId.make("node:subagent-prompt-parent"),
+        origin: "provider_native",
+        createdBy: "agent",
+        driver,
+        providerInstanceId,
+        providerThreadId: null,
+        childThreadId: null,
+        nativeTaskRef: { driver, nativeId: "subagent-prompt", strength: "strong" },
+        prompt: nextPrompt,
+        progress,
+        title: "Audit",
+        model: null,
+        status: "running",
+        result: null,
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+      },
+    }) satisfies OrchestrationV2DomainEvent;
+  const item = (index: number, progress: string, nextPrompt = prompt) =>
+    ({
+      id: EventId.make(`event:${threadId}:item:${index}`),
+      type: "turn-item.updated",
+      threadId,
+      occurredAt: now,
+      payload: {
+        id: TurnItemId.make("item:subagent-prompt"),
+        type: "subagent",
+        threadId,
+        runId: null,
+        nodeId: null,
+        providerThreadId: null,
+        providerTurnId: null,
+        nativeItemRef: null,
+        parentItemId: null,
+        ordinal: 1,
+        status: "running",
+        title: "Audit",
+        subagentId: id,
+        origin: "provider_native",
+        driver,
+        providerInstanceId,
+        childThreadId: null,
+        prompt: nextPrompt,
+        progress,
+        result: null,
+        startedAt: now,
+        completedAt: null,
+        updatedAt: now,
+      },
+    }) satisfies OrchestrationV2DomainEvent;
+  return { subagent, item };
+}
 
 layer("OrchestrationEventStore", (it) => {
   it.effect("retains only shell metadata from oversized replay and live application events", () =>
@@ -97,71 +170,7 @@ layer("OrchestrationEventStore", (it) => {
       const afterSequence = yield* store.latestApplicationSequence;
       const now = yield* DateTime.now;
       const threadId = ThreadId.make("thread:subagent-prompt");
-      const id = NodeId.make("node:subagent-prompt");
-      const driver = ProviderDriverKind.make("claudeAgent");
-      const providerInstanceId = ProviderInstanceId.make("claudeAgent");
-      const prompt = "Audit the repository. ".repeat(200);
-      const subagent = (index: number, progress: string, nextPrompt = prompt) =>
-        ({
-          id: EventId.make(`event:subagent-prompt:subagent:${index}`),
-          type: "subagent.updated",
-          threadId,
-          occurredAt: now,
-          payload: {
-            id,
-            threadId,
-            runId: null,
-            parentNodeId: NodeId.make("node:subagent-prompt-parent"),
-            origin: "provider_native",
-            createdBy: "agent",
-            driver,
-            providerInstanceId,
-            providerThreadId: null,
-            childThreadId: null,
-            nativeTaskRef: { driver, nativeId: "subagent-prompt", strength: "strong" },
-            prompt: nextPrompt,
-            progress,
-            title: "Audit",
-            model: null,
-            status: "running",
-            result: null,
-            startedAt: now,
-            completedAt: null,
-            updatedAt: now,
-          },
-        }) satisfies OrchestrationV2DomainEvent;
-      const item = (index: number, progress: string, nextPrompt = prompt) =>
-        ({
-          id: EventId.make(`event:subagent-prompt:item:${index}`),
-          type: "turn-item.updated",
-          threadId,
-          occurredAt: now,
-          payload: {
-            id: TurnItemId.make("item:subagent-prompt"),
-            type: "subagent",
-            threadId,
-            runId: null,
-            nodeId: null,
-            providerThreadId: null,
-            providerTurnId: null,
-            nativeItemRef: null,
-            parentItemId: null,
-            ordinal: 1,
-            status: "running",
-            title: "Audit",
-            subagentId: id,
-            origin: "provider_native",
-            driver,
-            providerInstanceId,
-            childThreadId: null,
-            prompt: nextPrompt,
-            progress,
-            result: null,
-            startedAt: now,
-            completedAt: null,
-            updatedAt: now,
-          },
-        }) satisfies OrchestrationV2DomainEvent;
+      const { subagent, item } = promptEvents(threadId, now);
       const events = [
         subagent(0, "Reading files"),
         item(0, "Reading files"),
@@ -202,6 +211,60 @@ layer("OrchestrationEventStore", (it) => {
       });
       assert.isAbove(applicationStats.rawPayloadBytes, prompt.length * 6);
     }),
+  );
+
+  it.effect.each(["separate batches", "same batch"] as const)(
+    "replays a thread's prompts after purging another thread with matching item IDs in %s",
+    (batching) =>
+      Effect.gen(function* () {
+        const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+        const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+        const sql = yield* SqlClient.SqlClient;
+        const now = yield* DateTime.now;
+        const deletedThreadId = ThreadId.make(`thread:deleted-prompt-anchor:${batching}`);
+        const threadId = ThreadId.make(`thread:retained-prompt:${batching}`);
+        const source = promptEvents(deletedThreadId, now);
+        const target = promptEvents(threadId, now);
+        const sourceEvents = [source.subagent(0, "Starting"), source.item(0, "Starting")];
+        const events = [
+          target.subagent(0, "Reading"),
+          target.item(0, "Reading"),
+          target.subagent(1, "Reporting"),
+          target.item(1, "Reporting"),
+        ];
+        const appendedSource = yield* batching === "same batch"
+          ? store.appendAgentEvents({ events: [...sourceEvents, ...events] })
+          : store
+              .appendAgentEvents({ events: sourceEvents })
+              .pipe(Effect.tap(() => store.appendAgentEvents({ events })));
+        const afterSequence = appendedSource[1]!.sequence;
+        const nowIso = DateTime.formatIso(now);
+        yield* sql`INSERT INTO orchestration_v2_projection_threads (
+          thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+          created_at, updated_at, deleted_at, payload_json
+        ) VALUES (
+          ${deletedThreadId}, 'project:prompt-purge', 'Deleted source', 'claudeAgent',
+          'full-access', 'default', ${nowIso}, ${nowIso}, ${nowIso}, '{}'
+        )`;
+        assert.isAbove(yield* maintenance.purgeDeletedThread(deletedThreadId), 0);
+        assert.deepEqual(
+          yield* sql`SELECT event_type FROM orchestration_events WHERE stream_id = ${deletedThreadId}`,
+          [{ event_type: "thread.deleted" }],
+        );
+
+        const replayed = yield* store.readAgentEvents({ threadId }).pipe(Stream.runCollect);
+        assert.deepEqual(
+          replayed.map((stored) => stored.event),
+          events,
+        );
+        const applicationEvents = yield* store
+          .readApplicationEvents({
+            afterSequence,
+            throughSequence: yield* store.latestApplicationSequence,
+          })
+          .pipe(Stream.runCollect);
+        assert.deepEqual(applicationEvents, replayed);
+      }),
   );
 
   it.effect("stores the full subagent prompt when its hint row was rolled back", () =>
@@ -443,3 +506,81 @@ layer("OrchestrationEventStore", (it) => {
       }),
   );
 });
+
+it.effect("upgrades recoverable prompt references and reports lost anchors only on replay", () =>
+  Effect.gen(function* () {
+    const sql = yield* SqlClient.SqlClient;
+    const store = yield* OrchestrationEventStore.OrchestrationEventStore;
+    yield* runMigrations({ toMigrationInclusive: 151 });
+    const now = yield* DateTime.now;
+    const sourceId = ThreadId.make("thread:historical-anchor");
+    const threadId = ThreadId.make("thread:historical-borrower");
+    const lostId = ThreadId.make("thread:historical-lost");
+    const invalidId = ThreadId.make("thread:historical-invalid");
+    const unaffectedId = ThreadId.make("thread:historical-unaffected");
+    const source = promptEvents(sourceId, now);
+    const borrower = promptEvents(threadId, now);
+    const unaffected = promptEvents(unaffectedId, now);
+    const originalPrompt = 'A historical prompt: "read"\nthen report 🦊.\u0000';
+    const borrowed = [
+      borrower.subagent(0, "Reading", originalPrompt),
+      borrower.item(0, "Reading", originalPrompt),
+    ];
+    const lost = promptEvents(lostId, now).subagent(0, "Starting");
+    const invalid = promptEvents(invalidId, now).item(0, "Starting");
+    const unaffectedEvents = [
+      unaffected.subagent(0, "Starting"),
+      unaffected.subagent(1, "Reporting"),
+    ];
+    const [subagentAnchor, itemAnchor] = yield* store.appendAgentEvents({
+      events: [
+        source.subagent(0, "Starting", originalPrompt),
+        source.item(0, "Starting", originalPrompt),
+      ],
+    });
+    yield* store.appendAgentEvents({ events: [...borrowed, lost, invalid, ...unaffectedEvents] });
+    for (const [event, anchorSequence] of [
+      [borrowed[0]!, subagentAnchor!.sequence],
+      [borrowed[1]!, itemAnchor!.sequence],
+      [lost, subagentAnchor!.sequence - 1],
+      [invalid, subagentAnchor!.sequence],
+    ] as const) {
+      yield* sql`UPDATE orchestration_events
+        SET payload_json = json_set(payload_json, '$.prompt', '', '$.promptSequence', CAST(${anchorSequence} AS INTEGER))
+        WHERE event_id = ${event.id}`;
+    }
+
+    const unchangedPayloads = sql<{ readonly payload_json: string }>`
+      SELECT payload_json FROM orchestration_events
+      WHERE stream_id IN (${unaffectedId}, ${lostId}, ${invalidId}) ORDER BY sequence
+    `;
+    const beforeUpgrade = yield* unchangedPayloads;
+    assert.deepEqual(yield* runMigrations(), [[152, "IsolateSubagentPromptAnchors"]]);
+    assert.deepEqual(yield* unchangedPayloads, beforeUpgrade);
+    assert.deepEqual(yield* runMigrations(), []);
+    yield* sql`DELETE FROM orchestration_events WHERE stream_id = ${sourceId}`;
+
+    for (const [id, events] of [
+      [threadId, borrowed],
+      [unaffectedId, unaffectedEvents],
+    ] as const) {
+      const replayed = yield* store.readAgentEvents({ threadId: id }).pipe(Stream.runCollect);
+      assert.deepEqual(
+        replayed.map((stored) => stored.event),
+        events,
+      );
+    }
+    for (const id of [lostId, invalidId]) {
+      const error = yield* store
+        .readAgentEvents({ threadId: id })
+        .pipe(Stream.runCollect, Effect.flip);
+      assert.isTrue(isPersistenceDecodeError(error));
+    }
+  }).pipe(
+    Effect.provide(
+      OrchestrationEventStore.layer.pipe(
+        Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
+      ),
+    ),
+  ),
+);
