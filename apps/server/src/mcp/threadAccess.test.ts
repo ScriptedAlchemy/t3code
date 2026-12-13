@@ -1,13 +1,20 @@
 import { expect, it } from "@effect/vitest";
 import {
+  CommandId,
   EnvironmentId,
   type OrchestrationV2ThreadShell,
+  RuntimeRequestId,
   ThreadId,
   ThreadPolicyRefusal,
 } from "@t3tools/contracts";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 
+import {
+  OrchestratorDispatchError,
+  OrchestratorSteerBlockedByQuestionError,
+  OrchestratorSubagentThreadReadOnlyError,
+} from "../orchestration-v2/Orchestrator.ts";
 import * as ThreadManagement from "../orchestration-v2/ThreadManagementService.ts";
 import * as McpInvocationContext from "./McpInvocationContext.ts";
 import { liveThreadShell } from "./McpToolAccess.testkit.ts";
@@ -116,3 +123,26 @@ it.effect("identifies the target and effective caller ceiling when a thread writ
     }
   }),
 );
+
+it("tells an agent a thread cannot take its message when a question or its provider blocks it", () => {
+  const commandId = CommandId.make("command:send");
+  const blocked = new OrchestratorSteerBlockedByQuestionError({
+    commandId,
+    threadId: bareId,
+    requestIds: [RuntimeRequestId.make("request:question")],
+  });
+  const readOnly = new OrchestratorSubagentThreadReadOnlyError({ commandId, threadId: bareId });
+
+  expect(dispatchFailure(blocked).code).toBe("thread_not_sendable");
+  expect(dispatchFailure(readOnly).code).toBe("thread_not_sendable");
+  // A dispatch failure that names its reason still reports that reason.
+  expect(
+    dispatchFailure(
+      new OrchestratorDispatchError({
+        commandId,
+        commandType: "thread.turn.start",
+        cause: "Command produced no domain events.",
+      }),
+    ),
+  ).toMatchObject({ code: "orchestration_error", message: "Command produced no domain events." });
+});
