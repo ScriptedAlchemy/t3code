@@ -23382,5 +23382,7 @@
   "163a08d07bb2ce3e": "This extension page is unavailable.",
   "a2c460d09df7da77": "Layout da revisão",
   "508d9feaeaa56f5a": "A preparação da mensagem mudou antes do envio. Revise o rascunho e envie novamente.",
-  "fde8da6de897b3e0": "Uma extensão do editor não conseguiu preparar esta mensagem."
+  "fde8da6de897b3e0": "Uma extensão do editor não conseguiu preparar esta mensagem.",
+  "f6b7991d8ed034de": ["Endpoint ", ["number"], " · Catálogo ao iniciar (", ["count"], ")"],
+  "c9a9af377eff09bf": "Preparação do provedor"
 }

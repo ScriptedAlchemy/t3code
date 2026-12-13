@@ -23374,5 +23374,13 @@
   "163a08d07bb2ce3e": "This extension page is unavailable.",
   "a2c460d09df7da77": "Diseño de la revisión",
   "508d9feaeaa56f5a": "La preparación del mensaje cambió antes del envío. Revisa el borrador y vuelve a enviarlo.",
-  "fde8da6de897b3e0": "Una extensión del editor no pudo preparar este mensaje."
+  "fde8da6de897b3e0": "Una extensión del editor no pudo preparar este mensaje.",
+  "f6b7991d8ed034de": [
+    "Punto de conexión ",
+    ["number"],
+    " · Catálogo al iniciar (",
+    ["count"],
+    ")"
+  ],
+  "c9a9af377eff09bf": "Preparación del proveedor"
 }

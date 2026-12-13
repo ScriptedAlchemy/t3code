@@ -25007,5 +25007,13 @@
   "163a08d07bb2ce3e": "This extension page is unavailable.",
   "a2c460d09df7da77": "Układ przeglądu",
   "508d9feaeaa56f5a": "Sposób przygotowania wiadomości zmienił się przed wysłaniem. Sprawdź wersję roboczą i wyślij ją ponownie.",
-  "fde8da6de897b3e0": "Rozszerzenie edytora nie mogło przygotować tej wiadomości."
+  "fde8da6de897b3e0": "Rozszerzenie edytora nie mogło przygotować tej wiadomości.",
+  "f6b7991d8ed034de": [
+    "Punkt końcowy ",
+    ["number"],
+    " · Katalog przy uruchomieniu (",
+    ["count"],
+    ")"
+  ],
+  "c9a9af377eff09bf": "Przygotowanie dostawcy"
 }

@@ -622,6 +622,16 @@ Policy approval notices append after the current transcript when first created, 
 
 This is a controlled-provider proof in packaged Linux Electron. It does not claim behavior from a live model, exactly-once external effects, a new crash-recovery boundary, or support for other packaged/native targets. The separate policy and context checkers retain their more exhaustive failure and recovery cases.
 
+## Per-instance provider preparation
+
+A format 2 release can prepare an existing provider without owning a driver. Set `optIn: true` on the declaration and export a matching web preparation with its local ID and label. The web and desktop provider editor offers it under **Setup → Provider preparation** when the server and client loaded the same release. The default is **Off**. Managed policy still applies. A release can declare one opt-in preparation for a given driver alongside its global hooks.
+
+Use `presets: true` and a Node `listPresets({ stateDir })` callback for server-managed choices. On startup T3 gives the callback a second to return up to 64 public IDs and labels. A missing, invalid or duplicate list leaves no selectable presets. Publish only information all clients may see. Restart the server to refresh the list. An optional web `emptyDescription` can explain how to configure the server.
+
+The editor writes a single non-sensitive `T3CODE_PROVIDER_PREPARATION` entry containing the plugin ID, or `pluginId#presetId` for a preset. T3 verifies the selection, strips that entry before launch and passes the chosen ID to `prepare`. Keep secrets and destination policy in the Node implementation. Optional web environment fields can edit only declared non-sensitive variables. The server validates patch fields and driver configuration again. Changing the prepared configuration changes the native continuation identity.
+
+An optional `catalog` patch supplies the one-based endpoint position and allowed model IDs. T3 intersects those IDs with each driver snapshot and reports the endpoint and matching model count for that selection. This records a startup observation. Driver readiness, account limits and per-model capabilities still govern generation. Disable and re-enable the instance to retry startup. An absent selected plugin or preset makes that instance unavailable. Select **Off** explicitly before uninstalling or moving to a host without opt-in support. Mobile uses server snapshots and has no dedicated preparation editor.
+
 ## Browser and secret provider extension boundary
 
 The pilot loads independent Node secret-provider artifacts through Module Federation before

@@ -47,14 +47,16 @@ import { Button } from "../ui/button";
 import { DraftInput } from "../ui/draft-input";
 import { SecretSourceInput, type SecretSource } from "./SecretSourceInput";
 import { Popover, PopoverPopup, PopoverTrigger } from "../ui/popover";
+import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
 import { Switch } from "../ui/switch";
 import { ManagedControl, ManagedNotice } from "../ManagedPolicy";
 import { managedInstanceLocks, useManagedPolicy } from "../../state/managedPolicy";
 import { disallowedProviderMessage, isManagedDriverAllowed } from "@t3tools/contracts";
 import { stackedThreadToast, toastManager } from "../ui/toast";
-import type {
-  ProviderClientDefinition,
-  ProviderEnvironmentField,
+import {
+  PROVIDER_PREPARATION_ENV,
+  type ProviderClientDefinition,
+  type ProviderEnvironmentField,
 } from "@t3tools/provider-core/client";
 import {
   deriveProviderSettingsFields,
@@ -132,8 +134,12 @@ function makeEnvironmentDraftRow(
 }
 
 // A blank row is skipped; any other row with a bad name, or a saved secret with no name, holds back every edit.
-function environmentRowBlocksPublish(row: EnvironmentDraftRow): boolean {
+function environmentRowBlocksPublish(
+  row: EnvironmentDraftRow,
+  dedicatedNames?: ReadonlySet<string>,
+): boolean {
   const name = row.name.trim();
+  if (dedicatedNames?.has(name)) return true;
   if (ENVIRONMENT_VARIABLE_NAME_PATTERN.test(name)) return false;
   return (
     name.length > 0 || row.value !== "" || row.sensitive !== true || row.valueRedacted === true
@@ -412,6 +418,7 @@ function ProviderEnvironmentFieldRow(props: {
 }
 
 export function ProviderEnvironmentSection(props: {
+  readonly dedicatedNames?: ReadonlySet<string>;
   readonly environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>;
   readonly onChange: (environment: ReadonlyArray<ProviderInstanceEnvironmentVariable>) => void;
   /** Variables an administrator's policy pins: listed by name, never editable or removable. */
@@ -448,7 +455,7 @@ export function ProviderEnvironmentSection(props: {
   const publishRows = (nextRows: ReadonlyArray<EnvironmentDraftRow>) => {
     const published: ProviderInstanceEnvironmentVariable[] = [];
     for (const row of nextRows) {
-      if (environmentRowBlocksPublish(row)) return;
+      if (environmentRowBlocksPublish(row, props.dedicatedNames)) return;
       const name = row.name.trim();
       if (!ENVIRONMENT_VARIABLE_NAME_PATTERN.test(name)) continue;
       const { id: _id, ...rest } = row;
@@ -537,7 +544,8 @@ export function ProviderEnvironmentSection(props: {
                 spellCheck={false}
                 aria-label={gt`Environment variable name ${{ number: index + 1 }}`}
                 aria-invalid={
-                  (variable.valueRedacted !== true && environmentRowBlocksPublish(variable)) ||
+                  (variable.valueRedacted !== true &&
+                    environmentRowBlocksPublish(variable, props.dedicatedNames)) ||
                   undefined
                 }
               />
@@ -1023,8 +1031,63 @@ export function ProviderInstanceCard({
         : (rest as ProviderInstanceConfig),
     );
   };
-  const environmentFields = driverOption?.environmentFields ?? [];
+  const preparations = driverOption?.preparations ?? [];
+  const markers =
+    instance.environment?.filter(({ name }) => name === PROVIDER_PREPARATION_ENV) ?? [];
+  const marker = markers[0];
+  const selectedId =
+    markers.length === 1 &&
+    marker &&
+    !marker.sensitive &&
+    !marker.valueRedacted &&
+    typeof marker.value === "string"
+      ? marker.value
+      : undefined;
+  const choices = preparations.flatMap((option) =>
+    option.presets === undefined
+      ? [{ option, value: option.pluginId, label: option.label }]
+      : option.presets.map(({ id, label }) => ({
+          option,
+          value: option.pluginId + "#" + id,
+          label: option.label + " · " + label,
+        })),
+  );
+  const choice = choices.find(({ value }) => value === selectedId);
+  const preparation = choice?.option;
+  const catalog = liveProvider?.preparationCatalog;
+  const empty = preparations.find((option) => option.presets?.length === 0);
+  const catalogMessage =
+    preparation && enabled && !unavailable && catalog && catalog.selection === selectedId
+      ? gt`Endpoint ${{ number: catalog.endpoint }} · Startup catalog (${{ count: catalog.modelCount }})`
+      : undefined;
+  const showPreparation = preparations.length > 0 || marker !== undefined;
+  const preparationLabel = gt`Provider preparation`;
+  const off = gt`Off`;
+  const missing = marker !== undefined && !preparation;
+  const selectPreparation = (pluginId: string | null) => {
+    if (pluginId === null || pluginId === "unavailable") return;
+    const others = providerEnvironmentWithoutNames(
+      instance.environment,
+      new Set([PROVIDER_PREPARATION_ENV]),
+    );
+    updateEnvironment(
+      pluginId === ""
+        ? others
+        : [...others, { name: PROVIDER_PREPARATION_ENV, value: pluginId, sensitive: false }],
+    );
+  };
+  const environmentFields = [
+    ...(driverOption?.environmentFields ?? []),
+    ...(preparation?.environmentFields ?? []).filter(
+      (field) =>
+        !instance.environment?.some(
+          (variable) =>
+            variable.name === field.name && (variable.sensitive || variable.valueRedacted),
+        ),
+    ),
+  ];
   const environmentFieldNames = new Set(environmentFields.map((field) => field.name));
+  environmentFieldNames.add(PROVIDER_PREPARATION_ENV);
   const genericEnvironment = providerEnvironmentWithoutNames(
     instance.environment,
     environmentFieldNames,
@@ -1466,15 +1529,58 @@ export function ProviderInstanceCard({
         ) : null}
       </SettingsSection>
 
-      {setup || environmentFields.length > 0 ? (
+      {setup || showPreparation || environmentFields.length > 0 ? (
         <SettingsSection title={gt`Setup`}>
           {setup}
-          {environmentFields.length > 0 ? (
+          {showPreparation || environmentFields.length > 0 ? (
             <div
               inert={readOnly}
               aria-disabled={readOnly || undefined}
               className={readOnly ? "opacity-50 select-none" : undefined}
             >
+              {showPreparation ? (
+                <SettingsRow
+                  title={preparationLabel}
+                  description={
+                    missing
+                      ? selectedId
+                      : preparation
+                        ? preparation.description
+                        : empty?.emptyDescription
+                  }
+                  status={catalogMessage}
+                  managed={
+                    instanceLocks?.wholeEnvironment ||
+                    instanceLocks?.environmentNames.has(PROVIDER_PREPARATION_ENV)
+                      ? instanceLocks.reason
+                      : undefined
+                  }
+                  control={
+                    <Select
+                      disabled={!marker && choices.length === 0}
+                      value={missing ? "unavailable" : (selectedId ?? "")}
+                      onValueChange={selectPreparation}
+                    >
+                      <SelectTrigger size="sm" aria-label={preparationLabel}>
+                        <SelectValue>
+                          {missing ? gt`Unavailable` : (choice?.label ?? off)}
+                        </SelectValue>
+                      </SelectTrigger>
+                      <SelectPopup alignItemWithTrigger={false}>
+                        <SelectItem value="">{off}</SelectItem>
+                        {missing ? (
+                          <SelectItem value="unavailable" disabled>{gt`Unavailable`}</SelectItem>
+                        ) : null}
+                        {choices.map(({ value, label }) => (
+                          <SelectItem key={value} value={value}>
+                            {label}
+                          </SelectItem>
+                        ))}
+                      </SelectPopup>
+                    </Select>
+                  }
+                />
+              ) : null}
               {environmentFields.map((field) => (
                 <ProviderEnvironmentFieldRow
                   key={field.name}
@@ -1537,6 +1643,7 @@ export function ProviderInstanceCard({
         <div className={instanceLocks?.wholeEnvironment ? "opacity-50" : undefined}>
           <ProviderEnvironmentSection
             environment={genericEnvironment}
+            dedicatedNames={environmentFieldNames}
             onChange={updateGenericEnvironment}
             secretSources={secretSources}
             environmentId={environmentId}

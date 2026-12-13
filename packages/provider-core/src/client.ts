@@ -1,4 +1,4 @@
-import type { ProviderDriverKind } from "@t3tools/contracts";
+import type { ProviderDriverKind, ProviderPreparationPresets } from "@t3tools/contracts";
 import type * as Schema from "effect/Schema";
 
 export type ProviderSettingsSchema = {
@@ -11,6 +11,17 @@ export interface ProviderEnvironmentField {
   readonly description?: string;
   readonly placeholder?: string;
   readonly sensitive?: boolean;
+}
+
+export const PROVIDER_PREPARATION_ENV = "T3CODE_PROVIDER_PREPARATION";
+
+export interface ProviderPreparationOption {
+  readonly presets?: ProviderPreparationPresets;
+  readonly emptyDescription?: string;
+  readonly pluginId: string;
+  readonly label: string;
+  readonly description?: string;
+  readonly environmentFields?: ReadonlyArray<ProviderEnvironmentField>;
 }
 
 export interface ProviderIcon {
@@ -40,6 +51,7 @@ export interface ProviderClientDefinition {
   readonly modelFamilies?: ReadonlyArray<string>;
   readonly settingsSchema: ProviderSettingsSchema;
   readonly environmentFields?: ReadonlyArray<ProviderEnvironmentField>;
+  readonly preparations?: ReadonlyArray<ProviderPreparationOption>;
   readonly hasDefaultInstance?: boolean;
   readonly badgeLabel?: string;
   /** `false` lists the provider under Add provider's "Show more" instead of up front. */

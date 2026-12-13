@@ -8,7 +8,10 @@ import {
 import { useEnvironmentScope, readEnvironmentScope } from "../../state/session";
 import { RegistryContext, useAtomValue } from "@effect/atom-react";
 import { connectionErrorText, connectionStatusTitle } from "@t3tools/client-runtime/connection";
-import { providerPluginUnavailableReason } from "@t3tools/client-runtime/provider-plugins";
+import {
+  getProviderPluginClients,
+  providerPluginUnavailableReason,
+} from "@t3tools/client-runtime/provider-plugins";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import {
   errorDisplayMessage,
@@ -1352,7 +1355,32 @@ function ProviderInstanceRow({
       ? allProjects.filter((project) => project.environmentId === environmentId)
       : undefined;
   const instance = explicitInstance ?? { driver };
-  const driverOption = pluginUnavailable === undefined ? providerClients.get(driver) : undefined;
+  const client = pluginUnavailable === undefined ? providerClients.get(driver) : undefined;
+  const driverOption = client?.preparations
+    ? {
+        ...client,
+        preparations: client.preparations.flatMap((option) => {
+          const local = getProviderPluginClients().find(
+            (plugin) => plugin.pluginId === option.pluginId,
+          );
+          const remote = serverConfig?.providerPlugins?.find(
+            (plugin) => plugin.pluginId === option.pluginId,
+          );
+          if (
+            !local?.available ||
+            !remote?.available ||
+            local.releaseId !== remote.releaseId ||
+            local.hostApiVersion !== remote.hostApiVersion
+          )
+            return [];
+          const presets = remote.preparationPresets?.find((row) =>
+            row.driverKinds.includes(driver),
+          );
+          if (presets) return [{ ...option, presets: presets.choices }];
+          return [option];
+        }),
+      }
+    : client;
   const updateCandidate =
     liveProvider !== undefined &&
     (isProviderSettingsUpdateCandidate(liveProvider) ||

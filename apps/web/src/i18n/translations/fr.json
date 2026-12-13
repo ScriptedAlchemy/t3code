@@ -23481,5 +23481,13 @@
   "163a08d07bb2ce3e": "This extension page is unavailable.",
   "a2c460d09df7da77": "Disposition de la revue",
   "508d9feaeaa56f5a": "La préparation du message a changé avant l’envoi. Vérifiez le brouillon et renvoyez-le.",
-  "fde8da6de897b3e0": "Une extension de l’éditeur n’a pas pu préparer ce message."
+  "fde8da6de897b3e0": "Une extension de l’éditeur n’a pas pu préparer ce message.",
+  "f6b7991d8ed034de": [
+    "Point de terminaison ",
+    ["number"],
+    " · Catalogue au démarrage (",
+    ["count"],
+    ")"
+  ],
+  "c9a9af377eff09bf": "Préparation du fournisseur"
 }

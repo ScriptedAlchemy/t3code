@@ -23445,5 +23445,7 @@
   "163a08d07bb2ce3e": "This extension page is unavailable.",
   "a2c460d09df7da77": "Review-Layout",
   "508d9feaeaa56f5a": "Die Nachricht wurde vor dem Senden geändert. Prüfe den Entwurf und sende ihn erneut.",
-  "fde8da6de897b3e0": "Eine Editor-Erweiterung konnte diese Nachricht nicht vorbereiten."
+  "fde8da6de897b3e0": "Eine Editor-Erweiterung konnte diese Nachricht nicht vorbereiten.",
+  "f6b7991d8ed034de": ["Endpunkt ", ["number"], " · Startkatalog (", ["count"], ")"],
+  "c9a9af377eff09bf": "Anbietervorbereitung"
 }

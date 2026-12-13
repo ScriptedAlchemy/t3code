@@ -4,14 +4,21 @@ import {
   initializeProviderPluginClients,
 } from "@t3tools/client-runtime/provider-plugins";
 import {
+  initializeProviderClients,
+  providerClients,
+} from "@t3tools/client-runtime/provider-clients";
+import {
   DEFAULT_UNIFIED_SETTINGS,
   EnvironmentId,
   ProviderDriverKind,
   ProviderInstanceId,
+  type ProviderInstanceEnvironment,
   type ProviderAuthState,
   type ServerProvider,
+  type ServerProviderPlugin,
   type UnifiedSettings,
 } from "@t3tools/contracts";
+import { PROVIDER_PREPARATION_ENV } from "@t3tools/provider-core/client";
 import { AsyncResult, type Atom } from "effect/reactivity";
 import type { ReactNode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -22,6 +29,7 @@ import { act, render } from "../../../test/render";
 
 const state = vi.hoisted(() => ({
   providers: null as unknown as Atom.Writable<ReadonlyArray<ServerProvider>>,
+  config: null as unknown as Atom.Writable<unknown>,
   providerAuthQuery: null as unknown,
   providerAuth: null as ProviderAuthState | null,
   settings: null as unknown as UnifiedSettings,
@@ -47,7 +55,8 @@ vi.mock(import("../../state/server"), async (original) => {
   const { Atom } = await import("effect/reactivity");
   const providers = Atom.make<ReadonlyArray<ServerProvider>>([]).pipe(Atom.keepAlive);
   state.providers = providers;
-  const config = Atom.make(null);
+  const config = Atom.make<unknown>(null).pipe(Atom.keepAlive);
+  state.config = config;
   const providerAuth = Atom.make(null);
   state.providerAuthQuery = providerAuth;
   const commandLabels = {
@@ -249,6 +258,7 @@ async function setup() {
   state.updateProvider.mockReset().mockResolvedValue(AsyncResult.success(undefined));
   state.uninstall.mockReset().mockResolvedValue(AsyncResult.success({}));
   state.acceptUrlAuth.mockReset().mockResolvedValue(AsyncResult.success({ accepted: true }));
+  await act(async () => appAtomRegistry.set(state.config, null));
   await setProviders([]);
 }
 
@@ -541,4 +551,155 @@ describe("EnvironmentProviderSettings instance removal", () => {
       )
       .toBe(concurrentCheckedAt);
   });
+});
+
+describe("provider preparation opt-in", () => {
+  const plugin: ServerProviderPlugin = {
+    pluginId: "synthetic/preparation",
+    releaseId: "preparation-v1",
+    hostApiVersion: "1",
+    driverKinds: [],
+    available: true,
+  };
+  const marker = { name: PROVIDER_PREPARATION_ENV, value: plugin.pluginId, sensitive: false };
+  const extra = { name: "KEEP_ME", value: "unrelated", sensitive: false };
+  const target = { name: "PREP_TARGET", value: "existing-target", sensitive: false };
+  const option = {
+    pluginId: plugin.pluginId,
+    label: "Synthetic preparation",
+    environmentFields: [{ name: target.name, label: "Preparation target", sensitive: false }],
+  };
+
+  async function prepare(environment: ProviderInstanceEnvironment, remote = plugin) {
+    await setup();
+    const account = provider();
+    await setProviders([account]);
+    state.settings = {
+      ...DEFAULT_UNIFIED_SETTINGS,
+      providerInstances: { [codexId]: { driver: account.driver, environment } },
+    };
+    await act(async () =>
+      appAtomRegistry.set(state.config, {
+        environment: { capabilities: { projectProviderInstanceOverrides: false } },
+        providerPlugins: [remote],
+      }),
+    );
+    const original = providerClients.definitions;
+    const plugins = getProviderPluginClients();
+    initializeProviderClients(
+      original.map((client) =>
+        client.driverKind === account.driver ? { ...client, preparations: [option] } : client,
+      ),
+      [plugin],
+    );
+    return {
+      [Symbol.dispose]() {
+        initializeProviderClients(original, plugins);
+      },
+    };
+  }
+
+  const selector = () => page.getByRole("combobox", { name: "Provider preparation" });
+  const field = () => page.getByRole("textbox", { name: "Preparation target" });
+
+  function expectEnvironment(environment: ProviderInstanceEnvironment) {
+    expect(state.mutateProviderInstance).toHaveBeenLastCalledWith(
+      {
+        operation: "upsert",
+        instanceId: codexId,
+        instance: expect.objectContaining({ environment }),
+      },
+      {},
+    );
+  }
+
+  it("saves one preset marker and reports only that selection's startup catalog", async () => {
+    using _clients = await prepare([extra], {
+      ...plugin,
+      preparationPresets: [
+        {
+          driverKinds: [provider().driver],
+          choices: [
+            { id: "office", label: "Office" },
+            { id: "backup", label: "Backup" },
+          ],
+        },
+      ],
+    });
+    await using screen = await render(panel({ targetInstanceId: codexId }));
+    await selector().click();
+    await page.getByRole("option", { name: "Synthetic preparation · Backup" }).click();
+    const selection = plugin.pluginId + "#backup";
+    expectEnvironment([extra, { ...marker, value: selection }]);
+    expect(state.mutateProviderInstance).toHaveBeenCalledTimes(1);
+    const saved = state.mutateProviderInstance.mock.lastCall![0].instance;
+    state.settings = { ...state.settings, providerInstances: { [codexId]: saved } };
+    await setProviders([
+      {
+        ...provider(),
+        preparationCatalog: { selection: plugin.pluginId + "#office", endpoint: 1, modelCount: 8 },
+      },
+    ]);
+    await screen.rerender(panel({ targetInstanceId: codexId }));
+    await expect.element(selector()).toHaveTextContent("Synthetic preparation · Backup");
+    await expect.element(screen.getByText(/Startup catalog/)).not.toBeInTheDocument();
+    await setProviders([
+      { ...provider(), preparationCatalog: { selection, endpoint: 2, modelCount: 3 } },
+    ]);
+    await expect.element(screen.getByText(/Endpoint 2 · Startup catalog \(3\)/)).toBeVisible();
+  });
+
+  it("starts off and writes a non-sensitive marker only on selection", async () => {
+    using _clients = await prepare([extra]);
+    await using screen = await render(panel({ targetInstanceId: codexId }));
+    await expect.element(selector()).toHaveTextContent("Off");
+    await expect.element(field()).not.toBeInTheDocument();
+    expect(state.mutateProviderInstance).not.toHaveBeenCalled();
+    await selector().click();
+    await page.getByRole("option", { name: option.label }).click();
+    expectEnvironment([extra, marker]);
+
+    const saved = state.mutateProviderInstance.mock.lastCall![0].instance;
+    state.settings = { ...state.settings, providerInstances: { [codexId]: saved } };
+    await screen.rerender(panel({ targetInstanceId: codexId }));
+    await expect.element(field()).toBeVisible();
+  });
+
+  it("edits a selected field without changing the marker or other environment entries", async () => {
+    using _clients = await prepare([extra, marker, target]);
+    await using _screen = await render(panel({ targetInstanceId: codexId }));
+    await expect.element(selector()).toHaveTextContent(option.label);
+    await expect.element(field()).toHaveValue(target.value);
+    await userEvent.fill(field(), "edited-target");
+    await userEvent.tab();
+    expectEnvironment([extra, marker, { ...target, value: "edited-target" }]);
+  });
+
+  it("shows the saved ID and allows replacing a missing plugin", async () => {
+    const missing = { ...marker, value: "synthetic/missing" };
+    using _clients = await prepare([extra, missing, target]);
+    await using screen = await render(panel({ targetInstanceId: codexId }));
+    await expect.element(selector()).toHaveTextContent("Unavailable");
+    await expect.element(screen.getByText(missing.value, { exact: false })).toBeVisible();
+    expect(state.mutateProviderInstance).not.toHaveBeenCalled();
+    await selector().click();
+    await page.getByRole("option", { name: option.label }).click();
+    expectEnvironment([extra, target, marker]);
+  });
+
+  it.each(["matching", "different"])(
+    "can turn off a saved preparation with a %s server release",
+    async (release) => {
+      const remote = release === "matching" ? plugin : { ...plugin, releaseId: "older" };
+      using _clients = await prepare([extra, marker, target], remote);
+      await using _screen = await render(panel({ targetInstanceId: codexId }));
+      await expect
+        .element(selector())
+        .toHaveTextContent(release === "matching" ? option.label : "Unavailable");
+      expect(state.mutateProviderInstance).not.toHaveBeenCalled();
+      await selector().click();
+      await page.getByRole("option", { name: "Off", exact: true }).click();
+      expectEnvironment([extra, target]);
+    },
+  );
 });
