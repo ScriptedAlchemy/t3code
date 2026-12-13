@@ -59,6 +59,7 @@ interface Session {
   readonly registration: Registration;
   readonly cancelled: Deferred.Deferred<void>;
   frame: Frame | undefined;
+  agentFrame: Frame | undefined;
   capturedAt: number;
   input:
     | { readonly mediaId: string; readonly receipt: string; readonly capturedAt: number }
@@ -150,9 +151,13 @@ const make = Effect.gen(function* () {
     SubscriptionRef.set(snapshots, {
       sessions: [...sessions.values()].map((session) => session.snapshot),
     });
-  const clearFrame = (session: Session) => {
-    mediaBytes -= session.frame?.bytes.byteLength ?? 0;
+  const retainedBytes = (session: Session) =>
+    (session.frame?.bytes.byteLength ?? 0) +
+    (session.agentFrame === session.frame ? 0 : (session.agentFrame?.bytes.byteLength ?? 0));
+  const clearFrames = (session: Session) => {
+    mediaBytes -= retainedBytes(session);
     session.frame = undefined;
+    session.agentFrame = undefined;
   };
   const current = (session: Session) =>
     session.snapshot.status === "active" &&
@@ -204,7 +209,7 @@ const make = Effect.gen(function* () {
     session: Session,
     status: "ended" | "unavailable",
   ) {
-    clearFrame(session);
+    clearFrames(session);
     session.input = undefined;
     session.snapshot = Object.freeze({ ...session.snapshot, status, observation: null });
     const pending = session.pending;
@@ -278,12 +283,17 @@ const make = Effect.gen(function* () {
               purpose,
               ...(operationId === undefined ? {} : { operationId }),
             });
+            // Viewer polling must not replace an agent observation awaiting its tool response.
+            const agentFrame = purpose === "viewer" ? session.agentFrame : undefined;
             if (
-              mediaBytes - (session.frame?.bytes.byteLength ?? 0) + captured.bytes.byteLength >
+              mediaBytes -
+                retainedBytes(session) +
+                captured.bytes.byteLength +
+                (agentFrame?.bytes.byteLength ?? 0) >
               MAX_MEDIA_BYTES
             )
               return yield* new PluginPreviewError({ code: "limit" });
-            clearFrame(session);
+            clearFrames(session);
             const image = Object.freeze({
               ...captured,
               bytes: new Uint8Array(captured.bytes),
@@ -304,7 +314,8 @@ const make = Effect.gen(function* () {
               image,
             };
             session.frame = frame;
-            mediaBytes += frame.bytes.byteLength;
+            session.agentFrame = purpose === "agent" ? frame : agentFrame;
+            mediaBytes += retainedBytes(session);
             session.capturedAt = clock.currentTimeMillisUnsafe();
             if (purpose === "agent") {
               session.input =
@@ -447,7 +458,7 @@ const make = Effect.gen(function* () {
               (session) => session.snapshot.status !== "active",
             );
             if (old === undefined) return yield* new PluginPreviewError({ code: "limit" });
-            clearFrame(old);
+            clearFrames(old);
             sessions.delete(old.snapshot.sessionId);
           }
           const snapshot: PluginPreviewSession = Object.freeze({
@@ -467,6 +478,7 @@ const make = Effect.gen(function* () {
             registration,
             cancelled: Deferred.makeUnsafe<void>(),
             frame: undefined,
+            agentFrame: undefined,
             capturedAt: 0,
             input: undefined,
             clicking: false,
@@ -501,7 +513,7 @@ const make = Effect.gen(function* () {
       (session) => session.snapshot.scope.threadId === threadId,
     );
     for (const session of affected) {
-      clearFrame(session);
+      clearFrames(session);
       session.input = undefined;
       session.snapshot = Object.freeze({ ...session.snapshot, status: "ended", observation: null });
       if (deleted) sessions.delete(session.snapshot.sessionId);
@@ -565,7 +577,7 @@ const make = Effect.gen(function* () {
         return yield* new PluginPreviewError({ code: "unavailable" });
       const receipt = observation.receipt;
       // Claim synchronously before yielding to adapter code. Reconnects and retries cannot reuse the frame.
-      clearFrame(session);
+      clearFrames(session);
       session.input = undefined;
       session.clicking = true;
       return yield* Effect.raceFirst(
@@ -598,7 +610,7 @@ const make = Effect.gen(function* () {
     }),
     agentFrame: Effect.fn("FeaturePreviews.agentFrame")(function* (input, principal) {
       const session = yield* lookup(input.session, principal, AuthOrchestrationReadScope);
-      const frame = session.frame;
+      const frame = session.agentFrame;
       if (
         !current(session) ||
         session.registration.pluginId !== input.pluginId ||

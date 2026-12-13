@@ -348,12 +348,29 @@ describe("shared feature preview sessions", () => {
         const refreshed = yield* f.registry.frame(f.input, reader);
         expect(refreshed.observation).toMatchObject({ purpose: "viewer" });
         expect(refreshed.observation.mediaId).not.toBe(observation.mediaId);
+        const readAgentFrame = (mediaId: string) =>
+          f.registry.agentFrame(
+            {
+              session: f.input,
+              pluginId: "fixture",
+              generation: "generation",
+              requestId: "op",
+              mediaId,
+            },
+            reader,
+          );
+        const delivered = yield* readAgentFrame(observation.mediaId);
+        expect(delivered.observation).toEqual(observation);
+        expect(delivered.bytes).toEqual(captured.bytes);
         expect(
           (yield* Effect.flip(f.registry.click(click(refreshed.observation.mediaId), authorized)))
             .code,
         ).toBe("unavailable");
         expect((yield* Effect.flip(f.registry.click(request, operator))).code).toBe("forbidden");
         yield* f.registry.click(request, authorized);
+        expect((yield* Effect.flip(readAgentFrame(observation.mediaId))).code).toBe(
+          "invalid-scope",
+        );
         expect((yield* Effect.flip(f.registry.click(request, authorized))).code).toBe(
           "unavailable",
         );
@@ -368,6 +385,9 @@ describe("shared feature preview sessions", () => {
         ).toBe("unavailable");
         const replaced = yield* f.bound.observe(f.handle);
         const replacement = yield* f.bound.observe(f.handle);
+        expect((yield* Effect.flip(readAgentFrame(replaced.observation.mediaId))).code).toBe(
+          "invalid-scope",
+        );
         expect(
           (yield* Effect.flip(f.registry.click(click(replaced.observation.mediaId), authorized)))
             .code,
@@ -938,6 +958,39 @@ describe("shared feature preview sessions", () => {
           expect((yield* snapshot(f.registry)).sessions[0]?.observation).toBeNull();
         }
       }).pipe(Effect.provide(layer()), Effect.scoped),
+  );
+  it.effect("counts retained agent and viewer images against the shared media budget", () =>
+    Effect.gen(function* () {
+      const bytes = new Uint8Array(PLUGIN_PREVIEW_MAX_FRAME_BYTES);
+      bytes.set(png);
+      const f = yield* start(() => Effect.succeed({ ...captured, bytes }));
+      for (let index = 0; index < 8; index++) {
+        const handle =
+          index === 0
+            ? f.handle
+            : yield* f.bound.open("screen", { ...target, targetId: `screen-${index}` });
+        yield* f.bound.observe(handle);
+        yield* TestClock.adjust(1_001);
+        yield* f.registry.frame({ ...f.input, ...handle }, reader);
+      }
+      const next = yield* f.bound.open("screen", { ...target, targetId: "next" });
+      expect((yield* Effect.flip(f.bound.observe(next))).code).toBe("limit");
+      yield* f.bound.end(f.handle);
+      yield* f.bound.observe(next);
+      yield* TestClock.adjust(1_001);
+      yield* f.registry.frame({ ...f.input, ...next }, reader);
+      const blocked = yield* f.bound.open("screen", { ...target, targetId: "blocked" });
+      expect((yield* Effect.flip(f.bound.observe(blocked))).code).toBe("limit");
+      yield* f.registry.stopThread(threadId);
+      const fresh = yield* f.registry.bind({
+        pluginId: "fixture",
+        generation: "generation",
+        scope,
+        operationId: "fresh",
+      });
+      const reopened = yield* fresh.open("screen", target);
+      expect((yield* fresh.observe(reopened)).observation.purpose).toBe("agent");
+    }).pipe(Effect.provide(layer()), Effect.scoped),
   );
   it.effect("bounds a stalled adapter capture and allows a later retry", () =>
     Effect.gen(function* () {
