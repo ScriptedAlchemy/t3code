@@ -1,3 +1,4 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as FileSystem from "effect/FileSystem";
@@ -33,6 +34,7 @@ import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
+import * as ServerConfig from "../config.ts";
 import * as EffectOutbox from "../orchestration-v2/EffectOutbox.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -673,6 +675,7 @@ it.effect(
         skills: [],
       };
       let snapshot = ready;
+      let nextSnapshot: ServerProvider | undefined;
       let calls = 0;
       const started = yield* Deferred.make<void>();
       let directory = "";
@@ -683,7 +686,13 @@ it.effect(
         enabled: true,
         displayName: undefined,
         continuationIdentity: { driverKind: driver, continuationKey: account },
-        snapshot: { getSnapshot: Effect.sync(() => snapshot) } as ProviderInstance["snapshot"],
+        snapshot: {
+          getSnapshot: Effect.sync(() => {
+            const seen = snapshot;
+            if (nextSnapshot) [snapshot, nextSnapshot] = [nextSnapshot, undefined];
+            return seen;
+          }),
+        } as ProviderInstance["snapshot"],
         orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
         textGeneration: {
           ...TextGenerationOperations.fromRunner("unused", () => Effect.die("Naming fallback")),
@@ -704,6 +713,7 @@ it.effect(
             }),
         },
       };
+      let live = instance;
       const services = (enabled: boolean) =>
         GenerationPort.layer.pipe(
           Layer.provide(
@@ -715,8 +725,8 @@ it.effect(
                 Layer.provide(
                   Layer.mergeAll(
                     Layer.mock(Registry.ProviderInstanceRegistry)({
-                      listInstances: Effect.succeed([instance]),
-                      getInstance: (id) => Effect.succeed(id === account ? instance : undefined),
+                      listInstances: Effect.sync(() => [live]),
+                      getInstance: (id) => Effect.sync(() => (id === account ? live : undefined)),
                     }),
                     ServerSettings.layerTest({
                       providerInstances: { [account]: { driver, enabled: true, config: {} } },
@@ -732,16 +742,26 @@ it.effect(
         );
       const claim = yield* claimTask();
       const { prompt, modelSelection, output } = request;
-      const input = { prompt, modelSelection, output };
       const bind = Effect.gen(function* () {
         const port = yield* GenerationPort.GenerationPort;
         const service = yield* port.forTask({ claim, isCurrent: () => current });
         return service.provider!;
       });
+      const provider = yield* bind.pipe(Effect.provide(services(true)));
+      const [choice] = yield* provider.models;
+      assert.deepInclude(choice, modelSelection);
+      assert.isNotEmpty(choice!.revision);
+      const secondLayer = yield* bind.pipe(Effect.provide(services(true)));
+      assert.deepStrictEqual(yield* secondLayer.models, [choice!]);
+      const input = { prompt, modelSelection: choice!, output };
+      const code = (selection: typeof choice) =>
+        provider.generate({ ...input, modelSelection: selection! }).pipe(
+          Effect.flip,
+          Effect.map((error) => error.code),
+        );
       const disabled = yield* bind.pipe(Effect.provide(services(false)));
       assert.deepStrictEqual(yield* disabled.models, []);
       assert.equal((yield* disabled.generate(input).pipe(Effect.flip)).code, "unsupported");
-      const provider = yield* bind.pipe(Effect.provide(services(true)));
       for (const change of [
         { enabled: false },
         { installed: false },
@@ -760,17 +780,40 @@ it.effect(
       ] as const) {
         snapshot = { ...ready, ...change };
         assert.deepStrictEqual(yield* provider.models, []);
-        assert.equal((yield* provider.generate(input).pipe(Effect.flip)).code, "unsupported");
+        assert.equal(yield* code(choice), "unsupported");
       }
       snapshot = ready;
-      assert.deepStrictEqual(yield* provider.models, [modelSelection]);
+      assert.deepStrictEqual(yield* provider.models, [choice!]);
+      assert.equal(yield* code({ ...choice!, model: "other" }), "unsupported");
       assert.equal(
-        (yield* provider
-          .generate({ ...input, modelSelection: { ...modelSelection, model: "other" } })
-          .pipe(Effect.flip)).code,
+        (yield* provider.generate({ ...request, modelSelection: choice! }).pipe(Effect.flip)).code,
         "unsupported",
       );
-      assert.equal((yield* provider.generate(request).pipe(Effect.flip)).code, "unsupported");
+      assert.equal(yield* code(modelSelection as unknown as typeof choice), "stale");
+      assert.equal(yield* code({ ...choice!, revision: "forged" }), "stale");
+      const withAuth = (auth: ServerProvider["auth"]) =>
+        Effect.gen(function* () {
+          snapshot = { ...ready, auth };
+          const [listed] = yield* provider.models;
+          snapshot = ready;
+          return listed!;
+        });
+      const first = yield* withAuth({ status: "authenticated", email: "first@example.test" });
+      const second = yield* withAuth({ status: "authenticated", email: "second@example.test" });
+      assert.notEqual(first.revision, second.revision);
+      assert.equal(yield* code(first), "stale");
+      const typed = yield* withAuth({ status: "authenticated", type: "apiKey" });
+      assert.notEqual(typed.revision, choice!.revision);
+      live = { ...instance };
+      const [replaced] = yield* provider.models;
+      assert.deepInclude(replaced, modelSelection);
+      assert.notEqual(replaced!.revision, choice!.revision);
+      assert.equal(yield* code(choice), "stale");
+      live = instance;
+      nextSnapshot = { ...ready, auth: { status: "authenticated", email: "late@example.test" } };
+      assert.equal(yield* code(choice), "stale");
+      snapshot = ready;
+      assert.deepStrictEqual(yield* provider.models, [choice!]);
       assert.equal(calls, 0);
       assert.deepStrictEqual(yield* provider.generate(input), { score: 93 });
       assert.isFalse(yield* fs.exists(directory));
@@ -785,5 +828,24 @@ it.effect(
       assert.equal((yield* provider.generate(input).pipe(Effect.flip)).code, "unavailable");
       assert.equal((yield* provider.models.pipe(Effect.flip)).code, "unavailable");
       assert.equal(calls, 4);
-    }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerOutbox, NodeServices.layer))),
+
+      current = true;
+      snapshot = { ...ready, auth: { status: "authenticated", email: "first@example.test" } };
+      live = { ...instance };
+      const restarted = yield* bind.pipe(Effect.provide(services(true)));
+      assert.deepStrictEqual(yield* restarted.models, [first]);
+      snapshot = ready;
+      const [rebuilt] = yield* restarted.models;
+      assert.deepInclude(rebuilt, modelSelection);
+      assert.notEqual(rebuilt!.revision, choice!.revision);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(
+        Layer.mergeAll(
+          layerOutbox,
+          NodeCrypto.layer,
+          ServerConfig.layerTest(process.cwd(), { prefix: "t3-feature-providers-test-" }),
+        ).pipe(Layer.provideMerge(NodeServices.layer)),
+      ),
+    ),
 );

@@ -144,7 +144,7 @@ const make = Effect.gen(function* () {
 
       const dispatch = Effect.fn("GenerationPort.dispatch")(function* <Output>(
         request: FeatureGenerationRequest<Output>,
-        route: "provider" | "generator",
+        route: { readonly revision: unknown } | "generator",
       ) {
         const input = yield* decodeRequest(request).pipe(
           Effect.mapError(
@@ -190,7 +190,7 @@ const make = Effect.gen(function* () {
         });
         const execution = Effect.gen(function* () {
           yield* assertCurrent();
-          if (route === "provider") {
+          if (route !== "generator") {
             if (Option.isNone(providers))
               return yield* new FeatureGenerationError({ code: "unsupported", retryable: false });
             const prompt = input.prompt + "\n\nReturn only JSON matching this schema:\n" + schema;
@@ -200,6 +200,7 @@ const make = Effect.gen(function* () {
               .generate({
                 projectId,
                 modelSelection: selection,
+                revision: typeof route.revision === "string" ? route.revision : undefined,
                 prompt,
                 outputSchema: Schema.toEncoded(output),
                 assertCurrent,
@@ -416,9 +417,14 @@ const make = Effect.gen(function* () {
                 return Effect.fail(
                   new FeatureGenerationError({ code: "unsupported", retryable: false }),
                 );
+              const { revision, ...modelSelection } = { ...request.modelSelection };
               return dispatch(
-                { ...request, policy: { tools: "none", history: "isolated", workspace: "none" } },
-                "provider",
+                {
+                  ...request,
+                  modelSelection,
+                  policy: { tools: "none", history: "isolated", workspace: "none" },
+                },
+                { revision },
               );
             },
           },

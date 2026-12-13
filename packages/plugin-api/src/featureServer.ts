@@ -2,7 +2,6 @@ import {
   PluginOperationDeclaration,
   PluginPreviewError,
   type PluginOperationScope,
-  type ModelSelection,
   type PluginOperationJson,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -13,6 +12,7 @@ import type * as Scope from "effect/Scope";
 
 import type { FeatureOperation, FeaturePluginIdentity } from "./feature.ts";
 import type { FeatureEvidence, FeatureEvidenceError } from "./featureEvidence.ts";
+import type { FeatureProviderSelection } from "./featureGeneration.ts";
 import {
   validateFeatureContextImplementation,
   type FeatureContextImplementation,
@@ -82,7 +82,7 @@ export class FeatureInvocation extends Context.Service<
     }) => Effect.Effect<typeof PluginOperationJson.Type, FeatureDomainReadError>;
     /** Project-enabled generation choices for a feature with generation tasks. No provider call. */
     readonly generationModels?: Effect.Effect<
-      ReadonlyArray<ModelSelection>,
+      ReadonlyArray<FeatureProviderSelection>,
       FeatureDomainReadError
     >;
     /** Runs a read on this activation's project worker, in the admitted thread's checkout. */
