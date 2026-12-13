@@ -13,6 +13,7 @@ import {
   type SettingsSecretSlot,
   withSettingsSecrets,
 } from "@t3tools/contracts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -29,6 +30,7 @@ import * as Stream from "effect/Stream";
 
 import * as SecretResolver from "@t3tools/secret-provider-core/server/SecretResolver";
 
+import { selectedPreparation } from "../plugins/providerPreparationSelection.ts";
 import { buildUnavailableProviderSnapshot } from "./unavailableProviderSnapshot.ts";
 import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import type { AnyProviderDriver, ProviderInstance } from "@t3tools/provider-core/server/driver";
@@ -253,7 +255,11 @@ const isEntryEnabled = Effect.fn("ProviderInstanceRegistry.isEntryEnabled")(func
   entry: ProviderInstanceConfig,
 ) {
   const driver = driversById.get(entry.driver);
-  if (!driver) return false;
+  if (
+    !driver ||
+    selectedPreparation(driver, entry.environment, yield* HostProcess.Platform) === null
+  )
+    return false;
   const decoder = Schema.decodeUnknownEffect(driver.configSchema);
   const decoded = yield* decoder(entry.config ?? driver.defaultConfig()).pipe(Effect.option);
   return Option.isSome(decoded) && resolveEntryEnabled(entry, decoded.value);
@@ -287,7 +293,12 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
     deferSecrets,
     carriedSecrets,
   } = input;
-  const blocked = input.blockedReason(entry.driver);
+  const driver = driversById.get(entry.driver);
+  const blocked =
+    input.blockedReason(entry.driver) ??
+    (driver && selectedPreparation(driver, entry.environment, yield* HostProcess.Platform) === null
+      ? "The selected provider preparation is unavailable or incompatible."
+      : undefined);
   if (blocked !== undefined) {
     return {
       kind: "unavailable" as const,
@@ -300,7 +311,6 @@ const buildEntry = Effect.fn("ProviderInstanceRegistry.buildEntry")(function* <R
       }),
     };
   }
-  const driver = driversById.get(entry.driver);
   if (!driver) {
     return {
       kind: "unavailable" as const,

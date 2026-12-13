@@ -21,10 +21,16 @@ import * as Stream from "effect/Stream";
 
 import { providerSecretFieldsOf } from "../settingsSecrets.ts";
 import { canonicalJson } from "./DomainPlanner.ts";
+import {
+  availablePreparations,
+  preparationVariable,
+  selectedPreparation,
+} from "./providerPreparationSelection.ts";
 
 const Preparation = Schema.Struct({
   declaration: ProviderPreparationDeclaration,
   prepare: Schema.declare(Predicate.isFunction),
+  listPresets: Schema.optionalKey(Schema.declare(Predicate.isFunction)),
 });
 const decodePreparations = Schema.decodeUnknownSync(Schema.Array(Preparation));
 const equivalentDeclaration = Schema.toEquivalence(ProviderPreparationDeclaration);
@@ -45,6 +51,8 @@ export function validateProviderPreparations(input: unknown, release: ProviderPl
     if (
       declaration === undefined ||
       seen.has(declaration.localId) ||
+      (declaration.presets === true) !== (implementation.listPresets !== undefined) ||
+      (declaration.presets && !declaration.optIn) ||
       !equivalentDeclaration(declaration, implementation.declaration)
     )
       throw new Error("A provider plugin exported an undeclared preparation.");
@@ -54,6 +62,7 @@ export function validateProviderPreparations(input: unknown, release: ProviderPl
 
 export interface ProviderPreparationBinding<R> extends ProviderPluginIdentity {
   readonly declaration: ProviderPreparationDeclaration;
+  readonly presets?: ReadonlyArray<{ readonly id: string }>;
   readonly implementation: ProviderPreparationImplementation<R> | undefined;
 }
 
@@ -62,6 +71,7 @@ export interface PreparedProviderInputs {
   readonly get: (
     driverKind: ProviderDriverKind,
     instanceId: ProviderInstanceId,
+    selection?: { readonly pluginId: string | undefined },
   ) => ProviderDriverCreateInput<unknown> | undefined;
   readonly fingerprint: (
     driverKind: ProviderDriverKind,
@@ -72,24 +82,37 @@ export interface PreparedProviderInputs {
 export function createPreparedProviderInputs(driverKinds: ReadonlySet<ProviderDriverKind>) {
   const live = new Map<
     string,
-    { readonly input: ProviderDriverCreateInput<unknown>; readonly fingerprint: string }
+    {
+      readonly input: ProviderDriverCreateInput<unknown>;
+      readonly fingerprint: string;
+      readonly pluginId: string | undefined;
+    }
   >();
   const key = (driverKind: ProviderDriverKind, instanceId: ProviderInstanceId) =>
     JSON.stringify([driverKind, instanceId]);
   return {
     selected: (driverKind: ProviderDriverKind) => driverKinds.has(driverKind),
-    get: (driverKind: ProviderDriverKind, instanceId: ProviderInstanceId) =>
-      live.get(key(driverKind, instanceId))?.input,
+    get: (
+      driverKind: ProviderDriverKind,
+      instanceId: ProviderInstanceId,
+      selection?: { readonly pluginId: string | undefined },
+    ) => {
+      const entry = live.get(key(driverKind, instanceId));
+      return selection === undefined || entry?.pluginId === selection.pluginId
+        ? entry?.input
+        : undefined;
+    },
     fingerprint: (driverKind: ProviderDriverKind, instanceId: ProviderInstanceId) =>
       live.get(key(driverKind, instanceId))?.fingerprint,
     publish: (
       driverKind: ProviderDriverKind,
       input: ProviderDriverCreateInput<unknown>,
       fingerprint: string,
+      pluginId?: string,
     ) =>
       Effect.acquireRelease(
         Effect.sync(() => {
-          const entry = { input, fingerprint };
+          const entry = { input, fingerprint, pluginId };
           live.set(key(driverKind, input.instanceId), entry);
           return entry;
         }),
@@ -109,7 +132,7 @@ export function withProviderPreparations<R, UsageR>(
   bindings: ReadonlyArray<ProviderPreparationBinding<R>>,
   inputs?: ReturnType<typeof createPreparedProviderInputs>,
 ): AnyProviderDriver<R | Digest.Digest, UsageR> {
-  const selected = bindings
+  const candidates = bindings
     .filter(({ declaration }) => declaration.driverKinds.includes(driver.driverKind))
     .toSorted(
       (left, right) =>
@@ -117,15 +140,26 @@ export function withProviderPreparations<R, UsageR>(
         compareText(left.pluginId, right.pluginId) ||
         compareText(left.declaration.localId, right.declaration.localId),
     );
-  if (selected.length === 0) return driver;
+  if (candidates.length === 0) return driver;
+  const optIns = new Set(
+    candidates
+      .filter(
+        ({ declaration, implementation }) => declaration.optIn && implementation !== undefined,
+      )
+      .flatMap(({ pluginId, declaration, presets }) =>
+        declaration.presets ? (presets ?? []).map(({ id }) => `${pluginId}#${id}`) : [pluginId],
+      ),
+  );
   const secretFields = new Set(providerSecretFieldsOf(driver.configSchema));
   // Compile the independently supplied driver codec once, when the catalog is loaded.
   const decodeDriverConfig = Schema.decodeUnknownEffect(Schema.toType(driver.configSchema));
   const encodeDriverConfig = Schema.encodeEffect(driver.configSchema);
-  return {
+  const wrapped: AnyProviderDriver<R | Digest.Digest, UsageR> & {
+    readonly [availablePreparations]: ReadonlySet<string>;
+  } = {
     ...driver,
+    [availablePreparations]: optIns,
     create: Effect.fn("ProviderPreparation.create")(function* (input) {
-      if (!input.enabled) return yield* driver.create(input);
       const fail = (cause: unknown) =>
         new ProviderDriverError({
           driver: driver.driverKind,
@@ -133,12 +167,29 @@ export function withProviderPreparations<R, UsageR>(
           detail: "The selected provider preparation is unavailable or incompatible.",
           cause,
         });
+      const platform = yield* HostProcess.Platform;
+      const marker = selectedPreparation(wrapped, input.environment, platform);
+      if (marker === null) return yield* fail("Invalid provider preparation selection.");
+      const environmentName = (name: string) => (platform === "win32" ? name.toUpperCase() : name);
+      const cleanInput =
+        marker === undefined
+          ? input
+          : {
+              ...input,
+              environment: input.environment.filter(
+                ({ name }) => environmentName(name) !== preparationVariable,
+              ),
+            };
+      const [plugin, presetId] = marker?.split("#") ?? [];
+      const selected = candidates.filter(
+        ({ declaration, pluginId }) => !declaration.optIn || plugin === pluginId,
+      );
+      if (!input.enabled || selected.length === 0) return yield* driver.create(cleanInput);
       const prepared = yield* Effect.gen(function* () {
-        const windows = (yield* HostProcess.Platform) === "win32";
-        const environmentName = (name: string) => (windows ? name.toUpperCase() : name);
         let config = input.config;
-        let environment = input.environment;
+        let environment = cleanInput.environment;
         const identities: Array<ReadonlyArray<string>> = [];
+        let catalog: { endpoint: number; models: Set<string> } | undefined;
         for (const binding of selected) {
           const { declaration, implementation } = binding;
           const declaredEnvironment = new Set(declaration.environmentNames.map(environmentName));
@@ -159,12 +210,15 @@ export function withProviderPreparations<R, UsageR>(
           const patch = yield* implementation
             .prepare({
               driverKind: driver.driverKind,
+              ...(declaration.presets && presetId ? { presetId } : {}),
               instanceId: input.instanceId,
               config: structuredClone(visibleConfig),
               environment: environment
                 .filter(
                   (variable) =>
-                    !variable.sensitive && declaredEnvironment.has(environmentName(variable.name)),
+                    !variable.sensitive &&
+                    !variable.valueRedacted &&
+                    declaredEnvironment.has(environmentName(variable.name)),
                 )
                 .map(({ name, value }) => ({ name, value })),
             })
@@ -178,6 +232,7 @@ export function withProviderPreparations<R, UsageR>(
             ) ||
             patch.environment.some(
               (variable) =>
+                environmentName(variable.name) === preparationVariable ||
                 !declaredEnvironment.has(environmentName(variable.name)) ||
                 environment.some(
                   (existing) =>
@@ -189,6 +244,11 @@ export function withProviderPreparations<R, UsageR>(
               patch.environment.length
           )
             return yield* Effect.fail("Provider preparation exceeded its declared fields.");
+          if (patch.catalog) {
+            if (!declaration.optIn || catalog)
+              return yield* Effect.fail("Ambiguous prepared catalog.");
+            catalog = { endpoint: patch.catalog.endpoint, models: new Set(patch.catalog.models) };
+          }
           config = yield* decodeDriverConfig({ ...record, ...patch.config });
           const replacedNames = new Set(patch.environment.map(({ name }) => environmentName(name)));
           environment = [
@@ -208,11 +268,16 @@ export function withProviderPreparations<R, UsageR>(
           .digest(
             Digest.sha256,
             new TextEncoder().encode(
-              canonicalJson({ identities, config: encodedConfig, environment }),
+              canonicalJson({
+                identities,
+                config: encodedConfig,
+                environment,
+                ...(marker ? { marker } : {}),
+              }),
             ),
           )
           .pipe(Effect.map(Hex.encode));
-        return { input: { ...input, config, environment }, fingerprint };
+        return { input: { ...input, config, environment }, fingerprint, catalog };
       }).pipe(
         Effect.catchCause((cause) =>
           Cause.hasInterrupts(cause) ? Effect.interrupt : Effect.fail(fail(cause)),
@@ -220,12 +285,28 @@ export function withProviderPreparations<R, UsageR>(
       );
       const instance = yield* driver.create(prepared.input);
       if (inputs !== undefined)
-        yield* inputs.publish(driver.driverKind, prepared.input, prepared.fingerprint);
+        yield* inputs.publish(driver.driverKind, prepared.input, prepared.fingerprint, marker);
       const continuationKey = `${instance.continuationIdentity.continuationKey}:preparation:${prepared.fingerprint}`;
-      const restamp = <S extends ServerProvider>(snapshot: S): S => ({
-        ...snapshot,
-        continuation: { groupKey: continuationKey },
-      });
+      const restamp = <S extends ServerProvider>(snapshot: S): S => {
+        const { catalog } = prepared;
+        const models = catalog
+          ? snapshot.models.filter(({ slug }) => catalog.models.has(slug))
+          : snapshot.models;
+        return {
+          ...snapshot,
+          models,
+          ...(catalog && marker
+            ? {
+                preparationCatalog: {
+                  selection: marker,
+                  endpoint: catalog.endpoint,
+                  modelCount: models.length,
+                },
+              }
+            : {}),
+          continuation: { groupKey: continuationKey },
+        };
+      };
       const { snapshot, snapshotForCwd } = instance;
       return {
         ...instance,
@@ -245,4 +326,5 @@ export function withProviderPreparations<R, UsageR>(
       };
     }),
   };
+  return wrapped;
 }

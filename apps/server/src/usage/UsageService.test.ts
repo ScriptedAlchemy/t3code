@@ -487,6 +487,58 @@ describe("Codex usage history", () => {
 });
 
 describe("UsageService", () => {
+  it.effect("only scans marked accounts with the matching live preparation", () =>
+    Effect.gen(function* () {
+      const { home } = yield* setup;
+      yield* TestClock.setTime(CURSOR_NOW);
+      const driver = UsageFixture.UsageFixtureDriver;
+      const inputs = createPreparedProviderInputs(new Set());
+      const instanceId = ProviderInstanceId.make("marked");
+      const pluginId = "example/preparation";
+      const plain = { driver: driver.driverKind, config: driver.defaultConfig() };
+      const marker = { name: "T3CODE_PROVIDER_PREPARATION", value: pluginId, sensitive: false };
+      yield* Effect.gen(function* () {
+        const service = yield* UsageService.make;
+        const models = Effect.map(
+          service.readSummary({ ...WINDOW, maxStaleMs: 60_000 }),
+          (summary) => summary.buckets.map(({ model }) => model).sort(),
+        );
+        assert.deepStrictEqual(yield* models, ["fixture-model"]);
+        const prepared = {
+          instanceId,
+          enabled: true,
+          displayName: undefined,
+          config: { ...plain.config, model: "prepared" },
+          environment: [],
+        };
+        yield* inputs.publish(driver.driverKind, prepared, "other", "example/other");
+        assert.deepStrictEqual(yield* models, ["fixture-model"]);
+        yield* inputs.publish(driver.driverKind, prepared, "selected", pluginId);
+        assert.deepStrictEqual(yield* models, ["fixture-model", "prepared"]);
+        yield* service.awaitPersisted;
+      }).pipe(
+        Effect.scoped,
+        Effect.provideService(ProviderDriverCatalog.ProviderDriverCatalog, {
+          drivers: [driver],
+          usageDrivers: [driver],
+          preparedInputs: inputs,
+        }),
+        Effect.provide(
+          layerService({
+            prefix: "usage-opt-in",
+            home,
+            settings: {
+              providerInstances: {
+                [ProviderInstanceId.make("plain")]: plain,
+                [instanceId]: { ...plain, environment: [marker] },
+              },
+            },
+          }),
+        ),
+      );
+    }),
+  );
+
   it.effect("does not cache an intervening prepared context under a restored context key", () =>
     Effect.gen(function* () {
       const { home } = yield* setup;

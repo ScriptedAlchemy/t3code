@@ -3,6 +3,7 @@ import {
   BuiltInUsageProviderKind,
   UsageProviderKind,
   type ServerProviderPlugin,
+  ProviderPreparationPresets,
 } from "@t3tools/contracts";
 import {
   decodeProviderPluginSelection,
@@ -17,6 +18,8 @@ import type { ServerProviderPlugin as ServerProviderContribution } from "@t3tool
 import { providerHostCompatibility } from "@t3tools/plugin-api/sharing";
 import type { AnyProviderDriver } from "@t3tools/provider-core/server/driver";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
 import * as Predicate from "effect/Predicate";
 import * as Schema from "effect/Schema";
 
@@ -70,6 +73,7 @@ const Driver = Schema.Struct({
     ]),
   ),
 });
+const decodePresets = Schema.decodeUnknownEffect(ProviderPreparationPresets);
 const decodeDriver = Schema.decodeUnknownSync(Driver);
 const isBuiltInUsageProvider = Schema.is(BuiltInUsageProviderKind);
 
@@ -149,6 +153,11 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
   input: ProviderPluginSelection,
   loader: ProviderRemoteLoader = loadRemote,
   retainedOwners: ReadonlyArray<ProviderOwnership> = [],
+  source?: {
+    readonly stateDir: string;
+    readonly fs: FileSystem.FileSystem;
+    readonly path: Path.Path;
+  },
 ) {
   const { selection, owners } = yield* Effect.try({
     try: () => {
@@ -189,16 +198,38 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
           ),
         )
       : undefined;
+    const preparationPresets: Array<{
+      driverKinds: readonly ProviderDriverKind[];
+      choices: ProviderPreparationPresets;
+    }> = [];
     if (enabled) {
       for (const declaration of release.preparations ?? []) {
+        const implementation = contribution?.preparations?.find(
+          (item) => item.declaration.localId === declaration.localId,
+        );
+        const listPresets = implementation?.listPresets;
+        const choices =
+          declaration.presets && listPresets && source
+            ? yield* Effect.suspend(() => listPresets({ stateDir: source.stateDir })).pipe(
+                Effect.provideService(FileSystem.FileSystem, source.fs),
+                Effect.provideService(Path.Path, source.path),
+                Effect.flatMap(decodePresets),
+                Effect.map((rows) =>
+                  new Set(rows.map(({ id }) => id)).size === rows.length ? rows : [],
+                ),
+                Effect.timeout("1 second"),
+                Effect.catchCause(() => Effect.succeed([])),
+              )
+            : [];
+        if (declaration.presets)
+          preparationPresets.push({ driverKinds: declaration.driverKinds, choices });
         preparations.push({
           pluginId: release.pluginId,
           releaseId: release.releaseId,
           hostApiVersion: release.hostApiVersion,
           declaration,
-          implementation: contribution?.preparations?.find(
-            (implementation) => implementation.declaration.localId === declaration.localId,
-          ),
+          implementation,
+          ...(declaration.presets ? { presets: choices } : {}),
         });
       }
     }
@@ -225,6 +256,7 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
       hostApiVersion: release.hostApiVersion,
       driverKinds,
       available: contribution !== undefined,
+      ...(preparationPresets.length ? { preparationPresets } : {}),
     });
   }
   const ordered = <R, UsageR>(
@@ -245,7 +277,9 @@ export const loadProviderPlugins = Effect.fn("ProviderPlugins.loadProviderPlugin
       )
       .map(({ driver }) => driver);
   const preparedInputs = createPreparedProviderInputs(
-    new Set(preparations.flatMap(({ declaration }) => declaration.driverKinds)),
+    new Set(
+      preparations.flatMap(({ declaration }) => (declaration.optIn ? [] : declaration.driverKinds)),
+    ),
   );
   return {
     drivers: ordered(drivers).map((driver) =>

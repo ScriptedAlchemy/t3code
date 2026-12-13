@@ -183,6 +183,7 @@ export function planProviderOwnership(
     }
     pluginIds.add(release.pluginId);
     const preparationIds = new Set<string>();
+    const optInDrivers = new Set<ProviderDriverKind>();
     for (const preparation of release.preparations ?? []) {
       if (
         preparationIds.has(preparation.localId) ||
@@ -193,6 +194,14 @@ export function planProviderOwnership(
         throw new Error(
           "Provider preparation declarations must have unique identities and fields.",
         );
+      if (preparation.presets && !preparation.optIn)
+        throw new Error("Provider presets require an explicit instance selection.");
+      if (preparation.optIn) {
+        for (const kind of preparation.driverKinds) {
+          if (optInDrivers.has(kind)) throw new Error("Ambiguous preparation for this driver.");
+          optInDrivers.add(kind);
+        }
+      }
       preparationIds.add(preparation.localId);
     }
     const localIds = new Set<string>();

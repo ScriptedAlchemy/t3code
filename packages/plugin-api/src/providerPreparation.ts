@@ -3,8 +3,11 @@ import {
   ProviderDriverKind,
   ProviderInstanceEnvironmentVariableName,
   type ProviderInstanceId,
+  type ProviderPreparationPresets,
 } from "@t3tools/contracts";
 import type * as Effect from "effect/Effect";
+import type * as FileSystem from "effect/FileSystem";
+import type * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import type * as Scope from "effect/Scope";
 
@@ -17,6 +20,10 @@ export const ProviderPreparationDeclaration = Schema.Struct({
   localId: PluginOperationDeclaration.fields.localId,
   version: Schema.Literal("1"),
   driverKinds: Schema.NonEmptyArray(ProviderDriverKind).check(Schema.isMaxLength(32)),
+  /** Run only for instances that select this plugin via T3CODE_PROVIDER_PREPARATION. */
+  optIn: Schema.optionalKey(Schema.Literal(true)),
+  /** Require a server-published preset, stored with the plugin as a single selection. */
+  presets: Schema.optionalKey(Schema.Literal(true)),
   order: Schema.Int.check(Schema.isBetween({ minimum: -10_000, maximum: 10_000 })),
   configFields: Schema.Array(Field).check(Schema.isMaxLength(32)),
   environmentNames: Schema.Array(ProviderInstanceEnvironmentVariableName).check(
@@ -35,6 +42,15 @@ export const ProviderPreparationPatch = Schema.Struct({
       sensitive: Schema.Boolean,
     }),
   ).check(Schema.isMaxLength(64)),
+  /** A selected endpoint can narrow the driver catalog. Positions are one-based. */
+  catalog: Schema.optionalKey(
+    Schema.Struct({
+      endpoint: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 1024 })),
+      models: Schema.NonEmptyArray(
+        Schema.NonEmptyString.check(Schema.isTrimmed(), Schema.isMaxLength(256)),
+      ),
+    }),
+  ),
   /** Change when external resources alter which native conversations remain compatible. */
   continuationKey: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(256)),
 }).check(
@@ -48,6 +64,7 @@ export type ProviderPreparationPatch = typeof ProviderPreparationPatch.Type;
 export interface ProviderPreparationRequest {
   readonly driverKind: ProviderDriverKind;
   readonly instanceId: ProviderInstanceId;
+  readonly presetId?: string;
   /** Only declared, non-secret settings are visible. Saved settings are never changed. */
   readonly config: Readonly<Record<string, Schema.Json>>;
   /** Only declared, non-sensitive instance variables are visible; ambient values are excluded. */
@@ -56,6 +73,10 @@ export interface ProviderPreparationRequest {
 
 export interface ProviderPreparationImplementation<R = never> {
   readonly declaration: ProviderPreparationDeclaration;
+  /** Called once at server startup. Only publish identifiers and labels safe for all clients. */
+  readonly listPresets?: (input: {
+    readonly stateDir: string;
+  }) => Effect.Effect<ProviderPreparationPresets, string, FileSystem.FileSystem | Path.Path>;
   /** Acquired resources live in the provider instance's scope and close on retirement or failure. */
   readonly prepare: (
     request: ProviderPreparationRequest,

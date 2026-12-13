@@ -41,6 +41,7 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import { BUILT_IN_USAGE_DRIVERS, type BuiltInUsageReadersEnv } from "../provider/builtInDrivers.ts";
 import * as ProviderDriverCatalog from "../provider/ProviderDriverCatalog.ts";
+import { preparationMarker } from "../plugins/providerPreparationSelection.ts";
 import type {
   ProviderDriver,
   ProviderDriverCreateInput,
@@ -299,7 +300,7 @@ export const make = Effect.gen(function* () {
     readonly key: string;
     readonly prepared: ReadonlyMap<
       ProviderDriverKind,
-      ReadonlyMap<ProviderInstanceId, ProviderDriverCreateInput<unknown>>
+      ReadonlyMap<ProviderInstanceId, ProviderDriverCreateInput<unknown> | undefined>
     >;
   }
   const readerReleases = new Map<UsageProviderKind, string[]>();
@@ -763,9 +764,10 @@ export const make = Effect.gen(function* () {
       ),
       Effect.fnUntraced(function* ([id, instance]) {
         const instanceId = ProviderInstanceId.make(id);
-        const prepared = runtimeContext.prepared.get(driver.driverKind)?.get(instanceId);
+        const inputs = runtimeContext.prepared.get(driver.driverKind);
+        const prepared = inputs?.get(instanceId);
         // A selected preparation may be pending or unavailable. Never scan a different saved home.
-        if (preparedInputs?.selected(driver.driverKind) && prepared === undefined) return undefined;
+        if (inputs?.has(instanceId) && prepared === undefined) return undefined;
         const instanceConfig: ProviderUsageInstance<Config> = {
           instanceId,
           config:
@@ -1055,7 +1057,7 @@ export const make = Effect.gen(function* () {
   const captureRuntimeContext = (settings: ServerSettingsValue): UsageRuntimeContext => {
     const prepared = new Map<
       ProviderDriverKind,
-      Map<ProviderInstanceId, ProviderDriverCreateInput<unknown>>
+      Map<ProviderInstanceId, ProviderDriverCreateInput<unknown> | undefined>
     >();
     const instances = usageDrivers.map((driver) => {
       const selected = preparedInputs?.selected(driver.driverKind) === true;
@@ -1068,7 +1070,7 @@ export const make = Effect.gen(function* () {
         !Object.hasOwn(settings.providerInstances, defaultId)
       )
         entries.push([defaultId, { driver: driver.driverKind }]);
-      const inputs = new Map<ProviderInstanceId, ProviderDriverCreateInput<unknown>>();
+      const inputs = new Map<ProviderInstanceId, ProviderDriverCreateInput<unknown> | undefined>();
       prepared.set(driver.driverKind, inputs);
       return [
         driver.driverKind,
@@ -1076,11 +1078,20 @@ export const make = Effect.gen(function* () {
         entries
           .map(([id, instance]) => {
             const instanceId = ProviderInstanceId.make(id);
-            const input = preparedInputs?.get(driver.driverKind, instanceId);
-            if (input !== undefined) inputs.set(instanceId, input);
+            const pluginId = preparationMarker(instance.environment, hostPlatform);
+            const required = selected || pluginId !== undefined;
+            const input =
+              required && pluginId !== null
+                ? preparedInputs?.get(driver.driverKind, instanceId, { pluginId })
+                : undefined;
+            if (required) inputs.set(instanceId, input);
             return [
               id,
-              selected ? preparedInputs?.fingerprint(driver.driverKind, instanceId) : undefined,
+              required
+                ? input === undefined
+                  ? "unavailable"
+                  : preparedInputs?.fingerprint(driver.driverKind, instanceId)
+                : undefined,
               driver.usage !== undefined && readerIdentities.has(driver.usage.provider)
                 ? hashCacheDiscriminator(JSON.stringify([instance.config, instance.environment]))
                 : undefined,

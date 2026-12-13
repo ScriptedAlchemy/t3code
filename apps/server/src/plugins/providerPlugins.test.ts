@@ -1,7 +1,7 @@
 import { describe, expect, it } from "@effect/vitest";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { ProviderDriverKind, ProviderInstanceId } from "@t3tools/contracts";
+import { ProviderDriverKind, ProviderInstanceId, SecretProviderId } from "@t3tools/contracts";
 import type { ProviderPreparationDeclaration } from "@t3tools/plugin-api/provider-preparation";
 import {
   BUILT_IN_PROVIDER_PLUGIN_ID,
@@ -57,7 +57,7 @@ describe("provider preparations", () => {
     driverKinds: [FixtureDriver.driverKind],
     order: 10,
     configFields: ["model"],
-    environmentNames: ["VISIBLE", "SECRET"],
+    environmentNames: ["VISIBLE", "SECRET", "T3CODE_PROVIDER_PREPARATION"],
   };
   const identity = {
     pluginId: "example/preparation",
@@ -79,6 +79,296 @@ describe("provider preparations", () => {
     TestProviderHost.layer(),
     SecretResolver.layer({ drivers: [], secretProviders: Effect.succeed({}) }),
   ).pipe(Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)));
+
+  const marker = {
+    name: "T3CODE_PROVIDER_PREPARATION",
+    value: identity.pluginId,
+    sensitive: false,
+  };
+  const optIn = { ...declaration, localId: "optional", order: 11, optIn: true as const };
+
+  it.effect("prepares only the selected account and retires its usage input on opt-out", () =>
+    Effect.gen(function* () {
+      const inputs = createPreparedProviderInputs(new Set());
+      const received: Array<Parameters<typeof FixtureDriver.create>[0]> = [];
+      const driver = withProviderPreparations(
+        {
+          ...FixtureDriver,
+          create: (prepared) => {
+            received.push(prepared);
+            return FixtureDriver.create(prepared);
+          },
+        },
+        [
+          { ...identity, pluginId: "example/other", declaration: optIn, implementation: undefined },
+          {
+            ...identity,
+            declaration: optIn,
+            implementation: {
+              declaration: optIn,
+              prepare: (request) => {
+                expect(request.environment).toEqual([{ name: "VISIBLE", value: "original" }]);
+                return Effect.succeed({
+                  config: { model: "opted-in" },
+                  environment: [],
+                  continuationKey: "selected",
+                });
+              },
+            },
+          },
+        ],
+        inputs,
+      );
+      const plain = {
+        driver: driver.driverKind,
+        config: input.config,
+        environment: input.environment,
+      };
+      const marked = { ...plain, environment: [marker, ...input.environment] };
+      const other = ProviderInstanceId.make("other");
+      const { registry, mutator } = yield* makeProviderInstanceRegistry({
+        drivers: [driver],
+        configMap: { [input.instanceId]: marked, [other]: plain },
+      });
+      const original = yield* FixtureDriver.create({ ...input, instanceId: other });
+      const unrelated = yield* registry.getInstance(other);
+      expect(unrelated?.continuationIdentity).toEqual(original.continuationIdentity);
+      expect(
+        (yield* registry.getInstance(input.instanceId))?.continuationIdentity.continuationKey,
+      ).toContain(":preparation:");
+      expect(received.map(({ config }) => config.model)).toEqual(["opted-in", input.config.model]);
+      expect(received[0]?.environment).toEqual(input.environment);
+      expect(inputs.get(driver.driverKind, input.instanceId)?.environment).toEqual(
+        input.environment,
+      );
+      expect(inputs.get(driver.driverKind, other)).toBeUndefined();
+      yield* driver.create({ ...input, enabled: false, environment: marked.environment });
+      expect(received.at(-1)?.environment).toEqual(input.environment);
+      expect(received.at(-1)?.config.model).toBe(input.config.model);
+      yield* mutator.reconcile({ [input.instanceId]: plain, [other]: plain });
+      expect(inputs.get(driver.driverKind, input.instanceId)).toBeUndefined();
+      expect(yield* registry.getInstance(other)).toBe(unrelated);
+      expect((yield* registry.getInstance(input.instanceId))?.continuationIdentity).toEqual(
+        (yield* FixtureDriver.create(input)).continuationIdentity,
+      );
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("binds a published preset to the instance and limits its driver catalog", () =>
+    Effect.gen(function* () {
+      const declared = { ...optIn, presets: true as const };
+      const received: string[] = [];
+      const driver = withProviderPreparations(FixtureDriver, [
+        {
+          ...identity,
+          declaration: declared,
+          presets: [{ id: "office" }, { id: "home" }],
+          implementation: {
+            declaration: declared,
+            prepare: ({ presetId }) => {
+              received.push(presetId ?? "");
+              return Effect.succeed({
+                config: {},
+                environment: [],
+                continuationKey: "fixed",
+                catalog: {
+                  endpoint: 2,
+                  models: [presetId === "office" ? "fixture-model" : "other"] as const,
+                },
+              });
+            },
+          },
+        },
+      ]);
+      const create = (value: string) =>
+        driver.create({ ...input, environment: [{ ...marker, value }] });
+      for (const invalid of [
+        marker.value,
+        marker.value + "#removed",
+        marker.value + "#office#home",
+      ])
+        expect((yield* create(invalid).pipe(Effect.flip))._tag).toBe("ProviderDriverError");
+      const selection = marker.value + "#office";
+      const office = yield* create(selection);
+      const home = yield* create(marker.value + "#home");
+      expect(received).toEqual(["office", "home"]);
+      expect(office.continuationIdentity).not.toEqual(home.continuationIdentity);
+      expect((yield* office.snapshot.getSnapshot).preparationCatalog).toEqual({
+        selection,
+        endpoint: 2,
+        modelCount: 1,
+      });
+      expect((yield* home.snapshot.refresh).models).toEqual([]);
+      expect((yield* home.snapshot.getSnapshot).preparationCatalog?.modelCount).toBe(0);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect("rejects invalid markers before running global or optional hooks", () =>
+    Effect.gen(function* () {
+      const observed: string[] = [];
+      const driver = withProviderPreparations(
+        FixtureDriver,
+        [declaration, optIn].map((declared) => ({
+          ...identity,
+          declaration: declared,
+          implementation: {
+            declaration: declared,
+            prepare: () => {
+              observed.push(declared.optIn ? "optional" : "global");
+              return Effect.succeed({ config: {}, environment: [], continuationKey: "ok" });
+            },
+          },
+        })),
+      );
+      for (const environment of [
+        [marker, marker],
+        [marker, { ...marker, name: marker.name.toLowerCase() }],
+        [{ ...marker, sensitive: true }],
+        [{ ...marker, valueRedacted: true }],
+        [{ ...marker, value: "" }],
+        [{ ...marker, value: "example/unselected" }],
+        [{ ...marker, value: ` ${identity.pluginId}` }],
+      ]) {
+        expect((yield* driver.create({ ...input, environment }).pipe(Effect.flip))._tag).toBe(
+          "ProviderDriverError",
+        );
+      }
+      expect(observed).toEqual([]);
+      yield* driver.create(input);
+      expect(observed).toEqual(["global"]);
+      yield* driver.create({ ...input, environment: [marker] });
+      expect(observed).toEqual(["global", "global", "optional"]);
+    }).pipe(
+      Effect.scoped,
+      Effect.provide(layer),
+      Effect.provideService(HostProcess.Platform, "win32"),
+    ),
+  );
+
+  it.effect("parks marked instances on cold start without a matching preparation", () =>
+    Effect.gen(function* () {
+      const plain = { driver: FixtureDriver.driverKind, config: input.config };
+      const marked = { ...plain, environment: [marker] };
+      const other = ProviderInstanceId.make("other");
+      const referenced = ProviderInstanceId.make("referenced");
+      const reference = { provider: SecretProviderId.make("fixture"), reference: "fixture-marker" };
+      let reads = 0;
+      const { registry, mutator } = yield* makeProviderInstanceRegistry({
+        drivers: [FixtureDriver],
+        configMap: {
+          [input.instanceId]: marked,
+          [other]: plain,
+          [referenced]: {
+            ...plain,
+            environment: [{ ...marker, value: reference, sensitive: true }],
+          },
+        },
+      }).pipe(
+        Effect.provideService(SecretResolver.SecretResolver, {
+          ...(yield* SecretResolver.SecretResolver),
+          read: () =>
+            Effect.sync(() => {
+              reads++;
+              return [identity.pluginId];
+            }),
+        }),
+      );
+      yield* mutator.reloadSecrets();
+      expect(reads).toBe(0);
+      expect(yield* registry.getInstance(input.instanceId)).toBeUndefined();
+      const unavailable = yield* registry.listUnavailable;
+      expect(unavailable.map(({ instanceId }) => instanceId)).toEqual([
+        input.instanceId,
+        referenced,
+      ]);
+      expect(JSON.stringify(unavailable)).not.toContain(identity.pluginId);
+      const sibling = yield* registry.getInstance(other);
+      expect(sibling).toBeDefined();
+      yield* mutator.reconcile({ [input.instanceId]: plain, [other]: plain });
+      expect(yield* registry.getInstance(input.instanceId)).toBeDefined();
+      expect(yield* registry.getInstance(other)).toBe(sibling);
+    }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
+
+  it.effect.each(["available", "disabled", "load failure", "wrong driver", "undeclared"] as const)(
+    "keeps unmarked accounts independent when the selected preparation is %s",
+    (reason) =>
+      Effect.gen(function* () {
+        const provider = release({
+          providers: [
+            { localId: "fixture", driverKind: FixtureDriver.driverKind, driverOrder: 50 },
+          ],
+        });
+        const preparation = release({
+          ...identity,
+          format: 2,
+          providers: [],
+          preparations: [
+            reason === "wrong driver" ? { ...optIn, driverKinds: [fixtureKind] } : optIn,
+          ],
+        });
+        const catalog = yield* loadProviderPlugins(
+          {
+            format: 1,
+            plugins: [
+              { enabled: true, release: provider },
+              { enabled: reason !== "disabled", release: preparation },
+            ],
+          },
+          async (selected) => {
+            if (selected.pluginId === provider.pluginId)
+              return remote(provider, [
+                { localId: "fixture", driverKind: FixtureDriver.driverKind, driver: FixtureDriver },
+              ]);
+            if (reason === "load failure") throw new Error("offline");
+            const contribution = remote(preparation, []);
+            return {
+              providerPlugin: {
+                ...contribution.providerPlugin,
+                preparations: [
+                  {
+                    declaration:
+                      reason === "undeclared"
+                        ? { ...declaration, localId: optIn.localId, order: optIn.order }
+                        : preparation.preparations![0],
+                    prepare: () =>
+                      Effect.succeed({
+                        config: { model: "selected" },
+                        environment: [],
+                        continuationKey: "loaded",
+                      }),
+                  },
+                ],
+              },
+            };
+          },
+        );
+        expect(catalog.providerPlugins[1]?.available).toBe(
+          reason === "wrong driver" || reason === "available",
+        );
+        expect(catalog.preparedInputs.selected(FixtureDriver.driverKind)).toBe(false);
+        const driver = catalog.drivers.find(
+          ({ driverKind }) => driverKind === FixtureDriver.driverKind,
+        ) as typeof FixtureDriver;
+        const plain = { driver: driver.driverKind, config: input.config };
+        const { registry } = yield* makeProviderInstanceRegistry({
+          drivers: [driver],
+          configMap: {
+            [input.instanceId]: plain,
+            [ProviderInstanceId.make("marked")]: { ...plain, environment: [marker] },
+          },
+        });
+        expect((yield* registry.listUnavailable).map(({ instanceId }) => instanceId)).toEqual(
+          reason === "available" ? [] : ["marked"],
+        );
+        expect(
+          catalog.preparedInputs.get(driver.driverKind, ProviderInstanceId.make("marked"))?.config,
+        ).toEqual(reason === "available" ? { ...input.config, model: "selected" } : undefined);
+        expect((yield* registry.getInstance(input.instanceId))?.continuationIdentity).toEqual(
+          (yield* FixtureDriver.create(input)).continuationIdentity,
+        );
+      }).pipe(Effect.scoped, Effect.provide(layer)),
+  );
 
   it.effect(
     "composes declared settings in order without exposing credentials or changing saved input",
@@ -314,6 +604,7 @@ describe("provider preparations", () => {
   it.effect.each([
     { config: { endpoint: "undeclared" }, environment: [] },
     { config: {}, environment: [{ name: "SECRET", value: "replacement", sensitive: false }] },
+    { config: {}, environment: [marker] },
   ])(
     "refuses an out-of-contract patch and closes acquired resources before publishing an unavailable instance",
     (patch) =>
