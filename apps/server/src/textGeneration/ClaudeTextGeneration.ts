@@ -40,10 +40,20 @@ import {
 } from "../provider/Drivers/ClaudeHome.ts";
 import { claudeRouteConflict, readClaudeUserSettings } from "../provider/Drivers/ClaudeSkills.ts";
 import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/ClaudeAdapterV2.ts";
+import { normalizeClaudeTurnTokenUsage } from "../provider/ClaudeTurnTokenUsage.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
+import { ReportUsage } from "./FeatureProviderDispatches.ts";
 
 const CLAUDE_TIMEOUT_MS = 180_000;
+// The caller owns replay and consent for a paid feature request. A dropped response
+// must not retry the request or silently turn it into a different model's work.
+const CLAUDE_FEATURE_ENV = {
+  CLAUDE_CODE_MAX_RETRIES: "0",
+  CLAUDE_CODE_DISABLE_NONSTREAMING_FALLBACK: "1",
+  CLAUDE_CODE_NONSTREAMING_TIMEOUT_RETRIES: "0",
+  CLAUDE_CODE_NO_MODEL_FALLBACK: "1",
+};
 /** `--tools` takes bare names; patterns go in the allow list. */
 const CLAUDE_INVESTIGATION_TOOLS = "Read,Grep,Glob,Bash";
 /** In dontAsk mode every call outside this list, Bash included, is refused; investigationSettings keeps settings from adding to it. */
@@ -108,6 +118,14 @@ const ClaudeErrorResult = Schema.Struct({
 });
 const isClaudeErrorResult = Schema.is(ClaudeErrorResult);
 const decodeJsonOption = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
+const isClaudeResult = Schema.is(
+  Schema.Struct({
+    type: Schema.Literal("result"),
+    subtype: Schema.String,
+    is_error: Schema.optionalKey(Schema.Boolean),
+    usage: Schema.optionalKey(Schema.Unknown),
+  }),
+);
 
 // Claude reports JSON errors on stdout; stderr may contain only wrapper notices.
 function claudeErrorResult(stdout: string): string | undefined {
@@ -222,6 +240,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
   > {
     // A feature call fails rather than run with a saved session or MCP servers.
     const isolated = operation === "generateFeature";
+    const reportUsage = yield* ReportUsage;
     // One fixed folder: Claude Code keeps a ~/.claude/projects entry for every cwd it runs in.
     const titleDirectory = path.join(serverConfig.providerStatusCacheDir, "claude-title");
     const workingDirectory =
@@ -305,7 +324,18 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       ...(typeof thinking === "boolean" ? { alwaysThinkingEnabled: thinking } : {}),
       ...(fastMode ? { fastMode: true } : {}),
       ...(typeof ultracode === "boolean" ? { ultracode } : {}),
+      ...(isolated
+        ? {
+            env: {
+              ...(Predicate.isObject(launchArgSettings?.env) ? launchArgSettings.env : {}),
+              ...CLAUDE_FEATURE_ENV,
+            },
+          }
+        : {}),
     };
+    const commandEnvironment = isolated
+      ? { ...claudeEnvironment, ...CLAUDE_FEATURE_ENV }
+      : claudeEnvironment;
     const settingsJson = yield* encodeJsonForOperation(
       operation,
       settings,
@@ -342,8 +372,9 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       noSessionPersistence: boolean,
       withImages: boolean,
     ) {
-      const streamJson = withImages && imageStdin !== undefined;
-      const stdin = streamJson ? imageStdin : prompt;
+      const streamInput = withImages && imageStdin !== undefined;
+      const streamOutput = streamInput || isolated;
+      const stdin = streamInput ? imageStdin : prompt;
       const managedMcpConfig = yield* hasClaudeManagedMcpConfig();
       if (isolated && managedMcpConfig) {
         return yield* new TextGenerationError({
@@ -356,8 +387,9 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         claudeSettings.binaryPath || "claude",
         [
           "-p",
-          ...(streamJson
-            ? ["--input-format", "stream-json", "--output-format", "stream-json", "--verbose"]
+          ...(streamInput ? ["--input-format", "stream-json"] : []),
+          ...(streamOutput
+            ? ["--output-format", "stream-json", "--verbose"]
             : ["--output-format", "json"]),
           "--json-schema",
           jsonSchemaStr,
@@ -384,10 +416,10 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           "--permission-mode",
           "dontAsk",
         ],
-        { env: claudeEnvironment },
+        { env: commandEnvironment },
       );
       const command = ChildProcess.make(spawnCommand.command, spawnCommand.args, {
-        env: claudeEnvironment,
+        env: commandEnvironment,
         cwd: workingDirectory,
         shell: spawnCommand.shell,
         stdin: {
@@ -404,9 +436,33 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
           ),
         );
 
+      // The result can arrive before process exit. Persist its usage before a later
+      // cancellation or failure can discard the response or invalidate the task claim.
+      const featureStdout = child.stdout.pipe(
+        Stream.decodeText(),
+        Stream.splitLines,
+        Stream.mapError((cause) =>
+          normalizeCliError("claude", operation, cause, "Failed to collect process output"),
+        ),
+        Stream.runFoldEffect(
+          () => "",
+          (result, line) => {
+            const event = Option.getOrUndefined(decodeJsonOption(line));
+            if (!isClaudeResult(event)) return Effect.succeed(result);
+            const success = event.subtype === "success" && event.is_error !== true;
+            const usage = normalizeClaudeTurnTokenUsage(
+              { subtype: success ? "success" : "error_during_execution", usage: event.usage },
+              false,
+              success ? "completed" : "failed",
+            );
+            return reportUsage(usage).pipe(Effect.as(line));
+          },
+        ),
+      );
+
       const [stdout, stderr, exitCode] = yield* Effect.all(
         [
-          readStreamAsString(operation, child.stdout),
+          isolated ? featureStdout : readStreamAsString(operation, child.stdout),
           readStreamAsString(operation, child.stderr),
           child.exitCode.pipe(
             Effect.mapError((cause) =>
@@ -419,7 +475,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
 
       // stream-json prints one message per line and ends with the result message.
       return {
-        stdout: streamJson ? (stdout.trim().split("\n").at(-1) ?? "") : stdout,
+        stdout: streamOutput && !isolated ? (stdout.trim().split("\n").at(-1) ?? "") : stdout,
         stderr,
         exitCode,
       };

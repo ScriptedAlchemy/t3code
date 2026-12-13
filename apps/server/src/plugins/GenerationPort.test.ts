@@ -4,6 +4,7 @@ import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as FileSystem from "effect/FileSystem";
 import * as Registry from "../provider/ProviderInstanceRegistry.ts";
 import * as FeatureProviders from "../textGeneration/FeatureProviders.ts";
+import * as FeatureProviderDispatches from "../textGeneration/FeatureProviderDispatches.ts";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -27,6 +28,7 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SchemaGetter from "effect/SchemaGetter";
 import * as Scope from "effect/Scope";
@@ -70,7 +72,7 @@ const request = {
   }),
   policy: { tools: "none", history: "isolated", workspace: "none" } as const,
 };
-const layerOutbox = EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
+const layerOutbox = EffectOutbox.layer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
 
 const claimTask = Effect.fn("GenerationPort.test.claimTask")(function* (taskId = "scoring-task") {
   const outbox = yield* EffectOutbox.EffectOutboxV2;
@@ -659,6 +661,7 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const ledger = yield* FeatureProviderDispatches.make;
       const driver = ProviderDriverKind.make("fixture");
       const model = request.modelSelection.model;
       const ready: ServerProvider = {
@@ -704,6 +707,16 @@ it.effect(
               directory = input.cwd;
               assert.isNotEmpty(directory);
               assert.deepStrictEqual(yield* fs.readDirectory(directory).pipe(Effect.orDie), []);
+              if (calls > 1) {
+                const reportUsage = yield* FeatureProviderDispatches.ReportUsage;
+                yield* reportUsage({
+                  usageStatus: "complete",
+                  usageScope: "main_agent",
+                  hasSubagents: false,
+                  inputTokens: 29,
+                  outputTokens: 4,
+                });
+              }
               if (calls === 3) {
                 yield* Deferred.succeed(started, undefined);
                 return yield* Effect.never;
@@ -804,6 +817,11 @@ it.effect(
       assert.equal(yield* code(first), "stale");
       const typed = yield* withAuth({ status: "authenticated", type: "apiKey" });
       assert.notEqual(typed.revision, choice!.revision);
+      snapshot = { ...ready, auth: { status: "authenticated", workspaceId: "shared" } };
+      const [workspaceOnly] = yield* provider.models;
+      live = { ...instance };
+      assert.equal(yield* code(workspaceOnly), "stale");
+      snapshot = ready;
       live = { ...instance };
       const [replaced] = yield* provider.models;
       assert.deepInclude(replaced, modelSelection);
@@ -815,6 +833,7 @@ it.effect(
       snapshot = ready;
       assert.deepStrictEqual(yield* provider.models, [choice!]);
       assert.equal(calls, 0);
+      assert.deepEqual(yield* ledger.listForTask(claim.taskId, claim.commandId), []);
       assert.deepStrictEqual(yield* provider.generate(input), { score: 93 });
       assert.isFalse(yield* fs.exists(directory));
       assert.equal((yield* provider.generate(input).pipe(Effect.flip)).code, "invalid-output");
@@ -823,11 +842,34 @@ it.effect(
         .pipe(Effect.flip, Effect.forkChild);
       yield* Deferred.await(started);
       yield* TestClock.adjust("1 second");
-      assert.equal((yield* Fiber.join(slow)).code, "deadline");
+      assert.deepInclude(yield* Fiber.join(slow), { code: "deadline", retryable: false });
       assert.isFalse(yield* fs.exists(directory));
       assert.equal((yield* provider.generate(input).pipe(Effect.flip)).code, "unavailable");
       assert.equal((yield* provider.models.pipe(Effect.flip)).code, "unavailable");
       assert.equal(calls, 4);
+      const recorded = yield* ledger.listForTask(claim.taskId, claim.commandId);
+      assert.lengthOf(recorded, 4);
+      const interrupted = recorded.filter(({ outcome }) => outcome === "interrupted");
+      assert.lengthOf(interrupted, 1);
+      assert.equal(interrupted[0]?.usage_json?.inputTokens, 29);
+      assert.lengthOf(
+        recorded.filter(({ usage_json }) => usage_json?.inputTokens === 29),
+        3,
+      );
+      for (const entry of recorded) {
+        assert.deepInclude(entry, {
+          instance_id: account,
+          model,
+          route_revision: choice!.revision,
+          environment_id: scope.environmentId,
+          project_id: scope.projectId,
+          thread_id: scope.threadId,
+          plugin_id: pluginId,
+          domain_id: domainId,
+          attempt_count: claim.attempt,
+        });
+        assert.notInclude(JSON.stringify(entry), request.prompt);
+      }
 
       current = true;
       snapshot = { ...ready, auth: { status: "authenticated", email: "first@example.test" } };
@@ -848,4 +890,76 @@ it.effect(
         ).pipe(Layer.provideMerge(NodeServices.layer)),
       ),
     ),
+);
+
+it.effect("reopens provider accounting from the migrated server database", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-test-provider-dispatches-" });
+    const db = SqlitePersistence.layerFromPath(path.join(directory, "statev2.sqlite"));
+    const run = <A, E, R>(program: Effect.Effect<A, E, R>) =>
+      program.pipe(
+        Effect.provide(
+          Layer.merge(EffectOutbox.layer.pipe(Layer.provideMerge(db)), NodeCrypto.layer),
+        ),
+      );
+    const claim = yield* run(
+      Effect.gen(function* () {
+        const claim = yield* claimTask("restart-scoring");
+        const ledger = yield* FeatureProviderDispatches.make;
+        const route = { ...request.modelSelection, revision: "original-revision" };
+        const recorded = yield* Deferred.make<void>();
+        const pending = yield* ledger
+          .run(
+            claim,
+            route,
+            Effect.void,
+            Effect.gen(function* () {
+              const reportUsage = yield* FeatureProviderDispatches.ReportUsage;
+              yield* reportUsage({
+                usageStatus: "complete",
+                usageScope: "main_agent",
+                hasSubagents: false,
+                inputTokens: 71,
+                outputTokens: 0,
+              });
+              yield* Deferred.succeed(recorded, undefined);
+              return yield* Effect.never;
+            }),
+          )
+          .pipe(Effect.forkChild);
+        yield* Deferred.await(recorded);
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        assert.isTrue(
+          yield* outbox.cancelFenced({
+            effectId: claim.taskId,
+            workerId: claim.workerId,
+            attemptCount: claim.attempt,
+          }),
+        );
+        yield* Fiber.interrupt(pending);
+        return claim;
+      }),
+    );
+    yield* run(
+      Effect.gen(function* () {
+        const ledger = yield* FeatureProviderDispatches.make;
+        const rows = yield* ledger.listForTask(claim.taskId, claim.commandId);
+        assert.lengthOf(rows, 1);
+        assert.deepInclude(rows[0], {
+          outcome: "interrupted",
+          route_revision: "original-revision",
+          usage_json: {
+            usageStatus: "complete",
+            usageScope: "main_agent",
+            hasSubagents: false,
+            inputTokens: 71,
+            outputTokens: 0,
+          },
+        });
+        assert.deepEqual(yield* ledger.listForTask(claim.taskId, "another-command"), []);
+      }),
+    );
+  }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
 );

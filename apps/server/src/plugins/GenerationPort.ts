@@ -69,10 +69,10 @@ const ToolCall = Schema.Struct({
   ).check(Schema.isMaxLength(4)),
 });
 const encodeFileNames = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
-const providerError = (error: TextGenerationError) =>
+const providerError = (error: TextGenerationError, retryable = true) =>
   new FeatureGenerationError({
     code: Schema.isSchemaError(error.cause) ? "invalid-output" : "provider",
-    retryable: !Schema.isSchemaError(error.cause),
+    retryable: retryable && !Schema.isSchemaError(error.cause),
   });
 const encodeMessage = Schema.encodeEffect(
   Schema.fromJsonString(Schema.Struct({ role: Schema.String, text: Schema.String })),
@@ -198,7 +198,7 @@ const make = Effect.gen(function* () {
               return yield* new FeatureGenerationError({ code: "invalid-input", retryable: false });
             return yield* providers.value
               .generate({
-                projectId,
+                claim: binding.claim,
                 modelSelection: selection,
                 revision: typeof route.revision === "string" ? route.revision : undefined,
                 prompt,
@@ -207,7 +207,7 @@ const make = Effect.gen(function* () {
               })
               .pipe(
                 Effect.mapError((error) =>
-                  error._tag === "FeatureGenerationError" ? error : providerError(error),
+                  error._tag === "FeatureGenerationError" ? error : providerError(error, false),
                 ),
               );
           }
@@ -382,7 +382,9 @@ const make = Effect.gen(function* () {
           Effect.timeoutOrElse({
             duration: input.timeoutMs ?? 30_000,
             orElse: () =>
-              Effect.fail(new FeatureGenerationError({ code: "deadline", retryable: true })),
+              Effect.fail(
+                new FeatureGenerationError({ code: "deadline", retryable: route === "generator" }),
+              ),
           }),
         );
         yield* assertCurrent();

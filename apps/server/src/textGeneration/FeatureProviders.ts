@@ -10,6 +10,7 @@ import {
   FeatureGenerationError,
   type FeatureProviderSelection,
 } from "@t3tools/plugin-api/feature-generation";
+import type { FeatureTaskClaim } from "@t3tools/plugin-api/feature-domain";
 import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import { exhaustedUsageWindow } from "@t3tools/shared/usageLimits";
 import * as Context from "effect/Context";
@@ -24,9 +25,10 @@ import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
 import * as ProviderInstallationGate from "../provider/ProviderInstallationGate.ts";
 import * as Registry from "../provider/ProviderInstanceRegistry.ts";
 import * as ServerSettings from "../serverSettings.ts";
+import * as FeatureProviderDispatches from "./FeatureProviderDispatches.ts";
 
 interface Dispatch {
-  readonly projectId: ProjectId;
+  readonly claim: FeatureTaskClaim;
   readonly modelSelection: ModelSelection;
   readonly revision: string | undefined;
   readonly prompt: string;
@@ -43,6 +45,7 @@ export class FeatureProviders extends Context.Service<
     readonly generate: (
       request: Dispatch,
     ) => Effect.Effect<unknown, FeatureGenerationError | TextGenerationError>;
+    readonly listDispatches: Effect.Success<typeof FeatureProviderDispatches.make>["listForTask"];
   }
 >()("t3/textGeneration/FeatureProviders") {}
 
@@ -59,6 +62,7 @@ const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
   const signer = yield* PayloadSigner.make("feature-provider-revision-key");
   const random = yield* SecureRandom.SecureRandom;
+  const dispatches = yield* FeatureProviderDispatches.make;
   const unavailable = () => new FeatureGenerationError({ code: "unavailable", retryable: true });
   const readSettings = settings.getSettings.pipe(Effect.mapError(unavailable));
   const liveInstanceNonces = yield* InstanceNonces;
@@ -103,7 +107,9 @@ const make = Effect.gen(function* () {
       accentColor: undefined,
       usageAccess: undefined,
     };
-    const reportedAccount = auth.email ?? auth.profileId ?? auth.workspaceId;
+    // A workspace can be shared by multiple accounts. Only an account identity
+    // can keep the same consent revision across instance replacement or restart.
+    const reportedAccount = auth.email ?? auth.profileId;
     const revision = yield* encodeRevisionInput([
       instanceId,
       instance.driverKind,
@@ -124,6 +130,7 @@ const make = Effect.gen(function* () {
     );
   });
   return FeatureProviders.of({
+    listDispatches: dispatches.listForTask,
     models: Effect.fn("FeatureProviders.models")(function* (projectId) {
       const config = yield* readSettings;
       const instances = yield* registry.listInstances;
@@ -136,8 +143,9 @@ const make = Effect.gen(function* () {
         request.modelSelection.instanceId,
         Effect.scoped(
           Effect.gen(function* () {
-            const { modelSelection, revision, projectId, prompt, outputSchema, assertCurrent } =
+            const { claim, modelSelection, revision, prompt, outputSchema, assertCurrent } =
               request;
+            const { projectId } = claim.scope;
             const instance = yield* registry.getInstance(modelSelection.instanceId);
             const listed = (choices: ReadonlyArray<FeatureProviderSelection>) =>
               choices.find(({ model }) => model === modelSelection.model);
@@ -156,20 +164,23 @@ const make = Effect.gen(function* () {
             const cwd = yield* fs
               .makeTempDirectoryScoped({ prefix: "t3-feature-" })
               .pipe(Effect.mapError(unavailable));
-            yield* assertCurrent();
-            if ((yield* registry.getInstance(modelSelection.instanceId)) !== instance)
-              return yield* unavailable();
-            if (
-              listed(yield* eligible(instance, projectId, yield* readSettings))?.revision !==
-              revision
-            )
-              return yield* stale();
-            return yield* instance.textGeneration.generateFeature({
-              cwd,
-              modelSelection,
-              prompt,
-              outputSchema,
+            const generate = instance.textGeneration.generateFeature;
+            const preflight = Effect.gen(function* () {
+              if (
+                listed(yield* eligible(instance, projectId, yield* readSettings))?.revision !==
+                revision
+              )
+                return yield* stale();
+              yield* assertCurrent();
+              if ((yield* registry.getInstance(modelSelection.instanceId)) !== instance)
+                return yield* unavailable();
             });
+            return yield* dispatches.run(
+              claim,
+              choice,
+              preflight,
+              Effect.suspend(() => generate({ cwd, modelSelection, prompt, outputSchema })),
+            );
           }),
         ),
       ),

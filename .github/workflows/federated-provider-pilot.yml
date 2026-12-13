@@ -77,6 +77,8 @@ on:
       - apps/server/src/persistence/Migrations/149_ExecutionEvidenceIndexes*
       - apps/server/src/persistence/Migrations/150_ExecutionEvidenceOwners*
       - apps/server/src/persistence/Migrations/151_ProviderThreadMetadata*
+      - apps/server/src/persistence/Migrations/153_FeatureProviderDispatches*
+      - apps/server/src/textGeneration/**
       - apps/server/src/persistence/OrchestrationEventStore.ts
       - apps/server/src/persistence/OrchestrationCommandReceipts*
       - apps/server/src/orchestration-v2/CommandReceiptStore*
@@ -536,6 +538,7 @@ jobs:
           src/processRunner.test.ts
           src/plugins/GenerationPort.test.ts
           src/plugins/GenerationWorkspace.test.ts
+          src/textGeneration/ClaudeTextGeneration.test.ts
           src/textGeneration/TextGenerators.test.ts
           src/plugins/FinalizationContributions.test.ts
           src/orchestration-v2/PluginTaskWorker.test.ts
