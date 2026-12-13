@@ -1,6 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { ConnectionBlockedError } from "@t3tools/client-runtime/connection";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
@@ -32,6 +33,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { toastManager } from "~/components/ui/toast";
+import { environmentCatalog } from "~/connection/catalog";
 import { initializeFederatedFeaturePlugins } from "~/federation/featurePlugins";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import "~/index.css";
@@ -280,6 +282,26 @@ async function desktopViewport(): Promise<AsyncDisposable> {
   return { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
 }
 
+function disconnectEnvironment(): AsyncDisposable {
+  disconnectFakeSessions(
+    new ConnectionBlockedError({ reason: "permission", detail: "Access revoked" }),
+  );
+  return {
+    [Symbol.asyncDispose]: async () => {
+      // The connection runtime outlives rendered apps. Restore this test's blocked
+      // session before disposing its environment so later scenarios can connect.
+      const state = environmentCatalog.stateAtom(ENVIRONMENT_ID);
+      using _state = { [Symbol.dispose]: appAtomRegistry.mount(state) };
+      const phase = () => AsyncResult.getOrElse(appAtomRegistry.get(state), () => null)?.phase;
+      await vi.waitFor(() => expect(phase()).toBe("blocked"));
+      expect(
+        await runAtomCommand(appAtomRegistry, environmentCatalog.retryNow, ENVIRONMENT_ID),
+      ).toMatchObject({ _tag: "Success" });
+      await vi.waitFor(() => expect(phase()).toBe("connected"));
+    },
+  };
+}
+
 it("opens the exact unlisted request from a project-only page and rejects its retained action after navigation", async () => {
   await using _viewport = await desktopViewport();
   const root = threadWithHistory("project-page-root", 1);
@@ -377,6 +399,7 @@ it.each([
   using _environment = installFakeEnvironment([root, target], {
     featurePlugins: [advertisedPlugin],
   });
+  await using connections = new AsyncDisposableStack();
   const confirming = Promise.withResolvers<void>();
   const reply = Promise.withResolvers<void>();
   const cancelled = Promise.withResolvers<void>();
@@ -422,9 +445,7 @@ it.each([
         } else if (change === "unregistered") {
           workspace.registry.markUnavailable(pluginId, new Error("Disabled in host"));
         } else {
-          disconnectFakeSessions(
-            new ConnectionBlockedError({ reason: "permission", detail: "Access revoked" }),
-          );
+          connections.use(disconnectEnvironment());
         }
       });
       await cancelled.promise;
@@ -776,21 +797,26 @@ describe("closing the tab a request opened", () => {
     selectSelectedRightPanelSurface(useRightPanelStore.getState().byThreadKey, panelRef(root));
 
   async function openRequestBesideFile(name: string) {
+    await using stack = new AsyncDisposableStack();
     const root = threadWithHistory(`${name}-root`, 1);
     const sibling = withRequest(threadWithHistory(`${name}-sibling`, 1), "user_input");
-    const workspace = await installWorkspace([requestResource(sibling)], "2");
-    const environment = installFakeEnvironment([root, sibling], {
-      featurePlugins: [advertisedPlugin],
-    });
-    const membership = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata, () =>
-      Effect.succeed({
-        [root.id]: { title: root.title, projectId: PROJECT_ID },
-        [sibling.id]: { title: sibling.title, projectId: PROJECT_ID },
+    stack.use(await installWorkspace([requestResource(sibling)], "2"));
+    stack.use(
+      installFakeEnvironment([root, sibling], {
+        featurePlugins: [advertisedPlugin],
       }),
     );
+    stack.use(
+      answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata, () =>
+        Effect.succeed({
+          [root.id]: { title: root.title, projectId: PROJECT_ID },
+          [sibling.id]: { title: sibling.title, projectId: PROJECT_ID },
+        }),
+      ),
+    );
     const router = await workspaceRouter(root);
-    const focus = startWorkspaceFocus(router);
-    const screen = await renderAppRoot(router);
+    stack.defer(startWorkspaceFocus(router));
+    const screen = stack.use(await renderAppRoot(router));
     await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
     await act(() => {
       openWorkspace(root);
@@ -800,18 +826,13 @@ describe("closing the tab a request opened", () => {
     await screen.getByRole("button", { name: "Requests", exact: true }).click();
     const open = screen.getByRole("button", { name: `Open ${sibling.id}` });
     await expect.element(open).toHaveFocus();
+    const owned = stack.move();
     return {
       root,
       sibling,
       screen,
       open,
-      [Symbol.asyncDispose]: async () => {
-        await screen[Symbol.asyncDispose]();
-        focus();
-        membership[Symbol.dispose]();
-        environment[Symbol.dispose]();
-        workspace[Symbol.dispose]();
-      },
+      [Symbol.asyncDispose]: () => owned.disposeAsync(),
     };
   }
 
@@ -890,6 +911,7 @@ it.each(["resolved", "unregistered", "disconnected"] as const)(
     using _environment = installFakeEnvironment([root, target], {
       featurePlugins: [advertisedPlugin],
     });
+    await using connections = new AsyncDisposableStack();
     const confirming = Promise.withResolvers<void>();
     const reply = Promise.withResolvers<void>();
     const cancelled = Promise.withResolvers<void>();
@@ -919,9 +941,7 @@ it.each(["resolved", "unregistered", "disconnected"] as const)(
         if (change === "unregistered") {
           workspace.registry.markUnavailable(pluginId, new Error("Disabled in host"));
         } else {
-          disconnectFakeSessions(
-            new ConnectionBlockedError({ reason: "permission", detail: "Access revoked" }),
-          );
+          connections.use(disconnectEnvironment());
         }
       });
       await cancelled.promise;
