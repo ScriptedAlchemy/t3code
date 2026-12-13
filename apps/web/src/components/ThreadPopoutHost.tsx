@@ -12,6 +12,7 @@ import type { SideChatParentPanel } from "../lib/sideChatPane";
 import { useRightPanelStore } from "../rightPanelStore";
 import { useDiffPanelStore } from "../diffPanelStore";
 import { OwnerWindowContext } from "../lib/ownerWindow";
+import { startWorkspaceFocusIn } from "../lib/workspaceFocus";
 import { useQuietThreadShell } from "../state/entities";
 import { useEnvironmentShellStatus } from "../state/shell";
 import { environmentThreadShells, useEnvironmentThread } from "../state/threads";
@@ -39,6 +40,9 @@ const ChatView = lazy(() => import("./ChatView"));
 function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
   const navigate = useNavigate();
   const { threadRef } = popout;
+  const document = popout.window.document;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- focus requests target the pop-out document while it hosts the thread
+  useEffect(() => startWorkspaceFocusIn(document), [document]);
   const shell = useQuietThreadShell(threadRef);
   const shellStatus = useEnvironmentShellStatus(threadRef.environmentId);
   // An archived or deleted thread leaves the shell, so its own detail says which it was.

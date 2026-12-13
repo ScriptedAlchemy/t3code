@@ -49,6 +49,10 @@ export function isThreadPoppedOut(threadRef: ScopedThreadRef): boolean {
   return findThreadPopout(threadRef) !== undefined;
 }
 
+export function threadPopoutWindow(threadRef: ScopedThreadRef): Window | undefined {
+  return findThreadPopout(threadRef)?.window;
+}
+
 /** Whether the user is looking at the thread in its own window. */
 export function isThreadPopoutFocused(threadRef: ScopedThreadRef): boolean {
   return findThreadPopout(threadRef)?.window.document.hasFocus() ?? false;

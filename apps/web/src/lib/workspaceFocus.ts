@@ -25,6 +25,8 @@ export interface WorkspaceFocusTarget {
   area: string;
   selector?: string;
   restore?: boolean;
+  isAvailable?: () => boolean;
+  onSettled?: (result: "focused" | "cancelled" | "unavailable") => void;
 }
 
 function workspaceArea(element: Element): HTMLElement | null {
@@ -307,6 +309,7 @@ export function createWorkspaceFocusController(doc: Document) {
     const lostTop = lost.getBoundingClientRect().top;
     requestAnimationFrame(() => {
       if (
+        pending?.selector ||
         doc.activeElement !== doc.body ||
         !doc.hasFocus() ||
         // Scrolling swaps these out; focusing elsewhere would pull a screen reader's cursor along.
@@ -356,17 +359,24 @@ export function createWorkspaceFocusController(doc: Document) {
   let deadline = 0;
   let cancelOnInput = false;
   const observer = new MutationObserver(() => schedule());
-  const cancelRequest = () => {
+  const settle = (result: "focused" | "cancelled" | "unavailable") => {
+    const target = pending;
     pending = undefined;
     cancelOnInput = false;
     observer.disconnect();
     cancelAnimationFrame(frame);
     clearTimeout(deadline);
+    target?.onSettled?.(result);
   };
+  const cancelRequest = () => settle("cancelled");
   const schedule = () => {
     cancelAnimationFrame(frame);
     frame = requestAnimationFrame(() => {
-      if (pending && focus(pending.area, pending.restore, pending.selector)) cancelRequest();
+      const target = pending;
+      if (!target) return;
+      if (target.isAvailable?.() === false) settle("unavailable");
+      else if (focus(target.area, target.restore, target.selector) && pending === target)
+        settle("focused");
     });
   };
   const request = (target: WorkspaceFocusTarget) => {
@@ -382,7 +392,7 @@ export function createWorkspaceFocusController(doc: Document) {
       attributes: true,
       attributeFilter: ["inert", "aria-hidden", "data-workspace-unavailable"],
     });
-    deadline = window.setTimeout(cancelRequest, 2000);
+    deadline = window.setTimeout(() => settle("unavailable"), 2000);
     schedule();
   };
   const onUserInput = () => {
@@ -413,7 +423,7 @@ export function createWorkspaceFocusController(doc: Document) {
   };
 }
 
-let controller: ReturnType<typeof createWorkspaceFocusController> | undefined;
+const controllers = new WeakMap<Document, ReturnType<typeof createWorkspaceFocusController>>();
 let focusRequestVersion = 0;
 export const getWorkspaceFocusRequestVersion = () => focusRequestVersion;
 
@@ -422,8 +432,7 @@ export const getWorkspaceFocusRequestVersion = () => focusRequestVersion;
  * focus into a panel the user opens, and focus into the Pull Requests page on entry.
  */
 export function startWorkspaceFocus(router: AnyRouter): () => void {
-  const active = createWorkspaceFocusController(document);
-  controller = active;
+  const stopController = startWorkspaceFocusIn(document);
   const stopPanels = useRightPanelStore.subscribe((state, previous) => {
     if (state.userActionRevisionByThreadKey === previous.userActionRevisionByThreadKey) return;
     for (const [threadKey, revision] of Object.entries(state.userActionRevisionByThreadKey)) {
@@ -441,20 +450,30 @@ export function startWorkspaceFocus(router: AnyRouter): () => void {
   return () => {
     stopPanels();
     stopRoute();
+    stopController();
+  };
+}
+
+export function startWorkspaceFocusIn(doc: Document): () => void {
+  const active = createWorkspaceFocusController(doc);
+  controllers.set(doc, active);
+  return () => {
     active.dispose();
-    if (controller === active) controller = undefined;
+    if (controllers.get(doc) === active) controllers.delete(doc);
   };
 }
 
 /** Moves to the next or previous visible area. `fromArea` overrides the focused area. */
 export function moveWorkspaceFocus(direction: 1 | -1, fromArea?: string): boolean {
-  return controller?.move(direction, fromArea) ?? false;
+  return controllers.get(document)?.move(direction, fromArea) ?? false;
 }
 
 /** Explicit user actions request focus after React has committed the destination. */
-export function requestWorkspaceFocus(target: WorkspaceFocusTarget) {
+export function requestWorkspaceFocus(target: WorkspaceFocusTarget, doc = document) {
   focusRequestVersion++;
-  controller?.request(target);
+  const controller = controllers.get(doc);
+  if (controller) controller.request(target);
+  else target.onSettled?.("cancelled");
 }
 
 export function requestWorkspaceContentFocus() {
@@ -473,6 +492,6 @@ export function restoreWorkspaceFocusFromPalette(): boolean {
   if (pendingPaletteDirection === undefined) return false;
   const direction = pendingPaletteDirection;
   pendingPaletteDirection = undefined;
-  window.requestAnimationFrame(() => controller?.move(direction, undefined, true));
+  window.requestAnimationFrame(() => controllers.get(document)?.move(direction, undefined, true));
   return true;
 }

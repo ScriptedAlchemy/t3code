@@ -48,16 +48,18 @@ export function resolveWorkspaceRuntimeRequest(input: {
     request.kind === "dynamic_tool_call"
   )
     return null;
-  if (
-    request.kind === "user_input" &&
-    !owner.turnItems.some(
-      (item) =>
-        item.type === "user_input_request" &&
-        item.requestId === request.id &&
-        item.questions.length > 0,
+  if (request.kind === "user_input") {
+    // The composer displays the last matching item, even when an older copy had questions.
+    const item = owner.turnItems.findLast(
+      (candidate) => candidate.type === "user_input_request" && candidate.requestId === request.id,
+    );
+    if (
+      item?.type !== "user_input_request" ||
+      item.threadId !== resource.threadId ||
+      item.questions.length === 0
     )
-  )
-    return null;
+      return null;
+  }
   return request;
 }
 

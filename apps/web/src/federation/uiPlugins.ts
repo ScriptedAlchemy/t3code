@@ -3,6 +3,7 @@ import {
   planFeatureDependencies,
 } from "@t3tools/plugin-api/feature-dependency-plan";
 import type { FeatureServiceImplementation } from "@t3tools/plugin-api/feature-services";
+import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import {
   decodeUiPluginSelection,
@@ -29,10 +30,12 @@ const loadRemoteUi: RemoteLoader = (release) =>
 async function loadUi(
   release: UiRelease,
   loadRemote: RemoteLoader,
-  validateRelease?: (release: UiRelease) => void,
+  resolveFeatureRelease?: (release: UiRelease) => FeaturePluginRelease | undefined,
 ) {
   validateUiReleaseCompatibility(release, uiHostCompatibility);
-  validateRelease?.(release);
+  const evidenceWorkers = resolveFeatureRelease?.(release)?.projectWorkers?.filter(
+    (worker) => worker.evidence?.version === "2",
+  );
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     const module = await Promise.race([
@@ -41,7 +44,13 @@ async function loadUi(
         timeout = setTimeout(() => reject(new Error("UI artifact loading timed out.")), 10_000);
       }),
     ]);
-    return { module, plugin: validateUiPluginIdentity(module, release) };
+    return {
+      module,
+      plugin: validateUiPluginIdentity(module, release),
+      projectWorkerExecutionEvidence: evidenceWorkers?.length
+        ? { includeArchived: evidenceWorkers.some((worker) => worker.includeArchived === true) }
+        : undefined,
+    };
   } finally {
     clearTimeout(timeout);
   }
@@ -50,7 +59,7 @@ async function loadUi(
 export async function initializeFederatedUiPlugins(
   input: unknown,
   loadRemote: RemoteLoader = loadRemoteUi,
-  validateRelease?: (release: UiRelease) => void,
+  resolveFeatureRelease?: (release: UiRelease) => FeaturePluginRelease | undefined,
 ) {
   const selection = decodeUiPluginSelection(typeof input === "string" ? JSON.parse(input) : input);
   const registry = createComposerUiRegistry(selection);
@@ -60,7 +69,7 @@ export async function initializeFederatedUiPlugins(
     selection.plugins.map(async ({ enabled, release }) => {
       if (!enabled) return { release };
       try {
-        return { release, loaded: await loadUi(release, loadRemote, validateRelease) };
+        return { release, loaded: await loadUi(release, loadRemote, resolveFeatureRelease) };
       } catch (error) {
         return { release, error };
       }
@@ -124,7 +133,13 @@ export async function initializeFederatedUiPlugins(
       implementations,
       releaseIds,
     });
-    dispose = installUiComposition(registry, services);
+    const evidencePanels = new Map(
+      registry.getSnapshot().workspacePanels.flatMap((panel) => {
+        const evidence = modules.get(panel.pluginId)?.projectWorkerExecutionEvidence;
+        return evidence === undefined ? [] : [[panel.instanceId, evidence] as const];
+      }),
+    );
+    dispose = installUiComposition(registry, services, evidencePanels);
   } else {
     registry.dispose();
   }

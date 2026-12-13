@@ -136,6 +136,11 @@ on:
       - apps/web/src/components/preview/**
       - apps/web/src/browser/ServerBrowserSurface.tsx
       - apps/web/src/components/chat/ProviderInstanceIcon*
+      - apps/web/src/components/chat/ComposerPendingUserInputPanel*
+      - apps/web/src/components/chat/usePendingThreadRequests*
+      - apps/web/src/components/ThreadPopoutHost.tsx
+      - apps/web/src/lib/workspaceFocus.ts
+      - apps/web/src/threadPopoutStore.ts
       - apps/web/src/components/chat/ChatComposer*
       - apps/web/src/components/chat/ThreadPolicyApprovalCard*
       - apps/web/src/components/chat/MessagesTimeline.logic*
@@ -569,6 +574,7 @@ jobs:
           src/state/commandPermissions.test.ts
           src/state/orchestrationV2Projection.test.ts
           src/state/pluginActivity.test.ts
+          src/state/threadRequests.test.ts
 
       - name: Retain the selected agent and paused observation
         working-directory: packages/plugin-follow
@@ -640,6 +646,9 @@ jobs:
           src/components/settings/TextGeneratorsSettings.browser.test.tsx
           src/components/plugins/WorkspaceResourceView.browser.test.tsx
           src/components/plugins/WorkspaceMediaView.browser.test.tsx
+          src/components/plugins/HostWorkspacePanel.browser.test.tsx
+          src/components/chat/ComposerPendingUserInputPanel.browser.test.tsx
+          src/components/chat/ComposerPendingUserInputPanel.navigation.browser.test.tsx
           src/components/chat/useQueuedRunEdit.browser.test.tsx
 
       - name: Verify sidebar and composer behavior hooks

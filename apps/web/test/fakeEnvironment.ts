@@ -245,6 +245,7 @@ export interface FakeThread {
   readonly deleted?: true;
   readonly id: ThreadId;
   readonly title: string;
+  readonly projectId?: ProjectId;
   /** Defaults to GPT-5.4 on Codex. */
   readonly modelSelection?: ModelSelection;
   /** The first is the thread's active provider thread. */
@@ -259,6 +260,7 @@ export interface FakeThread {
   /** Canonical messages are read by queue editing, independently from timeline items. */
   readonly messages?: OrchestrationV2ThreadProjection["messages"];
   readonly runtimeRequests?: OrchestrationV2ThreadProjection["runtimeRequests"];
+  readonly subagents?: OrchestrationV2ThreadProjection["subagents"];
 }
 
 /** A thread of `turns` user prompts, each answered in markdown with a list and inline code. */
@@ -295,7 +297,7 @@ function shellOf(thread: FakeThread): OrchestrationV2ThreadShell {
   const modelSelection = thread.modelSelection ?? MODEL;
   return {
     id: thread.id,
-    projectId: PROJECT_ID,
+    projectId: thread.projectId ?? PROJECT_ID,
     title: thread.title,
     providerInstanceId: modelSelection.instanceId,
     modelSelection,
@@ -378,7 +380,7 @@ function projectionOf(thread: FakeThread): OrchestrationV2ThreadProjection {
     runs: [...thread.runs],
     attempts: [],
     nodes: [],
-    subagents: [],
+    subagents: [...(thread.subagents ?? [])],
     providerSessions: [],
     providerThreads: [...(thread.providerThreads ?? [])],
     providerTurns: [],
@@ -553,25 +555,23 @@ const client = new Proxy(handlers, {
     }),
 });
 
-const session: EnvironmentConnectionLease["session"] = {
-  client: client as unknown as WsRpcProtocolClient,
-  initialConfig: Effect.sync(serverConfig),
-  subscribeServerConfig: subscribeConfig,
-  ready: Effect.void,
-  probe: Effect.void,
-  inboundFrames: Effect.succeed(0),
-  awaitingReply: Effect.succeed(false),
-  closed: Effect.never,
-};
+const sessionClosers = new Set<Deferred.Deferred<never, ConnectionAttemptError>>();
 
 /** Stands in for client-runtime's ConnectionDriver: every connection opens the session above. */
 export const fakeDriver = {
   connect: (
     entry: ConnectionCatalogEntry,
   ): Effect.Effect<EnvironmentConnectionLease, ConnectionAttemptError, Scope.Scope> =>
-    // Like the real driver, a connection is not up until its session is ready.
-    session.ready.pipe(
-      Effect.as({
+    Effect.gen(function* () {
+      const closed = yield* Effect.acquireRelease(
+        Effect.sync(() => {
+          const closer = Deferred.makeUnsafe<never, ConnectionAttemptError>();
+          sessionClosers.add(closer);
+          return closer;
+        }),
+        (closer) => Effect.sync(() => sessionClosers.delete(closer)),
+      );
+      return {
         prepared: {
           environmentId: ENVIRONMENT_ID,
           label: descriptor.label,
@@ -580,14 +580,27 @@ export const fakeDriver = {
           httpAuthorization: null,
           target: entry.target,
         },
-        session,
+        session: {
+          client: client as unknown as WsRpcProtocolClient,
+          initialConfig: Effect.sync(serverConfig),
+          subscribeServerConfig: subscribeConfig,
+          ready: Effect.void,
+          probe: Effect.void,
+          inboundFrames: Effect.succeed(0),
+          awaitingReply: Effect.succeed(false),
+          closed: Deferred.await(closed),
+        },
         refusedRouteIds: [],
-      }),
-    ),
+      };
+    }),
   preflight: () => Effect.succeed(true),
   checkHost: () => Effect.succeed<RouteCheck>("unchecked"),
 };
 export type FakeDriver = typeof fakeDriver;
+
+export function disconnectFakeSessions(error: ConnectionAttemptError): void {
+  for (const closer of sessionClosers) Deferred.doneUnsafe(closer, Effect.fail(error));
+}
 
 const realFetch = globalThis.fetch;
 // The app polls for its environment from import, before a test installs one. Hold that
@@ -701,6 +714,19 @@ export async function rejectPendingCommand(message: string): Promise<void> {
 /** Commands the app dispatched to the environment, oldest first. */
 export function dispatchedCommands(): ReadonlyArray<OrchestrationV2Command> {
   return dispatched;
+}
+
+export function updateFakeThread(thread: FakeThread): void {
+  threads = threads.map((previous) => (previous.id === thread.id ? thread : previous));
+  const subscriber = threadSubscribers.get(thread.id);
+  if (subscriber === undefined) return;
+  sequence += 1;
+  Effect.runSync(
+    Queue.offerAll(subscriber, [
+      { kind: "snapshot", snapshotSequence: sequence, projection: projectionOf(thread) },
+      { kind: "synchronized" },
+    ]),
+  );
 }
 
 /** Answers one RPC method with `handler` until disposed. */
