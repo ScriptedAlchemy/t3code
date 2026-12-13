@@ -19,6 +19,7 @@ import {
   type FeatureDomainValidationInput,
   type ValidatedFeatureDomainCommandHandler,
 } from "@t3tools/plugin-api/feature-domain";
+import { FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
 import * as KeyedLock from "@t3tools/shared/KeyedLock";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
@@ -43,6 +44,7 @@ import type { FeaturePrincipal } from "./FeatureRuntime.ts";
 
 export interface TaskPreparation {
   readonly commandScopeFence: DomainStore.CommandScopeFence;
+  readonly queryProjectWorker?: FeatureDomainValidationInput["queryProjectWorker"];
   readonly snapshot: FeatureDomainSnapshot;
   readonly logicalTime: string;
   readonly allocatedIds: ReadonlyArray<string>;
@@ -68,6 +70,7 @@ export class DomainCommit extends Context.Service<
     ) => Effect.Effect<ReadonlyArray<DomainStore.DomainObservation>, DomainStore.DomainError>;
     readonly prepareTask: (
       claim: FeatureTaskClaim,
+      worker?: { readonly checkout: string; readonly active: Effect.Effect<boolean> },
     ) => Effect.Effect<TaskPreparation, DomainStore.DomainError>;
     readonly completeTask: (
       input: TaskPreparation & {
@@ -92,6 +95,7 @@ const decodeJson = Schema.decodeUnknownEffect(PluginOperationJson);
 const isRequestId = Schema.is(PluginCommandInput.fields.requestId);
 const isCommandId = Schema.is(CommandId);
 const isCommandError = Schema.is(PluginCommandError);
+const MAX_VALIDATION_PROJECT_READS = 16;
 type DomainCommand = FeatureDomainImplementation["commands"][number];
 const compileCommandCodecs = (command: DomainCommand) => ({
   input: Schema.decodeEffect(command.input),
@@ -222,35 +226,21 @@ export const layer = Layer.effect(
           : { expectedRevision: request.expectedRevision }),
       });
 
-    const validateCommand = Effect.fn("DomainCommit.validateCommand")(function* (
-      validate: ValidatedFeatureDomainCommandHandler["validate"],
-      command: unknown,
+    const bindQuery = Effect.fn("DomainCommit.bindQuery")(function* (
       scope: PluginOperationScope,
       registration: DomainRegistry.PinnedDomainRegistration,
       fence: DomainStore.CommandScopeFence,
+      verifyCallback: Effect.Effect<void, DomainStore.DomainError>,
+      markUnavailable: () => "unavailable",
     ) {
-      const query = registration.getQueryWorker?.();
-      if (query === undefined) return yield* fail("validate", "unavailable");
-      let validationOpen = true;
-      let queryFailed = false;
-      const verifyScope = Effect.gen(function* () {
-        if (!registration.isCurrent()) return yield* fail("validate", "unavailable");
-        const current = yield* store.readCommandScopeFence(scope);
-        if (!registration.isCurrent() || !Equal.equals(fence, current)) {
-          return yield* fail("validate", "unavailable");
-        }
-      });
-      const verifyQuery = Effect.gen(function* () {
-        if (!validationOpen) return yield* fail("validate", "unavailable");
-        yield* verifyScope;
-        if (!validationOpen) return yield* fail("validate", "unavailable");
-      });
       const hostContext = yield* Effect.context<never>();
+      const query = registration.getQueryWorker?.();
       const queryProjectWorker: FeatureDomainValidationInput["queryProjectWorker"] = Effect.fn(
         "DomainCommit.queryProjectWorker",
       )(
         function* (workerId: string, resourceId: string, input: typeof PluginOperationJson.Type) {
-          yield* verifyQuery;
+          yield* verifyCallback;
+          if (query === undefined) return yield* fail("validate", "unavailable");
           const value = yield* decodeJson(input);
           const result = yield* query(
             scope.projectId,
@@ -259,20 +249,84 @@ export const layer = Layer.effect(
             resourceId,
             value,
           );
-          yield* verifyQuery;
+          yield* verifyCallback;
           return yield* decodeJson(result);
         },
         Effect.updateContext<never, never>(() => hostContext),
-        Effect.mapError(() => {
-          queryFailed = true;
-          return "unavailable" as const;
-        }),
+        Effect.mapError(markUnavailable),
       );
+      return queryProjectWorker;
+    });
+
+    const validateCommand = Effect.fn("DomainCommit.validateCommand")(function* (
+      validate: ValidatedFeatureDomainCommandHandler["validate"],
+      command: unknown,
+      scope: PluginOperationScope,
+      registration: DomainRegistry.PinnedDomainRegistration,
+      fence: DomainStore.CommandScopeFence,
+      sessionId: string,
+    ) {
+      const readRecord = registration.projectStorage?.reader.read;
+      const projectStorageRevisions = new Map<string, number>();
+      let projectReads = 0;
+      let validationOpen = true;
+      let validationFailed = false;
+      const markUnavailable = () => {
+        if (validationOpen) validationFailed = true;
+        return "unavailable" as const;
+      };
+      const verifyScope = Effect.gen(function* () {
+        if (!registration.isCurrent()) return yield* fail("validate", "unavailable");
+        const current = yield* store.readCommandScopeFence(scope);
+        if (!registration.isCurrent() || !Equal.equals(fence, current)) {
+          return yield* fail("validate", "unavailable");
+        }
+      });
+      const verifyCallback = Effect.gen(function* () {
+        if (!validationOpen) return yield* fail("validate", "unavailable");
+        yield* verifyScope;
+        if (!validationOpen) return yield* fail("validate", "unavailable");
+      });
+      const hostContext = yield* Effect.context<never>();
+      const queryProjectWorker = yield* bindQuery(
+        scope,
+        registration,
+        fence,
+        verifyCallback,
+        markUnavailable,
+      );
+      const readProjectRecord =
+        readRecord === undefined
+          ? undefined
+          : Effect.fn("DomainCommit.readProjectRecord")(
+              function* (collectionId: string, key: string) {
+                if (!validationOpen || projectReads >= MAX_VALIDATION_PROJECT_READS)
+                  return yield* fail("validate", "unavailable");
+                projectReads++;
+                yield* verifyCallback;
+                const result = yield* readRecord(collectionId, key).pipe(
+                  Effect.provideService(FeatureServiceInvocation, {
+                    scope: { type: "thread", ...scope },
+                    principal: { sessionId },
+                    pluginId: registration.pluginId,
+                    consumerPluginId: registration.pluginId,
+                  }),
+                );
+                yield* verifyCallback;
+                // A later read cannot erase a revision the validator already relied on.
+                const observed = projectStorageRevisions.get(collectionId) ?? result.revision;
+                projectStorageRevisions.set(collectionId, Math.min(observed, result.revision));
+                return result;
+              },
+              Effect.updateContext<never, never>(() => hostContext),
+              Effect.mapError(markUnavailable),
+            );
       yield* verifyScope;
       yield* Effect.suspend(() => {
         const effect = validate({
           command: DomainPlanner.freezeDecodedInput(command),
           queryProjectWorker,
+          ...(readProjectRecord === undefined ? {} : { readProjectRecord }),
         });
         return Effect.isEffect(effect)
           ? effect
@@ -291,8 +345,12 @@ export const layer = Layer.effect(
           }),
         ),
       );
-      if (queryFailed) return yield* fail("validate", "unavailable");
+      if (validationFailed) return yield* fail("validate", "unavailable");
       yield* verifyScope;
+      return [...projectStorageRevisions].map(([collectionId, revision]) => ({
+        collectionId,
+        revision,
+      }));
     });
 
     const execute: DomainCommit["Service"]["execute"] = Effect.fn("DomainCommit.execute")(
@@ -377,13 +435,15 @@ export const layer = Layer.effect(
               const revisions = yield* readSet(request.scope, snapshot);
               const thread = yield* validateScope(request.scope);
               let commandInput = attempt === 0 ? decoded : yield* decodeInput();
+              let projectStorageRevisions: ReadonlyArray<DomainStore.ProjectStorageRevision> = [];
               if (validated !== undefined && commandScopeFence !== undefined) {
-                yield* validateCommand(
+                projectStorageRevisions = yield* validateCommand(
                   validated.validate,
                   commandInput,
                   request.scope,
                   registration,
                   commandScopeFence,
+                  principal.sessionId,
                 );
                 // Codec transforms can return mutable values even after plain JSON is frozen.
                 commandInput = yield* decodeInput();
@@ -432,6 +492,7 @@ export const layer = Layer.effect(
                 snapshot,
                 thread,
                 coreRevisions,
+                projectStorageRevisions,
                 ...(commandScopeFence === undefined ? {} : { commandScopeFence }),
                 commandId: request.commandId,
                 commandName: request.commandName,
@@ -503,7 +564,7 @@ export const layer = Layer.effect(
 
     const prepareTask: DomainCommit["Service"]["prepareTask"] = Effect.fn(
       "DomainCommit.prepareTask",
-    )(function* (input) {
+    )(function* (input, worker) {
       const claim = yield* decodeClaim(input).pipe(
         Effect.mapError((cause) => fail("prepare-task", "invalid-input", cause)),
       );
@@ -513,9 +574,34 @@ export const layer = Layer.effect(
       yield* store.install(claim.pluginId, registration.domain.declaration);
       yield* store.assertTaskSources(claim, claim.sources ?? []);
       const snapshot = yield* readSnapshot(claim);
+      const commandScopeFence = yield* store.readCommandScopeFence(claim.scope, "include-archived");
+      const authorized =
+        worker !== undefined && worker.checkout === DomainPlanner.workerCheckout(commandScopeFence);
+      const verify = Effect.gen(function* () {
+        if (!authorized || !registration.isCurrent() || !(yield* worker.active))
+          return yield* fail("worker", "unavailable");
+        const current = yield* store.readCommandScopeFence(claim.scope);
+        if (
+          DomainPlanner.workerCheckout(current) !== worker.checkout ||
+          !registration.isCurrent() ||
+          !(yield* worker.active)
+        )
+          return yield* fail("worker", "unavailable");
+      });
       return {
         snapshot,
-        commandScopeFence: yield* store.readCommandScopeFence(claim.scope, "include-archived"),
+        commandScopeFence,
+        ...(authorized
+          ? {
+              queryProjectWorker: yield* bindQuery(
+                claim.scope,
+                registration,
+                commandScopeFence,
+                verify,
+                () => "unavailable" as const,
+              ),
+            }
+          : {}),
         logicalTime: DateTime.formatIso(yield* DateTime.now),
         allocatedIds: DomainPlanner.allocateIds(
           DomainPlanner.stableId(claim.taskId, claim.commandId),
