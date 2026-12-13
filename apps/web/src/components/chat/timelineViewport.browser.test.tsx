@@ -1,8 +1,11 @@
-import { describe, expect, it } from "vite-plus/test";
+import { LegendList, type LegendListRef } from "@legendapp/list/react";
+import { useRef } from "react";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
 
-import { render } from "../../../test/render";
-import { attachTimelineViewport } from "./timelineViewport";
+import { act, fakeTimers, render } from "../../../test/render";
+import { attachTimelineViewport, type TimelineViewport } from "./timelineViewport";
+import { useTimelineFollow } from "./useTimelineFollow";
 
 describe("attachTimelineViewport", () => {
   it("reports a scrollbar press but not a click on the scroller's empty padding", async () => {
@@ -69,4 +72,78 @@ describe("attachTimelineViewport", () => {
     ]);
     viewport.dispose();
   });
+});
+
+it("keeps approval navigation from being overwritten by a queued live-end scroll", async () => {
+  const legendListRef = { current: null as LegendListRef | null };
+
+  function Timeline() {
+    const viewport = useRef<TimelineViewport | null>(null);
+    const follow = useTimelineFollow({
+      legendListRef,
+      composerTimelineInset: 0,
+      routeThreadKey: "approval-navigation",
+      activeThreadKey: "approval-navigation",
+      isServerThread: false,
+      serverProjection: null,
+      threadStatus: "live",
+      activeActivityRun: null,
+      activeRunningTurnId: null,
+      timelineEntries: [],
+      timelineAnchorMessageId: null,
+      setTimelineAnchor: () => {},
+    });
+    return (
+      <div
+        ref={(element) => {
+          if (!element) return;
+          const attached = attachTimelineViewport(element);
+          viewport.current = attached;
+          const detach = follow.attachTimelineViewport(attached);
+          return () => {
+            viewport.current = null;
+            detach();
+            attached.dispose();
+          };
+        }}
+      >
+        <LegendList
+          ref={legendListRef}
+          data={["Command approval"]}
+          renderItem={({ item }) => <div>{item}</div>}
+          style={{ height: 100 }}
+          recycleItems={false}
+        />
+        <button
+          type="button"
+          onClick={() => {
+            follow.onTimelineFooterGrowStable();
+            viewport.current?.navigate({ releasesFollow: true });
+          }}
+        >
+          Navigate to approval
+        </button>
+        <button type="button" onClick={() => follow.scrollToEnd()}>
+          Scroll to end
+        </button>
+      </div>
+    );
+  }
+
+  await using screen = await render(<Timeline />);
+  const list = legendListRef.current;
+  if (!list) throw new Error("The timeline list did not mount");
+  using scrollToEnd = vi.spyOn(list, "scrollToEnd").mockResolvedValue(undefined);
+  using _frames = fakeTimers();
+  await act(() => {
+    (screen.getByRole("button", { name: "Navigate to approval" }).element() as HTMLElement).click();
+    vi.advanceTimersToNextFrame();
+  });
+  expect(scrollToEnd).not.toHaveBeenCalled();
+
+  await act(() => {
+    (screen.getByRole("button", { name: "Scroll to end" }).element() as HTMLElement).click();
+    vi.advanceTimersToNextFrame();
+  });
+  expect(scrollToEnd).toHaveBeenCalledOnce();
 });

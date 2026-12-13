@@ -51,7 +51,10 @@ export interface UiViewData {
     readonly workingDirectory: string | null;
   };
   readonly "file.preview": FilePreviewViewData;
-  readonly "file.preview.actions": FilePreviewViewData;
+  readonly "file.preview.actions": FilePreviewViewData & {
+    /** Opaque invalidation hint for reads that depend on files elsewhere in the workspace. */
+    readonly workspaceRevision: string | null;
+  };
   readonly "thread.linked-items": {
     readonly items: ReadonlyArray<{
       readonly id: string;

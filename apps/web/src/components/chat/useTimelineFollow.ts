@@ -314,9 +314,7 @@ export function useTimelineFollow(input: TimelineFollowInput) {
     // list lands short of the real end.
     requestAnimationFrame(() => {
       const list = legendListRef.current;
-      // The list is reused across threads; a frame that outlived its visit
-      // would scroll the next thread.
-      if (!list || readCurrentVisit() !== visit) return;
+      if (!list || readCurrentVisit() !== visit || readCurrentFollow().mode !== "following") return;
       void Promise.resolve(
         list.scrollToEnd?.({
           animated: animated && !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
