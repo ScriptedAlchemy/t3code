@@ -13,6 +13,7 @@ import {
   type OrchestrationV2ProviderSession,
   type OrchestrationV2ProviderThread,
   type OrchestrationV2RestartCancelledBackgroundWork,
+  type OrchestrationV2Run,
   type OrchestrationV2TurnItem,
   type Project,
   ProjectId,
@@ -2505,6 +2506,132 @@ it.effect(
         ),
       );
     }),
+);
+
+it.effect("authorizes the active provider's own checkout for the life of its run", () =>
+  Effect.gen(function* () {
+    const state = yield* Ref.make(emptyState);
+    yield* Effect.gen(function* () {
+      const events = yield* EventSink.EventSinkV2;
+      const ids = yield* IdAllocator.IdAllocatorV2;
+      const manager = yield* ProviderSessionManager.ProviderSessionManagerV2;
+      const registry = yield* McpSessionRegistry.McpSessionRegistry;
+      const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+      const now = yield* DateTime.now;
+      const threadId = ThreadId.make("thread-provider-feature-read");
+      const providerSessionId = yield* ids.allocate.providerSession({
+        providerInstanceId: modelSelection.instanceId,
+        threadId,
+      });
+      const created = yield* makeThreadCreatedEvent({ idAllocator: ids, threadId, now });
+      const appThread = created.payload;
+      yield* events.write({ events: [created] });
+      const session = yield* manager.open({
+        threadId,
+        providerSessionId,
+        modelSelection,
+        runtimePolicy,
+      });
+      const credential = yield* mcpSessions.read(threadId);
+      const token = credential!.authorizationHeader.slice("Bearer ".length);
+      const scope = yield* registry.resolve(token);
+      assert.isDefined(scope?.featureRead);
+      const prepare = scope!.featureRead!.prepare;
+      assert.isUndefined(yield* prepare);
+
+      const runId = ids.derive.run({ threadId, ordinal: 1 });
+      const rootNodeId = ids.derive.rootNode({ runId });
+      const attemptId = ids.derive.runAttempt({ runId, attemptOrdinal: 1 });
+      const providerThread = makeProviderThread({
+        idAllocator: ids,
+        threadId,
+        providerSessionId,
+        now,
+      });
+      const messageId = yield* ids.allocate.message({ threadId, ordinal: 1 });
+      const run: OrchestrationV2Run = {
+        id: runId,
+        threadId,
+        ordinal: 1,
+        providerInstanceId: modelSelection.instanceId,
+        modelSelection,
+        providerThreadId: providerThread.id,
+        userMessageId: messageId,
+        rootNodeId,
+        activeAttemptId: attemptId,
+        status: "running",
+        requestedAt: now,
+        startedAt: now,
+        completedAt: null,
+        checkpointId: null,
+        contextHandoffId: null,
+      };
+      yield* events.write({
+        events: [
+          {
+            id: yield* ids.allocate.event({ threadId }),
+            type: "run.created",
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            driver: CODEX_DRIVER,
+            occurredAt: now,
+            payload: run,
+          },
+        ],
+      });
+      assert.isUndefined(yield* prepare);
+      yield* session.startTurn({
+        appThread,
+        threadId,
+        runId,
+        runOrdinal: 1,
+        providerTurnOrdinal: 1,
+        attemptId,
+        rootNodeId,
+        providerThread,
+        modelSelection,
+        runtimePolicy,
+        message: {
+          createdBy: "user",
+          creationSource: "web",
+          messageId,
+          text: "turn",
+          attachments: [],
+        },
+      });
+      const check = yield* prepare;
+      assert.isDefined(check);
+      const checkout = {
+        threadId,
+        projectId: appThread.projectId,
+        worktreePath: null,
+        workspaceRoot: runtimePolicy.cwd,
+      };
+      assert.isTrue(yield* check!(checkout));
+      assert.isFalse(yield* check!({ ...checkout, workspaceRoot: "/different-checkout" }));
+      assert.isFalse(yield* check!({ ...checkout, threadId: ThreadId.make("any-sibling") }));
+
+      yield* events.write({
+        events: [
+          {
+            id: yield* ids.allocate.event({ threadId }),
+            type: "run.updated",
+            threadId,
+            runId,
+            nodeId: rootNodeId,
+            driver: CODEX_DRIVER,
+            occurredAt: now,
+            payload: { ...run, status: "completed", completedAt: now },
+          },
+        ],
+      });
+      assert.isFalse(yield* check!(checkout));
+      assert.isUndefined(yield* prepare);
+      yield* manager.close(providerSessionId);
+      assert.isUndefined(yield* registry.resolve(token));
+    }).pipe(Effect.provide(layerTest({ state, idleTimeoutMs: 60_000 })));
+  }),
 );
 
 it.effect.each([{ relationshipToParent: "subagent", subagent: true }] as const)(

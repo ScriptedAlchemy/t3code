@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
   ChatAttachmentId,
@@ -31,7 +32,9 @@ import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
@@ -42,6 +45,7 @@ import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 
@@ -143,7 +147,10 @@ const commit = Effect.fn("EvidenceTest.commit")(function* (
   yield* events.publishCommitted(stored);
 });
 
-const createProject = Effect.fn("EvidenceTest.createProject")(function* (projectId: ProjectId) {
+const createProject = Effect.fn("EvidenceTest.createProject")(function* (
+  projectId: ProjectId,
+  workspaceRoot = "/workspace/project",
+) {
   const projects = yield* ProjectStore.ProjectStoreV2;
   const events = yield* OrchestrationEventStore.OrchestrationEventStore;
   const project = yield* events.appendProjectEvent({
@@ -159,7 +166,7 @@ const createProject = Effect.fn("EvidenceTest.createProject")(function* (project
     payload: {
       projectId,
       title: "Evidence project",
-      workspaceRoot: "/workspace/project",
+      workspaceRoot,
       defaultModelSelection: null,
       scripts: [],
       createdAt: DateTime.formatIso(now),
@@ -181,6 +188,82 @@ const seed = Effect.gen(function* () {
 });
 
 describe("scope-bound canonical feature evidence", () => {
+  it.effect("resolves an admitted Git checkout without admitting unrelated worktree roots", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const vcs = yield* VcsProcess.VcsProcess;
+      const temp = yield* fs.makeTempDirectoryScoped({ prefix: "checkout-evidence-" });
+      const main = path.join(temp, "main");
+      const alias = path.join(temp, "alias");
+      const linked = path.join(temp, "linked");
+      const foreign = path.join(temp, "foreign");
+      const git = (cwd: string, ...args: string[]) =>
+        vcs.run({
+          operation: "CheckoutEvidenceTest.git",
+          command: "git",
+          cwd,
+          args: ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
+        });
+      yield* fs.makeDirectory(main);
+      yield* fs.makeDirectory(foreign);
+      yield* git(main, "init", "-q", "--template=");
+      yield* git(main, "commit", "-qm", "Initial", "--allow-empty");
+      yield* git(main, "worktree", "add", "-q", "--detach", linked, "HEAD");
+      yield* git(foreign, "init", "-q", "--template=");
+      yield* fs.symlink(main, alias);
+      yield* createProject(scope.projectId, alias);
+      const foreignProject = ProjectId.make("foreign-project");
+      yield* createProject(foreignProject, foreign);
+      const nested = path.join(linked, "nested");
+      yield* fs.makeDirectory(nested);
+      const selectors = [null, main, linked, foreign, nested, path.join(temp, "missing")];
+      const threads = selectors.map((worktreePath, index) => ({
+        ...thread(ThreadId.make("checkout:" + index)),
+        worktreePath,
+      }));
+      yield* commit(
+        threads.map((payload) => ({
+          id: EventId.make("created:" + payload.id),
+          threadId: payload.id,
+          occurredAt: now,
+          type: "thread.created" as const,
+          payload,
+        })),
+      );
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const evidence = (threadId: ThreadId, projectId = scope.projectId) =>
+        host.bind({ scope: { ...scope, threadId, projectId }, isCurrent: Effect.succeed(true) });
+      const readIdentity = Effect.fnUntraced(function* (threadId: ThreadId) {
+        const bound = evidence(threadId);
+        return yield* bound.readCheckoutIdentity!((yield* bound.readWorkspace).revision);
+      });
+      const [primary, direct, secondary] = yield* Effect.forEach(threads.slice(0, 3), ({ id }) =>
+        readIdentity(id),
+      );
+      expect(primary?.digest).toMatch(/^[a-f0-9]{64}$/);
+      expect(primary).toEqual(direct);
+      expect(primary?.digest).not.toBe(secondary?.digest);
+      expect(Object.keys(primary!)).toEqual(["digest", "binding"]);
+      for (const { id } of threads.slice(3)) {
+        expect((yield* readIdentity(id).pipe(Effect.flip)).reason).toBe("unavailable");
+      }
+      const wrongProject = evidence(threads[0]!.id, foreignProject);
+      expect((yield* wrongProject.readCheckoutIdentity!("other").pipe(Effect.flip)).reason).toBe(
+        "invalid-scope",
+      );
+      const primaryEvidence = evidence(threads[0]!.id);
+      expect((yield* primaryEvidence.readCheckoutIdentity!("other").pipe(Effect.flip)).reason).toBe(
+        "stale",
+      );
+    }).pipe(
+      Effect.provide(
+        layer.pipe(Layer.provideMerge(VcsProcess.layer), Layer.provideMerge(NodeServices.layer)),
+      ),
+      Effect.scoped,
+    ),
+  );
+
   it.effect("pages revision-bound message provenance without transferring private fields", () =>
     Effect.gen(function* () {
       yield* seed;

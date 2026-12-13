@@ -42,6 +42,7 @@ import * as DomainStore from "./DomainStore.ts";
 import type { FeaturePrincipal } from "./FeatureRuntime.ts";
 
 export interface TaskPreparation {
+  readonly commandScopeFence: DomainStore.CommandScopeFence;
   readonly snapshot: FeatureDomainSnapshot;
   readonly logicalTime: string;
   readonly allocatedIds: ReadonlyArray<string>;
@@ -208,7 +209,7 @@ export const layer = Layer.effect(
         try: () => DomainPlanner.compile(input),
         catch: (cause) => fail("plan", "invalid-input", cause),
       });
-    const commandFingerprint = (request: PluginCommandInput) =>
+    const canonicalCommandKey = (request: PluginCommandInput) =>
       DomainPlanner.canonicalJson({
         pluginId: request.pluginId,
         domainId: request.domainId,
@@ -313,19 +314,13 @@ export const layer = Layer.effect(
             try: () => DomainPlanner.copyCommandInput(request.input),
             catch: (cause) => fail("decode", "invalid-input", cause),
           });
-          const commandKey = commandFingerprint({ ...request, input: wireInput });
+          const commandKey = canonicalCommandKey({ ...request, input: wireInput });
           const fingerprint =
             options?.effects === "data"
               ? DomainPlanner.canonicalJson({ commandKey, effects: "data" })
               : commandKey;
-          const previous = yield* store.receipt(
-            request.pluginId,
-            request.domainId,
-            request.commandId,
-          );
+          const previous = yield* store.replayReceipt({ ...request, fingerprint });
           if (previous !== null) {
-            if (previous.fingerprint !== fingerprint)
-              return yield* fail("execute", "command-conflict");
             return {
               requestId,
               commandId,
@@ -520,6 +515,7 @@ export const layer = Layer.effect(
       const snapshot = yield* readSnapshot(claim);
       return {
         snapshot,
+        commandScopeFence: yield* store.readCommandScopeFence(claim.scope, "include-archived"),
         logicalTime: DateTime.formatIso(yield* DateTime.now),
         allocatedIds: DomainPlanner.allocateIds(
           DomainPlanner.stableId(claim.taskId, claim.commandId),
@@ -547,6 +543,7 @@ export const layer = Layer.effect(
         snapshot: input.snapshot,
         thread,
         coreRevisions,
+        commandScopeFence: input.commandScopeFence,
         commandId,
         commandName: "task.complete",
         commandVersion: "1",
@@ -558,7 +555,9 @@ export const layer = Layer.effect(
       return yield* sink.commitFeatureCommand(compiled).pipe(
         Effect.as(true),
         Effect.catchIf(
-          (error) => error.reason === "stale" && error.operation !== "task-sources",
+          (error) =>
+            (error.reason === "stale" && error.operation !== "task-sources") ||
+            (error.operation === "command-scope" && error.reason === "unavailable"),
           () => Effect.succeed(false),
         ),
       );

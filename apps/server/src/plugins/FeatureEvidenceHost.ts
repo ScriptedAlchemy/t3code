@@ -1,3 +1,8 @@
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- The checkout digest must match the isolated worker's SHA-256 of the native realpath.
+import * as NodeCrypto from "node:crypto";
+// @effect-diagnostics-next-line nodeBuiltinImport:off -- Use native realpath and bigint directory identities for Git checkout evidence.
+import * as NodeFSP from "node:fs/promises";
+import * as NodePath from "@effect/platform-node/NodePath";
 import {
   EnvironmentId,
   OrchestrationV2ConversationMessageJson,
@@ -7,6 +12,7 @@ import {
   ThreadId,
 } from "@t3tools/contracts";
 import {
+  FeatureCheckoutIdentity,
   FeatureEvidence,
   FeatureEvidenceChanges,
   FeatureEvidenceChangesQuery,
@@ -22,20 +28,24 @@ import {
   FeatureProjectEvidenceChanges,
   FeatureProjectEvidenceChangesQuery,
 } from "@t3tools/plugin-api/feature-evidence";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
+import { ChildProcessSpawner } from "effect/process";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as ProcessRunner from "../processRunner.ts";
 import {
   legacyThreadPullRequestKey,
   normalizeThreadPullRequestKey,
@@ -43,6 +53,7 @@ import {
   threadPullRequestsOf,
   visibleThreadPullRequests,
 } from "../sourceControl/threadPullRequests.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
 import { freezeDecodedInput } from "./DomainPlanner.ts";
 
 const Cursor = Schema.fromJsonString(
@@ -64,6 +75,12 @@ const decodeRecordQuery = Schema.decodeUnknownEffect(FeatureEvidenceRecordQuery)
 const decodeChangesQuery = Schema.decodeUnknownEffect(FeatureEvidenceChangesQuery);
 const decodeScope = Schema.decodeUnknownEffect(PluginOperationScope);
 const decodeWorkspace = Schema.decodeEffect(FeatureEvidenceWorkspace);
+const checkoutDirectory = Schema.Struct({ path: Schema.String, identity: Schema.String });
+const encodeCheckoutBinding = Schema.encodeEffect(
+  Schema.fromJsonString(Schema.Tuple([checkoutDirectory, checkoutDirectory, checkoutDirectory])),
+);
+const decodeCheckoutIdentity = Schema.decodeEffect(FeatureCheckoutIdentity);
+const decodeRevision = Schema.decodeUnknownEffect(FeatureEvidencePage.fields.revision);
 const decodePage = Schema.decodeEffect(FeatureEvidencePage);
 const decodeMessageItems = Schema.decodeUnknownEffect(
   Schema.Array(FeatureEvidencePage.fields.items.value),
@@ -101,10 +118,25 @@ const executionKinds = new Set(["node", "subagent", "runtime-request", "provider
 const kindsWithoutRun = new Set(["thread", "runtime-request", "provider-thread"]);
 const kindsWithoutActiveStatus = new Set(["thread", "message", "turn-item"]);
 
+const sha256 = (value: string) => NodeCrypto.createHash("sha256").update(value).digest("hex");
+const checkoutUnavailable = () => new FeatureEvidenceError({ reason: "unavailable" });
+const realPath = (path: string) =>
+  Effect.tryPromise({ try: () => NodeFSP.realpath(path), catch: checkoutUnavailable });
+const directory = Effect.fn("FeatureEvidenceHost.checkoutDirectory")(function* (path: string) {
+  const canonical = yield* realPath(path);
+  const stat = yield* Effect.tryPromise({
+    try: () => NodeFSP.lstat(canonical, { bigint: true }),
+    catch: checkoutUnavailable,
+  });
+  if (!stat.isDirectory()) return yield* checkoutUnavailable();
+  return { path: canonical, identity: [stat.dev, stat.ino].join(":") };
+});
+
 export const unavailableEvidence = (reason: "undeclared" | "unavailable") => {
   const fail = () => Effect.fail(new FeatureEvidenceError({ reason }));
   return FeatureEvidence.of({
     readWorkspace: Effect.suspend(fail),
+    readCheckoutIdentity: fail,
     query: fail,
     readRecord: fail,
     readChanges: fail,
@@ -153,6 +185,68 @@ const make = Effect.gen(function* () {
   const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const environmentId = yield* identity.getEnvironmentId;
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
+  const paths = yield* Path.Path;
+  const platform = yield* HostProcess.Platform;
+  const vcs = yield* Effect.serviceOption(VcsProcess.VcsProcess);
+  const spawner = yield* Effect.serviceOption(ChildProcessSpawner.ChildProcessSpawner);
+  const git = Option.isSome(vcs)
+    ? vcs.value
+    : Option.isSome(spawner)
+      ? yield* VcsProcess.make.pipe(
+          Effect.provideService(
+            ProcessRunner.ProcessRunner,
+            yield* ProcessRunner.make().pipe(
+              Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, spawner.value),
+            ),
+          ),
+        )
+      : undefined;
+
+  const resolveCheckout = Effect.fn("FeatureEvidenceHost.resolveCheckout")(function* (
+    path: string,
+  ) {
+    if (!git || !paths.isAbsolute(path) || paths.resolve(path) !== path)
+      return yield* checkoutUnavailable();
+    const root = yield* directory(path);
+    const result = yield* git
+      .run({
+        operation: "FeatureEvidenceHost.resolveCheckout",
+        command: "git",
+        cwd: root.path,
+        spawnCwd: process.cwd(),
+        args: [
+          "--no-optional-locks",
+          ...VcsProcess.WORKSPACE_GIT_HARDENED_CONFIG_ARGS,
+          "-C",
+          root.path,
+          "rev-parse",
+          "--path-format=absolute",
+          "--show-toplevel",
+          "--git-common-dir",
+        ],
+        env: {
+          GIT_CONFIG_NOSYSTEM: "1",
+          GIT_CONFIG_GLOBAL: platform === "win32" ? "NUL" : "/dev/null",
+          GIT_NO_LAZY_FETCH: "1",
+        },
+        timeoutMs: 5_000,
+        maxOutputBytes: 16_384,
+        outputMode: "error",
+      })
+      .pipe(Effect.mapError(checkoutUnavailable));
+    const [top, common, ...rest] = result.stdout.replace(/\n$/, "").split("\n");
+    if (
+      !top ||
+      !common ||
+      rest.length > 0 ||
+      result.stdoutInvalidUtf8 ||
+      !paths.isAbsolute(top) ||
+      !paths.isAbsolute(common) ||
+      (yield* realPath(top)) !== root.path
+    )
+      return yield* checkoutUnavailable();
+    return { root, common: yield* directory(common) };
+  });
 
   const readMessageMetadata = Effect.fn("FeatureEvidenceHost.readMessageMetadata")(
     function* (input: {
@@ -314,6 +408,57 @@ const make = Effect.gen(function* () {
 
     return FeatureEvidence.of({
       readWorkspace: read(true, decodeWorkspace),
+      readCheckoutIdentity: Effect.fn("FeatureEvidence.readCheckoutIdentity")(function* (input) {
+        const revision = yield* decodeRevision(input).pipe(
+          Effect.mapError(() => new FeatureEvidenceError({ reason: "invalid-input" })),
+        );
+        const checkedWorkspace = read(false, (snapshot) => {
+          if (snapshot.revision !== revision)
+            return Effect.fail(new FeatureEvidenceError({ reason: "stale" }));
+          if (snapshot.projectArchived || snapshot.threadArchived)
+            return Effect.fail(new FeatureEvidenceError({ reason: "invalid-scope" }));
+          return Effect.succeed(snapshot);
+        });
+        const before = yield* checkedWorkspace;
+        const project = yield* resolveCheckout(before.workspaceRoot);
+        const checkout =
+          before.cwd === before.workspaceRoot ? project : yield* resolveCheckout(before.cwd);
+        if (
+          checkout.common.path !== project.common.path ||
+          checkout.common.identity !== project.common.identity
+        )
+          return yield* checkoutUnavailable();
+
+        const stillBound = Effect.fnUntraced(function* (
+          path: string,
+          expected: typeof project.root,
+        ) {
+          const observed = yield* directory(path).pipe(
+            Effect.mapError(() => new FeatureEvidenceError({ reason: "stale" })),
+          );
+          if (observed.path !== expected.path || observed.identity !== expected.identity)
+            return yield* new FeatureEvidenceError({ reason: "stale" });
+        });
+        yield* stillBound(before.workspaceRoot, project.root);
+        if (before.cwd !== before.workspaceRoot) yield* stillBound(before.cwd, checkout.root);
+        yield* stillBound(project.common.path, project.common);
+
+        const after = yield* checkedWorkspace;
+        if (before.cwd !== after.cwd || before.workspaceRoot !== after.workspaceRoot)
+          return yield* new FeatureEvidenceError({ reason: "stale" });
+        const binding = yield* encodeCheckoutBinding([
+          project.root,
+          checkout.root,
+          project.common,
+        ]).pipe(Effect.mapError(() => new FeatureEvidenceError({ reason: "internal" })));
+        return yield* decodeCheckoutIdentity({
+          digest: sha256(checkout.root.path),
+          binding: sha256(binding),
+        }).pipe(
+          Effect.map(freezeDecodedInput),
+          Effect.mapError(() => new FeatureEvidenceError({ reason: "internal" })),
+        );
+      }),
       readLinkedPullRequest: Effect.fn("FeatureEvidence.readLinkedPullRequest")(function* (input) {
         if (version === "1") return yield* new FeatureEvidenceError({ reason: "undeclared" });
         const query = yield* decodeLinkedPullRequestQuery(input).pipe(
@@ -749,4 +894,4 @@ const make = Effect.gen(function* () {
   });
 });
 
-export const layer = Layer.effect(FeatureEvidenceHost, make);
+export const layer = Layer.effect(FeatureEvidenceHost, make).pipe(Layer.provide(NodePath.layer));

@@ -274,7 +274,7 @@ export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>)
             : { mode: "incoming" as const };
         if (peer && (!binding.isCurrent() || !runtime.tools.includes(binding)))
           return yield* featureUnavailableToLink;
-        return yield* runtime.invokeTool(
+        const read = runtime.invokeTool(
           {
             ...(peer && { peer }),
             name: tool.name,
@@ -285,6 +285,18 @@ export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>)
           },
           { sessionId, scopes: [AuthOrchestrationReadScope] },
         );
+        const prepareCheckoutRead = invocation.featureRead?.prepare;
+        const checkoutRead =
+          invocation.client === undefined &&
+          invocation.thread?.threadId === threadId &&
+          prepareCheckoutRead !== undefined
+            ? yield* prepareCheckoutRead
+            : undefined;
+        return yield* checkoutRead === undefined
+          ? read
+          : read.pipe(
+              Effect.provideService(McpInvocationContext.FeatureCheckoutRead, checkoutRead),
+            );
       });
       return [
         tool.name,

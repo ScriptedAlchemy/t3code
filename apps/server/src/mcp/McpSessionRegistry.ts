@@ -21,6 +21,12 @@ export interface McpCredentialRequest {
   readonly browserToolsAvailable?: boolean;
   readonly capabilities?: ReadonlySet<McpInvocationContext.McpCapability>;
   readonly subagent?: boolean;
+  readonly featureRead?: {
+    readonly runtimeGeneration: string;
+    readonly prepare: (
+      credentialId: string,
+    ) => Effect.Effect<McpInvocationContext.FeatureCheckoutRead["Service"] | undefined>;
+  };
 }
 
 export interface McpIssuedCredential {
@@ -126,6 +132,17 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
       const rawToken = yield* random.randomBytes(32).pipe(Effect.map(tokenFromBytes), Effect.orDie);
       const tokenHash = yield* hashToken(rawToken);
       const browserToolsAvailable = request.browserToolsAvailable ?? true;
+      const featureRead = request.featureRead;
+      const current = Effect.gen(function* () {
+        const alive = yield* currentAliveMark;
+        const { records } = yield* SynchronizedRef.get(state);
+        const record = records.get(tokenHash);
+        return (
+          record !== undefined &&
+          !record.expired &&
+          idleMs(record.lastAlive, alive) <= livenessWindowMs
+        );
+      });
       const scope: McpInvocationContext.McpThreadInvocationScope = {
         environmentId,
         requestNamespace: providerSessionId,
@@ -144,6 +161,22 @@ const makeWithOptions = Effect.fn("McpSessionRegistry.make")(function* (
           ...(request.capabilities ?? (browserToolsAvailable ? (["preview"] as const) : [])),
         ]),
         issuedAt: issuedAlive.wallMs,
+        ...(featureRead && {
+          featureRead: {
+            runtimeGeneration: featureRead.runtimeGeneration,
+            prepare: Effect.gen(function* () {
+              if (!(yield* current)) return undefined;
+              const check = yield* featureRead.prepare(providerSessionId);
+              if (check === undefined) return undefined;
+              return (checkout: McpInvocationContext.FeatureReadCheckout) =>
+                checkout.threadId === request.threadId
+                  ? Effect.gen(function* () {
+                      return (yield* current) && (yield* check(checkout)) && (yield* current);
+                    })
+                  : Effect.succeed(false);
+            }),
+          },
+        }),
       };
       yield* SynchronizedRef.update(state, ({ records }) => {
         const next = new Map(records);
