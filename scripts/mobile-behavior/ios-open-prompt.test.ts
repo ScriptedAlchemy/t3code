@@ -453,3 +453,57 @@ describe("native startup after an uncertain open", () => {
     ),
   );
 });
+
+it.effect.each(["spawnSync agent-device ETIMEDOUT", "MAIN_THREAD_TIMEOUT"])(
+  "recovers a slow read within the original launch deadline after %s",
+  (message) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const native = yield* fixture();
+        const reads: number[] = [];
+        const device = {
+          runOnce: (args: ReadonlyArray<string>, timeoutMs = 90_000) =>
+            Effect.gen(function* () {
+              if (args[1] === "get") {
+                reads.push(timeoutMs);
+                if (reads.length === 1) {
+                  yield* Effect.sleep(timeoutMs);
+                  return yield* new DeviceError({ message });
+                }
+              }
+              return yield* native.runOnce(args);
+            }),
+        };
+        const action = yield* acceptIosOpenPrompt(device, launch).pipe(
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* TestClock.adjust("60 seconds");
+        expect((yield* Fiber.join(action)).decision).toBe("accepted");
+        expect(reads.slice(0, 2)).toEqual([30_000, 30_000]);
+        expect(native.state.openPresses).toBe(1);
+      }),
+    ),
+);
+
+it.effect("fails closed after two exhausted reads", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const calls: string[] = [];
+      const device = {
+        runOnce: (args: ReadonlyArray<string>, timeoutMs = 90_000) =>
+          Effect.gen(function* () {
+            calls.push(args.join(" "));
+            yield* Effect.sleep(timeoutMs);
+            return yield* new DeviceError({ message: "spawnSync agent-device ETIMEDOUT" });
+          }),
+      };
+      const action = yield* acceptIosOpenPrompt(device, launch).pipe(
+        Effect.flip,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* TestClock.adjust("60 seconds");
+      expect((yield* Fiber.join(action)).message).toMatch(/ETIMEDOUT|60 seconds/);
+      expect(calls).toEqual(["alert get --json", "alert get --json"]);
+    }),
+  ),
+);
