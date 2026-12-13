@@ -828,21 +828,26 @@ const runProof = Effect.fn("ProjectWorkerProof.run")(function* (root: string, se
     const ready = yield* pair;
     const unrelated = ThreadId.make("worker-proof-unrelated");
     yield* createUserThread(externalProjectId, unrelated).pipe(Effect.provide(host.stores));
-    const next = yield* pair;
-    yield* assert("unrelated-project-wake-fanout", () => {
-      for (const { idle, active } of [ready, next]) {
-        NodeAssert.equal(idle.projectId, projectId);
-        NodeAssert.equal(active.projectId, externalProjectId);
-      }
-      NodeAssert.deepEqual(next.active.changedThreads, [unrelated]);
-      NodeAssert.deepEqual(next.idle.changedThreads, []);
-      NodeAssert.equal(next.idle.evidenceRebuilt, false);
-      NodeAssert.equal(next.idle.revision, ready.idle.revision + 1);
-      NodeAssert.equal(next.active.revision, ready.active.revision + 1);
+    const active = yield* host.take(undefined);
+    const idleIndex = yield* host.read();
+    yield* assert("targeted-project-wake", () => {
+      NodeAssert.equal(ready.idle.projectId, projectId);
+      NodeAssert.equal(ready.active.projectId, externalProjectId);
+      NodeAssert.equal(active.projectId, externalProjectId);
+      NodeAssert.deepEqual(active.changedThreads, [unrelated]);
+      NodeAssert.equal(active.revision, ready.active.revision + 1);
+      NodeAssert.equal(idleIndex.revision, ready.idle.revision);
     });
-    yield* Console.log(
-      "One project change advanced both workers' cursors. The active worker refreshed one thread and the idle worker refreshed none.",
-    );
+
+    const local = ThreadId.make("worker-proof-local");
+    yield* createUserThread(projectId, local).pipe(Effect.provide(host.stores));
+    const resumed = yield* host.take(undefined);
+    yield* assert("idle-project-resumes-on-own-change", () => {
+      NodeAssert.equal(resumed.projectId, projectId);
+      NodeAssert.deepEqual(resumed.changedThreads, [local]);
+      NodeAssert.equal(resumed.revision, ready.idle.revision + 1);
+    });
+    yield* Console.log("Each project advanced once on its own thread change.");
   }).pipe(Effect.scoped);
   yield* Console.log(
     "The emitted project worker resumed across host processes, matched a clean rebuild after offline changes, rebuilt on coverage, pruning and root changes, and closed owned processes.",
