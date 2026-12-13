@@ -120,8 +120,8 @@ const stores = Layer.mergeAll(
   ProjectStore.layer,
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
   OrchestrationEventStore.layer,
-).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
-const layer = Layer.merge(FeatureEvidenceHost.layer, ContextDeliveryStore.layer).pipe(
+);
+const hostLayer = Layer.merge(FeatureEvidenceHost.layer, ContextDeliveryStore.layer).pipe(
   Layer.provideMerge(stores),
   Layer.provide(SecureRandom.layerWebCrypto),
   Layer.provide(
@@ -130,6 +130,7 @@ const layer = Layer.merge(FeatureEvidenceHost.layer, ContextDeliveryStore.layer)
     }),
   ),
 );
+const layer = hostLayer.pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
 
 const commit = Effect.fn("EvidenceTest.commit")(function* (
   changes: ReadonlyArray<OrchestrationV2DomainEvent>,
@@ -643,6 +644,106 @@ describe("scope-bound canonical feature evidence", () => {
         ).toBe("stale");
         expect((yield* nextThread.readWorkspace.pipe(Effect.flip)).reason).toBe("stale");
       }).pipe(Effect.provide(layer)),
+  );
+
+  it.effect("requires resync for checkpoints that advanced past a legacy-pruned move", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const temp = yield* fs.makeTempDirectoryScoped({ prefix: "project-evidence-reopen-" });
+      const dbPath = path.join(temp, "state.sqlite");
+      const fileLayer = hostLayer.pipe(Layer.provideMerge(SqlitePersistence.layerFromPath(dbPath)));
+      const previousOwner = ProjectId.make("legacy-previous-owner");
+      const destination = ProjectId.make("legacy-destination");
+      const workerId = "legacy-checkpoint-indexer";
+      const bind = (host: FeatureEvidenceHost.FeatureEvidenceHost["Service"], version: "1" | "2") =>
+        host.bindProject({
+          projectId: previousOwner,
+          workerId,
+          version,
+          isCurrent: Effect.succeed(true),
+        });
+      const move = (id: string, projectId: ProjectId) =>
+        commit([
+          {
+            id: EventId.make(id),
+            threadId: scope.threadId,
+            occurredAt: now,
+            type: "thread.metadata-updated",
+            payload: { ...thread(), projectId },
+          },
+        ]);
+      const versions = ["1", "2"] as const;
+      const checkpoints = yield* Effect.gen(function* () {
+        yield* seed;
+        yield* createProject(previousOwner);
+        yield* createProject(destination);
+        yield* move("legacy-move-to-previous-owner", previousOwner);
+        yield* commit([
+          {
+            id: EventId.make("legacy-retained-head"),
+            threadId: scope.threadId,
+            occurredAt: now,
+            type: "message.updated",
+            payload: message("legacy-retained-head", "Stream head retained by the old pruner"),
+          },
+        ]);
+        const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+        expect(
+          (yield* (yield* bind(host, "2").thread(scope.threadId)).readWorkspace).scope.projectId,
+        ).toBe(previousOwner);
+        const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+        const prunedThrough = yield* events.latestApplicationSequence;
+        const sql = yield* SqlClient.SqlClient;
+        // This is the old pruner's persisted output and migration 150's coverage watermark.
+        yield* sql`INSERT OR REPLACE INTO orchestration_v2_projection_metadata
+          (projection_name, schema_version, last_sequence, updated_at)
+          VALUES
+            (${OrchestrationEventStore.EVENT_LOG_PRUNED_THROUGH}, 1, ${prunedThrough}, ${DateTime.formatIso(now)}),
+            ('execution-evidence-covered-after', 1, ${prunedThrough}, ${DateTime.formatIso(now)})`;
+        yield* sql`DELETE FROM orchestration_events WHERE event_id = 'legacy-move-to-previous-owner'`;
+        yield* move("legacy-move-away", destination);
+        const afterSequence = yield* events.latestApplicationSequence;
+        expect(afterSequence).toBeGreaterThan(prunedThrough);
+        yield* createProject(ProjectId.make("after-missed-removal"));
+        // The old reader returned an empty complete page and advanced to this move.
+        return versions.map((version) => ({
+          version,
+          cursor: JSON.stringify({
+            environmentId: scope.environmentId,
+            projectId: previousOwner,
+            workerId,
+            metadataVersion: "2",
+            afterSequence,
+            throughSequence: null,
+            ...(version === "2" ? { evidenceVersion: "2", coveredAfter: prunedThrough } : {}),
+          }),
+        }));
+      }).pipe(Effect.provide(fileLayer));
+
+      yield* Effect.gen(function* () {
+        const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+        for (const { version, cursor } of checkpoints) {
+          const worker = bind(host, version);
+          const reset = yield* worker.readChanges({ cursor, limit: 10 });
+          expect(reset.completeness).toBe("resync-required");
+          expect(reset.items).toEqual([]);
+          expect((yield* worker.awaitChange(cursor).pipe(Effect.flip)).reason).toBe("stale");
+          expect((yield* worker.thread(scope.threadId).pipe(Effect.flip)).reason).toBe(
+            "invalid-scope",
+          );
+          const resumed = yield* worker.readChanges({ cursor: reset.cursor, limit: 10 });
+          expect(resumed.completeness).toBe("complete");
+          expect(resumed.items).toEqual([]);
+          yield* move(`legacy-return-${version}`, previousOwner);
+          yield* worker.awaitChange(resumed.cursor);
+          expect(
+            (yield* worker.readChanges({ cursor: resumed.cursor, limit: 10 })).items,
+          ).toMatchObject([{ threadId: scope.threadId, membership: "present" }]);
+          yield* move(`legacy-leave-${version}`, destination);
+        }
+      }).pipe(Effect.provide(fileLayer));
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect(
