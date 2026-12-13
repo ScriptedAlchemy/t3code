@@ -9,9 +9,47 @@ import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import type { PluginSearchQuery, PluginSearchResult } from "@t3tools/plugin-api/ui";
 import * as Schema from "effect/Schema";
 import { queryPluginSource } from "./queryPluginSource";
-import { pluginPageLink, validatePluginPageSearch } from "./pluginPageNavigation";
+import {
+  pluginPageLink,
+  readPluginPageResultKey,
+  validatePluginPageSearch,
+} from "./pluginPageNavigation";
 
 describe("plugin page navigation", () => {
+  it("retains bounded encoded destinations without expanding search result IDs", async () => {
+    // 360 UTF-16 path units occupy at most 1,080 UTF-8 bytes, or 1,440 base64url characters.
+    const resultKey = "decision:9007199254740991:p:" + "55WM".repeat(360);
+    expect(new TextEncoder().encode(resultKey).length).toBeLessThan(1480);
+    expect(readPluginPageResultKey(resultKey)).toBe(resultKey);
+    expect(validatePluginPageSearch({ resultKey })).toEqual({ resultKey });
+    expect(readPluginPageResultKey("x".repeat(2048))).toBe("x".repeat(2048));
+    expect(readPluginPageResultKey("x".repeat(2049))).toBeUndefined();
+    expect(readPluginPageResultKey("decision:1:p:../wrong")).toBeUndefined();
+    const results: PluginSearchResult[] = [];
+    await queryPluginSource(
+      async () => ({
+        results: [
+          {
+            id: "short-id",
+            title: "Saved decision",
+            destination: { pageId: "example/plugin/view", resultKey },
+          },
+          {
+            id: "x".repeat(129),
+            title: "Oversized ID",
+            destination: { pageId: "example/plugin/view", resultKey },
+          },
+        ],
+      }),
+      "decision",
+      {},
+      new AbortController().signal,
+      (page) => results.push(...page),
+    );
+    expect(results).toHaveLength(1);
+    expect(results[0]?.destination?.resultKey).toBe(resultKey);
+  });
+
   it("retains qualified IDs and scope across a link to settings", () => {
     const scope = validatePluginPageSearch({
       environmentId: "work",

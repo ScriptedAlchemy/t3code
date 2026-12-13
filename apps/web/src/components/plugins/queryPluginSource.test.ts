@@ -9,6 +9,49 @@ const row = (id: string): PluginSearchResult => ({
 });
 
 describe("extension search source", () => {
+  it("forwards bounded opaque project cursors containing long unicode keys", async () => {
+    const cursor = JSON.stringify({
+      pluginId: "example",
+      collectionId: "decisions",
+      environmentId: "env",
+      projectId: "project",
+      revision: 140,
+      prefix: "",
+      afterKey: "360/" + "界".repeat(360) + "/9007199254740990",
+    });
+    expect(cursor.length).toBeGreaterThan(256);
+    expect(new TextEncoder().encode(cursor).length).toBeLessThan(4096);
+    const cursors: (string | undefined)[] = [];
+    const results: PluginSearchResult[] = [];
+    await queryPluginSource(
+      async (request) => {
+        cursors.push(request.cursor);
+        return request.cursor
+          ? { results: [row("older-match")] }
+          : { results: [], nextCursor: cursor };
+      },
+      "needle",
+      {},
+      new AbortController().signal,
+      (page) => results.push(...page),
+    );
+    expect(cursors).toEqual([undefined, cursor]);
+    expect(results.map((result) => result.id)).toEqual(["older-match"]);
+
+    let calls = 0;
+    await queryPluginSource(
+      async () => {
+        calls++;
+        return { results: [], nextCursor: "x".repeat(4097) };
+      },
+      "needle",
+      {},
+      new AbortController().signal,
+      () => {},
+    );
+    expect(calls).toBe(1);
+  });
+
   it("caps page size and cursor count, skips malformed records, and deduplicates IDs", async () => {
     const pages: PluginSearchResult[][] = [];
     const cursors: (string | undefined)[] = [];

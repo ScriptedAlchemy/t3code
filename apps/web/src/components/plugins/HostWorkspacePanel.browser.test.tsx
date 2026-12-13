@@ -15,7 +15,12 @@ import {
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
-import type { WorkspacePanelProps, WorkspaceResource } from "@t3tools/plugin-api/ui";
+import type {
+  PluginPageProps,
+  WorkspaceActionResult,
+  WorkspacePanelProps,
+  WorkspaceResource,
+} from "@t3tools/plugin-api/ui";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -50,6 +55,7 @@ import {
   type FakeThread,
 } from "../../../test/fakeEnvironment";
 import { act, render } from "../../../test/render";
+import { pluginPageLink } from "./pluginPageNavigation";
 
 vi.mock(
   "../../../../../packages/client-runtime/src/connection/driver.ts",
@@ -181,7 +187,10 @@ function subagent(parent: FakeThread, child: FakeThread): OrchestrationV2Subagen
 async function installWorkspace(
   resources: ReadonlyArray<WorkspaceResource>,
   evidenceVersion: "1" | "2",
+  surface: "workspace.panel" | "navigation.page" = "workspace.panel",
 ) {
+  const results: WorkspaceActionResult[] = [];
+  let retained: (() => Promise<WorkspaceActionResult>) | undefined;
   function Panel({ actions }: WorkspacePanelProps) {
     return resources.map((resource) => (
       <button
@@ -194,6 +203,22 @@ async function installWorkspace(
       </button>
     ));
   }
+  function ProjectPage({ actions }: PluginPageProps) {
+    return resources
+      .filter((resource) => resource.kind === "runtime-request")
+      .map((resource) => (
+        <button
+          key={`${resource.environmentId}:${resource.threadId}`}
+          type="button"
+          disabled={!actions}
+          onClick={() => {
+            if (!actions) return;
+            retained = () => actions.openRuntimeRequest(resource);
+            void retained().then((result) => results.push(result));
+          }}
+        >{`Open ${resource.threadId}`}</button>
+      ));
+  }
   const workspace = await initializeFederatedFeaturePlugins(
     undefined,
     {
@@ -203,6 +228,7 @@ async function installWorkspace(
           enabled: true,
           release: {
             ...feature,
+            contributions: [{ localId: "requests", kind: surface, title: "Requests", order: 0 }],
             projectWorkers: [
               { localId: "reader", version: 1, evidence: { version: evidenceVersion } },
             ],
@@ -214,11 +240,15 @@ async function installWorkspace(
       uiPlugin: {
         ...release,
         target: "web",
-        contributions: [{ localId: "requests", kind: "workspace.panel", Component: Panel }],
+        contributions: [
+          surface === "workspace.panel"
+            ? { localId: "requests", kind: "workspace.panel", Component: Panel }
+            : { localId: "requests", kind: "navigation.page", Component: ProjectPage },
+        ],
       },
     }),
   );
-  return { ...workspace, [Symbol.dispose]: workspace.dispose };
+  return { ...workspace, results, repeat: () => retained?.(), [Symbol.dispose]: workspace.dispose };
 }
 
 function openWorkspace(root: FakeThread) {
@@ -249,6 +279,191 @@ async function desktopViewport(): Promise<AsyncDisposable> {
   await page.viewport(1440, 900);
   return { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
 }
+
+it("opens the exact unlisted request from a project-only page and rejects its retained action after navigation", async () => {
+  await using _viewport = await desktopViewport();
+  const root = threadWithHistory("project-page-root", 1);
+  const target = withRequest(
+    withRequest(
+      {
+        ...threadWithHistory("project-page-owner", 1),
+        sideChatOf: root.id,
+        olderSettled: true,
+      },
+      "user_input",
+      "Earlier question",
+    ),
+    "user_input",
+    "Exact project question",
+  );
+  using workspace = await installWorkspace([requestResource(target)], "2", "navigation.page");
+  using _environment = installFakeEnvironment([root, target], {
+    featurePlugins: [advertisedPlugin],
+  });
+  const memberships: ReadonlyArray<ThreadId>[] = [];
+  using _membership = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata,
+    ({ threadIds }: { threadIds: ReadonlyArray<ThreadId> }) => {
+      memberships.push(threadIds);
+      return Effect.succeed({ [target.id]: { title: target.title, projectId: PROJECT_ID } });
+    },
+  );
+  const router = await workspaceRouter(root);
+  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+  await using screen = await renderAppRoot(router);
+  await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
+  await act(() =>
+    router.navigate(
+      pluginPageLink(
+        { id: contributionId, kind: "navigation.page" },
+        { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID },
+      ),
+    ),
+  );
+  await screen.getByRole("button", { name: `Open ${target.id}` }).click();
+  await expect.element(screen.getByText("Exact project question")).toBeVisible();
+  await expect.element(screen.getByText("Earlier question")).not.toBeInTheDocument();
+  const selector = `[data-chat-thread-key="${CSS.escape(scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, target.id)))}"] [data-runtime-request-id="${target.runtimeRequests![1]!.id}"]`;
+  await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(selector)));
+  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${target.id}`);
+  expect(workspace.results).toEqual([{ status: "completed" }]);
+  expect(memberships).toEqual([[target.id], [target.id]]);
+  expect(await workspace.repeat()).toEqual({ status: "refused", reason: "inactive" });
+  expect(memberships).toHaveLength(2);
+  expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
+});
+
+it("does not grant project request navigation to a page without execution evidence", async () => {
+  const root = threadWithHistory("project-page-no-evidence", 1);
+  const target = withRequest(threadWithHistory("project-page-no-evidence-owner", 1));
+  using _workspace = await installWorkspace([requestResource(target)], "1", "navigation.page");
+  using _environment = installFakeEnvironment([root, target], {
+    featurePlugins: [advertisedPlugin],
+  });
+  const router = await workspaceRouter(root);
+  await using screen = await renderAppRoot(router);
+  await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
+  await act(() =>
+    router.navigate(
+      pluginPageLink(
+        { id: contributionId, kind: "navigation.page" },
+        { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID },
+      ),
+    ),
+  );
+  await expect.element(screen.getByRole("button", { name: `Open ${target.id}` })).toBeDisabled();
+});
+
+it.each([
+  "foreign-environment",
+  "foreign",
+  "denied",
+  "resolved",
+  "left-page",
+  "unregistered",
+  "disconnected",
+] as const)("keeps project request navigation from using %s evidence", async (change) => {
+  const root = threadWithHistory(`project-page-${change}`, 1);
+  const target = withRequest(threadWithHistory(`project-page-${change}-owner`, 1));
+  using workspace = await installWorkspace(
+    [
+      change === "foreign-environment"
+        ? { ...requestResource(target), environmentId: "foreign-environment" }
+        : requestResource(target),
+    ],
+    "2",
+    "navigation.page",
+  );
+  using _environment = installFakeEnvironment([root, target], {
+    featurePlugins: [advertisedPlugin],
+  });
+  const confirming = Promise.withResolvers<void>();
+  const reply = Promise.withResolvers<void>();
+  const cancelled = Promise.withResolvers<void>();
+  let reads = 0;
+  const rows = { [target.id]: { title: target.title, projectId: PROJECT_ID } };
+  using _membership = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata, () => {
+    if (++reads === 1)
+      return Effect.succeed(
+        change === "foreign"
+          ? { [target.id]: { title: target.title, projectId: otherProject } }
+          : rows,
+      );
+    if (change === "denied") return Effect.fail({ _tag: "PermissionDenied" } as const);
+    confirming.resolve();
+    return Effect.promise(() => reply.promise).pipe(
+      Effect.as(rows),
+      Effect.onInterrupt(() => Effect.sync(() => cancelled.resolve())),
+    );
+  });
+  const router = await workspaceRouter(root);
+  await using screen = await renderAppRoot(router);
+  await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
+  await act(() =>
+    router.navigate(
+      pluginPageLink(
+        { id: contributionId, kind: "navigation.page" },
+        { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID },
+      ),
+    ),
+  );
+  const origin = router.state.location.href;
+  await screen.getByRole("button", { name: `Open ${target.id}` }).click();
+  const revoked = change === "left-page" || change === "unregistered" || change === "disconnected";
+  if (change === "resolved" || revoked) {
+    await confirming.promise;
+    if (revoked) {
+      await act(async () => {
+        if (change === "left-page") {
+          await router.navigate({
+            to: "/$environmentId/$threadId",
+            params: { environmentId: ENVIRONMENT_ID, threadId: root.id },
+          });
+        } else if (change === "unregistered") {
+          workspace.registry.markUnavailable(pluginId, new Error("Disabled in host"));
+        } else {
+          disconnectFakeSessions(
+            new ConnectionBlockedError({ reason: "permission", detail: "Access revoked" }),
+          );
+        }
+      });
+      await cancelled.promise;
+    } else {
+      const request = target.runtimeRequests![0]!;
+      updateFakeThread({
+        ...target,
+        runtimeRequests: [{ ...request, status: "resolved", resolvedAt: request.createdAt }],
+      });
+      await vi.waitFor(() =>
+        expect(
+          Option.getOrNull(
+            appAtomRegistry.get(
+              environmentThreadDetails.stateAtom(scopeThreadRef(ENVIRONMENT_ID, target.id)),
+            ).data,
+          )?.runtimeRequests[0]?.status,
+        ).toBe("resolved"),
+      );
+    }
+    reply.resolve();
+  }
+  await vi.waitFor(() =>
+    expect(workspace.results).toEqual([
+      {
+        status: "refused",
+        reason: revoked
+          ? "inactive"
+          : change === "foreign-environment"
+            ? "scope-mismatch"
+            : "unavailable",
+      },
+    ]),
+  );
+  expect(router.state.location.href).toBe(
+    change === "left-page" ? `/${ENVIRONMENT_ID}/${root.id}` : origin,
+  );
+  if (change === "foreign-environment") expect(reads).toBe(0);
+  expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
+});
 
 it("loads unlisted sibling and deep project requests into the host chat", async () => {
   await using _viewport = await desktopViewport();

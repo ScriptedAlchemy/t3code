@@ -77,7 +77,7 @@ export async function queryPluginSource(
     }
     if (results.length > 0) onPage(results);
     cursor = page.nextCursor;
-    if (!validString(cursor, 256) || cursors.has(cursor)) return;
+    if (!validString(cursor, 4096) || cursors.has(cursor)) return;
     cursors.add(cursor);
   }
 }

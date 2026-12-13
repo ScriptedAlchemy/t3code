@@ -134,10 +134,12 @@ export async function initializeFederatedUiPlugins(
       releaseIds,
     });
     const evidencePanels = new Map(
-      registry.getSnapshot().workspacePanels.flatMap((panel) => {
-        const evidence = modules.get(panel.pluginId)?.projectWorkerExecutionEvidence;
-        return evidence === undefined ? [] : [[panel.instanceId, evidence] as const];
-      }),
+      [...registry.getSnapshot().workspacePanels, ...registry.getSnapshot().pages].flatMap(
+        (entry) => {
+          const evidence = modules.get(entry.pluginId)?.projectWorkerExecutionEvidence;
+          return evidence === undefined ? [] : [[entry.instanceId, evidence] as const];
+        },
+      ),
     );
     dispose = installUiComposition(registry, services, evidencePanels);
   } else {

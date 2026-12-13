@@ -89,6 +89,7 @@ export interface RegisteredPullRequestCodeView {
 export interface RegisteredPluginPage {
   readonly id: string;
   readonly pluginId: string;
+  readonly releaseId: string;
   readonly instanceId: number;
   readonly kind: "navigation.page" | "settings.page";
   readonly title: string;
@@ -442,6 +443,7 @@ export function createComposerUiRegistry(input: UiPluginSelection): ComposerUiRe
             instanceId: registration.instanceId,
             kind: contribution.kind,
             pluginId: entry.release.pluginId,
+            releaseId: entry.release.releaseId,
             title: declaration.title,
             fields: freezeContextData(
               structuredClone(

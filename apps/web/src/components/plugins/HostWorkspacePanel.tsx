@@ -1,15 +1,7 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
-import {
-  scopedThreadKey,
-  scopeProjectRef,
-  scopeThreadRef,
-} from "@t3tools/client-runtime/environment";
+import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveWorkspaceRuntimeRequest } from "@t3tools/client-runtime/state/plugin-activity";
-import {
-  pendingRequestFocusAtom,
-  pendingRequestNavigationAtom,
-} from "@t3tools/client-runtime/state/thread-requests";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
@@ -47,7 +39,6 @@ import { getUiComposition, readProjectWorkerExecutionEvidence } from "~/federati
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { randomUUID } from "~/lib/utils";
-import { requestWorkspaceFocus } from "~/lib/workspaceFocus";
 import { ensureLocalApi } from "~/localApi";
 import { readThreadPreviewState } from "~/previewStateStore";
 import { selectActiveRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
@@ -72,6 +63,7 @@ import { WorkspaceResourceView } from "./WorkspaceResourceView";
 import { WorkspaceHostContext } from "./workspaceHostContext";
 import { createWorkspaceObservationOwner } from "./workspaceObservations";
 import {
+  focusRuntimeRequest,
   revealProjectRuntimeRequest,
   workspaceRuntimeRequestGeneration,
   type RuntimeRequestResource,
@@ -216,42 +208,34 @@ function WorkspacePanelInstance(props: {
     const ownThread = target.threadId === props.threadRef.threadId;
     const popout = threadPopoutWindow(target);
     const inPanel = !ownThread && !popout && view === window;
-    // Keep an unloaded sibling live across the transition from the panel to ChatView.
-    const release = appAtomRegistry.mount(environmentThreadDetails.stateAtom(target));
-    appAtomRegistry.set(pendingRequestFocusAtom, destination);
-    appAtomRegistry.set(pendingRequestNavigationAtom, destination);
-    if (ownThread) panels.close(props.threadRef);
-    else if (popout) revealThreadPopout(target);
-    else if (inPanel) panels.openThread(props.threadRef, target.threadId, origin?.id);
-    else void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(target) });
-    const selector = `[data-chat-thread-key="${CSS.escape(scopedThreadKey(target))}"] [data-runtime-request-id="${CSS.escape(request.id)}"]`;
-    requestWorkspaceFocus(
-      {
-        area: inPanel ? "panel" : request.kind === "user_input" ? "composer" : "conversation",
-        selector,
-        isAvailable: () =>
-          appAtomRegistry.get(pendingRequestFocusAtom) === destination &&
-          hostIsCurrent() &&
-          readEnvironmentScope(environmentId, AuthOrchestrationReadScope) &&
-          (projectIsCurrent?.() ?? true) &&
-          resolveRequest(
-            { kind: "runtime-request", ...destination },
-            projectIsCurrent ? [target.threadId] : activitySources(),
-          ) !== null,
-        onSettled: (result) => {
-          release();
-          if (appAtomRegistry.get(pendingRequestFocusAtom) !== destination) return;
-          if (result === "unavailable") {
-            appAtomRegistry.set(pendingRequestNavigationAtom, null);
-            if (origin && (ownThread || inPanel))
-              panels.activateSurface(props.threadRef, origin.id);
-            toastManager.add({ type: "error", title: gt`Unavailable` });
-          }
-          appAtomRegistry.set(pendingRequestFocusAtom, null);
-        },
+    focusRuntimeRequest({
+      target,
+      request,
+      area: inPanel ? "panel" : request.kind === "user_input" ? "composer" : "conversation",
+      document: (popout ?? (ownThread ? view : window)).document,
+      reveal: () => {
+        if (ownThread) panels.close(props.threadRef);
+        else if (popout) revealThreadPopout(target);
+        else if (inPanel) panels.openThread(props.threadRef, target.threadId, origin?.id);
+        else
+          void navigate({
+            to: "/$environmentId/$threadId",
+            params: buildThreadRouteParams(target),
+          });
       },
-      (popout ?? (ownThread ? view : window)).document,
-    );
+      isAvailable: () =>
+        hostIsCurrent() &&
+        readEnvironmentScope(environmentId, AuthOrchestrationReadScope) &&
+        (projectIsCurrent?.() ?? true) &&
+        resolveRequest(
+          { kind: "runtime-request", ...destination },
+          projectIsCurrent ? [target.threadId] : activitySources(),
+        ) !== null,
+      onUnavailable: () => {
+        if (origin && (ownThread || inPanel)) panels.activateSurface(props.threadRef, origin.id);
+        toastManager.add({ type: "error", title: gt`Unavailable` });
+      },
+    });
   };
   const openRuntimeRequest = (resource: RuntimeRequestResource): WorkspaceActionResult => {
     navigation.current?.abort();
