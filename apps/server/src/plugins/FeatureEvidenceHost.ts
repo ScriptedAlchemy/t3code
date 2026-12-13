@@ -105,6 +105,7 @@ const ProjectCursor = Schema.fromJsonString(
     evidenceVersion: Schema.optionalKey(Schema.Literal("2")),
     metadataVersion: Schema.optionalKey(Schema.String),
     coveredAfter: Schema.optionalKey(FeatureEvidenceChangesQuery.fields.afterSequence),
+    prunedThrough: Schema.optionalKey(FeatureEvidenceChangesQuery.fields.afterSequence),
     afterThreadId: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(512))),
   }),
 );
@@ -160,6 +161,15 @@ export class LinkedPullRequestObservation extends Context.Service<
   LinkedPullRequestObservation,
   { readonly record: (source: LinkedPullRequestSource) => void }
 >()("t3/plugins/FeatureEvidenceHost/LinkedPullRequestObservation") {}
+
+export interface EvidenceChangeSource {
+  readonly scope: PluginOperationScope;
+  readonly revision: string;
+}
+export class EvidenceChangeObservation extends Context.Service<
+  EvidenceChangeObservation,
+  { readonly record: (source: EvidenceChangeSource) => void }
+>()("t3/plugins/FeatureEvidenceHost/EvidenceChangeObservation") {}
 
 export class FeatureEvidenceHost extends Context.Service<
   FeatureEvidenceHost,
@@ -698,39 +708,43 @@ const make = Effect.gen(function* () {
         const query = yield* decodeChangesQuery(input).pipe(
           Effect.mapError(() => new FeatureEvidenceError({ reason: "invalid-input" })),
         );
-        return yield* read(true, (snapshot) =>
+        const observed = yield* read(true, (snapshot) =>
           Effect.gen(function* () {
             const throughSequence = query.throughSequence ?? snapshot.watermark;
             if (throughSequence > snapshot.watermark || query.afterSequence > throughSequence)
               return yield* new FeatureEvidenceError({ reason: "invalid-input" });
             const prunedThroughSequence = yield* events.prunedThroughSequence;
             const coveredAfter = version === "3" ? yield* events.executionEvidenceCoveredAfter : 0;
-            if (query.afterSequence < Math.max(prunedThroughSequence, coveredAfter))
-              return {
-                items: [],
-                nextSequence: query.afterSequence,
-                throughSequence,
-                prunedThroughSequence,
-                completeness: "resync-required" as const,
-              };
-            const rows = yield* events.readScopeChanges({
-              ...scope,
-              afterSequence: query.afterSequence,
-              throughSequence,
-              limit: query.limit + 1,
-              ...(version === "3" ? { includeExecutionInvalidations: true as const } : {}),
-            });
+            const requiresResync =
+              query.afterSequence < Math.max(prunedThroughSequence, coveredAfter);
+            const rows = requiresResync
+              ? []
+              : yield* events.readScopeChanges({
+                  ...scope,
+                  afterSequence: query.afterSequence,
+                  throughSequence,
+                  limit: query.limit + 1,
+                  ...(version === "3" ? { includeExecutionInvalidations: true as const } : {}),
+                });
             const items = rows.slice(0, query.limit);
-            const more = rows.length > query.limit;
-            return yield* decodeChanges({
+            const more = !requiresResync && rows.length > query.limit;
+            const page = yield* decodeChanges({
               items,
-              nextSequence: more ? items.at(-1)!.sequence : throughSequence,
+              nextSequence: more
+                ? items.at(-1)!.sequence
+                : requiresResync
+                  ? query.afterSequence
+                  : throughSequence,
               throughSequence,
               prunedThroughSequence,
-              completeness: more ? "more" : "complete",
+              completeness: requiresResync ? "resync-required" : more ? "more" : "complete",
             });
+            return { page, revision: snapshot.revision };
           }),
         );
+        const observer = yield* Effect.serviceOption(EvidenceChangeObservation);
+        if (Option.isSome(observer)) observer.value.record({ scope, revision: observed.revision });
+        return observed.page;
       }),
     });
   };
@@ -771,19 +785,18 @@ const make = Effect.gen(function* () {
             yield* current;
             if (cursor.metadataVersion !== PROJECT_CURSOR_METADATA_VERSION)
               return yield* new FeatureEvidenceError({ reason: "stale" });
+            const pruned = yield* events.prunedThroughSequence;
             if (version === "2") {
               const coveredAfter = yield* events.executionEvidenceCoveredAfter;
               if (
                 cursor.evidenceVersion !== "2" ||
                 cursor.coveredAfter !== coveredAfter ||
-                cursor.afterSequence < coveredAfter
+                cursor.afterSequence < coveredAfter ||
+                cursor.prunedThrough !== pruned
               )
                 return yield* new FeatureEvidenceError({ reason: "stale" });
             }
-            const watermark = Math.max(
-              yield* events.latestApplicationSequence,
-              yield* events.prunedThroughSequence,
-            );
+            const watermark = Math.max(yield* events.latestApplicationSequence, pruned);
             if (cursor.afterSequence > watermark)
               return yield* new FeatureEvidenceError({ reason: "invalid-input" });
             yield* events
@@ -862,7 +875,14 @@ const make = Effect.gen(function* () {
                           ? { afterThreadId: cursor.afterThreadId }
                           : {}),
                       });
-                const resync = page === undefined || page.resync;
+                const resync =
+                  page === undefined ||
+                  page.resync ||
+                  (version === "2" &&
+                    cursor?.prunedThrough !== pruned &&
+                    !page.more &&
+                    page.items.length === 0);
+                const acknowledgedFloor = resync ? pruned : cursor?.prunedThrough;
                 return yield* decodeProjectChanges({
                   items: resync ? [] : page.items,
                   watermark: resync ? watermark : through,
@@ -874,7 +894,15 @@ const make = Effect.gen(function* () {
                     metadataVersion: PROJECT_CURSOR_METADATA_VERSION,
                     afterSequence: resync ? watermark : page.nextSequence,
                     throughSequence: !resync && page.more ? through : null,
-                    ...(version === "2" ? { evidenceVersion: "2" as const, coveredAfter } : {}),
+                    ...(version === "2"
+                      ? {
+                          evidenceVersion: "2" as const,
+                          coveredAfter,
+                          ...(acknowledgedFloor !== undefined
+                            ? { prunedThrough: acknowledgedFloor }
+                            : {}),
+                        }
+                      : {}),
                     ...(!resync && page.nextThreadId !== undefined
                       ? { afterThreadId: page.nextThreadId }
                       : {}),

@@ -32,7 +32,11 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ContextRegistry from "./ContextRegistry.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import { canonicalJson } from "./DomainPlanner.ts";
-import { LinkedPullRequestObservation, unavailableEvidence } from "./FeatureEvidenceHost.ts";
+import {
+  EvidenceChangeObservation,
+  LinkedPullRequestObservation,
+  unavailableEvidence,
+} from "./FeatureEvidenceHost.ts";
 
 export class ContextPreparationError extends Schema.TaggedError<
   ContextPreparationError,
@@ -261,6 +265,14 @@ export const layer = Layer.effect(
         }),
         Effect.provideService(LinkedPullRequestObservation, {
           record: (source) => record({ ...source, pluginId: registration.pluginId }),
+        }),
+        Effect.provideService(EvidenceChangeObservation, {
+          record: (source) =>
+            record({
+              ...source,
+              pluginId: registration.pluginId,
+              evidenceVersion: registration.evidenceVersion ?? "1",
+            }),
         }),
         Effect.provideService(ProjectStorageObservation, { record }),
         Effect.provideService(
