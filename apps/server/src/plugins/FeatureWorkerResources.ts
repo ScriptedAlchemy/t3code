@@ -14,6 +14,11 @@ import {
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import { resolveNodeExecutable } from "@t3tools/shared/nodeRuntime";
 import * as Context from "effect/Context";
+import * as Deferred from "effect/Deferred";
+import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
+import * as Queue from "effect/Queue";
+import * as Semaphore from "effect/Semaphore";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
@@ -28,12 +33,19 @@ import * as Hex from "effect/encoding/Hex";
 import * as ProcessRunner from "../processRunner.ts";
 import * as ArtifactStore from "./ArtifactStore.ts";
 
+type Json = typeof PluginOperationJson.Type;
+type Query = (
+  resourceId: string,
+  worktreePath: string | null,
+  input: Json,
+) => Effect.Effect<Json, FeatureResourceError>;
+
 export interface PreparedWorkerResources {
   readonly bind: (
     worker: FeatureProjectWorker["Service"],
     isCurrent: () => boolean,
     owner: Scope.Scope,
-  ) => FeatureProjectWorkerResources["Service"];
+  ) => FeatureProjectWorkerResources["Service"] & { readonly query: Query };
 }
 export class FeatureWorkerResources extends Context.Service<
   FeatureWorkerResources,
@@ -44,6 +56,9 @@ export class FeatureWorkerResources extends Context.Service<
     ) => Effect.Effect<PreparedWorkerResources, FeatureResourceError, Scope.Scope>;
   }
 >()("t3/plugins/FeatureWorkerResources") {}
+
+const resourceFailure = (code: FeatureResourceError["code"]) => () =>
+  new FeatureResourceError({ code });
 
 const decodeInput = Schema.decodeUnknownEffect(PluginOperationJson);
 const encodeInput = Schema.encodeEffect(Schema.fromJsonString(PluginOperationJson));
@@ -108,6 +123,83 @@ const frames = (source: Stream.Stream<Uint8Array, FeatureResourceError>, maxByte
       );
     }),
   );
+
+const decodeReply = Schema.decodeUnknownEffect(
+  Schema.Struct({ id: Schema.Int, value: PluginOperationJson }),
+);
+
+function queryChannel(
+  owner: Scope.Scope,
+  start: (
+    resourceId: string,
+    lines: Stream.Stream<string>,
+  ) => Stream.Stream<Json, FeatureResourceError>,
+  limitFor: (resourceId: string) => number | undefined,
+): Query {
+  const serial = Semaphore.makeUnsafe(1);
+  let nextId = 0;
+  type Pending = { id: number; reply: Deferred.Deferred<Json> };
+  let session:
+    | {
+        resourceId: string;
+        input: Queue.Queue<string>;
+        fiber: Fiber.Fiber<void, FeatureResourceError>;
+        state: { pending?: Pending };
+      }
+    | undefined;
+
+  const launch = Effect.fn("FeatureWorkerResources.launch")(function* (resourceId: string) {
+    const input = yield* Queue.bounded<string>(1);
+    const state: { pending?: Pending } = {};
+    const fiber = yield* start(resourceId, Stream.fromQueue(input)).pipe(
+      Stream.timeout("2 minutes"),
+      Stream.runForEach((frame) =>
+        decodeReply(frame).pipe(
+          Effect.mapError(resourceFailure("invalid-output")),
+          Effect.flatMap(({ id, value }) => {
+            if (state.pending?.id !== id)
+              return Effect.fail(new FeatureResourceError({ code: "invalid-output" }));
+            const { reply } = state.pending;
+            delete state.pending;
+            return Deferred.succeed(reply, value);
+          }),
+        ),
+      ),
+      Effect.forkIn(owner),
+    );
+    session = { resourceId, input, fiber, state };
+    return session;
+  });
+
+  return Effect.fn("FeatureWorkerResources.query")(function* (resourceId, worktreePath, input) {
+    const limit = limitFor(resourceId);
+    if (limit === undefined) return yield* new FeatureResourceError({ code: "unavailable" });
+    const id = ++nextId;
+    const line = yield* encodeEnvelope({
+      id,
+      worktreePath,
+      input: yield* decodeInput(input).pipe(Effect.mapError(resourceFailure("invalid-input"))),
+    }).pipe(Effect.mapError(resourceFailure("invalid-input")));
+    if (new TextEncoder().encode(line).length > limit)
+      return yield* new FeatureResourceError({ code: "invalid-input" });
+    if (session?.fiber.pollUnsafe()) session = undefined;
+    if (session && session.resourceId !== resourceId) yield* Fiber.interrupt(session.fiber);
+    const current = session ?? (yield* launch(resourceId));
+    const reply = yield* Deferred.make<Json>();
+    current.state.pending = { id, reply };
+    return yield* Queue.offer(current.input, line + "\n").pipe(
+      Effect.andThen(Deferred.await(reply)),
+      Effect.raceFirst(
+        Fiber.await(current.fiber).pipe(
+          Effect.flatMap((exit) =>
+            Effect.fail(Option.getOrElse(Exit.findErrorOption(exit), resourceFailure("process"))),
+          ),
+        ),
+      ),
+      Effect.onInterrupt(() => Fiber.interrupt(current.fiber)),
+    );
+  }, serial.withPermits(1));
+}
 
 const make = Effect.gen(function* () {
   const fs = yield* FileSystem.FileSystem;
@@ -210,7 +302,94 @@ const make = Effect.gen(function* () {
     return {
       bind: (worker, isCurrent, owner) => {
         let active = 0;
-        return FeatureProjectWorkerResources.of({
+        const open = (localId: string, input: Json, followup?: Stream.Stream<string>) =>
+          Stream.unwrap(
+            Effect.gen(function* () {
+              if (!isCurrent()) return yield* new FeatureResourceError({ code: "stale" });
+              const resource = resources.get(localId);
+              if (
+                resource === undefined ||
+                resource.declaration.kind === "data" ||
+                (resource.declaration.protocol !== undefined) !== (followup !== undefined)
+              )
+                return yield* new FeatureResourceError({ code: "unavailable" });
+              const value = yield* decodeInput(input).pipe(
+                Effect.mapError(resourceFailure("invalid-input")),
+              );
+              const encoded = yield* encodeInput(value).pipe(
+                Effect.mapError(resourceFailure("invalid-input")),
+              );
+              if (new TextEncoder().encode(encoded).length > resource.declaration.maxInputBytes)
+                return yield* new FeatureResourceError({ code: "invalid-input" });
+              yield* Effect.acquireRelease(
+                Effect.suspend(() =>
+                  active >= 2
+                    ? Effect.fail(new FeatureResourceError({ code: "unavailable" }))
+                    : Effect.sync(() => {
+                        active += 1;
+                      }),
+                ),
+                () =>
+                  Effect.sync(() => {
+                    active -= 1;
+                  }),
+              );
+              const envelope = yield* encodeEnvelope({
+                format: 1,
+                project: worker.project,
+                workerId: worker.workerId,
+                generation: worker.generation,
+                cache: worker.cache,
+                input: value,
+              }).pipe(Effect.mapError(resourceFailure("invalid-input")));
+              const stdin = envelope + "\n";
+              if (
+                new TextEncoder().encode(stdin).length >
+                resource.declaration.maxInputBytes + 16_384
+              )
+                return yield* new FeatureResourceError({ code: "invalid-input" });
+              const stream = processes
+                .open(
+                  {
+                    command: resource.declaration.kind === "node-worker" ? node! : resource.path,
+                    args: resource.declaration.kind === "node-worker" ? ["--", resource.path] : [],
+                    cwd: worker.project.workspaceRoot,
+                    env: {
+                      ...(resource.declaration.kind === "node-worker"
+                        ? { ELECTRON_RUN_AS_NODE: "1" }
+                        : {}),
+                      ...(platform === "win32" && environment.SystemRoot !== undefined
+                        ? { SystemRoot: environment.SystemRoot }
+                        : {}),
+                    },
+                    extendEnv: false,
+                    stdin,
+                    ...(followup && { followup }),
+                  },
+                  owner,
+                )
+                .pipe(Stream.mapError(() => new FeatureResourceError({ code: "process" })));
+              return frames(stream, resource.declaration.maxFrameBytes).pipe(
+                Stream.mapEffect((value) =>
+                  isCurrent()
+                    ? Effect.succeed(value)
+                    : Effect.fail(new FeatureResourceError({ code: "stale" })),
+                ),
+              );
+            }),
+          );
+        return {
+          open: (localId, input) => open(localId, input),
+          query: queryChannel(
+            owner,
+            (id, lines) => open(id, null, lines),
+            (id) => {
+              const resource = resources.get(id)?.declaration;
+              return isCurrent() && resource?.protocol === "query-v1"
+                ? resource.maxInputBytes
+                : undefined;
+            },
+          ),
           dataPath: Effect.fn("FeatureProjectWorkerResources.dataPath")((localId) =>
             Effect.suspend(() => {
               const resource = resources.get(localId);
@@ -221,79 +400,7 @@ const make = Effect.gen(function* () {
                   : Effect.succeed(resource.path);
             }),
           ),
-          open: (localId, input) =>
-            Stream.unwrap(
-              Effect.gen(function* () {
-                if (!isCurrent()) return yield* new FeatureResourceError({ code: "stale" });
-                const resource = resources.get(localId);
-                if (resource === undefined || resource.declaration.kind === "data")
-                  return yield* new FeatureResourceError({ code: "unavailable" });
-                const value = yield* decodeInput(input).pipe(
-                  Effect.mapError(() => new FeatureResourceError({ code: "invalid-input" })),
-                );
-                const encoded = yield* encodeInput(value).pipe(
-                  Effect.mapError(() => new FeatureResourceError({ code: "invalid-input" })),
-                );
-                if (new TextEncoder().encode(encoded).length > resource.declaration.maxInputBytes)
-                  return yield* new FeatureResourceError({ code: "invalid-input" });
-                yield* Effect.acquireRelease(
-                  Effect.suspend(() =>
-                    active >= 2
-                      ? Effect.fail(new FeatureResourceError({ code: "unavailable" }))
-                      : Effect.sync(() => {
-                          active += 1;
-                        }),
-                  ),
-                  () =>
-                    Effect.sync(() => {
-                      active -= 1;
-                    }),
-                );
-                const envelope = yield* encodeEnvelope({
-                  format: 1,
-                  project: worker.project,
-                  workerId: worker.workerId,
-                  generation: worker.generation,
-                  cache: worker.cache,
-                  input: value,
-                }).pipe(Effect.mapError(() => new FeatureResourceError({ code: "invalid-input" })));
-                const stdin = envelope + "\n";
-                if (
-                  new TextEncoder().encode(stdin).length >
-                  resource.declaration.maxInputBytes + 16_384
-                )
-                  return yield* new FeatureResourceError({ code: "invalid-input" });
-                const stream = processes
-                  .open(
-                    {
-                      command: resource.declaration.kind === "node-worker" ? node! : resource.path,
-                      args:
-                        resource.declaration.kind === "node-worker" ? ["--", resource.path] : [],
-                      cwd: worker.project.workspaceRoot,
-                      env: {
-                        ...(resource.declaration.kind === "node-worker"
-                          ? { ELECTRON_RUN_AS_NODE: "1" }
-                          : {}),
-                        ...(platform === "win32" && environment.SystemRoot !== undefined
-                          ? { SystemRoot: environment.SystemRoot }
-                          : {}),
-                      },
-                      extendEnv: false,
-                      stdin,
-                    },
-                    owner,
-                  )
-                  .pipe(Stream.mapError(() => new FeatureResourceError({ code: "process" })));
-                return frames(stream, resource.declaration.maxFrameBytes).pipe(
-                  Stream.mapEffect((value) =>
-                    isCurrent()
-                      ? Effect.succeed(value)
-                      : Effect.fail(new FeatureResourceError({ code: "stale" })),
-                  ),
-                );
-              }),
-            ),
-        });
+        };
       },
     } satisfies PreparedWorkerResources;
   }, Effect.mapError(normalizeError));

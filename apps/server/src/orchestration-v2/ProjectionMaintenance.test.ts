@@ -306,6 +306,58 @@ it.effect("prunes events the projections cover once the retained day has passed"
   }).pipe(Effect.provide(layerTest)),
 );
 
+it.effect("reports the previous project after pruning between two thread moves", () =>
+  Effect.gen(function* () {
+    const sink = yield* EventSink.EventSinkV2;
+    const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+    const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
+    const now = yield* DateTime.now;
+    const threadId = ThreadId.make("thread:project-moves");
+    const initial = makeThread(threadId, now);
+    const move = (projectId: ProjectId) =>
+      sink.write({
+        events: [
+          {
+            id: EventId.make(`move:${projectId}`),
+            type: "thread.metadata-updated",
+            threadId,
+            occurredAt: now,
+            payload: { ...initial, projectId },
+          },
+        ],
+      });
+    const middle = ProjectId.make("middle");
+    const destination = ProjectId.make("destination");
+    yield* sink.write({ events: [threadCreated(initial, now)] });
+    yield* move(middle);
+    yield* sink.write({ events: [itemEvent(threadId, now, itemSpecs[0], 0)] });
+    const afterSequence = yield* events.latestApplicationSequence;
+    yield* maintenance.pruneEventStore();
+    yield* TestClock.adjust("24 hours");
+    yield* maintenance.pruneEventStore();
+    assert.equal(yield* events.prunedThroughSequence, afterSequence);
+    yield* move(destination);
+    const throughSequence = yield* events.latestApplicationSequence;
+    const changes = (projectId: ProjectId) =>
+      events.readProjectChanges({
+        projectId,
+        afterSequence,
+        throughSequence,
+        limit: 1,
+        includeExecutionInvalidations: true,
+      });
+    assert.deepEqual(
+      (yield* changes(middle)).items.map((row) => row.membership),
+      ["removed"],
+    );
+    assert.deepEqual((yield* changes(initial.projectId)).items, []);
+    assert.deepEqual(
+      (yield* changes(destination)).items.map((row) => row.membership),
+      ["present"],
+    );
+  }).pipe(Effect.provide(layerTest)),
+);
+
 it.effect("keeps the anchor a retained stream head borrows from", () =>
   Effect.gen(function* () {
     const sink = yield* EventSink.EventSinkV2;

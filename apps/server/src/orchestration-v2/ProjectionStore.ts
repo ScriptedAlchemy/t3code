@@ -704,6 +704,7 @@ export interface ProjectionStoreV2Shape {
     readonly afterId?: string;
     readonly runId?: RunId;
     readonly activeOnly?: true;
+    readonly turnItemFilter?: "file-changes" | "active-tools" | "finished-tools";
     readonly limit: number;
   }) => Effect.Effect<
     ReadonlyArray<{
@@ -1490,7 +1491,10 @@ export function applyToProjection(
                 ...base.thread,
                 activeProviderThreadId: event.payload.id,
               }
-            : base.thread,
+            : base.thread.activeProviderThreadId === event.payload.id &&
+                event.payload.appThreadId !== base.thread.id
+              ? { ...base.thread, activeProviderThreadId: null }
+              : base.thread,
         providerThreads: upsertById(
           base.providerThreads,
           attributePendingBackgroundTasks(
@@ -3002,6 +3006,38 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
         )`.pipe(Effect.asVoid);
     };
 
+    const clearProviderSelection = (
+      owners: ReadonlyArray<ThreadId>,
+      providers: ReadonlyArray<string>,
+    ) =>
+      sql<{ thread_id: ThreadId }>`UPDATE orchestration_v2_projection_threads
+        SET active_provider_thread_id = NULL,
+            payload_json = json_set(payload_json, '$.activeProviderThreadId', NULL)
+        WHERE thread_id IN (SELECT value FROM json_each(${JSON.stringify(owners)}))
+          AND active_provider_thread_id IN (SELECT value FROM json_each(${JSON.stringify(providers)}))
+        RETURNING thread_id`;
+
+    const invalidateThreadMetadata = (
+      event: OrchestrationV2DomainEvent,
+      owners: ReadonlyArray<ThreadId>,
+    ) => {
+      const otherOwners = new Set(owners.filter((owner) => owner !== event.threadId));
+      if (otherOwners.size === 0) return Effect.void;
+      for (const [key, cached] of timelineIndexes) {
+        if (cached.index.threadIds.some((threadId) => otherOwners.has(threadId))) {
+          timelineIndexes.delete(key);
+        }
+      }
+      return sql`UPDATE orchestration_v2_execution_evidence_changes AS changed
+        SET metadata_sequence = MAX(COALESCE(changed.metadata_sequence, 0), source.sequence)
+        FROM orchestration_events AS source
+        WHERE source.event_id = ${event.id} AND source.aggregate_kind = 'thread'
+          AND source.application_event_version = 2
+          AND changed.thread_id IN (SELECT value FROM json_each(${JSON.stringify([...otherOwners])}))`.pipe(
+        Effect.asVoid,
+      );
+    };
+
     const apply: ProjectionStoreV2Shape["apply"] =
       /* This helper runs for individual orchestration events; the enclosing operation owns the span. */
       Effect.fnUntraced(
@@ -3422,8 +3458,11 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
             `;
               batch?.nodeReads.set(event.payload.id, payloadJson);
               if (previous[0]?.thread_id !== event.payload.threadId) {
-                const providers = yield* sql<{ evidence_owner_thread_id: ThreadId | null }>`
-                  SELECT evidence_owner_thread_id FROM orchestration_v2_projection_provider_threads
+                const providers = yield* sql<{
+                  provider_thread_id: string;
+                  evidence_owner_thread_id: ThreadId | null;
+                }>`
+                  SELECT provider_thread_id, evidence_owner_thread_id FROM orchestration_v2_projection_provider_threads
                   WHERE thread_id IS NULL AND owner_node_id = ${event.payload.id}
                     AND evidence_owner_thread_id IS NOT ${event.payload.threadId}
                 `;
@@ -3438,6 +3477,21 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   ...providers.map((provider) => provider.evidence_owner_thread_id),
                   event.payload.threadId,
                 ]);
+                if (providers.length > 0) {
+                  const cleared = yield* clearProviderSelection(
+                    [
+                      event.payload.threadId,
+                      ...providers.flatMap((p) =>
+                        p.evidence_owner_thread_id === null ? [] : [p.evidence_owner_thread_id],
+                      ),
+                    ],
+                    providers.map((p) => p.provider_thread_id),
+                  );
+                  yield* invalidateThreadMetadata(
+                    event,
+                    cleared.map((row) => row.thread_id),
+                  );
+                }
               } else if (event.threadId !== event.payload.threadId) {
                 yield* invalidateExecutionEvidence(event.id, [event.payload.threadId]);
               }
@@ -3665,6 +3719,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 existing?.evidence_owner_thread_id ?? null,
                 evidenceOwner,
               ]);
+              const metadataOwners: ThreadId[] = [];
+              const previousOwner = existing?.evidence_owner_thread_id;
+              if (previousOwner != null && previousOwner !== event.payload.appThreadId) {
+                const cleared = yield* clearProviderSelection([previousOwner], [event.payload.id]);
+                if (cleared.length > 0) metadataOwners.push(previousOwner);
+              }
               if (
                 event.payload.appThreadId !== null &&
                 !isQueuedProviderThreadPlaceholder(event.payload)
@@ -3678,6 +3738,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 const threadRow = threadRows[0];
                 if (threadRow !== undefined) {
                   const thread = yield* decodeThreadPayload(threadRow.payload_json);
+                  metadataOwners.push(thread.id);
                   const updatedThread = {
                     ...thread,
                     activeProviderThreadId: event.payload.id,
@@ -3694,6 +3755,7 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                 `;
                 }
               }
+              yield* invalidateThreadMetadata(event, metadataOwners);
               break;
             }
             case "provider-turn.updated": {
@@ -13022,12 +13084,20 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
     )(
       function* (input) {
         const table = evidenceTable(input.kind);
+        const index =
+          input.activeOnly === true
+            ? sql`INDEXED BY ${sql(`${table.table}_evidence_active_idx`)}`
+            : input.turnItemFilter !== undefined
+              ? sql`INDEXED BY orchestration_v2_projection_turn_items_thread_type_idx`
+              : sql``;
         return yield* sql<{ id: string; runId: RunId | null; characters: number }>`
           SELECT ${sql(table.id)} AS id, ${table.run ? sql`run_id` : sql`NULL`} AS "runId", length(payload_json) AS characters
-          FROM ${sql(table.table)}
-            ${input.activeOnly === true ? sql`INDEXED BY ${sql(`${table.table}_evidence_active_idx`)}` : sql``}
+          FROM ${sql(table.table)} ${index}
           WHERE ${evidenceOwner(input.kind, input.threadId)}
             ${input.activeOnly === true ? sql`AND ${evidenceActive(input.kind)}` : sql``}
+            ${input.turnItemFilter === "file-changes" ? sql`AND type IN ('file_change', 'checkpoint')` : sql``}
+            ${input.turnItemFilter === "active-tools" ? sql`AND type IN ('file_change', 'command_execution', 'file_search', 'web_search', 'dynamic_tool') AND status IN ('pending', 'running', 'waiting')` : sql``}
+            ${input.turnItemFilter === "finished-tools" ? sql`AND type IN ('command_execution', 'file_search', 'web_search', 'dynamic_tool') AND status IN ('completed', 'failed', 'cancelled', 'interrupted')` : sql``}
             ${input.afterId === undefined ? sql`` : sql`AND ${sql(table.id)} > ${input.afterId}`}
             ${input.runId === undefined ? sql`` : sql`AND run_id = ${input.runId}`}
           ORDER BY ${sql(table.id)} ASC

@@ -1,4 +1,13 @@
+import {
+  MessageId,
+  OrchestrationV2ExecutionNode,
+  OrchestrationV2ProviderThread,
+  OrchestrationV2RuntimeRequest,
+  OrchestrationV2Subagent,
+  ThreadId,
+} from "@t3tools/contracts";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
+import { FeatureProjectEvidenceChanges } from "@t3tools/plugin-api/feature-evidence";
 import {
   FeatureProjectStorageError,
   FeatureProjectStorageRecord,
@@ -23,11 +32,65 @@ export const ProjectIndex = Schema.Struct({
   model: Schema.String,
 });
 
+export const ProjectThreadEvidence = Schema.Struct({
+  threadId: ThreadId,
+  messages: Schema.Array(Schema.Struct({ id: MessageId, sha256: Schema.String })),
+  nodes: Schema.Array(
+    Schema.Struct({
+      id: OrchestrationV2ExecutionNode.fields.id,
+      status: OrchestrationV2ExecutionNode.fields.status,
+    }),
+  ),
+  subagents: Schema.Array(
+    Schema.Struct({
+      id: OrchestrationV2Subagent.fields.id,
+      status: OrchestrationV2Subagent.fields.status,
+    }),
+  ),
+  runtimeRequests: Schema.Array(
+    Schema.Struct({
+      id: OrchestrationV2RuntimeRequest.fields.id,
+      status: OrchestrationV2RuntimeRequest.fields.status,
+    }),
+  ),
+  providerThreads: Schema.Array(
+    Schema.Struct({
+      id: OrchestrationV2ProviderThread.fields.id,
+      status: OrchestrationV2ProviderThread.fields.status,
+    }),
+  ),
+});
+
+export const ProjectEvidenceCheckpoint = Schema.Struct({
+  cursor: FeatureProjectEvidenceChanges.fields.cursor,
+  generation: Schema.Int.check(Schema.isGreaterThan(0)),
+  threads: Schema.Array(ProjectThreadEvidence),
+});
+
+export const ProjectIndexCheckpoint = Schema.Struct({
+  ...ProjectIndex.fields,
+  evidence: Schema.NullOr(ProjectEvidenceCheckpoint),
+});
+
+export const projectIndexMigration = {
+  id: "project-worker-evidence-checkpoint",
+  checksum: "1b8694b030c552011df3d15feb5906428db12522d206ccf79f2609082305fccd",
+  fromVersion: 1,
+  toVersion: 2,
+} as const;
+
+const projectMessageMigration = {
+  id: "project-worker-message-digests",
+  checksum: "37c33d04d0a1dd5c9f6e0d3228cd29f718d2fda4815210361952af8fe5007303",
+  fromVersion: 2,
+  toVersion: 3,
+} as const;
+
 export const projectIndexCollection = {
   localId: "index",
-  schemaVersion: 1,
-  minimumReaderVersion: 1,
-  migrations: [],
+  schemaVersion: 3,
+  minimumReaderVersion: 3,
+  migrations: [projectIndexMigration, projectMessageMigration],
 } as const satisfies FeatureProjectCollectionDeclaration;
 
 export const projectIndexRead = defineFeatureOperation({
@@ -47,7 +110,7 @@ export const projectWorkerDeclaration = {
   localId: "index",
   version: 1,
   restart: { attempts: 2, delayMs: 100 },
-  evidence: { version: "1" },
+  evidence: { version: "2" },
   resources: [
     {
       localId: "indexer",
@@ -76,7 +139,7 @@ export const projectWorkerDeclaration = {
 
 export function projectWorkerRelease(nodeEntry: string, webEntry?: string): FeaturePluginRelease {
   return {
-    format: 28,
+    format: 29,
     ...projectWorkerIdentity,
     ...featureHostCompatibility,
     projectWorkers: [projectWorkerDeclaration],

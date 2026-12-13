@@ -1,4 +1,7 @@
 import {
+  IsoDateTime,
+  OrchestrationV2ConversationMessage,
+  OrchestrationV2LinkedSender,
   PluginOperationScope,
   PullRequestActivity,
   PullRequestChecks,
@@ -17,6 +20,8 @@ const revision = Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(128
 const limit = Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 100 }));
 
 export const FeatureEvidenceDeclaration = Schema.Struct({
+  /** Opt in to a bounded, read-only list from the invoking project's configured trackers. */
+  openIssues: Schema.optionalKey(Schema.Literal(true)),
   version: Schema.Literals(["1", "2", "3"]),
 });
 
@@ -57,17 +62,47 @@ export const FeatureEvidenceQuery = Schema.Struct({
    * Invalid for thread/message/turn-item. Absence includes settled records.
    */
   activeOnly: Schema.optionalKey(Schema.Literal(true)),
+  /** Version 3, turn-item only. File changes include checkpoints. Active tools include
+   * pending, running and waiting command, file change, search and dynamic tool items.
+   * Finished tools include completed, failed, cancelled and interrupted command,
+   * search and dynamic tool items. */
+  turnItemFilter: Schema.optionalKey(
+    Schema.Literals(["file-changes", "active-tools", "finished-tools"]),
+  ),
+  /** Version 3, message only. Requires the evidence revision. Sender IDs describe provenance. */
+  messageMetadata: Schema.optionalKey(Schema.Literal(true)),
   revision: Schema.optionalKey(revision),
   cursor: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(4_096))),
   limit,
 });
 export type FeatureEvidenceQuery = typeof FeatureEvidenceQuery.Type;
 
+const message = OrchestrationV2ConversationMessage.fields;
+const messageMetadata = Schema.Struct({
+  threadId: message.threadId,
+  createdBy: message.createdBy,
+  creationSource: message.creationSource,
+  role: message.role,
+  createdAt: IsoDateTime,
+  senderThreadId: Schema.optionalKey(ThreadId),
+  linkedSender: Schema.optionalKey(
+    OrchestrationV2LinkedSender.mapFields(({ environmentId, threadId }) => ({
+      environmentId,
+      threadId,
+    })),
+  ),
+});
+
 export const FeatureEvidencePage = Schema.Struct({
   revision,
   watermark: position,
   items: Schema.Array(
-    Schema.Struct({ id: identifier, runId: Schema.NullOr(RunId), characters: position }),
+    Schema.Struct({
+      id: identifier,
+      runId: Schema.NullOr(RunId),
+      characters: position,
+      message: Schema.optionalKey(messageMetadata),
+    }),
   ).check(Schema.isMaxLength(100)),
   nextCursor: Schema.NullOr(Schema.String.check(Schema.isMaxLength(4_096))),
   completeness: Schema.Literals(["complete", "more"]),
@@ -234,7 +269,8 @@ export class FeatureProjectEvidence extends Context.Service<
   {
     /**
      * Every read rechecks project membership. Declaration 1 grants thread evidence 2;
-     * declaration 2 grants thread evidence 3, including execution records and active queries.
+     * declaration 2 grants thread evidence 3, including execution records, active queries and
+     * message metadata.
      */
     readonly thread: (
       threadId: ThreadId,

@@ -32,6 +32,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as PullRequestService from "../pullRequest/PullRequestService.ts";
+import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import * as FeatureEvidenceHost from "./FeatureEvidenceHost.ts";
 
 const scope = {
@@ -149,7 +150,7 @@ const stores = Layer.mergeAll(
   OrchestrationEventStore.layer,
 ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
 const layer = (service: Reads | null = reads) =>
-  FeatureEvidenceHost.layer.pipe(
+  Layer.merge(FeatureEvidenceHost.layer, ContextDeliveryStore.layer).pipe(
     Layer.provide(
       service === null
         ? Layer.empty
@@ -226,7 +227,61 @@ const changeThread = (id: string, patch: Partial<OrchestrationV2AppThread>) =>
     payload: { ...thread, ...patch },
   });
 
+const streamMessage = commit({
+  id: EventId.make("message-updated"),
+  threadId: scope.threadId,
+  occurredAt: now,
+  type: "message.updated",
+  payload: {
+    id: MessageId.make("streaming-message"),
+    threadId: scope.threadId,
+    runId: null,
+    nodeId: null,
+    createdBy: "user",
+    creationSource: "web",
+    role: "user",
+    text: "Still active",
+    attachments: [],
+    streaming: true,
+    createdAt: now,
+    updatedAt: now,
+  },
+});
+
 describe("canonical linked pull request evidence", () => {
+  it.effect.each(["detail", "activity", "checks"] as const)(
+    "rechecks %s against the link at delivery even when the same link returns",
+    (part) =>
+      Effect.gen(function* () {
+        yield* seed;
+        const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+        const evidence = host.bind({ scope, version: "3", isCurrent: Effect.succeed(true) });
+        const deliveries = yield* ContextDeliveryStore.ContextDeliveryStore;
+        const sources: ContextDeliveryStore.ContextSourceRevision[] = [];
+        const pluginId = "example/link";
+        const observed = yield* evidence.readLinkedPullRequest({ linkKey, part }).pipe(
+          Effect.provideService(FeatureEvidenceHost.LinkedPullRequestObservation, {
+            record: (source) => sources.push({ ...source, pluginId }),
+          }),
+        );
+        expect(sources).toMatchObject([{ pluginId, scope, linkKey }]);
+        expect(observed.revision).toBe((yield* evidence.readWorkspace).revision);
+        const workspace = {
+          pluginId,
+          scope,
+          evidenceVersion: "3" as const,
+          revision: observed.revision,
+        };
+        expect(yield* deliveries.checkSources([...sources, workspace])).toEqual([]);
+        yield* streamMessage;
+        expect(yield* deliveries.checkSources([...sources, workspace])).toEqual([workspace]);
+        yield* changeThread("unlink", { pullRequests: [] });
+        expect(yield* deliveries.checkSources(sources)).toEqual(sources);
+        yield* changeThread("relink", { pullRequests: [link] });
+        expect(yield* deliveries.checkSources(sources)).toEqual(sources);
+      }).pipe(Effect.provide(layer({ ...reads, checks: () => Effect.succeed(null) }))),
+  );
+
   it.effect(
     "uses host routing and preserves independent provider freshness and partial activity",
     () => {
@@ -441,26 +496,7 @@ describe("canonical linked pull request evidence", () => {
           .readLinkedPullRequest({ linkKey, part: "checks" })
           .pipe(Effect.forkChild);
         yield* Deferred.await(started);
-        yield* commit({
-          id: EventId.make("message-updated"),
-          threadId: scope.threadId,
-          occurredAt: now,
-          type: "message.updated",
-          payload: {
-            id: MessageId.make("streaming-message"),
-            threadId: scope.threadId,
-            runId: null,
-            nodeId: null,
-            createdBy: "user",
-            creationSource: "web",
-            role: "user",
-            text: "Still active",
-            attachments: [],
-            streaming: true,
-            createdAt: now,
-            updatedAt: now,
-          },
-        });
+        yield* streamMessage;
         yield* Deferred.succeed(release, undefined);
         const result = yield* Fiber.join(fiber);
         expect(result.value).toEqual(checks);

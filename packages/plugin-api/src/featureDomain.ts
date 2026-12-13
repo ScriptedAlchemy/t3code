@@ -251,6 +251,27 @@ export interface FeatureDomainCommandHandler extends FeatureDomainCommandDeclara
   readonly decide: (input: FeatureDomainDecisionInput) => Result.Result<FeatureDomainPlan, unknown>;
 }
 
+export interface FeatureDomainValidationInput<Input = unknown> {
+  readonly command: Input;
+  readonly queryProjectWorker: (
+    workerId: string,
+    resourceId: string,
+    input: typeof PluginOperationJson.Type,
+  ) => Effect.Effect<typeof PluginOperationJson.Type, "unavailable">;
+}
+
+type FeatureDomainValidator<Input> = (
+  input: FeatureDomainValidationInput<Input>,
+) => Effect.Effect<void, "conflict" | "unavailable">;
+
+export interface ValidatedFeatureDomainCommandHandler extends Omit<
+  FeatureDomainCommandHandler,
+  "decide"
+> {
+  readonly validate: FeatureDomainValidator<unknown>;
+  readonly decideValidated: FeatureDomainCommandHandler["decide"];
+}
+
 export function defineFeatureDomainCommand<Input, Error>(
   command: FeatureDomainCommand<Input, Error>,
 ): FeatureDomainCommandHandler {
@@ -266,6 +287,26 @@ export function implementFeatureDomainCommand<Input, Output, Error>(
   decide: (input: FeatureDomainDecisionInput<Input>) => Result.Result<FeatureDomainPlan, Error>,
 ): FeatureDomainCommandHandler {
   return defineFeatureDomainCommand({ ...definition, decide });
+}
+
+export function implementValidatedFeatureDomainCommand<Input, Output, Error>(
+  definition: FeatureDomainCommandDefinition<Input, Output, Error>,
+  validate: FeatureDomainValidator<Input>,
+  decide: (input: FeatureDomainDecisionInput<Input>) => Result.Result<FeatureDomainPlan, Error>,
+): ValidatedFeatureDomainCommandHandler {
+  const { localId, version, input, output, error } = definition;
+  return Object.freeze({
+    localId,
+    version,
+    input,
+    output,
+    error,
+    validate: (input: FeatureDomainValidationInput) =>
+      validate({ ...input, command: input.command as Input }),
+    // Older hosts require a decide function and must reject a command that needs validation.
+    decideValidated: (input: FeatureDomainDecisionInput) =>
+      decide({ ...input, command: input.command as Input }),
+  });
 }
 
 export class FeatureTaskContext extends Context.Service<
@@ -332,7 +373,9 @@ export interface FeatureDomainImplementation {
   readonly declaration: FeatureDomainDeclaration;
   readonly state: Schema.Codec<unknown, unknown>;
   readonly initialState: FeatureStateJson;
-  readonly commands: ReadonlyArray<FeatureDomainCommandHandler>;
+  readonly commands: ReadonlyArray<
+    FeatureDomainCommandHandler | ValidatedFeatureDomainCommandHandler
+  >;
   readonly events: ReadonlyArray<FeatureDomainEventDefinition>;
   readonly tasks: ReadonlyArray<FeatureTaskHandler>;
   readonly migrations?: ReadonlyArray<FeatureDomainMigration>;
@@ -346,20 +389,36 @@ export interface FeatureDomainMigration extends FeatureStateMigrationDeclaration
 const Codec = Schema.declare((value): value is Schema.Codec<unknown, unknown> =>
   Schema.isSchema(value),
 );
+const CommandCodecs = {
+  ...FeatureDomainCommandDeclaration.fields,
+  input: Codec,
+  output: Codec,
+  error: Codec,
+};
+const Decide = Schema.declare((value): value is FeatureDomainCommandHandler["decide"] =>
+  Predicate.isFunction(value),
+);
 const Implementation = Schema.Struct({
   declaration: FeatureDomainDeclaration,
   state: Codec,
   initialState: FeatureStateJson,
   commands: Schema.Array(
-    Schema.Struct({
-      ...FeatureDomainCommandDeclaration.fields,
-      input: Codec,
-      output: Codec,
-      error: Codec,
-      decide: Schema.declare((value): value is FeatureDomainCommandHandler["decide"] =>
-        Predicate.isFunction(value),
-      ),
-    }),
+    Schema.Union([
+      Schema.Struct({
+        ...CommandCodecs,
+        decide: Schema.optionalKey(Schema.Never),
+        validate: Schema.declare((value): value is FeatureDomainValidator<unknown> =>
+          Predicate.isFunction(value),
+        ),
+        decideValidated: Decide,
+      }),
+      Schema.Struct({
+        ...CommandCodecs,
+        validate: Schema.optionalKey(Schema.Never),
+        decideValidated: Schema.optionalKey(Schema.Never),
+        decide: Decide,
+      }),
+    ]),
   ),
   events: Schema.Array(Schema.Struct({ ...FeatureDomainEventDeclaration.fields, payload: Codec })),
   tasks: Schema.Array(

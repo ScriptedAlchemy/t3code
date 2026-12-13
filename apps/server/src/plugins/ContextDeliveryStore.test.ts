@@ -216,6 +216,36 @@ describe("context delivery journal", () => {
       }).pipe(Effect.provide(storageLayer())),
   );
 
+  it.effect(
+    "filters attempts by message before pagination and binds the filter to the cursor",
+    () =>
+      Effect.gen(function* () {
+        const store = yield* ContextDeliveryStore.ContextDeliveryStore;
+        const { messageId } = request("same");
+        const first = yield* store.begin(request("same"), plan());
+        yield* store.settle(first, "accepted");
+        const retry = yield* store.begin({ ...request("retry"), messageId }, plan("revision:2"));
+        yield* store.settle(retry, "uncertain");
+        const other = yield* store.begin(request("unrelated"), plan());
+        yield* store.settle(other, "accepted");
+        const page = yield* store.query(scope, pluginId, { messageId, limit: 1 });
+        expect(page.items.map((row) => row.receipt.deliveryId)).toEqual([retry]);
+        expect(page.nextCursor).not.toBeNull();
+        const cursor = page.nextCursor!;
+        const older = yield* store.query(scope, pluginId, { messageId, cursor });
+        expect(older.items.map((row) => row.receipt.deliveryId)).toEqual([first]);
+        expect(older.nextCursor).toBeNull();
+        expect(yield* store.query(scope, pluginId, { cursor }).pipe(Effect.flip)).toMatchObject({
+          reason: "invalid-query",
+        });
+        expect(
+          yield* store
+            .query(scope, pluginId, { cursor, messageId: request("unrelated").messageId })
+            .pipe(Effect.flip),
+        ).toMatchObject({ reason: "invalid-query" });
+      }).pipe(Effect.provide(storageLayer())),
+  );
+
   it.effect("pins history pages while settlement advances the durable observation feed", () =>
     Effect.gen(function* () {
       const store = yield* ContextDeliveryStore.ContextDeliveryStore;

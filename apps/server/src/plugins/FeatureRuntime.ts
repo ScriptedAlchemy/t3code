@@ -1,4 +1,5 @@
 import {
+  AuthFilesystemReadScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
   CommandId,
@@ -49,7 +50,13 @@ import {
   type FeatureOperationHandler,
   type ServerFeaturePlugin as FeatureDefinition,
 } from "@t3tools/plugin-api/feature-server";
-import { FeatureServices, FeatureServiceInvocation } from "@t3tools/plugin-api/feature-services";
+import { IssueService } from "../issue/IssueService.ts";
+import { readOpenIssues } from "./FeatureOpenIssues.ts";
+import {
+  FeatureServiceError,
+  FeatureServices,
+  FeatureServiceInvocation,
+} from "@t3tools/plugin-api/feature-services";
 import { FeatureState, type FeatureStateSnapshot } from "@t3tools/plugin-api/feature-state";
 import {
   FeatureProjectStorage,
@@ -212,6 +219,8 @@ function compileOperation(handler: FeatureOperationHandler) {
 }
 
 interface Activation {
+  readonly openIssues: boolean;
+  readonly queryWorker: FeatureProjectWorkers.QueryWorker | undefined;
   readonly releaseId: string;
   readonly generation: string;
   readonly scope: Scope.Closeable;
@@ -262,6 +271,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const previews = Option.getOrUndefined(
     yield* Effect.serviceOption(FeaturePreviews.FeaturePreviews),
   );
+  const issueService = Option.getOrUndefined(yield* Effect.serviceOption(IssueService));
   const evidenceHost = Option.getOrUndefined(
     yield* Effect.serviceOption(FeatureEvidenceHost.FeatureEvidenceHost),
   );
@@ -608,6 +618,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           })
           .pipe(Scope.provide(scope));
       }
+      let queryWorker: FeatureProjectWorkers.QueryWorker | undefined;
       if (domainServices !== undefined) {
         for (const domain of plugin.domains ?? []) {
           const registration = yield* domainServices.registry
@@ -618,6 +629,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
               domain,
               ...(resources === undefined ? {} : { resources }),
               projectStorage,
+              getQueryWorker: () => queryWorker,
               isAdmitted,
             })
             .pipe(Scope.provide(scope));
@@ -649,6 +661,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             implementation,
             isCurrent: isAdmitted,
             evidence: bindEvidence,
+            evidenceVersion: release.evidence?.version ?? "1",
             invocation: (request) => ({
               scope: request.scope,
               readNativeSession: Effect.gen(function* () {
@@ -760,7 +773,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           .pipe(Effect.mapError((cause) => new FeatureActivationError({ cause })));
       }
       if (plugin.projectWorkers !== undefined) {
-        yield* projectWorkers!
+        queryWorker = yield* projectWorkers!
           .register({
             pluginId: release.pluginId,
             releaseId: release.releaseId,
@@ -790,6 +803,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         closed: activationClosed,
         services,
         evidence: bindEvidence,
+        openIssues: release.evidence?.openIssues === true && release.evidence.version === "3",
+        queryWorker,
         projectStorage,
       };
     }).pipe(Effect.timeout(FEATURE_PLUGIN_STARTUP_TIMEOUT_MS));
@@ -958,7 +973,33 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         Effect.catchTags({ FeatureHandlerError: mapHandlerError }),
       );
       const runHandler = Effect.gen(function* () {
+        let invocationLive = true;
+        yield* Effect.addFinalizer(() =>
+          Effect.sync(() => {
+            invocationLive = false;
+          }),
+        );
         if (thread === null) {
+          const current = () =>
+            invocationLive &&
+            !closed &&
+            activations.get(request.pluginId) === activation &&
+            principal.scopes.includes(AuthOrchestrationReadScope);
+          const query = activation.queryWorker;
+          const unavailable = () => new FeatureServiceError({ reason: "unavailable" });
+          const verifyRoot = Effect.gen(function* () {
+            if (!current() || !principal.scopes.includes(AuthFilesystemReadScope))
+              return yield* unavailable();
+            const latest = yield* projects.get(projectId).pipe(Effect.mapError(unavailable));
+            if (
+              Option.isNone(latest) ||
+              latest.value.archivedAt !== null ||
+              latest.value.deletedAt !== null ||
+              latest.value.workspaceRoot !== project.value.workspaceRoot ||
+              !current()
+            )
+              return yield* unavailable();
+          });
           // The erased registry also holds thread handlers. Build the complete project context here
           // so an undeclared service lookup fails even when the caller has that service in scope.
           return yield* handler.pipe(
@@ -967,18 +1008,37 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
                 Context.add(FeatureServiceInvocation, {
                   ...invocation,
                   scope: Object.freeze({ type: "project", environmentId, projectId }),
+                  ...(query &&
+                    principal.scopes.includes(AuthFilesystemReadScope) && {
+                      queryProjectRoot: Effect.fn("FeatureServiceInvocation.queryProjectRoot")(
+                        function* (
+                          workerId: string,
+                          resourceId: string,
+                          input: typeof PluginOperationJson.Type,
+                        ) {
+                          yield* verifyRoot;
+                          const result = yield* query(
+                            projectId,
+                            null,
+                            workerId,
+                            resourceId,
+                            input,
+                          ).pipe(Effect.mapError(unavailable));
+                          yield* verifyRoot;
+                          return result;
+                        },
+                      ),
+                    }),
+                  ...(activation.openIssues &&
+                    issueService && {
+                      readOpenIssues: readOpenIssues(projectId, projects, issueService, current),
+                    }),
                 }),
               );
               return Context.makeUnsafe<Effect.Services<typeof handler>>(allowed.mapUnsafe);
             }),
           );
         }
-        let invocationLive = true;
-        yield* Effect.addFinalizer(() =>
-          Effect.sync(() => {
-            invocationLive = false;
-          }),
-        );
         const scope = Object.freeze({
           environmentId,
           projectId,
@@ -1072,6 +1132,47 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             scope,
             principal: Object.freeze({ sessionId: principal.sessionId }),
             readThreadContext,
+            queryProjectWorker: Effect.fn("FeatureInvocation.queryProjectWorker")(function* (
+              workerId: string,
+              resourceId: string,
+              input: typeof PluginOperationJson.Type,
+            ) {
+              if (
+                !invocationLive ||
+                !activation.queryWorker ||
+                !principal.scopes.includes(AuthFilesystemReadScope) ||
+                thread.archivedAt !== null ||
+                closed ||
+                activations.get(request.pluginId) !== activation
+              )
+                return yield* new FeatureDomainReadError({ reason: "unavailable" });
+              const result = yield* activation
+                .queryWorker(projectId, thread.worktreePath, workerId, resourceId, input)
+                .pipe(
+                  Effect.tapError((error) =>
+                    Effect.logDebug("Project query failed", { reason: error.reason }),
+                  ),
+                  Effect.mapError(() => new FeatureDomainReadError({ reason: "unavailable" })),
+                );
+              const latest = yield* threads.findThread(thread.id).pipe(
+                Effect.tapError((error) =>
+                  Effect.logDebug("Thread read failed", { kind: error._tag }),
+                ),
+                Effect.mapError(() => new FeatureDomainReadError({ reason: "internal" })),
+              );
+              if (
+                !invocationLive ||
+                closed ||
+                activations.get(request.pluginId) !== activation ||
+                !latest ||
+                latest.deletedAt !== null ||
+                latest.archivedAt !== null ||
+                latest.projectId !== projectId ||
+                latest.worktreePath !== thread.worktreePath
+              )
+                return yield* new FeatureDomainReadError({ reason: "unavailable" });
+              return result;
+            }),
             readDomainSnapshot,
           }),
           Effect.provideService(FeatureServiceInvocation, {

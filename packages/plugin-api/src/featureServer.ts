@@ -2,6 +2,7 @@ import {
   PluginOperationDeclaration,
   PluginPreviewError,
   type PluginOperationScope,
+  type PluginOperationJson,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -68,6 +69,12 @@ export class FeatureInvocation extends Context.Service<
   {
     readonly scope: PluginOperationScope;
     readonly principal: { readonly sessionId: string };
+    /** Runs a read on this activation's project worker, in the admitted thread's checkout. */
+    readonly queryProjectWorker?: (
+      workerId: string,
+      resourceId: string,
+      input: typeof PluginOperationJson.Type,
+    ) => Effect.Effect<typeof PluginOperationJson.Type, FeatureDomainReadError>;
     readonly readThreadContext: Effect.Effect<FeatureThreadContext>;
     readonly readDomainSnapshot: (
       domainId: string,

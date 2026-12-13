@@ -1,5 +1,6 @@
 import {
   EnvironmentId,
+  OrchestrationV2ConversationMessageJson,
   PluginOperationScope,
   ProjectId,
   RunId,
@@ -50,7 +51,9 @@ const Cursor = Schema.fromJsonString(
     revision: FeatureEvidencePage.fields.revision,
     kind: FeatureEvidenceQuery.fields.kind,
     runId: Schema.NullOr(RunId),
-    activeOnly: Schema.optionalKey(Schema.Literal(true)),
+    activeOnly: FeatureEvidenceQuery.fields.activeOnly,
+    turnItemFilter: FeatureEvidenceQuery.fields.turnItemFilter,
+    messageMetadata: FeatureEvidenceQuery.fields.messageMetadata,
     afterId: Schema.String.check(Schema.isMaxLength(512)),
   }),
 );
@@ -62,6 +65,12 @@ const decodeChangesQuery = Schema.decodeUnknownEffect(FeatureEvidenceChangesQuer
 const decodeScope = Schema.decodeUnknownEffect(PluginOperationScope);
 const decodeWorkspace = Schema.decodeEffect(FeatureEvidenceWorkspace);
 const decodePage = Schema.decodeEffect(FeatureEvidencePage);
+const decodeMessageItems = Schema.decodeUnknownEffect(
+  Schema.Array(FeatureEvidencePage.fields.items.value),
+);
+const decodeMessageTimestamp = Schema.decodeUnknownOption(
+  OrchestrationV2ConversationMessageJson.fields.createdAt,
+);
 const decodeRecord = Schema.decodeEffect(FeatureEvidenceRecord);
 const decodeChanges = Schema.decodeEffect(FeatureEvidenceChanges);
 const decodeLinkedPullRequestQuery = Schema.decodeUnknownEffect(FeatureLinkedPullRequestQuery);
@@ -75,6 +84,7 @@ const ProjectCursor = Schema.fromJsonString(
     afterSequence: FeatureEvidenceChangesQuery.fields.afterSequence,
     throughSequence: Schema.NullOr(FeatureEvidenceChangesQuery.fields.afterSequence),
     evidenceVersion: Schema.optionalKey(Schema.Literal("2")),
+    metadataVersion: Schema.optionalKey(Schema.String),
     coveredAfter: Schema.optionalKey(FeatureEvidenceChangesQuery.fields.afterSequence),
     afterThreadId: Schema.optionalKey(Schema.String.check(Schema.isMaxLength(512))),
   }),
@@ -107,6 +117,16 @@ export const unavailableProjectEvidence = (reason: "undeclared" | "unavailable")
   return FeatureProjectEvidence.of({ thread: fail, readChanges: fail, awaitChange: fail });
 };
 
+export interface LinkedPullRequestSource {
+  readonly scope: PluginOperationScope;
+  readonly linkKey: FeatureLinkedPullRequest["linkKey"];
+  readonly revision: string;
+}
+export class LinkedPullRequestObservation extends Context.Service<
+  LinkedPullRequestObservation,
+  { readonly record: (source: LinkedPullRequestSource) => void }
+>()("t3/plugins/FeatureEvidenceHost/LinkedPullRequestObservation") {}
+
 export class FeatureEvidenceHost extends Context.Service<
   FeatureEvidenceHost,
   {
@@ -134,6 +154,97 @@ const make = Effect.gen(function* () {
   const environmentId = yield* identity.getEnvironmentId;
   const pullRequests = yield* Effect.serviceOption(PullRequestService.PullRequestService);
 
+  const readMessageMetadata = Effect.fn("FeatureEvidenceHost.readMessageMetadata")(
+    function* (input: {
+      readonly threadId: ThreadId;
+      readonly runId?: RunId;
+      readonly afterId?: string;
+      readonly limit: number;
+    }) {
+      // Limit extracted provenance values to the evidence record identifier budget.
+      const field = (path: string) => sql`CASE
+        WHEN json_type(message.payload_json, ${path}) = 'text'
+          AND length(json_extract(message.payload_json, ${path})) <= 512
+        THEN json_extract(message.payload_json, ${path}) END`;
+      const rows = yield* sql<{
+        id: string;
+        runId: string | null;
+        characters: number;
+        threadId: string;
+        role: string;
+        createdAt: string;
+        createdBy: string | null;
+        creationSource: string | null;
+        senderThreadId: string | null;
+        hasSender: number;
+        linkedEnvironmentId: string | null;
+        linkedThreadId: string | null;
+        hasLinkedSender: number;
+        consistent: number | null;
+      }>`
+        WITH page AS MATERIALIZED (
+          SELECT message_id
+          FROM orchestration_v2_projection_messages
+          WHERE thread_id = ${input.threadId}
+            ${input.runId === undefined ? sql`` : sql`AND run_id = ${input.runId}`}
+            ${input.afterId === undefined ? sql`` : sql`AND message_id > ${input.afterId}`}
+          ORDER BY message_id
+          LIMIT ${input.limit}
+        )
+        SELECT message.message_id AS id, message.run_id AS "runId",
+          length(message.payload_json) AS characters, message.thread_id AS "threadId",
+          message.role, message.created_at AS "createdAt",
+          ${field("$.createdBy")} AS "createdBy",
+          ${field("$.creationSource")} AS "creationSource",
+          ${field("$.senderThreadId")} AS "senderThreadId",
+          json_type(message.payload_json, '$.senderThreadId') IS NOT NULL AS "hasSender",
+          ${field("$.linkedSender.environmentId")} AS "linkedEnvironmentId",
+          ${field("$.linkedSender.threadId")} AS "linkedThreadId",
+          json_type(message.payload_json, '$.linkedSender') IS NOT NULL AS "hasLinkedSender",
+          (
+            ${field("$.id")} IS message.message_id
+            AND ${field("$.threadId")} IS message.thread_id
+            AND ${field("$.role")} IS message.role
+            AND ${field("$.createdAt")} IS message.created_at
+            AND CASE WHEN message.run_id IS NULL
+              THEN json_type(message.payload_json, '$.runId') = 'null'
+              ELSE ${field("$.runId")} IS message.run_id END
+          ) AS consistent
+        FROM page JOIN orchestration_v2_projection_messages AS message USING (message_id)
+        ORDER BY message.message_id
+      `;
+      if (
+        rows.some(
+          (row) => row.consistent !== 1 || Option.isNone(decodeMessageTimestamp(row.createdAt)),
+        )
+      )
+        return yield* new FeatureEvidenceError({ reason: "internal" });
+      return yield* decodeMessageItems(
+        rows.map((row) => ({
+          id: row.id,
+          runId: row.runId,
+          characters: row.characters,
+          message: {
+            threadId: row.threadId,
+            role: row.role,
+            createdAt: row.createdAt,
+            createdBy: row.createdBy,
+            creationSource: row.creationSource,
+            ...(row.hasSender ? { senderThreadId: row.senderThreadId } : {}),
+            ...(row.hasLinkedSender
+              ? {
+                  linkedSender: {
+                    environmentId: row.linkedEnvironmentId,
+                    threadId: row.linkedThreadId,
+                  },
+                }
+              : {}),
+          },
+        })),
+      );
+    },
+  );
+
   const bind: FeatureEvidenceHost["Service"]["bind"] = ({
     scope: inputScope,
     isCurrent,
@@ -158,12 +269,13 @@ const make = Effect.gen(function* () {
         ...scope,
         ...(version === "3" ? { includeExecutionInvalidations: true as const } : {}),
       });
-      const coveredAfter = version === "3" ? yield* events.executionEvidenceCoveredAfter : 0;
       const watermark = Math.max(pruned, yield* events.latestApplicationSequence);
       return {
         scope,
-        // Pruning may remove the scope's last event; the prune mark prevents revisions regressing.
-        revision: `core:${Math.max(sequence, pruned, coveredAfter)}`,
+        revision: OrchestrationEventStore.evidenceRevision(
+          sequence,
+          version === "3" ? "execution" : "thread",
+        ),
         watermark,
         projectTitle: project.value.title.slice(0, 2_048),
         threadTitle: thread.title.slice(0, 2_048),
@@ -221,10 +333,7 @@ const make = Effect.gen(function* () {
               snapshot,
               link,
               linkKey: normalizeThreadPullRequestKey(link),
-              revision: Math.max(
-                yield* events.prunedThroughSequence,
-                yield* events.linkedPullRequestRevision(scope),
-              ),
+              revision: yield* events.linkedPullRequestRevision(scope),
             };
           }),
         );
@@ -254,12 +363,9 @@ const make = Effect.gen(function* () {
             }
           }).pipe(Effect.mapError(() => new FeatureEvidenceError({ reason: "unavailable" }))),
         );
-        return yield* read(false, (snapshot) =>
+        const observed = yield* read(false, (snapshot) =>
           Effect.gen(function* () {
-            const revision = Math.max(
-              yield* events.prunedThroughSequence,
-              yield* events.linkedPullRequestRevision(scope),
-            );
+            const revision = yield* events.linkedPullRequestRevision(scope);
             if (
               revision !== source.revision ||
               snapshot.workspaceRoot !== source.snapshot.workspaceRoot ||
@@ -309,20 +415,36 @@ const make = Effect.gen(function* () {
             });
           }),
         );
+        const observer = yield* Effect.serviceOption(LinkedPullRequestObservation);
+        if (Option.isSome(observer)) {
+          observer.value.record({
+            scope,
+            linkKey: observed.linkKey,
+            revision: OrchestrationEventStore.evidenceRevision(source.revision, "linked-pr"),
+          });
+        }
+        return observed;
       }),
       query: Effect.fn("FeatureEvidence.query")(function* (input) {
         const query = yield* decodeQuery(input).pipe(
           Effect.mapError(() => new FeatureEvidenceError({ reason: "invalid-input" })),
         );
+        if (query.messageMetadata === true && query.kind !== "message")
+          return yield* new FeatureEvidenceError({ reason: "invalid-input" });
         if (
           (query.kind === "thread" && version === "1") ||
           (executionKinds.has(query.kind) && version !== "3") ||
-          (query.activeOnly === true && version !== "3")
+          ((query.activeOnly === true ||
+            query.turnItemFilter !== undefined ||
+            query.messageMetadata === true) &&
+            version !== "3")
         )
           return yield* new FeatureEvidenceError({ reason: "undeclared" });
         if (
           (kindsWithoutRun.has(query.kind) && query.runId !== undefined) ||
-          (kindsWithoutActiveStatus.has(query.kind) && query.activeOnly === true)
+          (kindsWithoutActiveStatus.has(query.kind) && query.activeOnly === true) ||
+          (query.turnItemFilter !== undefined && query.kind !== "turn-item") ||
+          (query.messageMetadata === true && query.revision === undefined)
         )
           return yield* new FeatureEvidenceError({ reason: "invalid-input" });
         const cursor =
@@ -339,6 +461,8 @@ const make = Effect.gen(function* () {
             cursor.kind !== query.kind ||
             cursor.runId !== (query.runId ?? null) ||
             cursor.activeOnly !== query.activeOnly ||
+            cursor.turnItemFilter !== query.turnItemFilter ||
+            cursor.messageMetadata !== query.messageMetadata ||
             (query.revision !== undefined && query.revision !== cursor.revision))
         )
           return yield* new FeatureEvidenceError({ reason: "invalid-input" });
@@ -346,14 +470,25 @@ const make = Effect.gen(function* () {
           Effect.gen(function* () {
             if ((cursor?.revision ?? query.revision ?? snapshot.revision) !== snapshot.revision)
               return yield* new FeatureEvidenceError({ reason: "stale" });
-            const rows = yield* projections.readEvidenceRecords({
-              threadId: scope.threadId,
-              kind: query.kind,
-              ...(query.runId === undefined ? {} : { runId: query.runId }),
+            const filters = {
               ...(query.activeOnly === undefined ? {} : { activeOnly: query.activeOnly }),
+              ...(query.turnItemFilter === undefined
+                ? {}
+                : { turnItemFilter: query.turnItemFilter }),
+            };
+            const selection = {
+              threadId: scope.threadId,
+              ...(query.runId === undefined ? {} : { runId: query.runId }),
               ...(cursor === undefined ? {} : { afterId: cursor.afterId }),
               limit: query.limit + 1,
-            });
+            };
+            const rows = query.messageMetadata
+              ? yield* readMessageMetadata(selection)
+              : yield* projections.readEvidenceRecords({
+                  ...selection,
+                  kind: query.kind,
+                  ...filters,
+                });
             const items = rows.slice(0, query.limit);
             const last = items.at(-1);
             const more = rows.length > query.limit;
@@ -364,7 +499,8 @@ const make = Effect.gen(function* () {
                     revision: snapshot.revision,
                     kind: query.kind,
                     runId: query.runId ?? null,
-                    ...(query.activeOnly === undefined ? {} : { activeOnly: query.activeOnly }),
+                    ...filters,
+                    ...(query.messageMetadata ? { messageMetadata: query.messageMetadata } : {}),
                     afterId: last.id,
                   })
                 : null;
@@ -486,6 +622,8 @@ const make = Effect.gen(function* () {
             )
               return yield* new FeatureEvidenceError({ reason: "invalid-input" });
             yield* current;
+            if (cursor.metadataVersion !== OrchestrationEventStore.THREAD_METADATA_VERSION)
+              return yield* new FeatureEvidenceError({ reason: "stale" });
             if (version === "2") {
               const coveredAfter = yield* events.executionEvidenceCoveredAfter;
               if (
@@ -560,6 +698,7 @@ const make = Effect.gen(function* () {
                   return yield* new FeatureEvidenceError({ reason: "invalid-input" });
                 const page =
                   cursor === undefined ||
+                  cursor.metadataVersion !== OrchestrationEventStore.THREAD_METADATA_VERSION ||
                   cursor.afterSequence < Math.max(pruned, coveredAfter) ||
                   (version === "2" &&
                     (cursor.evidenceVersion !== "2" || cursor.coveredAfter !== coveredAfter))
@@ -572,7 +711,7 @@ const make = Effect.gen(function* () {
                         ...(version === "2"
                           ? { includeExecutionInvalidations: true as const }
                           : {}),
-                        ...(version === "2" && cursor.afterThreadId !== undefined
+                        ...(cursor.afterThreadId !== undefined
                           ? { afterThreadId: cursor.afterThreadId }
                           : {}),
                       });
@@ -585,10 +724,11 @@ const make = Effect.gen(function* () {
                     environmentId,
                     projectId,
                     workerId,
+                    metadataVersion: OrchestrationEventStore.THREAD_METADATA_VERSION,
                     afterSequence: resync ? watermark : page.nextSequence,
                     throughSequence: !resync && page.more ? through : null,
                     ...(version === "2" ? { evidenceVersion: "2" as const, coveredAfter } : {}),
-                    ...(version === "2" && !resync && page.nextThreadId !== undefined
+                    ...(!resync && page.nextThreadId !== undefined
                       ? { afterThreadId: page.nextThreadId }
                       : {}),
                   }),

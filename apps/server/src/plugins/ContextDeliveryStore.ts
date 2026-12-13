@@ -19,7 +19,8 @@ import * as Struct from "effect/Struct";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
 
-import { EVENT_LOG_PRUNED_THROUGH } from "../persistence/OrchestrationEventStore.ts";
+import { evidenceRevision, evidenceRevisionSql } from "../persistence/OrchestrationEventStore.ts";
+import type { LinkedPullRequestSource } from "./FeatureEvidenceHost.ts";
 import type { ProjectStorageSource } from "./FeatureProjectStorageStore.ts";
 import { canonicalJson, stableId } from "./DomainPlanner.ts";
 
@@ -56,6 +57,7 @@ interface ContextDomainSourceRevision {
   readonly relations: ReadonlyArray<{ readonly localId: string; readonly targetThreadId: string }>;
 }
 interface ContextEvidenceSourceRevision {
+  readonly evidenceVersion: "1" | "2" | "3";
   readonly pluginId: string;
   readonly scope: PluginOperationScope;
   readonly revision: string;
@@ -63,6 +65,7 @@ interface ContextEvidenceSourceRevision {
 export type ContextSourceRevision =
   | ContextDomainSourceRevision
   | ProjectStorageSource
+  | (LinkedPullRequestSource & { readonly pluginId: string })
   | ContextEvidenceSourceRevision;
 export const contextSourceKey = (source: ContextSourceRevision) =>
   "scope" in source
@@ -72,6 +75,9 @@ export const contextSourceKey = (source: ContextSourceRevision) =>
         source.scope.environmentId,
         source.scope.projectId,
         source.scope.threadId,
+        ...("linkKey" in source
+          ? [source.linkKey.host, source.linkKey.repository, source.linkKey.number]
+          : []),
       ])
     : "collectionId" in source
       ? JSON.stringify(["project", source.pluginId, source.projectId, source.collectionId])
@@ -326,6 +332,7 @@ export const layer = Layer.effect(
           pluginId,
           canonicalJson(query.source ?? null),
           canonicalJson(query.nativeSession ?? null),
+          ...(query.messageId === undefined ? [] : [query.messageId]),
         );
         let watermark = state!.watermark;
         let before = watermark + 1;
@@ -353,6 +360,7 @@ export const layer = Layer.effect(
           WHERE h.environment_id = ${scope.environmentId} AND h.project_id = ${scope.projectId}
             AND h.thread_id = ${scope.threadId} AND h.plugin_id = ${pluginId}
             AND h.sequence < ${before} AND h.sequence <= ${watermark}
+            ${query.messageId === undefined ? sql`` : sql`AND json_extract(h.observation_json, '$.receipt.messageId') = ${query.messageId}`}
             AND h.sequence = (SELECT MAX(latest.sequence) FROM plugin_context_history latest
               WHERE latest.delivery_id = h.delivery_id AND latest.plugin_id = h.plugin_id
                 AND latest.contributor_id = h.contributor_id AND latest.sequence <= ${watermark})
@@ -600,22 +608,20 @@ export const layer = Layer.effect(
           const changed: ContextSourceRevision[] = [];
           for (const source of sources) {
             if ("scope" in source) {
+              const kind =
+                "linkKey" in source
+                  ? "linked-pr"
+                  : source.evidenceVersion === "3"
+                    ? "execution"
+                    : "thread";
               const [row] = yield* sql<{ revision: number; available: number }>`
-                SELECT MAX(
-                  COALESCE((SELECT MAX(sequence) FROM orchestration_events
-                    WHERE aggregate_kind = 'project' AND stream_id = ${source.scope.projectId}), 0),
-                  COALESCE((SELECT MAX(sequence) FROM orchestration_events
-                    WHERE aggregate_kind = 'thread' AND application_event_version = 2
-                      AND stream_id = ${source.scope.threadId}), 0),
-                  COALESCE((SELECT last_sequence FROM orchestration_v2_projection_metadata
-                    WHERE projection_name = ${EVENT_LOG_PRUNED_THROUGH}), 0)
-                ) AS revision,
+                SELECT ${evidenceRevisionSql(sql, source.scope, kind)} AS revision,
                 EXISTS(SELECT 1 FROM projection_projects AS project
                   JOIN orchestration_v2_projection_threads AS thread ON thread.project_id = project.project_id
                   WHERE project.project_id = ${source.scope.projectId} AND thread.thread_id = ${source.scope.threadId}
                     AND project.deleted_at IS NULL AND thread.deleted_at IS NULL) AS available
               `;
-              if (row?.available !== 1 || `core:${row.revision}` !== source.revision)
+              if (row?.available !== 1 || evidenceRevision(row.revision, kind) !== source.revision)
                 changed.push(source);
               continue;
             }

@@ -32,7 +32,7 @@ import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ContextRegistry from "./ContextRegistry.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import { canonicalJson } from "./DomainPlanner.ts";
-import { unavailableEvidence } from "./FeatureEvidenceHost.ts";
+import { LinkedPullRequestObservation, unavailableEvidence } from "./FeatureEvidenceHost.ts";
 
 export class ContextPreparationError extends Schema.TaggedError<
   ContextPreparationError,
@@ -130,7 +130,7 @@ interface Collected {
   readonly registration: ContextRegistry.ContextRegistration;
   readonly items: ReadonlyArray<FeatureContextItem>;
   readonly reads: Map<string, ContextDeliveryStore.ContextSourceRevision>;
-  readonly inconsistent: { value: boolean; evidenceRevision?: string };
+  readonly inconsistent: { value: boolean };
 }
 
 const decodeItems = Schema.decodeEffect(FeatureContextItems);
@@ -198,22 +198,24 @@ export const layer = Layer.effect(
           request.scope,
           Effect.sync(() => live && registration.isCurrent()),
         ) ?? unavailableEvidence("undeclared");
+      const record = (source: ContextDeliveryStore.ContextSourceRevision) => {
+        const key = ContextDeliveryStore.contextSourceKey(source);
+        const recorded = reads.get(key);
+        if (recorded === undefined) reads.set(key, source);
+        else if (recorded.revision !== source.revision) inconsistent.value = true;
+      };
       const observe = <Value extends { readonly revision: string }, Error>(
         read: Effect.Effect<Value, Error>,
       ) =>
         read.pipe(
           Effect.tap((value) =>
             Effect.sync(() => {
-              if (inconsistent.evidenceRevision === undefined)
-                inconsistent.evidenceRevision = value.revision;
-              else if (inconsistent.evidenceRevision !== value.revision) inconsistent.value = true;
-              const source: ContextDeliveryStore.ContextSourceRevision = {
+              record({
                 pluginId: registration.pluginId,
                 scope: request.scope,
+                evidenceVersion: registration.evidenceVersion ?? "1",
                 revision: value.revision,
-              };
-              const key = ContextDeliveryStore.contextSourceKey(source);
-              if (!reads.has(key)) reads.set(key, source);
+              });
             }),
           ),
         );
@@ -257,14 +259,10 @@ export const layer = Layer.effect(
           query: (query) => observe(evidence.query(query)),
           readRecord: (query) => observe(evidence.readRecord(query)),
         }),
-        Effect.provideService(ProjectStorageObservation, {
-          record: (source) => {
-            const key = ContextDeliveryStore.contextSourceKey(source);
-            const recorded = reads.get(key);
-            if (recorded === undefined) reads.set(key, source);
-            else if (recorded.revision !== source.revision) inconsistent.value = true;
-          },
+        Effect.provideService(LinkedPullRequestObservation, {
+          record: (source) => record({ ...source, pluginId: registration.pluginId }),
         }),
+        Effect.provideService(ProjectStorageObservation, { record }),
         Effect.provideService(
           FeatureProjectStorage,
           registration.projectStorage ?? unavailableProjectStorage.reader,
@@ -512,10 +510,14 @@ export const layer = Layer.effect(
             const maxSummaryBytes = Math.min(65_536, Math.floor(input.budgetBytes));
             if (maxSummaryBytes <= 0) return undefined;
             const reads = new Map<string, ContextDeliveryStore.ContextSourceRevision>();
-            const inconsistent: Collected["inconsistent"] = {
-              value: false,
-              evidenceRevision: workspace.revision,
+            const workspaceSource = {
+              pluginId: registration.pluginId,
+              evidenceVersion: registration.evidenceVersion ?? "1",
+              scope: request.scope,
+              revision: workspace.revision,
             };
+            reads.set(ContextDeliveryStore.contextSourceKey(workspaceSource), workspaceSource);
+            const inconsistent: Collected["inconsistent"] = { value: false };
             const proposal = yield* call(
               registration,
               request,
@@ -552,14 +554,8 @@ export const layer = Layer.effect(
               const sources = yield* deliveries
                 .checkSources([...reads.values()], input.isCurrent)
                 .pipe(Effect.result);
-              if (sources._tag === "Failure" || sources.success.length !== 0) return false;
-              const current = yield* evidence.readWorkspace.pipe(Effect.result);
               return (
-                current._tag === "Success" &&
-                current.success.revision === coverage.revision &&
-                !current.success.threadDeleted &&
-                !current.success.projectDeleted &&
-                isGenerationCurrent()
+                sources._tag === "Success" && sources.success.length === 0 && isGenerationCurrent()
               );
             });
             if (!(yield* isCurrent))
@@ -686,9 +682,14 @@ export const layer = Layer.effect(
                         (entry) =>
                           entry.registration.isCurrent() &&
                           !entry.inconsistent.value &&
-                          !changed.some((source) =>
-                            entry.reads.has(ContextDeliveryStore.contextSourceKey(source)),
-                          ),
+                          !changed.some((source) => {
+                            const read = entry.reads.get(
+                              ContextDeliveryStore.contextSourceKey(source),
+                            );
+                            return (
+                              read !== undefined && canonicalJson(read) === canonicalJson(source)
+                            );
+                          }),
                       );
                       for (const entry of admitted) {
                         if (

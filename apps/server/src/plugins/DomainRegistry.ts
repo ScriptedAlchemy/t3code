@@ -6,6 +6,7 @@ import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import type { QueryWorker } from "./FeatureProjectWorkers.ts";
 
 export interface PinnedDomainRegistration {
   readonly pluginId: string;
@@ -15,6 +16,7 @@ export interface PinnedDomainRegistration {
   readonly scope: Scope.Scope;
   readonly resources?: FeatureResources["Service"];
   readonly projectStorage?: ProjectStorageBinding;
+  readonly getQueryWorker?: () => QueryWorker | undefined;
   readonly isCurrent: () => boolean;
 }
 
@@ -37,6 +39,7 @@ export class DomainRegistry extends Context.Service<
       readonly domain: FeatureDomainImplementation;
       readonly resources?: FeatureResources["Service"];
       readonly projectStorage?: ProjectStorageBinding;
+      readonly getQueryWorker?: () => QueryWorker | undefined;
       readonly isAdmitted?: () => boolean;
     }) => Effect.Effect<PinnedDomainRegistration, DomainRegistryError, Scope.Scope>;
   }
@@ -63,9 +66,13 @@ const make = Effect.sync(() => {
         domain: input.domain,
         ...(input.resources === undefined ? {} : { resources: input.resources }),
         ...(input.projectStorage === undefined ? {} : { projectStorage: input.projectStorage }),
+        ...(input.getQueryWorker === undefined ? {} : { getQueryWorker: input.getQueryWorker }),
         scope,
         isCurrent: () =>
-          live && registrations.get(key) === registration && (input.isAdmitted?.() ?? true),
+          live &&
+          scope.state._tag !== "Closed" &&
+          registrations.get(key) === registration &&
+          (input.isAdmitted?.() ?? true),
       });
       yield* Scope.addFinalizer(
         scope,

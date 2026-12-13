@@ -26,6 +26,8 @@ import type { FeatureState } from "./featureState.ts";
 export const FeatureProjectWorkerResource = Schema.Struct({
   localId: PluginOperationDeclaration.fields.localId,
   kind: Schema.Literals(["data", "node-worker", "native-worker"]),
+  /** Keep stdin open after the launch envelope for correlated, sequential operation requests. */
+  protocol: Schema.optionalKey(Schema.Literal("query-v1")),
   path: FeatureResourceDeclaration.fields.path,
   sha256: FeatureResourceDeclaration.fields.sha256,
   size: Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 67_108_864 })),
@@ -167,6 +169,8 @@ export function validateFeatureProjectWorkerDeclaration(
   let bytes = 0;
   for (let index = 0; index < resources.length; index++) {
     const resource = resources[index]!;
+    if (resource.protocol !== undefined && resource.kind === "data")
+      throw new Error("Only workers can accept queries.");
     bytes += resource.size;
     for (const previous of resources.slice(0, index)) {
       const overlap =

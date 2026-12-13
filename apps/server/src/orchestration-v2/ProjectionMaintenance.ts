@@ -167,6 +167,15 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               WHEN event.application_event_version = 1 THEN 0
               -- The legacy importer treats a thread without thread.created as not yet imported.
               WHEN event.event_type = 'thread.created' THEN 0
+              -- The first move after the boundary needs its previous owner, even if the stream head is a message.
+              WHEN event.aggregate_kind = 'thread' AND event.event_type = 'thread.metadata-updated'
+                AND event.sequence = (
+                  SELECT MAX(owner.sequence) FROM orchestration_events AS owner
+                    INDEXED BY idx_orchestration_events_thread_project_evidence
+                  WHERE owner.aggregate_kind = 'thread' AND owner.application_event_version = 2
+                    AND owner.event_type IN ('thread.created', 'thread.metadata-updated')
+                    AND owner.stream_id = event.stream_id AND owner.sequence <= ${throughSequence}
+                ) THEN 0
               -- Codex usage history reads the selection a run attempt started with.
               WHEN event.event_type = 'run.updated'
                 AND json_extract(event.payload_json, '$.status') = 'running' THEN 0

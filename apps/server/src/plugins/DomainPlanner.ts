@@ -122,6 +122,7 @@ export interface DomainPlanInput {
   readonly snapshot: FeatureDomainSnapshot;
   readonly thread: OrchestrationV2AppThread;
   readonly coreRevisions: ReadonlyArray<DomainStore.CoreRevision>;
+  readonly commandScopeFence?: DomainStore.CommandScopeFence;
   readonly commandId: string;
   readonly commandName: string;
   readonly commandVersion: string;
@@ -275,6 +276,9 @@ export function compile(input: DomainPlanInput): CompiledDomainPlan {
       stateVersion: implementation.declaration.stateVersion,
       expectedRevision: snapshot.revision,
       coreRevisions: input.coreRevisions,
+      ...(input.commandScopeFence === undefined
+        ? {}
+        : { commandScopeFence: input.commandScopeFence }),
       ...(input.taskClaim?.sources === undefined ? {} : { sources: input.taskClaim.sources }),
       logicalTime: input.logicalTime,
       eventIds: plan.events.map((_, index) =>

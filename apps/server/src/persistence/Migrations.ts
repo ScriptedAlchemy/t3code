@@ -161,6 +161,7 @@ import Migration0147 from "./Migrations/147_FeatureProjectCollections.ts";
 import Migration0148 from "./Migrations/148_ThreadProjectEvidenceIndex.ts";
 import Migration0149 from "./Migrations/149_ExecutionEvidenceIndexes.ts";
 import Migration0150 from "./Migrations/150_ExecutionEvidenceOwners.ts";
+import Migration0151 from "./Migrations/151_ProviderThreadMetadata.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -314,6 +315,7 @@ const migrationEntries = [
   [148, "ThreadProjectEvidenceIndex", Migration0148],
   [149, "ExecutionEvidenceIndexes", Migration0149],
   [150, "ExecutionEvidenceOwners", Migration0150],
+  [151, "ProviderThreadMetadata", Migration0151],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

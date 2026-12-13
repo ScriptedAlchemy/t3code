@@ -13,6 +13,7 @@ import * as Context from "effect/Context";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
@@ -46,7 +47,9 @@ const prepare = Effect.fn("WorkerResources.test.prepare")(function* (
     kind: FeatureProjectWorkerResource["kind"];
     bytes: Uint8Array;
     mode?: number;
+    protocol?: "query-v1";
   }>,
+  onOutput?: (bytes: Uint8Array) => Effect.Effect<void>,
 ) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
@@ -70,6 +73,7 @@ const prepare = Effect.fn("WorkerResources.test.prepare")(function* (
     resources.push({
       localId: file.id,
       kind: file.kind,
+      ...(file.protocol && { protocol: file.protocol }),
       path: pathname,
       sha256: Hex.encode(yield* digest.digest(Digest.sha256, file.bytes)),
       size: file.bytes.length,
@@ -93,8 +97,20 @@ const prepare = Effect.fn("WorkerResources.test.prepare")(function* (
     cache: { directory: cache, revision: "root-one", retention: "derived" },
     worktrees: () => Effect.succeed({ items: [], complete: true }),
   };
+  const streams = yield* Effect.service(ProcessRunner.ProcessStreams).pipe(
+    Effect.provide(ProcessRunner.streamLayer),
+  );
   const built = yield* Layer.build(
-    Resources.layerFromRoot(root).pipe(Layer.provide(ProcessRunner.streamLayer)),
+    Resources.layerFromRoot(root).pipe(
+      Layer.provide(
+        Layer.succeed(ProcessRunner.ProcessStreams, {
+          open: (input, owner) => {
+            const output = streams.open(input, owner);
+            return onOutput ? Stream.tap(output, onOutput) : output;
+          },
+        }),
+      ),
+    ),
   );
   const host = Context.get(built, Resources.FeatureWorkerResources);
   return { root, directory, declaration, context, host };
@@ -147,6 +163,80 @@ describe("verified project worker resources", () => {
         expect((yield* resources.open("watch", null).pipe(Stream.runDrain, Effect.flip)).code).toBe(
           "stale",
         );
+      }).pipe(Effect.scoped, Effect.provide(services)),
+  );
+
+  it.live(
+    "isolates correlated reads in one verified child until protocol failure or worker shutdown",
+    () =>
+      Effect.gen(function* () {
+        const hanging = yield* Deferred.make<void>();
+        const fixture = yield* prepare(
+          [
+            {
+              id: "index",
+              kind: "node-worker",
+              protocol: "query-v1",
+              bytes: encode(`
+          import {createInterface} from 'node:readline';
+          const lines = createInterface({input:process.stdin});
+          let envelope;
+          for await (const line of lines) {
+            if (!envelope) { envelope = JSON.parse(line); continue; }
+            const {id, worktreePath, input} = JSON.parse(line);
+            if (input === "hang") { process.stdout.write("{"); continue; }
+            if (input === "wrong") process.stdout.write(JSON.stringify({id:id+1,value:null})+"\\n");
+            else process.stdout.write(JSON.stringify({id,value:{pid:process.pid,input,worktreePath,project:envelope.project.projectId}})+"\\n");
+          }
+        `),
+            },
+          ],
+          (chunk) =>
+            chunk.length === 1 && chunk[0] === 123
+              ? Deferred.succeed(hanging, undefined).pipe(Effect.asVoid)
+              : Effect.void,
+        );
+        const owner = yield* Scope.fork(yield* Effect.scope);
+        const resources = (yield* fixture.host.prepare(identity, fixture.declaration)).bind(
+          fixture.context,
+          () => true,
+          owner,
+        );
+        const parse = Schema.decodeUnknownEffect(
+          Schema.Struct({
+            pid: Schema.Int,
+            input: Schema.String,
+            worktreePath: Schema.NullOr(Schema.String),
+            project: ProjectId,
+          }),
+        );
+        const read = (input: string) =>
+          resources.query("index", "/current", input).pipe(Effect.flatMap(parse));
+        const first = yield* read("first");
+        expect(first).toMatchObject({
+          input: "first",
+          project: fixture.context.project.projectId,
+          worktreePath: "/current",
+        });
+        expect(yield* read("second")).toEqual({ ...first, input: "second" });
+        expect(
+          (yield* resources.query("index", null, "x".repeat(4096)).pipe(Effect.flip)).code,
+        ).toBe("invalid-input");
+        expect((yield* resources.open("index", null).pipe(Stream.runDrain, Effect.flip)).code).toBe(
+          "unavailable",
+        );
+        expect((yield* resources.query("index", null, "wrong").pipe(Effect.flip)).code).toBe(
+          "invalid-output",
+        );
+        expect(() => process.kill(first.pid, 0)).toThrow();
+        const next = yield* read("restarted");
+        const hung = yield* read("hang").pipe(Effect.forkScoped);
+        yield* Deferred.await(hanging);
+        yield* Fiber.interrupt(hung);
+        expect(() => process.kill(next.pid, 0)).toThrow();
+        const final = yield* read("after interruption");
+        yield* Scope.close(owner, Exit.void);
+        expect(() => process.kill(final.pid, 0)).toThrow();
       }).pipe(Effect.scoped, Effect.provide(services)),
   );
 

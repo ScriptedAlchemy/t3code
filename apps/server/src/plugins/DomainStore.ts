@@ -20,6 +20,7 @@ import { FeatureStateJson } from "@t3tools/plugin-api/feature-state";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
@@ -83,6 +84,17 @@ export interface CoreRevision {
   readonly revision: number;
 }
 
+export interface CommandScopeFence {
+  readonly projectRoot: string;
+  readonly projectCreatedAt: string;
+  readonly projectUpdatedAt: string;
+  readonly projectSequence: number;
+  readonly threadCreatedAt: string;
+  readonly threadRevision: number;
+  readonly branch: string | null;
+  readonly worktreePath: string | null;
+}
+
 export interface DomainFeedPosition {
   readonly position: number;
   readonly revision: number;
@@ -105,6 +117,7 @@ export interface DomainWrite extends DomainIdentity {
   readonly stateVersion: number;
   readonly expectedRevision: number;
   readonly coreRevisions: ReadonlyArray<CoreRevision>;
+  readonly commandScopeFence?: CommandScopeFence;
   readonly sources?: ReadonlyArray<FeatureTaskSourceReference>;
   readonly logicalTime: string;
   readonly eventIds: ReadonlyArray<string>;
@@ -150,6 +163,9 @@ export class DomainStore extends Context.Service<
     readonly coreRevisions: (
       threadIds: ReadonlyArray<ThreadId>,
     ) => Effect.Effect<ReadonlyArray<CoreRevision>, DomainError>;
+    readonly readCommandScopeFence: (
+      scope: PluginOperationScope,
+    ) => Effect.Effect<CommandScopeFence, DomainError>;
     readonly bumpCoreRevisions: (
       threadIds: ReadonlyArray<ThreadId>,
     ) => Effect.Effect<void, DomainError>;
@@ -284,10 +300,38 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
       },
       Effect.mapError(storageError("core-revisions")),
     );
+    const readCommandScopeFence: DomainStore["Service"]["readCommandScopeFence"] = Effect.fn(
+      "DomainStore.readCommandScopeFence",
+    )(
+      function* (scope) {
+        // Project events are independent of the thread revision and can share a timestamp.
+        const [fence] = yield* sql<CommandScopeFence>`
+        SELECT project.workspace_root AS "projectRoot", project.created_at AS "projectCreatedAt",
+          project.updated_at AS "projectUpdatedAt",
+          COALESCE((SELECT MAX(sequence) FROM orchestration_events
+            WHERE aggregate_kind = 'project' AND stream_id = project.project_id), 0) AS "projectSequence",
+          thread.created_at AS "threadCreatedAt", COALESCE(core.revision, 0) AS "threadRevision",
+          json_extract(thread.payload_json, '$.branch') AS branch,
+          json_extract(thread.payload_json, '$.worktreePath') AS "worktreePath"
+        FROM projection_projects AS project
+        JOIN orchestration_v2_projection_threads AS thread ON thread.project_id = project.project_id
+        LEFT JOIN plugin_domain_core_revisions AS core ON core.thread_id = thread.thread_id
+        WHERE project.project_id = ${scope.projectId} AND thread.thread_id = ${scope.threadId}
+          AND project.archived_at IS NULL AND project.deleted_at IS NULL
+          AND thread.archived_at IS NULL AND thread.deleted_at IS NULL
+      `;
+        if (fence === undefined)
+          return yield* new DomainError({ operation: "command-scope", reason: "unavailable" });
+        return fence;
+      },
+      NodeSqliteClient.readOnly,
+      Effect.mapError(storageError("command-scope")),
+    );
     const service: DomainStore["Service"] = {
       receipt,
       inspect,
       coreRevisions,
+      readCommandScopeFence,
       prepare: Effect.fn("DomainStore.prepare")(
         function* (identity, domain, isCurrent = () => true) {
           if (domain.declaration.migrations === undefined) return;
@@ -639,6 +683,12 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
               return yield* new DomainError({ operation: "commit", reason: "command-conflict" });
             }
             return previous;
+          }
+          if (
+            write.commandScopeFence !== undefined &&
+            !Equal.equals(write.commandScopeFence, yield* readCommandScopeFence(write.scope))
+          ) {
+            return yield* new DomainError({ operation: "command-scope", reason: "unavailable" });
           }
           yield* service.assertTaskSources(write, write.sources ?? []);
           const current = yield* inspect(write);

@@ -261,6 +261,12 @@ const setSource = Effect.fn("ContextProof.setSource")(function* (
   yield* store.install(pluginId, registration.domain.declaration);
   const snapshot = yield* store.snapshot(identity, registration.domain);
   const command = registration.domain.commands[0]!;
+  if (!("decide" in command)) {
+    return yield* new ContextProofError({
+      stage: "source",
+      cause: "Expected a pure fixture command.",
+    });
+  }
   const decodeInput = sourceInputDecoders.get(pluginId);
   if (decodeInput === undefined)
     return yield* new ContextProofError({ stage: "source", cause: "Unknown fixture input codec." });
@@ -366,7 +372,10 @@ const checkFeatureContextRuntime = Effect.gen(function* () {
           transition.value.summary,
           "Canonical decisions from the independently emitted context plugin.",
         );
-        NodeAssert.equal(transition.value.coverage.revision, "core:2");
+        NodeAssert.equal(
+          transition.value.coverage.revision,
+          OrchestrationEventStore.evidenceRevision(2, "execution"),
+        );
       }
     });
     if (transition._tag === "Some") {

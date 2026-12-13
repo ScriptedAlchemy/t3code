@@ -27,6 +27,7 @@ export interface ContextRegistration extends ContextDeclaration {
   readonly services?: FeatureServices["Service"];
   readonly implementation: FeatureContextImplementation;
   readonly invocation: (request: FeatureContextRequest) => FeatureContextInvocation["Service"];
+  readonly evidenceVersion?: "1" | "2" | "3";
   readonly evidence?: (
     scope: PluginOperationScope,
     isCurrent: Effect.Effect<boolean>,
