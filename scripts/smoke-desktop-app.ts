@@ -1206,12 +1206,12 @@ try {
         NodeAssert.ok(completions.every((span) => span.exit._tag === "Success"));
       }
       if (checksScoring) {
-        const generations = serverSpans.filter((span) => span.name === "GenerationPort.generate");
+        const generations = serverSpans.filter((span) => span.name === "GenerationPort.dispatch");
         const executions = serverSpans.filter((span) => span.name === "ScoringFixture.scoreResult");
         const reads = serverSpans.filter((span) => span.name === "ScoringFixture.readResult");
-        for (const spans of [generations, executions, reads]) {
-          NodeAssert.equal(spans.length, 1);
-          NodeAssert.equal(spans[0]?.exit._tag, "Success");
+        for (const [operation, spans] of Object.entries({ generations, executions, reads })) {
+          NodeAssert.equal(spans.length, 1, `Expected exactly one scoring trace for ${operation}.`);
+          NodeAssert.equal(spans[0]?.exit._tag, "Success", `Scoring ${operation} failed.`);
         }
         NodeFS.writeFileSync(
           NodePath.join(artifactsDir, "feature-scoring-trace.json"),
