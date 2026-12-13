@@ -38,6 +38,7 @@ import {
 /** Projection metadata rows: events at or below the pruned-through sequence may be gone. */
 export const EVENT_LOG_PRUNED_THROUGH = "event-log-pruned-through";
 export const EVENT_LOG_PRUNE_MARK = "event-log-prune-mark";
+export const LEGACY_THREAD_PROJECT_PRUNED_THROUGH = "legacy-thread-project-pruned-through";
 const EXECUTION_EVIDENCE_COVERED_AFTER = "execution-evidence-covered-after";
 
 export const THREAD_METADATA_VERSION = "2";
@@ -278,7 +279,7 @@ interface ApplicationEventRow {
   readonly stream_id: string;
   readonly event_type: string;
   readonly occurred_at: string;
-  readonly payload_json: string;
+  readonly payload_json: string | null;
   readonly metadata_json: string;
   readonly application_event_version: number;
   readonly causation_event_id: string | null;
@@ -295,7 +296,7 @@ const decodeV2StoredEventHeader = Schema.decodeUnknownEffect(
 const decodeJson = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 // Same result as decodeJson; only malformed input pays for the schema's error.
-const parseJson = (json: string) => {
+const parseJson = (json: string | null) => {
   if (typeof json !== "string") return decodeJson(json);
   try {
     return Effect.succeed<unknown>(JSON.parse(json));
@@ -414,14 +415,34 @@ const makeEventStore = Effect.gen(function* () {
   const shellChanges = makeShellChangeLog();
   const promptHints = new Map<string, number>();
   const restoredPayloadJson = sql`CASE
-    WHEN orchestration_events.event_type IN ('subagent.updated', 'turn-item.updated')
-      AND json_type(orchestration_events.payload_json, '$.promptSequence') = 'integer'
-    THEN json_set(
-      json_remove(orchestration_events.payload_json, '$.promptSequence'),
-      '$.prompt',
-      (SELECT json_extract(anchor.payload_json, '$.prompt')
-       FROM orchestration_events AS anchor
-       WHERE anchor.sequence = json_extract(orchestration_events.payload_json, '$.promptSequence'))
+    WHEN orchestration_events.aggregate_kind = 'thread'
+      AND orchestration_events.application_event_version = 2
+      AND orchestration_events.event_type IN ('subagent.updated', 'turn-item.updated')
+      AND CASE WHEN json_valid(orchestration_events.payload_json)
+        THEN json_type(orchestration_events.payload_json, '$.promptSequence') IS NOT NULL
+        ELSE 0 END
+    THEN (
+      SELECT json_set(
+        json_remove(orchestration_events.payload_json, '$.promptSequence'),
+        '$.prompt', json(anchor.payload_json -> '$.prompt')
+      )
+      FROM orchestration_events AS anchor
+      WHERE anchor.sequence = json_extract(orchestration_events.payload_json, '$.promptSequence')
+        AND json_type(orchestration_events.payload_json, '$.promptSequence') = 'integer'
+        AND anchor.sequence < orchestration_events.sequence
+        AND anchor.aggregate_kind = 'thread'
+        AND anchor.application_event_version = 2
+        AND anchor.stream_id = orchestration_events.stream_id
+        AND anchor.event_type = orchestration_events.event_type
+        AND CASE WHEN json_valid(anchor.payload_json) THEN
+          json_extract(orchestration_events.payload_json, '$.prompt') = ''
+          AND json_extract(anchor.payload_json, '$.id') = json_extract(orchestration_events.payload_json, '$.id')
+          AND json_extract(orchestration_events.payload_json, '$.type') IS
+            CASE orchestration_events.event_type WHEN 'turn-item.updated' THEN 'subagent' ELSE NULL END
+          AND json_extract(anchor.payload_json, '$.type') IS json_extract(orchestration_events.payload_json, '$.type')
+          AND json_type(anchor.payload_json, '$.promptSequence') IS NULL
+          AND json_type(anchor.payload_json, '$.prompt') = 'text'
+          ELSE 0 END
     )
     ELSE orchestration_events.payload_json
   END`;
@@ -574,7 +595,10 @@ const makeEventStore = Effect.gen(function* () {
               : encoded.type === "turn-item.updated" && encoded.payload.type === "subagent"
                 ? encoded.payload
                 : undefined;
-          const promptKey = subagent === undefined ? undefined : `${event.type}:${subagent.id}`;
+          const promptKey =
+            subagent === undefined
+              ? undefined
+              : yield* encodeJson([event.threadId, event.type, subagent.id]);
           const hint = promptKey === undefined ? undefined : promptHints.get(promptKey);
           const payloadJson = yield* encodeJson(encoded.payload);
           // Deduplicate repeated progress prompts via anchor rows; pruning keeps anchors that retained rows reference.
@@ -583,8 +607,16 @@ const makeEventStore = Effect.gen(function* () {
               ? sql`CASE WHEN EXISTS (
                   SELECT 1 FROM orchestration_events
                   WHERE sequence = ${hint}
-                    AND json_type(payload_json, '$.promptSequence') IS NULL
-                    AND json_extract(payload_json, '$.prompt') = ${subagent.prompt}
+                    AND aggregate_kind = 'thread'
+                    AND application_event_version = 2
+                    AND stream_id = ${event.threadId}
+                    AND event_type = ${event.type}
+                    AND CASE WHEN json_valid(payload_json) THEN
+                      json_extract(payload_json, '$.id') = ${subagent.id}
+                      AND json_extract(payload_json, '$.type') IS ${encoded.type === "turn-item.updated" ? "subagent" : null}
+                      AND json_type(payload_json, '$.promptSequence') IS NULL
+                      AND json_extract(payload_json, '$.prompt') = ${subagent.prompt}
+                      ELSE 0 END
                 ) THEN json_set(${payloadJson}, '$.prompt', '', '$.promptSequence', CAST(${hint} AS INTEGER))
                 ELSE ${payloadJson} END`
               : sql`${payloadJson}`;
@@ -917,6 +949,13 @@ const makeEventStore = Effect.gen(function* () {
           WHERE previous.aggregate_kind = 'thread' AND previous.application_event_version = 2
             AND previous.event_type IN ('thread.created', 'thread.metadata-updated')
             AND previous.stream_id = e.stream_id AND previous.sequence < e.sequence
+            AND previous.sequence > COALESCE(
+              (SELECT last_sequence FROM orchestration_v2_projection_metadata
+                WHERE projection_name = ${LEGACY_THREAD_PROJECT_PRUNED_THROUGH}),
+              (SELECT last_sequence FROM orchestration_v2_projection_metadata
+                WHERE projection_name = ${EVENT_LOG_PRUNED_THROUGH}),
+              0
+            )
           ORDER BY previous.sequence DESC LIMIT 1
         ) ELSE NULL END AS "previousProjectId",
         t.project_id AS "currentProjectId", t.deleted_at IS NOT NULL AS deleted
@@ -952,7 +991,7 @@ const makeEventStore = Effect.gen(function* () {
       nextSequence: more ? page.at(-1)!.sequence : input.throughSequence,
       ...(more ? { nextThreadId: page.at(-1)!.sortKey } : {}),
       more,
-      // A pruned predecessor cannot prove which project must remove a moved thread.
+      // An older retained row can hide a pruned move when the previous owner is unknown.
       resync: page.some(
         (row) => row.eventType === "thread.metadata-updated" && row.previousProjectId === null,
       ),
