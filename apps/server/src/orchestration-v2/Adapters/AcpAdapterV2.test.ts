@@ -2660,6 +2660,28 @@ describe("AcpAdapterV2", () => {
       }).pipe(Effect.provide(layerTest)),
   );
 
+  it.live.each(["cancelled", "failed"] as const)(
+    "distinguishes %s ACP compaction in turn evidence",
+    (status) =>
+      Effect.gen(function* () {
+        const harness = yield* makeInstructionCompactionHarness({});
+        yield* harness.sessionUpdateDuringNextPrompt({
+          sessionUpdate: "compaction_update",
+          compactionId: "compact-interrupted",
+          status,
+        });
+        yield* harness.runTurn("Continue the task.");
+        const outcomes = harness
+          .lastTurnEvents()
+          .flatMap((event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "compaction"
+              ? [event.turnItem.status]
+              : [],
+          );
+        assert.deepEqual(outcomes, [status === "cancelled" ? "interrupted" : "failed"]);
+      }).pipe(Effect.provide(layerTest)),
+  );
+
   it.live.each([false])("sends a bare /compact prompt with protocol compaction %s", (structured) =>
     Effect.gen(function* () {
       const harness = yield* makeAdvertisedCompactionHarness({

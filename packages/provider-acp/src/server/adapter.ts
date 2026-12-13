@@ -6528,12 +6528,17 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* rearmDeferredFinalize(context);
             return;
           }
-          const status =
-            stoppedStatus ??
-            (flavor.isCancelledToolCall === undefined
-              ? stoppedToolStatus(context, toolCall)
-              : undefined) ??
-            toolStatus(toolCall.status);
+          // ACP's explicit compaction cancellation is a distinct terminal evidence state.
+          // Ordinary tool cancellation still follows Stop/failure interpretation below.
+          const compactionCancelled =
+            toolCall.toolCallId.startsWith("acp-compaction:") && toolCall.status === "cancelled";
+          const status = compactionCancelled
+            ? "interrupted"
+            : (stoppedStatus ??
+              (flavor.isCancelledToolCall === undefined
+                ? stoppedToolStatus(context, toolCall)
+                : undefined) ??
+              toolStatus(toolCall.status));
           const now = yield* DateTime.now;
           const nativeItemId = `${context.nativeThreadId}:tool:${toolCall.toolCallId}`;
           if (!context.itemOrdinals.has(nativeItemId)) {
