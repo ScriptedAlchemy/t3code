@@ -819,6 +819,55 @@ const decodeSettingsRecord = Schema.decodeUnknownEffect(
   fromLenientJson(Schema.Record(Schema.String, Schema.Unknown)),
 );
 
+// An explicitly pinned endpoint must not be replaced by a later Claude settings source.
+// Check each launch, since workspace settings can change without rebuilding the instance.
+const routeVariables = new Set([
+  "ANTHROPIC_BASE_URL",
+  "ANTHROPIC_AUTH_TOKEN",
+  "ANTHROPIC_API_KEY",
+  "ANTHROPIC_CUSTOM_HEADERS",
+  "CLAUDE_CODE_OAUTH_TOKEN",
+  "CLAUDE_CODE_USE_BEDROCK",
+  "CLAUDE_CODE_USE_VERTEX",
+  "CLAUDE_CODE_USE_FOUNDRY",
+]);
+
+export const claudeRouteConflict = Effect.fn("ClaudeSettings.routeConflict")(function* (
+  config: Pick<ClaudeSettings, "homePath">,
+  cwd: string | undefined,
+  environment: NodeJS.ProcessEnv,
+  launch?: { readonly env?: unknown },
+) {
+  if (environment.T3CODE_CLAUDE_PIN_ROUTE !== "1") return undefined;
+  const message =
+    "Claude settings conflict with the pinned provider route. Remove the conflicting endpoint or authentication setting.";
+  const overrides = (settings: { readonly env?: unknown }) =>
+    Object.hasOwn(settings, "apiKeyHelper") ||
+    (settings.env !== null &&
+      typeof settings.env === "object" &&
+      Object.keys(settings.env).some((name) => routeVariables.has(name.toUpperCase())));
+  if (launch && overrides(launch)) return message;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const dir = yield* resolveClaudeConfigDirPath(config, environment, cwd);
+  const root = cwd ? yield* findRepositoryRoot(cwd) : undefined;
+  const paths = claudeSettingsPaths(path, dir, cwd, yield* HostProcess.Platform, environment, root);
+  for (const file of new Set([
+    ...paths,
+    ...(root ? [path.join(root, ".claude", "settings.json")] : []),
+    path.join(dir, "remote-settings.json"),
+  ])) {
+    const conflict = yield* fs.readFileString(file).pipe(
+      Effect.catchReason("PlatformError", "NotFound", () => Effect.succeed("{}")),
+      Effect.flatMap(decodeSettingsRecord),
+      Effect.map(overrides),
+      Effect.orElseSucceed(() => true),
+    );
+    if (conflict) return message;
+  }
+  return undefined;
+});
+
 /** Claude's user settings file as written; undefined when it is missing or not a JSON object. */
 export const readClaudeUserSettings = Effect.fn("readClaudeUserSettings")(function* (
   config: Pick<ClaudeSettings, "homePath">,

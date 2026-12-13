@@ -197,6 +197,7 @@ import {
   claudeLaunchArgDirectories,
   claudeLaunchArgParseOptions,
   claudeLaunchArgPluginDirectories,
+  claudeRouteConflict,
   customClaudeApiEndpointHost,
   discoverClaudeSkills,
   readClaudeSettingsEnv,
@@ -14998,6 +14999,16 @@ export const makeClaudeAdapterV2 = Effect.fn("makeClaudeAdapterV2")(function* (
           let launchArgSettings = reuseLaunchSettings
             ? existing.launchArgSettings
             : yield* readLaunchSettings;
+          const conflict = yield* claudeRouteConflict(
+            adapterOptions.settings,
+            turnInput.runtimePolicy.cwd ?? undefined,
+            adapterOptions.environment,
+            launchArgSettings,
+          ).pipe(
+            Effect.provideService(FileSystem.FileSystem, fileSystem),
+            Effect.provideService(Path.Path, path),
+          );
+          if (conflict) return yield* queryRunnerError(conflict, "open");
           let catalog = yield* routeModelCatalog(
             modelCatalog,
             turnInput.runtimePolicy.cwd,

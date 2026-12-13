@@ -52,6 +52,7 @@ import {
 } from "./Drivers/ClaudeHome.ts";
 import {
   customClaudeApiEndpointHost,
+  claudeRouteConflict,
   discoverClaudeSkills,
   readClaudeSettingsEnv,
 } from "./Drivers/ClaudeSkills.ts";
@@ -493,6 +494,9 @@ const probeClaudeCapabilities = (
   });
   return Effect.gen(function* () {
     const claudeEnvironment = yield* makeClaudeEnvironment(claudeSettings, environment);
+    const conflict = yield* claudeRouteConflict(claudeSettings, cwd, claudeEnvironment);
+    if (conflict)
+      return yield* new ClaudeCapabilitiesProbeSdkError({ operation: "settings", cause: conflict });
     const executablePath = yield* resolveClaudeSdkExecutablePath(
       claudeSettings.binaryPath,
       claudeEnvironment,
@@ -704,6 +708,22 @@ export const checkClaudeProviderStatus = Effect.fn("checkClaudeProviderStatus")(
     });
   }
 
+  const conflict = yield* claudeRouteConflict(claudeSettings, cwd, resolvedEnvironment);
+  if (conflict) {
+    return buildServerProvider({
+      presentation: CLAUDE_PRESENTATION,
+      enabled: true,
+      checkedAt,
+      models: [],
+      probe: {
+        installed: true,
+        version: null,
+        status: "error",
+        auth: { status: "unknown" },
+        message: conflict,
+      },
+    });
+  }
   const versionProbe = yield* runClaudeCommand(
     claudeSettings,
     ["--version"],
