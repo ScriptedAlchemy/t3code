@@ -61,9 +61,27 @@ export interface FeatureGenerationRequest<Output> {
   readonly timeoutMs?: number;
 }
 
+/** One invocation in an empty directory without T3 tools or thread history.
+ * Provider-native settings, isolation, billing and limits apply. No switch to
+ * an HTTP generator or promise of a provider-enforced token budget. */
+export type FeatureProviderRequest<Output> = Pick<
+  FeatureGenerationRequest<Output>,
+  "modelSelection" | "prompt" | "output" | "purpose" | "timeoutMs"
+>;
+
+export interface FeatureProviderGeneration {
+  /** Eligible models for this task's project. Dispatch checks availability again. */
+  readonly models: Effect.Effect<ReadonlyArray<ModelSelection>, FeatureGenerationError>;
+  readonly generate: <Output>(
+    request: FeatureProviderRequest<Output>,
+  ) => Effect.Effect<Output, FeatureGenerationError>;
+}
+
 export class FeatureGeneration extends Context.Service<
   FeatureGeneration,
   {
+    /** Absent on older hosts. Never redirect a provider request to generate(). */
+    readonly provider?: FeatureProviderGeneration;
     readonly capabilities: (
       modelSelection: ModelSelection,
     ) => Effect.Effect<FeatureGenerationCapabilities, FeatureGenerationError>;

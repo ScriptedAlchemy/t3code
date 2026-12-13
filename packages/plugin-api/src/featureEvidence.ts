@@ -2,6 +2,7 @@ import {
   IsoDateTime,
   OrchestrationV2ConversationMessage,
   OrchestrationV2LinkedSender,
+  OrchestrationV2TurnItemStatus,
   PluginOperationScope,
   PullRequestActivity,
   PullRequestChecks,
@@ -62,12 +63,11 @@ export const FeatureEvidenceQuery = Schema.Struct({
    * Invalid for thread/message/turn-item. Absence includes settled records.
    */
   activeOnly: Schema.optionalKey(Schema.Literal(true)),
-  /** Version 3, turn-item only. File changes include checkpoints. Active tools include
-   * pending, running and waiting command, file change, search and dynamic tool items.
-   * Finished tools include completed, failed, cancelled and interrupted command,
-   * search and dynamic tool items. */
+  /** Version 3, turn-item only. File changes include checkpoints. Active tools
+   * include open edits, commands, searches and dynamic tools. Finished tools
+   * exclude edits. Compactions include every observed status. */
   turnItemFilter: Schema.optionalKey(
-    Schema.Literals(["file-changes", "active-tools", "finished-tools"]),
+    Schema.Literals(["file-changes", "active-tools", "finished-tools", "compactions"]),
   ),
   /** Version 3, message only. Requires the evidence revision. Sender IDs describe provenance. */
   messageMetadata: Schema.optionalKey(Schema.Literal(true)),
@@ -102,6 +102,9 @@ export const FeatureEvidencePage = Schema.Struct({
       runId: Schema.NullOr(RunId),
       characters: position,
       message: Schema.optionalKey(messageMetadata),
+      /** Available on filtered compaction rows without materializing the provider summary. */
+      turnItemStatus: Schema.optionalKey(OrchestrationV2TurnItemStatus),
+      turnItemUpdatedAt: Schema.optionalKey(IsoDateTime),
     }),
   ).check(Schema.isMaxLength(100)),
   nextCursor: Schema.NullOr(Schema.String.check(Schema.isMaxLength(4_096))),

@@ -44,6 +44,14 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
     function* (request) {
       const { operation, cwd, prompt, modelSelection } = request;
       const thinking = getModelSelectionStringOptionValue(modelSelection, "thinking");
+      // Feature generation must run with exactly the selected settings, never Pi's defaults.
+      const exact = operation === "generateFeature";
+      if (exact && thinking !== undefined && !isPiThinkingLevel(thinking)) {
+        return yield* new TextGenerationError({
+          operation,
+          detail: `Pi thinking level '${thinking}' is not supported.`,
+        });
+      }
       if (thinking !== undefined && isPiThinkingLevel(thinking)) {
         const output = yield* runPiVersionCommand(piSettings, environment, cwd).pipe(
           Effect.timeoutOption(4_000),
@@ -126,9 +134,20 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
       if (thinking !== undefined && isPiThinkingLevel(thinking)) {
         // Pi rejects xhigh/max for models without a thinkingLevelMap entry; a stale saved
         // level falls back to Pi's default instead of failing the whole generation.
-        yield* connection
-          .request({ type: "set_thinking_level", level: thinking })
-          .pipe(Effect.catchTags({ PiRpcError: () => Effect.void }));
+        yield* connection.request({ type: "set_thinking_level", level: thinking }).pipe(
+          Effect.catchTags({
+            PiRpcError: (error) =>
+              exact
+                ? Effect.fail(
+                    new TextGenerationError({
+                      operation,
+                      detail: `Pi rejected thinking level '${thinking}' for model '${modelSelection.model}'.`,
+                      cause: error,
+                    }),
+                  )
+                : Effect.void,
+          }),
+        );
       }
 
       yield* connection.request({ type: "prompt", message: prompt });
@@ -191,8 +210,9 @@ export const makePiTextGeneration = Effect.fn("makePiTextGeneration")(function* 
     },
   );
 
-  return TextGenerationOperations.fromRunner(
-    "PiTextGeneration",
-    TextGenerationOperations.withoutInvestigation("Pi", runPiJson),
-  );
+  const run = TextGenerationOperations.withoutInvestigation("Pi", runPiJson);
+  return {
+    ...TextGenerationOperations.fromRunner("PiTextGeneration", run),
+    generateFeature: TextGenerationOperations.featureFromRunner(run),
+  };
 });

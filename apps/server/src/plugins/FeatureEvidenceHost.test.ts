@@ -789,7 +789,7 @@ describe("scope-bound canonical feature evidence", () => {
       }).pipe(Effect.provide(layer)),
   );
 
-  it.effect("pages file changes, active tools and finished tools independently", () =>
+  it.effect("pages compactions, file changes, active tools and finished tools independently", () =>
     Effect.gen(function* () {
       yield* seed;
       const otherRunId = RunId.make("other-run");
@@ -831,6 +831,12 @@ describe("scope-bound canonical feature evidence", () => {
         ["91-reasoning", { type: "reasoning", text: "fixture", streaming: false }],
         ["92-other-run-command", { ...command, runId: otherRunId }],
         ["93-foreign-command", { ...command, threadId: foreignThreadId }],
+        ["94-start", { type: "compaction", driver: null, status: "running", completedAt: null }],
+        ["95-failure", { type: "compaction", driver: null, status: "failed" }],
+        ["96-complete", { type: "compaction", driver: null, afterTokenCount: 105 }],
+        ["97-cancel", { type: "compaction", driver: null, status: "interrupted" }],
+        ["98-other", { type: "compaction", driver: null, runId: otherRunId }],
+        ["99-foreign", { type: "compaction", driver: null, threadId: foreignThreadId }],
       ] as const;
       yield* commit([
         {
@@ -878,6 +884,26 @@ describe("scope-bound canonical feature evidence", () => {
         "5-checkpoint",
       ]);
       const all = { kind: "turn-item", runId, limit: 1 } as const;
+      const compactions = { ...all, turnItemFilter: "compactions", limit: 2 } as const;
+      const recent = yield* evidence.query(compactions);
+      expect(recent.items.map(({ id }) => id)).toEqual(["94-start", "95-failure"]);
+      expect(recent.items.map((row) => row.turnItemStatus)).toEqual(["running", "failed"]);
+      expect(recent.items[0]?.turnItemUpdatedAt).toBe(DateTime.formatIso(now));
+      const rest = yield* evidence.query({ ...compactions, cursor: recent.nextCursor! });
+      expect(rest.items.map(({ id }) => id)).toEqual(["96-complete", "97-cancel"]);
+      expect(rest.completeness).toBe("complete");
+      const compacted = yield* evidence.readRecord({
+        kind: "turn-item",
+        id: "96-complete",
+        revision: rest.revision,
+        offset: 0,
+        limit: 8192,
+      });
+      expect(yield* decodeTurnItem(compacted.json)).toMatchObject({
+        type: "compaction",
+        status: "completed",
+        afterTokenCount: 105,
+      });
       const filtered = { ...all, turnItemFilter: "file-changes" } as const;
       const active = { ...all, turnItemFilter: "active-tools" } as const;
       const activePage = yield* evidence.query({ ...active, limit: 10 });
@@ -945,6 +971,9 @@ describe("scope-bound canonical feature evidence", () => {
 
       for (const invalid of [
         { ...all, cursor: first.nextCursor! },
+        { ...all, cursor: recent.nextCursor! },
+        { ...compactions, cursor: finishedCursor },
+        { ...compactions, kind: "message" as const },
         { ...active, cursor: first.nextCursor! },
         { ...filtered, cursor: unfiltered.nextCursor! },
         { ...filtered, kind: "message" as const },
