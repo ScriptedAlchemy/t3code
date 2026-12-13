@@ -130,6 +130,17 @@ export const FeatureHostIntent = Schema.Union([
     revision: Version,
     retainResultFor: Schema.Array(FeatureDomainCommandDeclaration).check(Schema.isMaxLength(16)),
   }),
+  /**
+   * Reset matching snapshots of another domain in this plugin and project to its initial state.
+   * The target must declare the source collection and revision path. Only a user command
+   * deleting from that collection and erasing the same revision's receipt can request this.
+   */
+  Schema.Struct({
+    type: Schema.Literal("derived-state.erase"),
+    domainId: FeatureDomainIdentifier,
+    collectionId: FeatureProjectStorageWrite.fields.collectionId,
+    revision: Version,
+  }),
   /** A user command can scrub this plugin’s source from existing project threads and block reuse there. */
   Schema.Struct({
     type: Schema.Literal("context-source.erase"),
@@ -403,7 +414,16 @@ export interface FeatureDomainEventDefinition extends FeatureDomainEventDeclarat
   readonly payload: Schema.Codec<unknown, unknown>;
 }
 
+const ProjectDerivation = Schema.Struct({
+  collectionId: FeatureProjectStorageWrite.fields.collectionId,
+  revisionPath: Schema.NonEmptyArray(
+    Schema.String.check(Schema.isMaxLength(128), Schema.isPattern(/^[A-Za-z_][A-Za-z0-9_]*$/)),
+  ).check(Schema.isMaxLength(16)),
+});
+
 export interface FeatureDomainImplementation {
+  /** Object keys from the state root to the source revision. Absent for states without a source. */
+  readonly projectDerivation?: typeof ProjectDerivation.Type;
   readonly declaration: FeatureDomainDeclaration;
   readonly state: Schema.Codec<unknown, unknown>;
   readonly initialState: FeatureStateJson;
@@ -433,6 +453,7 @@ const Decide = Schema.declare((value): value is FeatureDomainCommandHandler["dec
   Predicate.isFunction(value),
 );
 const Implementation = Schema.Struct({
+  projectDerivation: Schema.optionalKey(ProjectDerivation),
   declaration: FeatureDomainDeclaration,
   state: Codec,
   initialState: FeatureStateJson,

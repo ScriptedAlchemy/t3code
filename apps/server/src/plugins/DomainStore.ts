@@ -121,7 +121,16 @@ export interface DomainFeedRead {
   readonly resync?: "expired" | "overflow" | "invalid-cursor";
 }
 
+export interface DerivedStateReset {
+  readonly domainId: string;
+  readonly revisionPath: ReadonlyArray<string>;
+  readonly revision: number;
+  readonly stateVersion: number;
+  readonly initialState: FeatureStateJson;
+}
+
 export interface DomainWrite extends DomainIdentity {
+  readonly resets?: ReadonlyArray<DerivedStateReset>;
   readonly commandId: string;
   readonly commandName: string;
   readonly commandVersion: string;
@@ -223,7 +232,7 @@ const encodeObservation = Schema.encodeSync(Schema.fromJsonString(DomainObservat
 const decodeObservation = Schema.decodeUnknownEffect(Schema.fromJsonString(DomainObservation));
 const encodeTask = Schema.encodeSync(Schema.fromJsonString(FeatureTaskDeclaration));
 const decodeMigrationJson = Schema.decodeUnknownSync(FeatureStateJson);
-const encodeMigrationJson = Schema.encodeSync(Schema.fromJsonString(FeatureStateJson));
+const encodeStateJson = Schema.encodeSync(Schema.fromJsonString(FeatureStateJson));
 const copyMigrationJson = Schema.decodeSync(Schema.fromJsonString(FeatureStateJson));
 const compileMigrationState = (domain: FeatureDomainImplementation) => {
   validateFeatureDomainImplementation(domain, domain.declaration);
@@ -397,6 +406,43 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
       NodeSqliteClient.readOnly,
       Effect.mapError(storageError("command-scope")),
     );
+    const resetDerivedState = Effect.fn("DomainStore.resetDerivedState")(function* (
+      write: DomainWrite,
+      reset: DerivedStateReset,
+    ) {
+      const scope = sql`plugin_id = ${write.pluginId} AND domain_id = ${reset.domainId}
+        AND json_extract(snapshot_json, '$.scope.environmentId') = ${write.scope.environmentId}
+        AND json_extract(snapshot_json, '$.scope.projectId') = ${write.scope.projectId}`;
+      const incompatible = yield* sql`
+        SELECT 1 FROM plugin_domain_aggregates WHERE ${scope}
+          AND (state_version != ${reset.stateVersion}
+            OR json_extract(snapshot_json, '$.stateVersion') IS NOT state_version
+            OR json_extract(snapshot_json, '$.revision') IS NOT revision
+            OR json_extract(snapshot_json, '$.scope.threadId') IS NOT thread_id
+            OR json_extract(snapshot_json, '$.pluginId') IS NOT plugin_id
+            OR json_extract(snapshot_json, '$.domainId') IS NOT domain_id)
+        LIMIT 1`;
+      if (incompatible.length > 0)
+        return yield* new DomainError({ operation: "reset-derived-state", reason: "incompatible" });
+      const path = ["$", "state", ...reset.revisionPath].join(".");
+      const changed = yield* sql<{ thread_id: string }>`
+        UPDATE plugin_domain_aggregates
+        SET snapshot_json = json_set(snapshot_json, '$.state', json(${encodeStateJson(reset.initialState)}),
+                                     '$.revision', revision + 1),
+            revision = revision + 1
+        WHERE ${scope} AND json_type(snapshot_json, ${path}) = 'integer'
+          AND json_extract(snapshot_json, ${path}) = ${reset.revision}
+        RETURNING thread_id`;
+      for (const row of changed) {
+        yield* sql.afterCommit(
+          notify({
+            pluginId: write.pluginId,
+            domainId: reset.domainId,
+            scope: { ...write.scope, threadId: ThreadId.make(row.thread_id) },
+          }),
+        );
+      }
+    });
     const service: DomainStore["Service"] = {
       receipt,
       replayReceipt,
@@ -492,7 +538,7 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
             // Remote callbacks are synchronous, receive frozen copies, and run before the write transaction.
             const state = yield* Effect.try({
               try: () => {
-                let value = copyMigrationJson(encodeMigrationJson(original.state));
+                let value = copyMigrationJson(encodeStateJson(original.state));
                 let version = original.stateVersion;
                 for (const step of steps) {
                   if (step.fromVersion !== version)
@@ -506,7 +552,7 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
                 if (version !== domain.declaration.stateVersion)
                   throw new Error("Incomplete mutable domain migration.");
                 decodeState(value);
-                return freezeMigrationJson(copyMigrationJson(encodeMigrationJson(value)));
+                return freezeMigrationJson(copyMigrationJson(encodeStateJson(value)));
               },
               catch: (cause) =>
                 new DomainError({ operation: "migrate", reason: "incompatible", cause }),
@@ -800,6 +846,7 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
       persist: Effect.fn("DomainStore.persist")(
         function* (write, coreSequence) {
           const revision = write.expectedRevision + 1;
+          for (const reset of write.resets ?? []) yield* resetDerivedState(write, reset);
           for (const intent of write.plan.intents) {
             if (intent.type === "relation.put") {
               yield* sql`

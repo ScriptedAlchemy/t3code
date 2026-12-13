@@ -120,6 +120,7 @@ export interface CompiledDomainPlan {
 }
 
 export interface DomainPlanInput {
+  readonly lookupDomain?: DomainRegistry.DomainRegistry["Service"]["get"];
   readonly registration: DomainRegistry.PinnedDomainRegistration;
   readonly snapshot: FeatureDomainSnapshot;
   readonly thread: OrchestrationV2AppThread;
@@ -156,8 +157,47 @@ export function compile(input: DomainPlanInput): CompiledDomainPlan {
       (input.sessionId === undefined && input.taskClaim === undefined))
   )
     throw new Error("Project collection writes require a host command or task commit boundary.");
+  const resets: DomainStore.DerivedStateReset[] = [];
+  const targets: DomainRegistry.PinnedDomainRegistration[] = [];
   for (const intent of plan.intents) {
-    if (intent.type !== "receipt.erase" && intent.type !== "context-source.erase") continue;
+    if (
+      intent.type !== "receipt.erase" &&
+      intent.type !== "context-source.erase" &&
+      intent.type !== "derived-state.erase"
+    )
+      continue;
+    if (intent.type === "derived-state.erase") {
+      const target = input.lookupDomain?.(registration.pluginId, intent.domainId);
+      const source = target?.domain.projectDerivation;
+      if (
+        !target ||
+        target.generation !== registration.generation ||
+        target.releaseId !== registration.releaseId ||
+        intent.domainId === snapshot.domainId ||
+        source?.collectionId !== intent.collectionId ||
+        !plan.intents.some(
+          (entry) =>
+            entry.type === "receipt.erase" &&
+            entry.collectionId === intent.collectionId &&
+            entry.revision === intent.revision,
+        ) ||
+        !writes.some(
+          (write) =>
+            write.collectionId === intent.collectionId &&
+            write.changes.some((change) => change.type === "delete"),
+        )
+      ) {
+        throw new Error("Derived state requires a matching source deletion and registered target.");
+      }
+      targets.push(target);
+      resets.push({
+        domainId: intent.domainId,
+        revisionPath: source.revisionPath,
+        revision: intent.revision,
+        stateVersion: target.domain.declaration.stateVersion,
+        initialState: target.domain.initialState,
+      });
+    }
     if (input.sessionId === undefined || input.taskClaim !== undefined)
       throw new Error("Erasure requires a user command.");
     if (
@@ -296,6 +336,7 @@ export function compile(input: DomainPlanInput): CompiledDomainPlan {
       fingerprint: input.fingerprint,
       stateVersion: implementation.declaration.stateVersion,
       expectedRevision: snapshot.revision,
+      ...(resets.length === 0 ? {} : { resets }),
       coreRevisions: input.coreRevisions,
       ...(input.projectStorageRevisions === undefined
         ? {}
@@ -312,7 +353,7 @@ export function compile(input: DomainPlanInput): CompiledDomainPlan {
     },
     events,
     effects,
-    isCurrent: registration.isCurrent,
+    isCurrent: () => registration.isCurrent() && targets.every((target) => target.isCurrent()),
     ...(input.taskClaim === undefined ? {} : { taskClaim: input.taskClaim }),
     ...(projectWrites === undefined ? {} : { projectWrites }),
   };
