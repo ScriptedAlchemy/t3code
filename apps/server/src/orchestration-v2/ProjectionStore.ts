@@ -704,7 +704,7 @@ export interface ProjectionStoreV2Shape {
     readonly afterId?: string;
     readonly runId?: RunId;
     readonly activeOnly?: true;
-    readonly turnItemFilter?: "file-changes" | "active-tools" | "finished-tools";
+    readonly turnItemFilter?: "file-changes" | "active-tools" | "finished-tools" | "compactions";
     readonly limit: number;
   }) => Effect.Effect<
     ReadonlyArray<{
@@ -13092,10 +13092,12 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
               : sql``;
         return yield* sql<{ id: string; runId: RunId | null; characters: number }>`
           SELECT ${sql(table.id)} AS id, ${table.run ? sql`run_id` : sql`NULL`} AS "runId", length(payload_json) AS characters
+            ${input.turnItemFilter === "compactions" ? sql`, status AS "turnItemStatus", updated_at AS "turnItemUpdatedAt"` : sql``}
           FROM ${sql(table.table)} ${index}
           WHERE ${evidenceOwner(input.kind, input.threadId)}
             ${input.activeOnly === true ? sql`AND ${evidenceActive(input.kind)}` : sql``}
             ${input.turnItemFilter === "file-changes" ? sql`AND type IN ('file_change', 'checkpoint')` : sql``}
+            ${input.turnItemFilter === "compactions" ? sql`AND type = 'compaction'` : sql``}
             ${input.turnItemFilter === "active-tools" ? sql`AND type IN ('file_change', 'command_execution', 'file_search', 'web_search', 'dynamic_tool') AND status IN ('pending', 'running', 'waiting')` : sql``}
             ${input.turnItemFilter === "finished-tools" ? sql`AND type IN ('command_execution', 'file_search', 'web_search', 'dynamic_tool') AND status IN ('completed', 'failed', 'cancelled', 'interrupted')` : sql``}
             ${input.afterId === undefined ? sql`` : sql`AND ${sql(table.id)} > ${input.afterId}`}

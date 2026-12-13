@@ -256,6 +256,7 @@ import * as ThreadViewers from "./orchestration-v2/ThreadViewers.ts";
 import * as WorkflowForge from "./workflows/WorkflowForge.ts";
 import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as FeaturePreviewHttp from "./plugins/FeaturePreviewHttp.ts";
+import * as FeatureProviders from "./textGeneration/FeatureProviders.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
 import * as DomainStore from "./plugins/DomainStore.ts";
 import * as FeatureSubscriptions from "./plugins/FeatureSubscriptions.ts";
@@ -784,6 +785,7 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
     Layer.provide(
       Layer.mergeAll(
         ProjectionStoreV2.layer,
+        FeatureProviders.layer,
         RuntimeLayer.layerFeatureDomainRegistries,
         RuntimeLayer.layerFeatureFinalizations,
         RuntimeLayer.layerFeatureContextRegistry,

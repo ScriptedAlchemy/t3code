@@ -994,10 +994,11 @@ describe("CursorAdapterV2", () => {
                     runId,
                     wait: Effect.gen(function* () {
                       if (summaryCompleted !== undefined) {
+                        yield* input.onDelta!({ type: "summary-started" });
                         yield* input.onDelta!({
                           type: "summary-completed",
                           ...summaryCompleted,
-                        }).pipe(Effect.orDie);
+                        });
                       }
                       return {
                         id: runId,
@@ -1007,7 +1008,7 @@ describe("CursorAdapterV2", () => {
                         model: { id: input.options?.model?.id ?? "composer-2.5" },
                         durationMs: 1,
                       };
-                    }),
+                    }).pipe(Effect.orDie),
                     cancel: Effect.void,
                   });
                 }),
@@ -1097,6 +1098,21 @@ describe("CursorAdapterV2", () => {
         const providerTurn = events.findLast((event) => event.type === "provider_turn.updated");
         if (providerTurn?.type === "provider_turn.updated")
           lastProviderTurn = providerTurn.providerTurn;
+        if (options?.summaryCompleted !== undefined) {
+          const observed = events.flatMap((event) =>
+            event.type === "turn_item.updated" && event.turnItem.type === "compaction"
+              ? [event.turnItem]
+              : [],
+          );
+          assert.deepEqual(
+            observed.map((item) => item.status),
+            ["running", options.summaryCompleted.failed ? "failed" : "completed"],
+          );
+          assert.strictEqual(observed[0]?.id, observed[1]?.id);
+          assert.strictEqual(observed[0]?.ordinal, observed[1]?.ordinal);
+          assert.strictEqual(observed[0]?.completedAt, null);
+          assert.isNotNull(observed[1]?.completedAt);
+        }
         notices = events.filter(
           (event) => event.type === "turn_item.updated" && event.turnItem.type === "system_notice",
         ).length;

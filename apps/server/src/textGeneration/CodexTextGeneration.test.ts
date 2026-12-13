@@ -213,7 +213,9 @@ function withFakeCodexEnv<A, E, R>(
     managedRuntime?: boolean;
     cliVersion?: string | null;
   },
-  effectFn: (textGeneration: TextGeneration.TextGeneration["Service"]) => Effect.Effect<A, E, R>,
+  effectFn: (
+    textGeneration: Effect.Success<ReturnType<typeof makeCodexTextGeneration>>,
+  ) => Effect.Effect<A, E, R>,
 ) {
   return Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
@@ -306,6 +308,40 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             expect(result.title).toBe("Live title");
           }),
       ),
+  );
+
+  it.effect("runs feature generation with the exact selected model and the host prompt", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
+      const prompt = "Return the number of entries.";
+      const result = yield* withFakeCodexEnv(
+        {
+          output: JSON.stringify({ count: 3 }),
+          launchArgs: "--enable shell_tool --config features.hooks=true",
+          models: ["gpt-test", "other-model"],
+          defaultModel: "other-model",
+          requireArg: "--model openai.gpt-test",
+          forbidArg: "--enable",
+          requiredCwd: cwd,
+          stdinMustContain: prompt,
+          mcpServers: [{ name: "workspace.tools", enabled: true }],
+          requireMcpServersOff: ["workspace.tools"],
+        },
+        (generation) =>
+          generation.generateFeature({
+            cwd,
+            prompt,
+            modelSelection: createModelSelection(
+              ProviderInstanceId.make("codex"),
+              "openai.gpt-test",
+            ),
+            outputSchema: Schema.Struct({ count: Schema.Int }),
+          }),
+      );
+      expect(result).toEqual({ count: 3 });
+      expect(yield* fs.readDirectory(cwd)).toEqual([]);
+    }),
   );
 
   it.effect("preserves custom PR instructions while allowing checkout inspection", () =>

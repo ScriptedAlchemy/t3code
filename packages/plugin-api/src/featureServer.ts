@@ -2,6 +2,7 @@ import {
   PluginOperationDeclaration,
   PluginPreviewError,
   type PluginOperationScope,
+  type ModelSelection,
   type PluginOperationJson,
 } from "@t3tools/contracts";
 import * as Context from "effect/Context";
@@ -79,6 +80,11 @@ export class FeatureInvocation extends Context.Service<
       readonly toolId: string;
       readonly input: typeof PluginOperationJson.Type;
     }) => Effect.Effect<typeof PluginOperationJson.Type, FeatureDomainReadError>;
+    /** Project-enabled generation choices for a feature with generation tasks. No provider call. */
+    readonly generationModels?: Effect.Effect<
+      ReadonlyArray<ModelSelection>,
+      FeatureDomainReadError
+    >;
     /** Runs a read on this activation's project worker, in the admitted thread's checkout. */
     readonly queryProjectWorker?: (
       workerId: string,

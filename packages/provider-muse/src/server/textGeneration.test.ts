@@ -11,6 +11,7 @@ import * as TestClock from "effect/testing/TestClock";
 import { vi } from "vite-plus/test";
 
 import type { MuseSdkHost } from "./sdk.ts";
+import { museModelCapabilities } from "./modelCatalog.ts";
 import { makeMuseTextGeneration } from "./textGeneration.ts";
 
 const settings = Schema.decodeSync(MuseSettings)({ enabled: true });
@@ -193,6 +194,78 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
         choiceId: "deny-1",
       });
       expect(test.host.close).toHaveBeenCalledOnce();
+    }),
+  );
+
+  const FeatureOutput = Schema.Struct({ name: Schema.String }) as Schema.Codec<unknown, unknown>;
+  const featureInput = (selection = modelSelection) => ({
+    cwd: "/project/should-not-be-used",
+    prompt: "Return a feature name.",
+    outputSchema: FeatureOutput,
+    modelSelection: selection,
+  });
+  const catalog = Effect.succeed([
+    {
+      slug: modelSelection.model,
+      name: "Contributor",
+      isCustom: false,
+      capabilities: museModelCapabilities(),
+    },
+  ] satisfies ReadonlyArray<ServerProviderModel>);
+
+  it.effect("generates a feature with the exact selected model in an isolated host", () =>
+    Effect.gen(function* () {
+      const test = fixture(finish('{"name":"demo"}'), true, catalog);
+      const service = yield* test.make;
+      expect(yield* service.generateFeature!(featureInput())).toEqual({ name: "demo" });
+      expect(test.createHost).not.toHaveBeenCalledWith(
+        expect.objectContaining({ cwd: "/project/should-not-be-used" }),
+      );
+      expect(test.host.connection.command).toHaveBeenCalledWith(
+        "session/start",
+        expect.objectContaining({ modelId: modelSelection.model, approvalMode: "denyUnmatched" }),
+      );
+      expect(test.host.connection.command).toHaveBeenCalledWith(
+        "turn/start",
+        expect.objectContaining({
+          reasoningEffort: "high",
+          input: [
+            expect.objectContaining({ text: expect.stringContaining("Return a feature name.") }),
+          ],
+        }),
+        { commandId: "turn-1" },
+      );
+      expect(test.host.close).toHaveBeenCalledOnce();
+    }),
+  );
+
+  it.effect("rejects a feature request for a model missing from the catalog", () =>
+    Effect.gen(function* () {
+      const test = fixture(finish('{"name":"demo"}'));
+      const service = yield* test.make;
+      const error = yield* service.generateFeature!(featureInput()).pipe(
+        Effect.asVoid,
+        Effect.flip,
+      );
+      expect(error).toMatchObject({ operation: "generateFeature" });
+      expect(test.createHost).not.toHaveBeenCalled();
+    }),
+  );
+
+  it.effect("rejects a feature request whose reasoning effort the model cannot honor", () =>
+    Effect.gen(function* () {
+      const test = fixture(finish('{"name":"demo"}'), true, catalog);
+      const service = yield* test.make;
+      const error = yield* service.generateFeature!(
+        featureInput(
+          createModelSelection(ProviderInstanceId.make("muse"), modelSelection.model, [
+            { id: "reasoningEffort", value: "ultra" },
+          ]),
+        ),
+      ).pipe(Effect.asVoid, Effect.flip);
+      expect(error).toMatchObject({ operation: "generateFeature" });
+      expect(error.detail).toContain("reasoning effort 'ultra'");
+      expect(test.createHost).not.toHaveBeenCalled();
     }),
   );
 });
