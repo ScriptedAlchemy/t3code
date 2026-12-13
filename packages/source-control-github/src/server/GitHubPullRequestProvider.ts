@@ -27,6 +27,7 @@ import {
   type ProviderRepositoryRef,
 } from "@t3tools/source-control-core/server/PullRequestProvider";
 import type {
+  GitHubPullRequestDetail,
   GitHubRepositoryAccess,
   GitHubViewerAccess,
   GitHubWorkflowRunApproval,
@@ -336,6 +337,18 @@ export const make = Effect.gen(function* () {
       cause: error,
     });
 
+  // An open pull request's workflow runs are read by its head ref, so they join the rollup's
+  // checks under one attribution only when the rollup commit is that head.
+  const withoutMixedChecksRevisions = <A extends GitHubPullRequestDetail>(pullRequest: A): A => {
+    if (
+      pullRequest.state !== "open" ||
+      pullRequest.checksRevisions?.targetSha === pullRequest.headSha
+    )
+      return pullRequest;
+    const { checksRevisions: _, ...rest } = pullRequest;
+    return rest as A;
+  };
+
   const readChecks = (input: ProviderRepositoryRef & { readonly number: number }) =>
     cli.getPullRequestDetail(input).pipe(
       Effect.flatMap((pullRequest) =>
@@ -385,7 +398,7 @@ export const make = Effect.gen(function* () {
             { concurrent: true },
           ),
           Effect.map(([workflowApprovals, unfinishedRuns]) => ({
-            ...pullRequest,
+            ...withoutMixedChecksRevisions(pullRequest),
             author: withAvatar(pullRequest.author, new Map(), input.host),
             checks: withWorkflowApprovals(
               withUnfinishedWorkflowRuns(pullRequest.checks, unfinishedRuns),
@@ -507,10 +520,11 @@ export const make = Effect.gen(function* () {
 
     getChangeRequestChecks: (input) =>
       cli.revalidateChecks(input, readChecks(input)).pipe(
-        Effect.map(({ state, checks, workflowApprovalsRequired }) => ({
+        Effect.map(({ state, checks, workflowApprovalsRequired, checksRevisions }) => ({
           state,
           checks,
           ...(workflowApprovalsRequired === undefined ? {} : { workflowApprovalsRequired }),
+          ...(checksRevisions === undefined ? {} : { revisions: checksRevisions }),
         })),
         Effect.mapError(fail("getChangeRequestChecks")),
       ),

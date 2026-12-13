@@ -98,6 +98,7 @@ import * as SourceControlRateLimit from "@t3tools/source-control-core/server/Sou
 import {
   type ProviderChangeRequest,
   type ProviderChangeRequestDetail,
+  type ProviderCheck,
   type ProviderCheckLog,
   type ProviderCheckRerun,
   type ProviderDiffFilePaths,
@@ -2263,6 +2264,9 @@ export const make = Effect.gen(function* () {
             reviewers: changeRequest.reviewers,
             labels: changeRequest.labels,
             checks: changeRequest.checks.map(({ nativeId: _, ...check }) => check),
+            ...(changeRequest.checksRevisions === undefined
+              ? {}
+              : { checksRevisions: changeRequest.checksRevisions }),
             mergeCapabilities: changeRequest.mergeCapabilities,
             viewerPermissions: changeRequest.viewerPermissions,
             ...(viewer === null || viewer.trim().length === 0 ? {} : { viewer }),
@@ -3849,9 +3853,13 @@ export const make = Effect.gen(function* () {
               value.observedAt !== undefined &&
               !(yield* Cache.has(checksCache, key))
             ) {
+              // Seeded checks keep only the detail's own record of where they came from, never its head.
               yield* Cache.set(checksCache, key, {
                 state: value.state,
                 checks: value.checks,
+                ...(value.checksRevisions === undefined
+                  ? {}
+                  : { revisions: value.checksRevisions }),
                 observedAt: value.observedAt,
                 ...(value.workflowApprovalsRequired === undefined
                   ? {}
@@ -4674,11 +4682,14 @@ export const make = Effect.gen(function* () {
       host: project.host,
       number: input.number,
     };
-    const { checks } = yield* (
+    const read: Effect.Effect<
+      { readonly checks: ReadonlyArray<ProviderCheck> },
+      PullRequestProviderError
+    > =
       project.api.getChangeRequestChecks === undefined
         ? project.api.getChangeRequest(ref)
-        : project.api.getChangeRequestChecks(ref)
-    ).pipe(Effect.mapError(toPullRequestError(operation)));
+        : project.api.getChangeRequestChecks(ref);
+    const { checks } = yield* read.pipe(Effect.mapError(toPullRequestError(operation)));
     const named = input.check?.trim().toLowerCase();
     const matches =
       named === undefined

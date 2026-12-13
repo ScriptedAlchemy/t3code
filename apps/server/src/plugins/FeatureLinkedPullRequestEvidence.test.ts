@@ -345,6 +345,51 @@ describe("canonical linked pull request evidence", () => {
     },
   );
 
+  it.effect("delivers each part's commits only as that part's own reply names them", () => {
+    const checksRevisions = { targetSha: "b".repeat(40), baseSha: "c".repeat(40) };
+    const fresh = { targetSha: "d".repeat(40), baseSha: "e".repeat(40) };
+    return Effect.gen(function* () {
+      yield* seed;
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const evidence = host.bind({ scope, version: "3", isCurrent: Effect.succeed(true) });
+      const gotDetail = yield* evidence.readLinkedPullRequest({ linkKey, part: "detail" });
+      const gotChecks = yield* evidence.readLinkedPullRequest({ linkKey, part: "checks" });
+      expect(gotDetail.part === "detail" && gotDetail.value.checksRevisions).toEqual(
+        checksRevisions,
+      );
+      expect(gotDetail.part === "detail" && gotDetail.value.headSha).toBe("a".repeat(40));
+      expect(gotChecks.part === "checks" && gotChecks.value?.revisions).toEqual(fresh);
+      expect(JSON.stringify(gotChecks)).not.toContain("a".repeat(40));
+    }).pipe(
+      Effect.provide(
+        layer({
+          detail: () => Effect.succeed({ ...detail, checksRevisions }),
+          activity: () => Effect.succeed(activity),
+          checks: () => Effect.succeed({ ...checks, revisions: fresh }),
+        }),
+      ),
+    );
+  });
+
+  it.effect("refuses a checks reply whose commits are not full commit ids", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const evidence = host.bind({ scope, version: "3", isCurrent: Effect.succeed(true) });
+      const error = yield* evidence
+        .readLinkedPullRequest({ linkKey, part: "checks" })
+        .pipe(Effect.flip);
+      expect(error.reason).toBe("internal");
+    }).pipe(
+      Effect.provide(
+        layer({
+          ...reads,
+          checks: () => Effect.succeed({ ...checks, revisions: { targetSha: "abc123" } }),
+        }),
+      ),
+    ),
+  );
+
   it.effect("does not grant access to unlinked, hidden or caller-selected host references", () => {
     let calls = 0;
     return Effect.gen(function* () {

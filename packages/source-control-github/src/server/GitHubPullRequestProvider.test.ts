@@ -581,6 +581,80 @@ it.effect("adds unstarted same-repository workflow runs as pending, not as appro
   ),
 );
 
+describe("checks provenance", () => {
+  const head = "1".repeat(40);
+  const base = "3".repeat(40);
+  const viewerAccess = () =>
+    Effect.succeed({
+      canWrite: true,
+      canTriage: true,
+      canUpdate: true,
+      didAuthor: false,
+      mergeCapabilities: { merge: true, squash: true, rebase: true },
+      autoMergeAllowed: true,
+    });
+  const read = (detail: Partial<GitHubPullRequestCore>) =>
+    Effect.gen(function* () {
+      const provider = yield* make;
+      const ref = { cwd: "/w", repository: "acme/web", host: "github.com", number: 7 };
+      const readChecks = provider.getChangeRequestChecks;
+      if (readChecks === undefined) return yield* Effect.die("checks read missing");
+      return { detail: yield* provider.getChangeRequest(ref), checks: yield* readChecks(ref) };
+    }).pipe(
+      Effect.provide(
+        Layer.mock(GitHubPullRequestApi.GitHubPullRequestApi)({
+          revalidateChecks: (_input, read) => read,
+          getPullRequestDetail: () =>
+            Effect.succeed({ ...openDetail, headSha: head, ...detail } as GitHubPullRequestCore),
+          listUnfinishedWorkflowRuns: () => Effect.succeed([]),
+          listWorkflowRunsRequiringApproval: () => Effect.succeed([]),
+          getViewerAccess: viewerAccess,
+        }),
+      ),
+    );
+
+  it.effect("passes the rollup commit and base of a fork's open pull request to its checks", () =>
+    Effect.gen(function* () {
+      const { detail, checks } = yield* read({
+        checksRevisions: { targetSha: head, baseSha: base },
+      });
+      expect(detail.checksRevisions).toEqual({ targetSha: head, baseSha: base });
+      expect(checks.revisions).toEqual({ targetSha: head, baseSha: base });
+      expect(checks.workflowApprovalsRequired).toBe(0);
+    }),
+  );
+
+  it.effect("withholds the attribution when workflow runs were read for another head", () =>
+    Effect.gen(function* () {
+      const { detail, checks } = yield* read({
+        checksRevisions: { targetSha: "2".repeat(40), baseSha: base },
+      });
+      expect(detail.headSha).toBe(head);
+      expect(detail.checksRevisions).toBeUndefined();
+      expect(checks.revisions).toBeUndefined();
+    }),
+  );
+
+  it.effect("keeps a closed pull request's rollup commit, which no workflow read joins", () =>
+    Effect.gen(function* () {
+      const { checks } = yield* read({
+        state: "closed",
+        checksRevisions: { targetSha: "2".repeat(40), baseSha: base },
+      });
+      expect(checks.revisions).toEqual({ targetSha: "2".repeat(40), baseSha: base });
+    }),
+  );
+
+  it.effect("never offers the head as a commit for checks the reply did not attribute", () =>
+    Effect.gen(function* () {
+      const { detail, checks } = yield* read({});
+      expect(detail.headSha).toBe(head);
+      expect(detail.checksRevisions).toBeUndefined();
+      expect(checks.revisions).toBeUndefined();
+    }),
+  );
+});
+
 describe("getViewerPermissions", () => {
   const layerWithDetail = (
     detail: Effect.Effect<GitHubPullRequestCore, GitHubPullRequestApi.GitHubPullRequestApiError>,

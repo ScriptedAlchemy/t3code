@@ -85,6 +85,7 @@ const coreResponse = (pullRequest: Readonly<Record<string, unknown>> = {}) => ({
         headRefName: "feature",
         baseRefName: "main",
         headRefOid: "abc123",
+        baseRefOid: "def456",
         state: "OPEN",
         createdAt: "2026-07-01T00:00:00Z",
         updatedAt: "2026-07-02T00:00:00Z",
@@ -568,6 +569,7 @@ const checkContextsPage = (
             nodes: [
               {
                 commit: {
+                  oid: headRefOid,
                   statusCheckRollup: {
                     contexts: { nodes, pageInfo: { hasNextPage: endCursor !== null, endCursor } },
                   },
@@ -2916,6 +2918,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
                   nodes: [
                     {
                       commit: {
+                        oid: "abc123",
                         statusCheckRollup: {
                           contexts: {
                             nodes: [
@@ -3016,6 +3019,7 @@ layer("GitHubPullRequestApi.layer", (it) => {
                     nodes: [
                       {
                         commit: {
+                          oid: "abc123",
                           statusCheckRollup: {
                             contexts: {
                               nodes: [checkRun({ name: "first", conclusion: "SUCCESS" })],
@@ -3064,6 +3068,148 @@ layer("GitHubPullRequestApi.layer", (it) => {
           expect(mockedExecute).toHaveBeenCalledTimes(4);
         }
       }),
+  );
+
+  const rollupCommit = (
+    oid: string,
+    nodes: ReadonlyArray<Record<string, unknown>>,
+    next = false,
+  ) => ({
+    commits: {
+      nodes: [
+        {
+          commit: {
+            oid,
+            statusCheckRollup: {
+              contexts: {
+                nodes,
+                pageInfo: { hasNextPage: next, endCursor: next ? "c1" : null },
+              },
+            },
+          },
+        },
+      ],
+    },
+  });
+  const headRef = "1".repeat(40);
+  const rollup = "2".repeat(40);
+  const baseRef = "3".repeat(40);
+
+  it.effect("attributes checks to the rollup commit the reply names, never the head ref", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            encodeJson(
+              coreResponse({
+                headRefOid: headRef,
+                baseRefOid: baseRef,
+                isCrossRepository: true,
+                headRepositoryOwner: { __typename: "User", login: "octocat" },
+                ...rollupCommit(rollup, [checkRun({ name: "build", conclusion: "SUCCESS" })]),
+              }),
+            ),
+          ),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const detail = yield* cli.getPullRequestDetail({
+        ...pullRequestInput,
+        repository: "acme/provenance-rollup",
+      });
+      expect(detail.headSha).toBe(headRef);
+      expect(detail.checksRevisions).toEqual({ targetSha: rollup, baseSha: baseRef });
+    }),
+  );
+
+  it.effect.each([
+    { description: "no head commit", fields: { commits: { nodes: [] } } },
+    { description: "an abbreviated commit id", fields: rollupCommit("abc123", []) },
+  ])("leaves checks unattributed for a reply naming $description", ({ description, fields }) =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(encodeJson(coreResponse({ headRefOid: headRef, baseRefOid: baseRef, ...fields }))),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const detail = yield* cli.getPullRequestDetail({
+        ...pullRequestInput,
+        repository: `acme/provenance-${description.replaceAll(" ", "-")}`,
+      });
+      expect(detail.headSha).toBe(headRef);
+      expect(detail.checksRevisions).toBeUndefined();
+    }),
+  );
+
+  it.effect("keeps a base it cannot read as a full commit out of the attribution", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            encodeJson(
+              coreResponse({
+                headRefOid: rollup,
+                baseRefOid: "def456",
+                ...rollupCommit(rollup, []),
+              }),
+            ),
+          ),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const detail = yield* cli.getPullRequestDetail({
+        ...pullRequestInput,
+        repository: "acme/provenance-short-base",
+      });
+      expect(detail.checksRevisions).toEqual({ targetSha: rollup });
+    }),
+  );
+
+  it.effect("fails a check walk whose next page lists another rollup commit", () =>
+    Effect.gen(function* () {
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            encodeJson(
+              coreResponse({
+                headRefOid: headRef,
+                baseRefOid: baseRef,
+                ...rollupCommit(rollup, [checkRun({ name: "first", conclusion: "SUCCESS" })], true),
+              }),
+            ),
+          ),
+        ),
+      );
+      // Same head ref, but the page's rollup belongs to a different commit.
+      mockedExecute.mockReturnValueOnce(
+        Effect.succeed(
+          output(
+            encodeJson({
+              data: {
+                repository: {
+                  pullRequest: {
+                    headRefOid: headRef,
+                    ...rollupCommit("4".repeat(40), [
+                      checkRun({ name: "last", conclusion: "FAILURE" }),
+                    ]),
+                  },
+                },
+              },
+            }),
+          ),
+        ),
+      );
+      const cli = yield* GitHubPullRequestApi.GitHubPullRequestApi;
+      const error = yield* Effect.flip(
+        cli.getPullRequestDetail({ ...pullRequestInput, repository: "acme/provenance-walk" }),
+      );
+      // Before the rollup commit was compared, this walk joined two commits' checks as one.
+      expect(error.message).toContain("unreadable getPullRequestDetail response");
+      expect(variablesOf("CheckContexts")).toEqual([
+        expect.objectContaining({ number: 7, after: "c1" }),
+      ]);
+    }),
   );
 
   it.effect("pages an oversized patch by file rather than handing back a severed one", () =>

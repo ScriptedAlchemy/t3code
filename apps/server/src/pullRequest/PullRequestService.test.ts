@@ -2148,6 +2148,83 @@ it.effect("preserves check observation time on cache hits and advances it on ref
   }),
 );
 
+it.effect("keeps each checks read's own commits on cache hits and replaces them on refresh", () =>
+  Effect.gen(function* () {
+    const revisions = [
+      { targetSha: "a".repeat(40), baseSha: "b".repeat(40) },
+      { targetSha: "c".repeat(40), baseSha: "d".repeat(40) },
+    ];
+    let reads = 0;
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequestChecks: () =>
+            Effect.sync(() => ({
+              state: "open" as const,
+              checks: [],
+              revisions: revisions[reads++]!,
+            })),
+        }),
+      ],
+    });
+    yield* TestClock.setTime(1_000);
+    expect(yield* service.checks(reference)).toMatchObject({ revisions: revisions[0] });
+    yield* TestClock.adjust("1 second");
+    expect(yield* service.checks(reference)).toMatchObject({
+      observedAt: 1_000,
+      revisions: revisions[0],
+    });
+    yield* TestClock.adjust("15 seconds");
+    expect(yield* service.checks(reference)).toMatchObject({
+      observedAt: 17_000,
+      revisions: revisions[1],
+    });
+    expect(reads).toBe(2);
+  }),
+);
+
+it.effect.each([
+  { description: "keeps the detail's own checks attribution", attributed: true },
+  { description: "never turns the detail head into a checks attribution", attributed: false },
+])("seeds checks from a detail read and $description", ({ attributed }) =>
+  Effect.gen(function* () {
+    const head = "e".repeat(40);
+    const checksRevisions = { targetSha: "f".repeat(40), baseSha: "1".repeat(40) };
+    let checksReads = 0;
+    const reference = { projectId: "p1" as ProjectId, repository: "acme/web", number: 1 };
+    const service = yield* makeService({
+      projects: [project({ id: "p1", title: "web", workspaceRoot: "/a", repository: "acme/web" })],
+      providers: [
+        fakePullRequestProvider(SourceControlProviderKind.make("github"), {
+          getChangeRequest: () =>
+            Effect.succeed({
+              ...hostedChangeRequest("Body"),
+              headSha: head,
+              checks: [{ name: "build", status: "success" as const, description: null, url: null }],
+              ...(attributed ? { checksRevisions } : {}),
+            }),
+          getChangeRequestChecks: () =>
+            Effect.sync(() => {
+              checksReads += 1;
+              return { state: "open" as const, checks: [] };
+            }),
+        }),
+      ],
+    });
+    yield* TestClock.setTime(1_000);
+    const detail = yield* service.detail(reference);
+    expect(detail.headSha).toBe(head);
+    expect(detail.checksRevisions).toEqual(attributed ? checksRevisions : undefined);
+    const checks = yield* service.checks(reference);
+    expect(checksReads).toBe(0);
+    expect(checks?.checks.map((check) => check.name)).toEqual(["build"]);
+    expect(checks?.revisions).toEqual(attributed ? checksRevisions : undefined);
+    expect(JSON.stringify(checks)).not.toContain(head);
+  }),
+);
+
 it.effect("keeps a row of a host that ignored the filters if any name of a label group holds", () =>
   Effect.gen(function* () {
     const sized = (number: number, updatedAt: string, ...names: ReadonlyArray<string>) => ({

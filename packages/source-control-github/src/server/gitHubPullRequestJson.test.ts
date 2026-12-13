@@ -374,6 +374,7 @@ describe("pull request detail decoding", () => {
             headRefName: "feat/detail",
             baseRefName: "main",
             headRefOid: "abc123",
+            baseRefOid: "def456",
             isCrossRepository: false,
             maintainerCanModify: true,
             headRepositoryOwner: null,
@@ -391,6 +392,7 @@ describe("pull request detail decoding", () => {
               nodes: [
                 {
                   commit: {
+                    oid: "abc123",
                     statusCheckRollup: {
                       contexts: {
                         nodes: rollup,

@@ -36,6 +36,7 @@ import type {
   PullRequestState,
   PullRequestThreadComment,
 } from "@t3tools/contracts";
+import { isPullRequestCommitSha, type PullRequestChecksRevisions } from "@t3tools/contracts";
 import { quoteGitPatchPath } from "@t3tools/shared/gitPatchPath";
 import { decodeJsonResult } from "@t3tools/shared/schemaJson";
 import {
@@ -384,8 +385,21 @@ export interface GitHubPullRequestDetail extends GitHubPullRequestListItem {
   readonly mergedAt: string | null;
   readonly closedAt: string | null;
   readonly checks: ReadonlyArray<PullRequestCheck>;
+  /** The rollup commit `checks` came from and the base the same reply named; never `headSha`. */
+  readonly checksRevisions?: PullRequestChecksRevisions;
   readonly autoMergeEnabled?: boolean;
   readonly autoMergeMethod?: PullRequestMergeMethod;
+}
+
+/** Only a full commit id the reply names attributes checks; anything else leaves them unattributed. */
+function checksRevisionsOf(
+  targetSha: string | null | undefined,
+  baseSha: string | null | undefined,
+): { readonly checksRevisions?: PullRequestChecksRevisions } {
+  if (!isPullRequestCommitSha(targetSha)) return {};
+  return {
+    checksRevisions: { targetSha, ...(isPullRequestCommitSha(baseSha) ? { baseSha } : {}) },
+  };
 }
 
 export interface GitHubWorkflowRunApproval {
@@ -1092,9 +1106,11 @@ export function toPullRequestCore(result: PullRequestCore.Result): GitHubPullReq
   const repository = result.repository;
   const pr = repository?.pullRequest;
   if (repository == null || pr == null) return null;
-  const contexts = nodesOf(pr.commits)[0]?.commit.statusCheckRollup?.contexts;
+  const rollupCommit = nodesOf(pr.commits)[0]?.commit;
+  const contexts = rollupCommit?.statusCheckRollup?.contexts;
   const removal = nodesOf(pr.mergeQueueRemovals).at(-1);
   return {
+    ...checksRevisionsOf(rollupCommit?.oid, pr.baseRefOid),
     ...(removal === undefined || !("id" in removal)
       ? {}
       : {
@@ -1305,14 +1321,18 @@ function toCheckContexts(nodes: ReadonlyArray<CheckContext>): ReadonlyArray<GitH
 
 export function toPullRequestCheckContextsPage(result: PullRequestCheckContexts.Result): {
   readonly headSha: string;
+  /** The commit whose rollup this page lists. */
+  readonly targetSha: string | null;
   readonly contexts: ReadonlyArray<GitHubCheckContext>;
   readonly nextCursor: string | null;
 } | null {
   const pr = result.repository?.pullRequest;
   if (pr == null) return null;
-  const contexts = nodesOf(pr.commits)[0]?.commit.statusCheckRollup?.contexts;
+  const rollupCommit = nodesOf(pr.commits)[0]?.commit;
+  const contexts = rollupCommit?.statusCheckRollup?.contexts;
   return {
     headSha: pr.headRefOid,
+    targetSha: rollupCommit?.oid ?? null,
     contexts: toCheckContexts(nodesOf(contexts)),
     nextCursor: nextCursorOf(contexts?.pageInfo),
   };
