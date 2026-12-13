@@ -223,6 +223,59 @@ function validatedDomain(
   );
 }
 
+const bindValidationStorage = (
+  storage: FeatureProjectStorageStore.FeatureProjectStorageStore["Service"],
+  owner = pluginId,
+  collectionId = "facts",
+) =>
+  storage.bind({
+    pluginId: owner,
+    environmentId,
+    isCurrent: () => true,
+    collections: [
+      {
+        declaration: {
+          localId: collectionId,
+          schemaVersion: 1,
+          minimumReaderVersion: 1,
+          migrations: [],
+        },
+        schema: Counter,
+        migrations: [],
+      },
+    ],
+  });
+
+const putValidationRecord = (
+  binding: FeatureProjectStorageStore.ProjectStorageBinding,
+  owner: string,
+  project: ProjectId,
+  count: number,
+  collectionId = "facts",
+) => {
+  const task = {
+    taskId: "test-storage-writer",
+    commandId: "test-storage-write",
+    projectId: project,
+    isCurrent: Effect.succeed(true),
+  };
+  return binding.writer
+    .commit(collectionId, {
+      mutationId: "put",
+      expectedRevision: 0,
+      changes: [{ type: "put", key: "entry", value: { count } }],
+    })
+    .pipe(
+      Effect.provideService(FeatureProjectStorageStore.ProjectStorageTask, task),
+      Effect.provideService(FeatureServiceInvocation, {
+        scope: { type: "project", projectId: project, environmentId },
+        principal: { taskId: task.taskId, commandId: task.commandId },
+        pluginId: owner,
+        consumerPluginId: owner,
+      }),
+    );
+};
+
 function thread(id: ThreadId, ownerProject = projectId): OrchestrationV2AppThread {
   return {
     createdBy: "user",
@@ -626,10 +679,179 @@ describe("domain command transactions", () => {
     }).pipe(Effect.provide(testLayer()), Effect.scoped),
   );
 
+  it.effect(
+    "settles a project record validation against the exact project and replays its receipt",
+    () =>
+      Effect.gen(function* () {
+        yield* seedThreads;
+        const commits = yield* DomainCommit.DomainCommit;
+        const registry = yield* DomainRegistry.DomainRegistry;
+        const storage = yield* FeatureProjectStorageStore.FeatureProjectStorageStore;
+        const binding = bindValidationStorage(storage);
+        const otherPlugin = "example/other";
+        yield* putValidationRecord(binding, pluginId, otherProjectId, 20);
+        yield* putValidationRecord(
+          bindValidationStorage(storage, otherPlugin),
+          otherPlugin,
+          projectId,
+          30,
+        );
+        yield* putValidationRecord(binding, pluginId, projectId, 10);
+        const pluginScope = yield* Scope.fork(yield* Effect.scope);
+        let savedRead: FeatureDomainValidationInput["readProjectRecord"];
+        let validations = 0;
+        yield* registry
+          .register({
+            pluginId,
+            domain: validatedDomain(({ readProjectRecord }) =>
+              Effect.gen(function* () {
+                savedRead = readProjectRecord;
+                validations++;
+                const value = yield* readProjectRecord!("facts", "entry");
+                expect(value).toEqual({
+                  revision: 1,
+                  record: { key: "entry", schemaVersion: 1, value: { count: 10 } },
+                });
+                expect(yield* Effect.serviceOption(FeatureServiceInvocation)).toEqual(
+                  Option.none(),
+                );
+              }),
+            ),
+            projectStorage: binding,
+            releaseId: "domain-v1",
+            generation,
+          })
+          .pipe(Scope.provide(pluginScope));
+        const request = command("validated-project-read");
+        expect(yield* commits.execute(request, validationPrincipal)).toMatchObject({
+          revision: 1,
+          value: { count: 1 },
+          replayed: false,
+        });
+        expect(yield* savedRead!("facts", "entry").pipe(Effect.flip)).toBe("unavailable");
+        yield* Scope.close(pluginScope, Exit.void);
+        expect(yield* commits.execute(request, principal)).toMatchObject({
+          revision: 1,
+          value: { count: 1 },
+          replayed: true,
+        });
+        expect(validations).toBe(1);
+      }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
+
+  it.effect.each(["undeclared", "invalid-key", "read-limit"] as const)(
+    "refuses a validated command after a project read fails with %s",
+    (reason) =>
+      Effect.gen(function* () {
+        yield* seedThreads;
+        const commits = yield* DomainCommit.DomainCommit;
+        const registry = yield* DomainRegistry.DomainRegistry;
+        const storage = yield* FeatureProjectStorageStore.FeatureProjectStorageStore;
+        const store = yield* DomainStore.DomainStore;
+        const otherPlugin = "example/other";
+        yield* putValidationRecord(
+          bindValidationStorage(storage, otherPlugin, "private"),
+          otherPlugin,
+          projectId,
+          30,
+          "private",
+        );
+        yield* registry.register({
+          pluginId,
+          domain: validatedDomain(({ readProjectRecord }) =>
+            Effect.gen(function* () {
+              if (reason === "read-limit") {
+                for (let i = 0; i < 16; i++) yield* readProjectRecord!("facts", "entry");
+              }
+              const failed = yield* readProjectRecord!(
+                reason === "undeclared" ? "private" : "facts",
+                reason === "invalid-key" ? "" : "entry",
+              ).pipe(Effect.result);
+              expect(failed).toEqual(Result.fail("unavailable"));
+            }),
+          ),
+          projectStorage: bindValidationStorage(storage),
+          releaseId: "domain-v1",
+          generation,
+        });
+        expect(
+          yield* commits
+            .execute(command("unavailable-record"), validationPrincipal)
+            .pipe(Effect.flip),
+        ).toMatchObject({ code: "unavailable", retryable: false });
+        expect(yield* store.receipt(pluginId, domainId, "unavailable-record")).toBeNull();
+      }).pipe(Effect.provide(testLayer()), Effect.scoped),
+  );
+
+  it.effect(
+    "revalidates a missing project record when a concurrent write lands before settlement",
+    () =>
+      Effect.gen(function* () {
+        const settling = yield* Deferred.make<void>();
+        const release = yield* Deferred.make<void>();
+        yield* Effect.gen(function* () {
+          yield* seedThreads;
+          const commits = yield* DomainCommit.DomainCommit;
+          const registry = yield* DomainRegistry.DomainRegistry;
+          const storage = yield* FeatureProjectStorageStore.FeatureProjectStorageStore;
+          const binding = bindValidationStorage(storage);
+          const observed: unknown[] = [];
+          yield* registry.register({
+            pluginId,
+            domain: validatedDomain(({ readProjectRecord }) =>
+              Effect.gen(function* () {
+                const value = yield* readProjectRecord!("facts", "entry");
+                observed.push(value);
+                if (value.record !== null) return yield* Effect.fail("conflict" as const);
+              }),
+            ),
+            projectStorage: binding,
+            releaseId: "domain-v1",
+            generation,
+          });
+          const request = command("racing-project-read");
+          const racing = yield* commits
+            .execute(request, validationPrincipal)
+            .pipe(Effect.forkScoped);
+          yield* Deferred.await(settling);
+          yield* putValidationRecord(binding, pluginId, projectId, 12);
+          yield* Deferred.succeed(release, undefined);
+          expect(yield* Fiber.join(racing).pipe(Effect.flip)).toMatchObject({
+            code: "conflict",
+            retryable: true,
+          });
+          expect(observed).toEqual([
+            { revision: 0, record: null },
+            { revision: 1, record: { key: "entry", schemaVersion: 1, value: { count: 12 } } },
+          ]);
+          const store = yield* DomainStore.DomainStore;
+          expect(yield* store.receipt(pluginId, domainId, request.commandId)).toBeNull();
+          expect(yield* commits.snapshot({ pluginId, domainId, scope })).toMatchObject({
+            revision: 0,
+          });
+        }).pipe(
+          Effect.provide(
+            testLayer({
+              wrapSink: (sink) => ({
+                ...sink,
+                commitFeatureCommand: (input) =>
+                  Deferred.succeed(settling, undefined).pipe(
+                    Effect.andThen(Deferred.await(release)),
+                    Effect.andThen(sink.commitFeatureCommand(input)),
+                  ),
+              }),
+            }),
+          ),
+          Effect.scoped,
+        );
+      }),
+  );
+
   it.effect.each([
     "project-root",
     "project-archive",
     "project-before-commit",
+    "project-record-worktree",
     "thread-worktree",
     "thread-delete",
     "disabled",
@@ -645,17 +867,22 @@ describe("domain command transactions", () => {
         const sink = yield* EventSink.EventSinkV2;
         const store = yield* DomainStore.DomainStore;
         const pluginScope = yield* Scope.fork(yield* Effect.scope);
+        const storage = yield* FeatureProjectStorageStore.FeatureProjectStorageStore;
+        const binding = bindValidationStorage(storage);
+        const holdResult = Deferred.succeed(started, undefined).pipe(
+          Effect.andThen(Deferred.await(release)),
+        );
         let admitted = true;
         let delivered = false;
-        const implementation = validatedDomain(({ queryProjectWorker }) =>
-          queryProjectWorker("index", "facts", "lookup").pipe(
-            Effect.tap(() =>
-              Effect.sync(() => {
-                delivered = true;
-              }),
-            ),
-            Effect.asVoid,
-          ),
+        const implementation = validatedDomain(({ queryProjectWorker, readProjectRecord }) =>
+          Effect.gen(function* () {
+            if (change === "project-record-worktree") {
+              yield* readProjectRecord!("facts", "entry");
+            } else {
+              yield* queryProjectWorker("index", "facts", "lookup");
+            }
+            delivered = true;
+          }),
         );
         yield* registry
           .register({
@@ -664,13 +891,18 @@ describe("domain command transactions", () => {
             generation,
             domain: implementation,
             isAdmitted: () => admitted,
+            projectStorage: {
+              ...binding,
+              reader: {
+                ...binding.reader,
+                read: (collectionId, key) =>
+                  binding.reader.read(collectionId, key).pipe(Effect.tap(() => holdResult)),
+              },
+            },
             getQueryWorker: () => () =>
               change === "project-before-commit"
                 ? Effect.succeed(true)
-                : Deferred.succeed(started, undefined).pipe(
-                    Effect.andThen(Deferred.await(release)),
-                    Effect.as(true),
-                  ),
+                : holdResult.pipe(Effect.as(true)),
           })
           .pipe(Scope.provide(pluginScope));
         yield* seedThreads;
@@ -2171,6 +2403,190 @@ describe("mutable domain state migrations", () => {
 });
 
 describe("durable domain tasks", () => {
+  it.effect.each(["allowed", "ordinary", "moved-before", "moved-during", "cancelled"] as const)(
+    "only a validated command grants a live worker read in its own checkout (%s)",
+    (scenario) =>
+      Effect.gen(function* () {
+        const commits = yield* DomainCommit.DomainCommit;
+        const domains = yield* DomainRegistry.DomainRegistry;
+        const tasks = yield* TaskRegistry.TaskRegistry;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const move = (worktreePath: string) =>
+          sink.write({
+            events: [
+              {
+                id: EventId.make("move-" + worktreePath),
+                type: "thread.metadata-updated",
+                threadId,
+                occurredAt: now,
+                payload: { ...thread(threadId), worktreePath },
+              },
+            ],
+          });
+        const calls: unknown[] = [];
+        let workerId = "";
+        let read: FeatureDomainValidationInput["queryProjectWorker"] | undefined;
+        const results: unknown[] = [];
+        const base = scenario === "ordinary" ? domain() : validatedDomain(() => Effect.void);
+        yield* tasks.register(
+          yield* domains.register({
+            pluginId,
+            generation,
+            releaseId: "domain-v1",
+            getQueryWorker:
+              () =>
+              (...args) =>
+                Effect.gen(function* () {
+                  calls.push(args);
+                  if (scenario === "moved-during") yield* move("/other");
+                  if (scenario === "cancelled") {
+                    const [job] = yield* outbox.listByCommandId(CommandId.make("read"));
+                    yield* outbox.cancelFenced({
+                      effectId: job!.id,
+                      workerId,
+                      attemptCount: job!.attemptCount,
+                    });
+                  }
+                  return "ok";
+                }).pipe(Effect.orDie),
+            domain: {
+              ...base,
+              tasks: [
+                defineFeatureTask({
+                  ...taskDeclaration,
+                  payload: Schema.Struct({ text: Schema.String }),
+                  error: Schema.Never,
+                  run: () =>
+                    Effect.gen(function* () {
+                      const task = yield* FeatureTaskContext;
+                      workerId = task.claim.workerId;
+                      read = task.queryProjectWorker;
+                      results.push(
+                        read === undefined
+                          ? "absent"
+                          : yield* read("index", "facts", "foo").pipe(
+                              Effect.match({
+                                onSuccess: (value) => value,
+                                onFailure: (value) => value,
+                              }),
+                            ),
+                      );
+                      return completionPlan(task.snapshot, "Read");
+                    }),
+                }),
+              ],
+            },
+          }),
+        );
+        yield* seedThreads;
+        yield* move("/worktree");
+        yield* commits.execute(command("read"), validationPrincipal);
+        if (scenario === "moved-before") yield* move("/other");
+        yield* worker.runOnce();
+        const absent = scenario === "ordinary" || scenario === "moved-before";
+        expect(calls).toEqual(absent ? [] : [[projectId, "/worktree", "index", "facts", "foo"]]);
+        expect(results).toEqual([
+          absent ? "absent" : scenario === "allowed" ? "ok" : "unavailable",
+        ]);
+        if (read) {
+          expect(yield* read("index", "facts", "foo").pipe(Effect.flip)).toBe("unavailable");
+          expect(calls).toHaveLength(1);
+        }
+      }).pipe(
+        Effect.provide(
+          EffectWorker.layerWithTasksAndOptions().pipe(
+            Layer.provide(
+              Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
+                execute: () => Effect.void,
+              }),
+            ),
+            Layer.provideMerge(testLayer()),
+          ),
+        ),
+        Effect.scoped,
+      ),
+  );
+
+  it.effect.each(["new-event", "later-event", "moved", "intent", "related"] as const)(
+    "pins one fresh thread read for a data task while keeping the other guards (%s)",
+    (change) =>
+      Effect.gen(function* () {
+        const commits = yield* DomainCommit.DomainCommit;
+        const registry = yield* TaskRegistry.TaskRegistry;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const sink = yield* EventSink.EventSinkV2;
+        const original = domain();
+        const update = (id: string) =>
+          sink.write({
+            events: [
+              {
+                id: EventId.make(id),
+                type: "thread.metadata-updated",
+                threadId,
+                occurredAt: now,
+                payload: {
+                  ...thread(threadId),
+                  title: id,
+                  worktreePath: change === "moved" ? "/other" : null,
+                },
+              },
+            ],
+          });
+        const refreshed: boolean[] = [];
+        yield* registry.register(
+          yield* register({
+            ...original,
+            commands: original.commands.map((handler) => ({
+              ...handler,
+              decide: (input) =>
+                Result.map(handler.decide(input), (plan) => ({
+                  ...plan,
+                  intents: change === "related" ? plan.intents : [],
+                })),
+            })),
+            tasks: [
+              defineFeatureTask({
+                ...taskDeclaration,
+                payload: Schema.Struct({ text: Schema.String }),
+                error: Schema.Never,
+                run: () =>
+                  Effect.gen(function* () {
+                    const task = yield* FeatureTaskContext;
+                    yield* update("during").pipe(Effect.orDie);
+                    refreshed.push(yield* task.beginThreadRevalidation!);
+                    if (change === "later-event") yield* update("later").pipe(Effect.orDie);
+                    refreshed.push(yield* task.beginThreadRevalidation!);
+                    const plan = completionPlan(task.snapshot, "Would modify the host");
+                    return { ...plan, intents: change === "intent" ? plan.intents : [] };
+                  }),
+              }),
+            ],
+          }),
+        );
+        yield* seedThreads;
+        yield* commits.execute(command("before"), principal);
+        yield* worker.runOnce();
+        expect(refreshed).toEqual([change !== "moved" && change !== "related", false]);
+        expect((yield* commits.snapshot({ pluginId, domainId, scope })).revision).toBe(
+          change === "new-event" ? 2 : 1,
+        );
+      }).pipe(
+        Effect.provide(
+          EffectWorker.layerWithTasksAndOptions().pipe(
+            Layer.provide(
+              Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
+                execute: () => Effect.void,
+              }),
+            ),
+            Layer.provideMerge(testLayer()),
+          ),
+        ),
+        Effect.scoped,
+      ),
+  );
+
   it.effect("commits a coalescing task and queues its successor in the same group", () =>
     Effect.gen(function* () {
       const commits = yield* DomainCommit.DomainCommit;

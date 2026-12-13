@@ -93,6 +93,8 @@ const decodeChanges = Schema.decodeEffect(FeatureEvidenceChanges);
 const decodeLinkedPullRequestQuery = Schema.decodeUnknownEffect(FeatureLinkedPullRequestQuery);
 const decodeLinkedPullRequest = Schema.decodeUnknownEffect(FeatureLinkedPullRequest);
 const isEvidenceError = Schema.is(FeatureEvidenceError);
+// Older project cursors may have acknowledged moves whose previous owners were pruned.
+const PROJECT_CURSOR_METADATA_VERSION = `${OrchestrationEventStore.THREAD_METADATA_VERSION}:1`;
 const ProjectCursor = Schema.fromJsonString(
   Schema.Struct({
     environmentId: EnvironmentId,
@@ -767,7 +769,7 @@ const make = Effect.gen(function* () {
             )
               return yield* new FeatureEvidenceError({ reason: "invalid-input" });
             yield* current;
-            if (cursor.metadataVersion !== OrchestrationEventStore.THREAD_METADATA_VERSION)
+            if (cursor.metadataVersion !== PROJECT_CURSOR_METADATA_VERSION)
               return yield* new FeatureEvidenceError({ reason: "stale" });
             if (version === "2") {
               const coveredAfter = yield* events.executionEvidenceCoveredAfter;
@@ -843,7 +845,7 @@ const make = Effect.gen(function* () {
                   return yield* new FeatureEvidenceError({ reason: "invalid-input" });
                 const page =
                   cursor === undefined ||
-                  cursor.metadataVersion !== OrchestrationEventStore.THREAD_METADATA_VERSION ||
+                  cursor.metadataVersion !== PROJECT_CURSOR_METADATA_VERSION ||
                   cursor.afterSequence < Math.max(pruned, coveredAfter) ||
                   (version === "2" &&
                     (cursor.evidenceVersion !== "2" || cursor.coveredAfter !== coveredAfter))
@@ -869,7 +871,7 @@ const make = Effect.gen(function* () {
                     environmentId,
                     projectId,
                     workerId,
-                    metadataVersion: OrchestrationEventStore.THREAD_METADATA_VERSION,
+                    metadataVersion: PROJECT_CURSOR_METADATA_VERSION,
                     afterSequence: resync ? watermark : page.nextSequence,
                     throughSequence: !resync && page.more ? through : null,
                     ...(version === "2" ? { evidenceVersion: "2" as const, coveredAfter } : {}),

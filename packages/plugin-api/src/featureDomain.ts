@@ -22,6 +22,7 @@ import type { FeatureEvidence } from "./featureEvidence.ts";
 import {
   FeatureProjectStorageWrite,
   type FeatureProjectStorage,
+  type FeatureProjectStorageRecord,
   type FeatureProjectStorageWriter,
 } from "./featureProjectStorage.ts";
 import type { FeatureResources } from "./featureResources.ts";
@@ -258,6 +259,13 @@ export interface FeatureDomainValidationInput<Input = unknown> {
     resourceId: string,
     input: typeof PluginOperationJson.Type,
   ) => Effect.Effect<typeof PluginOperationJson.Type, "unavailable">;
+  readonly readProjectRecord?: (
+    collectionId: string,
+    key: string,
+  ) => Effect.Effect<
+    { readonly revision: number; readonly record: FeatureProjectStorageRecord | null },
+    "unavailable"
+  >;
 }
 
 type FeatureDomainValidator<Input> = (
@@ -316,6 +324,15 @@ export class FeatureTaskContext extends Context.Service<
     readonly snapshot: FeatureDomainSnapshot;
     readonly logicalTime: string;
     readonly allocatedIds: ReadonlyArray<string>;
+    /** Available only to a direct job of a validated command in its original checkout. */
+    readonly queryProjectWorker?: FeatureDomainValidationInput["queryProjectWorker"];
+    /**
+     * A data-only task can start one new read of its own thread after slow work.
+     * On true, discard prior thread evidence and verify all inputs again before returning
+     * a plan. Host intents and follow-up jobs are disallowed after a successful refresh.
+     * Domain, project, checkout, claim and source guards still apply at settlement.
+     */
+    readonly beginThreadRevalidation?: Effect.Effect<boolean>;
   }
 >()("@t3tools/plugin-api/featureDomain/FeatureTaskContext") {}
 
