@@ -319,7 +319,10 @@ const fixture = (
             state.refused ? { ...thereScope, capabilities: new Set() } : thereScope,
             input.tool,
             input.arguments,
-          ).pipe(Effect.mapError(() => denied));
+          ).pipe(
+            Effect.provideService(FeatureRuntime.FeatureRuntime, remoteRuntime),
+            Effect.mapError(() => denied),
+          );
           if (response.isError) return yield* denied;
           const success = Schema.fromJsonString(input.success);
           return yield* Schema.decodeEffect(success)(textOf(response)).pipe(
@@ -361,7 +364,28 @@ const fixture = (
         threadId: hereThread.id,
         input: {},
       });
-    return { run, reads, state, started, resume, interrupted, localLifetime, remoteLifetime };
+    const direct = () =>
+      call(
+        Context.get(host, McpServer.McpServer),
+        hereScope,
+        toolName(pluginId, activity.localId),
+        {
+          environmentId: there.environmentId,
+          threadId: thereThread.id,
+          input: {},
+        },
+      );
+    return {
+      run,
+      direct,
+      reads,
+      state,
+      started,
+      resume,
+      interrupted,
+      localLifetime,
+      remoteLifetime,
+    };
   });
 
 it.effect("reads the opted-in operation there even when the project and thread IDs collide", () =>
@@ -451,6 +475,35 @@ it.effect.each([
   Effect.gen(function* () {
     const { run, reads } = yield* fixture(options);
     expect((yield* run()).isError).toBe(true);
+    expect(reads).toEqual([]);
+  }),
+);
+
+it.effect("reads the opted-in operation there through a direct linked call", () =>
+  Effect.gen(function* () {
+    const { direct, reads } = yield* fixture();
+    const result = yield* direct();
+    expect(result.isError, textOf(result)).not.toBe(true);
+    expect(decode(textOf(result)).value).toEqual({
+      count: 7,
+      revision: 3,
+      coverage: "complete",
+    });
+    expect(reads).toEqual([
+      { host: there.environmentId, peers: false, session: thereScope.client!.sessionId },
+    ]);
+  }),
+);
+
+it.effect.each([
+  { version: "2" },
+  { operationId: "different" },
+  { optOut: true },
+  { otherPlugin: true },
+])("refuses a direct linked call to an incompatible peer before executing its read %j", (options) =>
+  Effect.gen(function* () {
+    const { direct, reads } = yield* fixture(options);
+    expect((yield* direct()).isError).toBe(true);
     expect(reads).toEqual([]);
   }),
 );

@@ -450,9 +450,16 @@ it.effect("dispatches to the named host with a canonical thread and that host's 
       { environmentId: here.environmentId, scopes: [AuthOrchestrationReadScope] },
       { environmentId: there.environmentId, scopes: [AuthOrchestrationReadScope] },
     ]);
-    expect(test.received).toEqual([
-      { name: toolName(pluginId, linkedTool.localId), arguments: linkedArgs },
-    ]);
+    expect(test.received).toHaveLength(1);
+    const sent = test.received[0] as {
+      readonly name: string;
+      readonly arguments: Record<string, unknown>;
+    };
+    expect(sent.name).toBe(toolName(pluginId, linkedTool.localId));
+    const { peerOperation, ...forwardedArgs } = sent.arguments;
+    expect(typeof peerOperation).toBe("string");
+    expect(peerOperation).not.toBe("");
+    expect(forwardedArgs).toEqual(linkedArgs);
   }),
 );
 
@@ -550,7 +557,27 @@ it.effect("limits an incoming full-access link to opted-in reads", () =>
       client: { ...thereScope.client!, access: "full-access" },
     };
     const args = { threadId: thereThread.id, input: linkedArgs.input };
-    expect(yield* test.callPeer(toolName(pluginId, linkedTool.localId), args)).toMatchObject({
+    const missing = yield* test
+      .callPeer(toolName(pluginId, linkedTool.localId), args)
+      .pipe(Effect.result);
+    expect(missing._tag).toBe("Failure");
+    const mismatched = yield* test
+      .callPeer(toolName(pluginId, linkedTool.localId), {
+        ...args,
+        peerOperation: "different-operation-version",
+      })
+      .pipe(Effect.result);
+    expect(mismatched._tag).toBe("Failure");
+    expect(test.reads).toEqual([]);
+    const direct = yield* test.call(linkedArgs);
+    expect(resultValue(textOf(direct)).value).toMatchObject({
+      environmentId: there.environmentId,
+      threadId: thereThread.id,
+    });
+    const forwarded = test.received.at(-1) as { readonly arguments: Record<string, unknown> };
+    expect(
+      yield* test.callPeer(toolName(pluginId, linkedTool.localId), forwarded.arguments),
+    ).toMatchObject({
       value: { environmentId: there.environmentId, threadId: thereThread.id },
     });
     for (const tool of [localTool, mediaTool, commandTool]) {
@@ -564,7 +591,7 @@ it.effect("limits an incoming full-access link to opted-in reads", () =>
     }
     const preview = yield* test.callPeer("t3_feature_preview_click", {}).pipe(Effect.result);
     expect(preview).toMatchObject({ _tag: "Failure", failure: { code: "invalid_request" } });
-    expect(test.reads).toHaveLength(1);
+    expect(test.reads).toHaveLength(2);
   }),
 );
 
