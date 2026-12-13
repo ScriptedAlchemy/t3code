@@ -1,6 +1,6 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { ConnectionBlockedError } from "@t3tools/client-runtime/connection";
-import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
@@ -21,7 +21,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
-import { expect, it, vi } from "vite-plus/test";
+import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
@@ -553,6 +553,116 @@ it("keeps the workspace open for foreign, moved, deleted, and denied requests", 
     expect(document.querySelector(`[data-side-chat-pane="${target.id}"]`)).toBeNull();
   }
   expect(reads.get(foreign.id)).toBe(1);
+});
+
+describe("closing the tab a request opened", () => {
+  const panelRef = (root: FakeThread) => scopeThreadRef(ENVIRONMENT_ID, root.id);
+  const selected = (root: FakeThread) =>
+    selectSelectedRightPanelSurface(useRightPanelStore.getState().byThreadKey, panelRef(root));
+
+  async function openRequestBesideFile(name: string) {
+    const root = threadWithHistory(`${name}-root`, 1);
+    const sibling = withRequest(threadWithHistory(`${name}-sibling`, 1), "user_input");
+    const workspace = await installWorkspace([requestResource(sibling)], "2");
+    const environment = installFakeEnvironment([root, sibling], {
+      featurePlugins: [advertisedPlugin],
+    });
+    const membership = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata, () =>
+      Effect.succeed({
+        [root.id]: { title: root.title, projectId: PROJECT_ID },
+        [sibling.id]: { title: sibling.title, projectId: PROJECT_ID },
+      }),
+    );
+    const router = await workspaceRouter(root);
+    const focus = startWorkspaceFocus(router);
+    const screen = await renderAppRoot(router);
+    await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
+    await act(() => {
+      openWorkspace(root);
+      useRightPanelStore.getState().openFile(panelRef(root), "src/math.ts", 1);
+    });
+    await expect.element(screen.getByRole("button", { name: "math.ts" })).toBeVisible();
+    await screen.getByRole("button", { name: "Requests", exact: true }).click();
+    const open = screen.getByRole("button", { name: `Open ${sibling.id}` });
+    await expect.element(open).toHaveFocus();
+    return {
+      root,
+      sibling,
+      screen,
+      open,
+      [Symbol.asyncDispose]: async () => {
+        await screen[Symbol.asyncDispose]();
+        focus();
+        membership[Symbol.dispose]();
+        environment[Symbol.dispose]();
+        workspace[Symbol.dispose]();
+      },
+    };
+  }
+
+  it("returns to the panel that asked for the request, with the keyboard, despite a file tab beside it", async () => {
+    await using _viewport = await desktopViewport();
+    await using scenario = await openRequestBesideFile("close-origin");
+    const { root, sibling, screen, open } = scenario;
+
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(selected(root)).toMatchObject({ kind: "thread" }));
+    const close = screen.getByRole("button", { name: `Close ${sibling.title}` });
+    await expect.element(close).toBeVisible();
+    (close.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+
+    await vi.waitFor(() => expect(selected(root)).toMatchObject({ kind: "plugin-panel" }));
+    await expect.element(open).toHaveFocus();
+    expect(
+      useRightPanelStore
+        .getState()
+        .byThreadKey[scopedThreadKey(panelRef(root))]?.surfaces.map((surface) => surface.kind),
+    ).toEqual(["plugin-panel", "file"]);
+    expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
+  });
+
+  it("leaves the adjacent tab alone after the user chose another tab", async () => {
+    await using _viewport = await desktopViewport();
+    await using scenario = await openRequestBesideFile("close-after-choice");
+    const { root, sibling, screen } = scenario;
+
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(selected(root)).toMatchObject({ kind: "thread" }));
+    await screen.getByRole("button", { name: "math.ts" }).click();
+    await vi.waitFor(() => expect(selected(root)).toMatchObject({ kind: "file" }));
+    await screen.getByRole("button", { name: sibling.title, exact: true }).click();
+    await vi.waitFor(() => expect(selected(root)).toMatchObject({ kind: "thread" }));
+    await screen.getByRole("button", { name: `Close ${sibling.title}` }).click();
+
+    await vi.waitFor(() => expect(selected(root)).toMatchObject({ kind: "file" }));
+  });
+
+  it("leaves the adjacent tab alone when the originating panel is gone", async () => {
+    await using _viewport = await desktopViewport();
+    await using scenario = await openRequestBesideFile("close-origin-gone");
+    const { root, sibling, screen } = scenario;
+
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(selected(root)).toMatchObject({ kind: "thread" }));
+    await screen.getByRole("button", { name: "Close Requests" }).click();
+    await vi.waitFor(() => expect(selected(root)).toMatchObject({ kind: "thread" }));
+    await screen.getByRole("button", { name: `Close ${sibling.title}` }).click();
+
+    await vi.waitFor(() => expect(selected(root)).toMatchObject({ kind: "file" }));
+  });
+
+  it("closes an ordinary tab into its neighbour", async () => {
+    await using _viewport = await desktopViewport();
+    await using scenario = await openRequestBesideFile("close-ordinary");
+    const { root, screen } = scenario;
+
+    await act(() => useRightPanelStore.getState().openFile(panelRef(root), "src/other.ts", 1));
+    await vi.waitFor(() => expect(selected(root)).toMatchObject({ id: "file:src/other.ts" }));
+    await screen.getByRole("button", { name: "Close other.ts" }).click();
+
+    await vi.waitFor(() => expect(selected(root)).toMatchObject({ id: "file:src/math.ts" }));
+  });
 });
 
 it.each(["resolved", "unregistered", "disconnected"] as const)(
