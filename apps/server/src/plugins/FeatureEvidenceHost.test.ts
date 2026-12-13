@@ -44,9 +44,11 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProjectionMaintenance from "../orchestration-v2/ProjectionMaintenance.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -653,6 +655,80 @@ describe("scope-bound canonical feature evidence", () => {
       }).pipe(Effect.provide(layer)),
   );
 
+  it.effect("wakes only affected project feeds, including both sides of a thread move", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const host = yield* FeatureEvidenceHost.FeatureEvidenceHost;
+      const events = yield* OrchestrationEventStore.OrchestrationEventStore;
+      const destination = ProjectId.make("wake-destination");
+      const unrelated = ProjectId.make("wake-unrelated");
+      yield* createProject(destination);
+      yield* createProject(unrelated);
+      const bind = (projectId: ProjectId) =>
+        host.bindProject({
+          projectId,
+          workerId: "wake-test",
+          version: "2",
+          isCurrent: Effect.succeed(true),
+        });
+      const a = bind(scope.projectId);
+      const b = bind(destination);
+      const c = bind(unrelated);
+      const aStart = yield* a.readChanges({ limit: 10 });
+      const bStart = yield* b.readChanges({ limit: 10 });
+      const cStart = yield* c.readChanges({ limit: 10 });
+      const aWait = yield* a
+        .awaitChange(aStart.cursor)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const cWait = yield* c
+        .awaitChange(cStart.cursor)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const globalWait = yield* events
+        .awaitApplicationChange(aStart.watermark)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* commit([
+        {
+          id: EventId.make("wake-only-a"),
+          threadId: scope.threadId,
+          occurredAt: now,
+          type: "message.updated",
+          payload: message("wake-only-a", "Only A should read"),
+        },
+      ]);
+      const bWait = yield* b
+        .awaitChange(bStart.cursor)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Fiber.join(aWait);
+      const aPage = yield* a.readChanges({ cursor: aStart.cursor, limit: 10 });
+      expect(yield* Fiber.join(globalWait)).toBe(aPage.watermark);
+      expect(aPage.items.map(({ eventType }) => eventType)).toEqual(["message.updated"]);
+      expect(bWait.pollUnsafe()).toBeUndefined();
+      expect(cWait.pollUnsafe()).toBeUndefined();
+
+      yield* commit([
+        {
+          id: EventId.make("wake-both-owners"),
+          threadId: scope.threadId,
+          occurredAt: now,
+          type: "thread.metadata-updated",
+          payload: { ...thread(), projectId: destination },
+        },
+      ]);
+      // A starts its next wait after the move committed. B was already sleeping.
+      yield* a.awaitChange(aPage.cursor);
+      yield* Fiber.join(bWait);
+      expect((yield* a.readChanges({ cursor: aPage.cursor, limit: 10 })).items).toMatchObject([
+        { threadId: scope.threadId, membership: "removed" },
+      ]);
+      const destinationPage = yield* b.readChanges({ cursor: bStart.cursor, limit: 10 });
+      expect(
+        destinationPage.items.filter((item) => item.eventType === "thread.metadata-updated"),
+      ).toMatchObject([{ threadId: scope.threadId, membership: "present" }]);
+      expect(cWait.pollUnsafe()).toBeUndefined();
+      yield* Fiber.interrupt(cWait);
+    }).pipe(Effect.provide(layer)),
+  );
+
   it.effect("requires resync for checkpoints that advanced past a legacy-pruned move", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -753,7 +829,7 @@ describe("scope-bound canonical feature evidence", () => {
     }).pipe(Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("resyncs a caught-up v2 project cursor once when pruning lands on that cursor", () =>
+  it.effect("wakes a caught-up v2 project cursor once when pruning lands on that cursor", () =>
     Effect.gen(function* () {
       const laterId = ThreadId.make("prune-floor-later");
       yield* createProject(scope.projectId);
@@ -813,9 +889,20 @@ describe("scope-bound canonical feature evidence", () => {
       expect(before.revision).not.toBe(
         `core:${OrchestrationEventStore.THREAD_METADATA_VERSION}:${settled.watermark}`,
       );
+      const maintenance = yield* ProjectionMaintenance.ProjectionMaintenanceV2;
       yield* sql`INSERT OR REPLACE INTO orchestration_v2_projection_metadata(projection_name, schema_version, last_sequence, updated_at)
-          VALUES (${OrchestrationEventStore.EVENT_LOG_PRUNED_THROUGH}, 1, ${settled.watermark}, ${DateTime.formatIso(now)})`;
+          VALUES ('thread-projections', 1, ${settled.watermark}, ${DateTime.formatIso(now)})`;
+      yield* maintenance.pruneEventStore();
+      const firstWait = yield* current
+        .awaitChange(settled.cursor)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const legacyFirstWait = yield* legacy
+        .awaitChange(legacySettled.cursor)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* TestClock.adjust("24 hours");
+      yield* maintenance.pruneEventStore();
       expect(yield* events.prunedThroughSequence).toBe(settled.watermark);
+      expect(yield* events.latestApplicationSequence).toBe(settled.watermark);
       expect(yield* events.executionEvidenceCoveredAfter).toBe(0);
       const canonical = yield* quiet.readWorkspace;
       expect(canonical.watermark).toBe(settled.watermark);
@@ -823,6 +910,9 @@ describe("scope-bound canonical feature evidence", () => {
         `core:${OrchestrationEventStore.THREAD_METADATA_VERSION}:${settled.watermark}`,
       );
       expect(canonical.revision).not.toBe(before.revision);
+      expect(firstWait.pollUnsafe()?._tag).toBe("Success");
+      expect(legacyFirstWait.pollUnsafe()).toBeUndefined();
+      yield* Fiber.interrupt(legacyFirstWait);
 
       const reset = yield* current.readChanges({ cursor: settled.cursor, limit: 100 });
       expect(reset.completeness).toBe("resync-required");
@@ -863,8 +953,15 @@ describe("scope-bound canonical feature evidence", () => {
       const legacyPage = yield* legacy.readChanges({ cursor: legacySettled.cursor, limit: 100 });
       expect(legacyPage.completeness).toBe("complete");
       expect(legacyPage.items).toEqual([]);
-      const waiting = yield* current.awaitChange(bound.cursor).pipe(Effect.forkChild);
-      const legacyWaiting = yield* legacy.awaitChange(legacyPage.cursor).pipe(Effect.forkChild);
+      const waiting = yield* current
+        .awaitChange(bound.cursor)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      const legacyWaiting = yield* legacy
+        .awaitChange(legacyPage.cursor)
+        .pipe(Effect.forkChild({ startImmediately: true }));
+      yield* maintenance.pruneEventStore();
+      expect(waiting.pollUnsafe()).toBeUndefined();
+      expect(legacyWaiting.pollUnsafe()).toBeUndefined();
       yield* commit([
         {
           id: EventId.make("prune-floor-follow-up-a"),
@@ -908,6 +1005,9 @@ describe("scope-bound canonical feature evidence", () => {
       ]);
       const elsewhere = ProjectId.make("prune-floor-elsewhere");
       yield* createProject(elsewhere);
+      // Databases pruned before retaining previous owners may be missing the old membership.
+      yield* sql`UPDATE orchestration_v2_projection_metadata SET last_sequence = ${settled.watermark}
+        WHERE projection_name = ${OrchestrationEventStore.LEGACY_THREAD_PROJECT_PRUNED_THROUGH}`;
       const retained = { ...thread(laterId), title: "Still in the pruned project" };
       yield* commit([
         {
@@ -932,7 +1032,13 @@ describe("scope-bound canonical feature evidence", () => {
       expect(ownerBound.completeness).toBe("complete");
       expect(ownerBound.items).toEqual([]);
       expect((yield* owner.thread(laterId).pipe(Effect.flip)).reason).toBe("invalid-scope");
-    }).pipe(Effect.provide(layer)),
+    }).pipe(
+      Effect.provide(
+        Layer.merge(hostLayer, ProjectionMaintenance.layer).pipe(
+          Layer.provideMerge(SqlitePersistence.layerMemory),
+        ),
+      ),
+    ),
   );
 
   it.effect(

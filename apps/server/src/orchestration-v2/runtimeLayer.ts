@@ -181,7 +181,7 @@ const layerThreadPolicyContinuation = ThreadPolicyContinuation.layer.pipe(
     Layer.mergeAll(layerFeatureDomainRegistries, layerThreadPolicyRegistry, layerStores),
   ),
 );
-const layerProjectionMaintenanceProvided = ProjectionMaintenance.layer.pipe(
+const layerProjectionMaintenanceProvided = ProjectionMaintenance.layerFromEventStore.pipe(
   Layer.provide(layerStores),
 );
 const layerLegacyV1ThreadImporterProvided = LegacyV1ThreadImporter.layer.pipe(
