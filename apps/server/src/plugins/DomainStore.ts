@@ -24,6 +24,7 @@ import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Equal from "effect/Equal";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
@@ -43,6 +44,7 @@ export class DomainError extends Schema.TaggedError<
     "command-conflict",
     "incompatible",
     "refused",
+    "erased",
     "storage",
     "stale",
     "internal",
@@ -66,6 +68,7 @@ export const DomainReceipt = Schema.Struct({
   value: PluginOperationJson,
   revision: Schema.Int.check(Schema.isGreaterThan(0)),
   coreSequence: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+  erased: Schema.optionalKey(Schema.Literal(true)),
 });
 export type DomainReceipt = typeof DomainReceipt.Type;
 
@@ -242,7 +245,15 @@ const sameScope = (left: DomainIdentity["scope"], right: DomainIdentity["scope"]
   left.projectId === right.projectId &&
   left.threadId === right.threadId;
 
+const decodeCommandOwner = Schema.decodeUnknownOption(
+  Schema.fromJsonString(Schema.Tuple([Schema.Literal("command"), Schema.String, Schema.String])),
+);
+
 const fingerprintPrefix = "sha256:";
+const receiptDigest = (receipt: DomainReceipt) =>
+  receipt.fingerprint.startsWith(fingerprintPrefix)
+    ? receipt.fingerprint
+    : digestCommandIdentity(receipt);
 function digestCommandIdentity(identity: CommandReceiptIdentity): string {
   const { pluginId, domainId, scope, commandId, commandName, commandVersion, fingerprint } =
     identity;
@@ -306,6 +317,8 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
       if (!sameScope(previous.scope, identity.scope) || previous.fingerprint !== expected) {
         return yield* new DomainError({ operation: "replay-receipt", reason: "command-conflict" });
       }
+      if (previous.erased === true)
+        return yield* new DomainError({ operation: "replay-receipt", reason: "erased" });
       return previous;
     });
     const inspect: DomainStore["Service"]["inspect"] = Effect.fn("DomainStore.inspect")(
@@ -803,6 +816,40 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
                   AND domain_id = ${write.domainId} AND thread_id = ${write.scope.threadId}
                   AND local_id = ${intent.localId}
               `;
+            } else if (intent.type === "receipt.erase") {
+              const commits = yield* sql<{ owner_key: string; command_id: string }>`
+                SELECT owner_key, command_id FROM plugin_project_commits WHERE plugin_id = ${write.pluginId}
+                  AND collection_id = ${intent.collectionId} AND project_id = ${write.scope.projectId}
+                  AND revision = ${intent.revision}
+              `;
+              for (const commit of commits) {
+                const owner = Option.getOrUndefined(decodeCommandOwner(commit.owner_key));
+                if (owner === undefined) continue;
+                const [, domainId, commandId] = owner;
+                if (commandId !== commit.command_id) continue;
+                const previous = yield* receipt(write.pluginId, domainId, commandId);
+                if (
+                  previous === null ||
+                  previous.scope.environmentId !== write.scope.environmentId ||
+                  previous.scope.projectId !== write.scope.projectId
+                )
+                  continue;
+                const retained = intent.retainResultFor.some(
+                  (command) =>
+                    command.localId === previous.commandName &&
+                    command.version === previous.commandVersion,
+                );
+                const erased: DomainReceipt = {
+                  ...previous,
+                  fingerprint: receiptDigest(previous),
+                  ...(retained ? {} : { value: null, erased: true }),
+                };
+                yield* sql`
+                  UPDATE plugin_domain_commands SET receipt_json = ${encodeReceipt(erased)}
+                  WHERE plugin_id = ${write.pluginId} AND domain_id = ${previous.domainId}
+                    AND command_id = ${previous.commandId}
+                `;
+              }
             }
           }
           const snapshot: FeatureDomainSnapshot = {

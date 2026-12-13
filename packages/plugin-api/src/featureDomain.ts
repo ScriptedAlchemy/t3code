@@ -118,6 +118,23 @@ export const FeatureHostIntent = Schema.Union([
     type: Schema.Literal("relation.remove"),
     localId: FeatureDomainIdentifier,
   }),
+  /**
+   * Erases retained results of the commands whose project write produced `revision` of
+   * `collectionId` in this project. Exact retries keep matching. Results stay replayable only
+   * for the listed command versions; other retries fail with `erased`. Only user commands can erase.
+   * The plan must write the same collection with an expected revision at least as high as `revision`.
+   */
+  Schema.Struct({
+    type: Schema.Literal("receipt.erase"),
+    collectionId: FeatureProjectStorageWrite.fields.collectionId,
+    revision: Version,
+    retainResultFor: Schema.Array(FeatureDomainCommandDeclaration).check(Schema.isMaxLength(16)),
+  }),
+  /** A user command can scrub this plugin’s source from existing project threads and block reuse there. */
+  Schema.Struct({
+    type: Schema.Literal("context-source.erase"),
+    sourceId: Schema.String.check(Schema.isNonEmpty(), Schema.isMaxLength(2048)),
+  }),
   Schema.Struct({
     type: Schema.Literal("work.cancel"),
     key: Schema.optionalKey(FeatureDomainIdentifier),
