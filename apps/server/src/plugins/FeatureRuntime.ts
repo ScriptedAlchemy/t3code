@@ -99,6 +99,7 @@ import * as ThreadPolicyContinuationStore from "./ThreadPolicyContinuationStore.
 import { toolName } from "./featureToolNames.ts";
 import { freezeSnapshot, stableId } from "./DomainPlanner.ts";
 import { bindFeatureServices, type ActivatedFeatureService } from "./FeatureServiceBindings.ts";
+import { FeatureCheckoutRead } from "../mcp/McpInvocationContext.ts";
 
 export const FEATURE_PLUGIN_STARTUP_TIMEOUT_MS = 10_000;
 
@@ -983,6 +984,10 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     });
     const execute = Effect.gen(function* () {
       const { project, projectId, thread } = yield* resolveScope;
+      const checkoutRead =
+        toolInput === undefined || peer?.mode === "incoming"
+          ? undefined
+          : Option.getOrUndefined(yield* Effect.serviceOption(FeatureCheckoutRead));
       const admitted = () =>
         !closed &&
         activations.get(request.pluginId) === activation &&
@@ -1175,14 +1180,32 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
               resourceId: string,
               input: typeof PluginOperationJson.Type,
             ) {
-              if (
-                !invocationLive ||
-                !activation.queryWorker ||
-                !principal.scopes.includes(AuthFilesystemReadScope) ||
-                thread.archivedAt !== null ||
-                closed ||
-                activations.get(request.pluginId) !== activation
-              )
+              if (!current() || !activation.queryWorker || thread.archivedAt !== null)
+                return yield* new FeatureDomainReadError({ reason: "unavailable" });
+              // A provider's narrower grant belongs to its current turn and checkout.
+              // Recheck both after the worker returns, before exposing any result.
+              const authorizeCheckout = principal.scopes.includes(AuthFilesystemReadScope)
+                ? Effect.succeed(true)
+                : Effect.gen(function* () {
+                    if (checkoutRead === undefined) return false;
+                    const latest = yield* projects
+                      .get(projectId)
+                      .pipe(Effect.orElseSucceed(Option.none));
+                    return (
+                      Option.isSome(latest) &&
+                      latest.value.archivedAt === null &&
+                      latest.value.deletedAt === null &&
+                      latest.value.createdAt === project.value.createdAt &&
+                      latest.value.workspaceRoot === project.value.workspaceRoot &&
+                      (yield* checkoutRead({
+                        threadId: thread.id,
+                        projectId,
+                        workspaceRoot: project.value.workspaceRoot,
+                        worktreePath: thread.worktreePath,
+                      }))
+                    );
+                  });
+              if (!(yield* authorizeCheckout) || !current())
                 return yield* new FeatureDomainReadError({ reason: "unavailable" });
               const result = yield* activation
                 .queryWorker(projectId, thread.worktreePath, workerId, resourceId, input)
@@ -1199,14 +1222,13 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
                 Effect.mapError(() => new FeatureDomainReadError({ reason: "internal" })),
               );
               if (
-                !invocationLive ||
-                closed ||
-                activations.get(request.pluginId) !== activation ||
                 !latest ||
                 latest.deletedAt !== null ||
                 latest.archivedAt !== null ||
                 latest.projectId !== projectId ||
-                latest.worktreePath !== thread.worktreePath
+                latest.worktreePath !== thread.worktreePath ||
+                !(yield* authorizeCheckout) ||
+                !current()
               )
                 return yield* new FeatureDomainReadError({ reason: "unavailable" });
               return result;
