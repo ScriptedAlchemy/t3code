@@ -50,6 +50,7 @@ import {
   type FeatureOperationHandler,
   type ServerFeaturePlugin as FeatureDefinition,
 } from "@t3tools/plugin-api/feature-server";
+import { FeatureProviders } from "../textGeneration/FeatureProviders.ts";
 import { IssueService } from "../issue/IssueService.ts";
 import { readOpenIssues } from "./FeatureOpenIssues.ts";
 import {
@@ -229,6 +230,7 @@ function compileOperation(handler: FeatureOperationHandler) {
 }
 
 interface Activation {
+  readonly hasGenerationTasks: boolean;
   readonly openIssues: boolean;
   readonly queryWorker: FeatureProjectWorkers.QueryWorker | undefined;
   readonly releaseId: string;
@@ -281,6 +283,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const previews = Option.getOrUndefined(
     yield* Effect.serviceOption(FeaturePreviews.FeaturePreviews),
   );
+  const providers = Option.getOrUndefined(yield* Effect.serviceOption(FeatureProviders));
   const issueService = Option.getOrUndefined(yield* Effect.serviceOption(IssueService));
   const evidenceHost = Option.getOrUndefined(
     yield* Effect.serviceOption(FeatureEvidenceHost.FeatureEvidenceHost),
@@ -813,6 +816,10 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         closed: activationClosed,
         services,
         evidence: bindEvidence,
+        hasGenerationTasks:
+          release.domains?.some((domain) =>
+            domain.tasks.some((task) => task.resourceClass === "generation"),
+          ) ?? false,
         openIssues: release.evidence?.openIssues === true && release.evidence.version === "3",
         queryWorker,
         projectStorage,
@@ -1175,6 +1182,25 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
               listPeers: () => withinInvocation(peer.reads.listPeers()),
               readPeer: (target) => withinInvocation(peer.reads.readPeer(target)),
             }),
+            ...(peer?.mode !== "incoming" &&
+              providers &&
+              activation.hasGenerationTasks && {
+                generationModels: Effect.gen(function* () {
+                  const unavailable = () => new FeatureDomainReadError({ reason: "unavailable" });
+                  const current = () =>
+                    invocationLive &&
+                    !closed &&
+                    thread.archivedAt === null &&
+                    activations.get(request.pluginId) === activation &&
+                    principal.scopes.includes(AuthOrchestrationReadScope);
+                  if (!current()) return yield* unavailable();
+                  const models = yield* providers
+                    .models(projectId)
+                    .pipe(Effect.mapError(unavailable));
+                  if (!current()) return yield* unavailable();
+                  return models;
+                }),
+              }),
             queryProjectWorker: Effect.fn("FeatureInvocation.queryProjectWorker")(function* (
               workerId: string,
               resourceId: string,

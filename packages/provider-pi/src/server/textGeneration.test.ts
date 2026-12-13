@@ -224,3 +224,105 @@ it.effect.each([
       );
     }),
 );
+
+const FeatureOutput = Schema.Struct({ name: Schema.String });
+const featureInput = (thinking?: string) => ({
+  cwd: "/tmp/empty-feature-dir",
+  prompt: "Return a feature name as JSON.",
+  outputSchema: FeatureOutput as Schema.Codec<unknown, unknown>,
+  modelSelection: createModelSelection(
+    ProviderInstanceId.make("pi"),
+    "demo/demo-model",
+    thinking === undefined ? [] : [{ id: "thinking", value: thinking }],
+  ),
+});
+
+const makeFeaturePi = (thinkingError?: string) =>
+  Effect.gen(function* () {
+    const pi = yield* makeFakePi(
+      JSON.stringify({ name: "demo" }),
+      undefined,
+      [],
+      undefined,
+      "0.84.3",
+      thinkingError,
+    );
+    const textGeneration = yield* makePiTextGeneration(
+      { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
+      {},
+    ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, pi.spawner));
+    return { pi, textGeneration };
+  });
+
+it.effect("generates a feature with the selected model and thinking level, tools disabled", () =>
+  Effect.gen(function* () {
+    const { pi, textGeneration } = yield* makeFeaturePi();
+    assert.isFunction(textGeneration.generateFeature);
+    const result = yield* textGeneration.generateFeature!(featureInput("off"));
+
+    assert.deepEqual(result, { name: "demo" });
+    const set = pi.received.find((record) => record["type"] === "set_model");
+    assert.equal(set?.["provider"], "demo");
+    assert.equal(set?.["modelId"], "demo-model");
+    assert.equal(
+      pi.received.find((record) => record["type"] === "set_thinking_level")?.["level"],
+      "off",
+    );
+    const prompt = pi.received.find((record) => record["type"] === "prompt");
+    assert.equal(prompt?.["message"], "Return a feature name as JSON.");
+  }),
+);
+
+it.effect("rejects feature generation when Pi will not apply the selected thinking level", () =>
+  Effect.gen(function* () {
+    const { pi, textGeneration } = yield* makeFeaturePi("unsupported level");
+    const error = yield* textGeneration.generateFeature!(featureInput("off")).pipe(
+      Effect.asVoid,
+      Effect.flip,
+    );
+
+    assert.equal(error.operation, "generateFeature");
+    assert.include(error.detail, "rejected thinking level");
+    assert.isUndefined(pi.received.find((record) => record["type"] === "prompt"));
+  }),
+);
+
+it.effect("rejects feature generation for an unknown thinking level", () =>
+  Effect.gen(function* () {
+    const { pi, textGeneration } = yield* makeFeaturePi();
+    const error = yield* textGeneration.generateFeature!(featureInput("bogus")).pipe(
+      Effect.asVoid,
+      Effect.flip,
+    );
+
+    assert.equal(error.operation, "generateFeature");
+    assert.deepEqual(pi.received, []);
+  }),
+);
+
+it.effect("keeps ordinary generation tolerant of a rejected thinking level", () =>
+  Effect.gen(function* () {
+    const pi = yield* makeFakePi(
+      JSON.stringify({ subject: "Update README", body: "" }),
+      undefined,
+      [],
+      undefined,
+      "0.84.3",
+      "unsupported level",
+    );
+    const textGeneration = yield* makePiTextGeneration(
+      { enabled: true, binaryPath: "pi", launchArgs: "", customModels: [] },
+      {},
+    ).pipe(Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, pi.spawner));
+    const result = yield* textGeneration.generateCommitMessage({
+      cwd: process.cwd(),
+      branch: "main",
+      stagedSummary: "M README.md",
+      stagedPatch: "diff",
+      modelSelection: createModelSelection(ProviderInstanceId.make("pi"), "demo/demo-model", [
+        { id: "thinking", value: "off" },
+      ]),
+    });
+    assert.equal(result.subject, "Update README");
+  }),
+);

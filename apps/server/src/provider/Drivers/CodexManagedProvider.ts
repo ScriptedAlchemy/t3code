@@ -268,15 +268,17 @@ export const makeManagedCodexProvider = Effect.fn("makeManagedCodexProvider")(fu
   const protect = <A>(operation: string, effect: Effect.Effect<A, TextGenerationError>) =>
     runtime.auth.controller.withAccess!(effect).pipe(
       Effect.scoped,
-      Effect.mapError(
-        (cause) =>
-          new TextGenerationError({
-            operation,
-            detail: "detail" in cause ? cause.detail : "Codex text generation failed.",
-          }),
+      Effect.mapError((cause) =>
+        operation === "generateFeature" && cause._tag === "TextGenerationError"
+          ? cause
+          : new TextGenerationError({
+              operation,
+              detail: "detail" in cause ? cause.detail : "Codex text generation failed.",
+            }),
       ),
     );
   const textGeneration: ProviderInstance["textGeneration"] = {
+    generateFeature: (value) => protect("generateFeature", nativeGeneration.generateFeature(value)),
     generateCommitMessage: (value) =>
       protect("generateCommitMessage", nativeGeneration.generateCommitMessage(value)),
     generatePrContent: (value) =>

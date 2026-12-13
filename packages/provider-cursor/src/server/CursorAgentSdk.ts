@@ -205,6 +205,8 @@ export interface CursorAgentSdkTextGenerateInput {
   readonly model: NonNullable<AgentOptions["model"]>;
   readonly cwd: string;
   readonly stateRoot: string;
+  /** Fail instead of retrying without the SDK sandbox when sandboxing is unsupported. */
+  readonly requireSandbox?: boolean;
 }
 
 export class CursorAgentSdkRunner extends Context.Service<

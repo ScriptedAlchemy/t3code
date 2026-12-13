@@ -1,3 +1,8 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
+import * as FileSystem from "effect/FileSystem";
+import * as Registry from "../provider/ProviderInstanceRegistry.ts";
+import * as FeatureProviders from "../textGeneration/FeatureProviders.ts";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -6,6 +11,8 @@ import {
   type OrchestrationV2ProjectedTurnItem,
   ProjectId,
   ProviderInstanceId,
+  ProviderDriverKind,
+  type ServerProvider,
   TextGenerationError,
   ThreadId,
 } from "@t3tools/contracts";
@@ -643,4 +650,140 @@ it.effect(
       assert.equal(prompts.length, 6);
     }).pipe(Effect.provide(mockLayer(runner).pipe(Layer.provide(services))), Effect.scoped);
   },
+);
+
+it.effect(
+  "routes an explicit feature call through the project provider, never a same-ID generator",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const driver = ProviderDriverKind.make("fixture");
+      const model = request.modelSelection.model;
+      const ready: ServerProvider = {
+        instanceId: account,
+        driver,
+        enabled: true,
+        installed: true,
+        status: "ready",
+        auth: { status: "authenticated" },
+        version: null,
+        checkedAt: "1970-01-01T00:00:00Z",
+        models: [{ slug: model, name: model, isCustom: true, capabilities: null }],
+        slashCommands: [],
+        skills: [],
+      };
+      let snapshot = ready;
+      let calls = 0;
+      const started = yield* Deferred.make<void>();
+      let directory = "";
+      let current = true;
+      const instance: ProviderInstance = {
+        instanceId: account,
+        driverKind: driver,
+        enabled: true,
+        displayName: undefined,
+        continuationIdentity: { driverKind: driver, continuationKey: account },
+        snapshot: { getSnapshot: Effect.sync(() => snapshot) } as ProviderInstance["snapshot"],
+        orchestrationAdapter: {} as ProviderInstance["orchestrationAdapter"],
+        textGeneration: {
+          ...TextGenerationOperations.fromRunner("unused", () => Effect.die("Naming fallback")),
+          generateFeature: (input) =>
+            Effect.gen(function* () {
+              calls++;
+              assert.deepStrictEqual(input.modelSelection, request.modelSelection);
+              assert.match(input.prompt, /"score"/);
+              directory = input.cwd;
+              assert.isNotEmpty(directory);
+              assert.deepStrictEqual(yield* fs.readDirectory(directory).pipe(Effect.orDie), []);
+              if (calls === 3) {
+                yield* Deferred.succeed(started, undefined);
+                return yield* Effect.never;
+              }
+              if (calls === 4) current = false;
+              return { score: calls === 2 ? 101 : 93 };
+            }),
+        },
+      };
+      const services = (enabled: boolean) =>
+        GenerationPort.layer.pipe(
+          Layer.provide(
+            Layer.mergeAll(
+              Layer.mock(TextGenerators.TextGenerators)({
+                runner: () => Effect.die("HTTP lookup"),
+              }),
+              FeatureProviders.layer.pipe(
+                Layer.provide(
+                  Layer.mergeAll(
+                    Layer.mock(Registry.ProviderInstanceRegistry)({
+                      listInstances: Effect.succeed([instance]),
+                      getInstance: (id) => Effect.succeed(id === account ? instance : undefined),
+                    }),
+                    ServerSettings.layerTest({
+                      providerInstances: { [account]: { driver, enabled: true, config: {} } },
+                      projectSettingsOverrides: {
+                        [scope.projectId]: { providerInstances: { [account]: { enabled } } },
+                      },
+                    }),
+                  ),
+                ),
+              ),
+            ),
+          ),
+        );
+      const claim = yield* claimTask();
+      const { prompt, modelSelection, output } = request;
+      const input = { prompt, modelSelection, output };
+      const bind = Effect.gen(function* () {
+        const port = yield* GenerationPort.GenerationPort;
+        const service = yield* port.forTask({ claim, isCurrent: () => current });
+        return service.provider!;
+      });
+      const disabled = yield* bind.pipe(Effect.provide(services(false)));
+      assert.deepStrictEqual(yield* disabled.models, []);
+      assert.equal((yield* disabled.generate(input).pipe(Effect.flip)).code, "unsupported");
+      const provider = yield* bind.pipe(Effect.provide(services(true)));
+      for (const change of [
+        { enabled: false },
+        { installed: false },
+        { status: "error" },
+        { auth: { status: "unauthenticated" } },
+        { availability: "unavailable" },
+        { supportsTextGeneration: false },
+        { models: [] },
+        { models: ready.models.map((entry) => ({ ...entry, supportsTextGeneration: false })) },
+        {
+          usageLimits: {
+            checkedAt: ready.checkedAt,
+            windows: [{ id: "session", kind: "session", label: "Session", usedPercent: 100 }],
+          },
+        },
+      ] as const) {
+        snapshot = { ...ready, ...change };
+        assert.deepStrictEqual(yield* provider.models, []);
+        assert.equal((yield* provider.generate(input).pipe(Effect.flip)).code, "unsupported");
+      }
+      snapshot = ready;
+      assert.deepStrictEqual(yield* provider.models, [modelSelection]);
+      assert.equal(
+        (yield* provider
+          .generate({ ...input, modelSelection: { ...modelSelection, model: "other" } })
+          .pipe(Effect.flip)).code,
+        "unsupported",
+      );
+      assert.equal((yield* provider.generate(request).pipe(Effect.flip)).code, "unsupported");
+      assert.equal(calls, 0);
+      assert.deepStrictEqual(yield* provider.generate(input), { score: 93 });
+      assert.isFalse(yield* fs.exists(directory));
+      assert.equal((yield* provider.generate(input).pipe(Effect.flip)).code, "invalid-output");
+      const slow = yield* provider
+        .generate({ ...input, timeoutMs: 500 })
+        .pipe(Effect.flip, Effect.forkChild);
+      yield* Deferred.await(started);
+      yield* TestClock.adjust("1 second");
+      assert.equal((yield* Fiber.join(slow)).code, "deadline");
+      assert.isFalse(yield* fs.exists(directory));
+      assert.equal((yield* provider.generate(input).pipe(Effect.flip)).code, "unavailable");
+      assert.equal((yield* provider.models.pipe(Effect.flip)).code, "unavailable");
+      assert.equal(calls, 4);
+    }).pipe(Effect.scoped, Effect.provide(Layer.merge(layerOutbox, NodeServices.layer))),
 );
