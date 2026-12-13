@@ -2337,7 +2337,9 @@ export const make = Effect.gen(function* () {
           })
           .pipe(
             Effect.mapError(toPullRequestError("activity")),
-            Effect.map((activity): PullRequestActivity => ({
+            observeRead,
+            Effect.map(({ value: activity, observedAt }): PullRequestActivity => ({
+              activityObservedAt: observedAt,
               ...(activity.author === undefined ? {} : { author: activity.author }),
               ...(activity.reviewers === undefined ? {} : { reviewers: activity.reviewers }),
               comments: activity.comments,
