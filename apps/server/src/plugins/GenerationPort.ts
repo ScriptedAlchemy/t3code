@@ -6,6 +6,7 @@ import {
   FeatureGenerationPolicy,
   type FeatureGenerationCapabilities,
   type FeatureGenerationRequest,
+  type FeatureProviderRequest,
 } from "@t3tools/plugin-api/feature-generation";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -21,6 +22,7 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as VcsProcess from "../vcs/VcsProcess.ts";
 import * as GenerationWorkspace from "./GenerationWorkspace.ts";
+import * as FeatureProviders from "../textGeneration/FeatureProviders.ts";
 import * as TextGenerators from "../textGeneration/TextGenerators.ts";
 
 interface GenerationTaskBinding {
@@ -86,6 +88,7 @@ const capabilities: FeatureGenerationCapabilities = Object.freeze({
 });
 
 const make = Effect.gen(function* () {
+  const providers = yield* Effect.serviceOption(FeatureProviders.FeatureProviders);
   const generators = yield* TextGenerators.TextGenerators;
   const outbox = yield* EffectOutbox.EffectOutboxV2;
 
@@ -139,8 +142,9 @@ const make = Effect.gen(function* () {
           return yield* new FeatureGenerationError({ code: "unavailable", retryable: true });
       });
 
-      const generate = Effect.fn("GenerationPort.generate")(function* <Output>(
+      const dispatch = Effect.fn("GenerationPort.dispatch")(function* <Output>(
         request: FeatureGenerationRequest<Output>,
+        route: "provider" | "generator",
       ) {
         const input = yield* decodeRequest(request).pipe(
           Effect.mapError(
@@ -186,6 +190,26 @@ const make = Effect.gen(function* () {
         });
         const execution = Effect.gen(function* () {
           yield* assertCurrent();
+          if (route === "provider") {
+            if (Option.isNone(providers))
+              return yield* new FeatureGenerationError({ code: "unsupported", retryable: false });
+            const prompt = input.prompt + "\n\nReturn only JSON matching this schema:\n" + schema;
+            if (new TextEncoder().encode(prompt).byteLength > capabilities.maxPromptBytes)
+              return yield* new FeatureGenerationError({ code: "invalid-input", retryable: false });
+            return yield* providers.value
+              .generate({
+                projectId,
+                modelSelection: selection,
+                prompt,
+                outputSchema: Schema.toEncoded(output),
+                assertCurrent,
+              })
+              .pipe(
+                Effect.mapError((error) =>
+                  error._tag === "FeatureGenerationError" ? error : providerError(error),
+                ),
+              );
+          }
           const runner = yield* generators.runner(selection.instanceId);
           if (runner === undefined)
             return yield* new FeatureGenerationError({ code: "unsupported", retryable: false });
@@ -323,7 +347,7 @@ const make = Effect.gen(function* () {
             yield* assertCurrent();
           }
           // Context is supplied by the host. The selected API runner has no tools or filesystem.
-          const result = yield* runner({
+          return yield* runner({
             operation: "generateFeature",
             cwd: "",
             modelSelection: selection,
@@ -331,20 +355,24 @@ const make = Effect.gen(function* () {
             outputSchema: PluginOperationJson,
             maxOutputTokens: outputBudget,
           }).pipe(Effect.mapError(providerError));
-          yield* assertCurrent();
-          const json = yield* decodeJson(result).pipe(
-            Effect.mapError(
-              () => new FeatureGenerationError({ code: "invalid-output", retryable: false }),
-            ),
-          );
-          const value = yield* Schema.decodeEffect(output)(json).pipe(
-            Effect.mapError(
-              () => new FeatureGenerationError({ code: "invalid-output", retryable: false }),
-            ),
-          );
-          yield* assertCurrent();
-          return value;
         }).pipe(
+          Effect.flatMap((result) =>
+            Effect.gen(function* () {
+              yield* assertCurrent();
+              const json = yield* decodeJson(result).pipe(
+                Effect.mapError(
+                  () => new FeatureGenerationError({ code: "invalid-output", retryable: false }),
+                ),
+              );
+              const value = yield* Schema.decodeEffect(output)(json).pipe(
+                Effect.mapError(
+                  () => new FeatureGenerationError({ code: "invalid-output", retryable: false }),
+                ),
+              );
+              yield* assertCurrent();
+              return value;
+            }),
+          ),
           Effect.annotateLogs({
             featurePluginId: binding.claim.pluginId,
             featureDomainId: binding.claim.domainId,
@@ -367,7 +395,34 @@ const make = Effect.gen(function* () {
       });
 
       return FeatureGeneration.of({
-        generate,
+        generate: Effect.fn("FeatureGeneration.generate")(
+          <Output>(request: FeatureGenerationRequest<Output>) => dispatch(request, "generator"),
+        ),
+        ...(Option.isSome(providers) && {
+          provider: {
+            models: Effect.gen(function* () {
+              yield* assertCurrent();
+              const models = yield* providers.value.models(projectId);
+              yield* assertCurrent();
+              return models;
+            }),
+            generate: <Output>(request: FeatureProviderRequest<Output>) => {
+              if (
+                Object.keys(request).some(
+                  (key) =>
+                    !["modelSelection", "prompt", "output", "purpose", "timeoutMs"].includes(key),
+                )
+              )
+                return Effect.fail(
+                  new FeatureGenerationError({ code: "unsupported", retryable: false }),
+                );
+              return dispatch(
+                { ...request, policy: { tools: "none", history: "isolated", workspace: "none" } },
+                "provider",
+              );
+            },
+          },
+        }),
         capabilities: Effect.fn("GenerationPort.capabilities")(function* (selection) {
           const decoded = yield* decodeModelSelection(selection).pipe(
             Effect.mapError(

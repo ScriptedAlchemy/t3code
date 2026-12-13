@@ -13,6 +13,7 @@ import { imageMimeTypeFromBytes } from "@t3tools/shared/image";
 import { resolveSpawnCommand } from "@t3tools/shared/shell";
 import { deepMerge } from "@t3tools/shared/Struct";
 
+import type { ProviderInstance } from "@t3tools/provider-core/server/driver";
 import * as TextGenerationOperations from "@t3tools/provider-core/server/textGenerationOperations";
 import {
   normalizeCliError,
@@ -219,6 +220,8 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     TextGenerationError,
     S["DecodingServices"] | Scope.Scope
   > {
+    // A feature call fails rather than run with a saved session or MCP servers.
+    const isolated = operation === "generateFeature";
     // One fixed folder: Claude Code keeps a ~/.claude/projects entry for every cwd it runs in.
     const titleDirectory = path.join(serverConfig.providerStatusCacheDir, "claude-title");
     const workingDirectory =
@@ -332,6 +335,13 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
       const streamJson = withImages && imageStdin !== undefined;
       const stdin = streamJson ? imageStdin : prompt;
       const managedMcpConfig = yield* hasClaudeManagedMcpConfig();
+      if (isolated && managedMcpConfig) {
+        return yield* new TextGenerationError({
+          operation,
+          detail:
+            "Claude Code cannot turn off the MCP servers in the managed MCP configuration, so it cannot run this feature.",
+        });
+      }
       const spawnCommand = yield* resolveSpawnCommand(
         claudeSettings.binaryPath || "claude",
         [
@@ -410,7 +420,16 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
         Effect.filterOrElse(
           (result) =>
             result.exitCode === 0 || !result.stderr.includes(NO_SESSION_PERSISTENCE_REJECTED),
-          () => runClaudeCommand(false, withImages),
+          () =>
+            isolated
+              ? Effect.fail(
+                  new TextGenerationError({
+                    operation,
+                    detail:
+                      "This Claude Code version always saves a session. Update Claude Code to 2.0.63 or later to run this feature.",
+                  }),
+                )
+              : runClaudeCommand(false, withImages),
         ),
       );
 
@@ -491,9 +510,25 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
     );
   });
 
-  return TextGenerationOperations.fromRunner(
-    "ClaudeTextGeneration",
-    <S extends Schema.Top>(request: TextGenerationOperations.Request<S>) =>
-      Effect.scoped(runClaudeJson(request)),
-  );
+  const generateFeature: NonNullable<ProviderInstance["textGeneration"]["generateFeature"]> = (
+    input,
+  ) =>
+    Effect.scoped(
+      runClaudeJson({
+        operation: "generateFeature",
+        cwd: input.cwd,
+        modelSelection: input.modelSelection,
+        prompt: input.prompt,
+        outputSchema: input.outputSchema,
+      }),
+    );
+
+  return {
+    ...TextGenerationOperations.fromRunner(
+      "ClaudeTextGeneration",
+      <S extends Schema.Top>(request: TextGenerationOperations.Request<S>) =>
+        Effect.scoped(runClaudeJson(request)),
+    ),
+    generateFeature,
+  } satisfies ProviderInstance["textGeneration"];
 });

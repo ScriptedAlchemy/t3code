@@ -6,6 +6,7 @@ import { type ChatAttachment, type ModelSelection, TextGenerationError } from "@
 import { formatGeneratedBranchName, sanitizeFeatureBranchName } from "@t3tools/shared/git";
 import { extractJsonObject } from "@t3tools/shared/schemaJson";
 
+import type { ProviderInstance } from "./driver.ts";
 import type { ProviderTextGeneration } from "./textGeneration.ts";
 import {
   buildBranchNamePrompt,
@@ -56,6 +57,12 @@ export const investigationUnsupported = (operation: Operation, provider: string)
 export type Runner = <S extends Schema.Top>(
   request: Request<S>,
 ) => Effect.Effect<S["Type"], TextGenerationError, S["DecodingServices"]>;
+
+/** Opt in only for drivers that can honor an exact selection in a fresh, noninteractive session. */
+export const featureFromRunner =
+  (run: Runner): NonNullable<ProviderInstance["textGeneration"]["generateFeature"]> =>
+  (input) =>
+    run({ ...input, operation: "generateFeature" });
 
 export const withoutInvestigation =
   (provider: string, run: Runner): Runner =>

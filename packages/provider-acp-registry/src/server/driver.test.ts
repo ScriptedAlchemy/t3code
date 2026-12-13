@@ -31,6 +31,7 @@ import {
   updateAcpRegistryEnrichmentCache,
 } from "./driver.ts";
 import { normalizeAcpRegistryLiveConfiguration } from "./probe.ts";
+import { makeAcpRegistryTextGeneration } from "./textGeneration.ts";
 
 const decodeSettings = Schema.decodeSync(AcpRegistrySettings);
 const identity = {
@@ -654,6 +655,22 @@ it.layer(driverLayer, { excludeTestServices: true })("AcpRegistryDriver", (it) =
         installed: false,
         message: "Checking ACP Registry agent readiness...",
       });
+    }),
+  );
+
+  it.effect("does not advertise feature generation for an agent with built-in tools", () =>
+    Effect.gen(function* () {
+      const generation = yield* makeAcpRegistryTextGeneration({
+        instanceId: identity.instanceId,
+        settings: decodeSettings({ agentId: "test-agent" }),
+        environment: {},
+      }).pipe(
+        Effect.provideService(
+          AcpRegistrySupport.AcpRegistryCatalog,
+          catalogWithInspection({ status: "unconfigured" }),
+        ),
+      );
+      expect("generateFeature" in generation).toBe(false);
     }),
   );
 
