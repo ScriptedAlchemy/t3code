@@ -79,6 +79,12 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
         BUILD_MIGRATION_HEAD,
       );
 
+      db.exec("DELETE FROM effect_sql_migrations WHERE migration_id = 10");
+      expect(preflight().status).toBe("blocked");
+      const missing = migrationManifest.find(([id]) => id === 10)!;
+      insert.run(...missing);
+      expect(preflight().status).toBe("ready");
+
       // Startup reconciles this V2 preview history, so it must not block an update.
       const preview = path.join(path.dirname(databasePath), "preview.sqlite");
       const previewDb = new NodeSqlite.DatabaseSync(preview);
