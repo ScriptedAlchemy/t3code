@@ -912,6 +912,48 @@ Expo fixture and production-bundle checks retain their narrower scopes.
 
 ## Installed distributions
 
+### Install a pinned project worker release
+
+Get the HTTPS URL and the SHA-256 of the exact `federation-artifacts.json` file through a trusted
+release channel. Run the installer with the Node runtime you plan to use for Node workers.
+
+```sh
+node scripts/install-plugin-artifacts.ts \
+  --manifest https://plugins.example.org/releases/v1/federation-artifacts.json \
+  --sha256 "$TRUSTED_MANIFEST_SHA256" --output ./release-v1
+```
+
+Use a new output directory for each release. The installer selects one variant by the execution
+host's operating system, architecture, Linux libc, and Node-API version. It supports macOS and
+Linux on arm64 and x64. Linux publishers can supply glibc and musl variants. Each variant must
+include a `query-v1` worker.
+
+Publish `federation-artifacts.json` alongside `plugin-artifacts/`. Use direct URLs without
+credentials, query strings, or redirects. The installer downloads and verifies the selected inventory
+and files, then renames the completed directory into place.
+
+Serve `public/` to clients. Keep the manifest and `plugin-artifacts/` on the server. Set
+`T3CODE_PACKAGED_PLUGIN_ARTIFACT_STORE` to the installed `plugin-artifacts/` directory to use
+its selection and lock. Rerun the same command offline to verify the installed release.
+
+### Package a CLI archive with plugins
+
+Set `T3CODE_PLUGIN_ARTIFACT_STORE` to the installed store. Before building the web client, export
+the catalog strings from the `environment` object in the store's `selection.json`. A pinned project
+worker release supplies `T3CODE_FEATURE_PLUGINS`. The web build uses these strings to select its
+plugins at startup.
+
+Run `node scripts/build-cli-archive.ts` with the same store and selections. The archive builder
+verifies the selected releases against the target platform and architecture. It copies their
+browser files into `client/federation/installed/` and puts the locked store beside the executable.
+The executable discovers the store on launch and copies verified files into its writable state
+directory as needed. Node workers in a standalone archive require a compatible `node` on `PATH`.
+
+Include the plugin's required license texts and notices in its inventory so they travel with the
+verified files. For macOS notarization, sign native libraries before inventorying the signed bytes.
+
+### Prepare local files
+
 A distribution can select complete local artifact sets instead of requiring a producer HTTP
 server. Build the producer independently, place its Node and browser output in separate `node/`
 and `web/` directories, and prepare the immutable inventory and release selection:

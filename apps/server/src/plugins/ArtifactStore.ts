@@ -114,22 +114,52 @@ export const selectedEnvironment = Effect.gen(function* () {
 
 const decodeLock = Schema.decodeUnknownEffect(Schema.fromJsonString(Schema.Unknown));
 
+const discoverCliStore = Effect.fn("ArtifactStore.discoverCliStore")(function* () {
+  if (!(yield* HostProcess.IsExecutable)) return undefined;
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const executable = yield* HostProcess.ExecutablePath;
+  const root = path.join(path.dirname(executable), "plugin-artifacts");
+  const lstat = (file: string) =>
+    fs.lstat(file).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.undefined,
+      ),
+      Effect.mapError((cause) => new PluginArtifactError({ operation: "configure", cause })),
+    );
+  if ((yield* lstat(root))?.type !== "Directory") return undefined;
+  // An adjacent store opts in through its packaged selection, bound to the archive's lock.
+  const selection = yield* lstat(path.join(root, "selection.json"));
+  if (selection === undefined) return undefined;
+  if (selection.type !== "File" || (yield* lstat(path.join(root, "lock.json")))?.type !== "File")
+    return yield* new PluginArtifactError({
+      operation: "configure",
+      cause: new Error("The packaged CLI plugin store requires regular selection and lock files."),
+    });
+  return root;
+});
+
 export const layer = Layer.unwrap(
   Effect.gen(function* () {
     const environment = yield* HostProcess.Environment;
-    const root = environment.T3CODE_PLUGIN_ARTIFACT_STORE?.trim();
-    const packaged = environment.T3CODE_PACKAGED_PLUGIN_ARTIFACT_STORE?.trim();
-    let configured = environment.T3CODE_PLUGIN_ARTIFACT_LOCK?.trim();
-    if (!root && !packaged && !configured) return Layer.empty;
-    if (!root && !packaged)
+    const root = environment.T3CODE_PLUGIN_ARTIFACT_STORE?.trim() || undefined;
+    const explicitPackaged = environment.T3CODE_PACKAGED_PLUGIN_ARTIFACT_STORE?.trim() || undefined;
+    let configured = environment.T3CODE_PLUGIN_ARTIFACT_LOCK?.trim() || undefined;
+    const packaged =
+      explicitPackaged ?? (root || configured ? undefined : yield* discoverCliStore());
+    const store = root ?? packaged;
+    if (store === undefined) {
+      if (configured === undefined) return Layer.empty;
       return yield* new PluginArtifactError({
         operation: "configure",
         cause: new Error("An artifact lock requires a store."),
       });
+    }
     const path = yield* Path.Path;
-    if (!configured) {
+    if (configured === undefined) {
       const fs = yield* FileSystem.FileSystem;
-      configured = yield* fs.readFileString(path.join(root ?? packaged!, "lock.json")).pipe(
+      configured = yield* fs.readFileString(path.join(store, "lock.json")).pipe(
         Effect.catchIf(
           (error) => error.reason._tag === "NotFound" && root === undefined,
           () => Effect.undefined,
@@ -137,15 +167,15 @@ export const layer = Layer.unwrap(
         Effect.mapError((cause) => new PluginArtifactError({ operation: "configure", cause })),
       );
     }
-    if (!configured) return Layer.empty;
+    if (configured === undefined) return Layer.empty;
     const lock = yield* decodeLock(configured).pipe(
       Effect.mapError((cause) => new PluginArtifactError({ operation: "configure", cause })),
     );
-    const selection = yield* readArtifactSelection(root ?? packaged!).pipe(
+    const selection = yield* readArtifactSelection(store).pipe(
       Effect.mapError((cause) => new PluginArtifactError({ operation: "configure", cause })),
     );
     if (root) return layerFromLock(root, lock, undefined, selection);
     const config = yield* ServerConfig.ServerConfig;
-    return layerFromLock(path.join(config.stateDir, "plugin-artifacts"), lock, packaged, selection);
+    return layerFromLock(path.join(config.stateDir, "plugin-artifacts"), lock, store, selection);
   }),
 );

@@ -1,5 +1,13 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
+import {
+  prepareArtifactSelection,
+  readArtifactSelection,
+} from "@t3tools/plugin-api/artifact-selection";
+import { canonicalArtifactJson } from "@t3tools/plugin-api/artifacts";
+import { threadContextRelease } from "@t3tools/plugin-thread-context/release";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as ConfigProvider from "effect/ConfigProvider";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -9,7 +17,12 @@ import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { awaitCliNotarization, signMacArchiveContents } from "./build-cli-archive.ts";
+import {
+  awaitCliNotarization,
+  signMacArchiveContents,
+  stageCliClientAndPlugins,
+} from "./build-cli-archive.ts";
+import { preparePluginArtifacts } from "./lib/plugin-artifact-staging.ts";
 
 const signedEnv = {
   T3CODE_CLI_MAC_SIGN_IDENTITY: "Developer ID Application: Test (TEAM)",
@@ -76,7 +89,149 @@ const makeContent = Effect.fn("test.makeContent")(function* () {
 const notarySubcommands = (calls: ReadonlyArray<ReadonlyArray<string>>) =>
   calls.filter((argv) => argv[1] === "notarytool").map((argv) => argv.slice(2));
 
+const makeWebClient = Effect.fn("test.makeWebClient")(function* (root: string) {
+  const fs = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const client = path.join(root, "dist/client");
+  yield* fs.makeDirectory(path.join(client, "federation", "old"), { recursive: true });
+  yield* fs.writeFileString(path.join(client, "federation", "old", "remoteEntry.js"), "old");
+  yield* fs.writeFileString(path.join(client, "index.html"), "<html></html>");
+  return client;
+});
+
+it.layer(NodeServices.layer)("build-cli-archive plugins", (it) => {
+  it.effect("omits stale federation output from an archive without plugins", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, contentDir } = yield* makeContent();
+      const webClient = yield* makeWebClient(root);
+      yield* stageCliClientAndPlugins({
+        webClient,
+        contentDir,
+        platform: "mac",
+        arch: "arm64",
+      }).pipe(Effect.provideService(HostProcess.Environment, {}));
+      assert.isTrue(yield* fs.exists(path.join(contentDir, "client", "index.html")));
+      assert.isFalse(yield* fs.exists(path.join(contentDir, "client", "federation")));
+      assert.isFalse(yield* fs.exists(path.join(contentDir, "plugin-artifacts")));
+    }).pipe(Effect.scoped),
+  );
+
+  it.effect("stages the locked store and browser files for the selected target", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const { root, contentDir } = yield* makeContent();
+      const webClient = yield* makeWebClient(root);
+      const inputStore = path.join(root, "input-store");
+      const source = path.join(root, "input-files");
+      const manifest = JSON.stringify({
+        metaData: { remoteEntry: { path: "", name: "remoteEntry.js" } },
+      });
+      for (const target of ["node", "web"]) {
+        const directory = path.join(source, target);
+        yield* fs.makeDirectory(directory, { recursive: true });
+        yield* fs.writeFileString(path.join(directory, "mf-manifest.json"), manifest);
+        yield* fs.writeFileString(path.join(directory, "remoteEntry.js"), target);
+      }
+      const { release, lock } = yield* Effect.promise(() =>
+        preparePluginArtifacts({
+          release: threadContextRelease("https://example.test/mf-manifest.json"),
+          files: source,
+          store: inputStore,
+          platforms: ["darwin"],
+          architectures: ["arm64"],
+          targets: { node: "node/mf-manifest.json", web: "web/mf-manifest.json" },
+        }),
+      );
+      const selection = yield* prepareArtifactSelection(
+        {
+          T3CODE_FEATURE_PLUGINS: JSON.stringify({
+            format: 1,
+            plugins: [{ enabled: true, release }],
+          }),
+        },
+        lock,
+      );
+      yield* fs.writeFileString(path.join(inputStore, "lock.json"), canonicalArtifactJson(lock));
+      yield* fs.writeFileString(
+        path.join(inputStore, "selection.json"),
+        canonicalArtifactJson(selection),
+      );
+
+      const otherTarget = yield* fs.makeTempDirectoryScoped({ prefix: "t3-cli-plugin-target-" });
+      const stage = (target: string, arch: "arm64" | "x64") =>
+        stageCliClientAndPlugins({ webClient, contentDir: target, platform: "mac", arch }).pipe(
+          Effect.provideService(HostProcess.Environment, {
+            T3CODE_PLUGIN_ARTIFACT_STORE: inputStore,
+          }),
+        );
+      assert.equal(
+        (yield* stage(otherTarget, "x64").pipe(Effect.flip))._tag,
+        "CliArchivePluginStagingError",
+      );
+      yield* stage(contentDir, "arm64");
+
+      const outputStore = path.join(contentDir, "plugin-artifacts");
+      const digest = lock.plugins[0]!.inventorySha256;
+      const federation = path.join(contentDir, "client", "federation");
+      const browserRoot = path.join(federation, "installed", digest);
+      assert.deepEqual(yield* fs.readDirectory(federation), ["installed"]);
+      assert.deepEqual(yield* fs.readDirectory(browserRoot), ["web"]);
+      assert.equal(
+        yield* fs.readFileString(path.join(browserRoot, "web", "remoteEntry.js")),
+        "web",
+      );
+      assert.equal(
+        yield* fs.readFileString(
+          path.join(outputStore, "installed", digest, "files", "node", "remoteEntry.js"),
+        ),
+        "node",
+      );
+      assert.deepEqual(yield* readArtifactSelection(outputStore), selection.environment);
+
+      yield* fs.writeFileString(path.join(outputStore, "lock.json"), '{"format":1,"plugins":[]}');
+      assert.equal(
+        (yield* readArtifactSelection(outputStore).pipe(Effect.flip))._tag,
+        "PluginArtifactSelectionError",
+      );
+    }).pipe(Effect.scoped, Effect.provide(NodeCrypto.layer)),
+  );
+});
+
 it.layer(NodeServices.layer)("build-cli-archive notarization", (it) => {
+  it.effect("signs CLI libraries and preserves inventory-pinned plugin libraries", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const content = yield* makeContent();
+      const plugin = path.join(content.contentDir, "plugin-artifacts", "addon.node");
+      const browser = path.join(content.contentDir, "client/federation/installed", "asset.node");
+      const bundled = path.join(content.contentDir, "addon.node");
+      for (const artifact of [plugin, browser]) {
+        yield* fs.makeDirectory(path.dirname(artifact), { recursive: true });
+        yield* fs.writeFileString(artifact, "locked bytes");
+      }
+      yield* fs.writeFileString(bundled, "CLI library");
+      const stub = stubSpawner(() => ({ exitCode: 0 }));
+      yield* withStubs(
+        signMacArchiveContents({
+          repoRoot: content.root,
+          contentDir: content.contentDir,
+          executablePath: content.executablePath,
+          notarySubmissionFile: Option.none(),
+        }),
+        stub,
+        {},
+      );
+      const signed = stub.calls
+        .filter(([command]) => command === "codesign")
+        .map((call) => call.at(-1));
+      assert.sameMembers(signed, [bundled, content.executablePath]);
+    }).pipe(Effect.scoped),
+  );
+
   it.effect("records a deferred submission without waiting, then gates on Accepted", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
