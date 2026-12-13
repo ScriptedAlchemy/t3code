@@ -1,7 +1,12 @@
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it, vi } from "@effect/vitest";
 import {
+  CommandId,
+  EnvironmentId,
   MessageId,
   NodeId,
+  ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
@@ -10,21 +15,38 @@ import {
   RunAttemptId,
   RunId,
   RuntimeRequestId,
+  ScheduledTaskId,
   ThreadId,
   TurnItemId,
   type OrchestrationV2ThreadProjection,
 } from "@t3tools/contracts";
-import * as DateTime from "effect/DateTime";
-import * as Effect from "effect/Effect";
-import * as Layer from "effect/Layer";
-
-import * as EffectWorker from "./EffectWorker.ts";
-import * as EffectOutbox from "./EffectOutbox.ts";
-import * as EventSink from "./EventSink.ts";
+import type { FeatureContextDeclaration } from "@t3tools/plugin-api/feature-context";
+import { FeatureDomainReadError } from "@t3tools/plugin-api/feature-server";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
+import * as SecureRandom from "effect/crypto/SecureRandom";
+import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Path from "effect/Path";
+
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ContextCoordinator from "../plugins/ContextCoordinator.ts";
+import * as ContextDeliveryStore from "../plugins/ContextDeliveryStore.ts";
+import * as ContextRegistry from "../plugins/ContextRegistry.ts";
+import * as ServerSettings from "../serverSettings.ts";
+import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EffectWorker from "./EffectWorker.ts";
+import * as EventSink from "./EventSink.ts";
+import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as ProviderRuntimeRecovery from "./ProviderRuntimeRecoveryService.ts";
-import * as ServerSettings from "../serverSettings.ts";
+import { makeControlledProvider } from "./testkit/ControlledProvider.ts";
+import * as ProviderReplayHarness from "./testkit/ProviderReplayHarness.ts";
 
 it.effect("expires orphaned runtime requests before command readiness", () => {
   const threadId = ThreadId.make("thread_recovery_requests");
@@ -737,6 +759,248 @@ it.effect.each([
     }
   }).pipe(Effect.provide(layer));
 });
+
+it.effect.each(["user", "scheduled", "mcp"] as const)(
+  "preserves the %s attempt and fences its uncertain prompt across recovery",
+  (origin) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "context-restart-" });
+      const database = SqlitePersistence.layerFromPath(path.join(directory, "statev2.sqlite")).pipe(
+        Layer.provide(NodeServices.layer),
+      );
+      const scope = {
+        environmentId: EnvironmentId.make("environment:context-restart"),
+        projectId: ProjectId.make("project:context-restart"),
+        threadId: ThreadId.make("thread:context-restart"),
+      };
+      const { projectId, threadId } = scope;
+      const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+      const pluginId = "example/restart-context";
+      const declaration: FeatureContextDeclaration = {
+        localId: "context",
+        version: 1,
+        order: 0,
+        policy: "required",
+        maxTokens: 1024,
+        phases: ["start"],
+      };
+      const item = {
+        localId: "decision",
+        sourceId: "decision",
+        sourceRevision: "1",
+        text: "Keep the existing API.",
+      };
+      const received = yield* Deferred.make<{ attemptId: RunAttemptId; text: string }>();
+      const replayed: RunAttemptId[] = [];
+      const firstProvider = yield* makeControlledProvider(modelSelection.instanceId, {
+        beforeStart: ({ attemptId, message }) =>
+          Deferred.succeed(received, { attemptId, text: message.text }).pipe(
+            Effect.andThen(Effect.never),
+          ),
+      });
+      const reopenedProvider = yield* makeControlledProvider(modelSelection.instanceId, {
+        beforeStart: ({ attemptId }) =>
+          Effect.sync(() => {
+            replayed.push(attemptId);
+          }),
+      });
+      const layerJournal = ContextDeliveryStore.layer.pipe(
+        Layer.provide(SecureRandom.layerWebCrypto),
+      );
+      const layerContext = ContextCoordinator.layer.pipe(
+        Layer.provideMerge(Layer.merge(ContextRegistry.layer, layerJournal)),
+        Layer.provide(
+          Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+            getEnvironmentId: Effect.succeed(scope.environmentId),
+          }),
+        ),
+        Layer.provide(database),
+      );
+      const layerRuntime = (provider: typeof firstProvider) =>
+        ProviderReplayHarness.layerWithRegistry({ name: "context-restart" }, provider.layer, {
+          databaseLayer: database,
+          continueThreadsAfterServerUpdate: true,
+          exposeServerSettings: true,
+          runEffectWorker: false,
+        }).pipe(
+          Layer.provideMerge(layerContext),
+          Layer.merge(
+            ProjectionStore.layer.pipe(Layer.provide(Layer.merge(database, NodeCrypto.layer))),
+          ),
+          Layer.merge(IdAllocator.layer),
+          Layer.fresh,
+        );
+      const messageId = MessageId.make("message:context-restart");
+      const sendCommandId = CommandId.make("send:context-restart");
+      const text = "Review the source.";
+
+      const original = yield* Effect.gen(function* () {
+        const registry = yield* ContextRegistry.ContextRegistry;
+        const journal = yield* ContextDeliveryStore.ContextDeliveryStore;
+        const unusedContextRead = Effect.fail(
+          new FeatureDomainReadError({ reason: "unavailable" }),
+        );
+        yield* registry.configure({
+          format: 1,
+          plugins: [
+            {
+              enabled: true,
+              release: {
+                format: 6,
+                pluginId,
+                releaseId: "context-v1",
+                hostApiVersion: "1",
+                effectVersion: "4.1.6",
+                reactVersion: "19.3.0",
+                contexts: [declaration],
+                operations: [],
+                contributions: [],
+                artifacts: {
+                  node: { entry: "https://example.test/context.json", expose: "./context" },
+                },
+              },
+            },
+          ],
+        });
+        yield* registry.register({
+          pluginId,
+          releaseId: "context-v1",
+          generation: "context-v1",
+          declaration,
+          implementation: {
+            declaration,
+            collect: () => Effect.succeed([item]),
+            revalidate: () => Effect.succeed(true),
+          },
+          invocation: (request) => ({
+            scope: request.scope,
+            readDomainSnapshot: () => unusedContextRead,
+            readDeliveries: unusedContextRead,
+            readNativeSession: unusedContextRead,
+            queryDeliveries: () => unusedContextRead,
+            readDeliveryObservations: () => unusedContextRead,
+          }),
+          isCurrent: () => true,
+        });
+        yield* registry.finish;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("create:context-restart"),
+          threadId,
+          projectId,
+          title: "Recover uncertain context",
+          modelSelection,
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: directory,
+          createdBy: "user",
+          creationSource: "web",
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: sendCommandId,
+          threadId,
+          messageId,
+          text,
+          attachments: [],
+          createdBy: origin === "mcp" ? "agent" : "user",
+          creationSource: origin === "mcp" ? "mcp" : "web",
+          dispatchMode: { type: "start_immediately" },
+          ...(origin === "scheduled"
+            ? { scheduledTaskId: ScheduledTaskId.make("task:context-restart") }
+            : {}),
+        });
+        const starting = yield* worker.drain().pipe(Effect.forkScoped);
+        const offered = yield* Deferred.await(received);
+        assert.include(offered.text, item.text);
+        assert.include(offered.text, text);
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(before.runs, 1);
+        assert.equal(before.runs[0]!.status, "running");
+        assert.equal(before.runs[0]!.activeAttemptId, offered.attemptId);
+        assert.isEmpty(before.providerTurns);
+        const receipts = yield* journal.read(scope);
+        assert.lengthOf(receipts, 1);
+        assert.equal(receipts[0]!.status, "uncertain");
+        assert.equal(receipts[0]!.request.attemptId, offered.attemptId);
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const originalStart = (yield* outbox.listByCommandId(sendCommandId)).find(
+          (effect) => effect.request.type === "provider-turn.start",
+        );
+        assert.equal(originalStart?.status, "running");
+        // Cut the worker after prompt dispatch, before the fixture publishes a provider turn.
+        yield* Fiber.interrupt(starting);
+        return { receipt: receipts[0]!, effectId: originalStart!.id };
+      }).pipe(Effect.scoped, Effect.provide(layerRuntime(firstProvider)));
+
+      yield* Effect.gen(function* () {
+        const registry = yield* ContextRegistry.ContextRegistry;
+        yield* registry.configure({ format: 1, plugins: [] });
+        yield* registry.finish;
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        const outbox = yield* EffectOutbox.EffectOutboxV2;
+        const journal = yield* ContextDeliveryStore.ContextDeliveryStore;
+        const { runId, attemptId } = original.receipt.request;
+        const before = yield* orchestrator.getThreadProjection(threadId);
+        assert.equal(before.runs[0]?.status, "running");
+        assert.isEmpty(before.providerTurns);
+        const recovery = yield* ProviderRuntimeRecovery.make;
+        yield* recovery.recover;
+        assert.equal(Option.getOrThrow(yield* outbox.get(original.effectId)).status, "cancelled");
+        const recovered = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(recovered.runs, 1);
+        assert.deepInclude(recovered.runs[0]!, {
+          id: runId,
+          activeAttemptId: attemptId,
+          userMessageId: messageId,
+          ...(origin === "user" ? { status: "queued", queueHeld: true } : { status: "starting" }),
+        });
+        assert.deepEqual(
+          recovered.attempts.map(({ id, status }) => ({ id, status })),
+          [{ id: attemptId, status: "pending" }],
+        );
+        const resendId = CommandId.make(`command:restart-resend:${runId}`);
+        const resends = yield* outbox.listByCommandId(resendId);
+        assert.deepEqual(
+          resends.map(({ request, status }) => ({ request, status })),
+          origin === "user"
+            ? []
+            : [{ request: { type: "provider-turn.start", runId }, status: "pending" }],
+        );
+        const coordinator = yield* ContextCoordinator.ContextCoordinator;
+        const { scope: _scope, ...turn } = original.receipt.request;
+        const refusal = yield* coordinator
+          .checkReplay({ ...turn, projectId, threadId })
+          .pipe(Effect.flip);
+        assert.deepInclude(refusal, { _tag: "ContextDeliveryError", reason: "uncertain" });
+        yield* orchestrator.resumeQueuedRuns;
+        yield* worker.drain();
+        assert.isEmpty(replayed);
+        assert.deepEqual(
+          (yield* outbox.listByCommandId(resendId)).map(({ status }) => status),
+          origin === "user" ? [] : ["succeeded"],
+        );
+        const after = yield* orchestrator.getThreadProjection(threadId);
+        assert.lengthOf(after.runs, 1);
+        assert.deepInclude(after.runs[0]!, {
+          id: runId,
+          activeAttemptId: attemptId,
+          ...(origin === "user" ? { status: "queued", queueHeld: true } : { status: "failed" }),
+        });
+        assert.deepEqual(
+          after.attempts.map(({ id }) => id),
+          [attemptId],
+        );
+        assert.deepEqual(yield* journal.read(scope), [original.receipt]);
+      }).pipe(Effect.provide(layerRuntime(reopenedProvider)));
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+);
 
 it.effect(
   "cancels the complete in-flight subtree and stops its persisted session without reopening it",

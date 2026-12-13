@@ -86,6 +86,11 @@ export interface CoreRevision {
   readonly revision: number;
 }
 
+export interface ProjectStorageRevision {
+  readonly collectionId: string;
+  readonly revision: number;
+}
+
 export interface CommandScopeFence {
   readonly projectRoot: string;
   readonly projectCreatedAt: string;
@@ -122,6 +127,7 @@ export interface DomainWrite extends DomainIdentity {
   readonly stateVersion: number;
   readonly expectedRevision: number;
   readonly coreRevisions: ReadonlyArray<CoreRevision>;
+  readonly projectStorageRevisions?: ReadonlyArray<ProjectStorageRevision>;
   readonly commandScopeFence?: CommandScopeFence;
   readonly sources?: ReadonlyArray<FeatureTaskSourceReference>;
   readonly logicalTime: string;
@@ -749,6 +755,16 @@ export const layer: Layer.Layer<DomainStore, never, SqlClient.SqlClient> = Layer
           }
           if ((current?.revision ?? 0) !== write.expectedRevision) {
             return yield* new DomainError({ operation: "commit", reason: "conflict" });
+          }
+          for (const { collectionId, revision } of write.projectStorageRevisions ?? []) {
+            const [collection] = yield* sql<{ readonly revision: number }>`
+              SELECT revision FROM plugin_project_collections
+              WHERE plugin_id = ${write.pluginId} AND project_id = ${write.scope.projectId}
+                AND collection_id = ${collectionId}
+            `;
+            if ((collection?.revision ?? 0) !== revision) {
+              return yield* new DomainError({ operation: "commit", reason: "conflict" });
+            }
           }
           const revisions = yield* coreRevisions(
             write.coreRevisions.map((entry) => entry.threadId),
