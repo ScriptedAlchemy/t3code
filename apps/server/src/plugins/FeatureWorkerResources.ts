@@ -32,6 +32,7 @@ import * as Hex from "effect/encoding/Hex";
 
 import * as ProcessRunner from "../processRunner.ts";
 import * as ArtifactStore from "./ArtifactStore.ts";
+import * as WorkerStaging from "./FeatureWorkerStaging.ts";
 
 type Json = typeof PluginOperationJson.Type;
 type Query = (
@@ -211,6 +212,7 @@ const make = Effect.gen(function* () {
   const environment = yield* HostProcess.Environment;
   const root = yield* ResourceRoot;
   const artifacts = yield* Effect.serviceOption(ArtifactStore.ArtifactStore);
+  const staging = yield* WorkerStaging.makeWorkerStaging();
   const within = (parent: string, child: string) => {
     const relative = path.relative(parent, child);
     return relative !== ".." && !relative.startsWith(`..${path.sep}`) && !path.isAbsolute(relative);
@@ -253,7 +255,7 @@ const make = Effect.gen(function* () {
           );
       if (!within(directory, releaseRoot))
         return yield* new FeatureResourceError({ code: "integrity" });
-      const staged = yield* fs.makeTempDirectoryScoped({ prefix: "t3-project-worker-" });
+      const staged = yield* staging.stageDirectory;
       for (const entry of selected) {
         const pathname = yield* fs.realPath(path.join(releaseRoot, entry.path));
         if (!within(releaseRoot, pathname))
@@ -284,7 +286,7 @@ const make = Effect.gen(function* () {
             return yield* new FeatureResourceError({ code: "integrity" });
           return buffer;
         }).pipe(Effect.scoped);
-        const target = path.join(staged, entry.path);
+        const target = path.join(staged, "resources", entry.path);
         yield* fs.makeDirectory(path.dirname(target), { recursive: true });
         yield* fs.writeFile(target, bytes, {
           mode: entry.kind === "native-worker" ? 0o500 : 0o400,

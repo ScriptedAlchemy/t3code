@@ -1,3 +1,6 @@
+// @effect-diagnostics nodeBuiltinImport:off
+import * as NodeChildProcess from "node:child_process";
+
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
@@ -27,6 +30,7 @@ import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as ProcessRunner from "../processRunner.ts";
 import * as Resources from "./FeatureWorkerResources.ts";
+import * as Staging from "./FeatureWorkerStaging.ts";
 
 const identity = { pluginId: "test/worker-resources", releaseId: "one", hostApiVersion: "1" };
 const services = Layer.mergeAll(NodeServices.layer, NodeCrypto.layerDigest);
@@ -40,6 +44,28 @@ const decodeReady = Schema.decodeUnknownSync(
     input: Schema.String,
     hasPath: Schema.Boolean,
   }),
+);
+const isAlive = (pid: number) => {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+};
+const spawnSleep = Effect.acquireRelease(
+  Effect.gen(function* () {
+    const child = NodeChildProcess.spawn("sleep", ["600"], { stdio: "ignore" });
+    const pid = child.pid;
+    if (pid === undefined) return yield* Effect.die("spawn failed");
+    const exited = yield* Deferred.make<void>();
+    child.once("exit", () => Deferred.doneUnsafe(exited, Effect.void));
+    return {
+      pid,
+      kill: Effect.sync(() => child.kill("SIGKILL")).pipe(Effect.andThen(Deferred.await(exited))),
+    };
+  }),
+  ({ kill }) => kill,
 );
 const prepare = Effect.fn("WorkerResources.test.prepare")(function* (
   files: ReadonlyArray<{
@@ -359,5 +385,99 @@ int main(void) {
           "incompatible",
         );
       }).pipe(Effect.scoped, Effect.provide(services)),
+  );
+
+  it.live("refuses to stage worker data under a shared Unix root", () =>
+    Effect.gen(function* () {
+      if (yield* HostProcess.isWindows) return;
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped();
+      yield* fs.chmod(root, 0o755);
+      const staging = yield* Staging.makeWorkerStaging({ root });
+      expect(Exit.isFailure(yield* Effect.exit(staging.stageDirectory))).toBe(true);
+      expect(yield* fs.readDirectory(root)).toEqual([]);
+    }).pipe(Effect.scoped, Effect.provide(services)),
+  );
+
+  it.live(
+    "reclaims a killed owner's stage and leaves a live host, its own stages and unrelated directories untouched",
+    () =>
+      Effect.gen(function* () {
+        if ((yield* HostProcess.Platform) === "win32") return;
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = path.join(
+          yield* fs.makeTempDirectoryScoped({ prefix: "worker-staging-test-" }),
+          Staging.workerStagingRootName,
+        );
+        const dead = yield* spawnSleep;
+        const live = yield* spawnSleep;
+        const crashedScope = yield* Scope.fork(yield* Effect.scope);
+        const liveScope = yield* Scope.fork(yield* Effect.scope);
+        const deadStage = yield* (yield* Staging.makeWorkerStaging({
+          root,
+          ownerPid: dead.pid,
+        })).stageDirectory.pipe(Effect.provideService(Scope.Scope, crashedScope));
+        yield* fs.writeFileString(path.join(deadStage, "engine.bin"), "dead");
+        const liveStage = yield* (yield* Staging.makeWorkerStaging({
+          root,
+          ownerPid: live.pid,
+        })).stageDirectory.pipe(Effect.provideService(Scope.Scope, liveScope));
+        yield* fs.writeFileString(path.join(liveStage, "engine.bin"), "live");
+        const ownStage = yield* (yield* Staging.makeWorkerStaging({ root })).stageDirectory.pipe(
+          Effect.provideService(Scope.Scope, crashedScope),
+        );
+        const unrelated = path.join(root, "unrelated");
+        yield* fs.makeDirectory(unrelated);
+        yield* fs.writeFileString(path.join(unrelated, "keep.txt"), "keep");
+        const markerless = path.join(root, "t3-project-worker-markerless");
+        yield* fs.makeDirectory(markerless);
+        yield* fs.writeFileString(path.join(markerless, "keep.txt"), "keep");
+        yield* dead.kill;
+        const reopenedStage = yield* (yield* Staging.makeWorkerStaging({ root })).stageDirectory;
+        expect(yield* fs.exists(deadStage)).toBe(false);
+        expect(yield* fs.readFileString(path.join(liveStage, "engine.bin"))).toBe("live");
+        expect(yield* fs.exists(ownStage)).toBe(true);
+        expect(yield* fs.readFileString(path.join(unrelated, "keep.txt"))).toBe("keep");
+        expect(yield* fs.readFileString(path.join(markerless, "keep.txt"))).toBe("keep");
+        expect(yield* fs.exists(reopenedStage)).toBe(true);
+        expect(isAlive(live.pid)).toBe(true);
+      }).pipe(Effect.scoped, Effect.provide(services)),
+  );
+
+  it.live("stages prepared resources under the owned root and reclaims a dead owner's stage", () =>
+    Effect.gen(function* () {
+      if ((yield* HostProcess.Platform) === "win32") return;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const base = yield* fs.makeTempDirectoryScoped({ prefix: "worker-staging-prepare-" });
+      const root = path.join(base, Staging.workerStagingRootName);
+      yield* Effect.gen(function* () {
+        const files = yield* FileSystem.FileSystem;
+        const dead = yield* spawnSleep;
+        const crashedScope = yield* Scope.fork(yield* Effect.scope);
+        const deadStage = yield* (yield* Staging.makeWorkerStaging({
+          root,
+          ownerPid: dead.pid,
+        })).stageDirectory.pipe(Effect.provideService(Scope.Scope, crashedScope));
+        yield* files.writeFileString(path.join(deadStage, "engine.bin"), "dead");
+        yield* dead.kill;
+        const fixture = yield* prepare([
+          { id: "model", kind: "data", bytes: encode("verified model") },
+        ]);
+        const staged = yield* Effect.scoped(
+          Effect.gen(function* () {
+            const prepared = yield* fixture.host.prepare(identity, fixture.declaration);
+            const resources = prepared.bind(fixture.context, () => true, yield* Effect.scope);
+            const model = yield* resources.dataPath("model");
+            expect(model.startsWith(root + path.sep)).toBe(true);
+            expect(yield* files.readFileString(model)).toBe("verified model");
+            expect(yield* files.exists(deadStage)).toBe(false);
+            return path.dirname(model);
+          }),
+        );
+        expect(yield* files.exists(staged)).toBe(false);
+      }).pipe(Effect.provideService(HostProcess.TemporaryDirectory, base));
+    }).pipe(Effect.scoped, Effect.provide(services)),
   );
 });

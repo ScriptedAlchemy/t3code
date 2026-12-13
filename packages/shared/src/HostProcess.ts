@@ -71,6 +71,11 @@ export const Username = Context.Reference<string | null>("@t3tools/shared/HostPr
   },
 });
 
+export const TemporaryDirectory = Context.Reference<string>(
+  "@t3tools/shared/HostProcess/TemporaryDirectory",
+  { defaultValue: () => NodeOS.tmpdir() },
+);
+
 export const HomeDirectory = Context.Reference<string>(
   "@t3tools/shared/HostProcess/HomeDirectory",
   {
