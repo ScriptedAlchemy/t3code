@@ -270,7 +270,7 @@ export const layer = Layer.effect(
             const scope = { environmentId, projectId: thread.projectId, threadId: thread.id };
             // Only the last committed answer is evidence. Seeking the run's tail on the
             // (run_id, ordinal) index keeps a long run's transcript out of the write lock.
-            const answers = yield* sql<{ text: string }>`
+            const readAnswer = sql<{ text: string }>`
               SELECT json_extract(payload_json, '$.text') AS text FROM orchestration_v2_projection_turn_items
               WHERE run_id = ${trigger.run.id} AND thread_id = ${thread.id} AND type = 'assistant_message'
                 AND json_extract(payload_json, '$.streaming') = 0
@@ -280,23 +280,37 @@ export const layer = Layer.effect(
                 ordinal DESC
               LIMIT 1
             `;
-            const text = answers[0]?.text ?? "";
-            const resultText = truncateResult(text, FEATURE_FINALIZATION_RESULT_MAX_LENGTH);
-            const payload = boundPayload(
-              decodePayload({
-                phase: trigger.phase,
-                runId: trigger.run.id,
-                checkpointId:
-                  trigger.phase === "checkpoint-ready" ? trigger.run.checkpointId : null,
-                status: trigger.run.status,
-                completedAt: DateTime.formatIso(trigger.run.completedAt ?? trigger.occurredAt),
-                resultText,
-                resultTruncated: resultText.length < text.length,
-              }),
-            );
-            const payloadJson = yield* encodePayload(payload);
+            const metadata = {
+              phase: trigger.phase,
+              runId: trigger.run.id,
+              checkpointId: trigger.phase === "checkpoint-ready" ? trigger.run.checkpointId : null,
+              status: trigger.run.status,
+              completedAt: DateTime.formatIso(trigger.run.completedAt ?? trigger.occurredAt),
+            };
+            const payloads = new Map<
+              boolean,
+              { payload: FeatureFinalizationInput; payloadJson: string }
+            >();
             for (const binding of trigger.bindings) {
               const { declaration } = binding;
+              const includeResultText = declaration.includeResultText !== false;
+              let delivery = payloads.get(includeResultText);
+              if (delivery === undefined) {
+                const answers = includeResultText ? yield* readAnswer : [];
+                const text = answers[0]?.text ?? "";
+                const resultText = truncateResult(text, FEATURE_FINALIZATION_RESULT_MAX_LENGTH);
+                const payload = boundPayload(
+                  decodePayload({
+                    ...metadata,
+                    resultText,
+                    resultTruncated: resultText.length < text.length,
+                    ...(includeResultText ? {} : { resultOmitted: true }),
+                  }),
+                );
+                delivery = { payload, payloadJson: yield* encodePayload(payload) };
+                payloads.set(includeResultText, delivery);
+              }
+              const { payload, payloadJson } = delivery;
               const taskId = stableId(
                 binding.pluginId,
                 declaration.domainId,

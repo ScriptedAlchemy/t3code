@@ -12,6 +12,7 @@ import type * as SqlError from "effect/sql/SqlError";
 import {
   EVENT_LOG_PRUNE_MARK,
   EVENT_LOG_PRUNED_THROUGH,
+  LEGACY_THREAD_PROJECT_PRUNED_THROUGH,
 } from "../persistence/OrchestrationEventStore.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 
@@ -139,6 +140,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
     const pruneEvents = Effect.fnUntraced(function* (
       throughSequence: number,
       head: number,
+      legacyProjectPrunedThrough: number,
       betweenPages: Effect.Effect<void>,
     ) {
       const referenced = yield* readPromptReferences(throughSequence, head, betweenPages);
@@ -168,7 +170,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
               -- The legacy importer treats a thread without thread.created as not yet imported.
               WHEN event.event_type = 'thread.created' THEN 0
               -- The first move after the boundary needs its previous owner. The creation
-              -- event already supplies it for threads still in their original project.
+              -- event supplies it when it is newer than the legacy prune boundary.
               WHEN event.aggregate_kind = 'thread' AND event.event_type = 'thread.metadata-updated'
                 AND event.sequence = (
                   SELECT MAX(owner.sequence) FROM orchestration_events AS owner
@@ -179,6 +181,8 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
                 )
                 AND json_extract(event.payload_json, '$.projectId') IS NOT (
                   SELECT CASE WHEN first.event_type = 'thread.created'
+                    AND (first.sequence > ${legacyProjectPrunedThrough}
+                      OR event.sequence <= ${legacyProjectPrunedThrough})
                     THEN json_extract(first.payload_json, '$.projectId') END
                   FROM orchestration_events AS first INDEXED BY idx_orchestration_events_thread_project_evidence
                   WHERE first.aggregate_kind = 'thread' AND first.application_event_version = 2
@@ -574,7 +578,7 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
           FROM orchestration_v2_projection_metadata
           WHERE projection_name IN (
             'thread-projections', ${EVENT_LOG_PRUNE_MARK}, ${EVENT_LOG_PRUNED_THROUGH},
-            ${LEGACY_RECEIPTS_THROUGH}
+            ${LEGACY_RECEIPTS_THROUGH}, ${LEGACY_THREAD_PROJECT_PRUNED_THROUGH}
           )
         `.pipe(NodeSqliteClient.readOnly);
         const read = (name: string) => metadata.find((row) => row.projection_name === name);
@@ -596,11 +600,31 @@ export const layer: Layer.Layer<ProjectionMaintenanceV2, never, SqlClient.SqlCli
             Duration.toMillis(RETAINED_EVENT_HISTORY);
         if (mark !== undefined && markIsDue) {
           const throughSequence = Math.max(Math.min(mark.last_sequence, projected), prunedThrough);
+          // Freeze the legacy boundary before publishing any new prune watermark.
+          const legacyProjectPrunedThrough =
+            read(LEGACY_THREAD_PROJECT_PRUNED_THROUGH)?.last_sequence ??
+            (yield* sql<{ readonly last_sequence: number }>`
+              INSERT INTO orchestration_v2_projection_metadata
+                (projection_name, schema_version, last_sequence, updated_at)
+              VALUES (
+                ${LEGACY_THREAD_PROJECT_PRUNED_THROUGH},
+                ${ProjectionStore.ORCHESTRATION_V2_PROJECTION_SCHEMA_VERSION},
+                ${prunedThrough}, ${DateTime.formatIso(now)}
+              )
+              ON CONFLICT(projection_name) DO UPDATE SET
+                last_sequence = orchestration_v2_projection_metadata.last_sequence
+              RETURNING last_sequence
+            `)[0]!.last_sequence;
           if (throughSequence > prunedThrough) {
             // Publish the boundary first so resuming clients take a snapshot, never a partial replay.
             yield* writeMetadata(EVENT_LOG_PRUNED_THROUGH, throughSequence, now);
           }
-          deletedEventCount += yield* pruneEvents(throughSequence, head, betweenPages);
+          deletedEventCount += yield* pruneEvents(
+            throughSequence,
+            head,
+            legacyProjectPrunedThrough,
+            betweenPages,
+          );
         }
         if (mark === undefined || markIsDue) yield* writeMetadata(EVENT_LOG_PRUNE_MARK, head, now);
 

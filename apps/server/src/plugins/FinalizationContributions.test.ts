@@ -1,4 +1,5 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, it } from "@effect/vitest";
 import {
   CheckpointId,
@@ -21,11 +22,16 @@ import {
   FEATURE_FINALIZATION_RESULT_MAX_LENGTH,
   FeatureFinalizationInput,
 } from "@t3tools/plugin-api/feature-finalization";
-import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
+import {
+  decodeFeaturePluginSelection,
+  type FeaturePluginRelease,
+} from "@t3tools/plugin-api/feature-release";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Statement from "effect/sql/Statement";
@@ -101,12 +107,23 @@ const release: FeaturePluginRelease = {
     web: { entry: "/fixture/not-loaded.json", expose: "./plugin" },
   },
 };
+const metadataOnlyRelease: FeaturePluginRelease = {
+  ...release,
+  pluginId: "example/finalization-metadata",
+  releaseId: "fixture-metadata-v2",
+  finalizations: [{ ...release.finalizations![0]!, version: 2, includeResultText: false }],
+};
 
 function testLayer(
   wrapOutbox?: (
     outbox: EffectOutbox.EffectOutboxV2["Service"],
   ) => EffectOutbox.EffectOutboxV2["Service"],
+  filename?: string,
 ) {
+  const database =
+    filename === undefined
+      ? SqlitePersistence.layerMemory
+      : SqlitePersistence.layerFromPath(filename).pipe(Layer.provide(NodeServices.layer));
   const outbox =
     wrapOutbox === undefined
       ? EffectOutbox.layer
@@ -126,7 +143,7 @@ function testLayer(
     Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
       getEnvironmentId: Effect.succeed(environmentId),
     }),
-  ).pipe(Layer.provideMerge(SqlitePersistence.layerMemory));
+  ).pipe(Layer.provideMerge(database));
   const infrastructure = FinalizationContributions.layer.pipe(Layer.provideMerge(stores));
   return EventSink.layerFromStoresWithFeatures.pipe(Layer.provideMerge(infrastructure));
 }
@@ -597,6 +614,131 @@ it.effect(
 );
 
 it.effect(
+  "writes each subscriber's result policy to the outbox and receipt for the same answer",
+  () =>
+    Effect.gen(function* () {
+      const contributions = yield* FinalizationContributions.FinalizationContributions;
+      const sink = yield* EventSink.EventSinkV2;
+      const sql = yield* SqlClient.SqlClient;
+      yield* seed;
+      yield* contributions.install(release, () => true);
+      yield* contributions.install(metadataOnlyRelease, () => true);
+      const initial = run();
+      yield* sink.write({ events: [runEvent("started", initial, "run.created")] });
+      const answer = "Completion answer for the default subscriber";
+      yield* sink.write({
+        events: [
+          answerEvent("committed-answer", initial.id, answer),
+          runEvent("completed", { ...initial, status: "completed", completedAt: now }),
+        ],
+      });
+      const metadata = {
+        phase: "terminal",
+        runId: initial.id,
+        checkpointId: null,
+        status: "completed",
+        completedAt: DateTime.formatIso(now),
+        resultTruncated: false,
+      };
+      const expected = {
+        [release.pluginId]: { ...metadata, resultText: answer },
+        [metadataOnlyRelease.pluginId]: { ...metadata, resultText: "", resultOmitted: true },
+      };
+      assert.deepEqual(
+        Object.fromEntries(
+          (yield* pending).map(({ request }) => [request.pluginId, request.task.payload]),
+        ),
+        expected,
+      );
+      const receipts = yield* sql<{ plugin_id: string; payload_json: string }>`
+        SELECT plugin_id, payload_json FROM plugin_finalization_receipts
+      `;
+      assert.deepEqual(
+        Object.fromEntries(receipts.map((row) => [row.plugin_id, JSON.parse(row.payload_json)])),
+        expected,
+      );
+    }).pipe(Effect.provide(testLayer())),
+);
+
+it.effect(
+  "restores metadata-only subscriptions from disk and finalizes without reading the transcript",
+  () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "feature-finalization-" });
+      const filename = path.join(directory, "statev2.sqlite");
+      const initial = run();
+      const selected = decodeFeaturePluginSelection({
+        format: 1,
+        plugins: [{ enabled: true, release: metadataOnlyRelease }],
+      });
+      yield* Effect.gen(function* () {
+        const contributions = yield* FinalizationContributions.FinalizationContributions;
+        const sink = yield* EventSink.EventSinkV2;
+        yield* seed;
+        yield* contributions.install(
+          { ...release, pluginId: metadataOnlyRelease.pluginId },
+          () => true,
+        );
+        yield* contributions.install(selected.plugins[0]!.release, () => true);
+        yield* sink.write({
+          events: [
+            runEvent("started", initial, "run.created"),
+            answerEvent("committed-answer", initial.id, "Stored answer that must stay unread"),
+          ],
+        });
+      }).pipe(Effect.provide(testLayer(undefined, filename)), Effect.scoped);
+
+      yield* Effect.gen(function* () {
+        const contributions = yield* FinalizationContributions.FinalizationContributions;
+        const sink = yield* EventSink.EventSinkV2;
+        const sql = yield* SqlClient.SqlClient;
+        yield* contributions.reconcile(selected);
+        let answerReads = 0;
+        yield* sink
+          .write({
+            events: [runEvent("completed", { ...initial, status: "completed", completedAt: now })],
+          })
+          .pipe(
+            Effect.provideService(Statement.CurrentTransformer, (statement) => {
+              const [query] = statement.compile();
+              if (
+                /FROM\s+orchestration_v2_projection_turn_items\b/i.test(query) &&
+                query.includes("'assistant_message'")
+              ) {
+                answerReads++;
+              }
+              return Effect.succeed(statement);
+            }),
+          );
+        assert.equal(answerReads, 0);
+        const tasks = yield* pending;
+        assert.lengthOf(tasks, 1);
+        assert.deepEqual(tasks[0]?.payload, {
+          phase: "terminal",
+          runId: initial.id,
+          checkpointId: null,
+          status: "completed",
+          completedAt: DateTime.formatIso(now),
+          resultText: "",
+          resultTruncated: false,
+          resultOmitted: true,
+        });
+        const definitions = yield* sql<{ definition_json: string; version: number }>`
+          SELECT definition_json, version FROM plugin_finalization_definitions WHERE enabled = 1
+        `;
+        assert.lengthOf(definitions, 1);
+        assert.equal(definitions[0]?.version, 2);
+        assert.equal(
+          JSON.parse(definitions[0]!.definition_json).declaration.includeResultText,
+          false,
+        );
+      }).pipe(Effect.provide(testLayer(undefined, filename)), Effect.scoped);
+    }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
   "suppresses disabled and omitted selections without backfilling an already terminal run",
   () =>
     Effect.gen(function* () {
@@ -621,9 +763,23 @@ it.effect(
     }).pipe(Effect.provide(testLayer())),
 );
 
-it.effect(
-  "rejects changed definitions at the same version and rolls back the previous selection",
-  () =>
+it.effect.each([
+  {
+    change: "task retry policy",
+    override: { domains: [{ ...release.domains![0]!, tasks: [{ ...task, maxAttempts: 4 }] }] },
+  },
+  {
+    change: "result text policy",
+    override: {
+      finalizations: [
+        { ...release.finalizations![0]!, includeResultText: false as const },
+        release.finalizations![1]!,
+      ],
+    },
+  },
+] as const)(
+  "rejects a changed $change at the same declaration version and rolls back the previous selection",
+  ({ override }) =>
     Effect.gen(function* () {
       const contributions = yield* FinalizationContributions.FinalizationContributions;
       const sink = yield* EventSink.EventSinkV2;
@@ -632,7 +788,7 @@ it.effect(
       const changed: FeaturePluginRelease = {
         ...release,
         releaseId: "fixture-v2",
-        domains: [{ ...release.domains![0], tasks: [{ ...task, maxAttempts: 4 }] }],
+        ...override,
       };
       const incompatible = yield* contributions.install(changed, () => true).pipe(Effect.flip);
       assert.equal(incompatible.reason, "incompatible");
