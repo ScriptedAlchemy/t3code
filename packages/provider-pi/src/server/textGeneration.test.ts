@@ -1,3 +1,5 @@
+import { ReportUsage } from "@t3tools/provider-core/server/textGenerationOperations";
+import type { TurnTokenUsage } from "@t3tools/contracts";
 import { assert, it } from "@effect/vitest";
 import { ProviderInstanceId } from "@t3tools/contracts";
 import { createModelSelection } from "@t3tools/shared/model";
@@ -237,12 +239,15 @@ const featureInput = (thinking?: string) => ({
   ),
 });
 
-const makeFeaturePi = (thinkingError?: string) =>
+const makeFeaturePi = (
+  thinkingError?: string,
+  events: ReadonlyArray<Record<string, unknown>> = [],
+) =>
   Effect.gen(function* () {
     const pi = yield* makeFakePi(
       JSON.stringify({ name: "demo" }),
       undefined,
-      [],
+      events,
       undefined,
       "0.84.3",
       thinkingError,
@@ -256,9 +261,38 @@ const makeFeaturePi = (thinkingError?: string) =>
 
 it.effect("generates a feature with the selected model and thinking level, tools disabled", () =>
   Effect.gen(function* () {
-    const { pi, textGeneration } = yield* makeFeaturePi();
+    const reports: TurnTokenUsage[] = [];
+    const { pi, textGeneration } = yield* makeFeaturePi(undefined, [
+      {
+        type: "message_end",
+        message: {
+          role: "assistant",
+          stopReason: "stop",
+          usage: { input: 11, cacheRead: 4, cacheWrite: 1, output: 5 },
+        },
+      },
+    ]);
     assert.isFunction(textGeneration.generateFeature);
-    const result = yield* textGeneration.generateFeature!(featureInput("off"));
+    const result = yield* textGeneration.generateFeature!(featureInput("off")).pipe(
+      Effect.provideService(ReportUsage, (usage) =>
+        Effect.sync(() => {
+          reports.push(usage);
+        }),
+      ),
+    );
+    assert.deepEqual(
+      reports.map((usage) => usage.usageStatus),
+      ["partial", "complete"],
+    );
+    assert.deepEqual(reports.at(-1), {
+      usageScope: "main_agent",
+      usageStatus: "complete",
+      hasSubagents: false,
+      inputTokens: 16,
+      cachedInputTokens: 4,
+      cacheCreationTokens: 1,
+      outputTokens: 5,
+    });
 
     assert.deepEqual(result, { name: "demo" });
     const set = pi.received.find((record) => record["type"] === "set_model");
@@ -270,6 +304,53 @@ it.effect("generates a feature with the selected model and thinking level, tools
     );
     const prompt = pi.received.find((record) => record["type"] === "prompt");
     assert.equal(prompt?.["message"], "Return a feature name as JSON.");
+  }),
+);
+
+it.effect("keeps repeated Pi messages partial and excludes whole-session usage", () =>
+  Effect.gen(function* () {
+    const event = {
+      type: "message_end",
+      message: {
+        role: "assistant",
+        stopReason: "stop",
+        usage: { input: 40, cacheRead: 1, cacheWrite: 0, output: 2 },
+      },
+    };
+    const { textGeneration } = yield* makeFeaturePi(undefined, [event, event]);
+    const reports: TurnTokenUsage[] = [];
+    yield* textGeneration.generateFeature!(featureInput()).pipe(
+      Effect.provideService(ReportUsage, (usage) =>
+        Effect.sync(() => {
+          reports.push(usage);
+        }),
+      ),
+    );
+    assert.deepEqual(reports.at(-1), {
+      usageScope: "main_agent",
+      usageStatus: "partial",
+      hasSubagents: false,
+      inputTokens: 41,
+      cachedInputTokens: 1,
+      cacheCreationTokens: 0,
+      outputTokens: 2,
+    });
+  }),
+);
+
+it.effect("stops Pi on the first failed feature attempt", () =>
+  Effect.gen(function* () {
+    const { pi, textGeneration } = yield* makeFeaturePi(undefined, [
+      failedTurn,
+      { type: "auto_retry_start" },
+      { type: "message_end", message: { role: "assistant", stopReason: "stop" } },
+    ]);
+    const failure = yield* textGeneration.generateFeature!(featureInput()).pipe(
+      Effect.asVoid,
+      Effect.flip,
+    );
+    assert.include(failure.detail, "HTTP 401");
+    assert.isFalse(pi.received.some((record) => record["type"] === "get_last_assistant_text"));
   }),
 );
 

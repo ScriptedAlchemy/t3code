@@ -1,3 +1,5 @@
+import { ReportUsage } from "@t3tools/provider-core/server/textGenerationOperations";
+import type { TurnTokenUsage } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import type { NotificationHandler } from "@muse-code/sdk";
@@ -215,9 +217,44 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
 
   it.effect("generates a feature with the exact selected model in an isolated host", () =>
     Effect.gen(function* () {
-      const test = fixture(finish('{"name":"demo"}'), true, catalog);
+      const usage = { inputTokens: 30, outputTokens: 7, cachedTokens: 11, reasoningTokens: 3 };
+      const test = fixture(
+        (emit) => {
+          emit("turn/completed", {
+            turnId: "other",
+            terminal: "completed",
+            usage: { ...usage, inputTokens: 800 },
+          });
+          emit("item/completed", {
+            item: { itemId: "answer", kind: "agentMessage", text: '{"name":"demo"}' },
+          });
+          emit("turn/completed", { terminal: "completed", usage });
+        },
+        true,
+        catalog,
+      );
       const service = yield* test.make;
-      expect(yield* service.generateFeature!(featureInput())).toEqual({ name: "demo" });
+      const reports: TurnTokenUsage[] = [];
+      expect(
+        yield* service.generateFeature!(featureInput()).pipe(
+          Effect.provideService(ReportUsage, (value) =>
+            Effect.sync(() => {
+              reports.push(value);
+            }),
+          ),
+        ),
+      ).toEqual({ name: "demo" });
+      expect(reports).toEqual([
+        {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 30,
+          outputTokens: 7,
+          cachedInputTokens: 11,
+          reasoningTokens: 3,
+        },
+      ]);
       expect(test.createHost).not.toHaveBeenCalledWith(
         expect.objectContaining({ cwd: "/project/should-not-be-used" }),
       );
@@ -236,6 +273,42 @@ it.layer(NodeServices.layer)("Muse text generation", (it) => {
         { commandId: "turn-1" },
       );
       expect(test.host.close).toHaveBeenCalledOnce();
+    }),
+  );
+
+  it.effect("retains a single partial progress snapshot when a Muse feature stops", () =>
+    Effect.gen(function* () {
+      const test = fixture(undefined, true, catalog);
+      const service = yield* test.make;
+      const reports: TurnTokenUsage[] = [];
+      const fiber = yield* service.generateFeature!(featureInput()).pipe(
+        Effect.provideService(ReportUsage, (value) =>
+          Effect.sync(() => {
+            reports.push(value);
+          }),
+        ),
+        Effect.forkScoped,
+      );
+      yield* Effect.promise(() => test.started);
+      const progress = {
+        promptTokens: 21,
+        usage: { inputTokens: 4, outputTokens: 2, cachedTokens: 1, reasoningTokens: 1 },
+      };
+      test.emit("session/tokenUsage", progress);
+      test.emit("session/tokenUsage", progress);
+      test.emit("session/tokenUsage", { ...progress, sessionId: "foreign", promptTokens: 900 });
+      yield* Fiber.interrupt(fiber);
+      expect(reports).toEqual([
+        {
+          usageScope: "main_agent",
+          usageStatus: "partial",
+          hasSubagents: false,
+          inputTokens: 21,
+          outputTokens: 2,
+          cachedInputTokens: 1,
+          reasoningTokens: 1,
+        },
+      ]);
     }),
   );
 

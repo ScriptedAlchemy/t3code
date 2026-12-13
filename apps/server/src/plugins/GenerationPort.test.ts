@@ -708,12 +708,13 @@ it.effect(
               assert.isNotEmpty(directory);
               assert.deepStrictEqual(yield* fs.readDirectory(directory).pipe(Effect.orDie), []);
               if (calls > 1) {
-                const reportUsage = yield* FeatureProviderDispatches.ReportUsage;
+                const reportUsage = yield* TextGenerationOperations.ReportUsage;
                 yield* reportUsage({
                   usageStatus: "complete",
                   usageScope: "main_agent",
                   hasSubagents: false,
                   inputTokens: 29,
+                  cachedInputTokens: calls,
                   outputTokens: 4,
                 });
               }
@@ -849,9 +850,15 @@ it.effect(
       assert.equal(calls, 4);
       const recorded = yield* ledger.listForTask(claim.taskId, claim.commandId);
       assert.lengthOf(recorded, 4);
+      assert.equal(new Set(recorded.map((entry) => entry.dispatch_id)).size, 4);
+      assert.sameMembers(
+        recorded.map((entry) => entry.usage_json?.cachedInputTokens),
+        [undefined, 2, 3, 4],
+      );
       const interrupted = recorded.filter(({ outcome }) => outcome === "interrupted");
       assert.lengthOf(interrupted, 1);
       assert.equal(interrupted[0]?.usage_json?.inputTokens, 29);
+      assert.equal(interrupted[0]?.usage_json?.cachedInputTokens, 3);
       assert.lengthOf(
         recorded.filter(({ usage_json }) => usage_json?.inputTokens === 29),
         3,
@@ -916,7 +923,7 @@ it.effect("reopens provider accounting from the migrated server database", () =>
             route,
             Effect.void,
             Effect.gen(function* () {
-              const reportUsage = yield* FeatureProviderDispatches.ReportUsage;
+              const reportUsage = yield* TextGenerationOperations.ReportUsage;
               yield* reportUsage({
                 usageStatus: "complete",
                 usageScope: "main_agent",

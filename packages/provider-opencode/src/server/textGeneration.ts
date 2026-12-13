@@ -1,4 +1,6 @@
+import type { AssistantMessage, Part } from "@opencode-ai/sdk/v2";
 import * as Effect from "effect/Effect";
+import * as Cause from "effect/Cause";
 import * as Equal from "effect/Equal";
 import * as FileSystem from "effect/FileSystem";
 import * as Schema from "effect/Schema";
@@ -183,6 +185,51 @@ function getOpenCodeTextResponse(parts: ReadonlyArray<unknown> | undefined): str
     .trim();
 }
 
+function featureMessageUsage(info: AssistantMessage, parts: ReadonlyArray<Part>) {
+  const steps = new Map<string, AssistantMessage["tokens"]>();
+  let complete = !info.error && info.finish === "stop";
+  for (const part of parts) {
+    if (part.type !== "step-finish") continue;
+    if (!part.id || part.sessionID !== info.sessionID || part.messageID !== info.id) {
+      complete = false;
+      continue;
+    }
+    if (!steps.has(part.id)) steps.set(part.id, part.tokens);
+  }
+  // The assistant snapshot overlaps the step counters. Never add it to them.
+  const samples = steps.size > 0 ? [...steps.values()] : [info.tokens];
+  const sum = (field: (tokens: AssistantMessage["tokens"]) => unknown) => {
+    let total = 0;
+    for (const sample of samples) {
+      const count = TextGenerationOperations.tokenCount(field(sample));
+      if (count === undefined) return undefined;
+      total += count;
+    }
+    return total;
+  };
+  const input = sum((t) => t?.input);
+  const output = sum((t) => t?.output);
+  const cachedInputTokens = sum((t) => t?.cache?.read);
+  const cacheCreationTokens = sum((t) => t?.cache?.write);
+  const reasoningTokens = sum((t) => t?.reasoning);
+  return TextGenerationOperations.featureUsage(
+    {
+      inputTokens:
+        input !== undefined && cachedInputTokens !== undefined && cacheCreationTokens !== undefined
+          ? input + cachedInputTokens + cacheCreationTokens
+          : undefined,
+      outputTokens:
+        output !== undefined && reasoningTokens !== undefined
+          ? output + reasoningTokens
+          : undefined,
+      cachedInputTokens,
+      cacheCreationTokens,
+      reasoningTokens,
+    },
+    complete,
+  );
+}
+
 export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration")(function* (
   openCodeSettings: OpenCodeSettings,
 ) {
@@ -309,23 +356,44 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
             }),
         }).pipe(
           // Disconnecting the HTTP request does not stop work in a shared or external server.
-          Effect.onInterrupt(() =>
-            OpenCodeRuntime.runOpenCodeSdk("session.abort", (signal) =>
-              client.session.abort({ sessionID: session.data.id }, { signal }),
-            ).pipe(
-              Effect.interruptible,
-              Effect.timeout("10 seconds"),
-              Effect.catch(() =>
-                Effect.logWarning(
-                  "Failed to stop cancelled OpenCode text generation.",
-                  promptContext,
+          Effect.onError((cause) =>
+            !feature && !Cause.hasInterrupts(cause)
+              ? Effect.void
+              : OpenCodeRuntime.runOpenCodeSdk("session.abort", (signal) =>
+                  client.session.abort({ sessionID: session.data.id }, { signal }),
+                ).pipe(
+                  Effect.interruptible,
+                  Effect.timeout("10 seconds"),
+                  Effect.catch(() =>
+                    Effect.logWarning(
+                      "Failed to stop cancelled OpenCode text generation.",
+                      promptContext,
+                    ),
+                  ),
+                  Effect.asVoid,
                 ),
-              ),
-              Effect.asVoid,
-            ),
           ),
         );
-        const promptError = result.data?.info?.error;
+        const info = result.data?.info;
+        if (feature) {
+          if (
+            !info ||
+            info.sessionID !== session.data.id ||
+            info.role !== "assistant" ||
+            !info.id ||
+            info.providerID !== parsedModel.providerID ||
+            info.modelID !== parsedModel.modelID ||
+            (variant !== undefined && info.variant !== variant)
+          ) {
+            return yield* new TextGenerationError({
+              operation: input.operation,
+              detail: "OpenCode did not confirm the selected model and session.",
+            });
+          }
+          const report = yield* TextGenerationOperations.ReportUsage;
+          yield* report(featureMessageUsage(info, result.data?.parts ?? []));
+        }
+        const promptError = info?.error;
         const promptFailure = getOpenCodePromptFailure(promptError);
         if (promptFailure) {
           return yield* new OpenCodeTextGenerationPromptResponseError({
@@ -335,17 +403,6 @@ export const makeOpenCodeTextGeneration = Effect.fn("makeOpenCodeTextGeneration"
               ? { statusCode: promptFailure.statusCode }
               : {}),
             cause: promptError,
-          });
-        }
-        if (
-          feature &&
-          (result.data?.info?.providerID !== parsedModel.providerID ||
-            result.data.info.modelID !== parsedModel.modelID ||
-            (variant !== undefined && result.data.info.variant !== variant))
-        ) {
-          return yield* new TextGenerationError({
-            operation: input.operation,
-            detail: "OpenCode did not confirm the selected model.",
           });
         }
         const responseParts = result.data?.parts ?? [];

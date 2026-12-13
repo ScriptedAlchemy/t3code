@@ -3,20 +3,13 @@ import type { FeatureTaskClaim } from "@t3tools/plugin-api/feature-domain";
 import { FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
 import { readOnly } from "@t3tools/shared/nodeSqliteClient";
 import * as Cause from "effect/Cause";
-import * as Context from "effect/Context";
+import { ReportUsage } from "@t3tools/provider-core/server/textGenerationOperations";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as SqlClient from "effect/sql/SqlClient";
-
-/** Drivers report terminal usage before decoding the feature's output. */
-export const ReportUsage = Context.Reference<
-  (usage: TurnTokenUsage) => Effect.Effect<void, TextGenerationError>
->("t3/textGeneration/FeatureProviderDispatches/ReportUsage", {
-  defaultValue: () => () => Effect.void,
-});
 
 const UsageJson = Schema.fromJsonString(TurnTokenUsage);
 const encodeUsage = Schema.encodeEffect(UsageJson);

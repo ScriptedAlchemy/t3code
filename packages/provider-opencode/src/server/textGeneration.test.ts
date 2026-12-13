@@ -1,3 +1,5 @@
+import { ReportUsage } from "@t3tools/provider-core/server/textGenerationOperations";
+import type { TurnTokenUsage } from "@t3tools/contracts";
 import { ProviderInstanceId, settingsSecretLiteral, TextGenerationError } from "@t3tools/contracts";
 import { OpenCodeSettings } from "../settings.ts";
 import type { OpencodeClient } from "@opencode-ai/sdk/v2";
@@ -43,7 +45,17 @@ const runtimeMock = {
     promptResult: undefined as
       | {
           data?: {
-            info?: { error?: unknown; providerID?: string; modelID?: string; variant?: string };
+            info?: {
+              error?: unknown;
+              providerID?: string;
+              modelID?: string;
+              variant?: string;
+              sessionID?: string;
+              id?: string;
+              role?: string;
+              tokens?: unknown;
+              finish?: string;
+            };
             parts?: Array<unknown>;
           };
         }
@@ -293,11 +305,52 @@ it.layer(layerOpenCodeTextGenerationTest)("OpenCodeTextGeneration", (it) => {
             ],
           },
         };
-        const info = { providerID: "test", modelID: "provider/model", variant: "high" };
-        runtimeMock.state.promptResult = {
-          data: { info, parts: [{ type: "text", text: '{"count":2}' }] },
+        const tokens = { input: 10, output: 4, cache: { read: 3, write: 1 }, reasoning: 2 };
+        const info = {
+          providerID: "test",
+          modelID: "provider/model",
+          variant: "high",
+          id: "a",
+          sessionID: "http://127.0.0.1:4301/session",
+          role: "assistant",
+          tokens,
+          finish: "stop",
         };
-        expect(yield* textGeneration.generateFeature(input)).toEqual({ count: 2 });
+        const step = {
+          type: "step-finish",
+          id: "p",
+          sessionID: info.sessionID,
+          messageID: info.id,
+          tokens,
+        };
+        const reports: TurnTokenUsage[] = [];
+        runtimeMock.state.promptResult = {
+          data: {
+            info,
+            parts: [step, step, { ...step, id: "q" }, { type: "text", text: '{"count":2}' }],
+          },
+        };
+        expect(
+          yield* textGeneration.generateFeature(input).pipe(
+            Effect.provideService(ReportUsage, (usage) =>
+              Effect.sync(() => {
+                reports.push(usage);
+              }),
+            ),
+          ),
+        ).toEqual({ count: 2 });
+        expect(reports).toEqual([
+          {
+            usageScope: "main_agent",
+            usageStatus: "complete",
+            hasSubagents: false,
+            inputTokens: 28,
+            outputTokens: 12,
+            cachedInputTokens: 6,
+            cacheCreationTokens: 2,
+            reasoningTokens: 4,
+          },
+        ]);
         expect(runtimeMock.state.sessionInputs).toMatchObject([
           {
             permission: [{ permission: "*", pattern: "*", action: "deny" }],

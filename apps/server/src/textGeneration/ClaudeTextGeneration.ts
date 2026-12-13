@@ -43,7 +43,6 @@ import { readClaudeLaunchArgSettings } from "../orchestration-v2/Adapters/Claude
 import { normalizeClaudeTurnTokenUsage } from "../provider/ClaudeTurnTokenUsage.ts";
 import { resolveAttachmentPath } from "../attachmentStore.ts";
 import * as ServerConfig from "../config.ts";
-import { ReportUsage } from "./FeatureProviderDispatches.ts";
 
 const CLAUDE_TIMEOUT_MS = 180_000;
 // The caller owns replay and consent for a paid feature request. A dropped response
@@ -240,7 +239,7 @@ export const makeClaudeTextGeneration = Effect.fn("makeClaudeTextGeneration")(fu
   > {
     // A feature call fails rather than run with a saved session or MCP servers.
     const isolated = operation === "generateFeature";
-    const reportUsage = yield* ReportUsage;
+    const reportUsage = yield* TextGenerationOperations.ReportUsage;
     // One fixed folder: Claude Code keeps a ~/.claude/projects entry for every cwd it runs in.
     const titleDirectory = path.join(serverConfig.providerStatusCacheDir, "claude-title");
     const workingDirectory =
