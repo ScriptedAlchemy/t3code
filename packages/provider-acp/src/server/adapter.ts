@@ -1855,12 +1855,14 @@ function providerRequestKind(kind: string | "unknown"): ProviderRequestKind {
 
 function toolStatus(
   status: AcpToolCallState["status"],
-): "pending" | "running" | "waiting" | "completed" | "failed" {
+): "pending" | "running" | "waiting" | "completed" | "failed" | "interrupted" {
   switch (status) {
     case "completed":
       return "completed";
     case "failed":
       return "failed";
+    case "cancelled":
+      return "interrupted";
     case "pending":
       return "pending";
     case "requiresAction":
@@ -1870,7 +1872,7 @@ function toolStatus(
   }
 }
 
-type ProjectedToolStatus = ReturnType<typeof toolStatus> | "interrupted";
+type ProjectedToolStatus = ReturnType<typeof toolStatus>;
 
 /**
  * Some agents answer Stop's `session/cancel` by failing the tools and subagents
@@ -6528,17 +6530,12 @@ export const makeAcpAdapterV2 = Effect.fn("makeAcpAdapterV2")(function* (
             yield* rearmDeferredFinalize(context);
             return;
           }
-          // ACP's explicit compaction cancellation is a distinct terminal evidence state.
-          // Ordinary tool cancellation still follows Stop/failure interpretation below.
-          const compactionCancelled =
-            toolCall.toolCallId.startsWith("acp-compaction:") && toolCall.status === "cancelled";
-          const status = compactionCancelled
-            ? "interrupted"
-            : (stoppedStatus ??
-              (flavor.isCancelledToolCall === undefined
-                ? stoppedToolStatus(context, toolCall)
-                : undefined) ??
-              toolStatus(toolCall.status));
+          const status =
+            stoppedStatus ??
+            (flavor.isCancelledToolCall === undefined
+              ? stoppedToolStatus(context, toolCall)
+              : undefined) ??
+            toolStatus(toolCall.status);
           const now = yield* DateTime.now;
           const nativeItemId = `${context.nativeThreadId}:tool:${toolCall.toolCallId}`;
           if (!context.itemOrdinals.has(nativeItemId)) {
