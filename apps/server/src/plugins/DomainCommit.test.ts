@@ -1075,9 +1075,12 @@ describe("domain command transactions", () => {
           expect(denied.isError).toBe(true);
           expect(decisions).toBe(0);
           expect((yield* call({}, { ...caller, capabilities: new Set() })).isError).toBe(true);
-          expect(
-            (yield* call({}, { ...caller, client: { ...caller.client!, linked: true } })).isError,
-          ).toBe(true);
+          const linked = yield* call(
+            {},
+            { ...caller, client: { ...caller.client!, linked: true } },
+          ).pipe(Effect.flip);
+          expect(linked).toBeInstanceOf(McpSchema.InvalidParams);
+          expect(decisions).toBe(0);
           const first = yield* call({});
           expect(first.isError).not.toBe(true);
           expect(body(first)).toMatchObject({

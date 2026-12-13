@@ -6,6 +6,7 @@ import { defineFeatureOperation } from "./feature.ts";
 import {
   decodeFeaturePluginSelection,
   featureOperationCatalog,
+  FeatureToolDeclaration,
   type FeaturePluginRelease,
   toFeatureUiRelease,
   validateFeatureReleaseCompatibility,
@@ -67,6 +68,48 @@ const release: FeaturePluginRelease = {
 };
 
 describe("paired feature release admission", () => {
+  it("admits linked environments only for tools backed by a thread read operation", () => {
+    const tool = {
+      localId: "summary",
+      operationId: "summary",
+      access: "read",
+      title: "Read summary",
+      description: "Read the stored thread summary.",
+    } as const;
+    const decode = (
+      declaration: unknown,
+      operations: FeaturePluginRelease["operations"] = release.operations,
+    ) =>
+      decodeFeaturePluginSelection({
+        format: 1,
+        plugins: [
+          { enabled: true, release: { ...release, format: 4, operations, tools: [declaration] } },
+        ],
+      }).plugins[0]?.release.tools;
+    expect(decode(tool)).toEqual([tool]);
+    const linked = { ...tool, linkedEnvironments: true } as const;
+    expect(decode(linked)).toEqual([linked]);
+    expect(() => decode(linked, [{ ...operation, scope: "project" }])).toThrow(
+      "unavailable operation",
+    );
+    expect(() => decode({ ...linked, resultMedia: "preview-observation" })).toThrow();
+    expect(() => decode({ ...linked, linkedEnvironments: false })).toThrow();
+
+    const command = {
+      localId: "record",
+      title: "Record decision",
+      description: "Record a decision on the thread.",
+      access: "command",
+      effects: "data",
+      domainId: "decisions",
+      commandId: "record",
+      commandVersion: "1",
+    } as const;
+    const decodeTool = Schema.decodeUnknownSync(FeatureToolDeclaration);
+    expect(decodeTool(command)).toEqual(command);
+    expect(() => decodeTool({ ...command, linkedEnvironments: true })).toThrow();
+  });
+
   it("requires format 22 for canonical host evidence while retaining older manifests", () => {
     const evidenceRelease = {
       ...release,

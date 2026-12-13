@@ -53,6 +53,7 @@ on:
       - apps/server/scripts/plugin-policy-proof.ts
       - apps/server/scripts/seed-feature-scoring-smoke.ts
       - apps/server/src/mcp/**
+      - apps/server/src/peer/PeerForwarding*
       - apps/server/src/auth/RpcAuthorization*
       - apps/server/src/observability/RpcInstrumentation*
       - apps/server/src/ws.test.ts
@@ -458,6 +459,9 @@ jobs:
           src/secrets/SecretRequests.test.ts
           src/preview/BrowserCredentialTargets.test.ts
           src/mcp/toolkits/environment/handlers.test.ts
+          src/mcp/toolkits/features/linkedEnvironments.test.ts
+          src/mcp/toolkits/features/peerReads.test.ts
+          src/peer/PeerForwarding.test.ts
           src/mcp/toolkits/preview/handlers.test.ts
           src/mcp/toolkits/device/handlers.test.ts
           src/mcp/PreviewAutomationBroker.test.ts

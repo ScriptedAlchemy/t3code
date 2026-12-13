@@ -117,7 +117,16 @@ export interface FeatureToolBinding extends FeaturePluginIdentity {
   readonly isCurrent: () => boolean;
 }
 
+type FeaturePeerAccess =
+  | { readonly mode: "incoming" }
+  | {
+      readonly mode: "outgoing";
+      readonly projectId: PluginOperationScope["projectId"];
+      readonly reads: Required<Pick<FeatureInvocation["Service"], "listPeers" | "readPeer">>;
+    };
+
 interface FeatureToolInput {
+  readonly peer?: FeaturePeerAccess;
   readonly name: string;
   readonly environmentId: EnvironmentId;
   readonly threadId: ThreadId;
@@ -125,7 +134,7 @@ interface FeatureToolInput {
   readonly input: unknown;
 }
 
-interface FeatureCommandToolInput extends FeatureToolInput {
+interface FeatureCommandToolInput extends Omit<FeatureToolInput, "peer"> {
   readonly commandId: CommandId;
   readonly expectedRevision?: number;
 }
@@ -871,7 +880,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const invoke = Effect.fn("FeatureRuntime.invoke")(function* (
     input: PluginOperationInput,
     principal: FeaturePrincipal,
+    toolInput?: FeatureToolInput,
   ) {
+    const peer = toolInput?.peer;
     const requestId = isRequestId(input.requestId) ? input.requestId : "invalid-request";
     const failure = (code: PluginOperationError["code"], retryable = false) =>
       new PluginOperationError({ requestId, code, retryable });
@@ -938,7 +949,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
               )
             : encodePluginError(error.cause);
 
-    const execute = Effect.gen(function* () {
+    const resolveScope = Effect.gen(function* () {
       const requestScope = request.scope;
       if (requestScope.environmentId !== environmentId) return yield* failure("invalid-scope");
       const project = yield* projects
@@ -958,6 +969,24 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       ) {
         return yield* failure("invalid-scope");
       }
+      if (
+        peer &&
+        (!thread ||
+          thread.id !== toolInput?.threadId ||
+          thread.archivedAt !== null ||
+          project.value.archivedAt !== null ||
+          project.value.deletedAt !== null ||
+          (peer.mode === "outgoing" && peer.projectId !== projectId))
+      )
+        return yield* failure("invalid-scope");
+      return { project, projectId, thread };
+    });
+    const execute = Effect.gen(function* () {
+      const { project, projectId, thread } = yield* resolveScope;
+      const admitted = () =>
+        !closed &&
+        activations.get(request.pluginId) === activation &&
+        principal.scopes.includes(AuthOrchestrationReadScope);
       const decoded = yield* operation
         .decode(request.input)
         .pipe(Effect.mapError(() => failure("invalid-input")));
@@ -979,12 +1008,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             invocationLive = false;
           }),
         );
+        const current = () => invocationLive && admitted();
         if (thread === null) {
-          const current = () =>
-            invocationLive &&
-            !closed &&
-            activations.get(request.pluginId) === activation &&
-            principal.scopes.includes(AuthOrchestrationReadScope);
           const query = activation.queryWorker;
           const unavailable = () => new FeatureServiceError({ reason: "unavailable" });
           const verifyRoot = Effect.gen(function* () {
@@ -1043,6 +1068,27 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           environmentId,
           projectId,
           threadId: thread.id,
+        });
+        const lifetime = yield* Effect.scope;
+        const withinInvocation = Effect.fn("FeatureInvocation.withinInvocation")(function* <A>(
+          read: Effect.Effect<A, FeatureDomainReadError>,
+        ) {
+          const invocation = yield* Effect.serviceOption(FeatureInvocation);
+          const unavailable = new FeatureDomainReadError({ reason: "unavailable" });
+          if (!invocationLive || Option.isNone(invocation) || invocation.value.scope !== scope)
+            return yield* unavailable;
+          const verify = resolveScope.pipe(
+            Effect.mapError(() => unavailable),
+            Effect.filterOrFail(current, () => unavailable),
+          );
+          yield* verify;
+          const result = yield* Effect.acquireUseRelease(
+            Effect.forkIn(read, lifetime),
+            Fiber.join,
+            Fiber.interrupt,
+          );
+          yield* verify;
+          return result;
         });
         const readThreadContext = Effect.succeed(
           Object.freeze({
@@ -1115,23 +1161,15 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
                 ),
               }),
           ),
-          Effect.provideService(
-            FeatureEvidence,
-            activation.evidence(
-              scope,
-              Effect.sync(
-                () =>
-                  invocationLive &&
-                  !closed &&
-                  activations.get(request.pluginId) === activation &&
-                  principal.scopes.includes(AuthOrchestrationReadScope),
-              ),
-            ),
-          ),
+          Effect.provideService(FeatureEvidence, activation.evidence(scope, Effect.sync(current))),
           Effect.provideService(FeatureInvocation, {
             scope,
             principal: Object.freeze({ sessionId: principal.sessionId }),
             readThreadContext,
+            ...(peer?.mode === "outgoing" && {
+              listPeers: () => withinInvocation(peer.reads.listPeers()),
+              readPeer: (target) => withinInvocation(peer.reads.readPeer(target)),
+            }),
             queryProjectWorker: Effect.fn("FeatureInvocation.queryProjectWorker")(function* (
               workerId: string,
               resourceId: string,
@@ -1179,6 +1217,9 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             ...invocation,
             scope: Object.freeze({ type: "thread", ...scope }),
           }),
+          Effect.updateContext((ambient: Context.Context<Scope.Scope>) =>
+            toolInput ? Context.pick(Scope.Scope)(ambient) : ambient,
+          ),
         );
       });
       const value = yield* runHandler;
@@ -1186,6 +1227,10 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         Effect.flatMap(decodeJson),
         Effect.mapError(() => failure("internal")),
       );
+      if (peer) {
+        yield* resolveScope;
+        if (!admitted()) return yield* failure("unavailable");
+      }
       return { requestId: request.requestId, value: encoded };
     }).pipe(
       Effect.scoped,
@@ -1290,6 +1335,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     const tool = tools.find((entry) => entry.name === input.name);
     if (tool === undefined || !tool.isCurrent()) return yield* failure("unavailable");
     if (tool.declaration.access !== "read") return yield* failure("forbidden");
+    if (input.peer?.mode === "incoming" && tool.declaration.linkedEnvironments !== true)
+      return yield* failure("forbidden");
     const thread = yield* threads
       .findThread(input.threadId)
       .pipe(Effect.mapError(() => failure("internal")));
@@ -1309,6 +1356,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         input: value,
       },
       principal,
+      input,
     );
     if (tool.declaration.resultMedia !== "preview-observation") return result;
     if (previews === undefined) return yield* failure("unavailable");

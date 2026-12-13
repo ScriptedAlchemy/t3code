@@ -69,6 +69,16 @@ export class FeatureInvocation extends Context.Service<
   {
     readonly scope: PluginOperationScope;
     readonly principal: { readonly sessionId: string };
+    readonly listPeers?: () => Effect.Effect<
+      ReadonlyArray<{ readonly environmentId: string; readonly label: string }>,
+      FeatureDomainReadError
+    >;
+    readonly readPeer?: (request: {
+      readonly environmentId: string;
+      readonly threadId: string;
+      readonly toolId: string;
+      readonly input: typeof PluginOperationJson.Type;
+    }) => Effect.Effect<typeof PluginOperationJson.Type, FeatureDomainReadError>;
     /** Runs a read on this activation's project worker, in the admitted thread's checkout. */
     readonly queryProjectWorker?: (
       workerId: string,
