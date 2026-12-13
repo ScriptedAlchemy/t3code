@@ -19,7 +19,7 @@ vi.mock("node:fs", { spy: true });
 const expected = { text: "Keep this original native draft.", context: null };
 const key = "environment:retained-thread";
 
-const fixture = Effect.fn("persistedDraft.fixture")(function* () {
+const fixture = Effect.fn("persistedDraft.fixture")(function* (missNotifications = false) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-persisted-draft-" });
@@ -31,6 +31,7 @@ const fixture = Effect.fn("persistedDraft.fixture")(function* () {
     Effect.sync(() =>
       vi.mocked(NodeFS.watch).mockImplementation((...args) => {
         const watcher = watch(...args);
+        if (missNotifications) watcher.removeAllListeners("change");
         const observation = { watcher, closed: false };
         const close = watcher.close.bind(watcher);
         watcher.close = () => {
@@ -79,6 +80,21 @@ it.layer(NodeServices.layer)("native draft persistence", (it) => {
       expect(state.watches).toHaveLength(1);
       expect(state.watches[0]!.closed).toBe(false);
       yield* state.publish();
+      yield* Fiber.join(waiting);
+      expect(state.watches[0]!.closed).toBe(true);
+    }),
+  );
+
+  it.effect("observes an atomic replacement even when no watch notifications arrive", () =>
+    Effect.gen(function* () {
+      const state = yield* fixture(true);
+      yield* state.publish({ text: "Previous draft." });
+      const waiting = yield* waitPersistedDraft(state.directory, key, expected).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      expect(waiting.pollUnsafe()).toBeUndefined();
+      yield* state.publish();
+      yield* TestClock.adjust("15 seconds");
       yield* Fiber.join(waiting);
       expect(state.watches[0]!.closed).toBe(true);
     }),

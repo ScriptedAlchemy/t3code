@@ -210,19 +210,29 @@ export interface DeviceOptions {
 
 export function makeDevice(options: DeviceOptions) {
   const runOnce = (args: ReadonlyArray<string>, timeoutMs = 90_000) =>
-    Effect.try({
-      try: () =>
-        NodeChildProcess.execFileSync(options.agentDevice, [...args, ...options.targetArgs], {
-          encoding: "utf8",
-          timeout: timeoutMs,
-          stdio: ["ignore", "pipe", "pipe"],
+    Effect.tryPromise({
+      // Keep the harness event loop free for fixture RPC heartbeats while XCTest runs.
+      try: (signal) =>
+        new Promise<string>((resolve, reject) => {
+          const child = NodeChildProcess.execFile(
+            options.agentDevice,
+            [...args, ...options.targetArgs],
+            { encoding: "utf8", timeout: timeoutMs, signal },
+            (error, stdout, stderr) =>
+              error ? reject(Object.assign(error, { stdout, stderr })) : resolve(stdout),
+          );
+          child.stdin?.end();
         }),
       catch: (cause) => {
         // The thrown message starts with the full command line; the reason is in its output.
-        const output = cause as { readonly stdout?: string; readonly stderr?: string };
+        const output = cause as NodeChildProcess.ExecFileException & {
+          readonly stdout?: string;
+          readonly stderr?: string;
+        };
+        const timedOut = output.killed && output.signal === "SIGTERM";
         const reason = `${output.stderr ?? ""}${output.stdout ?? ""}`.trim() || String(cause);
         return new DeviceError({
-          message: `agent-device ${args.join(" ")} failed: ${reason.slice(-400)}`,
+          message: `agent-device ${args.join(" ")} failed: ${reason.slice(-400)}${timedOut ? " ETIMEDOUT" : ""}`,
         });
       },
     }).pipe(Effect.withSpan("device.agentDevice", { attributes: { command: args[0] } }));
