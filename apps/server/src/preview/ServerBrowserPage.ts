@@ -1138,13 +1138,9 @@ export const select = async (
   const locator = targetLocator(page, input)!;
   const timeout = input.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const options = await locator.evaluate(
-    (candidate) =>
-      (candidate as unknown as { tagName: string }).tagName === "SELECT"
-        ? Array.from(
-            (candidate as unknown as { options: ArrayLike<{ value: string; label: string }> })
-              .options,
-            ({ value, label }) => ({ value, label }),
-          )
+    (candidate: { tagName: string; options: ArrayLike<{ value: string; label: string }> }) =>
+      candidate.tagName === "SELECT"
+        ? Array.from(candidate.options, ({ value, label }) => ({ value, label }))
         : null,
     undefined,
     { timeout },
@@ -1217,8 +1213,7 @@ export const scroll = async (page: Page, input: PreviewAutomationScrollInput) =>
     return;
   }
   await locator.evaluate(
-    (element, [x, y]) =>
-      (element as unknown as { scrollBy: (x: number, y: number) => void }).scrollBy(x, y),
+    (element: { scrollBy: (x: number, y: number) => void }, [x, y]) => element.scrollBy(x, y),
     delta,
   );
 };
