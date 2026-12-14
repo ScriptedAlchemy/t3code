@@ -152,4 +152,14 @@ it("resolves renamed-file base anchors to the previous path on the left side", (
     side: "left",
     line: 7,
   });
+  const fileOnly = architectureAnchors(renamed.replace('"startLine": 7, ', "")).anchors.find(
+    (anchor) => anchor.path === "src/legacy-mailer.ts",
+  );
+  expect(fileOnly).toEqual({
+    label: "Inline mailer",
+    path: "src/legacy-mailer.ts",
+    pathSide: "left",
+  });
+  expect(anchorPathSide(fileOnly!)).toBe("left");
+  expect(reviewAnchorPosition(fileOnly!, anchorTrust(doc, headSha, baseSha))).toBeUndefined();
 });

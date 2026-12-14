@@ -1,9 +1,11 @@
 import type { PullRequestCodeViewPlugin } from "@t3tools/pr-review-plugin-api";
 export type {
+  PullRequestCodePathOptions,
   PullRequestCodePosition,
   PullRequestCodeRevealResult,
   PullRequestCodeViewProps,
   PullRequestRevisionFile,
+  PullRequestFeatureContext,
 } from "@t3tools/pr-review-plugin-api";
 import {
   Component,

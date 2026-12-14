@@ -11,6 +11,31 @@
   overflow: hidden;
 }
 
+.workspaceNav {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0.6rem 1rem;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.75rem;
+}
+
+.workspaceNav [role="tab"] {
+  border-color: transparent;
+}
+
+.workspaceNav [role="tab"][aria-selected="true"] {
+  border-color: var(--border);
+  background: var(--muted);
+}
+
+.workspaceNav button:focus-visible {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
+
 .panel {
   display: grid;
   grid-template-columns: minmax(0, 1fr);

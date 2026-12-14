@@ -41,11 +41,12 @@ import * as Exit from "effect/Exit";
 import * as Option from "effect/Option";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { AsyncResult } from "effect/reactivity";
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { useInsertionEffect, useLayoutEffect, useState, type ReactNode } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { environmentSession, useEnvironmentScope } from "../state/session";
+import { useEnvironmentScope } from "../state/session";
+import { serverEnvironment } from "../state/server";
 import { createFeatureClientLifetime } from "./featureClientLifetime";
 import { createHostThreadPolicyClient } from "./hostThreadPolicyClient";
 
@@ -136,6 +137,7 @@ function createHostFeatureClient(
       ),
   });
   const availability: FeatureClient["availability"] = (identity, operation, scope) => {
+    if (!lifetime.isActive()) return { available: false, code: "unavailable" };
     if (!ownsScope(scope)) return { available: false, code: "invalid-scope" };
     if (session === null) return { available: false, code: "unavailable" };
     if (!canRead) return { available: false, code: "forbidden" };
@@ -186,6 +188,7 @@ function createHostFeatureClient(
     definition,
     scope,
   ) => {
+    if (!lifetime.isActive()) return { available: false, code: "unavailable" };
     if (!ownsScope(scope)) return { available: false, code: "invalid-scope" };
     if (session === null) return { available: false, code: "unavailable" };
     if (!canOperate) return { available: false, code: "forbidden" };
@@ -248,6 +251,7 @@ function createHostFeatureClient(
     subscription,
     scope,
   ) => {
+    if (!lifetime.isActive()) return { available: false, code: "unavailable" };
     if (!ownsScope(scope)) return { available: false, code: "invalid-scope" };
     if (!canRead) return { available: false, code: "forbidden" };
     if (session === null) return { available: false, code: "unavailable" };
@@ -297,27 +301,86 @@ function createHostFeatureClient(
   };
 }
 
-export function HostFeatureClientProvider(props: {
-  readonly snapshot: ComposerSnapshot;
-  readonly children?: ReactNode;
-}) {
-  const [lifetime] = useState(createFeatureClientLifetime);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns invocation admission and cancellation across surface disposal and Strict Mode reconnects
-  useLayoutEffect(() => {
-    lifetime.resume();
-    return lifetime.dispose;
-  }, [lifetime]);
-  const { environmentId: ownerEnvironmentId, projectId, threadId } = props.snapshot;
+function useHostFeatureConnection(ownerEnvironmentId: string) {
   const environmentId = EnvironmentId.make(ownerEnvironmentId);
   const connection = useAtomValue(
     environmentConnectionAtom(connectionAtomRuntime, environmentId),
     (value) => AsyncResult.getOrElse(value, () => null),
   );
-  const config = useAtomValue(environmentSession.initialConfigValueAtom(environmentId));
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canOperate = useAtomValue(featureCommandTransport.permissionAtom(environmentId));
   const session = connection?.[0].phase === "connected" ? Option.getOrNull(connection[1]) : null;
-  const owner = { environmentId: ownerEnvironmentId, projectId, threadId };
-  const client = createHostFeatureClient(owner, session, config, canRead, canOperate, lifetime);
-  return <FeatureClientProvider client={client}>{props.children}</FeatureClientProvider>;
+  return { session, config, canRead, canOperate };
+}
+
+export function useHostFeatureReadOperations(scope: FeatureScope) {
+  const { session, config, canRead } = useHostFeatureConnection(scope.environmentId);
+  if (session === null || !canRead) return [];
+  return (config?.featurePlugins ?? []).flatMap((plugin) => {
+    if (plugin.hostApiVersion !== "1") return [];
+    const identity = {
+      pluginId: plugin.pluginId,
+      releaseId: plugin.releaseId,
+      hostApiVersion: "1" as const,
+    };
+    return plugin.operations
+      .filter(
+        (operation) =>
+          operation.access === "read" &&
+          resolveFeatureOperation(config, identity, operation, scope).available,
+      )
+      .map((operation) => ({ ...identity, ...operation }));
+  });
+}
+
+export function HostFeatureClientProvider(props: {
+  readonly snapshot: Pick<ComposerSnapshot, "environmentId" | "projectId" | "threadId">;
+  readonly readOnly?: boolean;
+  readonly children?: ReactNode;
+}) {
+  const { environmentId: ownerEnvironmentId, projectId, threadId } = props.snapshot;
+  const connection = useHostFeatureConnection(ownerEnvironmentId);
+  const { session, config, canRead } = connection;
+  const canOperate = !props.readOnly && connection.canOperate;
+  const createBinding = () => {
+    const lifetime = createFeatureClientLifetime();
+    const owner = { environmentId: ownerEnvironmentId, projectId, threadId };
+    return {
+      ownerEnvironmentId,
+      projectId,
+      threadId,
+      session,
+      config,
+      canRead,
+      canOperate,
+      lifetime,
+      featureClient: createHostFeatureClient(owner, session, config, canRead, canOperate, lifetime),
+    };
+  };
+  const [binding, setBinding] = useState(createBinding);
+  // Provider refreshes do not change feature authority or cancel an active read.
+  if (
+    binding.ownerEnvironmentId !== ownerEnvironmentId ||
+    binding.projectId !== projectId ||
+    binding.threadId !== threadId ||
+    binding.session !== session ||
+    binding.config?.environment.environmentId !== config?.environment.environmentId ||
+    binding.config?.featurePlugins !== config?.featurePlugins ||
+    binding.canRead !== canRead ||
+    binding.canOperate !== canOperate
+  ) {
+    setBinding(createBinding());
+  }
+  const { lifetime } = binding;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revokes retained clients before replacement consumers run layout effects
+  useInsertionEffect(() => lifetime.dispose, [lifetime]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- owns invocation admission and cancellation across surface disposal and Strict Mode reconnects
+  useLayoutEffect(() => {
+    lifetime.resume();
+    return lifetime.dispose;
+  }, [lifetime]);
+  return (
+    <FeatureClientProvider client={binding.featureClient}>{props.children}</FeatureClientProvider>
+  );
 }

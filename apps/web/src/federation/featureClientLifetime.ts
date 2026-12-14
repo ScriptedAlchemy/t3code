@@ -2,6 +2,7 @@ export function createFeatureClientLifetime() {
   let active = true;
   const requests = new Set<AbortController>();
   return {
+    isActive: () => active,
     resume: () => {
       active = true;
     },
