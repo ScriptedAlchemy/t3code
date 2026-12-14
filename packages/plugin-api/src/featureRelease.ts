@@ -111,9 +111,8 @@ export function validateDistributionThreadPolicy(selection: FeaturePluginSelecti
   const defaultPolicy = selection.defaultThreadPolicySelection;
   if (defaultPolicy === undefined) return;
 
-  const builtin = BUILTIN_CHAT_POLICY_BINDING;
-  if (defaultPolicy.kind.pluginId === builtin.kind.pluginId) {
-    if (!equivalentThreadPolicySelection(defaultPolicy, builtin))
+  if (defaultPolicy.kind.pluginId === BUILTIN_CHAT_POLICY_BINDING.kind.pluginId) {
+    if (!equivalentThreadPolicySelection(defaultPolicy, BUILTIN_CHAT_POLICY_BINDING))
       throw new Error("The distribution's built-in thread policy is incompatible.");
     return;
   }
