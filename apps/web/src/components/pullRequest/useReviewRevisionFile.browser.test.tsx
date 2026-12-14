@@ -53,7 +53,7 @@ describe("useReviewRevisionFile", () => {
     runAtomCommand.mockImplementation(async () => AsyncResult.success(results.shift()));
     await using _screen = await render(
       <Harness revision={commit} supported onRead={(read) => reads.push(read)} />,
-      { router: false }, // a bare hook host; no routes are involved
+      { router: false },
     );
     const read = reads.at(-1)!;
 
@@ -80,7 +80,7 @@ describe("useReviewRevisionFile", () => {
     const reads: Read[] = [];
     await using screen = await render(
       <Harness revision={commit} supported={false} onRead={(read) => reads.push(read)} />,
-      { router: false }, // a bare hook host; no routes are involved
+      { router: false },
     );
     await expect(reads.at(-1)!("src/answer.ts")).resolves.toEqual({ status: "unavailable" });
 
@@ -121,7 +121,7 @@ describe("useReviewRevisionFile", () => {
     });
     await using _screen = await render(
       <Harness revision={commit} supported onRead={(read) => reads.push(read)} />,
-      { router: false }, // a bare hook host; no routes are involved
+      { router: false },
     );
     const read = reads.at(-1)!;
 
@@ -159,7 +159,7 @@ describe("useReviewRevisionFile", () => {
         <StrictMode>
           <Harness revision={commit} supported onRead={(read) => reads.push(read)} />
         </StrictMode>,
-        { router: false }, // a bare hook host; no routes are involved
+        { router: false },
       ),
     );
     const retained = reads.at(-1)!;
