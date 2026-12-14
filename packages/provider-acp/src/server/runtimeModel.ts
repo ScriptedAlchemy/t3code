@@ -964,7 +964,6 @@ function parseTypedToolCallState(
   event: AcpToolCallUpdate,
   options?: {
     readonly fallbackStatus?: "pending" | "inProgress" | "completed" | "failed";
-    readonly preserveCancelled?: boolean;
   },
 ): AcpToolCallState | undefined {
   return makeToolCallState(
