@@ -458,14 +458,13 @@ function WorkEntryLogRow(props: WorkEntryRowProps) {
     return observeResize(label, measure);
   }, [labelOnly, expanded, previewText]);
   const wrapLabel = expanded && labelOnly;
-  const failureItem = workEntry.projectedItem?.item;
-  if (failureItem?.type === "system_notice" && failureItem.policyApproval !== undefined) {
+  if (item?.type === "system_notice" && item.policyApproval !== undefined) {
     return (
       <ThreadPolicyApprovalCard
-        key={`${ctx.activeThreadEnvironmentId}:${failureItem.policyApproval.id}`}
+        key={`${ctx.activeThreadEnvironmentId}:${item.policyApproval.id}`}
         environmentId={ctx.activeThreadEnvironmentId}
         threadId={threadRef?.threadId ?? null}
-        approval={failureItem.policyApproval}
+        approval={item.policyApproval}
         local={workEntry.projectedItem?.visibility === "local"}
       />
     );
