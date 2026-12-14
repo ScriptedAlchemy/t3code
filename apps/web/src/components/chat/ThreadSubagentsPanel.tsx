@@ -155,6 +155,7 @@ function focusOpenedPanelThread(parentRef: ScopedThreadRef, childThreadId: Threa
 
 function RowActionButton(props: {
   readonly label: string;
+  readonly operatorThreadId?: ThreadId;
   readonly tooltip?: ReactNode;
   readonly disabled?: boolean;
   readonly onClick: () => void;
@@ -165,6 +166,8 @@ function RowActionButton(props: {
       render={
         <Button
           data-subagent-action=""
+          data-operator-activity={props.operatorThreadId ? "subagent" : undefined}
+          data-operator-thread-id={props.operatorThreadId}
           variant="ghost"
           size="icon-micro"
           aria-label={props.label}
@@ -410,7 +413,14 @@ function RemoteSubagentRow(props: {
           ) : null
         }
         updatedAt={!row.active && row.updatedAt ? DateTime.formatIso(row.updatedAt) : null}
-        triggerProps={opener ? trigger(opener.open, { panel: opener.mode === "linked" }) : null}
+        triggerProps={
+          opener
+            ? {
+                ...trigger(opener.open, { panel: opener.mode === "linked" }),
+                "data-operator-activity": "subagent",
+              }
+            : null
+        }
         tooltip={
           <TooltipPopup side="left">
             <span className="block font-medium">{title}</span>
@@ -508,7 +518,13 @@ function SubagentRowItem(props: {
       ? stopTarget.input.subagentId
       : (childThreadId ?? subagent?.id ?? row.key);
   const openTrigger = (id: ThreadId | null) =>
-    id !== null ? trigger((intent) => ctx.openSideThread(id, intent)) : null;
+    id !== null
+      ? {
+          ...trigger((intent) => ctx.openSideThread(id, intent)),
+          "data-operator-activity": "subagent",
+          "data-operator-thread-id": id,
+        }
+      : null;
   const openDot = (id: ThreadId | null) =>
     id !== null && ctx.openSurfaceIds.has(`thread:${id}`) ? (
       <span className="size-1.5 shrink-0 rounded-full bg-primary/70" />
@@ -754,6 +770,7 @@ function SubagentRowItem(props: {
               {childThreadId !== null ? (
                 <RowActionButton
                   label={gt`Open in main view`}
+                  operatorThreadId={childThreadId}
                   onClick={() => ctx.openInMain(childThreadId)}
                 >
                   <ArrowUpRightIcon aria-hidden className="size-3.5" />

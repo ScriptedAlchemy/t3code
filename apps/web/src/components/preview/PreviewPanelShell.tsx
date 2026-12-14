@@ -1,3 +1,4 @@
+import type { ProjectId } from "@t3tools/contracts";
 import { useGT } from "gt-react";
 import {
   type CSSProperties,
@@ -22,6 +23,8 @@ export type PreviewPanelMode = "inline" | "sheet" | "sidebar" | "embedded";
 
 interface PreviewPanelShellProps {
   workspaceArea?: boolean;
+  operatorOwnerThreadKey?: string | null | undefined;
+  operatorOwnerProjectId?: ProjectId | undefined;
   workspaceFocusKey?: string;
   workspaceLabel?: string;
   mode: PreviewPanelMode;
@@ -184,6 +187,8 @@ function PreviewPanelShellFrame(
       }}
       {...(props.workspaceArea ? panelArea : {})}
       data-workspace-focus-key={props.workspaceFocusKey}
+      data-operator-owner-thread-key={props.operatorOwnerThreadKey ?? undefined}
+      data-operator-owner-project-id={props.operatorOwnerProjectId}
       data-workspace-unavailable={collapsible && !open ? "true" : undefined}
       onMouseDown={props.onMouseDown}
       onMouseUp={props.onMouseUp}

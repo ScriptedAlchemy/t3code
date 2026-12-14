@@ -2037,7 +2037,7 @@ it("shows T3 Code's push hooks approval as its own question and another server's
     "pnpm run checks",
   ]);
   await own.getByRole("button", { name: "Approve", exact: true }).click();
-  expect(onRespondToApproval).toHaveBeenLastCalledWith(ownRequest, "accept");
+  expect(onRespondToApproval).toHaveBeenLastCalledWith(ownRequest, "accept", true);
 
   // Any other server keeps the whole message in code style and its name beneath.
   const other = screen.getByRole("group", { name: "App access approval" });
@@ -2047,7 +2047,7 @@ it("shows T3 Code's push hooks approval as its own question and another server's
   await expect.element(other.getByText("t3-code", { exact: true })).toBeVisible();
   expect(other.element().querySelector('[data-approval-detail="push-hooks"]')).toBeNull();
   await other.getByRole("button", { name: "Decline", exact: true }).click();
-  expect(onRespondToApproval).toHaveBeenLastCalledWith(otherRequest, "decline");
+  expect(onRespondToApproval).toHaveBeenLastCalledWith(otherRequest, "decline", true);
 });
 
 it("keeps concurrent approvals actionable outside collapsed work and restores settled rows", async () => {
@@ -2184,15 +2184,15 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
   await click(screen.buttons("More approval options")[1]!);
   await expect.element(page.getByRole("menuitem", { name: "Always allow Safari" })).toBeVisible();
   await page.getByRole("menuitem", { name: "Always allow Safari" }).click();
-  expect(onRespondToApproval).toHaveBeenLastCalledWith(appRequest, "acceptAlways");
+  expect(onRespondToApproval).toHaveBeenLastCalledWith(appRequest, "acceptAlways", true);
   await click(screen.buttons("More approval options")[0]!);
   await expect.element(page.getByRole("menuitem", { name: "Cancel", exact: true })).toBeVisible();
   await page.getByRole("menuitem", { name: "Always allow this session" }).click();
-  expect(onRespondToApproval).toHaveBeenLastCalledWith(commandRequest, "acceptForSession");
+  expect(onRespondToApproval).toHaveBeenLastCalledWith(commandRequest, "acceptForSession", true);
   await click(screen.button("Decline"));
-  expect(onRespondToApproval).toHaveBeenLastCalledWith(commandRequest, "decline");
+  expect(onRespondToApproval).toHaveBeenLastCalledWith(commandRequest, "decline", false);
   await click(screen.button("Allow once"));
-  expect(onRespondToApproval).toHaveBeenLastCalledWith(appRequest, "accept");
+  expect(onRespondToApproval).toHaveBeenLastCalledWith(appRequest, "accept", false);
   for (const timelineEntries of [entries(), []]) {
     await screen.rerender(
       ui({ timelineEntries, heldApprovalRequestIds: new Set([commandRequest]) }),
@@ -2211,9 +2211,9 @@ it("keeps concurrent approvals actionable outside collapsed work and restores se
   await screen.rerender(ui({ timelineEntries: [], isWorking: false }));
   await expect.element(screen.getByRole("group", { name: "Command approval" })).toBeVisible();
   await click(screen.button("Approve"));
-  expect(onRespondToApproval).toHaveBeenLastCalledWith(commandRequest, "accept");
+  expect(onRespondToApproval).toHaveBeenLastCalledWith(commandRequest, "accept", false);
   await click(screen.button("Deny"));
-  expect(onRespondToApproval).toHaveBeenLastCalledWith(appRequest, "decline");
+  expect(onRespondToApproval).toHaveBeenLastCalledWith(appRequest, "decline", false);
   await screen.rerender(
     ui({
       timelineEntries: [],

@@ -1,6 +1,15 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { ORCHESTRATION_V2_WS_METHODS, ThreadId, WS_METHODS } from "@t3tools/contracts";
+import {
+  NodeId,
+  ORCHESTRATION_V2_WS_METHODS,
+  ProviderSessionId,
+  RuntimeRequestId,
+  ThreadId,
+  WS_METHODS,
+  type OrchestrationV2Command,
+  type OrchestrationV2RuntimeRequest,
+} from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
@@ -64,6 +73,18 @@ function acceptAttachmentUploads(): Disposable {
 
 // One input event, where typing a key at a time takes seconds on a loaded CI runner.
 const insertText = (text: string) => cdp().send("Input.insertText", { text });
+
+function observeOperatorActions() {
+  const events: CustomEvent[] = [];
+  const listener = (event: Event) => {
+    if (event instanceof CustomEvent) events.push(event);
+  };
+  document.addEventListener("t3:operator-action", listener);
+  return {
+    events,
+    [Symbol.dispose]: () => document.removeEventListener("t3:operator-action", listener),
+  };
+}
 
 /** Holds every call to `method` until `release`, then ends it with `end`, until disposed. */
 class LaunchRefused extends Schema.TaggedError<LaunchRefused>()("LaunchRefused", {}) {}
@@ -440,7 +461,8 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   const thread = threadWithHistory("rejected-send", 1);
   using _environment = installFakeEnvironment([thread], {
     acceptCommands: true,
-    holdCommand: (command) => command.type === "message.dispatch",
+    holdCommand: (command) =>
+      command.type === "message.dispatch" && command.text === "Failed prompt",
   });
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -457,12 +479,18 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   await expect.element(page.getByText(`Answer 0 for ${thread.id}.`)).toBeVisible();
 
   const editor = page.getByTestId("composer-editor");
+  const column = editor.element().closest<HTMLElement>("[data-chat-column][data-chat-thread-key]")!;
+  const decoy = column.cloneNode() as HTMLElement;
+  column.before(decoy);
+  using _decoy = { [Symbol.dispose]: () => decoy.remove() };
+  using operatorActions = observeOperatorActions();
   await userEvent.click(editor);
   await userEvent.keyboard("Failed prompt{Enter}");
   await vi.waitFor(() =>
     expect(dispatchedCommands().map((command) => command.type)).toContain("message.dispatch"),
   );
   await expect.element(page.getByText("Failed prompt")).toBeVisible();
+  expect(operatorActions.events).toEqual([]);
   await userEvent.keyboard("Next draft");
 
   await rejectPendingCommand("Attachment 'sample.png' cannot be sent.");
@@ -470,6 +498,108 @@ it("a rejected send leaves the timeline when a new draft was typed meanwhile", a
   await expect.element(page.getByText("Attachment 'sample.png' cannot be sent.")).toBeVisible();
   await expect.element(page.getByText("Failed prompt")).not.toBeInTheDocument();
   expect(editor.element().textContent).toContain("Next draft");
+  expect(operatorActions.events).toEqual([]);
+
+  await userEvent.keyboard("{Enter}");
+  await vi.waitFor(() => expect(operatorActions.events).toHaveLength(1));
+  expect(operatorActions.events[0]?.target).toBe(column);
+  expect(operatorActions.events[0]?.detail).toEqual({ kind: "sent" });
+});
+
+it("reports an explicit positive approval only after the response succeeds", async () => {
+  const history = threadWithHistory("operator-approval", 1);
+  const request = {
+    id: RuntimeRequestId.make("operator-approval-request"),
+    nodeId: NodeId.make("operator-approval-node"),
+    providerTurnId: null,
+    nativeRequestRef: null,
+    kind: "command",
+    status: "pending",
+    responseCapability: {
+      type: "live",
+      providerSessionId: ProviderSessionId.make("operator-approval-session"),
+    },
+    createdAt: history.items[0]!.updatedAt,
+    resolvedAt: null,
+  } satisfies OrchestrationV2RuntimeRequest;
+  const thread = { ...history, runtimeRequests: [request] };
+  using _environment = installFakeEnvironment([thread], {
+    acceptCommands: true,
+    holdCommand: (command) =>
+      command.type === "runtime-request.respond" && command.decision === "accept",
+  });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const router = getRouter(
+    createMemoryHistory({ initialEntries: [`/${ENVIRONMENT_ID}/${thread.id}`] }),
+  );
+  await router.load();
+  await using _app = await render(<AppRoot router={router} />, {
+    // AppRoot brings its own router.
+    router: false,
+  });
+  const approve = page.getByRole("button", { name: "Approve", exact: true });
+  await expect.element(approve).toBeEnabled();
+  const column = approve.element().closest("[data-chat-column][data-chat-thread-key]");
+  expect(column).not.toBeNull();
+  using operatorActions = observeOperatorActions();
+
+  await approve.click();
+  await expect.element(approve).toBeDisabled();
+  expect(operatorActions.events).toEqual([]);
+  await rejectPendingCommand("Approval connection failed.");
+  await expect.element(page.getByText("Approval connection failed.")).toBeVisible();
+  await expect.element(approve).toBeEnabled();
+  expect(operatorActions.events).toEqual([]);
+
+  await page.getByRole("button", { name: "Decline", exact: true }).click();
+  expect(dispatchedCommands()).toContainEqual(
+    expect.objectContaining({ type: "runtime-request.respond", decision: "decline" }),
+  );
+  await expect.element(approve).toBeEnabled();
+  expect(operatorActions.events).toEqual([]);
+
+  const reply = Promise.withResolvers<{ sequence: number }>();
+  using _respond = answerRpc(
+    ORCHESTRATION_V2_WS_METHODS.dispatchCommand,
+    (command: OrchestrationV2Command) =>
+      command.type === "runtime-request.respond" && command.decision === "accept"
+        ? Effect.promise(() => reply.promise)
+        : Effect.succeed({ sequence: 2 }),
+  );
+  await approve.click();
+  await expect.element(approve).toBeDisabled();
+  expect(operatorActions.events).toEqual([]);
+  reply.resolve({ sequence: 2 });
+  await vi.waitFor(() => expect(operatorActions.events).toHaveLength(1));
+  expect(operatorActions.events[0]?.target).toBe(column);
+  expect(operatorActions.events[0]?.detail).toEqual({ kind: "approved" });
+
+  await expect.element(approve).toBeEnabled();
+  const syntheticReply = Promise.withResolvers<{ sequence: number }>();
+  using _synthetic = answerRpc(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, () =>
+    Effect.promise(() => syntheticReply.promise),
+  );
+  (approve.element() as HTMLButtonElement).click();
+  await expect.element(approve).toBeDisabled();
+  syntheticReply.resolve({ sequence: 3 });
+  await expect.element(approve).toBeEnabled();
+  expect(operatorActions.events).toHaveLength(1);
+
+  const hiddenReply = Promise.withResolvers<{ sequence: number }>();
+  using _hidden = answerRpc(ORCHESTRATION_V2_WS_METHODS.dispatchCommand, () =>
+    Effect.promise(() => hiddenReply.promise),
+  );
+  const approvalButton = approve.element() as HTMLButtonElement;
+  await approve.click();
+  await expect.element(approve).toBeDisabled();
+  column?.setAttribute("inert", "");
+  hiddenReply.resolve({ sequence: 4 });
+  await vi.waitFor(() => expect(approvalButton.disabled).toBe(false));
+  column?.removeAttribute("inert");
+  expect(operatorActions.events).toHaveLength(1);
 });
 
 it("Enter on an empty prompt resumes an interrupted thread", async () => {

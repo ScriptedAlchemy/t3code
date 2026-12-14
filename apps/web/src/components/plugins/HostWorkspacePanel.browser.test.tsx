@@ -59,6 +59,7 @@ import {
 } from "../../../test/fakeEnvironment";
 import { act, fakeTimers, render } from "../../../test/render";
 import { COMPOSER_TYPING_IDLE_MS } from "../chat/composerTypingGuard";
+import { OPERATOR_ACTIVITY_IDLE_MS } from "./operatorActivity";
 import { pluginPageLink } from "./pluginPageNavigation";
 
 vi.mock(
@@ -195,18 +196,26 @@ async function installWorkspace(
 ) {
   const results: WorkspaceActionResult[] = [];
   let retained: (() => Promise<WorkspaceActionResult>) | undefined;
-  function Panel({ actions, operatorPresence }: WorkspacePanelProps) {
-    return resources.map((resource) => (
-      <button
-        key={`${resource.environmentId}:${resource.threadId}:${resource.kind}`}
-        type="button"
-        data-presence={operatorPresence}
-        disabled={actions.canOpenResource?.(resource) === false}
-        onClick={() => void actions.openResource(resource)}
-      >
-        {`Open ${resource.threadId}`}
-      </button>
-    ));
+  function Panel({ actions, operatorPresence, operatorActivity }: WorkspacePanelProps) {
+    return (
+      <>
+        {resources.map((resource) => (
+          <button
+            key={`${resource.environmentId}:${resource.threadId}:${resource.kind}`}
+            type="button"
+            data-presence={operatorPresence}
+            data-activity={operatorActivity && JSON.stringify(operatorActivity)}
+            disabled={actions.canOpenResource?.(resource) === false}
+            onClick={() => void actions.openResource(resource)}
+          >
+            {`Open ${resource.threadId}`}
+          </button>
+        ))}
+        {resources.some((resource) => resource.kind === "activity") && (
+          <button type="button">Inspect local pull request</button>
+        )}
+      </>
+    );
   }
   function ProjectPage({ actions }: PluginPageProps) {
     return resources
@@ -506,8 +515,10 @@ it("exposes recent input only while this thread owns focus in the visible window
   const editor = screen.getByRole("textbox", { name: `Message ${root.title}` });
   await editor.click();
   await expect.element(panel).toHaveAttribute("data-presence", "focused");
+  expect(panel.element().getAttribute("data-activity")).toBe('{"kind":"focused"}');
   await userEvent.keyboard("a");
   await expect.element(panel).toHaveAttribute("data-presence", "composing");
+  expect(panel.element().getAttribute("data-activity")).toBe('{"kind":"composing"}');
 
   const other = document.createElement("form");
   other.dataset.chatComposerForm = "true";
@@ -526,6 +537,7 @@ it("exposes recent input only while this thread owns focus in the visible window
     await act(() => input.focus());
     await userEvent.keyboard("x");
     await expect.element(panel).not.toHaveAttribute("data-presence");
+    expect(panel.element().hasAttribute("data-activity")).toBe(false);
     await editor.click();
     await expect.element(panel).toHaveAttribute("data-presence", "focused");
   }
@@ -545,6 +557,7 @@ it("exposes recent input only while this thread owns focus in the visible window
   using visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
   await act(() => document.dispatchEvent(new Event("visibilitychange")));
   expect(panel.element().hasAttribute("data-presence")).toBe(false);
+  expect(panel.element().hasAttribute("data-activity")).toBe(false);
   visibility.mockReturnValue("visible");
   await act(() => document.dispatchEvent(new Event("visibilitychange")));
   expect(panel.element().getAttribute("data-presence")).toBe("focused");
@@ -553,6 +566,7 @@ it("exposes recent input only while this thread owns focus in the visible window
   using focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
   await act(() => window.dispatchEvent(new Event("blur")));
   expect(panel.element().hasAttribute("data-presence")).toBe(false);
+  expect(panel.element().hasAttribute("data-activity")).toBe(false);
   focus.mockReturnValue(true);
   await act(() => window.dispatchEvent(new Event("focus")));
   expect(panel.element().getAttribute("data-presence")).toBe("focused");
@@ -588,7 +602,162 @@ it("withdraws operator presence when workspace permissions are revoked", async (
   allowed = false;
   await act(() => appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID)));
   await expect.element(panel).not.toHaveAttribute("data-presence");
+  expect(panel.element().hasAttribute("data-activity")).toBe(false);
   expect(document.activeElement).toBe(column);
+});
+
+it("scopes marked operator activity to the focused workspace and accepts non-focusable views", async () => {
+  await using _viewport = await desktopViewport();
+  const root = threadWithHistory("activity-root", 1);
+  using _workspace = await installWorkspace(
+    [{ kind: "activity", threadId: root.id, environmentId: ENVIRONMENT_ID, itemId: "example" }],
+    "1",
+  );
+  using _environment = installFakeEnvironment([root], { featurePlugins: [advertisedPlugin] });
+  const router = await workspaceRouter(root);
+  await using screen = await renderAppRoot(router);
+  await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
+  await act(() => openWorkspace(root));
+  const panel = screen.getByRole("button", { name: `Open ${root.id}` });
+  await expect.element(panel).toBeVisible();
+
+  const owner = document.createElement("div");
+  owner.dataset.operatorOwnerThreadKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, root.id));
+  owner.dataset.operatorOwnerProjectId = PROJECT_ID;
+  owner.style.cssText = "position: fixed; top: 0; left: 0; z-index: 9999";
+  const file = document.createElement("div");
+  file.dataset.operatorActivity = "file";
+  file.dataset.operatorPath = "src/math.ts";
+  file.textContent = "Operator file";
+  const pr = document.createElement("button");
+  pr.dataset.operatorActivity = "pr";
+  pr.dataset.operatorNumber = "42";
+  pr.textContent = "Operator pull request";
+  owner.append(file, pr);
+  document.body.append(owner);
+  using _owner = { [Symbol.dispose]: () => owner.remove() };
+
+  await page.getByText("Operator file", { exact: true }).click();
+  expect(panel.element().getAttribute("data-activity")).toBe(
+    '{"kind":"file","path":"src/math.ts"}',
+  );
+  expect(panel.element().hasAttribute("data-presence")).toBe(false);
+  await act(() => {
+    file.dataset.operatorPath = "../private.txt";
+  });
+  await expect.element(panel).toHaveAttribute("data-activity", '{"kind":"file"}');
+  await act(() => pr.focus());
+  await expect.element(panel).toHaveAttribute("data-activity", '{"kind":"pr","number":42}');
+  await act(() => {
+    owner.dataset.operatorOwnerProjectId = otherProject;
+  });
+  await expect.element(panel).not.toHaveAttribute("data-activity");
+  await act(() => {
+    owner.dataset.operatorOwnerProjectId = PROJECT_ID;
+  });
+  await expect.element(panel).toHaveAttribute("data-activity", '{"kind":"pr","number":42}');
+  await act(() => {
+    pr.dataset.operatorActivity = "sent";
+  });
+  await expect.element(panel).not.toHaveAttribute("data-activity");
+
+  const child = threadWithHistory("activity-child", 1);
+  const sidePane = document.createElement("section");
+  sidePane.dataset.sideChatPane = child.id;
+  sidePane.dataset.operatorActivity = "subagent";
+  sidePane.dataset.operatorThreadId = child.id;
+  const childColumn = document.createElement("div");
+  childColumn.dataset.chatColumn = "";
+  childColumn.dataset.chatThreadKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, child.id));
+  childColumn.dataset.chatProjectId = PROJECT_ID;
+  const childControl = document.createElement("button");
+  childColumn.append(childControl);
+  sidePane.append(childColumn);
+  owner.append(sidePane);
+  await act(() => childControl.focus());
+  const subagentActivity = '{"kind":"subagent","targetThreadId":"activity-child"}';
+  await expect.element(panel).toHaveAttribute("data-activity", subagentActivity);
+  expect(panel.element().hasAttribute("data-presence")).toBe(false);
+  await act(() => {
+    childColumn.dispatchEvent(
+      new CustomEvent("t3:operator-action", { bubbles: true, detail: { kind: "approved" } }),
+    );
+  });
+  expect(panel.element().getAttribute("data-activity")).toBe(subagentActivity);
+  await act(() => {
+    childColumn.dataset.chatProjectId = otherProject;
+  });
+  await expect.element(panel).not.toHaveAttribute("data-activity");
+
+  const localPullRequest = screen.getByRole("button", { name: "Inspect local pull request" });
+  await localPullRequest.click();
+  await expect.element(localPullRequest).toHaveFocus();
+  await expect.element(panel).toHaveAttribute("data-activity", '{"kind":"focused"}');
+  expect(panel.element().hasAttribute("data-presence")).toBe(false);
+});
+
+it("reports only supported actions from the owning chat column and expires them", async () => {
+  await using _viewport = await desktopViewport();
+  const root = threadWithHistory("operator-action-root", 1);
+  using _workspace = await installWorkspace(
+    [{ kind: "activity", threadId: root.id, environmentId: ENVIRONMENT_ID, itemId: "example" }],
+    "1",
+  );
+  using _environment = installFakeEnvironment([root], { featurePlugins: [advertisedPlugin] });
+  const router = await workspaceRouter(root);
+  await using screen = await renderAppRoot(router);
+  await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
+  await act(() => openWorkspace(root));
+  const panel = screen.getByRole("button", { name: `Open ${root.id}` });
+  await expect.element(panel).toBeVisible();
+  const editor = screen.getByRole("textbox", { name: `Message ${root.title}` });
+  await editor.click();
+  await expect.element(panel).toHaveAttribute("data-presence", "focused");
+  const column = editor.element().closest("[data-chat-column]")!;
+  const action = (target: Element, kind: string) =>
+    act(() => {
+      target.dispatchEvent(
+        new CustomEvent("t3:operator-action", { bubbles: true, detail: { kind } }),
+      );
+    });
+  await action(editor.element(), "sent");
+  await action(column, "terminal");
+  expect(panel.element().getAttribute("data-activity")).toBe('{"kind":"focused"}');
+
+  using _timers = fakeTimers();
+  await action(column, "sent");
+  expect(panel.element().getAttribute("data-activity")).toBe('{"kind":"sent"}');
+  expect(panel.element().getAttribute("data-presence")).toBe("focused");
+  await act(() => vi.advanceTimersByTime(OPERATOR_ACTIVITY_IDLE_MS));
+  expect(panel.element().getAttribute("data-activity")).toBe('{"kind":"focused"}');
+  await action(column, "approved");
+  expect(panel.element().getAttribute("data-activity")).toBe('{"kind":"approved"}');
+  using focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  await act(() => window.dispatchEvent(new Event("blur")));
+  await action(column, "sent");
+  expect(panel.element().hasAttribute("data-activity")).toBe(false);
+  focus.mockReturnValue(true);
+  await act(() => window.dispatchEvent(new Event("focus")));
+  expect(panel.element().getAttribute("data-activity")).toBe('{"kind":"focused"}');
+
+  await act(() => (editor.element() as HTMLElement).blur());
+  expect(document.activeElement).toBe(document.body);
+  await action(column, "approved");
+  expect(panel.element().getAttribute("data-activity")).toBe('{"kind":"approved"}');
+  expect(panel.element().hasAttribute("data-presence")).toBe(false);
+  await act(() => vi.advanceTimersByTime(OPERATOR_ACTIVITY_IDLE_MS));
+  expect(panel.element().getAttribute("data-activity")).not.toBe('{"kind":"approved"}');
+
+  const wrongColumn = document.createElement("div");
+  wrongColumn.dataset.chatColumn = "";
+  wrongColumn.dataset.chatThreadKey = scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, root.id));
+  wrongColumn.dataset.chatProjectId = otherProject;
+  document.body.append(wrongColumn);
+  using _wrongColumn = { [Symbol.dispose]: () => wrongColumn.remove() };
+  await act(() => (document.activeElement as HTMLElement).blur());
+  expect(document.activeElement).toBe(document.body);
+  await action(wrongColumn, "sent");
+  expect(panel.element().getAttribute("data-activity")).not.toBe('{"kind":"sent"}');
 });
 
 it("loads unlisted sibling and deep project requests into the host chat", async () => {

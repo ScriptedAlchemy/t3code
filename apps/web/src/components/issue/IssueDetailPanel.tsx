@@ -665,7 +665,11 @@ export function IssueDetailPanel({
     );
 
   return (
-    <div className="relative flex h-full min-h-0 flex-col">
+    <div
+      data-operator-activity="issue"
+      data-operator-number={/^#([1-9]\d*)$/.exec(detail?.displayKey ?? "")?.[1]}
+      className="relative flex h-full min-h-0 flex-col"
+    >
       <div
         ref={scrollRef}
         onScroll={(event) => {

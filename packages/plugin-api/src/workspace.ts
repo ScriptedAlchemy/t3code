@@ -82,6 +82,29 @@ export interface WorkspaceLabels {
 export interface WorkspacePanelProps {
   /** Local focus in this thread. Composing means recent editor input. Absent when inactive or unavailable. */
   readonly operatorPresence?: "focused" | "composing";
+  /** Local activity in this workspace. Action kinds expire after a successful user action. */
+  readonly operatorActivity?: {
+    readonly kind:
+      | "focused"
+      | "composing"
+      | "sent"
+      | "subagent"
+      | "pr"
+      | "issue"
+      | "file"
+      | "diff"
+      | "terminal"
+      | "preview"
+      | "history"
+      | "request"
+      | "approved"
+      | "repository"
+      | "plan"
+      | "device";
+    readonly targetThreadId?: string;
+    readonly number?: number;
+    readonly path?: string;
+  };
   readonly scope: ActivityScope;
   readonly activity: ActivityController;
   readonly parts: {

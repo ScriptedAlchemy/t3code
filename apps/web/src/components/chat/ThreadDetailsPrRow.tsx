@@ -549,6 +549,8 @@ export function ThreadDetailsPrRow({
           variant="ghost"
           size="sm"
           part={wrap ? "title" : part}
+          data-operator-activity="pr"
+          data-operator-number={number}
           aria-label={openAriaLabel}
           onPointerEnter={preloadPullRequestDetailPanel}
           onFocus={preloadPullRequestDetailPanel}

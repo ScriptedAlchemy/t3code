@@ -410,7 +410,12 @@ describe("scoped source file actions", () => {
         await screen.rerender(panel());
         await userEvent.keyboard("{Shift>}{ArrowLeft}{/Shift}");
       } else {
-        await userEvent.keyboard("{ControlOrMeta>}a{/ControlOrMeta}");
+        const range = document.createRange();
+        range.selectNodeContents(row()!);
+        const selection = document.getSelection()!;
+        selection.removeAllRanges();
+        selection.addRange(range);
+        expect(selection.toString()).toContain("const line");
       }
       const offset = scroller.scrollTop;
       const selection = document.getSelection()!.toString();

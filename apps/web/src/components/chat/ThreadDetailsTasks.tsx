@@ -68,6 +68,7 @@ export function ThreadDetailsTasks({
         <Button
           variant="ghost-muted"
           size="micro"
+          data-operator-activity="plan"
           aria-expanded={expanded}
           aria-label={
             expanded
