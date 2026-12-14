@@ -1743,7 +1743,11 @@ export function PullRequestDetailPanel({
   }
 
   return (
-    <div className="relative flex h-full min-h-0 w-full flex-col bg-background">
+    <div
+      data-operator-activity="pr"
+      data-operator-number={reference.number}
+      className="relative flex h-full min-h-0 w-full flex-col bg-background"
+    >
       {threadPickerOpen && detail ? (
         <PullRequestThreadLinks
           key={`${environmentId}:${detail.url}`}

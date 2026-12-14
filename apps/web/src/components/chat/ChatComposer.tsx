@@ -588,7 +588,9 @@ export interface ChatComposerProps {
     directAnnotation?: never,
     detachedOverride?: never,
     prepared?: PreparedComposerSubmission,
+    confirmOperatorSend?: () => void,
   ) => void;
+  captureOperatorSend?: () => (() => void) | undefined;
   onSteerNextQueuedMessage: () => boolean;
   captureDetachedSend?: () => (
     e?: { preventDefault: () => void },
@@ -603,6 +605,7 @@ export interface ChatComposerProps {
       readonly sendContext: ReturnType<ChatComposerHandle["getSendContext"]>;
     },
     prepared?: PreparedComposerSubmission,
+    confirmOperatorSend?: () => void,
   ) => void;
   onResume: () => void;
   onInterrupt: () => void;
@@ -776,6 +779,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onPageScrollRelease,
     onCompactContext,
     onSend,
+    captureOperatorSend,
     onSteerNextQueuedMessage,
     captureDetachedSend,
     onResume,
@@ -2757,9 +2761,14 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     (
       dispatchMode?: ComposerDispatchMode,
       submissionIntent?: ComposerSubmissionIntent,
-      options?: { readonly afterDictation?: boolean },
+      options?: {
+        readonly afterDictation?: boolean;
+        readonly confirmOperatorSend?: (() => void) | undefined;
+      },
     ) => void
   >(() => {});
+  const captureSendFromInput = (event: { readonly isTrusted: boolean }) =>
+    event.isTrusted ? captureOperatorSend?.() : undefined;
   const submitComposer = (
     event?: { preventDefault: () => void },
     dispatchMode?: ComposerDispatchMode,
@@ -2768,8 +2777,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       readonly afterDictation?: boolean;
       readonly fromShortcut?: boolean;
       readonly ctrlEnter?: boolean;
+      readonly confirmOperatorSend?: (() => void) | undefined;
     },
   ) => {
+    const confirmOperatorSend = options?.confirmOperatorSend;
     if (voiceInputActive && !options?.afterDictation) {
       event?.preventDefault();
       const queuedOwnerKey = attachmentTargetKey;
@@ -2796,7 +2807,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         const stillLive =
           composerMountedRef.current && attachmentTargetKeyRef.current === queuedOwnerKey;
         if (stillLive) {
-          submitComposerRef.current(dispatchMode, submissionIntent, { afterDictation: true });
+          submitComposerRef.current(dispatchMode, submissionIntent, {
+            afterDictation: true,
+            confirmOperatorSend,
+          });
           return;
         }
         if (
@@ -2853,6 +2867,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                 },
               },
               prepared,
+              confirmOperatorSend,
             );
             return true;
           },
@@ -2879,7 +2894,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     if (
       activeThreadId &&
       questionAttachmentTarget &&
-      submitAfterPreparingImages(() => submitComposerRef.current(dispatchMode, submissionIntent))
+      submitAfterPreparingImages(() =>
+        submitComposerRef.current(dispatchMode, submissionIntent, { confirmOperatorSend }),
+      )
     ) {
       event?.preventDefault();
       return false;
@@ -2964,6 +2981,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           undefined,
           undefined,
           prepared,
+          confirmOperatorSend,
         );
         return !providerInputRejectedRef.current;
       },
@@ -3016,6 +3034,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
           activeTurnDefault: followUpBehavior,
         }),
         intent,
+        { confirmOperatorSend: captureSendFromInput(event) },
       );
     },
   });
@@ -3032,6 +3051,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         canSteer,
       }),
       running && alternateModifier ? "alternate" : undefined,
+      { confirmOperatorSend: captureSendFromInput(event) },
     );
   };
   const handleSubmitMessageStable = useStableCallback(handleSubmitMessage);
@@ -3188,6 +3208,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       submitComposer: (submitEvent, mode, intent) =>
         submitComposer(submitEvent, mode, intent, {
           fromShortcut: true,
+          confirmOperatorSend: captureSendFromInput(event),
           ctrlEnter:
             event.key === "Enter" &&
             event.ctrlKey &&
@@ -5292,7 +5313,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                         if (showResumeAction) onResume();
                         else if (props.resumeCompactionTokens !== null && !props.keepFullHistory)
                           expandMobileComposer();
-                        else submitComposer();
+                        else
+                          submitComposer(undefined, undefined, undefined, {
+                            confirmOperatorSend: captureSendFromInput(event),
+                          });
                       }}
                     >
                       {composerSendHeld || isSendBusy ? (

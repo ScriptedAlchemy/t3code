@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { proposedPlanTitle, stripDisplayedPlanMarkdown } from "@t3tools/shared/proposedPlanText";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { memo, useState, useId, type ComponentProps } from "react";
@@ -10,6 +11,7 @@ import {
 import {
   AuthFilesystemWriteScope,
   type EnvironmentId,
+  type ProjectId,
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import {
@@ -44,6 +46,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   planMarkdown,
   environmentId,
   threadRef,
+  projectId,
   cwd,
   workspaceRoot,
   findActive = false,
@@ -52,6 +55,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   planMarkdown: string;
   environmentId: EnvironmentId;
   threadRef?: ScopedThreadRef | undefined;
+  projectId?: ProjectId | null | undefined;
   cwd: string | undefined;
   workspaceRoot: string | undefined;
   findActive?: boolean;
@@ -96,6 +100,7 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
       );
     },
   });
+  const operatorOwnerThreadKey = threadRef ? scopedThreadKey(threadRef) : undefined;
   const title = proposedPlanTitle(planMarkdown) ?? gt`Proposed plan`;
   const lineCount = planMarkdown.split(/\r\n?|\n/).length;
   const canCollapse = planMarkdown.length > 900 || lineCount > 20;
@@ -182,7 +187,10 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
   };
 
   return (
-    <div className="rounded-2xl border border-border/80 bg-card/70 p-4 sm:p-5">
+    <div
+      data-operator-activity="plan"
+      className="rounded-2xl border border-border/80 bg-card/70 p-4 sm:p-5"
+    >
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 items-center gap-2">
           <Badge variant="secondary">{gt({ context: "badge, noun" })`Plan`}</Badge>
@@ -197,7 +205,12 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           >
             <EllipsisIcon aria-hidden="true" className="size-4" />
           </MenuTrigger>
-          <MenuPopup align="end">
+          <MenuPopup
+            align="end"
+            data-operator-activity="plan"
+            data-operator-owner-thread-key={operatorOwnerThreadKey}
+            data-operator-owner-project-id={projectId ?? undefined}
+          >
             <MenuItem onClick={handleCopyPlan}>
               {isCopied ? gt`Copied!` : gt`Copy to clipboard`}
             </MenuItem>
@@ -276,7 +289,12 @@ export const ProposedPlanCard = memo(function ProposedPlanCard({
           }
         }}
       >
-        <DialogPopup className="max-w-xl">
+        <DialogPopup
+          className="max-w-xl"
+          data-operator-activity="plan"
+          data-operator-owner-thread-key={operatorOwnerThreadKey}
+          data-operator-owner-project-id={projectId ?? undefined}
+        >
           <SavePlanToWorkspaceForm
             initialPath={lastSavePath || downloadFilename}
             placeholder={downloadFilename}

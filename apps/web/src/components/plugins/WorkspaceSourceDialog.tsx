@@ -1,3 +1,4 @@
+import { scopedThreadKey } from "@t3tools/client-runtime/environment";
 import {
   type ProjectId,
   type ScopedThreadRef,
@@ -107,7 +108,13 @@ function SourceDialog({ source }: { source: Destination }) {
         if (!open) source.settle(false);
       }}
     >
-      <DialogPopup className="flex h-[80dvh] w-[90vw] max-w-5xl flex-col overflow-hidden">
+      <DialogPopup
+        data-operator-activity="file"
+        data-operator-path={source.path}
+        data-operator-owner-thread-key={scopedThreadKey(source.target)}
+        data-operator-owner-project-id={source.projectId}
+        className="flex h-[80dvh] w-[90vw] max-w-5xl flex-col overflow-hidden"
+      >
         <div className="px-4 py-3 pr-12">
           <DialogTitle>
             <span className="block truncate">

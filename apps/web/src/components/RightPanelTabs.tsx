@@ -1,4 +1,5 @@
 import { msg, T, useGT, useMessages } from "gt-react";
+import type { OperatorActivity } from "./plugins/operatorActivity";
 import { contextMenuSourceOf } from "../contextMenuSource";
 import {
   preloadPullRequestDetailPanel,
@@ -158,6 +159,7 @@ export interface RightPanelTabsProps {
   inlineSize?: PreviewPanelInlineSize;
   layoutControls?: ReactNode;
   selectionScope?: string | null;
+  operatorOwnerProjectId?: ProjectId | undefined;
   pluginThreadRef?: ScopedThreadRef | undefined;
   surfaces: readonly RightPanelSurface[];
   environmentId: EnvironmentId | null;
@@ -684,6 +686,24 @@ function RightPanelEmptyState(props: {
   );
 }
 
+const operatorActivityBySurface = {
+  preview: "preview",
+  "plugin-preview": "preview",
+  terminal: "terminal",
+  files: "file",
+  file: "file",
+  diff: "diff",
+  "pull-request": "pr",
+  issue: "issue",
+  device: "device",
+  subagents: "subagent",
+  "plugin-panel": undefined,
+  "pull-requests": undefined,
+  thread: undefined,
+  "linked-thread": undefined,
+  "workflow-run": undefined,
+} satisfies Record<RightPanelSurface["kind"], OperatorActivity["kind"] | undefined>;
+
 function surfaceTitle(
   surface: RightPanelSurface,
   sessions: Readonly<Record<string, PreviewSessionSnapshot>>,
@@ -1182,6 +1202,10 @@ function RightPanelTab(
           ? "needs input"
           : "running";
   const tabActivityState = sideChatState ?? subagentsTabState;
+  const subagentThreadId =
+    surface.kind === "thread" && sideChatShell && sideChatShell.lineage.sideChat !== true
+      ? surface.threadId
+      : undefined;
   const content = (
     <>
       <PanelTabCloseButton label={gt`Close ${{ title }}`} onClick={() => onClose(surface)}>
@@ -1293,6 +1317,17 @@ function RightPanelTab(
   );
   return (
     <div
+      data-operator-activity={
+        subagentThreadId ? "subagent" : operatorActivityBySurface[surface.kind]
+      }
+      data-operator-thread-id={subagentThreadId}
+      data-operator-number={
+        surface.kind === "pull-request"
+          ? surface.number
+          : surface.kind === "issue" && /^[1-9]\d*$/.test(surface.key)
+            ? surface.key
+            : undefined
+      }
       data-active-tab={props.active}
       data-selected-tab={props.selected || undefined}
       onClick={(event) => {
@@ -1765,6 +1800,8 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   return (
     <PreviewPanelShell
       workspaceArea
+      operatorOwnerThreadKey={props.operatorOwnerProjectId ? props.selectionScope : undefined}
+      operatorOwnerProjectId={props.operatorOwnerProjectId}
       workspaceFocusKey={`panel:${props.environmentId}:${props.activeSurfaceId ?? "empty"}`}
       workspaceLabel={
         focusedSurface

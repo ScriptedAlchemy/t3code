@@ -546,6 +546,7 @@ function MiniPlayerShell({
         <section
           aria-label={label}
           data-preview-mini-player={sourceKey}
+          data-operator-activity={miniPlayer.source.kind === "device" ? "device" : "preview"}
           className="pointer-events-none absolute select-none"
           style={{
             left: frame.x,

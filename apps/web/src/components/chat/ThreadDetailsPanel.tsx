@@ -7,7 +7,7 @@ import type {
   ThreadId,
 } from "@t3tools/contracts";
 
-import { scopeProjectRef } from "@t3tools/client-runtime/environment";
+import { scopedThreadKey, scopeProjectRef } from "@t3tools/client-runtime/environment";
 import { isScratchProject } from "@t3tools/client-runtime/state/projects";
 
 import type { ComposerThreadTarget, DraftId } from "../../composerDraftStore";
@@ -329,7 +329,11 @@ export function ThreadDetailsPanel(props: ThreadDetailsPanelProps) {
         };
         return (
           <>
-            <div className="group/details-items">
+            <div
+              className="group/details-items"
+              data-operator-owner-thread-key={scopedThreadKey(activeThreadRef)}
+              data-operator-owner-project-id={props.projectId}
+            >
               <HostViewSurface
                 surface="thread.details"
                 scope={{

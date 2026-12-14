@@ -1,6 +1,10 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
-import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
+import {
+  scopedThreadKey,
+  scopeProjectRef,
+  scopeThreadRef,
+} from "@t3tools/client-runtime/environment";
 import { resolveWorkspaceRuntimeRequest } from "@t3tools/client-runtime/state/plugin-activity";
 import {
   AuthFilesystemReadScope,
@@ -136,7 +140,7 @@ function WorkspacePanelInstance(props: {
     (config) => workspaceRuntimeRequestGeneration(config, scope, props.entry),
   );
   const projectGeneration = projectEvidence === undefined ? null : featureGeneration;
-  const operatorPresence = useOperatorPresence(
+  const { operatorPresence, operatorActivity } = useOperatorPresence(
     view,
     props.threadRef,
     props.projectId,
@@ -588,8 +592,14 @@ function WorkspacePanelInstance(props: {
       }
     },
   );
+  let scopedOperatorActivity = operatorActivity;
+  if (!canReadFiles && operatorActivity?.path !== undefined) {
+    const { path: _path, ...activity } = operatorActivity;
+    scopedOperatorActivity = activity;
+  }
   const panelProps: WorkspacePanelProps = {
     ...(operatorPresence && { operatorPresence }),
+    ...(scopedOperatorActivity && { operatorActivity: scopedOperatorActivity }),
     scope,
     activity: owner.controller,
     parts: { ResourceView: WorkspaceResourceView, ActionButton: WorkspaceActionButton },
@@ -636,12 +646,19 @@ function WorkspacePanelInstance(props: {
       }}
     >
       <HostFeatureClientProvider scope={scope}>
-        <WorkspacePanelSurface
-          registry={getUiComposition()}
-          contributionId={props.entry.id}
-          panelProps={panelProps}
-          fallback={<PanelUnavailable />}
-        />
+        <div
+          className="flex min-h-0 min-w-0 flex-1 flex-col"
+          data-operator-activity="focused"
+          data-operator-owner-thread-key={scopedThreadKey(props.threadRef)}
+          data-operator-owner-project-id={props.projectId}
+        >
+          <WorkspacePanelSurface
+            registry={getUiComposition()}
+            contributionId={props.entry.id}
+            panelProps={panelProps}
+            fallback={<PanelUnavailable />}
+          />
+        </div>
       </HostFeatureClientProvider>
     </WorkspaceHostContext>
   );

@@ -78,6 +78,7 @@ export function ThreadPolicyApprovalCard(props: {
   return (
     <section
       aria-label={display.label}
+      data-operator-activity="request"
       data-v2-item-type="system_notice"
       className="flex min-w-0 flex-col gap-3 rounded-xl border border-border/60 bg-card p-4"
     >
