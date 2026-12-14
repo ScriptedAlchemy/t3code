@@ -465,7 +465,7 @@ const checkComposition = Effect.fn("FeatureCompositionSmoke.check")(function* (
             value.runs.length === 2 && value.runs.every((item) => item.status === "completed"),
         ),
       );
-      const followup = providerEvidence(continued).find((item) => item.runId !== origin.runId)!;
+      const followup = providerEvidence(continued).find((item) => item.runId !== origin.runId);
       NodeAssert.ok(followup);
       options.onStep("finding the second continuation approval in the host timeline");
       await pendingApproval()
