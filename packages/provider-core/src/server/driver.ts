@@ -87,6 +87,8 @@ export interface ProviderInstance {
       readonly outputSchema: Schema.Codec<unknown, unknown>;
     }) => Effect.Effect<unknown, TextGenerationError>;
   };
+  /** Its text generation can investigate a checkout read-only, which review guides need. */
+  readonly investigatesCheckout?: boolean;
   readonly auth?: ProviderAuthController;
   readonly acpSessionManagement?: {
     readonly listSessions: (input: {
