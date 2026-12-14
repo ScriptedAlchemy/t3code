@@ -19,12 +19,11 @@ import { loadHostRemote } from "./host";
 
 type RemoteLoader = (release: ProviderPluginRelease, index: number) => Promise<unknown>;
 
-const loadRemoteProvider: RemoteLoader = async (release, _index) => {
-  return loadHostRemote({
+const loadRemoteProvider: RemoteLoader = (release) =>
+  loadHostRemote({
     entry: release.artifacts.web.entry,
     expose: release.artifacts.web.expose,
   });
-};
 
 async function loadProviderClients(
   release: ProviderPluginRelease,

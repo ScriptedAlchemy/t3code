@@ -276,6 +276,8 @@ export class GitManager extends Context.Service<
        * Fails when no worktree has the branch checked out.
        */
       readonly headBranch?: string | undefined;
+      /** Require the named head to be checked out in `cwd`. */
+      readonly requireHeadInCheckout?: boolean | undefined;
       readonly projectId: ProjectId;
       readonly title: string;
       readonly body: string;
@@ -3516,7 +3518,7 @@ export const make = Effect.gen(function* () {
     "GitManager.createPullRequest",
   )(function* (request) {
     const input =
-      request.headBranch === undefined
+      request.headBranch === undefined || request.requireHeadInCheckout === true
         ? request
         : { ...request, cwd: yield* worktreeOfBranch(request.cwd, request.headBranch) };
     const opening =
