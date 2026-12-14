@@ -452,7 +452,7 @@ const waitForLifecycleRuntime = (previous?: { readonly pid: number; readonly sta
     // The renderer may expose cached threads before its new backend is ready. Install the
     // watch before reading so an atomic runtime-record replacement cannot be missed.
     watcher = NodeFS.watch(directory, (_event, filename) => {
-      if (filename === null || filename.toString() === "server-runtime.json") inspect();
+      if (filename === null || filename === "server-runtime.json") inspect();
     });
     watcher.once("error", (cause) => {
       cleanup();
