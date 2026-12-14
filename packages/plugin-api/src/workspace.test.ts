@@ -143,7 +143,7 @@ describe("workspace contribution lifetimes", () => {
     },
   );
 
-  it("fences retained actions and activity across unload and same-release registration", () => {
+  it("fences retained actions and activity across unload and same-release registration", async () => {
     const registry = createComposerUiRegistry({ format: 1, plugins: [{ enabled: true, release }] });
     const unregister = registry.register(release, module);
     const scope = { environmentId: "env-a", projectId: "project-a", threadId: "thread-a" };
@@ -164,15 +164,30 @@ describe("workspace contribution lifetimes", () => {
     });
     const attach = vi.fn(() => ({ status: "completed" as const }));
     const open = vi.fn(() => ({ status: "completed" as const }));
+    const destinations = Object.freeze([{ projectId: "project-b", label: "Same label" }]);
+    const travel = vi.fn(async () => ({ status: "completed" as const }));
+    const stopProjects = vi.fn();
     const props: WorkspacePanelProps = {
       scope,
       activity: owner.controller,
       parts: { ResourceView: () => null, ActionButton: () => null },
       actions: { attachObservation: attach, openResource: open },
+      projectNavigation: {
+        getSnapshot: () => destinations,
+        subscribe: () => stopProjects,
+        openProject: travel,
+      },
       labels,
     };
     const first = registry.getSnapshot().workspacePanels[0]!;
     const scoped = scopeWorkspacePanelProps(props, registry, first);
+    const navigation = scoped.projectNavigation!;
+    expect(navigation.getSnapshot()).toBe(destinations);
+    expect(await navigation.openProject("project-b", "example/workspace/project")).toEqual({
+      status: "completed",
+    });
+    const projectsChanged = vi.fn();
+    const stopNavigation = navigation.subscribe(projectsChanged);
     const observation = {
       id: "capture-a",
       label: "File",
@@ -182,6 +197,10 @@ describe("workspace contribution lifetimes", () => {
     const notified = vi.fn();
     const unwatch = scoped.activity.subscribe(notified);
     unregister();
+    expect(projectsChanged).toHaveBeenCalledTimes(1);
+    expect(stopProjects).toHaveBeenCalledTimes(1);
+    expect(navigation.getSnapshot()).toEqual([]);
+    expect(navigation.getSnapshot()).toBe(navigation.getSnapshot());
     expect(notified).toHaveBeenCalledTimes(1);
     expect(scoped.activity.getSnapshot()).toMatchObject({
       status: "deleted",
@@ -201,6 +220,11 @@ describe("workspace contribution lifetimes", () => {
       reason: "inactive",
     });
     expect(scoped.actions.canOpenResource?.(observation.resource)).toBe(false);
+    expect(await navigation.openProject("project-b", "example/workspace/project")).toEqual({
+      status: "refused",
+      reason: "inactive",
+    });
+    expect(travel).toHaveBeenCalledTimes(1);
     expect(attach).toHaveBeenCalledTimes(1);
     expect(open).not.toHaveBeenCalled();
     const replacement = scopeWorkspacePanelProps(
@@ -210,6 +234,8 @@ describe("workspace contribution lifetimes", () => {
     );
     expect(replacement.actions.openResource(observation.resource)).toEqual({ status: "completed" });
     unwatch();
+    stopNavigation();
+    expect(stopProjects).toHaveBeenCalledTimes(1);
     registry.dispose();
     owner.dispose();
     expect(replacement.actions.openResource(observation.resource)).toEqual({

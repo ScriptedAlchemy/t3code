@@ -67,6 +67,7 @@ import { buildThreadRouteParams } from "~/threadRoutes";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { useOperatorPresenceSnapshot } from "./useOperatorPresence";
+import { useProjectNavigation } from "./useProjectNavigation";
 import { createWorkspaceSourceAction } from "./workspaceSource";
 import { WorkspaceResourceView } from "./WorkspaceResourceView";
 import { WorkspaceHostContext } from "./workspaceHostContext";
@@ -219,6 +220,15 @@ function WorkspacePanelInstance(props: {
     );
   };
   const router = useRouter();
+  const projectNavigation = useProjectNavigation({
+    entry: props.entry,
+    scope: {
+      environmentId,
+      projectId: props.projectId,
+      threadId: props.threadRef.threadId,
+    },
+    originIsCurrent: () => isCurrent() && projectRootIsLive(),
+  });
   const sourceActions = createWorkspaceSourceAction({
     environmentId,
     projectId: props.projectId,
@@ -621,6 +631,7 @@ function WorkspacePanelInstance(props: {
     ) === featureGeneration;
   const panelProps: WorkspacePanelProps = {
     scope,
+    ...(projectNavigation && { projectNavigation }),
     activity: owner.controller,
     parts: { ResourceView: WorkspaceResourceView, ActionButton: WorkspaceActionButton },
     actions: {

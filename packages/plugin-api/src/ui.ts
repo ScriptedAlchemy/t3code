@@ -64,6 +64,7 @@ import {
 } from "./uiMetadata.ts";
 import type {
   OpenWorkspaceSource,
+  PluginProjectNavigation,
   WorkspaceActionResult,
   WorkspacePanelProps,
 } from "./workspace.ts";
@@ -89,6 +90,8 @@ export {
   type WorkspaceActionButtonProps,
   type WorkspaceLabels,
   type WorkspacePanelProps,
+  type PluginProjectDestination,
+  type PluginProjectNavigation,
 } from "./workspace.ts";
 export {
   createActivityController,
@@ -255,6 +258,7 @@ export interface PluginPageSettings {
 }
 
 export interface PluginPageProps {
+  readonly projectNavigation?: PluginProjectNavigation;
   readonly settings?: PluginPageSettings;
   readonly scope: PluginPageScope;
   readonly resultKey?: string;
