@@ -58,6 +58,24 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
+  it.effect("refuses a refreshed root's search receipt in the federation state slot", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 133 });
+      yield* sql`INSERT INTO effect_sql_migrations (migration_id, name)
+        VALUES (134, 'RefreshLinkLabelSearchText')`;
+      const before = yield* history;
+      const failure = yield* Effect.flip(runMigrations());
+      assert.strictEqual(failure._tag, "MigrationError");
+      assert.strictEqual("kind" in failure && failure.kind, "BadState");
+      assert.deepStrictEqual(yield* history, before);
+      assert.deepStrictEqual(
+        yield* sql`SELECT name FROM sqlite_master WHERE name = 't3_feature_provider_dispatches'`,
+        [],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("rejects a missing pre-V2 receipt before writing", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
