@@ -150,6 +150,7 @@ export const FeatureEvidenceWorkspace = Schema.Struct({
     Schema.Array(
       Schema.Struct({
         id: identifier,
+        projectRepositoryId: Schema.optionalKey(identifier),
         name: Schema.String,
         root: Schema.String.check(Schema.isMaxLength(8_192)),
       }),

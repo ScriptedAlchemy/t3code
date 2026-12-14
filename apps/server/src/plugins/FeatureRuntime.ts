@@ -815,7 +815,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             state,
             isCurrent: () => ready && isAdmitted(),
             awaitReady: Deferred.await(readySignal),
-            ...(evidenceHost === undefined ? {} : { evidence: evidenceHost.bindProject }),
+            ...(evidenceHost === undefined ? {} : { evidence: evidenceHost }),
           })
           .pipe(
             Scope.provide(scope),

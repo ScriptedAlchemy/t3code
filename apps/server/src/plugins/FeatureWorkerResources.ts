@@ -366,9 +366,10 @@ const make = Effect.gen(function* () {
                     active -= 1;
                   }),
               );
+              const { environmentId, projectId, title, workspaceRoot, archived } = worker.project;
               const envelope = yield* encodeEnvelope({
                 format: 1,
-                project: worker.project,
+                project: { environmentId, projectId, title, workspaceRoot, archived },
                 workerId: worker.workerId,
                 generation: worker.generation,
                 cache: worker.cache,

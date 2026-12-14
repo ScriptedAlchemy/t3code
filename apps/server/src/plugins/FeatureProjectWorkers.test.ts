@@ -303,12 +303,143 @@ const harness = Effect.fn("ProjectWorkers.test.harness")(function* (
       },
       isCurrent: () => true,
       ...(awaitReady === undefined ? {} : { awaitReady }),
-      evidence: evidence.bindProject,
+      evidence,
     });
   return { root, infrastructure, hostContext: host, host: workers, register };
 });
 
 describe("project worker lifetimes", () => {
+  it.live("maps each registered repository to a task or shared checkout across folder edits", () =>
+    Effect.gen(function* () {
+      const fixture = yield* harness();
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const vcs = yield* VcsProcess.VcsProcess;
+      const projectRoot = path.join(fixture.root, "project");
+      const task = path.join(fixture.root, "task");
+      const taskProjectPath = path.join(task, "project");
+      const git = (cwd: string, ...args: string[]) =>
+        vcs.run({
+          operation: "ProjectWorkers.test.git",
+          command: "git",
+          cwd,
+          args: ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
+        });
+      yield* fs.makeDirectory(projectRoot);
+      yield* fs.makeDirectory(taskProjectPath, { recursive: true });
+      const repositories = yield* Effect.forEach(["first", "second"], (name) =>
+        Effect.gen(function* () {
+          const repositoryPath = path.join(fixture.root, name);
+          const worktreePath = path.join(task, name);
+          yield* fs.makeDirectory(repositoryPath);
+          yield* git(repositoryPath, "init", "-q", "--template=");
+          yield* git(repositoryPath, "commit", "-qm", "Initial", "--allow-empty");
+          yield* git(repositoryPath, "worktree", "add", "-q", "--detach", worktreePath, "HEAD");
+          return { repositoryPath, worktreePath, name };
+        }),
+      );
+      const [first, second] = repositories;
+      const firstFolder = { path: first!.repositoryPath, name: first!.name };
+      const secondFolder = { path: second!.repositoryPath, name: second!.name };
+      const plain = { path: projectRoot, name: "Plain" };
+      const sharedThread = ThreadId.make("shared");
+      const taskThread = ThreadId.make("task");
+      yield* Effect.gen(function* () {
+        yield* create(projectA, projectRoot, [firstFolder, plain]);
+        yield* createThread(projectA, sharedThread, null);
+        yield* createThread(projectA, taskThread, taskProjectPath);
+        const folders = yield* TaskFolderStore.TaskFolderStore;
+        yield* folders.put({
+          root: task,
+          anchor: fixture.root,
+          projectId: projectA,
+          projectRoot,
+          projectPath: taskProjectPath,
+          projectIsWorktree: false,
+          repositories,
+        });
+      }).pipe(Effect.provide(fixture.infrastructure));
+
+      const started = yield* Queue.unbounded<FeatureProjectWorker["Service"]>();
+      yield* fixture.register({
+        declaration: { localId: "index", version: 1 },
+        run: FeatureProjectWorker.pipe(
+          Effect.tap((context) => Queue.offer(started, context)),
+          Effect.andThen(Effect.never),
+        ),
+      });
+      const initial = yield* Queue.take(started);
+      const initialCatalog = initial.project.repositories;
+      expect(initialCatalog.map(({ name }) => name)).toEqual(["first"]);
+      const marker = path.join(initial.cache.directory, "marker");
+      yield* fs.writeFileString(marker, "cached");
+
+      const setFolders = (key: string, trackedFolders: ProjectStore.ProjectRow["trackedFolders"]) =>
+        append({
+          ...base(projectA, key),
+          type: "project.meta-updated",
+          payload: { projectId: projectA, trackedFolders, updatedAt: now },
+        }).pipe(Effect.provide(fixture.infrastructure));
+      yield* setFolders("add-second", [firstFolder, secondFolder, plain]);
+      const expanded = yield* Queue.take(started);
+      expect(expanded.generation).not.toBe(initial.generation);
+      expect(expanded.cache).toEqual(initial.cache);
+      expect(yield* fs.readFileString(marker)).toBe("cached");
+      expect((yield* initial.worktrees({}).pipe(Effect.flip)).reason).toBe("unavailable");
+      const catalog = expanded.project.repositories;
+      expect(catalog[0]).toEqual(initialCatalog[0]);
+      const shared = yield* Effect.forEach(repositories, ({ repositoryPath, name }, i) =>
+        Effect.map(fs.realPath(repositoryPath), (root) => ({ id: catalog[i]?.id, name, root })),
+      );
+      expect(catalog).toEqual(shared);
+      expect(new Set(catalog.map(({ id }) => id)).size).toBe(2);
+      const sharedPage = yield* expanded.worktrees({ limit: 1 });
+      expect(sharedPage).toEqual({
+        complete: false,
+        nextThreadId: sharedThread,
+        items: [
+          {
+            threadId: sharedThread,
+            worktreePath: null,
+            branch: "topic",
+            archived: false,
+            repositories: catalog.map(({ id, root }) => ({ repositoryId: id, checkout: root })),
+          },
+        ],
+      });
+      const taskCheckouts = yield* Effect.forEach(repositories, ({ worktreePath }, i) =>
+        Effect.map(fs.realPath(worktreePath), (checkout) => ({
+          repositoryId: catalog[i]?.id,
+          checkout,
+        })),
+      );
+      const taskPage = yield* expanded.worktrees({
+        afterThreadId: sharedPage.nextThreadId!,
+        limit: 1,
+      });
+      expect(taskPage).toEqual({
+        complete: true,
+        items: [
+          {
+            threadId: taskThread,
+            worktreePath: taskProjectPath,
+            branch: "topic",
+            archived: false,
+            repositories: taskCheckouts,
+          },
+        ],
+      });
+
+      yield* setFolders("remove-first", [secondFolder, plain]);
+      const reduced = yield* Queue.take(started);
+      expect(reduced.cache).toEqual(initial.cache);
+      expect(reduced.project.repositories).toEqual(catalog.slice(1));
+      expect(
+        (yield* reduced.worktrees({ afterThreadId: sharedThread })).items[0]?.repositories,
+      ).toEqual(taskCheckouts.slice(1));
+    }).pipe(Effect.provide(Layer.provideMerge(VcsProcess.layer, platform)), Effect.scoped),
+  );
+
   it.live("binds worker reads to registered repositories and their task worktrees", () =>
     Effect.gen(function* () {
       const paused = yield* Deferred.make<void>();
@@ -439,6 +570,7 @@ describe("project worker lifetimes", () => {
           },
         ],
       };
+      const started = yield* Queue.unbounded<FeatureProjectWorker["Service"]>();
       const layer = FeatureRuntime.layerFromSelectionWithDomains(
         { format: 1, plugins: [{ enabled: true, release }] },
         async () => ({
@@ -462,7 +594,15 @@ describe("project worker lifetimes", () => {
                 }),
               ),
             ]),
-            projectWorkers: [{ declaration: worker, run: Effect.never }],
+            projectWorkers: [
+              {
+                declaration: worker,
+                run: FeatureProjectWorker.pipe(
+                  Effect.tap((context) => Queue.offer(started, context)),
+                  Effect.andThen(Effect.never),
+                ),
+              },
+            ],
           },
         }),
       ).pipe(
@@ -506,6 +646,7 @@ describe("project worker lifetimes", () => {
         call(threadId, { list: true }).pipe(
           Effect.flatMap(Schema.decodeUnknownEffect(FeatureEvidenceWorkspace)),
         );
+      const context = yield* Queue.take(started);
       const checkout = yield* fs.realPath(taskSibling);
       const mainRepositories = (yield* readWorkspace(mainThread)).repositories!;
       const taskRepositories = (yield* readWorkspace(taskThread)).repositories!;
@@ -515,6 +656,21 @@ describe("project worker lifetimes", () => {
       ]);
       const taskRepository = taskRepositories[1]!;
       expect(taskRepository.id).not.toEqual(mainRepositories[1]?.id);
+      const catalog = context.project.repositories;
+      expect(mainRepositories.map(({ projectRepositoryId }) => projectRepositoryId)).toEqual(
+        catalog.map(({ id }) => id),
+      );
+      expect(taskRepositories.map(({ projectRepositoryId }) => projectRepositoryId)).toEqual(
+        catalog.map(({ id }) => id),
+      );
+      expect(
+        (yield* context.worktrees({ afterThreadId: mainThread })).items[0]?.repositories,
+      ).toEqual(
+        taskRepositories.map(({ projectRepositoryId, root }) => ({
+          repositoryId: projectRepositoryId,
+          checkout: root,
+        })),
+      );
       expect(yield* call(taskThread, { repositoryId: taskRepository.id })).toEqual({
         input: { repositoryRoot: unregistered },
         worktreePath: taskMain,
@@ -578,6 +734,13 @@ describe("project worker lifetimes", () => {
         (yield* call(taskThread, { repositoryId: taskRepository.id }).pipe(Effect.flip)).code,
       ).toBe("unavailable");
       expect((yield* readWorkspace(taskThread)).repositories).toEqual(taskRepositories.slice(0, 1));
+
+      const single = yield* Queue.take(started);
+      expect(single.project.repositories).toEqual(catalog.slice(0, 1));
+      expect((yield* single.worktrees({})).items.map(({ repositories }) => repositories)).toEqual([
+        [{ repositoryId: catalog[0]?.id, checkout: yield* fs.realPath(main) }],
+        [{ repositoryId: catalog[0]?.id, checkout: yield* fs.realPath(taskMain) }],
+      ]);
     }).pipe(Effect.provide(Layer.provideMerge(VcsProcess.layer, platform)), Effect.scoped),
   );
 
@@ -894,7 +1057,13 @@ describe("project worker lifetimes", () => {
         expect(first.replayed).toBe(false);
         expect(yield* first.context.worktrees({})).toEqual({
           items: [
-            { threadId: ownThread, worktreePath: ownWorktree, branch: "topic", archived: false },
+            {
+              threadId: ownThread,
+              worktreePath: ownWorktree,
+              branch: "topic",
+              archived: false,
+              repositories: [],
+            },
           ],
           complete: true,
         });
