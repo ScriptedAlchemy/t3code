@@ -192,7 +192,6 @@ const resultSchema = Schema.Struct({
 
 export type CodeResult = typeof resultSchema.Type;
 export type CodeNode = CodeResult["nodes"][number];
-export type CodeEdge = CodeResult["edges"][number];
 export type CodeFeatureContext = NonNullable<PullRequestCodeViewProps["featureContext"]>;
 export type CodeClient = Pick<FeatureClient, "availability" | "invoke">;
 
