@@ -28,6 +28,7 @@ const InspectorTargets = Schema.Array(
 
 export class DeviceError extends Schema.TaggedError<DeviceError>()("DeviceError", {
   message: Schema.String,
+  nativeCode: Schema.optional(Schema.String),
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
@@ -231,8 +232,10 @@ export function makeDevice(options: DeviceOptions) {
         };
         const timedOut = output.killed && output.signal === "SIGTERM";
         const reason = `${output.stderr ?? ""}${output.stdout ?? ""}`.trim() || String(cause);
+        const nativeCode = reason.match(/\b(TEXT_INPUT_[A-Z_]+)\b/)?.[1];
         return new DeviceError({
           message: `agent-device ${args.join(" ")} failed: ${reason.slice(-400)}${timedOut ? " ETIMEDOUT" : ""}`,
+          ...(nativeCode === undefined ? {} : { nativeCode }),
         });
       },
     }).pipe(Effect.withSpan("device.agentDevice", { attributes: { command: args[0] } }));
