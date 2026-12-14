@@ -1,5 +1,6 @@
 // @effect-diagnostics nodeBuiltinImport:off -- This suite drives the standalone file/HTTP adapter with real kernel objects.
 // @effect-diagnostics globalFetch:off -- Requests exercise the actual bootstrap server without installing an application runtime.
+import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodeOS from "node:os";
@@ -10,6 +11,7 @@ import {
   type PluginArtifactInventory,
   type PluginArtifactLock,
 } from "@t3tools/plugin-api/artifacts";
+import * as HostProcess from "@t3tools/shared/HostProcess";
 import { describe, expect, it } from "vite-plus/test";
 
 import { ArtifactFiles, verifiedNodeInventory } from "./artifactFiles.ts";
@@ -193,6 +195,17 @@ describe("installed plugin artifact sets", () => {
     await expect(f.open().nodeEntry(f.release)).rejects.toThrow();
   });
 
+  it.skipIf(HostProcess.Platform.defaultValue() === "win32")(
+    "refuses a FIFO inventory without a writer",
+    async () => {
+      await using f = await fixture();
+      const inventory = NodePath.join(f.source, "inventory.json");
+      await NodeFSP.unlink(inventory);
+      NodeChildProcess.execFileSync("mkfifo", [inventory]);
+      await expect(f.open().nodeEntry(f.release)).rejects.toThrow("Invalid artifact file");
+    },
+  );
+
   it("rejects descriptor, inventory and target mismatches before returning a loadable URL", async () => {
     await using f = await fixture();
     await expect(f.open().nodeEntry({ ...f.release, releaseId: "changed" })).rejects.toThrow();
@@ -219,6 +232,27 @@ describe("installed plugin artifact sets", () => {
     expect(await f.open().collect()).toEqual([]);
     expect(await collector.collect()).toEqual([f.digest]);
     expect(await NodeFSP.readFile(mutable, "utf8")).toBe("User-owned preferences");
+  });
+
+  it("reclaims a crashed owner's lease when reopening the selected artifact", async () => {
+    await using f = await fixture();
+    const owner = f.open();
+    await owner.nodeEntry(f.release);
+    const leases = NodePath.join(f.root, "leases", f.digest);
+    const [active] = await NodeFSP.readdir(leases);
+    expect(active).toBeDefined();
+
+    const crashed = NodeChildProcess.spawnSync(process.execPath, ["-e", ""], { stdio: "ignore" });
+    expect(crashed.status).toBe(0);
+    await NodeFSP.writeFile(
+      NodePath.join(leases, "abandoned"),
+      JSON.stringify({ pid: crashed.pid }),
+    );
+    const reopened = f.open();
+    await reopened.nodeEntry(f.release);
+    await reopened.close();
+
+    expect(await NodeFSP.readdir(leases)).toEqual([active]);
   });
 
   it("refuses corrupted installed bytes without falling back to mutable staging or a network origin", async () => {

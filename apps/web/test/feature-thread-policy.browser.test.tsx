@@ -4,6 +4,9 @@ import {
   ORCHESTRATION_V2_WS_METHODS,
   ThreadPolicyOperationError,
   ThreadPolicyRefusal,
+  WS_METHODS,
+  type AuthSessionState,
+  type PluginOperationInput,
   type ThreadPolicyBinding,
   type ThreadPolicyReadInput,
   type ThreadPolicyRebindRequest,
@@ -12,12 +15,18 @@ import {
   type ThreadPolicyState,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
-import { useFeatureClient } from "@t3tools/plugin-api/feature-client";
+import {
+  useFeatureClient,
+  type FeatureClient,
+  type FeatureScope,
+} from "@t3tools/plugin-api/feature-client";
+import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import { ComposerParts, useComposerController, type UiPlugin } from "@t3tools/plugin-api/ui";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import { threadPolicyRelease } from "@t3tools/plugin-thread-context/thread-policy-metadata";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
 import { useState } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { cdp, page, userEvent } from "vite-plus/test/browser";
@@ -26,17 +35,24 @@ import "~/index.css";
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { initializeFederatedFeaturePlugins } from "~/federation/featurePlugins";
+import {
+  HostFeatureClientProvider,
+  useHostFeatureReadOperations,
+} from "~/federation/featureClient";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 import { getRouter } from "~/router";
+import { environmentSession } from "~/state/session";
 import {
   ENVIRONMENT_ID,
+  PROJECT_ID,
   answerRpc,
   installFakeEnvironment,
   threadWithHistory,
   type FakeDriver,
 } from "./fakeEnvironment";
 import { createTestFederationHost } from "./federationHost";
-import { act, render } from "./render";
+import { act, render, stubGlobal } from "./render";
 
 vi.mock("../../../packages/client-runtime/src/connection/driver.ts", async (importOriginal) => {
   const [actual, { fakeDriver }, Layer] = await Promise.all([
@@ -79,6 +95,153 @@ async function loadFixture(release: UiPluginRelease) {
   expect(remote?.runtimeIdentity.useFeatureClient).toBe(useFeatureClient);
   return remote;
 }
+
+it("revokes retained host clients when their owner, live configuration or read permission changes", async () => {
+  const identity = { pluginId: "review/read", releaseId: "v1", hostApiVersion: "1" } as const;
+  const operation = defineFeatureOperation({
+    localId: "read",
+    version: "1",
+    scope: "thread",
+    access: "read",
+    input: Schema.Struct({}),
+    output: Schema.String,
+    error: Schema.Never,
+  });
+  const first = threadWithHistory("feature-owner-first", 1);
+  const second = threadWithHistory("feature-owner-second", 1);
+  const install = (available: boolean) =>
+    installFakeEnvironment([first, second], {
+      featurePlugins: [
+        { ...identity, available, generation: "retained-binding", operations: [operation] },
+      ],
+    });
+  let environment = install(true);
+  using _environment = { [Symbol.dispose]: () => environment[Symbol.dispose]() };
+  const replaceConfiguration = (available: boolean) => {
+    environment[Symbol.dispose]();
+    environment = install(available);
+  };
+  const scope = (threadId: string): FeatureScope => ({
+    environmentId: ENVIRONMENT_ID,
+    projectId: PROJECT_ID,
+    threadId,
+  });
+  const firstScope = scope(first.id);
+  const secondScope = scope(second.id);
+  const captured: FeatureClient[] = [];
+  const requests: PluginOperationInput[] = [];
+  let admitted = Promise.withResolvers<void>();
+  using _queries = answerRpc(WS_METHODS.pluginsInvoke, (input: PluginOperationInput) =>
+    Effect.sync(() => {
+      requests.push(input);
+      admitted.resolve();
+    }).pipe(Effect.andThen(Effect.never)),
+  );
+  function Probe({ scope }: { readonly scope: FeatureScope }) {
+    const client = useFeatureClient();
+    const operations = useHostFeatureReadOperations(scope);
+    return (
+      <>
+        <button
+          type="button"
+          disabled={!client.availability(identity, operation, scope).available}
+          onClick={() => captured.push(client)}
+        >
+          Capture feature client
+        </button>
+        <output aria-label="Read operations">{operations.length}</output>
+      </>
+    );
+  }
+  const tree = (owner: FeatureScope) => (
+    <AppAtomRegistryProvider>
+      <HostFeatureClientProvider scope={owner} readOnly>
+        <Probe scope={owner} />
+      </HostFeatureClientProvider>
+    </AppAtomRegistryProvider>
+  );
+  await using screen = await render(tree(firstScope), { router: false });
+  const capture = screen.getByRole("button", { name: "Capture feature client" });
+  await expect.element(capture).toBeEnabled();
+  await expect
+    .element(screen.getByRole("status", { name: "Read operations" }))
+    .toHaveTextContent("1");
+  await capture.click();
+  const firstClient = captured[0]!;
+  await screen.rerender(tree(firstScope));
+  await capture.click();
+  expect(captured.at(-1)).toBe(firstClient);
+  const firstRead = firstClient.invoke(identity, operation, {}, { scope: firstScope });
+  await admitted.promise;
+  await screen.rerender(tree(secondScope));
+  await expect(firstRead).resolves.toMatchObject({ ok: false, code: "cancelled" });
+  expect(firstClient.availability(identity, operation, firstScope).available).toBe(false);
+  await expect(
+    firstClient.invoke(identity, operation, {}, { scope: firstScope }),
+  ).resolves.toMatchObject({
+    ok: false,
+    code: "cancelled",
+  });
+
+  await capture.click();
+  const secondClient = captured.at(-1)!;
+  admitted = Promise.withResolvers<void>();
+  const secondRead = secondClient.invoke(identity, operation, {}, { scope: secondScope });
+  await admitted.promise;
+  await act(() => replaceConfiguration(false));
+  await expect.element(capture).toBeDisabled();
+  await expect
+    .element(screen.getByRole("status", { name: "Read operations" }))
+    .toHaveTextContent("0");
+  await expect(secondRead).resolves.toMatchObject({ ok: false, code: "cancelled" });
+  await act(() => replaceConfiguration(true));
+  await expect.element(capture).toBeEnabled();
+  expect(secondClient.availability(identity, operation, secondScope).available).toBe(false);
+
+  let canRead = true;
+  const previousFetch = globalThis.fetch;
+  using _permission = stubGlobal("fetch", async (input: RequestInfo | URL, init?: RequestInit) => {
+    const result = await previousFetch(input, init);
+    const url = new URL(input instanceof Request ? input.url : String(input), window.location.href);
+    if (canRead || url.pathname !== "/api/auth/session") return result;
+    const session = (await result.json()) as AuthSessionState;
+    return new Response(JSON.stringify({ ...session, scopes: [] }), {
+      status: 200,
+      headers: { "content-type": "application/json" },
+    });
+  });
+  await capture.click();
+  const thirdClient = captured.at(-1)!;
+  expect(thirdClient.threadPolicy.availability(secondScope, "rebind")).toEqual({
+    available: false,
+    code: "forbidden",
+  });
+  admitted = Promise.withResolvers<void>();
+  const thirdRead = thirdClient.invoke(identity, operation, {}, { scope: secondScope });
+  await admitted.promise;
+  await act(() => {
+    canRead = false;
+    appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
+  });
+  await expect.element(capture).toBeDisabled();
+  await expect(thirdRead).resolves.toMatchObject({ ok: false, code: "cancelled" });
+  await act(() => {
+    canRead = true;
+    appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
+  });
+  await expect.element(capture).toBeEnabled();
+  await expect(
+    thirdClient.invoke(identity, operation, {}, { scope: secondScope }),
+  ).resolves.toMatchObject({
+    ok: false,
+    code: "cancelled",
+  });
+  expect(requests.map((request) => request.scope.threadId)).toEqual([
+    first.id,
+    second.id,
+    second.id,
+  ]);
+});
 
 it("uses the scoped host policy port and recovers the original change before permitting a retry", async () => {
   await page.viewport(1280, 900);

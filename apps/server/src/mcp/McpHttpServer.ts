@@ -62,6 +62,8 @@ import * as McpInvocationContext from "./McpInvocationContext.ts";
 import * as McpToolAccess from "./McpToolAccess.ts";
 import * as McpToolExposure from "./McpToolExposure.ts";
 import * as ToolFailures from "./ToolFailures.ts";
+import * as LegacyProjectReads from "../project/LegacyProjectReads.ts";
+import * as LegacyTools from "./toolkits/features/legacyProjectReads.ts";
 import * as FeatureToolkit from "./toolkits/features/toolkit.ts";
 import * as McpWebhookTransport from "./McpWebhookTransport.ts";
 import { HTML_RENDER_TOOL_NAME } from "@t3tools/shared/htmlRender";
@@ -1585,14 +1587,26 @@ export const layerOrchestratorToolkit = toolkitRegistration(
 ).pipe(Layer.provide(OrchestratorMcpService.layer), Layer.provide(ThreadMetadataMcpService.layer));
 
 export const layerThreadToolkit = toolkitRegistration(ThreadToolkit, ThreadHandlers.layer);
+const layerLegacyProjectRecords = Layer.unwrap(
+  Effect.serviceOption(FeatureRuntime.FeatureRuntime).pipe(
+    Effect.map((runtime) =>
+      Option.isSome(runtime) && LegacyProjectReads.codeBinding(runtime.value.tools)
+        ? toolkitRegistration(LegacyTools.recordsToolkit, LegacyTools.recordsHandlers)
+        : Layer.empty,
+    ),
+  ),
+);
 export const layerFeatureToolkit = Layer.unwrap(
   Effect.serviceOption(FeatureRuntime.FeatureRuntime).pipe(
     Effect.map((runtime) => {
       if (Option.isNone(runtime)) return Layer.empty;
       const { toolkit, handlers, content } = FeatureToolkit.make(runtime.value.tools);
-      return toolkitRegistration(toolkit, handlers, { content }).pipe(
-        Layer.provide(Layer.succeed(FeatureRuntime.FeatureRuntime, runtime.value)),
-      );
+      return Layer.merge(
+        toolkitRegistration(toolkit, handlers, { content }),
+        LegacyProjectReads.codeBinding(runtime.value.tools)
+          ? toolkitRegistration(LegacyTools.codeToolkit, LegacyTools.codeHandlers)
+          : Layer.empty,
+      ).pipe(Layer.provide(Layer.succeed(FeatureRuntime.FeatureRuntime, runtime.value)));
     }),
   ),
 );
@@ -1696,6 +1710,7 @@ export const layerMcpTransport = <RA, RE, RR>(registrations: Layer.Layer<RA, RE,
 
 /** Every tool the T3 MCP server advertises. AgentContextBudget.test.ts measures this set. */
 export const layerTools = Layer.mergeAll(
+  layerLegacyProjectRecords,
   layerPreviewToolkit,
   layerOrchestratorToolkit,
   layerThreadToolkit,

@@ -88,7 +88,7 @@ function HostSourcePreview(props: ReadOnlySourcePreviewProps) {
     onSelectionChange?.(selectedText),
   );
   const wrapper = useRef<HTMLDivElement>(null);
-  const revealedLine = useRef<number | null>(null);
+  const revealRequest = useRef<{ line: number; onReveal: typeof props.onReveal } | null>(null);
   const [selection] = useState(() => new SourceSelection());
   // CodeView only re-renders a reused item when its version changes; bump it as streaming or
   // refreshed files update text without remounting and losing scroll position.
@@ -169,23 +169,26 @@ function HostSourcePreview(props: ReadOnlySourcePreviewProps) {
       line !== undefined &&
       Number.isInteger(line) &&
       line > 0 &&
-      revealedLine.current !== line &&
+      (revealRequest.current?.line !== line || revealRequest.current.onReveal !== onReveal) &&
       instance instanceof VirtualizedFile
     ) {
-      revealedLine.current = line;
+      const request = { line, onReveal };
+      revealRequest.current = request;
       if (!onReveal) instance.scrollToLine(line, "center", () => undefined);
       else
         node.ownerDocument.defaultView?.requestAnimationFrame(() => {
-          if (!node.isConnected) return;
+          if (!node.isConnected || revealRequest.current !== request) return;
           instance.scrollToLine(line, "center", (result) => {
+            if (revealRequest.current !== request) return;
             const row = node.shadowRoot?.querySelector(`[data-line="${line}"]`);
             if (result !== "settled" || !row?.isConnected) return onReveal(false);
             row.setAttribute(FILE_LINK_REVEAL_ATTRIBUTE, "");
             onReveal(true);
           });
         });
-    } else if (phase !== "unmount" && line === undefined && node.isConnected) {
-      onReveal?.(true);
+    } else if (phase !== "unmount" && line === undefined) {
+      revealRequest.current = null;
+      if (node.isConnected) onReveal?.(true);
     }
     if (onPostRender && "file" in instance) return onPostRender(node, instance, phase);
   };

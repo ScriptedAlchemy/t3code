@@ -19,6 +19,7 @@ import {
   type PluginSubscriptionFrame,
   type AuthEnvironmentScope,
   type EnvironmentId,
+  type OrchestrationV2AppThread,
   type PluginOperationResult,
   type PluginOperationScope,
   type ServerFeaturePlugin,
@@ -98,11 +99,12 @@ import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
 import * as ThreadPolicyContinuationStore from "./ThreadPolicyContinuationStore.ts";
 import { toolName } from "./featureToolNames.ts";
-import { freezeSnapshot, stableId } from "./DomainPlanner.ts";
+import { freezeDecodedInput, freezeSnapshot, stableId } from "./DomainPlanner.ts";
 import { bindFeatureServices, type ActivatedFeatureService } from "./FeatureServiceBindings.ts";
 import { FeatureCheckoutRead } from "../mcp/McpInvocationContext.ts";
 
 export const FEATURE_PLUGIN_STARTUP_TIMEOUT_MS = 10_000;
+const MAX_DESCENDANT_DEPTH = 16;
 
 export interface FeaturePrincipal {
   readonly sessionId: string;
@@ -128,6 +130,7 @@ type FeaturePeerAccess =
     };
 
 interface FeatureToolInput {
+  readonly requireProjectRoot?: boolean;
   readonly peer?: FeaturePeerAccess;
   readonly projectId?: PluginOperationScope["projectId"];
   readonly name: string;
@@ -271,6 +274,10 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     try: () => decodeFeaturePluginSelection(input),
     catch: (cause) => new FeaturePluginSelectionError({ cause }),
   });
+  if (domainServices !== undefined)
+    yield* domainServices.registry.claimSelection.pipe(
+      Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })),
+    );
   if (domainServices?.contexts !== undefined) yield* domainServices.contexts.configure(selected);
   if (domainServices?.threadPolicies !== undefined)
     yield* domainServices.threadPolicies
@@ -897,11 +904,56 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   if (ready && activations.size > 0 && domainServices?.continuations !== undefined)
     yield* domainServices.continuations.notifyAvailable;
 
+  const isDescendant = Effect.fn("FeatureRuntime.isDescendant")(function* (
+    caller: OrchestrationV2AppThread,
+    target: OrchestrationV2AppThread,
+  ) {
+    if (target.id === caller.id || caller.archivedAt !== null) return false;
+    const seen = new Set<ThreadId>();
+    let node = target;
+    // Check through the declared root so a cycle through the caller cannot confer access.
+    while (true) {
+      const { relationshipToParent, rootThreadId, sideChat } = node.lineage;
+      const parentThreadId: ThreadId | null = node.lineage.parentThreadId;
+      if (
+        seen.has(node.id) ||
+        node.projectId !== caller.projectId ||
+        node.deletedAt !== null ||
+        node.archivedAt !== null ||
+        rootThreadId !== caller.lineage.rootThreadId ||
+        (node.id === caller.id &&
+          (node.createdAt.epochMilliseconds !== caller.createdAt.epochMilliseconds ||
+            node.worktreePath !== caller.worktreePath))
+      )
+        return false;
+      seen.add(node.id);
+      if (node.id === rootThreadId)
+        return parentThreadId === null && relationshipToParent === null && seen.has(caller.id);
+      if (
+        relationshipToParent !== "subagent" ||
+        sideChat ||
+        node.forkedFrom?.type === "run" ||
+        parentThreadId === null ||
+        seen.size > MAX_DESCENDANT_DEPTH
+      )
+        return false;
+      const parent = yield* threads.findThread(parentThreadId);
+      if (parent?.id !== parentThreadId) return false;
+      node = parent;
+    }
+  });
+
   const invoke = Effect.fn("FeatureRuntime.invoke")(function* (
     input: PluginOperationInput,
     principal: FeaturePrincipal,
-    toolInput?: FeatureToolInput,
-  ) {
+    {
+      toolInput,
+      descendantOf,
+    }: {
+      readonly toolInput?: FeatureToolInput;
+      readonly descendantOf?: OrchestrationV2AppThread;
+    } = {},
+  ): Effect.fn.Return<PluginOperationResult, PluginOperationError> {
     const peer = toolInput?.peer;
     const requestId = isRequestId(input.requestId) ? input.requestId : "invalid-request";
     const failure = (code: PluginOperationError["code"], retryable = false) =>
@@ -989,6 +1041,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       ) {
         return yield* failure("invalid-scope");
       }
+      if (toolInput?.requireProjectRoot && thread?.worktreePath !== null)
+        return yield* failure("invalid-scope");
       if (
         peer &&
         (!thread ||
@@ -997,6 +1051,18 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           project.value.archivedAt !== null ||
           project.value.deletedAt !== null ||
           (peer.mode === "outgoing" && peer.projectId !== projectId))
+      )
+        return yield* failure("invalid-scope");
+      if (
+        descendantOf &&
+        (requestScope.type === "project" ||
+          !thread ||
+          thread.id !== requestScope.threadId ||
+          project.value.archivedAt !== null ||
+          project.value.deletedAt !== null ||
+          !(yield* isDescendant(descendantOf, thread).pipe(
+            Effect.mapError(() => failure("internal")),
+          )))
       )
         return yield* failure("invalid-scope");
       return { project, projectId, thread };
@@ -1014,6 +1080,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       const decoded = yield* operation
         .decode(request.input)
         .pipe(Effect.mapError(() => failure("invalid-input")));
+      if (descendantOf && !admitted()) return yield* failure("unavailable");
       const invocation = {
         principal: Object.freeze({ sessionId: principal.sessionId }),
         pluginId: request.pluginId,
@@ -1103,7 +1170,18 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             return yield* unavailable;
           const verify = resolveScope.pipe(
             Effect.mapError(() => unavailable),
-            Effect.filterOrFail(current, () => unavailable),
+            Effect.filterOrFail(
+              (latest) =>
+                current() &&
+                latest.thread !== null &&
+                latest.thread.archivedAt === null &&
+                latest.thread.createdAt.epochMilliseconds === thread.createdAt.epochMilliseconds &&
+                latest.thread.lineage.rootThreadId === thread.lineage.rootThreadId &&
+                latest.project.value.createdAt === project.value.createdAt &&
+                latest.project.value.archivedAt === null &&
+                latest.project.value.deletedAt === null,
+              () => unavailable,
+            ),
           );
           yield* verify;
           const result = yield* Effect.acquireUseRelease(
@@ -1114,6 +1192,45 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
           yield* verify;
           return result;
         });
+        const readDescendantTool: NonNullable<
+          FeatureInvocation["Service"]["readDescendantTool"]
+        > = ({ threadId, toolId, input }) =>
+          withinInvocation(
+            Effect.gen(function* () {
+              const unavailable = () => new FeatureDomainReadError({ reason: "unavailable" });
+              const tool = tools.find(
+                (entry) =>
+                  entry.pluginId === request.pluginId &&
+                  entry.generation === activation.generation &&
+                  entry.declaration.localId === toolId,
+              );
+              if (
+                !tool?.isCurrent() ||
+                tool.declaration.access !== "read" ||
+                tool.declaration.descendantRead !== true
+              )
+                return yield* unavailable();
+              const result = yield* invoke(
+                {
+                  pluginId: tool.pluginId,
+                  releaseId: tool.releaseId,
+                  generation: tool.generation,
+                  operationId: tool.declaration.operationId,
+                  operationVersion: tool.version,
+                  requestId: yield* random.uuidV4(),
+                  scope: { environmentId, projectId, threadId },
+                  input,
+                },
+                principal,
+                { descendantOf: thread },
+              ).pipe(
+                // Even the child's codecs must run without the caller's invocation or checkout.
+                Effect.updateContext<never, never>(() => Context.empty()),
+                Effect.mapError(unavailable),
+              );
+              return result.value;
+            }),
+          );
         const readThreadContext = Effect.succeed(
           Object.freeze({
             ...scope,
@@ -1121,6 +1238,53 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
             threadTitle: thread.title.slice(0, 2048),
           }),
         );
+        const workerUnavailable = () => new FeatureDomainReadError({ reason: "unavailable" });
+        const verifyCheckout = Effect.fn("FeatureInvocation.verifyCheckout")(function* () {
+          if (!current() || thread.archivedAt !== null) return yield* workerUnavailable();
+          const latest = yield* resolveScope.pipe(Effect.mapError(workerUnavailable));
+          if (
+            latest.thread === null ||
+            latest.thread.archivedAt !== null ||
+            latest.thread.createdAt.epochMilliseconds !== thread.createdAt.epochMilliseconds ||
+            latest.thread.worktreePath !== thread.worktreePath ||
+            latest.project.value.archivedAt !== project.value.archivedAt ||
+            latest.project.value.createdAt !== project.value.createdAt ||
+            latest.project.value.workspaceRoot !== project.value.workspaceRoot ||
+            !current()
+          )
+            return yield* workerUnavailable();
+          if (principal.scopes.includes(AuthFilesystemReadScope)) return "project" as const;
+          // A provider's narrower grant belongs to its current turn and exact checkout.
+          if (
+            checkoutRead &&
+            latest.project.value.archivedAt === null &&
+            (yield* checkoutRead({
+              threadId: thread.id,
+              projectId,
+              workspaceRoot: project.value.workspaceRoot,
+              worktreePath: thread.worktreePath,
+            })) &&
+            current()
+          )
+            return "thread" as const;
+          return yield* workerUnavailable();
+        });
+        const readRepositories = Effect.fn("FeatureInvocation.readRepositories")(function* (
+          repositoryId?: string,
+        ) {
+          if (!activation.queryWorker || !evidenceHost) return yield* workerUnavailable();
+          const authority = yield* verifyCheckout();
+          const repositories = yield* evidenceHost
+            .repositories({
+              scope,
+              ...(repositoryId === undefined ? {} : { repositoryId }),
+              threadCheckoutOnly: authority === "thread",
+            })
+            .pipe(Effect.mapError(workerUnavailable));
+          if ((yield* verifyCheckout()) !== authority) return yield* workerUnavailable();
+          return repositories;
+        });
+        const evidence = activation.evidence(scope, Effect.sync(current));
         const readDomainSnapshot = Effect.fn("FeatureInvocation.readDomainSnapshot")(function* (
           domainId: string,
         ) {
@@ -1185,11 +1349,56 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
                 ),
               }),
           ),
-          Effect.provideService(FeatureEvidence, activation.evidence(scope, Effect.sync(current))),
+          Effect.provideService(FeatureEvidence, {
+            ...evidence,
+            readWorkspaceWithRepositories: evidence.readWorkspace.pipe(
+              Effect.flatMap((workspace) =>
+                readRepositories().pipe(
+                  Effect.map((repositories) => freezeDecodedInput({ ...workspace, repositories })),
+                  Effect.orElseSucceed(() => workspace),
+                ),
+              ),
+            ),
+          }),
           Effect.provideService(FeatureInvocation, {
             scope,
             principal: Object.freeze({ sessionId: principal.sessionId }),
             readThreadContext,
+            ...(peer?.mode !== "incoming" &&
+              !descendantOf && {
+                readDescendantTool,
+                readDelegationLinks: withinInvocation(
+                  Effect.gen(function* () {
+                    const unavailable = () => new FeatureDomainReadError({ reason: "unavailable" });
+                    if (
+                      thread.archivedAt !== null ||
+                      project.value.archivedAt !== null ||
+                      project.value.deletedAt !== null ||
+                      !tools.some(
+                        (tool) =>
+                          tool.pluginId === request.pluginId &&
+                          tool.generation === activation.generation &&
+                          tool.declaration.descendantRead === true,
+                      )
+                    )
+                      return yield* unavailable();
+                    const rows = yield* threads
+                      .readDelegationLinks({
+                        threadId: thread.id,
+                        rootThreadId: thread.lineage.rootThreadId,
+                        projectId,
+                        maxDepth: MAX_DESCENDANT_DEPTH,
+                      })
+                      .pipe(Effect.mapError(unavailable));
+                    return freezeDecodedInput({
+                      links: rows.slice(0, 1024),
+                      partial:
+                        rows.length > 1024 ||
+                        rows.some((row) => row.depth === MAX_DESCENDANT_DEPTH),
+                    });
+                  }),
+                ),
+              }),
             ...(peer?.mode === "outgoing" && {
               listPeers: () => withinInvocation(peer.reads.listPeers()),
               readPeer: (target) => withinInvocation(peer.reads.readPeer(target)),
@@ -1217,58 +1426,31 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
               workerId: string,
               resourceId: string,
               input: typeof PluginOperationJson.Type,
+              repositoryId?: string,
             ) {
-              if (!current() || !activation.queryWorker || thread.archivedAt !== null)
-                return yield* new FeatureDomainReadError({ reason: "unavailable" });
-              // A provider's narrower grant belongs to its current turn and checkout.
-              // Recheck both after the worker returns, before exposing any result.
-              const authorizeCheckout = principal.scopes.includes(AuthFilesystemReadScope)
-                ? Effect.succeed(true)
-                : Effect.gen(function* () {
-                    if (checkoutRead === undefined) return false;
-                    const latest = yield* projects
-                      .get(projectId)
-                      .pipe(Effect.orElseSucceed(Option.none));
-                    return (
-                      Option.isSome(latest) &&
-                      latest.value.archivedAt === null &&
-                      latest.value.deletedAt === null &&
-                      latest.value.createdAt === project.value.createdAt &&
-                      latest.value.workspaceRoot === project.value.workspaceRoot &&
-                      (yield* checkoutRead({
-                        threadId: thread.id,
-                        projectId,
-                        workspaceRoot: project.value.workspaceRoot,
-                        worktreePath: thread.worktreePath,
-                      }))
-                    );
-                  });
-              if (!(yield* authorizeCheckout) || !current())
-                return yield* new FeatureDomainReadError({ reason: "unavailable" });
-              const result = yield* activation
-                .queryWorker(projectId, thread.worktreePath, workerId, resourceId, input)
-                .pipe(
-                  Effect.tapError((error) =>
-                    Effect.logDebug("Project query failed", { reason: error.reason }),
-                  ),
-                  Effect.mapError(() => new FeatureDomainReadError({ reason: "unavailable" })),
-                );
-              const latest = yield* threads.findThread(thread.id).pipe(
+              const query = activation.queryWorker;
+              if (!query) return yield* workerUnavailable();
+              const repository =
+                repositoryId === undefined ? undefined : (yield* readRepositories(repositoryId))[0];
+              if (repositoryId !== undefined && repository === undefined)
+                return yield* workerUnavailable();
+              if (repository === undefined) yield* verifyCheckout();
+              const result = yield* query(
+                projectId,
+                thread.worktreePath,
+                workerId,
+                resourceId,
+                input,
+                repository?.root,
+              ).pipe(
                 Effect.tapError((error) =>
-                  Effect.logDebug("Thread read failed", { kind: error._tag }),
+                  Effect.logDebug("Project query failed", { reason: error.reason }),
                 ),
-                Effect.mapError(() => new FeatureDomainReadError({ reason: "internal" })),
+                Effect.mapError(workerUnavailable),
               );
-              if (
-                !latest ||
-                latest.deletedAt !== null ||
-                latest.archivedAt !== null ||
-                latest.projectId !== projectId ||
-                latest.worktreePath !== thread.worktreePath ||
-                !(yield* authorizeCheckout) ||
-                !current()
-              )
-                return yield* new FeatureDomainReadError({ reason: "unavailable" });
+              if (repository === undefined) yield* verifyCheckout();
+              else if ((yield* readRepositories(repository.id))[0]?.root !== repository.root)
+                return yield* workerUnavailable();
               return result;
             }),
             readDomainSnapshot,
@@ -1295,6 +1477,8 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         latest.project.value.workspaceRoot !== project.value.workspaceRoot ||
         latest.project.value.createdAt !== project.value.createdAt ||
         latest.project.value.archivedAt !== project.value.archivedAt ||
+        (descendantOf &&
+          latest.thread?.createdAt.epochMilliseconds !== thread?.createdAt.epochMilliseconds) ||
         (latest.thread?.archivedAt === null) !== (thread?.archivedAt === null) ||
         latest.thread?.worktreePath !== thread?.worktreePath
       )
@@ -1432,7 +1616,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
         input: value,
       },
       principal,
-      input,
+      { toolInput: input },
     );
     if (tool.declaration.resultMedia !== "preview-observation") return result;
     if (previews === undefined) return yield* failure("unavailable");

@@ -67,13 +67,16 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       expect(preflight().status).toBe("ready");
       expect(databaseMigrationHead(databasePath)).toBe(BUILD_MIGRATION_HEAD);
 
+      const newerId = BUILD_MIGRATION_HEAD + 1;
       db.prepare("UPDATE effect_sql_migrations SET name = ? WHERE migration_id = ?").run(
         "ForkMigration",
         BUILD_MIGRATION_HEAD,
       );
+      insert.run(newerId, "FromNightly");
       const conflict = preflight();
       expect(conflict.status).toBe("blocked");
       expect(conflict.status === "blocked" ? conflict.reason : "").toContain("ForkMigration");
+      db.prepare("DELETE FROM effect_sql_migrations WHERE migration_id = ?").run(newerId);
       db.prepare("UPDATE effect_sql_migrations SET name = ? WHERE migration_id = ?").run(
         migrationManifest.at(-1)![1],
         BUILD_MIGRATION_HEAD,
@@ -134,7 +137,6 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       ).toEqual(beforeInvalidPreview);
       previewDb.close();
 
-      const newerId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
       insert.run(newerId, "FromNightly");
       db.close();
       const result = preflight();

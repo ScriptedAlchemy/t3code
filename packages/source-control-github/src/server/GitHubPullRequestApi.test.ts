@@ -20,6 +20,7 @@ import * as GitHubQuota from "./GitHubQuota.ts";
 import * as SourceControlRateLimit from "@t3tools/source-control-core/server/SourceControlRateLimit";
 import * as TestSourceControlHost from "@t3tools/source-control-testing/TestSourceControlHost";
 import * as GitHubPullRequestApi from "./GitHubPullRequestApi.ts";
+import * as GitHubPullRequestProvider from "./GitHubPullRequestProvider.ts";
 import { KnownWorkflowRuns, makeChecksRevalidator } from "./gitHubConditionalChecks.ts";
 import * as GitHubAppAccess from "./GitHubAppAccess.ts";
 import * as GitHubAppSignIn from "./GitHubAppSignIn.ts";
@@ -703,6 +704,7 @@ it.effect(
             Layer.provideMerge(GitHubQuota.layer),
             Layer.provideMerge(SourceControlRateLimit.layer),
             Layer.merge(TestSourceControlHost.layer()),
+            Layer.provideMerge(NodeCrypto.layer),
             Layer.provideMerge(NodeServices.layer),
           ),
         ),
@@ -2628,6 +2630,91 @@ layer("GitHubPullRequestApi.layer", (it) => {
           ...(expected === null ? [] : [`${root}/git/blobs/${blob}`]),
         ]);
       }),
+  );
+
+  it.effect("binds reviewed files to the exact comparison side, original path and blob", () =>
+    Effect.gen(function* () {
+      const tip = "a".repeat(40);
+      const head = "b".repeat(40);
+      const base = "c".repeat(40);
+      const root = "d".repeat(40);
+      const src = "e".repeat(40);
+      const before = "90da1f19a4f1d5eaf9cf3a9056cafea139fe636d";
+      const after = "58edaf9bb38d08b65f595fe17c8e4a015961bdc4";
+      const oldText = "\ufeffbefore\r\nold name\r\n";
+      const newText = "after\nnew name\n";
+      const oldPath = "src/old name.ts";
+      const newPath = "src/new name.ts";
+      const answers = new Map([
+        ["pulls/7", encodeJson({ base: { sha: tip }, head: { sha: head } })],
+        [
+          `compare/${tip}...${head}?per_page=1&page=1`,
+          encodeJson({
+            merge_base_commit: { sha: base, commit: { tree: { sha: root } } },
+            files: [
+              { filename: newPath, previous_filename: oldPath, status: "renamed", sha: after },
+              { filename: "gone.ts", status: "removed", sha: before },
+              { filename: "added.ts", status: "added", sha: after },
+            ],
+          }),
+        ],
+        [
+          `git/trees/${root}`,
+          encodeJson({
+            sha: root,
+            truncated: false,
+            tree: [
+              { path: "src", type: "tree", sha: src },
+              { path: "gone.ts", type: "blob", sha: before },
+            ],
+          }),
+        ],
+        [
+          `git/trees/${src}`,
+          encodeJson({
+            sha: src,
+            truncated: false,
+            tree: [{ path: "old name.ts", type: "blob", sha: before }],
+          }),
+        ],
+        [`git/blobs/${before}`, oldText],
+        [`git/blobs/${after}`, newText],
+      ]);
+      mockedExecute.mockImplementation((call) => {
+        const body =
+          call.kind === "rest"
+            ? answers.get(call.path.replace(/^repos\/acme\/web\//, ""))
+            : undefined;
+        return body === undefined
+          ? Effect.die("Unexpected GitHub request.")
+          : Effect.succeed(output(body));
+      });
+      const provider = yield* GitHubPullRequestProvider.make;
+      const read = (side: "base" | "head", commit: string, path: string) =>
+        provider.getReviewedFile!({ ...pullRequestInput, side, commit, path });
+      expect(yield* read("base", base, oldPath)).toEqual({ text: oldText });
+      expect(yield* read("head", head, newPath)).toEqual({ text: newText });
+      expect(yield* read("base", base, "gone.ts")).toEqual({ text: oldText });
+      const unavailable = { status: "unavailable" };
+      expect(yield* read("head", head, "gone.ts")).toEqual(unavailable);
+      expect(yield* read("base", base, "added.ts")).toEqual(unavailable);
+      expect(yield* read("base", base, newPath)).toEqual(unavailable);
+      expect(yield* read("head", head, oldPath)).toEqual(unavailable);
+      expect(yield* read("base", tip, oldPath)).toEqual(unavailable);
+      expect(yield* read("head", base, newPath)).toEqual(unavailable);
+      answers.set(`git/blobs/${before}`, newText);
+      expect(yield* read("base", base, oldPath)).toEqual(unavailable);
+      answers.set(`git/blobs/${before}`, oldText);
+      answers.set(
+        `git/trees/${src}`,
+        encodeJson({
+          sha: src,
+          truncated: true,
+          tree: [{ path: "old name.ts", type: "blob", sha: before }],
+        }),
+      );
+      expect(yield* read("base", base, oldPath)).toEqual(unavailable);
+    }),
   );
 
   it.effect.each([

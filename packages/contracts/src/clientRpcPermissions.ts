@@ -2,6 +2,7 @@ import * as Schema from "effect/Schema";
 import { GitPreparePullRequestThreadInput, GitRunStackedActionInput } from "./git.ts";
 import {
   AuthAccessWriteScope,
+  AuthFilesystemReadScope,
   AuthEnvironmentMaintainScope,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
@@ -20,6 +21,10 @@ import { WS_METHODS } from "./rpc.ts";
 
 /** Incremental client enforcement; the server still authorizes every request. */
 export const CLIENT_GUARDED_RPC_SCOPES = {
+  [WS_METHODS.projectCodeQuery]: AuthFilesystemReadScope,
+  [WS_METHODS.projectCodeFileHistory]: AuthOrchestrationReadScope,
+  [WS_METHODS.projectKnowledgeSearch]: AuthOrchestrationReadScope,
+  [WS_METHODS.projectKnowledgeReadSource]: AuthOrchestrationReadScope,
   [ORCHESTRATION_V2_WS_METHODS.dispatchCommand]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.launchThread]: AuthOrchestrationOperateScope,
   [ORCHESTRATION_V2_WS_METHODS.getThreadPolicy]: AuthOrchestrationReadScope,
@@ -144,6 +149,9 @@ export function clientRpcRequiredScopes(
   method: string,
   input: unknown,
 ): readonly AuthEnvironmentScope[] {
+  if (method === WS_METHODS.projectCodeQuery) {
+    return [AuthFilesystemReadScope, AuthOrchestrationReadScope];
+  }
   // Policy mutations join the incremental client guard without changing legacy dispatch flows.
   if (
     method === ORCHESTRATION_V2_WS_METHODS.dispatchCommand &&

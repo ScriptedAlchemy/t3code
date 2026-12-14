@@ -6,12 +6,13 @@ import {
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
 } from "@t3tools/contracts";
-import type { WorkspaceSourceResult } from "@t3tools/plugin-api/ui";
+import type { WorkspaceSourceLocation, WorkspaceSourceResult } from "@t3tools/plugin-api/ui";
 import { useGT } from "gt-react";
 import { lazy, Suspense, use, useLayoutEffect, useRef, useSyncExternalStore } from "react";
 import { create } from "zustand";
 import { useAtomValue } from "@effect/atom-react";
 import { getUiComposition } from "~/federation/uiComposition";
+import { useQuietThreadShell } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { environmentSession, useEnvironmentScope } from "~/state/session";
@@ -28,6 +29,10 @@ interface Source {
   path: string;
   line: number | undefined;
   text: string;
+  review?: Pick<
+    Extract<WorkspaceSourceLocation, { kind: "review" }>,
+    "host" | "repository" | "number" | "side" | "commit"
+  >;
   view: Window;
   isCurrent: () => boolean;
 }
@@ -82,6 +87,8 @@ export function WorkspaceSourceDialog(props: {
 function SourceDialog({ source }: { source: Destination }) {
   const gt = useGT();
   const registry = getUiComposition();
+  const { review } = source;
+  useQuietThreadShell(review ? source.target : null);
   useSyncExternalStore(registry.subscribe, registry.getSnapshot, registry.getSnapshot);
   useAtomValue(environmentSession.transportSessionAtom(source.target.environmentId));
   useAtomValue(serverEnvironment.configValueAtom(source.target.environmentId));
@@ -118,7 +125,10 @@ function SourceDialog({ source }: { source: Destination }) {
         <div className="px-4 py-3 pr-12">
           <DialogTitle>
             <span className="block truncate">
-              {gt`Read-only`} · {source.path}
+              {gt`Read-only`} ·{" "}
+              {review &&
+                `${review.host}/${review.repository}#${review.number} · ${review.side}@${review.commit.slice(0, 12)} · `}
+              {source.path}
               {source.line ? `:${source.line}` : ""}
             </span>
           </DialogTitle>

@@ -1,6 +1,6 @@
-import { useNavigate, useRouter } from "@tanstack/react-router";
+import { useAtomValue } from "@effect/atom-react";
+import { useRouter } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { resolveWorkspaceRuntimeRequest } from "@t3tools/client-runtime/state/plugin-activity";
 import { AuthOrchestrationReadScope, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
 import type {
   PluginPageProps,
@@ -10,203 +10,178 @@ import type {
 import type { RegisteredPluginPage } from "@t3tools/plugin-api/ui-registry";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
-import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useLayoutEffect, useRef } from "react";
 
 import { getUiComposition, readProjectWorkerExecutionEvidence } from "~/federation/uiComposition";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readProject } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import {
-  environmentSession,
   readEnvironmentScope,
   readPreparedConnection,
+  useEnvironmentScope,
   usePreparedConnection,
 } from "~/state/session";
-import { environmentThreadDetails } from "~/state/threads";
 import { revealThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
-import { buildThreadRouteParams } from "~/threadRoutes";
+import { buildThreadRouteParams, isThreadRoutePathname } from "~/threadRoutes";
 import { createWorkspaceSourceAction } from "./workspaceSource";
 import { toastManager } from "../ui/toast";
 import {
   focusRuntimeRequest,
+  readRuntimeRequestSession,
   revealProjectRuntimeRequest,
   workspaceRuntimeRequestGeneration,
-  type RuntimeRequestResource,
 } from "./workspaceRuntimeRequests";
 
 const isThreadId = Schema.is(ThreadId);
-const isRuntimeRequestId = Schema.is(RuntimeRequestId);
+const isRequestId = Schema.is(RuntimeRequestId);
 
-export function usePluginPageRequestActions(
-  page: RegisteredPluginPage,
-  scope: PluginPageScope,
-  pageIsCurrent: () => boolean,
+export function usePageActions(
+  page: RegisteredPluginPage | undefined,
+  { environmentId, projectId, threadId: sourceThreadId }: PluginPageScope,
+  href: string,
 ): PluginPageProps["actions"] {
   const gt = useGT();
-  const navigate = useNavigate();
   const router = useRouter();
-  const registry = getUiComposition();
-  const connection = Option.getOrNull(usePreparedConnection(scope.environmentId ?? null));
-  const [lease] = useState(() => {
-    let active = false;
-    return {
-      isActive: () => active,
-      setActive: (next: boolean) => {
-        active = next;
-      },
-    };
-  });
+  const evidence =
+    page?.kind === "navigation.page"
+      ? readProjectWorkerExecutionEvidence(page.instanceId)
+      : undefined;
+  const environment = evidence && environmentId && projectId ? environmentId : null;
+  const connection = Option.getOrNull(usePreparedConnection(environment));
+  const canRead = useEnvironmentScope(environment, AuthOrchestrationReadScope);
+  const generation = useAtomValue(serverEnvironment.configValueAtom(environment), (config) =>
+    page && environmentId
+      ? workspaceRuntimeRequestGeneration(config, { environmentId }, page)
+      : null,
+  );
   const navigation = useRef<AbortController | null>(null);
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- cancels the external canonical request read when its page or connection leaves
+  const instanceId = page?.instanceId;
+  const mounted = useRef<{ instanceId: number; href: string } | null>(null);
+  const isPageMounted = useStableCallback(
+    (instanceId: number, href: string) =>
+      mounted.current?.instanceId === instanceId &&
+      mounted.current.href === href &&
+      router.latestLocation.href === href,
+  );
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revoke in-flight membership reads when the page or its host binding changes
   useLayoutEffect(() => {
-    lease.setActive(connection !== null);
+    if (instanceId === undefined || !connection || !generation || !canRead) return;
+    mounted.current = { instanceId, href };
     return () => {
-      lease.setActive(false);
+      mounted.current = null;
       navigation.current?.abort();
     };
-  }, [lease, connection, navigation]);
-  const evidence = readProjectWorkerExecutionEvidence(page.instanceId);
-  const { environmentId, projectId } = scope;
-  if (page.kind !== "navigation.page" || !environmentId || !projectId || evidence === undefined)
+  }, [instanceId, href, connection, generation, canRead]);
+
+  if (!page || !environmentId || !projectId || !evidence || !connection || !generation || !canRead)
     return undefined;
 
-  const hostIsCurrent = () =>
-    connection !== null &&
-    readPreparedConnection(environmentId) === connection &&
-    getUiComposition() === registry &&
-    registry
-      .getSnapshot()
-      .pages.some((entry) => entry.id === page.id && entry.instanceId === page.instanceId);
-  const projectIsAvailable = () => {
+  const hostIsCurrent = () => {
     const project = readProject(scopeProjectRef(environmentId, projectId));
-    return project !== null && (project.archivedAt == null || evidence.includeArchived);
-  };
-  const readSession = () =>
-    Option.getOrNull(
-      AsyncResult.getOrElse(
-        appAtomRegistry.get(environmentSession.transportSessionAtom(environmentId)),
-        () => Option.none(),
-      ),
-    );
-  const openRuntimeRequest = async (
-    input: RuntimeRequestResource,
-  ): Promise<WorkspaceActionResult> => {
-    const resource: RuntimeRequestResource = {
-      kind: "runtime-request",
-      environmentId: input.environmentId,
-      threadId: input.threadId,
-      requestId: input.requestId,
-    };
-    navigation.current?.abort();
-    if (!lease.isActive() || !pageIsCurrent() || !hostIsCurrent())
-      return { status: "refused", reason: "inactive" };
-    if (resource.environmentId !== environmentId)
-      return { status: "refused", reason: "scope-mismatch" };
-    if (!readEnvironmentScope(environmentId, AuthOrchestrationReadScope))
-      return { status: "refused", reason: "permission-denied" };
-    if (!isThreadId(resource.threadId) || !isRuntimeRequestId(resource.requestId))
-      return { status: "refused", reason: "unavailable" };
-    const target = scopeThreadRef(environmentId, resource.threadId);
-    const requestScope = { environmentId, projectId, threadId: target.threadId };
-    const readGeneration = () =>
+    return (
+      project !== null &&
+      (project.archivedAt == null || evidence.includeArchived) &&
+      readPreparedConnection(environmentId) === connection &&
+      readEnvironmentScope(environmentId, AuthOrchestrationReadScope) &&
+      getUiComposition()
+        .getSnapshot()
+        .pages.some((entry) => entry.id === page.id && entry.instanceId === page.instanceId) &&
       workspaceRuntimeRequestGeneration(
         appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
-        requestScope,
+        { environmentId },
         page,
-      );
-    const generation = readGeneration();
-    const session = readSession();
-    if (generation === null || session === null || !projectIsAvailable())
-      return { status: "refused", reason: "unavailable" };
-    const controller = new AbortController();
-    navigation.current = controller;
-    const hostScopeIsCurrent = () =>
-      hostIsCurrent() &&
-      projectIsAvailable() &&
-      readSession() === session &&
-      readGeneration() === generation &&
-      readEnvironmentScope(environmentId, AuthOrchestrationReadScope);
-    const resolveRequest = () => {
-      const state = appAtomRegistry.get(environmentThreadDetails.stateAtom(target));
-      const owner = Option.getOrNull(state.data);
-      if (Option.isSome(state.error)) return null;
-      return resolveWorkspaceRuntimeRequest({
-        scope: requestScope,
-        resource,
-        sourceThreadIds: [target.threadId],
-        root: owner,
-        rootStatus: state.status,
-        owner,
-        ownerStatus: state.status,
-      });
-    };
-    const exit = await revealProjectRuntimeRequest({
-      scope: requestScope,
-      resource,
-      root: target,
-      target,
-      panel: page,
-      session,
-      generation,
-      isCurrent: () =>
-        !controller.signal.aborted && lease.isActive() && pageIsCurrent() && hostScopeIsCurrent(),
-      signal: controller.signal,
-      reveal: (request) => {
-        // Validation has finished; leaving this page now must not cancel the destination focus.
-        navigation.current = null;
-        const originHref = router.latestLocation.href;
-        const destination = {
-          to: "/$environmentId/$threadId" as const,
-          params: buildThreadRouteParams(target),
-        };
-        const destinationHref = router.buildLocation(destination).href;
-        const popout = threadPopoutWindow(target);
-        focusRuntimeRequest({
-          target,
-          request,
-          area: request.kind === "user_input" ? "composer" : "conversation",
-          document: (popout ?? window).document,
-          reveal: () => {
-            if (popout) revealThreadPopout(target);
-            else void navigate(destination);
-          },
-          isAvailable: () =>
-            hostScopeIsCurrent() &&
-            resolveRequest() !== null &&
-            (router.latestLocation.href === originHref ||
-              router.latestLocation.href === destinationHref),
-          onUnavailable: () => toastManager.add({ type: "error", title: gt`Unavailable` }),
-        });
-      },
-    });
-    if (navigation.current === controller) navigation.current = null;
-    if (exit._tag === "Success" && exit.value) return { status: "completed" };
-    return {
-      status: "refused",
-      reason:
-        !lease.isActive() || !pageIsCurrent() || !hostIsCurrent()
-          ? "inactive"
-          : !readEnvironmentScope(environmentId, AuthOrchestrationReadScope)
-            ? "permission-denied"
-            : "unavailable",
-    };
+      ) === generation
+    );
   };
+
+  const pageIsCurrent = () => isPageMounted(page.instanceId, href);
   const { openSource } = createWorkspaceSourceAction({
     environmentId,
     projectId,
     entry: page,
     hostIsCurrent,
-    originIsCurrent: () => lease.isActive() && pageIsCurrent(),
-    allowed: projectIsAvailable,
+    originIsCurrent: pageIsCurrent,
+    allowed: hostIsCurrent,
     navigation: () => navigation,
     view: window,
     reveal: (target) =>
-      navigate({
+      router.navigate({
         to: "/$environmentId/$threadId",
         params: buildThreadRouteParams(target),
       }),
   });
+  const openRuntimeRequest: NonNullable<PluginPageProps["actions"]>["openRuntimeRequest"] = async (
+    owner,
+  ) => {
+    if (
+      owner?.environmentId !== environmentId ||
+      (owner.projectId !== undefined && owner.projectId !== projectId)
+    )
+      return { status: "refused", reason: "scope-mismatch" };
+    const { threadId, requestId } = owner;
+    if (!isThreadId(threadId) || !isRequestId(requestId))
+      return { status: "refused", reason: "unavailable" };
+    if (!readEnvironmentScope(environmentId, AuthOrchestrationReadScope))
+      return { status: "refused", reason: "permission-denied" };
+    const session = readRuntimeRequestSession(environmentId);
+    if (!session || !pageIsCurrent() || !hostIsCurrent())
+      return { status: "refused", reason: "inactive" };
+
+    navigation.current?.abort();
+    const controller = new AbortController();
+    navigation.current = controller;
+    const target = scopeThreadRef(environmentId, threadId);
+    const isCurrent = () => hostIsCurrent() && readRuntimeRequestSession(environmentId) === session;
+    let focused: Promise<WorkspaceActionResult> | undefined;
+    const exit = await revealProjectRuntimeRequest({
+      entry: page,
+      session,
+      generation,
+      scope: { ...target, projectId },
+      resource: { kind: "runtime-request", ...target, requestId },
+      root: target,
+      target,
+      ...(sourceThreadId && { sourceThreadId }),
+      signal: controller.signal,
+      isCurrent: () => !controller.signal.aborted && pageIsCurrent() && isCurrent(),
+      reveal: (request, stillPending) => {
+        navigation.current = null;
+        const popout = threadPopoutWindow(target);
+        const originIndex = router.history.location.state.__TSR_index;
+        const atDestination = () => {
+          const location = router.history.location;
+          return (
+            location.state.__TSR_index === originIndex + 1 &&
+            isThreadRoutePathname(location.pathname, target)
+          );
+        };
+        focused = focusRuntimeRequest({
+          target,
+          request,
+          document: (popout ?? window).document,
+          open: () => {
+            if (popout) revealThreadPopout(target);
+            else
+              void router.navigate({
+                to: "/$environmentId/$threadId",
+                params: buildThreadRouteParams(target),
+              });
+          },
+          isAvailable: () =>
+            isCurrent() && stillPending() && (pageIsCurrent() || (!popout && atDestination())),
+          onUnavailable: () => {
+            if (!popout && atDestination()) router.history.back();
+            toastManager.add({ type: "error", title: gt`Unavailable` });
+          },
+        });
+      },
+    });
+    if (navigation.current === controller) navigation.current = null;
+    if (exit._tag === "Success" && exit.value && focused) return focused;
+    return { status: "refused", reason: "unavailable" };
+  };
   return { openRuntimeRequest, openSource };
 }

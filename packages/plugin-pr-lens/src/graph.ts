@@ -68,6 +68,7 @@ interface Source {
 export interface Anchor {
   readonly label: string;
   readonly path: string;
+  readonly pathSide?: "left" | "right";
   readonly position?: PullRequestCodePosition;
 }
 
@@ -98,7 +99,9 @@ export function sourceAnchors(doc: GraphDoc, lens: Lens): readonly Anchor[] {
       anchors.set(
         key,
         file.startLine === undefined
-          ? fileAnchor
+          ? side === "left"
+            ? { ...fileAnchor, pathSide: side }
+            : fileAnchor
           : { ...fileAnchor, position: { side, line: file.startLine } },
       );
     }
@@ -184,5 +187,5 @@ export function reviewAnchorPosition(
  * current one, so a file-only jump must still be looked up on this side.
  */
 export function anchorPathSide(anchor: Anchor): "left" | "right" {
-  return anchor.position?.side ?? "right";
+  return anchor.pathSide ?? anchor.position?.side ?? "right";
 }

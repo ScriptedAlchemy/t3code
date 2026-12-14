@@ -32,7 +32,25 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("151_ProviderThreadMe
       yield* sql`INSERT INTO orchestration_v2_execution_evidence_changes (thread_id, sequence)
         VALUES ('moved', 42)`;
 
-      yield* runMigrations({ toMigrationInclusive: 151 });
+      const migration = runMigrations({ toMigrationInclusive: 151 });
+      const rollback = yield* sql
+        .withTransaction(
+          Effect.gen(function* () {
+            yield* migration;
+            return yield* Effect.fail("rollback");
+          }),
+        )
+        .pipe(Effect.flip);
+      assert.equal(rollback, "rollback");
+      assert.deepEqual(yield* ledger, [{ migration_id: 150, name: "ExecutionEvidenceOwners" }]);
+      assert.deepEqual(
+        yield* sql`SELECT active_provider_thread_id AS selected
+          FROM orchestration_v2_projection_threads WHERE thread_id = 'moved'`,
+        [{ selected: "moved-provider" }],
+      );
+
+      yield* migration;
+      yield* migration;
       assert.deepEqual(yield* ledger, [{ migration_id: 151, name: "ProviderThreadMetadata" }]);
       assert.deepEqual(
         yield* sql`SELECT thread_id, active_provider_thread_id AS indexed,
@@ -55,5 +73,75 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("151_ProviderThreadMe
         [{ thread_id: "moved", sequence: 42, metadata_sequence: null }],
       );
     }),
+  );
+});
+
+it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("retained provider metadata", (it) => {
+  it.effect(
+    "restores both owners' transfer revisions without promoting later execution-only activity",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: 154 });
+        const now = "2026-12-12T00:00:00.000Z";
+        for (const [id, pointer] of [
+          ["a", "p"],
+          ["b", "p"],
+          ["c", null],
+          ["late", "child"],
+        ] as const) {
+          yield* sql`INSERT INTO orchestration_v2_projection_threads
+          (thread_id, project_id, title, default_provider, runtime_mode, interaction_mode,
+            active_provider_thread_id, created_at, updated_at, payload_json)
+          VALUES (${id}, 'project', 'Thread', 'fixture', 'approval-required', 'default',
+            ${pointer}, ${now}, ${now}, ${JSON.stringify({ activeProviderThreadId: pointer })})`;
+        }
+        yield* sql`INSERT INTO orchestration_v2_projection_provider_threads
+        (provider_thread_id, thread_id, evidence_owner_thread_id, provider, status, updated_at, payload_json)
+        VALUES ('p', 'b', 'b', 'fixture', 'idle', ${now}, '{}'),
+          ('child', NULL, 'late', 'fixture', 'idle', ${now}, '{}')`;
+        for (const [sequence, owner] of [
+          [10, "a"],
+          [11, "b"],
+        ] as const) {
+          yield* sql`INSERT INTO orchestration_events
+          (sequence, event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+            actor_kind, payload_json, metadata_json, application_event_version)
+          VALUES (${sequence}, ${"transfer-" + sequence}, 'thread', 'c', ${sequence}, 'provider-thread.updated',
+            ${now}, 'server', ${JSON.stringify({ id: "p", appThreadId: owner, status: "idle" })}, '{}', 2)`;
+        }
+        yield* sql`INSERT INTO orchestration_events
+          (sequence, event_id, aggregate_kind, stream_id, stream_version, event_type, occurred_at,
+            actor_kind, payload_json, metadata_json, application_event_version)
+          VALUES (15, 'select', 'thread', 'late', 1, 'thread.created', ${now}, 'server',
+            '{"id":"late","activeProviderThreadId":"child"}', '{}', 2),
+            (16, 'unresolved', 'thread', 'c', 16, 'provider-thread.updated', ${now}, 'server',
+            '{"id":"child","appThreadId":null,"ownerNodeId":"node"}', '{}', 2),
+            (17, 'resolve', 'thread', 'c', 17, 'node.updated', ${now}, 'server',
+            '{"id":"node","threadId":"late"}', '{}', 2),
+            (18, 'queued', 'thread', 'c', 18, 'provider-thread.updated', ${now}, 'server',
+            '{"id":"placeholder","appThreadId":"b","status":"not_loaded"}', '{}', 2)`;
+        yield* sql`INSERT INTO orchestration_v2_execution_evidence_changes (thread_id, sequence)
+        VALUES ('a', 13), ('b', 18), ('c', 14)`;
+        yield* runMigrations();
+        assert.deepEqual(
+          yield* sql`SELECT thread_id, sequence, metadata_sequence FROM orchestration_v2_execution_evidence_changes ORDER BY thread_id`,
+          [
+            { thread_id: "a", sequence: 13, metadata_sequence: 11 },
+            { thread_id: "b", sequence: 18, metadata_sequence: 11 },
+            { thread_id: "c", sequence: 14, metadata_sequence: null },
+            { thread_id: "late", sequence: 17, metadata_sequence: 17 },
+          ],
+        );
+        assert.deepEqual(
+          yield* sql`SELECT active_provider_thread_id AS indexed,
+        json_extract(payload_json, '$.activeProviderThreadId') AS serialized
+        FROM orchestration_v2_projection_threads WHERE thread_id IN ('a', 'late') ORDER BY thread_id`,
+          [
+            { indexed: null, serialized: null },
+            { indexed: null, serialized: null },
+          ],
+        );
+      }),
   );
 });

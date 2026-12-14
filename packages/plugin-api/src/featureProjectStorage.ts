@@ -91,6 +91,9 @@ export type FeatureProjectStorageCommit = typeof FeatureProjectStorageCommit.Typ
 export const FeatureProjectStorageWrite = Schema.Struct({
   collectionId: PluginOperationDeclaration.fields.localId,
   ...FeatureProjectStorageCommit.fields,
+  /** A task replacing one existing record can tolerate a newer collection revision
+   * only if the stored key, schema and value still match this snapshot at settlement. */
+  expectedRecord: Schema.optionalKey(FeatureProjectStorageRecord),
 });
 export type FeatureProjectStorageWrite = typeof FeatureProjectStorageWrite.Type;
 

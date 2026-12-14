@@ -168,6 +168,7 @@ import Migration0151 from "./Migrations/151_ProviderThreadMetadata.ts";
 import Migration0152 from "./Migrations/152_IsolateSubagentPromptAnchors.ts";
 import Migration0153 from "./Migrations/153_FeatureProviderDispatches.ts";
 import Migration0154 from "./Migrations/154_RefreshLinkLabelSearchText.ts";
+import Migration0155 from "./Migrations/155_RestoreProviderMetadataRevisions.ts";
 
 const migrationEntries = [
   [1, "OrchestrationEvents", Migration0001],
@@ -325,6 +326,7 @@ const migrationEntries = [
   [152, "IsolateSubagentPromptAnchors", Migration0152],
   [153, "FeatureProviderDispatches", Migration0153],
   [154, "RefreshLinkLabelSearchText", Migration0154],
+  [155, "RestoreProviderMetadataRevisions", Migration0155],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);
@@ -349,10 +351,29 @@ interface MigrationLedgerRow {
 const isHistoricalMigrationReceipt = (id: number, name: string | undefined): boolean =>
   id === 41 && name === "ThreadSummaryTimeline";
 
+// The fork diverged at migration 68. Its tables can survive a lost or truncated ledger.
+export function incompatibleSchema(
+  tables: ReadonlyArray<{ readonly name: string }>,
+  hasHistory: boolean,
+): string | undefined {
+  for (const { name } of tables) {
+    if (/^(project_knowledge_|project_code_checkpoint_|conversation_summar)/i.test(name))
+      return "This database contains fork tables. Use the build that wrote it to export its data.";
+    if (!hasHistory && /^(orchestration_|projection_)/i.test(name))
+      return "This database has an orchestration schema without a migration history.";
+  }
+  return undefined;
+}
+
 export function migrationAdmissionProblems(
   recorded: ReadonlyArray<MigrationLedgerRow>,
   throughId?: number,
 ): string[] {
+  const seen = new Set<number>();
+  for (const { id } of recorded) {
+    if (seen.has(id)) return [`duplicate migration id ${id}`];
+    seen.add(id);
+  }
   const unknown = recorded.filter(
     ({ id }) => (throughId === undefined || id <= throughId) && !migrationIds.has(id),
   );
@@ -373,28 +394,38 @@ export function migrationAdmissionProblems(
   });
 }
 
-const assertMigrationHistoryCanRun = Effect.fn("assertMigrationHistoryCanRun")(function* (
+export function migrationHistoryError(
+  recorded: ReadonlyArray<MigrationLedgerRow>,
   throughId?: number,
-) {
-  const sql = yield* SqlClient.SqlClient;
-  const tables = yield* sql`
-    SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'effect_sql_migrations'
-  `;
-  if (tables.length === 0) return;
-  const recorded = yield* sql<{
-    readonly migration_id: number;
-    readonly name: string;
-  }>`SELECT migration_id, name FROM effect_sql_migrations`;
-  const problems = migrationAdmissionProblems(
-    recorded.map((row) => ({ id: row.migration_id, name: row.name })),
-    throughId,
-  );
-  const latestRecordedId = Math.max(0, ...recorded.map((row) => row.migration_id));
-  if (problems.length === 0) return;
-  return yield* new Migrator.MigrationError({
+): Migrator.MigrationError | undefined {
+  const problems = migrationAdmissionProblems(recorded, throughId);
+  if (problems.length === 0) return undefined;
+  const latestRecordedId = Math.max(0, ...recorded.map(({ id }) => id));
+  return new Migrator.MigrationError({
     kind: "BadState",
     message: `This database's migration history is unsafe to migrate: ${problems.join(", ")}. The migrator skips every id up to the highest recorded id (${latestRecordedId}), regardless of name. It was probably written by a different build. Start the build that wrote it, or report this migration history so an upgrade path can be added.`,
   });
+}
+
+export const assertMigrationHistoryCanRun = Effect.fn("assertMigrationHistoryCanRun")(function* (
+  throughId?: number,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const tables = yield* sql<{ readonly name: string }>`
+    SELECT name FROM sqlite_master WHERE type = 'table'
+  `;
+  const recorded = tables.some(({ name }) => name.toLowerCase() === "effect_sql_migrations")
+    ? yield* sql<{ readonly migration_id: number; readonly name: string }>`
+        SELECT migration_id, name FROM effect_sql_migrations
+      `
+    : [];
+  const error = migrationHistoryError(
+    recorded.map((row) => ({ id: row.migration_id, name: row.name })),
+    throughId,
+  );
+  if (error !== undefined) return yield* error;
+  const message = incompatibleSchema(tables, recorded.length > 0);
+  if (message) return yield* new Migrator.MigrationError({ kind: "BadState", message });
 });
 
 const latestMigrationId = Math.max(...migrationEntries.map(([id]) => id));

@@ -681,6 +681,9 @@ function withRateLimitBackoff(
     ...(api.getDiffFileContents === undefined
       ? {}
       : { getDiffFileContents: wrap("getDiffFileContents", api.getDiffFileContents) }),
+    ...(api.getReviewedFile === undefined
+      ? {}
+      : { getReviewedFile: wrap("getReviewedFile", api.getReviewedFile) }),
     ...(api.getRevisionFile === undefined
       ? {}
       : { getRevisionFile: wrap("getRevisionFile", api.getRevisionFile) }),
@@ -4967,6 +4970,31 @@ export const make = Effect.gen(function* () {
         operation: "readRevisionFile",
         detail: "Expected a full commit ID and repository-relative file path.",
       });
+    }
+    if (input.side !== undefined) {
+      // A workspace source must stay on its owning project, even if another project can route this PR.
+      const { supported } = yield* listWorkspaceProjects({ projectId: input.projectId });
+      const project = supported.find(
+        (candidate) =>
+          candidate.project.id === input.projectId &&
+          candidate.host === input.host &&
+          candidate.repository.toLowerCase() === input.repository.toLowerCase(),
+      );
+      if (!project?.api.getReviewedFile) return { status: "unavailable" };
+      const reviewed = { side: input.side, commit: input.commit.toLowerCase(), path: input.path };
+      const result = yield* project.api
+        .getReviewedFile({
+          cwd: project.project.workspaceRoot,
+          repository: project.repository,
+          host: project.host,
+          number: input.number,
+          ...reviewed,
+        })
+        .pipe(Effect.mapError(toPullRequestError("readRevisionFile")));
+      if (!("text" in result)) return result;
+      return Buffer.byteLength(result.text) > PULL_REQUEST_REVISION_FILE_MAX_BYTES
+        ? { status: "too-large" }
+        : { text: result.text, reviewed };
     }
     const project = yield* requireProject(input);
     const read = project.api.getRevisionFile;

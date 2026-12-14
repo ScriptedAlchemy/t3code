@@ -9,6 +9,7 @@ describe("host feature client lifetime", () => {
     const caller = new AbortController();
     const supplied = owner.begin(caller.signal)!;
     owner.dispose();
+    expect(owner.isActive()).toBe(false);
     expect(retained.signal.aborted).toBe(true);
     expect(supplied.signal.aborted).toBe(true);
     expect(caller.signal.aborted).toBe(false);
@@ -16,6 +17,7 @@ describe("host feature client lifetime", () => {
     retained.release();
     supplied.release();
     owner.resume();
+    expect(owner.isActive()).toBe(true);
     const next = owner.begin()!;
     expect(next.signal.aborted).toBe(false);
     expect(retained.signal.aborted).toBe(true);

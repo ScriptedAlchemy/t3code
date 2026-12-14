@@ -39,7 +39,11 @@ import { useLayoutEffect, useRef, useState } from "react";
 import { isWebUrl } from "~/browser/webUrl";
 import { useComposerDraftStore, type DraftId } from "~/composerDraftStore";
 import { HostFeatureClientProvider } from "~/federation/featureClient";
-import { getUiComposition, readProjectWorkerExecutionEvidence } from "~/federation/uiComposition";
+import {
+  getUiComposition,
+  readProjectWorkerExecutionEvidence,
+  useUiComposition,
+} from "~/federation/uiComposition";
 import { useStableCallback } from "~/hooks/useStableCallback";
 import { useOwnerWindow } from "~/lib/ownerWindow";
 import { randomUUID } from "~/lib/utils";
@@ -52,7 +56,6 @@ import { readProject } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { environmentThreadDetails } from "~/state/threads";
 import {
-  environmentSession,
   readEnvironmentScope,
   readPreparedConnection,
   useEnvironmentScope,
@@ -63,13 +66,14 @@ import { revealThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
-import { useOperatorPresence } from "./useOperatorPresence";
+import { useOperatorPresenceSnapshot } from "./useOperatorPresence";
 import { createWorkspaceSourceAction } from "./workspaceSource";
 import { WorkspaceResourceView } from "./WorkspaceResourceView";
 import { WorkspaceHostContext } from "./workspaceHostContext";
 import { createWorkspaceObservationOwner } from "./workspaceObservations";
 import {
   focusRuntimeRequest,
+  readRuntimeRequestSession,
   revealProjectRuntimeRequest,
   workspaceRuntimeRequestGeneration,
   type RuntimeRequestResource,
@@ -140,7 +144,7 @@ function WorkspacePanelInstance(props: {
     (config) => workspaceRuntimeRequestGeneration(config, scope, props.entry),
   );
   const projectGeneration = projectEvidence === undefined ? null : featureGeneration;
-  const { operatorPresence, operatorActivity } = useOperatorPresence(
+  const operatorPresence = useOperatorPresenceSnapshot(
     view,
     props.threadRef,
     props.projectId,
@@ -236,18 +240,17 @@ function WorkspacePanelInstance(props: {
     request: NonNullable<ReturnType<typeof resolveWorkspaceRuntimeRequest>>,
     projectIsCurrent?: () => boolean,
   ) => {
-    const destination = { ...target, requestId: request.id };
     const panels = useRightPanelStore.getState();
     const origin = selectActiveRightPanelSurface(panels.byThreadKey, props.threadRef);
     const ownThread = target.threadId === props.threadRef.threadId;
     const popout = threadPopoutWindow(target);
     const inPanel = !ownThread && !popout && view === window;
-    focusRuntimeRequest({
+    return focusRuntimeRequest({
       target,
       request,
-      area: inPanel ? "panel" : request.kind === "user_input" ? "composer" : "conversation",
+      inPanel,
       document: (popout ?? (ownThread ? view : window)).document,
-      reveal: () => {
+      open: () => {
         if (ownThread) panels.close(props.threadRef);
         else if (popout) revealThreadPopout(target);
         else if (inPanel) panels.openThread(props.threadRef, target.threadId, origin?.id);
@@ -262,7 +265,7 @@ function WorkspacePanelInstance(props: {
         readEnvironmentScope(environmentId, AuthOrchestrationReadScope) &&
         (projectIsCurrent?.() ?? true) &&
         resolveRequest(
-          { kind: "runtime-request", ...destination },
+          { kind: "runtime-request", ...target, requestId: request.id },
           projectIsCurrent ? [target.threadId] : activitySources(),
         ) !== null,
       onUnavailable: () => {
@@ -271,7 +274,9 @@ function WorkspacePanelInstance(props: {
       },
     });
   };
-  const openRuntimeRequest = (resource: RuntimeRequestResource): WorkspaceActionResult => {
+  const openRuntimeRequest = (
+    resource: RuntimeRequestResource,
+  ): ReturnType<WorkspacePanelProps["actions"]["openResource"]> => {
     navigation.current?.abort();
     const { environmentId: requestedEnvironmentId, threadId, requestId } = resource;
     if (requestedEnvironmentId !== environmentId)
@@ -284,10 +289,7 @@ function WorkspacePanelInstance(props: {
     const destination = { kind: "runtime-request", ...target, requestId } as const;
     const inActivity = activitySources().includes(threadId);
     const request = inActivity ? resolveRequest(destination) : null;
-    if (request !== null) {
-      revealRequest(target, request);
-      return { status: "completed" };
-    }
+    if (request !== null) return { status: "pending", result: revealRequest(target, request) };
     if (projectEvidence === undefined || !canLoadProjectRequest(target, inActivity)) {
       return {
         status: "refused",
@@ -300,50 +302,44 @@ function WorkspacePanelInstance(props: {
         scope,
         props.entry,
       );
-    const readSession = () =>
-      Option.getOrNull(
-        AsyncResult.getOrElse(
-          appAtomRegistry.get(environmentSession.transportSessionAtom(environmentId)),
-          () => Option.none(),
-        ),
-      );
     const generation = readGeneration();
-    const session = readSession();
+    const session = readRuntimeRequestSession(environmentId);
     if (generation === null || session === null || !projectRootIsLive())
       return { status: "refused", reason: "unavailable" };
 
     const controller = new AbortController();
     navigation.current = controller;
     const projectIsCurrent = () =>
-      readSession() === session && readGeneration() === generation && projectRootIsLive();
+      readRuntimeRequestSession(environmentId) === session &&
+      readGeneration() === generation &&
+      projectRootIsLive();
     const navigationIsCurrent = () =>
       !controller.signal.aborted &&
       isCurrent() &&
       readEnvironmentScope(environmentId, AuthOrchestrationReadScope) &&
       projectIsCurrent();
-    void revealProjectRuntimeRequest({
+    let focused: Promise<WorkspaceActionResult> | undefined;
+    const result = revealProjectRuntimeRequest({
       scope,
       resource: destination,
       root: props.threadRef,
       target,
-      panel: props.entry,
+      entry: props.entry,
       session,
       generation,
       isCurrent: navigationIsCurrent,
-      reveal: (request) =>
-        revealRequest(
-          target,
-          request,
-          () => projectIsCurrent() && readThread(target)?.thread.projectId === scope.projectId,
-        ),
+      reveal: (request, stillPending) => {
+        focused = revealRequest(target, request, () => projectIsCurrent() && stillPending());
+      },
       signal: controller.signal,
-    }).then((exit) => {
+    }).then((exit): WorkspaceActionResult | Promise<WorkspaceActionResult> => {
       if (navigation.current === controller) navigation.current = null;
-      if ((exit._tag === "Failure" || !exit.value) && navigationIsCurrent()) {
-        toastManager.add({ type: "error", title: gt`Unavailable` });
-      }
+      if (exit._tag === "Success" && exit.value && focused) return focused;
+      if (!navigationIsCurrent()) return { status: "refused", reason: "inactive" };
+      toastManager.add({ type: "error", title: gt`Unavailable` });
+      return { status: "refused", reason: "unavailable" };
     });
-    return { status: "completed" };
+    return { status: "pending", result };
   };
   const attachObservation = useStableCallback(
     (observation: WorkspaceObservation): WorkspaceActionResult => {
@@ -592,14 +588,16 @@ function WorkspacePanelInstance(props: {
       }
     },
   );
-  let scopedOperatorActivity = operatorActivity;
-  if (!canReadFiles && operatorActivity?.path !== undefined) {
-    const { path: _path, ...activity } = operatorActivity;
-    scopedOperatorActivity = activity;
-  }
+  const signalsAreCurrent = () =>
+    isCurrent() &&
+    readEnvironmentScope(environmentId, AuthOrchestrationReadScope) &&
+    readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) &&
+    workspaceRuntimeRequestGeneration(
+      appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
+      scope,
+      props.entry,
+    ) === featureGeneration;
   const panelProps: WorkspacePanelProps = {
-    ...(operatorPresence && { operatorPresence }),
-    ...(scopedOperatorActivity && { operatorActivity: scopedOperatorActivity }),
     scope,
     activity: owner.controller,
     parts: { ResourceView: WorkspaceResourceView, ActionButton: WorkspaceActionButton },
@@ -633,6 +631,31 @@ function WorkspacePanelInstance(props: {
       newActivity: gt`New activity`,
     },
   };
+  // Retained panel props must stop exposing signals as soon as the owner changes.
+  Object.defineProperties(panelProps, {
+    operatorPresence: {
+      enumerable: true,
+      get: () =>
+        operatorPresence.read() === operatorPresence.value && signalsAreCurrent()
+          ? operatorPresence.value
+          : undefined,
+    },
+    operatorActivity: {
+      enumerable: true,
+      get: () => {
+        const activity = operatorPresence.activity;
+        if (!activity || operatorPresence.readActivity() !== activity || !signalsAreCurrent())
+          return undefined;
+        if (
+          activity.path === undefined ||
+          (canReadFiles && readEnvironmentScope(environmentId, AuthFilesystemReadScope))
+        )
+          return activity;
+        const { path: _path, ...visible } = activity;
+        return visible;
+      },
+    },
+  });
   return (
     <WorkspaceHostContext
       value={{
@@ -670,7 +693,7 @@ export function HostWorkspacePanel(props: {
   readonly projectId: ProjectId;
   readonly composerDraftTarget: ScopedThreadRef | DraftId;
 }) {
-  const panels = useWorkspacePanels(getUiComposition());
+  const panels = useWorkspacePanels(useUiComposition());
   const entry = panels.find((candidate) => candidate.id === props.contributionId);
   const connection = Option.getOrNull(usePreparedConnection(props.threadRef.environmentId));
   const [generation, setGeneration] = useState({ connection, revision: 0 });

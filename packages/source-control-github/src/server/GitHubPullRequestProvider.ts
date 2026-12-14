@@ -413,6 +413,20 @@ export const make = Effect.gen(function* () {
       ),
     );
 
+  const readRevisionFile = (input: Parameters<typeof cli.getPullRequestRevisionFile>[0]) =>
+    cli.getPullRequestRevisionFile(input).pipe(
+      Effect.map((text): PullRequestRevisionFileResult =>
+        text === null ? { status: "unavailable" } : { text },
+      ),
+      Effect.catchTags({
+        GitHubRevisionFileUnavailableError: (error) =>
+          Effect.succeed<PullRequestRevisionFileResult>({
+            status: error.reason === "oversized" ? "too-large" : "unavailable",
+          }),
+      }),
+      Effect.mapError(fail("getRevisionFile")),
+    );
+
   const provider: PullRequestProviderApi = {
     kind: SourceControlProviderKind.make("github"),
     capabilities: CAPABILITIES,
@@ -701,19 +715,8 @@ export const make = Effect.gen(function* () {
     getDiffFileContents: (input) =>
       cli.getPullRequestDiffFileContents(input).pipe(Effect.mapError(fail("getDiffFileContents"))),
 
-    getRevisionFile: (input) =>
-      cli.getPullRequestRevisionFile(input).pipe(
-        Effect.map((text): PullRequestRevisionFileResult =>
-          text === null ? { status: "unavailable" } : { text },
-        ),
-        Effect.catchTags({
-          GitHubRevisionFileUnavailableError: (error) =>
-            Effect.succeed<PullRequestRevisionFileResult>({
-              status: error.reason === "oversized" ? "too-large" : "unavailable",
-            }),
-        }),
-        Effect.mapError(fail("getRevisionFile")),
-      ),
+    getRevisionFile: readRevisionFile,
+    getReviewedFile: readRevisionFile,
 
     getFilesViewed: (input) =>
       cli.getPullRequestFilesViewed(input).pipe(Effect.mapError(fail("getFilesViewed"))),

@@ -4,17 +4,34 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
+import * as Migrator from "effect/sql/Migrator";
+
+import { recordedMigrations } from "./databaseMigrationHead.ts";
+import { migrationHistoryError } from "./Migrations.ts";
 
 export class V2DatabaseImportError extends Schema.TaggedError<V2DatabaseImportError>()(
   "V2DatabaseImportError",
   { sourcePath: Schema.String, destinationPath: Schema.String, cause: Schema.Defect() },
 ) {
   override get message() {
-    return `Could not copy the V1 database at ${this.sourcePath} to ${this.destinationPath}. The V1 database has not been migrated.`;
+    const details = this.cause instanceof Migrator.MigrationError ? ` ${this.cause.message}` : "";
+    return `Could not copy the V1 database at ${this.sourcePath} to ${this.destinationPath}. The V1 database has not been migrated.${details}`;
   }
 }
 
 const isV2DatabaseImportError = Schema.is(V2DatabaseImportError);
+
+const validateSnapshotHistory = Effect.fnUntraced(function* (databasePath: string) {
+  const recorded = yield* Effect.sync(() => recordedMigrations(databasePath));
+  const error =
+    recorded === null
+      ? new Migrator.MigrationError({
+          kind: "BadState",
+          message: "Could not read migration history.",
+        })
+      : migrationHistoryError(recorded);
+  if (error !== undefined) return yield* error;
+});
 
 const isProcessAlive = (pid: number): boolean => {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -72,6 +89,7 @@ export const initializeV2Database = Effect.fn("initializeV2Database")(function* 
   yield* Effect.gen(function* () {
     if (yield* fs.exists(destinationPath)) return;
     if (!(yield* fs.exists(sourcePath))) return;
+    yield* validateSnapshotHistory(sourcePath);
     const temporaryDirectory = yield* fs.makeTempDirectoryScoped({
       directory,
       prefix: `.v2-import-${process.pid}-`,
@@ -92,6 +110,7 @@ export const initializeV2Database = Effect.fn("initializeV2Database")(function* 
       return Effect.promise(() => worker.terminate());
     });
     // Publish only a complete snapshot, without replacing an existing V2 database.
+    yield* validateSnapshotHistory(snapshotPath);
     yield* fs.link(snapshotPath, destinationPath).pipe(
       Effect.catchIf(
         (error) => error.reason._tag === "AlreadyExists",

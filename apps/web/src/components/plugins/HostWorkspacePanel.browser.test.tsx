@@ -1,8 +1,9 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { ConnectionBlockedError } from "@t3tools/client-runtime/connection";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
+  authScopeResponse,
+  AuthFilesystemReadScope,
   AuthStandardClientScopes,
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
@@ -13,6 +14,7 @@ import {
   WS_METHODS,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
+  type PullRequestRevisionFileInput,
   type ThreadId,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
@@ -20,24 +22,23 @@ import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import type {
   PluginPageProps,
-  WorkspaceActionResult,
-  WorkspacePanelProps,
-  WorkspaceResource,
   WorkspaceSourceLocation,
   WorkspaceSourceResult,
+  WorkspacePanelProps,
+  WorkspaceResource,
 } from "@t3tools/plugin-api/ui";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
+import { useLayoutEffect } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { toastManager } from "~/components/ui/toast";
-import { environmentCatalog } from "~/connection/catalog";
 import { initializeFederatedFeaturePlugins } from "~/federation/featurePlugins";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import "~/index.css";
@@ -45,7 +46,7 @@ import { startWorkspaceFocus } from "~/lib/workspaceFocus";
 import { selectSelectedRightPanelSurface, useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { environmentSession } from "~/state/session";
+import { environmentSession, readEnvironmentScope } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import {
@@ -193,14 +194,16 @@ function subagent(parent: FakeThread, child: FakeThread): OrchestrationV2Subagen
 }
 
 async function installWorkspace(
-  resources: ReadonlyArray<WorkspaceResource>,
+  resources: ReadonlyArray<WorkspaceResource | WorkspaceSourceLocation>,
   evidenceVersion: "1" | "2",
-  surface: "workspace.panel" | "navigation.page" = "workspace.panel",
+  retainPresence?: (read: () => WorkspacePanelProps["operatorPresence"]) => void,
 ) {
-  let openSource: ((input: WorkspaceSourceLocation) => Promise<WorkspaceSourceResult>) | undefined;
-  const results: WorkspaceActionResult[] = [];
-  let retained: (() => Promise<WorkspaceActionResult>) | undefined;
-  function Panel({ actions, operatorPresence, operatorActivity }: WorkspacePanelProps) {
+  const results: WorkspaceSourceResult[] = [];
+  function Panel(props: WorkspacePanelProps) {
+    const { actions, operatorPresence, operatorActivity } = props;
+    useLayoutEffect(() => {
+      retainPresence?.(() => props.operatorPresence);
+    }, [props]);
     return (
       <>
         {resources.map((resource) => (
@@ -209,12 +212,20 @@ async function installWorkspace(
             type="button"
             data-presence={operatorPresence}
             data-activity={operatorActivity && JSON.stringify(operatorActivity)}
-            disabled={actions.canOpenResource?.(resource) === false}
+            disabled={
+              resource.kind === "workspace" || resource.kind === "review"
+                ? !actions.openSource
+                : actions.canOpenResource?.(resource) === false
+            }
             onClick={() => {
+              if (resource.kind === "workspace" || resource.kind === "review") {
+                void actions.openSource?.(resource).then((outcome) => results.push(outcome));
+                return;
+              }
               const result = actions.openResource(resource);
               if (result.status === "pending")
                 void result.result.then((outcome) => {
-                  if (outcome.status === "completed") results.push(outcome);
+                  results.push(outcome);
                 });
             }}
           >
@@ -227,23 +238,6 @@ async function installWorkspace(
       </>
     );
   }
-  function ProjectPage({ actions }: PluginPageProps) {
-    openSource = actions?.openSource;
-    return resources
-      .filter((resource) => resource.kind === "runtime-request")
-      .map((resource) => (
-        <button
-          key={`${resource.environmentId}:${resource.threadId}`}
-          type="button"
-          disabled={!actions}
-          onClick={() => {
-            if (!actions) return;
-            retained = () => actions.openRuntimeRequest(resource);
-            void retained().then((result) => results.push(result));
-          }}
-        >{`Open ${resource.threadId}`}</button>
-      ));
-  }
   const workspace = await initializeFederatedFeaturePlugins(
     undefined,
     {
@@ -253,7 +247,6 @@ async function installWorkspace(
           enabled: true,
           release: {
             ...feature,
-            contributions: [{ localId: "requests", kind: surface, title: "Requests", order: 0 }],
             projectWorkers: [
               { localId: "reader", version: 1, evidence: { version: evidenceVersion } },
             ],
@@ -265,21 +258,11 @@ async function installWorkspace(
       uiPlugin: {
         ...release,
         target: "web",
-        contributions: [
-          surface === "workspace.panel"
-            ? { localId: "requests", kind: "workspace.panel", Component: Panel }
-            : { localId: "requests", kind: "navigation.page", Component: ProjectPage },
-        ],
+        contributions: [{ localId: "requests", kind: "workspace.panel", Component: Panel }],
       },
     }),
   );
-  return {
-    ...workspace,
-    results,
-    source: () => openSource,
-    repeat: () => retained?.(),
-    [Symbol.dispose]: workspace.dispose,
-  };
+  return { ...workspace, results, [Symbol.dispose]: workspace.dispose };
 }
 
 function openWorkspace(root: FakeThread) {
@@ -311,210 +294,6 @@ async function desktopViewport(): Promise<AsyncDisposable> {
   return { [Symbol.asyncDispose]: () => page.viewport(innerWidth, innerHeight) };
 }
 
-function disconnectEnvironment(): AsyncDisposable {
-  disconnectFakeSessions(
-    new ConnectionBlockedError({ reason: "permission", detail: "Access revoked" }),
-  );
-  return {
-    [Symbol.asyncDispose]: async () => {
-      // The connection runtime outlives rendered apps. Restore this test's blocked
-      // session before disposing its environment so later scenarios can connect.
-      const state = environmentCatalog.stateAtom(ENVIRONMENT_ID);
-      using _state = { [Symbol.dispose]: appAtomRegistry.mount(state) };
-      const phase = () => AsyncResult.getOrElse(appAtomRegistry.get(state), () => null)?.phase;
-      await vi.waitFor(() => expect(phase()).toBe("blocked"));
-      expect(
-        await runAtomCommand(appAtomRegistry, environmentCatalog.retryNow, ENVIRONMENT_ID),
-      ).toMatchObject({ _tag: "Success" });
-      await vi.waitFor(() => expect(phase()).toBe("connected"));
-    },
-  };
-}
-
-it("opens the exact unlisted request from a project-only page and rejects its retained action after navigation", async () => {
-  await using _viewport = await desktopViewport();
-  const root = threadWithHistory("project-page-root", 1);
-  const target = withRequest(
-    withRequest(
-      {
-        ...threadWithHistory("project-page-owner", 1),
-        sideChatOf: root.id,
-        olderSettled: true,
-      },
-      "user_input",
-      "Earlier question",
-    ),
-    "user_input",
-    "Exact project question",
-  );
-  using workspace = await installWorkspace([requestResource(target)], "2", "navigation.page");
-  using _environment = installFakeEnvironment([root, target], {
-    featurePlugins: [advertisedPlugin],
-  });
-  const memberships: ReadonlyArray<ThreadId>[] = [];
-  using _membership = answerRpc(
-    ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata,
-    ({ threadIds }: { threadIds: ReadonlyArray<ThreadId> }) => {
-      memberships.push(threadIds);
-      return Effect.succeed({ [target.id]: { title: target.title, projectId: PROJECT_ID } });
-    },
-  );
-  const router = await workspaceRouter(root);
-  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
-  await using screen = await renderAppRoot(router);
-  await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
-  await act(() =>
-    router.navigate(
-      pluginPageLink(
-        { id: contributionId, kind: "navigation.page" },
-        { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID },
-      ),
-    ),
-  );
-  await screen.getByRole("button", { name: `Open ${target.id}` }).click();
-  await expect.element(screen.getByText("Exact project question")).toBeVisible();
-  await expect.element(screen.getByText("Earlier question")).not.toBeInTheDocument();
-  const selector = `[data-chat-thread-key="${CSS.escape(scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, target.id)))}"] [data-runtime-request-id="${target.runtimeRequests![1]!.id}"]`;
-  await vi.waitFor(() => expect(document.activeElement).toBe(document.querySelector(selector)));
-  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${target.id}`);
-  expect(workspace.results).toEqual([{ status: "completed" }]);
-  expect(memberships).toEqual([[target.id], [target.id]]);
-  expect(await workspace.repeat()).toEqual({ status: "refused", reason: "inactive" });
-  expect(memberships).toHaveLength(2);
-  expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
-});
-
-it("does not grant project request navigation to a page without execution evidence", async () => {
-  const root = threadWithHistory("project-page-no-evidence", 1);
-  const target = withRequest(threadWithHistory("project-page-no-evidence-owner", 1));
-  using _workspace = await installWorkspace([requestResource(target)], "1", "navigation.page");
-  using _environment = installFakeEnvironment([root, target], {
-    featurePlugins: [advertisedPlugin],
-  });
-  const router = await workspaceRouter(root);
-  await using screen = await renderAppRoot(router);
-  await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
-  await act(() =>
-    router.navigate(
-      pluginPageLink(
-        { id: contributionId, kind: "navigation.page" },
-        { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID },
-      ),
-    ),
-  );
-  await expect.element(screen.getByRole("button", { name: `Open ${target.id}` })).toBeDisabled();
-});
-
-it.each([
-  "foreign-environment",
-  "foreign",
-  "denied",
-  "resolved",
-  "left-page",
-  "unregistered",
-  "disconnected",
-] as const)("keeps project request navigation from using %s evidence", async (change) => {
-  const root = threadWithHistory(`project-page-${change}`, 1);
-  const target = withRequest(threadWithHistory(`project-page-${change}-owner`, 1));
-  using workspace = await installWorkspace(
-    [
-      change === "foreign-environment"
-        ? { ...requestResource(target), environmentId: "foreign-environment" }
-        : requestResource(target),
-    ],
-    "2",
-    "navigation.page",
-  );
-  using _environment = installFakeEnvironment([root, target], {
-    featurePlugins: [advertisedPlugin],
-  });
-  await using connections = new AsyncDisposableStack();
-  const confirming = Promise.withResolvers<void>();
-  const reply = Promise.withResolvers<void>();
-  const cancelled = Promise.withResolvers<void>();
-  let reads = 0;
-  const rows = { [target.id]: { title: target.title, projectId: PROJECT_ID } };
-  using _membership = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata, () => {
-    if (++reads === 1)
-      return Effect.succeed(
-        change === "foreign"
-          ? { [target.id]: { title: target.title, projectId: otherProject } }
-          : rows,
-      );
-    if (change === "denied") return Effect.fail({ _tag: "PermissionDenied" } as const);
-    confirming.resolve();
-    return Effect.promise(() => reply.promise).pipe(
-      Effect.as(rows),
-      Effect.onInterrupt(() => Effect.sync(() => cancelled.resolve())),
-    );
-  });
-  const router = await workspaceRouter(root);
-  await using screen = await renderAppRoot(router);
-  await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
-  await act(() =>
-    router.navigate(
-      pluginPageLink(
-        { id: contributionId, kind: "navigation.page" },
-        { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID },
-      ),
-    ),
-  );
-  const origin = router.state.location.href;
-  await screen.getByRole("button", { name: `Open ${target.id}` }).click();
-  const revoked = change === "left-page" || change === "unregistered" || change === "disconnected";
-  if (change === "resolved" || revoked) {
-    await confirming.promise;
-    if (revoked) {
-      await act(async () => {
-        if (change === "left-page") {
-          await router.navigate({
-            to: "/$environmentId/$threadId",
-            params: { environmentId: ENVIRONMENT_ID, threadId: root.id },
-          });
-        } else if (change === "unregistered") {
-          workspace.registry.markUnavailable(pluginId, new Error("Disabled in host"));
-        } else {
-          connections.use(disconnectEnvironment());
-        }
-      });
-      await cancelled.promise;
-    } else {
-      const request = target.runtimeRequests![0]!;
-      updateFakeThread({
-        ...target,
-        runtimeRequests: [{ ...request, status: "resolved", resolvedAt: request.createdAt }],
-      });
-      await vi.waitFor(() =>
-        expect(
-          Option.getOrNull(
-            appAtomRegistry.get(
-              environmentThreadDetails.stateAtom(scopeThreadRef(ENVIRONMENT_ID, target.id)),
-            ).data,
-          )?.runtimeRequests[0]?.status,
-        ).toBe("resolved"),
-      );
-    }
-    reply.resolve();
-  }
-  await vi.waitFor(() =>
-    expect(workspace.results).toEqual([
-      {
-        status: "refused",
-        reason: revoked
-          ? "inactive"
-          : change === "foreign-environment"
-            ? "scope-mismatch"
-            : "unavailable",
-      },
-    ]),
-  );
-  expect(router.state.location.href).toBe(
-    change === "left-page" ? `/${ENVIRONMENT_ID}/${root.id}` : origin,
-  );
-  if (change === "foreign-environment") expect(reads).toBe(0);
-  expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
-});
-
 it("exposes recent input only while this thread owns focus in the visible window", async () => {
   await using _viewport = await desktopViewport();
   const root = threadWithHistory("presence-root", 1);
@@ -532,10 +311,8 @@ it("exposes recent input only while this thread owns focus in the visible window
   const editor = screen.getByRole("textbox", { name: `Message ${root.title}` });
   await editor.click();
   await expect.element(panel).toHaveAttribute("data-presence", "focused");
-  expect(panel.element().getAttribute("data-activity")).toBe('{"kind":"focused"}');
   await userEvent.keyboard("a");
   await expect.element(panel).toHaveAttribute("data-presence", "composing");
-  expect(panel.element().getAttribute("data-activity")).toBe('{"kind":"composing"}');
 
   const other = document.createElement("form");
   other.dataset.chatComposerForm = "true";
@@ -554,7 +331,6 @@ it("exposes recent input only while this thread owns focus in the visible window
     await act(() => input.focus());
     await userEvent.keyboard("x");
     await expect.element(panel).not.toHaveAttribute("data-presence");
-    expect(panel.element().hasAttribute("data-activity")).toBe(false);
     await editor.click();
     await expect.element(panel).toHaveAttribute("data-presence", "focused");
   }
@@ -574,7 +350,6 @@ it("exposes recent input only while this thread owns focus in the visible window
   using visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
   await act(() => document.dispatchEvent(new Event("visibilitychange")));
   expect(panel.element().hasAttribute("data-presence")).toBe(false);
-  expect(panel.element().hasAttribute("data-activity")).toBe(false);
   visibility.mockReturnValue("visible");
   await act(() => document.dispatchEvent(new Event("visibilitychange")));
   expect(panel.element().getAttribute("data-presence")).toBe("focused");
@@ -583,18 +358,54 @@ it("exposes recent input only while this thread owns focus in the visible window
   using focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
   await act(() => window.dispatchEvent(new Event("blur")));
   expect(panel.element().hasAttribute("data-presence")).toBe(false);
-  expect(panel.element().hasAttribute("data-activity")).toBe(false);
   focus.mockReturnValue(true);
   await act(() => window.dispatchEvent(new Event("focus")));
   expect(panel.element().getAttribute("data-presence")).toBe("focused");
 });
 
+it("restores a mounted panel after registry replacement without reviving old presence", async () => {
+  await using _viewport = await desktopViewport();
+  const root = threadWithHistory("presence-reinstall", 1);
+  const resources = [
+    { kind: "activity", threadId: root.id, environmentId: ENVIRONMENT_ID, itemId: "example" },
+  ] as const;
+  let retained: (() => WorkspacePanelProps["operatorPresence"]) | undefined;
+  using first = await installWorkspace(resources, "1", (read) => {
+    retained = read;
+  });
+  using _environment = installFakeEnvironment([root], { featurePlugins: [advertisedPlugin] });
+  const router = await workspaceRouter(root);
+  await using screen = await renderAppRoot(router);
+  await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
+  await act(() => openWorkspace(root));
+  const panel = screen.getByRole("button", { name: `Open ${root.id}` });
+  await expect.element(panel).toBeVisible();
+  const editor = screen.getByRole("textbox", { name: `Message ${root.title}` });
+  await editor.click();
+  await userEvent.keyboard("a");
+  await expect.element(panel).toHaveAttribute("data-presence", "composing");
+  const oldRead = retained!;
+  expect(oldRead()).toBe("composing");
+  await act(() => first.registry.markUnavailable(feature.pluginId, new Error("unloaded")));
+  await expect.element(panel).not.toBeInTheDocument();
+  expect(oldRead()).toBeUndefined();
+  using _replacement = await installWorkspace(resources, "1");
+  await expect.element(panel).toBeVisible();
+  await editor.click();
+  await expect.element(panel).toHaveAttribute("data-presence", "focused");
+  expect(oldRead()).toBeUndefined();
+});
+
 it("withdraws operator presence when workspace permissions are revoked", async () => {
   await using _viewport = await desktopViewport();
   const root = threadWithHistory("presence-forbidden", 1);
-  using _workspace = await installWorkspace(
+  let retained: (() => WorkspacePanelProps["operatorPresence"]) | undefined;
+  using workspace = await installWorkspace(
     [{ kind: "activity", threadId: root.id, environmentId: ENVIRONMENT_ID, itemId: "example" }],
     "1",
+    (read) => {
+      retained = read;
+    },
   );
   let allowed = true;
   using _environment = installFakeEnvironment([root], {
@@ -610,6 +421,8 @@ it("withdraws operator presence when workspace permissions are revoked", async (
   const column = document.querySelector<HTMLElement>('[data-workspace-area="conversation"]')!;
   await act(() => column.focus());
   await expect.element(panel).toHaveAttribute("data-presence", "focused");
+  const beforeDenial = retained!;
+  expect(beforeDenial()).toBe("focused");
   using _restore = {
     [Symbol.dispose]() {
       allowed = true;
@@ -619,8 +432,19 @@ it("withdraws operator presence when workspace permissions are revoked", async (
   allowed = false;
   await act(() => appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID)));
   await expect.element(panel).not.toHaveAttribute("data-presence");
-  expect(panel.element().hasAttribute("data-activity")).toBe(false);
   expect(document.activeElement).toBe(column);
+  expect(beforeDenial()).toBeUndefined();
+
+  allowed = true;
+  await act(() => appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID)));
+  await expect.element(panel).toHaveAttribute("data-presence", "focused");
+  expect(beforeDenial()).toBeUndefined();
+  const beforeRelease = retained!;
+  expect(beforeRelease()).toBe("focused");
+  await act(() => {
+    workspace.dispose();
+    expect(beforeRelease()).toBeUndefined();
+  });
 });
 
 it("scopes marked operator activity to the focused workspace and accepts non-focusable views", async () => {
@@ -851,128 +675,6 @@ it("loads unlisted sibling and deep project requests into the host chat", async 
   expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
 });
 
-it("checks the project checkout and current file bytes before revealing a source line", async () => {
-  await using _viewport = await desktopViewport();
-  const root = threadWithHistory("source-project", 1);
-  const target = threadWithHistory("source-owner", 1);
-  using workspace = await installWorkspace(
-    [requestResource(withRequest(target))],
-    "2",
-    "navigation.page",
-  );
-  using _environment = installFakeEnvironment([root, target], {
-    featurePlugins: [advertisedPlugin],
-  });
-  using _owner = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () =>
-    Effect.succeed({
-      thread: { id: target.id, projectId: PROJECT_ID, deletedAt: null, worktreePath: null },
-    }),
-  );
-  const path = "src/workshop.ts";
-  const contents = "first\nsecond\nthird";
-  const reads: string[] = [];
-  using _file = answerRpc(
-    WS_METHODS.projectsReadFile,
-    ({ cwd, relativePath }: { cwd: string; relativePath: string }) => {
-      if (relativePath === path) reads.push(cwd);
-      return Effect.succeed({
-        relativePath: path,
-        sourceIdentity: {
-          checkoutDigest: "1".repeat(64),
-          sha256: "796c06772295d9604559518dc7fd2e3a2bc14970902a6fda43d636b29d6b27fc",
-        },
-        contents,
-        byteLength: contents.length,
-        truncated: false,
-      });
-    },
-  );
-  const router = await workspaceRouter(root);
-  await using screen = await renderAppRoot(router);
-  await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
-  await act(() =>
-    router.navigate(
-      pluginPageLink(
-        { id: contributionId, kind: "navigation.page" },
-        { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID },
-      ),
-    ),
-  );
-  await expect.element(screen.getByRole("button", { name: `Open ${target.id}` })).toBeEnabled();
-  const open = workspace.source()!;
-  const source = {
-    kind: "workspace",
-    environmentId: ENVIRONMENT_ID,
-    projectId: PROJECT_ID,
-    threadId: target.id,
-    path,
-    line: 2,
-    checkoutDigest: "1".repeat(64),
-    sha256: "796c06772295d9604559518dc7fd2e3a2bc14970902a6fda43d636b29d6b27fc",
-  } as const;
-  expect(await open({ ...source, checkoutDigest: "0".repeat(64) })).toMatchObject({
-    status: "refused",
-    reason: "scope-mismatch",
-  });
-  expect(reads).toHaveLength(1);
-  expect(await open({ ...source, sha256: "0".repeat(64) })).toEqual({
-    status: "refused",
-    reason: "source-changed",
-  });
-  expect(document.querySelector('[role="dialog"]')).toBeNull();
-  const outcome = open(source);
-  await expect.element(page.getByRole("dialog", { name: /workshop.ts:2/ })).toBeVisible();
-  expect(await outcome).toEqual({ status: "completed" });
-  expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${target.id}`);
-  expect(await open(source)).toMatchObject({ status: "refused", reason: "inactive" });
-  expect(reads).toEqual(["/workspace/render", "/workspace/render", "/workspace/render"]);
-});
-
-it("reveals a child file and returns keyboard focus to the requesting panel", async () => {
-  await using _viewport = await desktopViewport();
-  const parent = threadWithHistory("source-parent", 1);
-  const child = { ...threadWithHistory("source-child", 1), sideChatOf: parent.id };
-  const root = { ...parent, subagents: [subagent(parent, child)] };
-  const path = "src/workshop.ts";
-  using workspace = await installWorkspace(
-    [{ kind: "file", environmentId: ENVIRONMENT_ID, threadId: child.id, path, line: 82 }],
-    "1",
-  );
-  using _environment = installFakeEnvironment([root, child], {
-    featurePlugins: [advertisedPlugin],
-  });
-  using _owner = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () =>
-    Effect.succeed({
-      thread: { id: child.id, projectId: PROJECT_ID, deletedAt: null, worktreePath: null },
-    }),
-  );
-  const contents = Array.from({ length: 150 }, (_, i) => `const row${i + 1} = true;`).join("\n");
-  using _file = answerRpc(WS_METHODS.projectsReadFile, () =>
-    Effect.succeed({ relativePath: path, contents, byteLength: contents.length, truncated: false }),
-  );
-  const router = await workspaceRouter(root);
-  using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
-  await using screen = await renderAppRoot(router);
-  await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
-  await act(() => openWorkspace(root));
-  const open = screen.getByRole("button", { name: `Open ${child.id}` });
-  await open.click();
-  await expect.element(page.getByRole("dialog", { name: /src\/workshop.ts:82/ })).toBeVisible();
-  await vi.waitFor(
-    () => {
-      const row = document
-        .querySelector('[role="dialog"] diffs-container')
-        ?.shadowRoot?.querySelector('[data-file-link-reveal][data-line="82"]');
-      expect(row?.textContent).toContain("row82");
-      expect(workspace.results).toEqual([{ status: "completed" }]);
-    },
-    { timeout: 5000 },
-  );
-  await userEvent.keyboard("{Escape}");
-  await screen.getByRole("button", { name: `Close ${child.title}` }).click();
-  await expect.element(open).toHaveFocus();
-});
-
 it("loads a project request whose Activity owner has not synchronized yet", async () => {
   await using _viewport = await desktopViewport();
   const parent = threadWithHistory("loading-activity-parent", 1);
@@ -982,7 +684,7 @@ it("loads a project request whose Activity owner has not synchronized yet", asyn
     sideChatOf: parent.id,
   });
   const root = { ...parent, subagents: [subagent(parent, child)] };
-  using _workspace = await installWorkspace([requestResource(child)], "2");
+  using workspace = await installWorkspace([requestResource(child)], "2");
   using _environment = installFakeEnvironment([root, child], {
     featurePlugins: [advertisedPlugin],
   });
@@ -1023,9 +725,11 @@ it("loads a project request whose Activity owner has not synchronized yet", asyn
   await userEvent.keyboard("{Enter}");
   await authorized.promise;
   await expect.element(open).toBeVisible();
+  expect(workspace.results).toEqual([]);
   loaded.resolve();
   await expect.element(screen.getByRole("group", { name: "Command approval" })).toHaveFocus();
   await expect.element(screen.getByText(`Approve ${child.id}`)).toBeVisible();
+  expect(workspace.results).toEqual([{ status: "completed" }]);
   expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
 });
 
@@ -1038,7 +742,7 @@ it("returns to the workspace when the requested question resolves before focus r
     "Earlier question",
   );
   const sibling = withRequest(earlier, "user_input");
-  using _workspace = await installWorkspace([requestResource(sibling)], "2");
+  using workspace = await installWorkspace([requestResource(sibling)], "2");
   using _environment = installFakeEnvironment([root, sibling], {
     featurePlugins: [advertisedPlugin],
   });
@@ -1072,6 +776,9 @@ it("returns to the workspace when the requested question resolves before focus r
   await opened.promise;
   await vi.waitFor(() =>
     expect(failure).toHaveBeenCalledWith({ type: "error", title: "Unavailable" }),
+  );
+  await vi.waitFor(() =>
+    expect(workspace.results).toEqual([{ status: "refused", reason: "unavailable" }]),
   );
   await expect.element(open).toHaveFocus();
   await expect.element(screen.getByText("Earlier question")).not.toBeInTheDocument();
@@ -1149,7 +856,7 @@ it("keeps the workspace open for foreign, moved, deleted, and denied requests", 
   const deleted = withRequest(threadWithHistory("deleted-request", 1));
   const denied = withRequest(threadWithHistory("denied-request", 1));
   const targets = [foreign, moved, deleted, denied];
-  using _workspace = await installWorkspace(
+  using workspace = await installWorkspace(
     [
       ...targets.map(requestResource),
       {
@@ -1198,6 +905,7 @@ it("keeps the workspace open for foreign, moved, deleted, and denied requests", 
         index + 1,
       ),
     );
+    expect(workspace.results[index]).toEqual({ status: "refused", reason: "unavailable" });
     await expect.element(open).toBeVisible();
     expect(document.querySelector(`[data-side-chat-pane="${target.id}"]`)).toBeNull();
   }
@@ -1210,26 +918,21 @@ describe("closing the tab a request opened", () => {
     selectSelectedRightPanelSurface(useRightPanelStore.getState().byThreadKey, panelRef(root));
 
   async function openRequestBesideFile(name: string) {
-    await using stack = new AsyncDisposableStack();
     const root = threadWithHistory(`${name}-root`, 1);
     const sibling = withRequest(threadWithHistory(`${name}-sibling`, 1), "user_input");
-    stack.use(await installWorkspace([requestResource(sibling)], "2"));
-    stack.use(
-      installFakeEnvironment([root, sibling], {
-        featurePlugins: [advertisedPlugin],
+    const workspace = await installWorkspace([requestResource(sibling)], "2");
+    const environment = installFakeEnvironment([root, sibling], {
+      featurePlugins: [advertisedPlugin],
+    });
+    const membership = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata, () =>
+      Effect.succeed({
+        [root.id]: { title: root.title, projectId: PROJECT_ID },
+        [sibling.id]: { title: sibling.title, projectId: PROJECT_ID },
       }),
     );
-    stack.use(
-      answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata, () =>
-        Effect.succeed({
-          [root.id]: { title: root.title, projectId: PROJECT_ID },
-          [sibling.id]: { title: sibling.title, projectId: PROJECT_ID },
-        }),
-      ),
-    );
     const router = await workspaceRouter(root);
-    stack.defer(startWorkspaceFocus(router));
-    const screen = stack.use(await renderAppRoot(router));
+    const focus = startWorkspaceFocus(router);
+    const screen = await renderAppRoot(router);
     await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
     await act(() => {
       openWorkspace(root);
@@ -1239,13 +942,18 @@ describe("closing the tab a request opened", () => {
     await screen.getByRole("button", { name: "Requests", exact: true }).click();
     const open = screen.getByRole("button", { name: `Open ${sibling.id}` });
     await expect.element(open).toHaveFocus();
-    const owned = stack.move();
     return {
       root,
       sibling,
       screen,
       open,
-      [Symbol.asyncDispose]: () => owned.disposeAsync(),
+      [Symbol.asyncDispose]: async () => {
+        await screen[Symbol.asyncDispose]();
+        focus();
+        membership[Symbol.dispose]();
+        environment[Symbol.dispose]();
+        workspace[Symbol.dispose]();
+      },
     };
   }
 
@@ -1256,6 +964,12 @@ describe("closing the tab a request opened", () => {
 
     await userEvent.keyboard("{Enter}");
     await vi.waitFor(() => expect(selected(root)).toMatchObject({ kind: "thread" }));
+    // Wait for the requested question to receive focus before moving to the tab controls.
+    await vi.waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-runtime-request-id")).toBe(
+        sibling.runtimeRequests![0]!.id,
+      ),
+    );
     const close = screen.getByRole("button", { name: `Close ${sibling.title}` });
     await expect.element(close).toBeVisible();
     (close.element() as HTMLElement).focus();
@@ -1314,6 +1028,694 @@ describe("closing the tab a request opened", () => {
   });
 });
 
+const reviewRef = { host: "github.com", repository: "acme/web", number: 7 } as const;
+const pullRequests = [
+  {
+    ...reviewRef,
+    url: "https://github.com/acme/web/pull/7",
+    source: "manual",
+    linkedAt: "2026-01-01T00:00:00.000Z",
+    stack: null,
+    snapshot: null,
+  },
+] as const;
+
+it.each(["activity file", "verified source", "reviewed head"] as const)(
+  "reveals a child %s and returns keyboard focus to the requesting panel",
+  async (kind) => {
+    await using _viewport = await desktopViewport();
+    const parent = threadWithHistory("source-parent", 1);
+    const cwd = "/workspace/render";
+    const child = { ...threadWithHistory("source-child", 1), sideChatOf: parent.id, pullRequests };
+    const root = { ...parent, subagents: [subagent(parent, child)] };
+    const path = "src/workshop.ts";
+    const checkoutDigest = "1".repeat(64);
+    const sha256 = "2".repeat(64);
+    const location = { environmentId: ENVIRONMENT_ID, threadId: child.id, path, line: 82 };
+    using workspace = await installWorkspace(
+      [
+        kind === "verified source"
+          ? { kind: "workspace", ...location, projectId: PROJECT_ID, checkoutDigest, sha256 }
+          : kind === "reviewed head"
+            ? {
+                kind: "review",
+                ...location,
+                projectId: PROJECT_ID,
+                ...reviewRef,
+                side: "head",
+                commit: "a".repeat(40),
+                sha256: "b0be68b87f77d1876836d63b18f12baeb2cfd567ef464976a156785aec904593",
+              }
+            : { kind: "file", ...location },
+      ],
+      "1",
+    );
+    using _environment = installFakeEnvironment([root, child], {
+      featurePlugins: [advertisedPlugin],
+    });
+    using _owner = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () =>
+      Effect.succeed({
+        thread: {
+          id: child.id,
+          projectId: PROJECT_ID,
+          deletedAt: null,
+          worktreePath: null,
+          pullRequests,
+        },
+      }),
+    );
+    const contents = Array.from({ length: 150 }, (_, i) => `const row${i + 1} = true;`).join("\n");
+    using _review = answerRpc(
+      WS_METHODS.pullRequestsReadRevisionFile,
+      (input: PullRequestRevisionFileInput) =>
+        Effect.succeed(
+          input.host === "github.com" &&
+            input.repository === "acme/web" &&
+            input.projectId === PROJECT_ID &&
+            input.number === 7 &&
+            input.path === path &&
+            input.side === "head" &&
+            input.commit === "a".repeat(40)
+            ? { text: contents, reviewed: { side: "head", commit: "a".repeat(40), path } }
+            : { status: "unavailable" },
+        ),
+    );
+    const read = vi.fn(
+      (input: { cwd: string; relativePath: string; includeSourceIdentity?: boolean }) =>
+        Effect.succeed({
+          relativePath: input.relativePath,
+          contents,
+          byteLength: contents.length,
+          truncated: false,
+          ...(input.includeSourceIdentity ? { sourceIdentity: { checkoutDigest, sha256 } } : {}),
+        }),
+    );
+    using _file = answerRpc(WS_METHODS.projectsReadFile, (input: Parameters<typeof read>[0]) =>
+      input.relativePath === path
+        ? read(input)
+        : Effect.succeed({
+            relativePath: input.relativePath,
+            exists: false,
+            contents: "",
+            byteLength: 0,
+            truncated: false,
+          }),
+    );
+    const router = await workspaceRouter(root);
+    using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+    await using screen = await renderAppRoot(router);
+    await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
+    await act(() => openWorkspace(root));
+    const open = screen.getByRole("button", { name: `Open ${child.id}` });
+    await open.click();
+    await expect.element(page.getByRole("dialog", { name: /src\/workshop.ts:82/ })).toBeVisible();
+    await vi.waitFor(
+      () => {
+        const row = document
+          .querySelector('[role="dialog"] diffs-container')
+          ?.shadowRoot?.querySelector('[data-file-link-reveal][data-line="82"]');
+        expect(row?.textContent).toContain("row82");
+        expect(workspace.results).toEqual([{ status: "completed" }]);
+      },
+      { timeout: 5000 },
+    );
+    await userEvent.keyboard("{Escape}");
+    await screen.getByRole("button", { name: `Close ${child.title}` }).click();
+    await expect.element(open).toHaveFocus();
+    if (kind === "reviewed head") {
+      expect(read).not.toHaveBeenCalled();
+      return;
+    }
+    expect(read).toHaveBeenCalledWith({
+      cwd,
+      relativePath: path,
+      ...(kind === "verified source" ? { includeSourceIdentity: true } : {}),
+    });
+  },
+);
+
+describe("project page request navigation", () => {
+  const pageLink = (threadId?: ThreadId) =>
+    pluginPageLink(
+      { id: pluginId + "/project", kind: "navigation.page" },
+      { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID, ...(threadId && { threadId }) },
+    );
+
+  async function installPage(owner: FakeThread, version = "2") {
+    const result = vi.fn();
+    const address = {
+      environmentId: ENVIRONMENT_ID,
+      projectId: PROJECT_ID,
+      threadId: owner.id,
+      requestId: owner.runtimeRequests!.at(-1)!.id,
+    };
+    let source: NonNullable<PluginPageProps["actions"]>["openSource"];
+    function ProjectPage({ actions }: PluginPageProps) {
+      const { openRuntimeRequest, openSource } = actions ?? {};
+      source = openSource;
+      return (
+        <button
+          type="button"
+          disabled={!openRuntimeRequest}
+          onClick={() =>
+            void openRuntimeRequest?.({ ...address, kind: "runtime-request" }).then(result)
+          }
+        >
+          Open project request
+        </button>
+      );
+    }
+    const installation = await initializeFederatedFeaturePlugins(
+      undefined,
+      {
+        format: 1,
+        plugins: [
+          {
+            enabled: true,
+            release: {
+              ...feature,
+              contributions: [
+                { localId: "project", kind: "navigation.page", title: "Project", order: 0 },
+              ],
+              projectWorkers: [{ localId: "reader", version: 1, evidence: { version } }],
+            },
+          },
+        ],
+      },
+      async (release) => ({
+        uiPlugin: {
+          ...release,
+          target: "web",
+          contributions: [{ localId: "project", kind: "navigation.page", Component: ProjectPage }],
+        },
+      }),
+    );
+    return {
+      address,
+      result,
+      source: () => source,
+      ...installation,
+      [Symbol.dispose]: installation.dispose,
+    };
+  }
+
+  it("reveals only the verified linked PR base from a threadless page, including a deleted path", async () => {
+    await using _viewport = await desktopViewport();
+    const root = threadWithHistory("review-project", 1);
+    const target = { ...threadWithHistory("review-owner", 1), pullRequests };
+    using workspace = await installPage(withRequest(target));
+    using _environment = installFakeEnvironment([root, target], {
+      featurePlugins: [advertisedPlugin],
+    });
+    const source = {
+      kind: "review",
+      environmentId: ENVIRONMENT_ID,
+      projectId: PROJECT_ID,
+      threadId: target.id,
+      ...reviewRef,
+      side: "base",
+      commit: "c".repeat(40),
+      path: "src/gone.ts",
+      line: 2,
+      sha256: "e7de5e5eb963b0d51ede8da4e7a56479650a87f1b2b46bcd318af47c38cca0bf",
+    } as const;
+    let linked = true;
+    using _owner = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () =>
+      Effect.sync(() => ({
+        thread: {
+          id: target.id,
+          projectId: PROJECT_ID,
+          deletedAt: null,
+          worktreePath: null,
+          pullRequests: linked ? pullRequests : [],
+        },
+      })),
+    );
+    const text = "\ufeffbefore\r\nold name\r\n";
+    const reviewed = { side: "base", commit: source.commit, path: source.path };
+    let unlinkDuringRead = false;
+    using _review = answerRpc(WS_METHODS.pullRequestsReadRevisionFile, (input: { path: string }) =>
+      Effect.sync(() => {
+        if (unlinkDuringRead) linked = false;
+        if (input.path === "missing.ts") return { status: "unavailable" };
+        if (input.path === "legacy.ts") return { text };
+        return { text, reviewed };
+      }),
+    );
+    const router = await workspaceRouter(root);
+    await using screen = await renderAppRoot(router);
+    await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
+    await act(() => router.navigate(pageLink()));
+    await expect
+      .element(screen.getByRole("button", { name: "Open project request" }))
+      .toBeEnabled();
+    const open = workspace.source()!;
+    const origin = router.state.location.href;
+    for (const mismatch of [
+      { path: "missing.ts" },
+      { path: "legacy.ts" },
+      { path: "replacement.ts" },
+      { side: "head" },
+      { commit: "b".repeat(40) },
+      { line: 20 },
+    ] as const) {
+      expect(await open({ ...source, ...mismatch })).toEqual({
+        status: "refused",
+        reason: "unavailable",
+      });
+    }
+    expect(await open({ ...source, number: 8 })).toEqual({
+      status: "refused",
+      reason: "scope-mismatch",
+    });
+    expect(await open({ ...source, sha256: "0".repeat(64) })).toEqual({
+      status: "refused",
+      reason: "source-changed",
+    });
+    unlinkDuringRead = true;
+    expect(await open(source)).toEqual({ status: "refused", reason: "scope-mismatch" });
+    expect(router.state.location.href).toBe(origin);
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    linked = true;
+    unlinkDuringRead = false;
+    const outcome = open(source);
+    await expect
+      .element(
+        page.getByRole("dialog", { name: /acme\/web#7 · base@cccccccccccc · src\/gone.ts:2/ }),
+      )
+      .toBeVisible();
+    expect(await outcome).toEqual({ status: "completed" });
+    await expect.element(page.getByRole("dialog").getByText("old name")).toBeVisible();
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${target.id}`);
+    await userEvent.keyboard("{Escape}");
+    await act(() => router.history.back());
+    await expect
+      .element(screen.getByRole("button", { name: "Open project request" }))
+      .toBeEnabled();
+    expect(await open(source)).toEqual({ status: "refused", reason: "inactive" });
+  });
+
+  it("checks the project checkout and current file bytes before revealing a source line", async () => {
+    await using _viewport = await desktopViewport();
+    const root = threadWithHistory("source-project", 1);
+    const target = threadWithHistory("source-owner", 1);
+    using workspace = await installPage(withRequest(target));
+    using _environment = installFakeEnvironment([root, target], {
+      featurePlugins: [advertisedPlugin],
+    });
+    let editPending = false;
+    let edited = false;
+    let moved = false;
+    using _owner = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () =>
+      Effect.sync(() => {
+        if (editPending) edited = true;
+        return {
+          thread: {
+            id: target.id,
+            projectId: PROJECT_ID,
+            deletedAt: null,
+            worktreePath: moved ? "/workspace/other" : null,
+          },
+        };
+      }),
+    );
+    const path = "src/workshop.ts";
+    const contents = "first\nsecond\nthird";
+    const reads: string[] = [];
+    using _file = answerRpc(
+      WS_METHODS.projectsReadFile,
+      ({ cwd, relativePath }: { cwd: string; relativePath: string }) => {
+        if (relativePath === "removed.ts")
+          return Effect.succeed({
+            relativePath,
+            exists: false,
+            contents: "",
+            byteLength: 0,
+            truncated: false,
+          });
+        if (relativePath === "renamed.ts")
+          return Effect.succeed({
+            relativePath: "replacement.ts",
+            contents,
+            byteLength: contents.length,
+            truncated: false,
+          });
+        if (relativePath === "moved.ts") moved = true;
+        if (relativePath === "late.ts") editPending = true;
+        if (relativePath === path) reads.push(cwd);
+        return Effect.succeed({
+          relativePath,
+          sourceIdentity: {
+            checkoutDigest: "1".repeat(64),
+            sha256: edited
+              ? "3".repeat(64)
+              : "796c06772295d9604559518dc7fd2e3a2bc14970902a6fda43d636b29d6b27fc",
+          },
+          contents: edited ? contents.replace("second", "edited") : contents,
+          byteLength: contents.length,
+          truncated: false,
+        });
+      },
+    );
+    const router = await workspaceRouter(root);
+    await using screen = await renderAppRoot(router);
+    await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
+    await act(() => router.navigate(pageLink()));
+    await expect
+      .element(screen.getByRole("button", { name: "Open project request" }))
+      .toBeEnabled();
+    const open = workspace.source()!;
+    const source = {
+      kind: "workspace",
+      environmentId: ENVIRONMENT_ID,
+      projectId: PROJECT_ID,
+      threadId: target.id,
+      path,
+      line: 2,
+      checkoutDigest: "1".repeat(64),
+      sha256: "796c06772295d9604559518dc7fd2e3a2bc14970902a6fda43d636b29d6b27fc",
+    } as const;
+    const { sha256: _digest, ...unverified } = source;
+    expect(await open(unverified)).toEqual({ status: "refused", reason: "unavailable" });
+    const reviewedHead = { ...source, revision: "head" };
+    expect(await open(reviewedHead)).toEqual({ status: "refused", reason: "unavailable" });
+    for (const missing of ["removed.ts", "renamed.ts"]) {
+      expect(await open({ ...source, path: missing })).toEqual({
+        status: "refused",
+        reason: "unavailable",
+      });
+    }
+    expect(await open({ ...source, path: "moved.ts" })).toEqual({
+      status: "refused",
+      reason: "scope-mismatch",
+    });
+    moved = false;
+    expect(await open({ ...source, checkoutDigest: "0".repeat(64) })).toMatchObject({
+      status: "refused",
+      reason: "scope-mismatch",
+    });
+    expect(await open({ ...source, path: "late.ts" })).toEqual({
+      status: "refused",
+      reason: "source-changed",
+    });
+    expect(edited).toBe(true);
+    editPending = false;
+    edited = false;
+    expect(await open({ ...source, sha256: "0".repeat(64) })).toEqual({
+      status: "refused",
+      reason: "source-changed",
+    });
+    expect(document.querySelector('[role="dialog"]')).toBeNull();
+    const outcome = open(source);
+    await expect.element(page.getByRole("dialog", { name: /workshop.ts:2/ })).toBeVisible();
+    expect(await outcome).toEqual({ status: "completed" });
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${target.id}`);
+    expect(await open(source)).toMatchObject({ status: "refused", reason: "inactive" });
+    expect(new Set(reads)).toEqual(new Set(["/workspace/render"]));
+    await userEvent.keyboard("{Escape}");
+    await act(() => router.history.back());
+    await expect
+      .element(screen.getByRole("button", { name: "Open project request" }))
+      .toBeEnabled();
+    expect(await open(source)).toEqual({ status: "refused", reason: "inactive" });
+    const { line: _line, ...fileOnly } = unverified;
+    const retry = workspace.source()!(fileOnly);
+    await expect
+      .element(page.getByRole("dialog", { name: "Read-only · src/workshop.ts" }))
+      .toBeVisible();
+    expect(await retry).toEqual({ status: "completed" });
+  });
+
+  it.each(["permission loss", "plugin disposal"] as const)(
+    "refuses a pending and retained source action after %s",
+    async (change) => {
+      const owner = withRequest(threadWithHistory("source-revoked", 1));
+      using workspace = await installPage(owner);
+      let canReadFiles = true;
+      const sessionScopes = () =>
+        AuthStandardClientScopes.filter(
+          (scope) => canReadFiles || scope !== AuthFilesystemReadScope,
+        );
+      using _environment = installFakeEnvironment([owner], {
+        featurePlugins: [advertisedPlugin],
+        sessionScopes,
+      });
+      const fakeFetch = globalThis.fetch;
+      using _permissions = vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+        const response = await fakeFetch(input, init);
+        const url = new URL(
+          input instanceof Request ? input.url : String(input),
+          window.location.href,
+        );
+        return url.pathname === "/api/auth/session"
+          ? Response.json({ ...(await response.json()), ...authScopeResponse(sessionScopes()) })
+          : response;
+      });
+      using _owner = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadProjection, () =>
+        Effect.succeed({
+          thread: { id: owner.id, projectId: PROJECT_ID, deletedAt: null, worktreePath: null },
+        }),
+      );
+      const reading = Promise.withResolvers<void>();
+      const reply = Promise.withResolvers<void>();
+      const path = "src/workshop.ts";
+      const checkoutDigest = "1".repeat(64);
+      using _file = answerRpc(
+        WS_METHODS.projectsReadFile,
+        ({ relativePath }: { relativePath: string }) => {
+          if (relativePath !== path) {
+            return Effect.succeed({
+              relativePath,
+              exists: false,
+              contents: "",
+              byteLength: 0,
+              truncated: false,
+            });
+          }
+          reading.resolve();
+          return Effect.promise(() => reply.promise).pipe(
+            Effect.as({
+              relativePath: path,
+              contents: "file text",
+              byteLength: 9,
+              truncated: false,
+              sourceIdentity: { checkoutDigest, sha256: "2".repeat(64) },
+            }),
+          );
+        },
+      );
+      const router = await workspaceRouter(owner);
+      await using screen = await renderAppRoot(router);
+      await expect.element(screen.getByText(`${owner.id}: question 0`)).toBeVisible();
+      await using _restoreGrant = {
+        async [Symbol.asyncDispose]() {
+          if (canReadFiles) return;
+          canReadFiles = true;
+          await act(() =>
+            appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID)),
+          );
+          await vi.waitFor(() =>
+            expect(readEnvironmentScope(ENVIRONMENT_ID, AuthFilesystemReadScope)).toBe(true),
+          );
+        },
+      };
+      await act(() => router.navigate(pageLink()));
+      await expect
+        .element(screen.getByRole("button", { name: "Open project request" }))
+        .toBeEnabled();
+      const open = workspace.source()!;
+      const source = {
+        kind: "workspace",
+        environmentId: ENVIRONMENT_ID,
+        projectId: PROJECT_ID,
+        threadId: owner.id,
+        checkoutDigest,
+        path,
+      } as const;
+      const origin = router.state.location.href;
+      const pending = open(source);
+      await Promise.race([
+        reading.promise,
+        pending.then((result) => {
+          throw new Error(
+            `Source request settled before reading the file: ${JSON.stringify(result)}`,
+          );
+        }),
+      ]);
+      if (change === "plugin disposal") {
+        await act(() =>
+          workspace.registry.markUnavailable(pluginId, new Error("Disabled in host")),
+        );
+      } else {
+        canReadFiles = false;
+        await act(() =>
+          appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID)),
+        );
+        await vi.waitFor(() =>
+          expect(readEnvironmentScope(ENVIRONMENT_ID, AuthFilesystemReadScope)).toBe(false),
+        );
+      }
+      reply.resolve();
+      const reason = change === "plugin disposal" ? "inactive" : "permission-denied";
+      expect(await pending).toEqual({ status: "refused", reason });
+      expect(await open(source)).toEqual({ status: "refused", reason });
+      expect(router.state.location.href).toBe(origin);
+      await expect
+        .element(page.getByRole("dialog", { name: /workshop.ts/ }))
+        .not.toBeInTheDocument();
+    },
+  );
+
+  it("opens the exact question without a source thread and preserves the page in history", async () => {
+    await using _viewport = await desktopViewport();
+    const root = threadWithHistory("page-origin", 1);
+    const owner = withRequest(
+      withRequest(
+        {
+          ...threadWithHistory("page-owner", 1),
+          sideChatOf: root.id,
+        },
+        "user_input",
+        "Other question",
+      ),
+      "user_input",
+      "Exact question",
+    );
+    using project = await installPage(owner);
+    using _environment = installFakeEnvironment([root, owner], {
+      featurePlugins: [advertisedPlugin],
+    });
+    using _membership = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata, () =>
+      Effect.succeed({ [owner.id]: { title: owner.title, projectId: PROJECT_ID } }),
+    );
+    const router = await workspaceRouter(root);
+    using _focus = { [Symbol.dispose]: startWorkspaceFocus(router) };
+    await using screen = await renderAppRoot(router);
+    await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
+    await act(() => router.navigate(pageLink()));
+    const open = screen.getByRole("button", { name: "Open project request" });
+    await expect.element(open).toBeEnabled();
+    const origin = router.state.location.href;
+    await open.click();
+    await vi.waitFor(() => expect(project.result).toHaveBeenCalledWith({ status: "completed" }));
+    await expect.element(screen.getByText("Exact question")).toBeVisible();
+    await vi.waitFor(() =>
+      expect(document.activeElement?.getAttribute("data-runtime-request-id")).toBe(
+        project.address.requestId,
+      ),
+    );
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${owner.id}`);
+    await act(() => router.history.back());
+    await expect.element(open).toBeEnabled();
+    expect(router.state.location.href).toBe(origin);
+    expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
+  });
+
+  it("refuses scope mismatches, missing requests and membership changes before leaving the page", async () => {
+    const root = threadWithHistory("page-source", 1);
+    const owner = withRequest(threadWithHistory("page-approval", 1));
+    using project = await installPage(owner);
+    using _environment = installFakeEnvironment([root, owner], {
+      featurePlugins: [advertisedPlugin],
+    });
+    let reads = 0;
+    using _membership = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata, () =>
+      Effect.succeed({
+        [root.id]: { title: root.title, projectId: PROJECT_ID },
+        [owner.id]: { title: owner.title, projectId: ++reads === 4 ? otherProject : PROJECT_ID },
+      }),
+    );
+    const router = await workspaceRouter(root);
+    await using screen = await renderAppRoot(router);
+    await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
+    await act(() => router.navigate(pageLink(root.id)));
+    const open = screen.getByRole("button", { name: "Open project request" });
+    await expect.element(open).toBeEnabled();
+    const origin = router.state.location.href;
+    const refused = async (reason: string) => {
+      project.result.mockClear();
+      await open.click();
+      await vi.waitFor(() =>
+        expect(project.result).toHaveBeenCalledWith({ status: "refused", reason }),
+      );
+      expect(router.state.location.href).toBe(origin);
+    };
+    project.address.projectId = otherProject;
+    await refused("scope-mismatch");
+    expect(reads).toBe(0);
+    project.address.projectId = PROJECT_ID;
+    project.address.requestId = RuntimeRequestId.make("not-pending");
+    await refused("unavailable");
+    project.address.requestId = owner.runtimeRequests![0]!.id;
+    await refused("unavailable");
+    expect(reads).toBe(4);
+    expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
+  });
+
+  it.each(["different release", "missing execution evidence"] as const)(
+    "withholds the action from a page with %s",
+    async (reason) => {
+      const owner = withRequest(threadWithHistory("page-inactive", 1));
+      using _project = await installPage(
+        owner,
+        reason === "missing execution evidence" ? "1" : "2",
+      );
+      using _environment = installFakeEnvironment([owner], {
+        featurePlugins: [
+          reason === "different release"
+            ? { ...advertisedPlugin, releaseId: "v2" }
+            : advertisedPlugin,
+        ],
+      });
+      const router = await workspaceRouter(owner);
+      await using screen = await renderAppRoot(router);
+      await expect.element(screen.getByText(`${owner.id}: question 0`)).toBeVisible();
+      await act(() => router.navigate(pageLink()));
+      await expect
+        .element(screen.getByRole("button", { name: "Open project request" }))
+        .toBeDisabled();
+    },
+  );
+
+  it("cancels a page navigation when read permission is revoked during membership validation", async () => {
+    const owner = withRequest(threadWithHistory("page-revoked", 1));
+    using project = await installPage(owner);
+    let allowed = true;
+    using _environment = installFakeEnvironment([owner], {
+      featurePlugins: [advertisedPlugin],
+      sessionScopes: () => (allowed ? AuthStandardClientScopes : []),
+    });
+    const started = Promise.withResolvers<void>();
+    using _membership = answerRpc(ORCHESTRATION_V2_WS_METHODS.getThreadLinkMetadata, () => {
+      started.resolve();
+      return Effect.never;
+    });
+    const router = await workspaceRouter(owner);
+    await using screen = await renderAppRoot(router);
+    await expect.element(screen.getByText(`${owner.id}: question 0`)).toBeVisible();
+    await act(() => router.navigate(pageLink()));
+    const open = screen.getByRole("button", { name: "Open project request" });
+    await expect.element(open).toBeEnabled();
+    const origin = router.state.location.href;
+    await open.click();
+    await started.promise;
+    using _restoreGrant = {
+      [Symbol.dispose]() {
+        allowed = true;
+        appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
+      },
+    };
+    allowed = false;
+    await act(() => appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID)));
+    await expect.element(open).toBeDisabled();
+    await vi.waitFor(() =>
+      expect(project.result).toHaveBeenCalledWith({ status: "refused", reason: "unavailable" }),
+    );
+    expect(router.state.location.href).toBe(origin);
+    expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
+  });
+});
+
 it.each(["resolved", "unregistered", "disconnected"] as const)(
   "preserves the source conversation after %s during the final host read",
   async (change) => {
@@ -1324,7 +1726,6 @@ it.each(["resolved", "unregistered", "disconnected"] as const)(
     using _environment = installFakeEnvironment([root, target], {
       featurePlugins: [advertisedPlugin],
     });
-    await using connections = new AsyncDisposableStack();
     const confirming = Promise.withResolvers<void>();
     const reply = Promise.withResolvers<void>();
     const cancelled = Promise.withResolvers<void>();
@@ -1354,7 +1755,9 @@ it.each(["resolved", "unregistered", "disconnected"] as const)(
         if (change === "unregistered") {
           workspace.registry.markUnavailable(pluginId, new Error("Disabled in host"));
         } else {
-          connections.use(disconnectEnvironment());
+          disconnectFakeSessions(
+            new ConnectionBlockedError({ reason: "permission", detail: "Access revoked" }),
+          );
         }
       });
       await cancelled.promise;

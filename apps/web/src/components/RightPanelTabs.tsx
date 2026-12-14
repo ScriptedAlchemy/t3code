@@ -94,7 +94,7 @@ import {
   useRightPanelStore,
   type RightPanelSurface,
 } from "~/rightPanelStore";
-import { getUiComposition } from "~/federation/uiComposition";
+import { useUiComposition } from "~/federation/uiComposition";
 import { cn } from "~/lib/utils";
 import { issueStatePresentation } from "~/components/issue/issuePresentation";
 import { issueEnvironment } from "~/state/issues";
@@ -1362,7 +1362,7 @@ function RightPanelTab(
 export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
   const gt = useGT();
   const messages = useMessages();
-  const registeredPanels = useWorkspacePanels(getUiComposition());
+  const registeredPanels = useWorkspacePanels(useUiComposition());
   const pluginPanels = props.pluginThreadRef
     ? registeredPanels.map((panel) => ({
         id: panel.id,

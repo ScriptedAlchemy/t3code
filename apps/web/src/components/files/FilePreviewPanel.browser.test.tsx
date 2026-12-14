@@ -198,6 +198,7 @@ vi.mock(import("./projectFilesQueryState"), async (original) => ({
 
 import { __resetClientSettingsPersistenceForTests } from "~/hooks/useSettings";
 import FilePreviewPanel from "./FilePreviewPanel";
+import { WorkspaceSourceDialog, revealWorkspaceSource } from "../plugins/WorkspaceSourceDialog";
 
 const environmentId = EnvironmentId.make("markdown-preview-test");
 const threadRef = { environmentId, threadId: ThreadId.make("thread") };
@@ -377,6 +378,12 @@ describe("scoped source file actions", () => {
         <AppAtomRegistryProvider>
           <div className="flex h-100 flex-col">
             {filePreview(`./${relativePath}`, workspaceRevision, null, threadRef, { projectId })}
+            <WorkspaceSourceDialog
+              threadRef={threadRef}
+              projectId={projectId}
+              cwd="/workspace"
+              parentId={undefined}
+            />
           </div>
         </AppAtomRegistryProvider>
       );
@@ -446,6 +453,28 @@ describe("scoped source file actions", () => {
       if (canWriteFiles) {
         const edited = state.optimistic!.contents;
         expect(edited).toContain("x");
+        const opened = revealWorkspaceSource(
+          {
+            target: threadRef,
+            projectId,
+            parentId: undefined,
+            cwd: "/workspace",
+            path: relativePath,
+            text: contents,
+            line: 82,
+            view: window,
+            isCurrent: () => true,
+          },
+          () => {},
+        );
+        await expect(opened).resolves.toEqual({ status: "completed" });
+        await userEvent.keyboard("{Escape}");
+        await vi.waitFor(() => expect(document.querySelector('[role="dialog"]')).toBeNull());
+        expect(viewer()).toBe(scroller);
+        expect(source()).toBe(sourceRoot);
+        expect(scroller.scrollTop).toBe(offset);
+        expect(state.optimistic?.contents).toBe(edited);
+        // Typing must replace the selected character in the original draft after the preview closes.
         await userEvent.keyboard("y");
         await vi.waitFor(() => expect(state.optimistic?.contents).toBe(edited.replace("x", "y")));
       }

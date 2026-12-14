@@ -10,6 +10,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { assert, expect, it } from "@effect/vitest";
 import { SERVER_EXIT_CODE_STATE_DIR_OWNED } from "@t3tools/contracts";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
@@ -41,6 +42,8 @@ import {
   SERVICE_LAUNCHER_PROTOCOL,
   SERVICE_STOP_MARKER_FILE,
 } from "./cloud/serviceProtocol.ts";
+import { BUILD_MIGRATION_HEAD } from "./persistence/databaseMigrationHead.ts";
+import { migrationManifest, runMigrations } from "./persistence/Migrations.ts";
 
 const spawnedChildren = vi.hoisted((): Array<NodeChildProcess.ChildProcess> => []);
 const spawnHook = vi.hoisted(() => ({
@@ -1202,6 +1205,7 @@ if (context.update?.status === "pending") {
         const path = yield* Path.Path;
         const journalMode = scenario === "delete" ? "delete" : "wal";
         const crash = scenario === "wal-crash";
+        const pilotHead = scenario === "delete" ? 150 : undefined;
         const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-service-launcher-online-" });
         const statePath = path.join(root, "runtime", "service-state.json");
         const databasePath = path.join(root, "userdata", "state.sqlite");
@@ -1209,6 +1213,11 @@ if (context.update?.status === "pending") {
         yield* fs.makeDirectory(path.dirname(databasePath), { recursive: true });
         // SQLite keeps -wal beside the symlink's target, so the backup must restore it there.
         yield* fs.symlink("actual.sqlite", databasePath);
+        if (pilotHead !== undefined) {
+          yield* runMigrations({ toMigrationInclusive: pilotHead }).pipe(
+            Effect.provide(NodeSqliteClient.layer({ filename: databasePath })),
+          );
+        }
         const seed = new NodeSqlite.DatabaseSync(databasePath);
         seed.exec(`
         PRAGMA journal_mode = ${journalMode};
@@ -1224,6 +1233,14 @@ if (context.update?.status === "pending") {
           observationsPath,
           journalMode,
           crash,
+          migrationModules:
+            pilotHead === undefined
+              ? undefined
+              : [
+                  import.meta.resolve("./persistence/Migrations.ts"),
+                  import.meta.resolve("effect/Effect"),
+                  import.meta.resolve("@t3tools/shared/nodeSqliteClient"),
+                ],
         });
         const childSource = `
 import { readdirSync, writeFileSync } from "node:fs";
@@ -1234,9 +1251,19 @@ if (context.update?.status === "pending") {
   writeFileSync(paths.observationsPath + ".trial", JSON.stringify(
     readdirSync(paths.root + "/runtime/db-backup/" + context.update.id).sort(),
   ));
+  if (paths.migrationModules) {
+    const [{ runMigrations }, Effect, Sqlite] = await Promise.all(
+      paths.migrationModules.map((module) => import(module)),
+    );
+    const migrated = await Effect.runPromise(runMigrations().pipe(
+      Effect.provide(Sqlite.layer({ filename: context.update.dbPath })),
+    ));
+    writeFileSync(paths.observationsPath + ".migrations", JSON.stringify(migrated));
+  }
   const trial = new DatabaseSync(context.update.dbPath);
   trial.exec("PRAGMA journal_mode = " + paths.journalMode + "; INSERT INTO events (payload) VALUES ('trial');");
   trial.close();
+  if (paths.migrationModules) process.kill(process.pid, "SIGKILL");
   process.exit(1);
 } else if (context.update === undefined) {
   const db = new DatabaseSync(paths.databasePath);
@@ -1314,6 +1341,22 @@ if (context.update?.status === "pending") {
         const restored = new NodeSqlite.DatabaseSync(databasePath);
         try {
           assert.equal(restored.prepare("PRAGMA integrity_check").get()?.integrity_check, "ok");
+          if (pilotHead !== undefined) {
+            assert.deepEqual(
+              JSON.parse(yield* fs.readFileString(`${observationsPath}.migrations`)),
+              migrationManifest.filter(([id]) => id > pilotHead),
+            );
+            assert.isAbove(BUILD_MIGRATION_HEAD, pilotHead);
+            assert.deepEqual(
+              restored
+                .prepare(
+                  "SELECT migration_id, name FROM effect_sql_migrations ORDER BY migration_id",
+                )
+                .all()
+                .map((row) => [row.migration_id, row.name] as const),
+              migrationManifest.filter(([id]) => id <= pilotHead),
+            );
+          }
           assert.equal(
             restored.prepare("SELECT count(*) AS n FROM events").get()?.n,
             observed.rows,

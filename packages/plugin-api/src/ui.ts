@@ -34,10 +34,12 @@ export {
 export { matchesUiCommandShortcut } from "./uiCommandMetadata.ts";
 import type { PullRequestCodeViewPlugin } from "@t3tools/pr-review-plugin-api";
 export type {
+  PullRequestCodePathOptions,
   PullRequestCodePosition,
   PullRequestCodeRevealResult,
   PullRequestCodeViewProps,
   PullRequestRevisionFile,
+  PullRequestFeatureContext,
 } from "@t3tools/pr-review-plugin-api";
 import {
   Component,
@@ -263,7 +265,9 @@ export interface PluginPageProps {
     readonly openSource?: OpenWorkspaceSource;
     /** Opens the canonical pending request after current host scope and permission checks. */
     readonly openRuntimeRequest: (
-      resource: Extract<WorkspaceResource, { kind: "runtime-request" }>,
+      resource: Extract<WorkspaceResource, { kind: "runtime-request" }> & {
+        readonly projectId?: string;
+      },
     ) => Promise<WorkspaceActionResult>;
   };
 }

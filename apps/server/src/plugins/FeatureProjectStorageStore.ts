@@ -366,6 +366,7 @@ const make = Effect.gen(function* () {
           readonly sessionId?: string;
           readonly isCurrent: Effect.Effect<boolean, FeatureProjectStorageError>;
         },
+        expectedRecord?: FeatureProjectStorageRecord,
       ) {
         const { projectId, collection } = yield* authorize(collectionId);
         if (!(yield* owner.isCurrent))
@@ -374,7 +375,11 @@ const make = Effect.gen(function* () {
         const metadata = yield* readMetadata(projectId, collectionId, collection);
         const requestHash = NodeCrypto.createHash("sha256")
           .update(
-            canonicalJson({ schemaVersion: declaration.schemaVersion, changes: request.changes }),
+            canonicalJson({
+              schemaVersion: declaration.schemaVersion,
+              changes: request.changes,
+              ...(expectedRecord && { expectedRecord }),
+            }),
           )
           .digest("hex");
         const [receipt] = yield* sql<{
@@ -395,10 +400,26 @@ const make = Effect.gen(function* () {
           return yield* new FeatureProjectStorageError({ reason: "incompatible" });
         const previousRevision = metadata?.revision ?? 0;
         if (
-          request.expectedRevision !== previousRevision ||
+          request.expectedRevision > previousRevision ||
+          (!expectedRecord && request.expectedRevision !== previousRevision) ||
           previousRevision === Number.MAX_SAFE_INTEGER
         )
           return yield* new FeatureProjectStorageError({ reason: "conflict" });
+        if (expectedRecord) {
+          // Compare inside EventSink's transaction, alongside the task and domain fences.
+          // Never recreate a removed row or compare through a schema migration.
+          const [stored] = yield* sql`
+            SELECT record_key AS key, schema_version AS "schemaVersion", value_json AS value
+            FROM plugin_project_records WHERE plugin_id = ${pluginId} AND collection_id = ${collectionId}
+              AND project_id = ${projectId} AND record_key = ${expectedRecord.key}
+          `.pipe(Effect.flatMap(decodeRecords));
+          if (
+            !stored ||
+            stored.schemaVersion !== declaration.schemaVersion ||
+            canonicalJson(stored) !== canonicalJson(expectedRecord)
+          )
+            return yield* new FeatureProjectStorageError({ reason: "conflict" });
+        }
         const revision = previousRevision + 1;
         const migrationsJson = yield* encodeMigrations(declaration.migrations);
         yield* sql`INSERT INTO plugin_project_collections
@@ -487,23 +508,41 @@ const make = Effect.gen(function* () {
       const compileWrites: ProjectStorageBinding["compileWrites"] = (writes, owner) => {
         if (new Set(writes.map((write) => write.collectionId)).size !== writes.length)
           throw new Error("A plan may mutate each project collection once.");
-        const prepared = writes.map(({ collectionId, ...request }) => ({
-          collectionId,
-          request: prepareWrite(collectionId, request),
-        }));
+        const prepared = writes.map(({ collectionId, expectedRecord, ...input }) => {
+          const request = prepareWrite(collectionId, input);
+          const [change] = request.changes;
+          if (
+            expectedRecord &&
+            (owner.source.type !== "task" ||
+              request.changes.length !== 1 ||
+              change.type !== "put" ||
+              change.key !== expectedRecord.key)
+          )
+            throw new FeatureProjectStorageError({ reason: "invalid-input" });
+          return {
+            collectionId,
+            request,
+            expectedRecord: structuredClone(expectedRecord),
+          };
+        });
         const source = owner.source;
         return Effect.forEach(
           prepared,
-          ({ collectionId, request }) =>
-            commitPrepared(collectionId, request, {
-              key:
-                source.type === "command"
-                  ? canonicalJson(["command", source.domainId, owner.commandId])
-                  : `task:${source.taskId}`,
-              commandId: owner.commandId,
-              ...(source.type === "command" ? { sessionId: source.sessionId } : {}),
-              isCurrent: Effect.sync(owner.isCurrent),
-            }),
+          ({ collectionId, request, expectedRecord }) =>
+            commitPrepared(
+              collectionId,
+              request,
+              {
+                key:
+                  source.type === "command"
+                    ? canonicalJson(["command", source.domainId, owner.commandId])
+                    : `task:${source.taskId}`,
+                commandId: owner.commandId,
+                ...(source.type === "command" ? { sessionId: source.sessionId } : {}),
+                isCurrent: Effect.sync(owner.isCurrent),
+              },
+              expectedRecord,
+            ),
           { discard: true },
         ).pipe(
           Effect.provideService(FeatureServiceInvocation, {

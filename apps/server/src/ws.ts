@@ -16,6 +16,8 @@ import {
 } from "@t3tools/shared/keybindings";
 import * as Context from "effect/Context";
 import * as NodeHttpServerRequest from "@effect/platform-node/NodeHttpServerRequest";
+import * as LegacyProjectReads from "./project/LegacyProjectReads.ts";
+import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as AgentMcpServers from "./mcp/AgentMcpServers.ts";
 import { listAgentTools } from "./mcp/resolveAgentTools.ts";
@@ -2036,6 +2038,13 @@ export const layerWsRpc = (
       const sql = yield* SqlClient.SqlClient;
       const threadManagement = yield* ThreadManagementService.ThreadManagementService;
       const featureRuntime = yield* FeatureRuntime.FeatureRuntime;
+      const legacyReads = yield* Effect.context<
+        | ThreadSearch.ThreadSearch
+        | SqlClient.SqlClient
+        | Digest.Digest
+        | FeatureRuntime.FeatureRuntime
+        | SecureRandom.SecureRandom
+      >();
       const featurePreviews = Option.getOrUndefined(
         yield* Effect.serviceOption(FeaturePreviews.FeaturePreviews),
       );
@@ -2513,16 +2522,16 @@ export const layerWsRpc = (
         });
 
         return {
-          environment:
-            directFileAttachments && environment.capabilities.fileAttachments !== undefined
-              ? {
-                  ...environment,
-                  capabilities: {
-                    ...environment.capabilities,
-                    fileAttachments: directFileAttachments,
-                  },
-                }
-              : environment,
+          environment: {
+            ...environment,
+            capabilities: {
+              ...environment.capabilities,
+              ...LegacyProjectReads.capabilities(featureRuntime.tools, currentSession),
+              ...(directFileAttachments && environment.capabilities.fileAttachments !== undefined
+                ? { fileAttachments: directFileAttachments }
+                : {}),
+            },
+          },
           auth,
           cwd: config.cwd,
           hostname: yield* HostProcess.Hostname,
@@ -2704,6 +2713,19 @@ export const layerWsRpc = (
       );
 
       const handlers = ServerWsRpcGroup.of({
+        [WS_METHODS.projectCodeQuery]: (input) =>
+          serverEnvironment.getEnvironmentId.pipe(
+            Effect.flatMap((environmentId) =>
+              LegacyProjectReads.query(input, environmentId, currentSession),
+            ),
+            Effect.provide(legacyReads),
+          ),
+        [WS_METHODS.projectCodeFileHistory]: (input) =>
+          LegacyProjectReads.fileHistory(input).pipe(Effect.provide(legacyReads)),
+        [WS_METHODS.projectKnowledgeSearch]: (input) =>
+          LegacyProjectReads.search(input).pipe(Effect.provide(legacyReads)),
+        [WS_METHODS.projectKnowledgeReadSource]: (input) =>
+          LegacyProjectReads.readSource(input).pipe(Effect.provide(legacyReads)),
         [WS_METHODS.pluginsInvoke]: (input) => featureRuntime.invoke(input, currentSession),
         [WS_METHODS.pluginsPreviewWatch]: (input) =>
           featurePreviews?.watch(input.environmentId, currentSession) ??

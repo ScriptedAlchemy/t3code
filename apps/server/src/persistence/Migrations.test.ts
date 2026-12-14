@@ -182,26 +182,45 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("keeps the migrations that finished before a later one failed", () =>
+  it.effect("resumes a file-backed migration after a failure rolled back the unfinished step", () =>
     Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 81 });
-      yield* sql`CREATE TABLE orchestration_v2_projection_turn_item_counts (thread_id TEXT)`;
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const directory = yield* fs.makeTempDirectoryScoped({ prefix: "t3-migration-resume-" });
+      const database = NodeSqliteClient.layer({ filename: path.join(directory, "statev2.sqlite") });
+      yield* Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: 81 });
+        yield* sql`CREATE TABLE orchestration_v2_projection_turn_item_counts (thread_id TEXT)`;
 
-      const current = yield* Ref.make<Progress | null>(null);
-      const exit = yield* Effect.exit(
-        runMigrations().pipe(
-          Effect.provideService(DatabaseMigrationProgress.DatabaseMigrationProgress, { current }),
-        ),
-      );
+        const current = yield* Ref.make<Progress | null>(null);
+        const exit = yield* Effect.exit(
+          runMigrations().pipe(
+            Effect.provideService(DatabaseMigrationProgress.DatabaseMigrationProgress, { current }),
+          ),
+        );
+        assert.isTrue(Exit.isFailure(exit));
+        assert.isNull(yield* Ref.get(current));
+      }).pipe(Effect.provide(database));
 
-      assert.isTrue(Exit.isFailure(exit));
-      assert.isNull(yield* Ref.get(current));
-      assert.deepStrictEqual(
-        yield* history,
-        migrationManifest.filter(([id]) => id <= 84),
-      );
-    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+      yield* Effect.gen(function* () {
+        assert.deepStrictEqual(
+          yield* history,
+          migrationManifest.filter(([id]) => id <= 84),
+        );
+        const sql = yield* SqlClient.SqlClient;
+        yield* sql`DROP TABLE orchestration_v2_projection_turn_item_counts`;
+        assert.deepStrictEqual(
+          yield* runMigrations(),
+          migrationManifest.filter(([id]) => id > 84),
+        );
+      }).pipe(Effect.provide(database));
+
+      yield* Effect.gen(function* () {
+        assert.deepStrictEqual(yield* runMigrations(), []);
+        assert.deepStrictEqual(yield* history, migrationManifest);
+      }).pipe(Effect.provide(database));
+    }).pipe(Effect.provide(NodeServices.layer)),
   );
 
   it.effect("refuses an unknown future migration before writing", () =>

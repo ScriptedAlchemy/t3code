@@ -6,7 +6,7 @@
       "release": {
         "format": 1,
         "pluginId": "community/pr-lens",
-        "releaseId": "pr-lens-v1",
+        "releaseId": "pr-lens-v2",
         "hostApiVersion": "1",
         "reactVersion": "19.3.0",
         "contributions": [

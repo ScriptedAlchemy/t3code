@@ -7,10 +7,13 @@ import {
   type PullRequestDiffResult,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
+import { useFeatureClient } from "@t3tools/plugin-api/feature-client";
 import type { PullRequestCodeViewProps, UiPlugin } from "@t3tools/plugin-api/ui";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import * as Cause from "effect/Cause";
+import * as Schema from "effect/Schema";
 import { AsyncResult, AtomRegistry } from "effect/reactivity";
 import type { ComponentType } from "react";
 import { expect, it, vi } from "vite-plus/test";
@@ -131,6 +134,21 @@ const diffAtoms = await vi.hoisted(async () => {
     onlyTestFilesDiffAtom: Atom.make(
       AsyncResult.success({ ...firstPage, patch: filePatch("a.test.ts") }),
     ),
+    deletedFileDiffAtom: Atom.make(
+      AsyncResult.success({
+        ...firstPage,
+        patch: [
+          "diff --git a/src/removed.ts b/src/removed.ts",
+          "deleted file mode 100644",
+          "index 1111111..0000000",
+          "--- a/src/removed.ts",
+          "+++ /dev/null",
+          "@@ -1 +0,0 @@",
+          "-removed()",
+          "",
+        ].join("\n"),
+      }),
+    ),
     renameDiffAtom: Atom.make(AsyncResult.success({ ...firstPage, patch: renamePatch })),
     pureRenameDiffAtom: Atom.make(AsyncResult.success({ ...firstPage, patch: pureRenamePatch })),
     ambiguousRenameDiffAtom: Atom.make(
@@ -200,6 +218,7 @@ const {
   diffAtom,
   whitespaceOnlyDiffAtom,
   onlyTestFilesDiffAtom,
+  deletedFileDiffAtom,
   renameDiffAtom,
   pureRenameDiffAtom,
   ambiguousRenameDiffAtom,
@@ -217,6 +236,7 @@ const mocks = vi.hoisted(() => ({
   deferPage: false,
   withTestFile: false,
   onlyTestFiles: false,
+  deletedFile: false,
   renamed: false,
   pureRename: false,
   ambiguousRename: false,
@@ -284,6 +304,7 @@ vi.mock(import("~/state/pullRequests"), async (original) => {
         if (mocks.deferPage && input.cursor === "page-2") return diffAtoms.deferredDiffPage;
         if (mocks.paged) return pagedDiffAtom(mocks.shortPages)(input.cursor ?? "first");
         if (mocks.onlyTestFiles) return onlyTestFilesDiffAtom;
+        if (mocks.deletedFile) return deletedFileDiffAtom;
         if (mocks.renamed) return renameDiffAtom;
         if (mocks.pureRename) return pureRenameDiffAtom;
         if (mocks.ambiguousRename) return ambiguousRenameDiffAtom;
@@ -359,6 +380,7 @@ function setup({ paged }: { paged: boolean }) {
   mocks.deferPage = false;
   mocks.withTestFile = false;
   mocks.onlyTestFiles = false;
+  mocks.deletedFile = false;
   mocks.renamed = false;
   mocks.pureRename = false;
   mocks.ambiguousRename = false;
@@ -449,6 +471,38 @@ function setupCodeViewRegistry() {
   });
   return { registry, [Symbol.dispose]: installUiComposition(registry) };
 }
+
+it("gives a review without a linked checkout an unavailable feature client", async () => {
+  const { environmentId, tab } = setup({ paged: false });
+  using _preference = setupCodeViewPreference("reviewer/layouts/compact");
+  using composition = setupCodeViewRegistry();
+  const operation = defineFeatureOperation({
+    localId: "code-query",
+    version: "1",
+    scope: "thread",
+    access: "read",
+    input: Schema.String,
+    output: Schema.String,
+    error: Schema.Never,
+  });
+  function ReviewView({ featureContext, children }: PullRequestCodeViewProps) {
+    const client = useFeatureClient();
+    const available = client.availability(codeViewRelease, operation, {
+      environmentId,
+      projectId: detail.projectId,
+      threadId: "unlinked",
+    });
+    return (
+      <>
+        <output>{!featureContext && !available.available && available.code}</output>
+        {children}
+      </>
+    );
+  }
+  registerCodeView(composition.registry, ReviewView);
+  await using screen = await render(tab(0), { container: pagedContainer() });
+  await expect.element(screen.getByRole("status").filter({ hasText: "unavailable" })).toBeVisible();
+});
 
 const tabIn =
   (environmentId: EnvironmentId) =>
@@ -791,6 +845,38 @@ it("reveals a renamed file by its old path on the left side and its new path on 
   await expectFileHeaderShown(screen, container, "src/new-name.ts");
 });
 
+it("exposes a deleted file's left path identity for file-only plugin navigation", async () => {
+  const { tab } = setup({ paged: false });
+  mocks.deletedFile = true;
+  using _preference = setupCodeViewPreference("reviewer/layouts/compact");
+  using composition = setupCodeViewRegistry();
+  const capture = vi.fn<(props: PullRequestCodeViewProps) => void>();
+  registerCodeView(composition.registry, (props) => (
+    <section className="flex min-h-0 flex-1 flex-col">
+      <button type="button" onClick={() => capture(props)}>
+        Review map
+      </button>
+      {props.children}
+    </section>
+  ));
+  const container = pagedContainer();
+  await using screen = await render(tab(0), { container });
+  await screen.getByRole("button", { name: "Review map" }).click();
+  const [props] = capture.mock.calls[0]!;
+  const file = props.files[0]!;
+  expect(file).toMatchObject({ path: "src/removed.ts", pathSide: "left" });
+  let result!: ReturnType<RevealLocation>;
+  await act(() => {
+    result = props.revealLocation(file.path, undefined, { pathSide: file.pathSide! });
+  });
+  await expect(result).resolves.toEqual({ status: "accepted" });
+  await expectFileHeaderShown(screen, container, "src/removed.ts");
+  await act(() => {
+    result = props.revealLocation(file.path, undefined, { pathSide: "right" });
+  });
+  await expect(result).resolves.toEqual({ status: "unavailable" });
+});
+
 it("opens a rename with no content change by its old path, which has no line to select", async () => {
   const { tab } = setup({ paged: false });
   mocks.pureRename = true;
@@ -840,7 +926,7 @@ it("never guesses between files that share an old path", async () => {
   await expectFileHeaderShown(screen, container, "src/second.ts");
 });
 
-it("resolves a path that is one file's old name and another's current name to the current one", async () => {
+it("keeps legacy current-path resolution and honors a graph's explicit base-path identity", async () => {
   const { tab } = setup({ paged: false });
   mocks.swappedRename = true;
   using _preference = setupCodeViewPreference("reviewer/layouts/compact");
@@ -869,6 +955,29 @@ it("resolves a path that is one file's old name and another's current name to th
     );
     expect(selected.join("|")).toContain("removedFromA()");
   });
+
+  await act(() => {
+    result = reveal("src/b.ts", { side: "left", line: 1 }, { pathSide: "left" });
+  });
+  await expect(result).resolves.toEqual({ status: "accepted" });
+  await expectFileHeaderShown(screen, container, "src/a.ts");
+  await vi.waitFor(() => {
+    const roots = screen
+      .getByText("src/a.ts", { exact: true })
+      .elements()
+      .map((node) => node.getRootNode() as ShadowRoot);
+    const selected = roots.flatMap((root) =>
+      [...root.querySelectorAll("[data-selected-line]")].map((node) => node.textContent),
+    );
+    expect(selected.join("|")).toContain("removedFromB()");
+  });
+
+  // Losing line trust must not change which revision owns the path.
+  await act(() => {
+    result = reveal("src/b.ts", undefined, { pathSide: "left" });
+  });
+  await expect(result).resolves.toEqual({ status: "accepted" });
+  await expectFileHeaderShown(screen, container, "src/a.ts");
 });
 
 it("pages forward to a renamed test file asked for by its old path and keeps it past the filter", async () => {
@@ -892,7 +1001,7 @@ it("pages forward to a renamed test file asked for by its old path and keeps it 
   let result!: ReturnType<RevealLocation>;
 
   await act(() => {
-    result = reveal("src/old.test.ts", { side: "left", line: 1 });
+    result = reveal("src/old.test.ts", { side: "left", line: 1 }, { pathSide: "left" });
   });
   await expect(result).resolves.toEqual({ status: "accepted" });
   await expectFileHeaderShown(screen, container, "src/new.test.ts");

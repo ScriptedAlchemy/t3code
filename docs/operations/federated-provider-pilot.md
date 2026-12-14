@@ -267,7 +267,11 @@ vp run --filter @t3tools/plugin-pr-lens build:federation
 node scripts/stage-composer-federation.ts --pr-lens
 ```
 
-Select the release in [the example selection](../../packages/plugin-pr-lens/examples/selection.json) through the deployment descriptor above. For HTTPS hosting, serve the entire emitted directory and set the manifest URL in that selection. In the Code tab, choose **Review layout → PR Lens**. **Generate map with agent…** prepares a request for the PR Lens agent workflow in the T3 composer. Review and send it, then use **Open graph…** with the validated JSON the agent returns. Generation uses the PR’s merge base and selected head, not the repository’s default branch. It does not publish a canvas. **Load from revision** reads a changed `.github/pr-lens.graph.json` from the selected GitHub revision. Opening a graph expands the review canvas. **Return to sidebar** keeps the map and walkthrough in place. Activate an anchored diagram node to open its source in the live diff. For a graph with a walkthrough, scroll the step strip or select a step to explore its scoped diagram. **Back to map** or Escape closes the live diff without losing your step. The Source locations list provides the same navigation. Exact head-side line jumps require a matching head SHA. Base-side references and graphs from an older revision open the file. Choose **Default** to return to the built-in layout.
+Select the release in [the example selection](../../packages/plugin-pr-lens/examples/selection.json) through the deployment descriptor above. For HTTPS hosting, serve the entire emitted directory and set the manifest URL in that selection. In the Code tab, choose **Review layout → PR Lens**. Choose **Default** to return to the built-in layout.
+
+**Explore** starts with the changed files. When the review is linked to a thread with TraceDecay's `code-query` read operation, it also provides symbol search, callers, callees, change impact, and candidate tests. The selected server release is discovered from the host's operation catalog. Queries describe the linked workspace index; they do not reconstruct a historical PR revision. The view reports partial coverage, unresolved references, and revision mismatches. Source inspection reads the reviewed revision. Changed-symbol focus and exact symbol line jumps require its bytes to match the index's verified source digest; without that proof, the view retains file symbols. File dependencies remain a list when the provider does not supply connecting edges. Reviews without a linked index retain the diff and **Narrative**.
+
+**Narrative** automatically reads a changed `.github/pr-lens.graph.json` from the selected revision and reuses matching maps for that revision during the session. Use **Graph options → Open graph…** for a local GraphDoc. **Generate map with agent…** prepares a request using the PR's merge base and head; review and send it, then open the validated JSON returned by the agent. **Expand canvas** enlarges the workspace. Select a walkthrough step or anchored diagram shape to inspect its source; **Back to map** or Escape preserves the selected step. The Source locations list follows the displayed scope. Head-side lines require a matching head SHA, and base-side lines require an exact base SHA supplied by the host. Otherwise navigation opens the file while retaining its base or head identity, including renamed files.
 
 ## Scoped feature queries
 
@@ -1003,3 +1007,42 @@ It requires the provider fixture's independently built Node and browser artifact
 still require their own runtime evidence.
 
 The deployment-owned descriptor selects UI releases only; feature and provider releases still need their server-side selection and a rebuild, although a baked feature selection does merge with a descriptor's UI releases.
+
+## Export the public feature build inputs
+
+After a full isolated pnpm install, run the following command at the T3 root.
+Choose a new directory on the same build platform as the feature producer.
+
+```sh
+node scripts/export-feature-sdk.ts "$OUTPUT/feature-sdk"
+```
+
+The export includes feature contracts, the plugin API, PR review types, installed
+runtime and build dependencies and the artifact staging helper. Distribute it
+through a trusted channel with relative symlinks preserved. A feature producer
+can move the export and build without the host checkout. Regenerate it when
+changing the host API, runtime versions, patches or target platform. The SDK
+does not include a running host, a native feature addon or credentials. Qualify
+the final release on each execution target with the matching Node or Electron
+runtime. Provider and secret-provider development still use their own packages.
+
+To distribute the export as one file, pack it with the host commit it was built from.
+
+```sh
+node scripts/pack-feature-sdk.ts "$OUTPUT/sdk-archive" --revision "$(git rev-parse HEAD)"
+node scripts/check-feature-sdk-archive.ts "$OUTPUT"/sdk-archive/*.tgz
+```
+
+The packer writes an npm-style tarball with a single `package/` directory and a
+`SHA256SUMS` file. The tarball's `package.json` names the platform and records
+the revision as a `0.0.0-canary.<revision>` version. It is not a published
+package. Entries are sorted and carry fixed owners, modes and times, so the same
+installed tree produces the same bytes. The packer refuses an export that names
+its own checkout. Long paths use PAX records, so a prebuilt-tarball uploader
+such as pkg.pr.new can read the package from the file as is. `npm install` drops
+its links, however. Download it, compare the hash, and extract it with
+`tar -xzf` into a new directory. Pass
+the extracted `package` directory as the SDK root. The check extracts the
+archive, moves it twice, and builds a federated Node remote from each location.
+Each build runs with an empty environment and fails any import from outside the
+SDK. The two remote digests must match.

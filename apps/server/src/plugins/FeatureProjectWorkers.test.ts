@@ -2,10 +2,13 @@ import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  AuthFilesystemReadScope,
+  AuthOrchestrationReadScope,
   EnvironmentId,
   EventId,
   MessageId,
   NodeId,
+  PluginOperationJson,
   ProjectId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -18,9 +21,14 @@ import {
   type OrchestrationV2RuntimeRequest,
 } from "@t3tools/contracts";
 import {
+  FeatureEvidence,
+  FeatureEvidenceWorkspace,
   FeatureProjectEvidence,
   type FeatureProjectEvidenceChanges,
 } from "@t3tools/plugin-api/feature-evidence";
+import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
+import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
+import { FeatureInvocation, implementFeatureOperation } from "@t3tools/plugin-api/feature-server";
 import {
   FeatureProjectWorker,
   type FeatureProjectWorkerImplementation,
@@ -54,6 +62,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as Hex from "effect/encoding/Hex";
 import * as SqlClient from "effect/sql/SqlClient";
+import effectPackageJson from "effect/package.json" with { type: "json" };
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
@@ -61,6 +70,14 @@ import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as OrchestrationEventStore from "../persistence/OrchestrationEventStore.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ProcessRunner from "../processRunner.ts";
+import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
+import * as VcsProcess from "../vcs/VcsProcess.ts";
+import * as TaskFolderStore from "../workspace/TaskFolderStore.ts";
+import * as DomainRegistry from "./DomainRegistry.ts";
+import * as DomainStore from "./DomainStore.ts";
+import * as TaskRegistry from "./TaskRegistry.ts";
+import * as FeatureRuntime from "./FeatureRuntime.ts";
+import * as FeatureStateStore from "./FeatureStateStore.ts";
 import * as ProjectStorage from "./FeatureProjectStorageStore.ts";
 import * as Workers from "./FeatureProjectWorkers.ts";
 import * as WorkerResources from "./FeatureWorkerResources.ts";
@@ -93,6 +110,7 @@ const stores = Layer.mergeAll(
   ProjectStore.layer,
   ProjectionStore.layer.pipe(Layer.provide(NodeCrypto.layerDigest)),
   OrchestrationEventStore.layer,
+  TaskFolderStore.layer,
 );
 const append = Effect.fn("ProjectWorkers.test.append")(function* (
   change: Parameters<
@@ -121,7 +139,11 @@ const base = (projectId: ProjectId, key: string) => ({
   correlationId: null,
   metadata: {},
 });
-const create = (projectId: ProjectId, root: string) =>
+const create = (
+  projectId: ProjectId,
+  root: string,
+  trackedFolders: ProjectStore.ProjectRow["trackedFolders"] = [],
+) =>
   append({
     ...base(projectId, `create:${projectId}`),
     type: "project.created",
@@ -131,6 +153,7 @@ const create = (projectId: ProjectId, root: string) =>
       workspaceRoot: root,
       defaultModelSelection: null,
       scripts: [],
+      trackedFolders,
       createdAt: now,
       updatedAt: now,
     },
@@ -153,7 +176,7 @@ const appendThreadEvent = Effect.fn("ProjectWorkers.test.appendThreadEvent")(fun
 const threadPayload = (
   projectId: ProjectId,
   id: ThreadId,
-  worktreePath: string,
+  worktreePath: string | null,
 ): OrchestrationV2AppThread => ({
   id,
   projectId,
@@ -177,7 +200,7 @@ const threadPayload = (
   settledAt: null,
   lastVisitedAt: null,
 });
-const createThread = (projectId: ProjectId, id: ThreadId, worktreePath: string) =>
+const createThread = (projectId: ProjectId, id: ThreadId, worktreePath: string | null) =>
   appendThreadEvent({
     id: EventId.make(`create:${id}`),
     threadId: id,
@@ -282,10 +305,282 @@ const harness = Effect.fn("ProjectWorkers.test.harness")(function* (
       ...(awaitReady === undefined ? {} : { awaitReady }),
       evidence: evidence.bindProject,
     });
-  return { root, infrastructure, host: workers, register };
+  return { root, infrastructure, hostContext: host, host: workers, register };
 });
 
 describe("project worker lifetimes", () => {
+  it.live("binds worker reads to registered repositories and their task worktrees", () =>
+    Effect.gen(function* () {
+      const paused = yield* Deferred.make<void>();
+      const resume = yield* Deferred.make<void>();
+      let holdReply = false;
+      let replies = 0;
+      const fixture = yield* harness({
+        onWorkerOutput: () =>
+          Effect.gen(function* () {
+            replies++;
+            if (holdReply) {
+              yield* Deferred.succeed(paused, undefined);
+              yield* Deferred.await(resume);
+            }
+          }),
+      });
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const digest = yield* Digest.Digest;
+      const vcs = yield* VcsProcess.VcsProcess;
+      const main = path.join(fixture.root, "main");
+      const sibling = path.join(fixture.root, "sibling");
+      const unregistered = path.join(fixture.root, "unregistered");
+      const task = path.join(fixture.root, "task");
+      const taskMain = path.join(task, "main");
+      const taskSibling = path.join(task, "sibling");
+      const taskUnbound = path.join(task, "unregistered");
+      const git = (cwd: string, ...args: string[]) =>
+        vcs.run({
+          operation: "ProjectWorkers.test.git",
+          command: "git",
+          cwd,
+          args: ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
+        });
+      for (const repository of [main, sibling, unregistered]) {
+        yield* fs.makeDirectory(repository);
+        yield* git(repository, "init", "-q", "--template=");
+        yield* git(repository, "commit", "-qm", "Initial", "--allow-empty");
+      }
+      yield* fs.makeDirectory(task);
+      yield* git(main, "worktree", "add", "-q", "--detach", taskMain, "HEAD");
+      yield* git(sibling, "worktree", "add", "-q", "--detach", taskSibling, "HEAD");
+      yield* git(unregistered, "worktree", "add", "-q", "--detach", taskUnbound, "HEAD");
+      const mainThread = ThreadId.make("repository-main");
+      const taskThread = ThreadId.make("repository-task");
+      yield* Effect.gen(function* () {
+        yield* create(projectA, main, [{ path: sibling, name: "Sibling" }]);
+        yield* createThread(projectA, mainThread, null);
+        yield* createThread(projectA, taskThread, taskMain);
+        const folders = yield* TaskFolderStore.TaskFolderStore;
+        yield* folders.put({
+          root: task,
+          anchor: fixture.root,
+          projectId: projectA,
+          projectRoot: main,
+          projectPath: taskMain,
+          projectIsWorktree: true,
+          repositories: [
+            { repositoryPath: sibling, worktreePath: taskSibling, name: "Sibling" },
+            { repositoryPath: unregistered, worktreePath: taskUnbound, name: "Unregistered" },
+          ],
+        });
+      }).pipe(Effect.provide(fixture.infrastructure));
+      const script = new TextEncoder().encode(`
+        import { createInterface } from "node:readline";
+        let launched = false;
+        for await (const line of createInterface({ input: process.stdin })) {
+          if (!launched) { launched = true; continue; }
+          const { id, ...value } = JSON.parse(line);
+          process.stdout.write(JSON.stringify({ id, value }) + "\\n");
+        }
+      `);
+      const directory = path.join(
+        fixture.root,
+        featureResourceDirectory(identity.pluginId, identity.releaseId),
+      );
+      yield* fs.makeDirectory(directory, { recursive: true });
+      yield* fs.writeFile(path.join(directory, "read.mjs"), script, { mode: 0o444 });
+      const worker = {
+        localId: "index",
+        version: 1,
+        resources: [
+          {
+            localId: "read",
+            kind: "node-worker",
+            protocol: "query-v1",
+            path: "read.mjs",
+            sha256: Hex.encode(yield* digest.digest(Digest.sha256, script)),
+            size: script.length,
+            platforms: ["linux", "darwin", "win32"],
+            architectures: ["x64", "arm64"],
+            maxFrameBytes: 4096,
+            maxInputBytes: 4096,
+          },
+        ],
+      } satisfies FeatureProjectWorkerImplementation["declaration"];
+      const operation = defineFeatureOperation({
+        localId: "read",
+        version: "1",
+        scope: "thread",
+        access: "read",
+        input: Schema.Struct({
+          list: Schema.optionalKey(Schema.Boolean),
+          repositoryId: Schema.optionalKey(Schema.String),
+        }),
+        output: PluginOperationJson,
+        error: Schema.Never,
+      });
+      const release: FeaturePluginRelease = {
+        ...identity,
+        format: 29,
+        effectVersion: effectPackageJson.version,
+        reactVersion: "19.2.4",
+        evidence: { version: "3" },
+        operations: [operation],
+        contributions: [],
+        artifacts: {
+          node: { entry: "https://example.invalid/mf-manifest.json", expose: "./feature" },
+        },
+        projectWorkers: [worker],
+        tools: [
+          {
+            localId: "read",
+            operationId: "read",
+            title: "Read repositories",
+            description: "List repositories or read a repository.",
+            access: "read",
+          },
+        ],
+      };
+      const layer = FeatureRuntime.layerFromSelectionWithDomains(
+        { format: 1, plugins: [{ enabled: true, release }] },
+        async () => ({
+          featurePlugin: {
+            ...identity,
+            target: "node",
+            activate: Effect.succeed([
+              implementFeatureOperation(operation, (input) =>
+                Effect.gen(function* () {
+                  if (input.list) {
+                    const evidence = yield* FeatureEvidence;
+                    return yield* evidence.readWorkspaceWithRepositories!;
+                  }
+                  const invocation = yield* FeatureInvocation;
+                  return yield* invocation.queryProjectWorker!(
+                    "index",
+                    "read",
+                    { repositoryRoot: unregistered },
+                    input.repositoryId,
+                  );
+                }),
+              ),
+            ]),
+            projectWorkers: [{ declaration: worker, run: Effect.never }],
+          },
+        }),
+      ).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            DomainRegistry.layer,
+            TaskRegistry.layer,
+            DomainStore.layer,
+            FeatureStateStore.layer,
+          ),
+        ),
+        Layer.provide(Layer.succeedContext(fixture.hostContext)),
+        Layer.provide(Layer.succeedContext(fixture.infrastructure)),
+        Layer.provide(
+          Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+            getEnvironmentId: Effect.succeed(environmentId),
+          }),
+        ),
+      );
+      const runtime = Context.get(yield* Layer.build(layer), FeatureRuntime.FeatureRuntime);
+      expect(runtime.catalog[0]?.available).toBe(true);
+      const full = {
+        sessionId: "full",
+        scopes: [AuthOrchestrationReadScope, AuthFilesystemReadScope],
+      };
+      const provider = { sessionId: "provider", scopes: [AuthOrchestrationReadScope] };
+      const call = (threadId: ThreadId, input: typeof operation.input.Type, principal = full) =>
+        runtime
+          .invokeTool(
+            {
+              name: runtime.tools[0]!.name,
+              environmentId,
+              threadId,
+              requestId: "repositories",
+              input,
+            },
+            principal,
+          )
+          .pipe(Effect.map(({ value }) => value));
+      const readWorkspace = (threadId: ThreadId) =>
+        call(threadId, { list: true }).pipe(
+          Effect.flatMap(Schema.decodeUnknownEffect(FeatureEvidenceWorkspace)),
+        );
+      const checkout = yield* fs.realPath(taskSibling);
+      const mainRepositories = (yield* readWorkspace(mainThread)).repositories!;
+      const taskRepositories = (yield* readWorkspace(taskThread)).repositories!;
+      expect(taskRepositories.map(({ root }) => root)).toEqual([
+        yield* fs.realPath(taskMain),
+        checkout,
+      ]);
+      const taskRepository = taskRepositories[1]!;
+      expect(taskRepository.id).not.toEqual(mainRepositories[1]?.id);
+      expect(yield* call(taskThread, { repositoryId: taskRepository.id })).toEqual({
+        input: { repositoryRoot: unregistered },
+        worktreePath: taskMain,
+        repositoryRoot: checkout,
+      });
+      expect(yield* call(taskThread, {})).toEqual({
+        input: { repositoryRoot: unregistered },
+        worktreePath: taskMain,
+      });
+      const previousReplies = replies;
+      for (const repositoryId of [taskSibling, mainRepositories[1]!.id]) {
+        expect((yield* call(taskThread, { repositoryId }).pipe(Effect.flip)).code).toBe(
+          "unavailable",
+        );
+      }
+      const withProviderGrant = Effect.provideService(
+        McpInvocationContext.FeatureCheckoutRead,
+        ({ threadId, worktreePath }) =>
+          Effect.succeed(threadId === taskThread && worktreePath === taskMain),
+      );
+      const providerWorkspace = yield* call(taskThread, { list: true }, provider).pipe(
+        withProviderGrant,
+        Effect.flatMap(Schema.decodeUnknownEffect(FeatureEvidenceWorkspace)),
+      );
+      expect(providerWorkspace.repositories).toEqual(taskRepositories.slice(0, 1));
+      expect(
+        (yield* call(taskThread, { repositoryId: taskRepository.id }, provider).pipe(
+          withProviderGrant,
+          Effect.flip,
+        )).code,
+      ).toBe("unavailable");
+      expect(replies).toBe(previousReplies);
+      expect(
+        yield* call(taskThread, { repositoryId: taskRepositories[0]!.id }, provider).pipe(
+          withProviderGrant,
+        ),
+      ).toMatchObject({ repositoryRoot: yield* fs.realPath(taskMain) });
+
+      const parked = path.join(task, "parked");
+      yield* fs.rename(taskSibling, parked);
+      expect(
+        (yield* call(taskThread, { repositoryId: taskRepository.id }).pipe(Effect.flip)).code,
+      ).toBe("unavailable");
+      expect((yield* readWorkspace(taskThread)).repositories).toEqual(taskRepositories.slice(0, 1));
+      yield* fs.rename(parked, taskSibling);
+
+      holdReply = true;
+      const pending = yield* call(taskThread, { repositoryId: taskRepository.id }).pipe(
+        Effect.flip,
+        Effect.forkScoped,
+      );
+      yield* Deferred.await(paused);
+      yield* append({
+        ...base(projectA, "untrack-sibling"),
+        type: "project.meta-updated",
+        payload: { projectId: projectA, trackedFolders: [], updatedAt: now },
+      }).pipe(Effect.provide(fixture.infrastructure));
+      yield* Deferred.succeed(resume, undefined);
+      expect((yield* Fiber.join(pending)).code).toBe("unavailable");
+      expect(
+        (yield* call(taskThread, { repositoryId: taskRepository.id }).pipe(Effect.flip)).code,
+      ).toBe("unavailable");
+      expect((yield* readWorkspace(taskThread)).repositories).toEqual(taskRepositories.slice(0, 1));
+    }).pipe(Effect.provide(Layer.provideMerge(VcsProcess.layer, platform)), Effect.scoped),
+  );
+
   it.effect("settles pending queries when unloaded before startup", () =>
     Effect.gen(function* () {
       const fixture = yield* harness();

@@ -1,10 +1,15 @@
+import { sha256 as hash } from "@noble/hashes/sha2.js";
+import { bytesToHex } from "@noble/hashes/utils.js";
+import { visibleThreadPullRequests } from "@t3tools/client-runtime/thread-pull-requests";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { createEnvironmentRpcCommand } from "@t3tools/client-runtime/state/runtime";
 import {
   AuthFilesystemReadScope,
   AuthOrchestrationReadScope,
   ORCHESTRATION_V2_WS_METHODS,
+  PullRequestRevisionFileInput,
   ThreadId,
+  type ThreadPullRequestLink,
   WS_METHODS,
   type EnvironmentId,
   type ProjectId,
@@ -23,7 +28,7 @@ import * as Schema from "effect/Schema";
 import { AsyncResult } from "effect/reactivity";
 import { connectionAtomRuntime } from "~/connection/runtime";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
-import { readProject } from "~/state/entities";
+import { readProject, readThreadShell } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
 import { environmentSession, readEnvironmentScope } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
@@ -39,6 +44,11 @@ const readFile = createEnvironmentRpcCommand(connectionAtomRuntime, {
   label: "environment-data:workspace-source:file",
   tag: WS_METHODS.projectsReadFile,
 });
+const readReview = createEnvironmentRpcCommand(connectionAtomRuntime, {
+  label: "environment-data:workspace-source:review",
+  tag: WS_METHODS.pullRequestsReadRevisionFile,
+});
+const isReview = Schema.is(PullRequestRevisionFileInput);
 const isThreadId = Schema.is(ThreadId);
 const isDigest = (value: unknown) => typeof value === "string" && /^[a-f0-9]{64}$/.test(value);
 const refused = (reason: Extract<WorkspaceSourceResult, { status: "refused" }>["reason"]) =>
@@ -76,19 +86,27 @@ export function createWorkspaceSourceAction(host: {
     input: WorkspaceSourceLocation | Extract<WorkspaceResource, { kind: "file" }>,
   ): Promise<WorkspaceSourceResult> => {
     const { threadId, path, line } = input;
-    const sha256 = input.kind === "workspace" ? input.sha256 : undefined;
+    const review = input.kind === "review" ? input : undefined;
+    const sha256 = input.kind === "file" ? undefined : input.sha256;
     const checkoutDigest = input.kind === "workspace" ? input.checkoutDigest : undefined;
     if (
       input.environmentId !== environmentId ||
-      (input.kind === "workspace" && input.projectId !== projectId)
+      (input.kind !== "file" && input.projectId !== projectId)
     )
       return refused("scope-mismatch");
     if (
       "revision" in input ||
-      "commit" in input ||
+      (!review && ("commit" in input || "side" in input)) ||
+      (review &&
+        ("checkoutDigest" in review ||
+          !isReview(review) ||
+          !review.host ||
+          !review.side ||
+          !isDigest(sha256))) ||
       "ref" in input ||
       !isThreadId(threadId) ||
       (input.kind === "workspace" && !isDigest(checkoutDigest)) ||
+      (input.kind === "workspace" && line !== undefined && sha256 === undefined) ||
       typeof path !== "string" ||
       isHostPath(path) ||
       path.includes("\0") ||
@@ -103,6 +121,14 @@ export function createWorkspaceSourceAction(host: {
     const root = readProject(projectRef)?.workspaceRoot;
     const localOwner = () =>
       appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target))?.projection.thread;
+    const linked = (links: ReadonlyArray<ThreadPullRequestLink> | undefined) =>
+      !review ||
+      visibleThreadPullRequests(links ?? []).some(
+        (link) =>
+          link.host === review.host &&
+          link.repository === review.repository &&
+          link.number === review.number,
+      );
     const local = localOwner();
     let checkoutPath = local ? (local.worktreePath ?? root) : undefined;
     const check = () => {
@@ -121,6 +147,15 @@ export function createWorkspaceSourceAction(host: {
         return refused("permission-denied");
       if (!root || readProject(projectRef)?.workspaceRoot !== root || !host.allowed(target))
         return refused("scope-mismatch");
+      if (review) {
+        const shell = readThreadShell(target);
+        if (
+          shell?.projectId !== projectId ||
+          !linked(shell.pullRequests) ||
+          (checkoutPath !== undefined && (shell.worktreePath ?? root) !== checkoutPath)
+        )
+          return refused("scope-mismatch");
+      }
       if (
         threadPopoutWindow(target) ||
         appAtomRegistry.get(environmentThreadDetails.statusAtom(target)) === "deleted"
@@ -150,7 +185,10 @@ export function createWorkspaceSourceAction(host: {
       input: { threadId, fields: [] },
     });
     const checkout = Effect.map(owner, ({ thread }) =>
-      thread.id === threadId && thread.projectId === projectId && thread.deletedAt === null
+      thread.id === threadId &&
+      thread.projectId === projectId &&
+      thread.deletedAt === null &&
+      linked(thread.pullRequests)
         ? (thread.worktreePath ?? root)
         : null,
     );
@@ -161,36 +199,69 @@ export function createWorkspaceSourceAction(host: {
       const cwd = yield* checkout;
       checkoutPath ??= cwd ?? undefined;
       if (!cwd || cwd !== checkoutPath || current()) return refused("scope-mismatch");
-      const file = yield* readFile.run(appAtomRegistry, {
+      if (review) {
+        const { host, repository, number, side } = review;
+        const commit = review.commit.toLowerCase();
+        const file = yield* readReview.run(appAtomRegistry, {
+          environmentId,
+          input: { projectId, host, repository, number, side, commit, path },
+        });
+        if (
+          current() ||
+          !("text" in file) ||
+          file.reviewed?.side !== side ||
+          file.reviewed.commit !== commit ||
+          file.reviewed.path !== path
+        )
+          return refused("unavailable");
+        if (bytesToHex(hash(new TextEncoder().encode(file.text))) !== sha256)
+          return refused("source-changed");
+        if ((yield* checkout) !== cwd || current()) return refused("scope-mismatch");
+        return { text: file.text, cwd, review: { host, repository, number, side, commit } };
+      }
+      const read = readFile.run(appAtomRegistry, {
         environmentId,
         input: { cwd, relativePath: path, ...(checkoutDigest && { includeSourceIdentity: true }) },
       });
-      if (
-        current() ||
-        file.exists === false ||
-        file.readOnly ||
-        file.truncated ||
-        file.relativePath !== path
-      )
-        return refused("unavailable");
-      const text = file.contents;
-      if (checkoutDigest && file.sourceIdentity?.checkoutDigest !== checkoutDigest)
-        return refused("scope-mismatch");
-      const changed = sha256 !== undefined && file.sourceIdentity?.sha256 !== sha256;
-      if (current() || (yield* checkout) !== cwd) return refused("scope-mismatch");
-      if (changed) return refused("source-changed");
-      if (line !== undefined && line > text.split(/\r\n|\r|\n/, line).length)
-        return refused("unavailable");
+      const loadFile = Effect.gen(function* () {
+        const file = yield* read;
+        if (
+          current() ||
+          file.exists === false ||
+          file.readOnly ||
+          file.truncated ||
+          file.relativePath !== path
+        )
+          return refused("unavailable");
+        if (checkoutDigest && file.sourceIdentity?.checkoutDigest !== checkoutDigest)
+          return refused("scope-mismatch");
+        if (sha256 !== undefined && file.sourceIdentity?.sha256 !== sha256)
+          return refused("source-changed");
+        return { text: file.contents };
+      });
+      const initial = yield* loadFile;
+      if ("status" in initial) return initial;
+      if ((yield* checkout) !== cwd || current()) return refused("scope-mismatch");
+      // A dirty edit can land while the owner is loading, without moving HEAD.
+      // Reveal the last verified bytes, including for a file-only retry.
+      const confirmed = checkoutDigest ? yield* loadFile : initial;
+      if ("status" in confirmed) return confirmed;
+      const { text } = confirmed;
       return { text, cwd };
     });
-    const exit = await Effect.runPromiseExit(load.pipe(Effect.timeout("5 seconds")), {
-      signal: controller.signal,
-    });
+    const exit = await Effect.runPromiseExit(
+      load.pipe(Effect.timeout(review ? "30 seconds" : "5 seconds")),
+      {
+        signal: controller.signal,
+      },
+    );
     if (navigation.current === controller) navigation.current = null;
     const stale = current();
     if (stale) return stale;
     if (exit._tag === "Failure") return refused("unavailable");
     if ("status" in exit.value) return exit.value;
+    if (line !== undefined && line > exit.value.text.split(/\r\n|\r|\n/, line).length)
+      return refused("unavailable");
     return revealWorkspaceSource(
       {
         ...exit.value,
@@ -208,7 +279,7 @@ export function createWorkspaceSourceAction(host: {
   return {
     openSource: (source: WorkspaceSourceLocation) => {
       const location = { ...source };
-      return location.kind === "workspace"
+      return location.kind === "workspace" || location.kind === "review"
         ? open(location)
         : Promise.resolve(refused("unavailable"));
     },

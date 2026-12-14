@@ -58,11 +58,12 @@ import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as SecureRandom from "effect/crypto/SecureRandom";
 import { AsyncResult } from "effect/reactivity";
-import { useLayoutEffect, useState, type ReactNode } from "react";
+import { useInsertionEffect, useLayoutEffect, useState, type ReactNode } from "react";
 
 import { connectionAtomRuntime } from "../connection/runtime";
 import { appAtomRegistry } from "../rpc/atomRegistry";
-import { environmentSession, useEnvironmentScope } from "../state/session";
+import { serverEnvironment } from "../state/server";
+import { useEnvironmentScope } from "../state/session";
 import { getWebServiceContainer } from "./uiComposition";
 import { createFeatureClientLifetime } from "./featureClientLifetime";
 import { createHostThreadPolicyClient } from "./hostThreadPolicyClient";
@@ -431,9 +432,43 @@ interface HostClientContribution {
   readonly subscribe?: (listener: () => void) => () => void;
 }
 
+function useHostFeatureConnection(ownerEnvironmentId: string) {
+  const environmentId = EnvironmentId.make(ownerEnvironmentId);
+  const connection = useAtomValue(
+    environmentConnectionAtom(connectionAtomRuntime, environmentId),
+    (value) => AsyncResult.getOrElse(value, () => null),
+  );
+  const config = useAtomValue(serverEnvironment.configValueAtom(environmentId));
+  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
+  const canOperate = useAtomValue(featureCommandTransport.permissionAtom(environmentId));
+  const session = connection?.[0].phase === "connected" ? Option.getOrNull(connection[1]) : null;
+  return { session, config, canRead, canOperate };
+}
+
+export function useHostFeatureReadOperations(scope: FeatureScope) {
+  const { session, config, canRead } = useHostFeatureConnection(scope.environmentId);
+  if (session === null || !canRead) return [];
+  return (config?.featurePlugins ?? []).flatMap((plugin) => {
+    if (plugin.hostApiVersion !== "1") return [];
+    const identity = {
+      pluginId: plugin.pluginId,
+      releaseId: plugin.releaseId,
+      hostApiVersion: "1" as const,
+    };
+    return plugin.operations
+      .filter(
+        (operation) =>
+          operation.access === "read" &&
+          resolveFeatureOperation(config, identity, operation, scope).available,
+      )
+      .map((operation) => ({ ...identity, ...operation }));
+  });
+}
+
 export function HostFeatureClientProvider(
   props: HostClientContribution & {
     readonly scope: UiViewScope;
+    readonly readOnly?: boolean;
     readonly children?: ReactNode;
   },
 ) {
@@ -449,6 +484,7 @@ export function HostFeatureClientProvider(
     <ConnectedHostFeatureClientProvider
       key={JSON.stringify([owner.environmentId, owner.projectId, owner.threadId])}
       owner={owner}
+      readOnly={props.readOnly === true}
       isCurrent={props.isCurrent}
       subscribe={props.subscribe}
     >
@@ -458,36 +494,57 @@ export function HostFeatureClientProvider(
 }
 
 function ConnectedHostFeatureClientProvider(props: {
+  readonly readOnly: boolean;
   readonly owner: HostFeatureOwner;
   readonly isCurrent: HostClientContribution["isCurrent"];
   readonly subscribe: HostClientContribution["subscribe"];
   readonly children?: ReactNode;
 }) {
-  const { environmentId: ownerEnvironmentId } = props.owner;
-  const environmentId = EnvironmentId.make(ownerEnvironmentId);
-  const connection = useAtomValue(
-    environmentConnectionAtom(connectionAtomRuntime, environmentId),
-    (value) => AsyncResult.getOrElse(value, () => null),
-  );
-  const config = useAtomValue(environmentSession.initialConfigValueAtom(environmentId));
-  const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
-  const canOperate = useAtomValue(featureCommandTransport.permissionAtom(environmentId));
-  const session = connection?.[0].phase === "connected" ? Option.getOrNull(connection[1]) : null;
+  const { owner, isCurrent, subscribe, readOnly } = props;
+  const connection = useHostFeatureConnection(owner.environmentId);
+  const { session, config, canRead } = connection;
+  const canOperate = !readOnly && connection.canOperate;
   const container = getWebServiceContainer();
-  const { owner, isCurrent, subscribe } = props;
-  const [binding, setBinding] = useState(() => ({
-    session,
-    container,
-    isCurrent,
-    lifetime: createFeatureClientLifetime(isCurrent),
-  }));
+  const createBinding = () => {
+    const lifetime = createFeatureClientLifetime(isCurrent);
+    const client = createHostFeatureClient(
+      owner,
+      session,
+      config,
+      canRead,
+      canOperate,
+      lifetime,
+      container,
+    );
+    return {
+      session,
+      container,
+      isCurrent,
+      readOnly,
+      canRead,
+      canOperate,
+      lifetime,
+      environmentId: config?.environment.environmentId,
+      plugins: config?.featurePlugins,
+      // Project services can perform writes outside the command transport.
+      featureClient: readOnly ? { ...client, service: unavailableFeatureClient.service } : client,
+    };
+  };
+  const [binding, setBinding] = useState(createBinding);
   if (
     binding.session !== session ||
     binding.container !== container ||
-    binding.isCurrent !== isCurrent
+    binding.isCurrent !== isCurrent ||
+    binding.readOnly !== readOnly ||
+    binding.canRead !== canRead ||
+    binding.canOperate !== canOperate ||
+    binding.environmentId !== config?.environment.environmentId ||
+    binding.plugins !== config?.featurePlugins
   )
-    setBinding({ session, container, isCurrent, lifetime: createFeatureClientLifetime(isCurrent) });
-  const { lifetime } = binding;
+    setBinding(createBinding());
+  const { lifetime, featureClient } = binding;
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revoke stale clients before replacement consumers run layout effects
+  useInsertionEffect(() => lifetime.dispose, [lifetime]);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- revokes outstanding calls when the session or mounted owner changes
   useLayoutEffect(() => {
     lifetime.resume();
@@ -501,18 +558,9 @@ function ConnectedHostFeatureClientProvider(props: {
       lifetime.dispose();
     };
   }, [lifetime, isCurrent, subscribe]);
-  const client = createHostFeatureClient(
-    owner,
-    session,
-    config,
-    canRead,
-    canOperate,
-    lifetime,
-    container,
-  );
   return (
-    <FeatureClientProvider client={client}>
-      <WebServiceScope container={container} owner={owner} session={session} />
+    <FeatureClientProvider client={featureClient}>
+      {!readOnly && <WebServiceScope container={container} owner={owner} session={session} />}
       {props.children}
     </FeatureClientProvider>
   );

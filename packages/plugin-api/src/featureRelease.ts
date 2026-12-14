@@ -69,21 +69,24 @@ const FeatureReadToolMetadata = {
   ...FeatureToolMetadata,
   access: Schema.Literal("read"),
   operationId: PluginOperationDeclaration.fields.localId,
+  descendantRead: Schema.optionalKey(Schema.Literal(true)),
 };
 export const FeatureToolDeclaration = Schema.Union([
   Schema.Struct({
     ...FeatureReadToolMetadata,
-    resultMedia: Schema.optionalKey(Schema.Literal("preview-observation")),
+    resultMedia: Schema.Literal("preview-observation"),
+    descendantRead: Schema.optionalKey(Schema.Never),
     linkedEnvironments: Schema.optionalKey(Schema.Never),
   }),
   Schema.Struct({
     ...FeatureReadToolMetadata,
     resultMedia: Schema.optionalKey(Schema.Never),
-    linkedEnvironments: Schema.Literal(true),
+    linkedEnvironments: Schema.optionalKey(Schema.Literal(true)),
   }),
   Schema.Struct({
     ...FeatureToolMetadata,
     access: Schema.Literal("command"),
+    descendantRead: Schema.optionalKey(Schema.Never),
     linkedEnvironments: Schema.optionalKey(Schema.Never),
     domainId: FeatureDomainIdentifier,
     commandId: FeatureDomainIdentifier,

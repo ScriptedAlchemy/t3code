@@ -71,6 +71,12 @@ export type ContextSourceRevision =
   | ProjectStorageSource
   | (LinkedPullRequestSource & { readonly pluginId: string })
   | ContextEvidenceSourceRevision;
+const ErasedContributor = Schema.Struct({
+  pluginId: Schema.String,
+  erasedContributorId: Schema.String,
+});
+type ContextSourceChange = ContextSourceRevision | typeof ErasedContributor.Type;
+
 export const contextSourceKey = (source: ContextSourceRevision) =>
   "scope" in source
     ? JSON.stringify([
@@ -92,6 +98,7 @@ export class ContextDeliveryError extends Schema.TaggedError<
   { readonly brand: unique symbol }
 >()("ContextDeliveryError", {
   reason: Schema.Literals(["already-delivered", "uncertain", "stale", "invalid-query", "storage"]),
+  erased: Schema.optionalKey(ErasedContributor),
   cause: Schema.optionalKey(Schema.Defect()),
 }) {}
 export class ContextDeliveryStore extends Context.Service<
@@ -106,7 +113,8 @@ export class ContextDeliveryStore extends Context.Service<
     readonly checkSources: (
       sources: ReadonlyArray<ContextSourceRevision>,
       isCurrent?: Effect.Effect<boolean>,
-    ) => Effect.Effect<ReadonlyArray<ContextSourceRevision>, ContextDeliveryError>;
+      deliveryId?: string,
+    ) => Effect.Effect<ReadonlyArray<ContextSourceChange>, ContextDeliveryError>;
     readonly begin: (
       request: FeatureContextRequest,
       plan: ReadonlyArray<ContextPlanEntry>,
@@ -626,10 +634,26 @@ export const layer = Layer.effect(
         return rows.length > 0;
       }, Effect.mapError(storageError)),
       checkSources: Effect.fn("ContextDeliveryStore.checkSources")(
-        function* (sources, isCurrent = Effect.succeed(true)) {
+        function* (sources, isCurrent = Effect.succeed(true), deliveryId) {
           // Only host-owned database reads enter this transaction; never plugin code or provider I/O.
           if (!(yield* isCurrent)) return yield* new ContextDeliveryError({ reason: "stale" });
-          const changed: ContextSourceRevision[] = [];
+          const changed: ContextSourceChange[] = [];
+          if (deliveryId !== undefined) {
+            // Erasure can redact a reserved plan without changing any observed revision.
+            // A pending delivery with no erased items still returns one row via the left join.
+            const rows = yield* sql<{ plugin_id: string | null; contributor_id: string | null }>`
+              SELECT DISTINCT s.plugin_id, s.contributor_id
+              FROM plugin_context_deliveries d
+              LEFT JOIN plugin_context_sources s ON s.delivery_id = d.delivery_id AND s.erased = 1
+              WHERE d.delivery_id = ${deliveryId} AND d.status = 'pending'
+                AND NOT EXISTS (SELECT 1 FROM plugin_context_erased_threads WHERE thread_id = d.thread_id)
+            `;
+            if (rows.length === 0) return yield* new ContextDeliveryError({ reason: "stale" });
+            for (const row of rows) {
+              if (row.plugin_id !== null && row.contributor_id !== null)
+                changed.push({ pluginId: row.plugin_id, erasedContributorId: row.contributor_id });
+            }
+          }
           for (const source of sources) {
             if ("scope" in source) {
               const kind =
@@ -703,7 +727,10 @@ export const layer = Layer.effect(
                 WHERE environment_id = ${request.scope.environmentId} AND project_id = ${request.scope.projectId}
                   AND thread_id = ${request.scope.threadId} AND plugin_id = ${entry.pluginId} AND source_id = ${item.sourceId}`;
               if (erasedSource.length > 0)
-                return yield* new ContextDeliveryError({ reason: "stale" });
+                return yield* new ContextDeliveryError({
+                  reason: "stale",
+                  erased: { pluginId: entry.pluginId, erasedContributorId: entry.contributorId },
+                });
             }
           }
           const native = yield* ensureSession(

@@ -30,6 +30,7 @@ export class DomainRegistryError extends Schema.TaggedError<
 export class DomainRegistry extends Context.Service<
   DomainRegistry,
   {
+    readonly claimSelection: Effect.Effect<void, DomainRegistryError, Scope.Scope>;
     readonly get: (pluginId: string, domainId: string) => PinnedDomainRegistration | undefined;
     readonly entries: () => ReadonlyArray<PinnedDomainRegistration>;
     readonly register: (input: {
@@ -49,7 +50,20 @@ const keyOf = (pluginId: string, domainId: string) => `${pluginId}\0${domainId}`
 
 const make = Effect.sync(() => {
   const registrations = new Map<string, PinnedDomainRegistration>();
+  let claimed = false;
   return DomainRegistry.of({
+    // Even an empty selection rewrites scheduling and context declarations before any domain registers.
+    claimSelection: Effect.acquireRelease(
+      Effect.suspend(() => {
+        if (claimed) return Effect.fail(new DomainRegistryError({ reason: "duplicate" }));
+        claimed = true;
+        return Effect.void;
+      }),
+      () =>
+        Effect.sync(() => {
+          claimed = false;
+        }),
+    ),
     get: (pluginId, domainId) => {
       const registration = registrations.get(keyOf(pluginId, domainId));
       return registration?.isCurrent() ? registration : undefined;

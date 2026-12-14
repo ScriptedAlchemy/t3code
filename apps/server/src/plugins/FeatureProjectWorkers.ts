@@ -88,6 +88,7 @@ export type QueryWorker = (
   workerId: string,
   resourceId: string,
   input: typeof PluginOperationJson.Type,
+  repositoryRoot?: string,
 ) => Effect.Effect<typeof PluginOperationJson.Type, ProjectWorkersError>;
 
 export class FeatureProjectWorkers extends Context.Service<
@@ -365,6 +366,7 @@ const make = Effect.gen(function* () {
                     resourceId: string,
                     worktreePath: string | null,
                     value: typeof PluginOperationJson.Type,
+                    repositoryRoot?: string,
                   ) {
                     const valid = current.pipe(
                       Effect.tapError((error) =>
@@ -375,7 +377,12 @@ const make = Effect.gen(function* () {
                       Effect.mapError(() => new FeatureResourceError({ code: "unavailable" })),
                     );
                     if (!(yield* valid)) return yield* new FeatureResourceError({ code: "stale" });
-                    const result = yield* bound.query(resourceId, worktreePath, value);
+                    const result = yield* bound.query(
+                      resourceId,
+                      worktreePath,
+                      value,
+                      repositoryRoot,
+                    );
                     if (!(yield* valid)) return yield* new FeatureResourceError({ code: "stale" });
                     return result;
                   });
@@ -520,6 +527,7 @@ const make = Effect.gen(function* () {
       workerId: string,
       resourceId: string,
       value: typeof PluginOperationJson.Type,
+      repositoryRoot?: string,
     ) {
       const key = yield* encodeIdentity([projectId, workerId]).pipe(
         Effect.mapError(normalizeError),
@@ -532,7 +540,7 @@ const make = Effect.gen(function* () {
       if (!isLive() || !input.isCurrent() || !entry?.active || !entry.query)
         return yield* new ProjectWorkersError({ reason: "unavailable" });
       return yield* entry
-        .query(resourceId, worktreePath, value)
+        .query(resourceId, worktreePath, value, repositoryRoot)
         .pipe(
           Effect.mapError((cause) => new ProjectWorkersError({ reason: "unavailable", cause })),
         );

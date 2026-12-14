@@ -1,14 +1,32 @@
-import { useEffect, useId, useMemo, useRef, useState, type ChangeEvent } from "react";
+import {
+  lazy,
+  Suspense,
+  useEffect,
+  useEffectEvent,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  type ChangeEvent,
+} from "react";
 import type { Lens } from "@coldtea/pr-lens-schema";
 import type { PullRequestCodeViewProps, UiPlugin } from "@t3tools/plugin-api/ui";
 
 import type { Anchor, AnchorTrust, ReviewGraph } from "./graph.ts";
 import { prLensIdentity } from "./identity.ts";
+import { cacheGraph, getCachedGraph, reviewGraphCacheKey } from "./graphCache.ts";
 import styles from "./layout.module.css";
+
+const ExplorePanel = lazy(() =>
+  import("./explore.tsx").then((module) => ({ default: module.ExplorePanel })),
+);
 
 type ReviewLayoutProps = PullRequestCodeViewProps;
 type RevealLocation = NonNullable<ReviewLayoutProps["revealLocation"]>;
-type DiagramTools = Pick<typeof import("./graph.ts"), "reviewAnchorPosition" | "sourceAnchors"> &
+type DiagramTools = Pick<
+  typeof import("./graph.ts"),
+  "reviewAnchorPosition" | "sourceAnchors" | "anchorPathSide"
+> &
   Pick<typeof import("./diagram.ts"), "diagramBands" | "renderDiagramTargets" | "findView">;
 
 const graphPath = ".github/pr-lens.graph.json";
@@ -43,20 +61,18 @@ type GraphState =
     };
 
 function GraphPanel({
+  environmentId,
   url,
   prepareAgentRequest,
   baseBranch,
   headOid,
   commitOid,
+  baseOid,
   readRevisionFile,
   revealLocation,
   onGraphReady,
-  expanded,
-  toggleCanvas,
 }: ReviewLayoutProps & {
   onGraphReady: (ready: boolean) => void;
-  expanded: boolean;
-  toggleCanvas: () => void;
 }) {
   const titleId = useId();
   const picker = useRef<HTMLInputElement>(null);
@@ -64,9 +80,21 @@ function GraphPanel({
   const [state, setState] = useState<GraphState>({ status: "idle" });
   const canReadRevision = typeof readRevisionFile === "function";
   const canRevealLocation = typeof revealLocation === "function";
+  const cacheKey = reviewGraphCacheKey({ environmentId, url, headOid, commitOid, baseOid });
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Aborts the in-flight graph read when this panel unmounts.
-  useEffect(() => () => request.current?.abort(), []);
+  const loadInitialGraph = useEffectEvent(async (selectedCacheKey: string | null) => {
+    const cached = getCachedGraph(selectedCacheKey);
+    if (cached !== null) {
+      await showGraph(cached, beginRead());
+    } else if (canReadRevision) {
+      await loadFromRevision();
+    }
+  });
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- Loads the selected revision's external map and cancels obsolete reads.
+  useEffect(() => {
+    void loadInitialGraph(cacheKey);
+    return () => request.current?.abort();
+  }, [cacheKey]);
 
   function beginRead() {
     request.current?.abort();
@@ -92,13 +120,14 @@ function GraphPanel({
       return;
     }
     const provenance = graphProvenance(decoded.graph.doc, url, revision ?? readRevision ?? null);
+    if (provenance === "matched") cacheGraph(cacheKey, text);
     onGraphReady(provenance !== "different-review");
     setState(
       provenance === "different-review"
         ? { status: "differentReview" }
         : {
             ...decoded,
-            trust: anchorTrust(decoded.graph.doc, revision ?? readRevision ?? null),
+            trust: anchorTrust(decoded.graph.doc, revision ?? readRevision ?? null, baseOid),
             tools: { ...graph, ...diagram },
           },
     );
@@ -154,11 +183,6 @@ function GraphPanel({
           <h2 id={titleId}>{state.status === "ready" ? state.graph.doc.title : "Review map"}</h2>
         </div>
         <div className={styles.actions}>
-          {state.status === "ready" && (
-            <button type="button" onClick={toggleCanvas}>
-              {expanded ? "Return to sidebar" : "Expand canvas"}
-            </button>
-          )}
           <details
             className={styles.sources}
             key={state.status === "ready" ? "map" : "setup"}
@@ -260,10 +284,7 @@ function ReviewDiagrams({
       return null;
     }
   }, [graph, lens, tools, stage]);
-  const anchors = useMemo(
-    () => (lens ? tools.sourceAnchors(graph.doc, lens) : []),
-    [graph, lens, tools],
-  );
+  const anchors = diagram?.anchors ?? [];
   const jumps = useRevealLocation(revealLocation, tools, trust);
   const linesMatch = trust.headMatches;
 
@@ -408,7 +429,7 @@ function ReviewDiagrams({
  */
 function useRevealLocation(
   revealLocation: RevealLocation | undefined,
-  tools: Pick<DiagramTools, "reviewAnchorPosition">,
+  tools: Pick<DiagramTools, "reviewAnchorPosition" | "anchorPathSide">,
   trust: AnchorTrust,
 ) {
   const [notice, setNotice] = useState("");
@@ -424,7 +445,9 @@ function useRevealLocation(
     request.current = controller;
     setNotice("");
     try {
-      const result = await revealLocation(anchor.path, tools.reviewAnchorPosition(anchor, trust));
+      const result = await revealLocation(anchor.path, tools.reviewAnchorPosition(anchor, trust), {
+        pathSide: tools.anchorPathSide(anchor),
+      });
       if (controller.signal.aborted) return;
       switch (result.status) {
         case "accepted":
@@ -454,7 +477,7 @@ function SourceLocations({
   reveal,
 }: {
   readonly anchors: readonly Anchor[];
-  readonly tools: Pick<DiagramTools, "reviewAnchorPosition">;
+  readonly tools: Pick<DiagramTools, "reviewAnchorPosition" | "anchorPathSide">;
   readonly trust: AnchorTrust;
   readonly reveal: (anchor: Anchor) => Promise<void>;
 }) {
@@ -462,7 +485,11 @@ function SourceLocations({
   const references = [
     ...new Map(
       anchors.map((anchor) => [
-        JSON.stringify([anchor.path, tools.reviewAnchorPosition(anchor, trust)]),
+        JSON.stringify([
+          anchor.path,
+          tools.anchorPathSide(anchor),
+          tools.reviewAnchorPosition(anchor, trust),
+        ]),
         anchor,
       ]),
     ).values(),
@@ -477,16 +504,16 @@ function SourceLocations({
       {expanded && (
         <ul className={styles.references}>
           {references.map((anchor) => (
-            <li key={JSON.stringify([anchor.path, anchor.position?.line, anchor.position?.side])}>
+            <li
+              key={JSON.stringify([anchor.path, tools.anchorPathSide(anchor), shownLine(anchor)])}
+            >
               <button type="button" onClick={() => void reveal(anchor)}>
                 <span>{anchor.label}</span>
                 <code>
                   {anchor.path}
                   {shownLine(anchor) !== undefined && `:${shownLine(anchor)}`}
                 </code>
-                {shownLine(anchor) !== undefined && anchor.position?.side === "left" && (
-                  <span>Base</span>
-                )}
+                {tools.anchorPathSide(anchor) === "left" && <span>Base</span>}
               </button>
             </li>
           ))}
@@ -497,7 +524,15 @@ function SourceLocations({
 }
 
 function ReviewLayout(props: ReviewLayoutProps) {
-  const scope = JSON.stringify([props.environmentId, props.url, props.headOid, props.commitOid]);
+  const scope = JSON.stringify([
+    props.environmentId,
+    props.url,
+    props.headOid,
+    props.commitOid,
+    props.baseOid,
+    props.featureContext?.scope,
+    props.featureContext?.operations,
+  ]);
   return <ReviewWorkspace key={scope} {...props} />;
 }
 
@@ -506,6 +541,9 @@ function focusCloseButton(node: HTMLButtonElement | null) {
 }
 
 function ReviewWorkspace(props: ReviewLayoutProps) {
+  const [mode, setMode] = useState<"explore" | "narrative">(
+    props.featureContext || props.files.length > 0 ? "explore" : "narrative",
+  );
   const [ready, setReady] = useState(false);
   const [opened, setOpened] = useState<string | null>(null);
   const origin = useRef<HTMLElement | null>(null);
@@ -525,14 +563,30 @@ function ReviewWorkspace(props: ReviewLayoutProps) {
     else el.show();
     setExpanded(full);
   }
-  const inspecting = ready && opened !== null;
+  const hasMap = mode === "explore" || ready;
+  const inspecting = hasMap && opened !== null;
+  const revealLocation: ReviewLayoutProps["revealLocation"] = async (path, position, options) => {
+    const trigger = canvas.current?.ownerDocument.activeElement;
+    const result = await props.revealLocation(path, position, options);
+    if (result.status === "accepted") {
+      if (trigger && "focus" in trigger) origin.current = trigger as HTMLElement;
+      setOpened(path);
+    }
+    return result;
+  };
+  const prepareAgentRequest = props.prepareAgentRequest
+    ? (prompt: string) => {
+        setCanvas(false);
+        props.prepareAgentRequest?.(prompt);
+      }
+    : undefined;
   return (
     <dialog
       ref={canvas}
       open
       aria-label="PR Lens workspace"
       className={styles.layout}
-      data-map={ready || undefined}
+      data-map={hasMap || undefined}
       onKeyDown={(event) => {
         if (event.key === "Escape" && expanded && !event.defaultPrevented) {
           event.stopPropagation();
@@ -547,41 +601,55 @@ function ReviewWorkspace(props: ReviewLayoutProps) {
         else setCanvas(false);
       }}
     >
-      <GraphPanel
-        {...props}
-        prepareAgentRequest={
-          props.prepareAgentRequest
-            ? (prompt) => {
-                setCanvas(false);
-                props.prepareAgentRequest?.(prompt);
-              }
-            : undefined
-        }
-        expanded={expanded}
-        toggleCanvas={() => setCanvas(!expanded)}
-        onGraphReady={(value) => {
-          if (value) setCanvas(true);
-          setReady(value);
-          setOpened(null);
-        }}
-        revealLocation={
-          typeof props.revealLocation !== "function"
-            ? props.revealLocation
-            : async (path, position) => {
-                const trigger = document.activeElement;
-                const result = await props.revealLocation(path, position);
-                if (result.status === "accepted") {
-                  if (trigger instanceof HTMLElement) origin.current = trigger;
-                  setOpened(path);
-                }
-                return result;
-              }
-        }
-      />
+      <header className={styles.workspaceNav}>
+        <div className={styles.actions} role="tablist" aria-label="PR Lens modes">
+          {(["explore", "narrative"] as const).map((entry) => (
+            <button
+              key={entry}
+              type="button"
+              role="tab"
+              aria-selected={mode === entry}
+              onClick={() => {
+                setMode(entry);
+                setOpened(null);
+              }}
+            >
+              {entry === "explore" ? "Explore" : "Narrative"}
+            </button>
+          ))}
+        </div>
+        <div className={styles.actions}>
+          <button type="button" onClick={() => setCanvas(!expanded)}>
+            {expanded ? "Return to sidebar" : "Expand canvas"}
+          </button>
+        </div>
+      </header>
+      {mode === "explore" ? (
+        <Suspense fallback={<p className={styles.note}>Loading code explorer…</p>}>
+          <ExplorePanel
+            {...props}
+            revealLocation={revealLocation}
+            prepareAgentRequest={prepareAgentRequest}
+            onNarrative={() => setMode("narrative")}
+          />
+        </Suspense>
+      ) : (
+        <GraphPanel
+          {...props}
+          prepareAgentRequest={prepareAgentRequest}
+          onGraphReady={(value) => {
+            setReady(value);
+            setOpened(null);
+          }}
+          revealLocation={
+            typeof props.revealLocation === "function" ? revealLocation : props.revealLocation
+          }
+        />
+      )}
       <div
         className={styles.diff}
         data-inspecting={inspecting || undefined}
-        inert={ready && !inspecting}
+        inert={hasMap && !inspecting}
         onKeyDown={(event) => {
           if (inspecting && event.key === "Escape") {
             event.preventDefault();
