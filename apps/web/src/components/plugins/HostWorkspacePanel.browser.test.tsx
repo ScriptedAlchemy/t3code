@@ -3,6 +3,7 @@ import { ConnectionBlockedError } from "@t3tools/client-runtime/connection";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
 import {
+  AuthStandardClientScopes,
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
   ProjectId,
@@ -56,7 +57,8 @@ import {
   type FakeDriver,
   type FakeThread,
 } from "../../../test/fakeEnvironment";
-import { act, render } from "../../../test/render";
+import { act, fakeTimers, render } from "../../../test/render";
+import { COMPOSER_TYPING_IDLE_MS } from "../chat/composerTypingGuard";
 import { pluginPageLink } from "./pluginPageNavigation";
 
 vi.mock(
@@ -193,11 +195,12 @@ async function installWorkspace(
 ) {
   const results: WorkspaceActionResult[] = [];
   let retained: (() => Promise<WorkspaceActionResult>) | undefined;
-  function Panel({ actions }: WorkspacePanelProps) {
+  function Panel({ actions, operatorPresence }: WorkspacePanelProps) {
     return resources.map((resource) => (
       <button
         key={`${resource.environmentId}:${resource.threadId}:${resource.kind}`}
         type="button"
+        data-presence={operatorPresence}
         disabled={actions.canOpenResource?.(resource) === false}
         onClick={() => void actions.openResource(resource)}
       >
@@ -484,6 +487,108 @@ it.each([
   );
   if (change === "foreign-environment") expect(reads).toBe(0);
   expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
+});
+
+it("exposes recent input only while this thread owns focus in the visible window", async () => {
+  await using _viewport = await desktopViewport();
+  const root = threadWithHistory("presence-root", 1);
+  using _workspace = await installWorkspace(
+    [{ kind: "activity", threadId: root.id, environmentId: ENVIRONMENT_ID, itemId: "example" }],
+    "1",
+  );
+  using _environment = installFakeEnvironment([root], { featurePlugins: [advertisedPlugin] });
+  const router = await workspaceRouter(root);
+  await using screen = await renderAppRoot(router);
+  await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
+  await act(() => openWorkspace(root));
+  const panel = screen.getByRole("button", { name: `Open ${root.id}` });
+  await expect.element(panel).toBeVisible();
+  const editor = screen.getByRole("textbox", { name: `Message ${root.title}` });
+  await editor.click();
+  await expect.element(panel).toHaveAttribute("data-presence", "focused");
+  await userEvent.keyboard("a");
+  await expect.element(panel).toHaveAttribute("data-presence", "composing");
+
+  const other = document.createElement("form");
+  other.dataset.chatComposerForm = "true";
+  const input = document.createElement("input");
+  input.dataset.testid = "composer-editor";
+  other.append(input);
+  document.body.append(other);
+  using _other = { [Symbol.dispose]: () => other.remove() };
+  for (const [threadKey, projectId] of [
+    [scopedThreadKey(scopeThreadRef(ENVIRONMENT_ID, root.id)), otherProject],
+    [`${ENVIRONMENT_ID}:other-thread`, PROJECT_ID],
+    [`other-environment:${root.id}`, PROJECT_ID],
+  ] as const) {
+    other.dataset.chatThreadKey = threadKey;
+    other.dataset.chatProjectId = projectId;
+    await act(() => input.focus());
+    await userEvent.keyboard("x");
+    await expect.element(panel).not.toHaveAttribute("data-presence");
+    await editor.click();
+    await expect.element(panel).toHaveAttribute("data-presence", "focused");
+  }
+
+  using _timers = fakeTimers();
+  const insert = () => act(() => document.execCommand("insertText", false, "a"));
+  await insert();
+  expect(panel.element().getAttribute("data-presence")).toBe("composing");
+  await act(() => vi.advanceTimersByTime(COMPOSER_TYPING_IDLE_MS - 1));
+  await insert();
+  await act(() => vi.advanceTimersByTime(1));
+  expect(panel.element().getAttribute("data-presence")).toBe("composing");
+  await act(() => vi.advanceTimersByTime(COMPOSER_TYPING_IDLE_MS));
+  expect(panel.element().getAttribute("data-presence")).toBe("focused");
+
+  await insert();
+  using visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("hidden");
+  await act(() => document.dispatchEvent(new Event("visibilitychange")));
+  expect(panel.element().hasAttribute("data-presence")).toBe(false);
+  visibility.mockReturnValue("visible");
+  await act(() => document.dispatchEvent(new Event("visibilitychange")));
+  expect(panel.element().getAttribute("data-presence")).toBe("focused");
+
+  await insert();
+  using focus = vi.spyOn(document, "hasFocus").mockReturnValue(false);
+  await act(() => window.dispatchEvent(new Event("blur")));
+  expect(panel.element().hasAttribute("data-presence")).toBe(false);
+  focus.mockReturnValue(true);
+  await act(() => window.dispatchEvent(new Event("focus")));
+  expect(panel.element().getAttribute("data-presence")).toBe("focused");
+});
+
+it("withdraws operator presence when workspace permissions are revoked", async () => {
+  await using _viewport = await desktopViewport();
+  const root = threadWithHistory("presence-forbidden", 1);
+  using _workspace = await installWorkspace(
+    [{ kind: "activity", threadId: root.id, environmentId: ENVIRONMENT_ID, itemId: "example" }],
+    "1",
+  );
+  let allowed = true;
+  using _environment = installFakeEnvironment([root], {
+    featurePlugins: [advertisedPlugin],
+    sessionScopes: () => (allowed ? AuthStandardClientScopes : []),
+  });
+  const router = await workspaceRouter(root);
+  await using screen = await renderAppRoot(router);
+  await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
+  await act(() => openWorkspace(root));
+  const panel = screen.getByRole("button", { name: `Open ${root.id}` });
+  await expect.element(panel).toBeVisible();
+  const column = document.querySelector<HTMLElement>('[data-workspace-area="conversation"]')!;
+  await act(() => column.focus());
+  await expect.element(panel).toHaveAttribute("data-presence", "focused");
+  using _restore = {
+    [Symbol.dispose]() {
+      allowed = true;
+      appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
+    },
+  };
+  allowed = false;
+  await act(() => appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID)));
+  await expect.element(panel).not.toHaveAttribute("data-presence");
+  expect(document.activeElement).toBe(column);
 });
 
 it("loads unlisted sibling and deep project requests into the host chat", async () => {

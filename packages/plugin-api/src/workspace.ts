@@ -80,6 +80,8 @@ export interface WorkspaceLabels {
 }
 
 export interface WorkspacePanelProps {
+  /** Local focus in this thread. Composing means recent editor input. Absent when inactive or unavailable. */
+  readonly operatorPresence?: "focused" | "composing";
   readonly scope: ActivityScope;
   readonly activity: ActivityController;
   readonly parts: {

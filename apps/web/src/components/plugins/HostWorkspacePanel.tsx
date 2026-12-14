@@ -59,6 +59,7 @@ import { revealThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
+import { useOperatorPresence } from "./useOperatorPresence";
 import { WorkspaceResourceView } from "./WorkspaceResourceView";
 import { WorkspaceHostContext } from "./workspaceHostContext";
 import { createWorkspaceObservationOwner } from "./workspaceObservations";
@@ -129,9 +130,18 @@ function WorkspacePanelInstance(props: {
   const scope = props.scope;
   const { environmentId } = props.threadRef;
   const projectEvidence = readProjectWorkerExecutionEvidence(props.entry.instanceId);
-  const projectGeneration = useAtomValue(
-    serverEnvironment.configValueAtom(projectEvidence === undefined ? null : environmentId),
+  const featureGeneration = useAtomValue(
+    serverEnvironment.configValueAtom(environmentId),
     (config) => workspaceRuntimeRequestGeneration(config, scope, props.entry),
+  );
+  const projectGeneration = projectEvidence === undefined ? null : featureGeneration;
+  const operatorPresence = useOperatorPresence(
+    view,
+    props.threadRef,
+    props.projectId,
+    connection !== null && canReadScreens && canOperate && activity.actors.length > 0
+      ? featureGeneration
+      : null,
   );
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- mounts the external controller and capture owner for this scope, connection generation and plugin registration
   useLayoutEffect(() => {
@@ -549,6 +559,7 @@ function WorkspacePanelInstance(props: {
     }
   });
   const panelProps: WorkspacePanelProps = {
+    ...(operatorPresence && { operatorPresence }),
     scope,
     activity: owner.controller,
     parts: { ResourceView: WorkspaceResourceView, ActionButton: WorkspaceActionButton },
