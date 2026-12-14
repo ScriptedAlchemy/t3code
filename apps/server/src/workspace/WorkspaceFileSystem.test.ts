@@ -1,8 +1,9 @@
 // @effect-diagnostics nodeBuiltinImport:off - FileSystem cannot create a FIFO, and reads spy on native realpath.
+import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 
 import * as NodePath from "@effect/platform-node/NodePath";
-import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as PlatformCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it, describe, expect } from "@effect/vitest";
 import * as Effect from "effect/Effect";
@@ -55,7 +56,7 @@ const layerTest = Layer.empty.pipe(
       prefix: "t3-workspace-files-test-",
     }),
   ),
-  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  Layer.provideMerge(Layer.mergeAll(NodeServices.layer, PlatformCrypto.layer)),
 );
 
 const makeTempDir = Effect.gen(function* () {
@@ -166,6 +167,16 @@ it.layer(layerTest, { excludeTestServices: true })("WorkspaceFileSystemLive", (i
         const bomContents = "\uFEFFexport const answer = 42;\n";
         yield* writeTextFile(cwd, "bom.ts", bomContents);
         const bomRead = yield* workspaceFileSystem.readFile({ cwd, relativePath: "bom.ts" });
+        const identity = yield* workspaceFileSystem.readFile({
+          cwd,
+          relativePath: "bom.ts",
+          includeSourceIdentity: true,
+        });
+        const realRoot = yield* Effect.promise(() => NodeFSP.realpath(cwd));
+        expect(identity.sourceIdentity).toEqual({
+          checkoutDigest: NodeCrypto.createHash("sha256").update(realRoot).digest("hex"),
+          sha256: NodeCrypto.createHash("sha256").update(bomContents).digest("hex"),
+        });
         yield* workspaceFileSystem.writeFile({
           cwd,
           relativePath: "bom.ts",

@@ -81,9 +81,10 @@ function ObservedResource({
           </parts.ActionButton>
           <parts.ActionButton
             disabled={actions.canOpenResource?.(resource) === false}
-            onClick={() => {
+            onClick={async () => {
               onUserInteraction();
-              const result = actions.openResource(resource);
+              const action = actions.openResource(resource);
+              const result = action.status === "pending" ? await action.result : action;
               if (result.status !== "completed") {
                 setFeedback({ observationId: observation?.id ?? null, status: "open-unavailable" });
               }

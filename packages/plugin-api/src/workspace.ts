@@ -16,6 +16,23 @@ import type {
 } from "./activity.ts";
 import type { ComposerUiRegistry, RegisteredWorkspacePanel } from "./uiRegistry.ts";
 
+export interface WorkspaceSourceLocation extends ActivityScope {
+  readonly kind: "workspace";
+  /** SHA-256 of the canonical checkout root, as returned by readCheckoutIdentity. */
+  readonly checkoutDigest: string;
+  readonly path: string;
+  readonly line?: number;
+  readonly sha256?: string;
+}
+
+export type WorkspaceSourceResult =
+  | WorkspaceActionResult
+  | { readonly status: "refused"; readonly reason: "source-changed" };
+
+export type OpenWorkspaceSource = (
+  source: WorkspaceSourceLocation,
+) => Promise<WorkspaceSourceResult>;
+
 export type WorkspaceActionResult =
   | { readonly status: "completed" }
   | {
@@ -91,7 +108,12 @@ export interface WorkspacePanelProps {
   readonly actions: {
     readonly attachObservation: (observation: WorkspaceObservation) => WorkspaceActionResult;
     readonly canOpenResource?: (resource: WorkspaceResource) => boolean;
-    readonly openResource: (resource: WorkspaceResource) => WorkspaceActionResult;
+    readonly openSource?: OpenWorkspaceSource;
+    readonly openResource: (
+      resource: WorkspaceResource,
+    ) =>
+      | WorkspaceActionResult
+      | { readonly status: "pending"; readonly result: Promise<WorkspaceSourceResult> };
   };
   readonly labels: WorkspaceLabels;
 }
@@ -109,6 +131,7 @@ export function scopeWorkspacePanelProps(
       .workspacePanels.some(
         (candidate) => candidate.id === entry.id && candidate.instanceId === entry.instanceId,
       );
+  const openSource = props.actions.openSource;
   let source = props.activity.getSnapshot();
   let enabled = current();
   const unavailable = (value: ActivitySnapshot): ActivitySnapshot =>
@@ -146,6 +169,10 @@ export function scopeWorkspacePanelProps(
         current() ? props.actions.attachObservation(observation) : inactive,
       canOpenResource: (resource: WorkspaceResource) =>
         current() && (props.actions.canOpenResource?.(resource) ?? true),
+      ...(openSource && {
+        openSource: (location: WorkspaceSourceLocation) =>
+          current() ? openSource(location) : Promise.resolve(inactive),
+      }),
       openResource: (resource: WorkspaceResource) =>
         current() ? props.actions.openResource(resource) : inactive,
     }),

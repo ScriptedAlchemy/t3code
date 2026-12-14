@@ -1,6 +1,7 @@
 import { m } from "../i18n/messages";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { useGT, useMessages, plural, part as gtPart } from "gt-react";
+import { WorkspaceSourceDialog } from "./plugins/WorkspaceSourceDialog";
 import { ChildThreadApprovals } from "./chat/ChildThreadApprovals";
 import {
   draftRuntimeModeLimitsInstance,
@@ -3958,6 +3959,14 @@ export default function ChatView(props: ChatViewProps) {
       {embedded ? null : (
         <DeviceSetupDialogHost threadKey={activeThreadKey} threadRef={activeThreadRef} />
       )}
+      {isServerThread && activeThreadRef && activeProject && activeWorkspaceRoot ? (
+        <WorkspaceSourceDialog
+          threadRef={activeThreadRef}
+          projectId={activeProject.id}
+          cwd={activeWorkspaceRoot}
+          parentId={parentPanel?.hostRef.threadId}
+        />
+      ) : null}
       {rightPanelControlsAtRoot && !embedded ? panelLayoutControls : null}
       <div
         className={cn(

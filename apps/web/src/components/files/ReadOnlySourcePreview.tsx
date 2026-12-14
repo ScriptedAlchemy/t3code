@@ -15,7 +15,11 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
 
-import { FILE_LINK_REVEAL_UNSAFE_CSS, isScopedSelectAllEvent } from "./fileSurfaceChrome";
+import {
+  FILE_LINK_REVEAL_ATTRIBUTE,
+  FILE_LINK_REVEAL_UNSAFE_CSS,
+  isScopedSelectAllEvent,
+} from "./fileSurfaceChrome";
 import { SourceSelection } from "./sourceSelection";
 import { HostViewSurface } from "../plugins/HostViewSurface";
 import type { UiViewScope } from "@t3tools/plugin-api/ui";
@@ -53,6 +57,7 @@ interface ReadOnlySourcePreviewProps {
   readonly cacheKey?: string;
   readonly onPostRender?: FileOptions<unknown, undefined>["onPostRender"];
   readonly onSelectionChange?: ((text: string | null) => void) | undefined;
+  readonly onReveal?: (visible: boolean) => void;
   readonly initialLine?: number | undefined;
   /** A preview's own wrap toggle; omitted follows the word wrap setting. */
   readonly wordWrap?: boolean;
@@ -153,7 +158,12 @@ function HostSourcePreview(props: ReadOnlySourcePreviewProps) {
     phase: PostRenderPhase,
   ) => {
     if (phase !== "unmount" && node.shadowRoot) selection.render(node.shadowRoot, text);
-    const line = props.initialLine;
+    const { initialLine: line, onReveal } = props;
+    if (onReveal && line !== undefined && phase !== "unmount") {
+      node.shadowRoot
+        ?.querySelector(`[data-line="${line}"]`)
+        ?.setAttribute(FILE_LINK_REVEAL_ATTRIBUTE, "");
+    }
     if (
       phase !== "unmount" &&
       line !== undefined &&
@@ -163,7 +173,19 @@ function HostSourcePreview(props: ReadOnlySourcePreviewProps) {
       instance instanceof VirtualizedFile
     ) {
       revealedLine.current = line;
-      instance.scrollToLine(line, "center", () => undefined);
+      if (!onReveal) instance.scrollToLine(line, "center", () => undefined);
+      else
+        node.ownerDocument.defaultView?.requestAnimationFrame(() => {
+          if (!node.isConnected) return;
+          instance.scrollToLine(line, "center", (result) => {
+            const row = node.shadowRoot?.querySelector(`[data-line="${line}"]`);
+            if (result !== "settled" || !row?.isConnected) return onReveal(false);
+            row.setAttribute(FILE_LINK_REVEAL_ATTRIBUTE, "");
+            onReveal(true);
+          });
+        });
+    } else if (phase !== "unmount" && line === undefined && node.isConnected) {
+      onReveal?.(true);
     }
     if (onPostRender && "file" in instance) return onPostRender(node, instance, phase);
   };

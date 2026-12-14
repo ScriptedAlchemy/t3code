@@ -60,6 +60,7 @@ import { buildThreadRouteParams } from "~/threadRoutes";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
 import { useOperatorPresence } from "./useOperatorPresence";
+import { createWorkspaceSourceAction } from "./workspaceSource";
 import { WorkspaceResourceView } from "./WorkspaceResourceView";
 import { WorkspaceHostContext } from "./workspaceHostContext";
 import { createWorkspaceObservationOwner } from "./workspaceObservations";
@@ -162,10 +163,12 @@ function WorkspacePanelInstance(props: {
     if (resource.environmentId !== scope.environmentId) return false;
     return activityState.sourceThreadIds.includes(resource.threadId);
   };
+  const registry = getUiComposition();
   const hostIsCurrent = () =>
     connection !== null &&
     readPreparedConnection(environmentId) === connection &&
-    getUiComposition()
+    getUiComposition() === registry &&
+    registry
       .getSnapshot()
       .workspacePanels.some((panel) => panel.instanceId === props.entry.instanceId);
   const isCurrent = () => captures.isActive() && hostIsCurrent();
@@ -207,6 +210,23 @@ function WorkspacePanelInstance(props: {
       root.deletedAt === null
     );
   };
+  const sourceActions = createWorkspaceSourceAction({
+    environmentId,
+    projectId: props.projectId,
+    entry: props.entry,
+    hostIsCurrent,
+    originIsCurrent: captures.isActive,
+    allowed: (target) => projectRootIsLive() && activitySources().includes(target.threadId),
+    navigation: () => navigation,
+    parent: props.threadRef,
+    view,
+    reveal: (target) => {
+      if (target.threadId === props.threadRef.threadId) return;
+      const panels = useRightPanelStore.getState();
+      const origin = selectActiveRightPanelSurface(panels.byThreadKey, props.threadRef);
+      panels.openThread(props.threadRef, target.threadId, origin?.id);
+    },
+  });
   const revealRequest = (
     target: ScopedThreadRef,
     request: NonNullable<ReturnType<typeof resolveWorkspaceRuntimeRequest>>,
@@ -423,7 +443,12 @@ function WorkspacePanelInstance(props: {
     if (!connection || !resourceAllowed(resource)) return false;
     switch (resource.kind) {
       case "file":
-        return canReadFiles;
+        return (
+          canReadFiles &&
+          canReadScreens &&
+          isCurrent() &&
+          activitySources().includes(resource.threadId)
+        );
       case "preview":
         return (
           canControlPreview &&
@@ -476,94 +501,104 @@ function WorkspacePanelInstance(props: {
         return false;
     }
   };
-  const openResource = useStableCallback((resource: WorkspaceResource): WorkspaceActionResult => {
-    if (!isCurrent()) return { status: "refused", reason: "inactive" };
-    if (resource.kind === "runtime-request") return openRuntimeRequest(resource);
-    if (!resourceAllowed(resource)) return { status: "refused", reason: "scope-mismatch" };
-    if (!canOpenResource(resource)) return { status: "refused", reason: "unavailable" };
-    const panels = useRightPanelStore.getState();
-    const sourceRef = scopeThreadRef(
-      resource.environmentId as EnvironmentId,
-      resource.threadId as ThreadId,
-    );
-    const sourceStatus = appAtomRegistry.get(environmentThreadDetails.statusAtom(sourceRef));
-    if (sourceStatus === "deleted") return { status: "refused", reason: "unavailable" };
-    // Ordinary file/browser tabs resolve their workspace from the owning ChatView.
-    if (
-      resource.threadId !== scope.threadId &&
-      resource.kind !== "thread" &&
-      resource.kind !== "url" &&
-      resource.kind !== "pull-request"
-    ) {
-      panels.openThread(props.threadRef, sourceRef.threadId);
-      return { status: "completed" };
-    }
-    switch (resource.kind) {
-      case "file":
-        if (!readEnvironmentScope(sourceRef.environmentId, AuthFilesystemReadScope))
-          return { status: "refused", reason: "permission-denied" };
-        panels.openFile(sourceRef, resource.path, resource.line);
-        return { status: "completed" };
-      case "preview": {
-        if (!readEnvironmentScope(sourceRef.environmentId, AuthPreviewOperateScope))
-          return { status: "refused", reason: "permission-denied" };
-        if (!readThreadPreviewState(sourceRef).sessions[resource.tabId])
-          return { status: "refused", reason: "unavailable" };
-        panels.openBrowser(sourceRef, resource.tabId);
+  const openResource = useStableCallback(
+    (resource: WorkspaceResource): ReturnType<WorkspacePanelProps["actions"]["openResource"]> => {
+      if (!isCurrent()) return { status: "refused", reason: "inactive" };
+      if (resource.kind === "runtime-request") return openRuntimeRequest(resource);
+      if (!resourceAllowed(resource)) return { status: "refused", reason: "scope-mismatch" };
+      if (!canOpenResource(resource)) return { status: "refused", reason: "unavailable" };
+      const panels = useRightPanelStore.getState();
+      const sourceRef = scopeThreadRef(
+        resource.environmentId as EnvironmentId,
+        resource.threadId as ThreadId,
+      );
+      const sourceStatus = appAtomRegistry.get(environmentThreadDetails.statusAtom(sourceRef));
+      if (sourceStatus === "deleted") return { status: "refused", reason: "unavailable" };
+      if (resource.kind === "file" && resource.threadId !== scope.threadId) {
+        const result = sourceActions.openActivityFile(resource);
+        return { status: "pending", result };
+      }
+      if (
+        resource.threadId !== scope.threadId &&
+        resource.kind !== "thread" &&
+        resource.kind !== "url" &&
+        resource.kind !== "pull-request"
+      ) {
+        panels.openThread(props.threadRef, sourceRef.threadId);
         return { status: "completed" };
       }
-      case "device": {
-        if (!readEnvironmentScope(sourceRef.environmentId, AuthOrchestrationOperateScope))
-          return { status: "refused", reason: "permission-denied" };
-        const state = AsyncResult.getOrElse(
-          appAtomRegistry.get(
-            deviceEnvironment.state({ environmentId: sourceRef.environmentId, input: {} }),
-          ),
-          () => null,
-        );
-        if (
-          !state?.sessions.some(
-            (session) =>
-              session.threadId === sourceRef.threadId &&
-              session.hostId === resource.hostId &&
-              session.deviceId === resource.deviceId,
+      switch (resource.kind) {
+        case "file":
+          if (!readEnvironmentScope(sourceRef.environmentId, AuthFilesystemReadScope))
+            return { status: "refused", reason: "permission-denied" };
+          panels.openFile(sourceRef, resource.path, resource.line);
+          return { status: "completed" };
+        case "preview": {
+          if (!readEnvironmentScope(sourceRef.environmentId, AuthPreviewOperateScope))
+            return { status: "refused", reason: "permission-denied" };
+          if (!readThreadPreviewState(sourceRef).sessions[resource.tabId])
+            return { status: "refused", reason: "unavailable" };
+          panels.openBrowser(sourceRef, resource.tabId);
+          return { status: "completed" };
+        }
+        case "device": {
+          if (!readEnvironmentScope(sourceRef.environmentId, AuthOrchestrationOperateScope))
+            return { status: "refused", reason: "permission-denied" };
+          const state = AsyncResult.getOrElse(
+            appAtomRegistry.get(
+              deviceEnvironment.state({ environmentId: sourceRef.environmentId, input: {} }),
+            ),
+            () => null,
+          );
+          if (
+            !state?.sessions.some(
+              (session) =>
+                session.threadId === sourceRef.threadId &&
+                session.hostId === resource.hostId &&
+                session.deviceId === resource.deviceId,
+            )
           )
-        )
+            return { status: "refused", reason: "unavailable" };
+          panels.openDevice(sourceRef, resource);
+          return { status: "completed" };
+        }
+        case "thread":
+          if (!resourceAllowed({ ...resource, threadId: resource.targetThreadId }))
+            return { status: "refused", reason: "scope-mismatch" };
+          panels.openThread(props.threadRef, resource.targetThreadId as ThreadId);
+          return { status: "completed" };
+        case "pull-request":
+          if (
+            appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(sourceRef))?.projection
+              .thread.projectId !== resource.projectId
+          )
+            return { status: "refused", reason: "scope-mismatch" };
+          panels.openPullRequest(props.threadRef, resource);
+          return { status: "completed" };
+        case "url":
+          if (!isWebUrl(resource.url)) return { status: "refused", reason: "unavailable" };
+          void ensureLocalApi()
+            .shell.openExternal(resource.url)
+            .catch(() => undefined);
+          return { status: "completed" };
+        case "diff":
+        case "command":
+        case "activity":
           return { status: "refused", reason: "unavailable" };
-        panels.openDevice(sourceRef, resource);
-        return { status: "completed" };
       }
-      case "thread":
-        if (!resourceAllowed({ ...resource, threadId: resource.targetThreadId }))
-          return { status: "refused", reason: "scope-mismatch" };
-        panels.openThread(props.threadRef, resource.targetThreadId as ThreadId);
-        return { status: "completed" };
-      case "pull-request":
-        if (
-          appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(sourceRef))?.projection
-            .thread.projectId !== resource.projectId
-        )
-          return { status: "refused", reason: "scope-mismatch" };
-        panels.openPullRequest(props.threadRef, resource);
-        return { status: "completed" };
-      case "url":
-        if (!isWebUrl(resource.url)) return { status: "refused", reason: "unavailable" };
-        void ensureLocalApi()
-          .shell.openExternal(resource.url)
-          .catch(() => undefined);
-        return { status: "completed" };
-      case "diff":
-      case "command":
-      case "activity":
-        return { status: "refused", reason: "unavailable" };
-    }
-  });
+    },
+  );
   const panelProps: WorkspacePanelProps = {
     ...(operatorPresence && { operatorPresence }),
     scope,
     activity: owner.controller,
     parts: { ResourceView: WorkspaceResourceView, ActionButton: WorkspaceActionButton },
-    actions: { attachObservation, openResource, canOpenResource },
+    actions: {
+      attachObservation,
+      openResource,
+      canOpenResource,
+      openSource: sourceActions.openSource,
+    },
     labels: {
       agents: gt`Agents`,
       activity: gt`Activity`,

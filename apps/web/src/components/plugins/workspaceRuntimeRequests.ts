@@ -28,7 +28,7 @@ export type RuntimeRequestResource = Extract<WorkspaceResource, { kind: "runtime
 
 export function workspaceRuntimeRequestGeneration(
   config: ServerConfig | null,
-  scope: ActivityScope,
+  scope: Pick<ActivityScope, "environmentId">,
   panel: Pick<RegisteredWorkspacePanel, "pluginId" | "releaseId">,
 ) {
   if (config?.environment.environmentId !== scope.environmentId) return null;
