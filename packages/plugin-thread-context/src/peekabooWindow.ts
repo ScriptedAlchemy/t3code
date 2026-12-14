@@ -22,11 +22,8 @@ export async function capturePeekabooWindow(
   snapshot = false,
 ) {
   if (
-    !executable ||
     !NodePath.isAbsolute(executable) ||
-    !pid ||
     !/^[1-9][0-9]{0,9}$/.test(pid) ||
-    !windowId ||
     !/^[1-9][0-9]{0,9}$/.test(windowId)
   ) {
     throw new Error(
