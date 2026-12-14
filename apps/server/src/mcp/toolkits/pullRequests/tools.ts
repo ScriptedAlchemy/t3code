@@ -712,18 +712,19 @@ const UpdateNames = Schema.Array(TrimmedNonEmptyString).check(
 );
 
 const CreatePullRequestTool = Tool.make("pull_request_create", {
-  description:
-    "Push this thread's branch, or `head` when you work in another worktree, then open its PR and link it, or return its open PR.",
+  description: "Push current branch or `head` (other worktree). Open and link PR or reuse it.",
   parameters: Schema.Struct({
     environmentId: OrchestratorMcpEnvironmentTarget,
+    workspaceFolder: Schema.optional(TrimmedNonEmptyString).annotate({
+      description: "Exact Git folder name or absolute path.",
+    }),
     head: Schema.optional(TrimmedNonEmptyString),
     title: TrimmedNonEmptyString,
     body: Schema.String,
     base: Schema.optional(TrimmedNonEmptyString),
     draft: Schema.optional(Schema.Boolean),
     private: Schema.optional(Schema.Boolean).annotate({
-      description:
-        "Visible to writers only; the branch never reaches origin. Fails on a host without private PRs.",
+      description: "Writers only. No origin push. Needs host support.",
     }),
     labels: Schema.optional(UpdateNames),
   }),
