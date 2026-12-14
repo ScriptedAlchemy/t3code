@@ -14,6 +14,10 @@ function v2PreviewId(history: ReadonlyArray<MigrationRow>): number | "invalid" |
     (row) => row.name === "OrchestrationV2" && (row.id === 53 || row.id === 54),
   );
   if (!legacy) return undefined;
+  if (legacy.id === 54) {
+    const firstPreviewMigration = later.find((row) => row.id === 53);
+    if (firstPreviewMigration?.name !== "PullRequestFilesViewed") return "invalid";
+  }
   const valid = later.every(
     (row) =>
       row === legacy ||
