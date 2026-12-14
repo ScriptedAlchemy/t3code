@@ -19854,7 +19854,7 @@ const makeOrchestrator = Effect.fn("orchestrationV2.Orchestrator.layer")(functio
       });
       const isCurrent = prepared.type === "refused" ? prepared.isCurrent : prepared.plan.isCurrent;
 
-      // This slice admits only the same ordinary thread. Subagent follow-ups need the parent's
+      // Only the same ordinary thread is admitted. Subagent follow-ups need the parent's
       // delegated-task lifecycle and are refused above, before invoking plugin code.
       return yield* messageIntake.withLock(
         threadId,
