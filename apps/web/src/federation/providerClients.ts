@@ -23,12 +23,11 @@ export function providerBrowserEntry(entry: string, pageHref: string): string {
   return resolveHostRemoteEntry(entry, pageHref);
 }
 
-const loadRemoteProvider: RemoteLoader = async (release, _index) => {
-  return loadHostRemote({
+const loadRemoteProvider: RemoteLoader = (release) =>
+  loadHostRemote({
     entry: release.artifacts.web.entry,
     expose: release.artifacts.web.expose,
   });
-};
 
 async function loadProviderClients(
   release: ProviderPluginRelease,
