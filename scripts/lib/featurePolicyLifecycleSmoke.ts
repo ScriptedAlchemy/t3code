@@ -311,7 +311,7 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
     NodeAssert.equal(projectId, options.state.projectId);
   }
 
-  const outcome = yield* Effect.tryPromise({
+  return yield* Effect.tryPromise({
     try: async () => {
       const { page } = options;
       const editor = page.getByTestId("composer-editor");
@@ -744,7 +744,6 @@ const checkLifecycle = Effect.fn("FeaturePolicyLifecycleSmoke.check")(function* 
       }).pipe(Effect.ignoreCause),
     ),
   );
-  return outcome;
 });
 
 export const runFeaturePolicyLifecycleSmoke = (options: LifecyclePhaseOptions) =>
