@@ -772,6 +772,65 @@ describe("source control tools", () => {
     }),
   );
 
+  it.effect("reads and edits a named PR in a remote-less workspace by its visible link", () =>
+    Effect.gen(function* () {
+      const asked: Array<PullRequestRef> = [];
+      const harness = yield* makeHarness({
+        project: makeProject(null),
+        thread: makeThread([
+          makeLink(43, { repository: "other/api", url: "https://github.com/other/api/pull/43" }),
+          makeLink(43, { source: "created" }),
+        ]),
+        pullRequests: {
+          detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
+          activity: () => Effect.succeed(activity),
+          update: (ref) => Effect.sync(() => void asked.push(ref)),
+        },
+      });
+      const input = { repository: "T3Tools/T3Code", number: 43 };
+      const target = { host: "github.com", repository: "t3tools/t3code", number: 43 };
+      expect(yield* harness.call("pull_request_read", input)).toMatchObject(target);
+      yield* harness.call("pull_request_update", { ...input, title: "New title" });
+      expect(asked).toMatchObject([target, { ...target, title: "New title" }]);
+    }),
+  );
+
+  it.effect("never guesses between hosts, across PR numbers, or from hidden links", () =>
+    Effect.gen(function* () {
+      const harness = yield* makeHarness({
+        project: makeProject(null),
+        thread: makeThread([
+          makeLink(43),
+          makeLink(43, {
+            host: "gitlab.com",
+            url: "https://gitlab.com/t3tools/t3code/-/merge_requests/43",
+          }),
+          makeLink(44, { source: "stack-dismissed" }),
+          makeLink(46, { url: "https://github.com/other/repo/pull/46" }),
+        ]),
+        pullRequests: { update: () => Effect.die("must not edit") },
+      });
+      const mismatch = yield* Effect.flip(
+        harness.call("pull_request_update", {
+          number: 46,
+          repository: "t3tools/t3code",
+          title: "New title",
+        }),
+      );
+      expect(mismatch.message).toContain("does not match");
+      for (const number of [43, 44, 45]) {
+        const error = yield* Effect.flip(
+          harness.call("pull_request_update", {
+            number,
+            repository: "t3tools/t3code",
+            title: "New title",
+          }),
+        );
+        expect(error.message).toContain(number === 43 ? "several hosts" : "Link the PR");
+      }
+    }),
+  );
+
   it.effect("reads an Azure DevOps PR by number at its organization and project", () =>
     Effect.gen(function* () {
       const asked: Array<PullRequestRef> = [];

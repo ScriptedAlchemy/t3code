@@ -709,7 +709,41 @@ const make = Effect.gen(function* () {
           ? null
           : { number: branchPullRequest.number, repository: branchPullRequest.repository };
     if (named === null) return yield* new PullRequestBranchHasNoneError();
-    const target = yield* resolveTarget(named, project);
+    const target = yield* resolveTarget(named, project).pipe(
+      Effect.catchTags({
+        PullRequestHostRequiredError: Effect.fnUntraced(function* () {
+          // A folder collection has no default forge. Only an explicitly named PR
+          // can borrow a host from the visible links in this thread.
+          if (input.repository === undefined || input.number === undefined) {
+            return yield* new PullRequestForgeError({
+              detail: "Pass the linked PR's repository and number in a multi-repository workspace.",
+            });
+          }
+          const repository = input.repository.toLowerCase();
+          const matches = visibleThreadPullRequests(threadPullRequestsOf(thread)).filter(
+            (link) => link.number === input.number && link.repository.toLowerCase() === repository,
+          );
+          const link = matches[0];
+          if (!link) {
+            return yield* new PullRequestForgeError({
+              detail: "Link the PR by URL first, then pass its repository and number.",
+            });
+          }
+          if (matches.some((other) => !threadPullRequestKeysEqual(link, other))) {
+            return yield* new PullRequestForgeError({
+              detail: "This repository and PR number match several hosts in this thread.",
+            });
+          }
+          const resolved = yield* resolveTarget({ ...named, url: link.url }, project);
+          if (!threadPullRequestKeysEqual(resolved, link)) {
+            return yield* new PullRequestForgeError({
+              detail: "The linked URL does not match the requested PR.",
+            });
+          }
+          return resolved;
+        }),
+      }),
+    );
     const ref: PullRequestRef = {
       projectId: project.id,
       host: target.host,
