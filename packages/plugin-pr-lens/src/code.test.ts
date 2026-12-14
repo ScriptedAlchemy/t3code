@@ -8,6 +8,7 @@ import {
   decodeCodeResult,
   findCodeProvider,
   readCode,
+  readSelectedCode,
   type CodeClient,
   type CodeFeatureContext,
   type CodeNode,
@@ -122,12 +123,12 @@ function result(operation: CodeResult["operation"] = "callers"): CodeResult {
   };
 }
 
-function client(reply: () => unknown | Promise<unknown>): CodeClient {
+function client(reply: (input: unknown) => unknown | Promise<unknown>): CodeClient {
   return {
     availability: () => ({ available: true }),
-    invoke: async (_identity, definition) => ({
+    invoke: async (_identity, definition, input) => ({
       ok: true,
-      value: decodeOutput(definition.output, await reply()),
+      value: decodeOutput(definition.output, await reply(input)),
     }),
   };
 }
@@ -353,4 +354,96 @@ it("requires matching source bytes before jumping to an exact PR line even at th
   ).toBeUndefined();
   expect(codeRevision(graph, "b".repeat(40))).toBe("different-commit");
   expect(codeRevision(graph, null)).toBe("unknown");
+});
+
+it("applies review line ranges only to matching workspace bytes, including same-HEAD dirty edits", async () => {
+  const path = "src/change.ts";
+  const reviewed = "export function changed() { return 2; }\n";
+  const dirty = "export function unrelated() {}\n" + reviewed;
+  async function digest(text: string) {
+    const bytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+    return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
+  }
+  const reviewedDigest = await digest(reviewed);
+  const dirtyDigest = await digest(dirty);
+  const changed = { ...node("changed"), path, endLine: 1 };
+  const unrelated = { ...node("unrelated"), path, endLine: 1 };
+
+  async function read(initiallyDirty: boolean, changesDuringAffected = false) {
+    const initial: CodeResult = {
+      ...result("symbols"),
+      nodes: initiallyDirty ? [unrelated, { ...changed, startLine: 2, endLine: 2 }] : [changed],
+      edges: [],
+      files: [{ path }],
+      selection: { state: "not-required", candidates: [] },
+      sourceDigests: [
+        { path, digest: initiallyDirty ? dirtyDigest : reviewedDigest, verified: true },
+      ],
+    };
+    expect(codeRevision(initial, commit)).toBe("same-commit");
+    let current = initial;
+    const requests: string[] = [];
+    const transport = client((input) => {
+      if (!input || typeof input !== "object" || !("operation" in input))
+        throw new Error("Expected a code query");
+      requests.push(String(input.operation));
+      if (input.operation === "affected") {
+        expect(input).toEqual({
+          operation: "affected",
+          filePath: path,
+          lineRanges: [{ start: 1, end: 1 }],
+          limit: 100,
+        });
+        current = {
+          ...initial,
+          operation: "affected",
+          nodes: changesDuringAffected ? [unrelated] : [changed],
+          index: { ...initial.index, generation: 2 },
+          sourceDigests: [
+            { path, digest: changesDuringAffected ? dirtyDigest : reviewedDigest, verified: true },
+          ],
+        };
+        return current;
+      }
+      return input.operation === "freshness"
+        ? { ...current, operation: "freshness", nodes: [], files: [], sourceDigests: [] }
+        : current;
+    });
+    const selected = await readSelectedCode(
+      transport,
+      provider(),
+      { operation: "symbols", filePath: path, limit: 100 },
+      {
+        signal: new AbortController().signal,
+        review: {
+          revision: commit,
+          lineRanges: [{ start: 1, end: 1 }],
+          readFile: async () => ({ status: "ok", revision: commit, text: reviewed }),
+        },
+      },
+    );
+    return { selected, requests };
+  }
+
+  const shifted = await read(true);
+  expect(shifted.requests).toEqual(["symbols", "freshness"]);
+  expect(shifted.selected.status).toBe("ready");
+  if (shifted.selected.status !== "ready") throw new Error("Expected the file-symbol fallback");
+  expect(shifted.selected.result.operation).toBe("symbols");
+  expect(shifted.selected.result.nodes.map((value) => value.name)).toEqual([
+    "unrelated",
+    "changed",
+  ]);
+
+  const matched = await read(false);
+  expect(matched.requests).toEqual(["symbols", "affected", "freshness"]);
+  expect(matched.selected.status).toBe("ready");
+  if (matched.selected.status !== "ready") throw new Error("Expected verified changed symbols");
+  expect(matched.selected.result.operation).toBe("affected");
+  expect(matched.selected.result.index.generation).toBe(2);
+  expect(matched.selected.result.nodes.map((value) => value.name)).toEqual(["changed"]);
+
+  const changedDuringRead = await read(false, true);
+  expect(changedDuringRead.requests).toEqual(["symbols", "affected"]);
+  expect(changedDuringRead.selected.status).toBe("stale");
 });

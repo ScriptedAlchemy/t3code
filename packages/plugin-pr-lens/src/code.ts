@@ -374,6 +374,67 @@ export async function readCode(
   }
 }
 
+export async function readSelectedCode(
+  client: CodeClient,
+  provider: CodeProvider,
+  query: CodeQuery,
+  options: {
+    readonly signal: AbortSignal;
+    readonly review?: {
+      readonly revision: string | null;
+      readonly lineRanges: NonNullable<Extract<CodeQuery, { operation: "affected" }>["lineRanges"]>;
+      readonly readFile: NonNullable<PullRequestCodeViewProps["readRevisionFile"]>;
+    };
+  },
+): Promise<CodeReadResult> {
+  const { signal, review } = options;
+  let selected = await readCode(client, provider, query, { signal });
+  if (selected.status !== "ready") return selected;
+  if (
+    query.operation === "symbols" &&
+    query.filePath &&
+    review?.revision &&
+    review.lineRanges.length > 0 &&
+    review.lineRanges.length <= 200
+  ) {
+    let reviewedDigest: string | undefined;
+    try {
+      const file = await review.readFile(query.filePath);
+      if (file.status === "ok" && file.revision.toLowerCase() === review.revision.toLowerCase())
+        reviewedDigest = await sourceDigest(file.text);
+    } catch {
+      // An unavailable review source leaves the live file-symbol view usable.
+    }
+    if (signal.aborted) return { status: "cancelled" };
+    if (reviewedDigest && hasVerifiedSource(selected.result, query.filePath, reviewedDigest)) {
+      const affected = await readCode(
+        client,
+        provider,
+        {
+          operation: "affected",
+          filePath: query.filePath,
+          lineRanges: review.lineRanges,
+          ...(query.limit !== undefined && { limit: query.limit }),
+        },
+        { signal },
+      );
+      if (affected.status !== "ready") return affected;
+      // The selector can rebuild a different sample. Its file bytes must still
+      // match the review before those revision-relative ranges are displayed.
+      if (!hasVerifiedSource(affected.result, query.filePath, reviewedDigest))
+        return { status: "stale" };
+      selected = affected;
+    }
+  }
+  const checked = await readCode(
+    client,
+    provider,
+    { operation: "freshness" },
+    { signal, baseline: selected },
+  );
+  return checked.status === "ready" ? selected : checked;
+}
+
 export function codeRevision(
   result: CodeResult,
   reviewRevision: string | null,
@@ -440,6 +501,19 @@ export function codeNeighborhood(
   };
 }
 
+function hasVerifiedSource(result: CodeResult, path: string, digest: string): boolean {
+  return result.sourceDigests.some(
+    (source) => source.path === path && source.verified && source.digest === digest,
+  );
+}
+
+async function sourceDigest(text: string): Promise<string | undefined> {
+  const subtle = globalThis.crypto?.subtle;
+  if (!subtle) return undefined;
+  const bytes = await subtle.digest("SHA-256", new TextEncoder().encode(text));
+  return Array.from(new Uint8Array(bytes), (byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
 export async function codeSourcePosition(
   result: CodeResult,
   node: CodeNode,
@@ -461,11 +535,6 @@ export async function codeSourcePosition(
     (candidate) => candidate.path === node.path && candidate.verified,
   );
   if (!source) return undefined;
-  const subtle = globalThis.crypto?.subtle;
-  if (!subtle) return undefined;
-  const bytes = await subtle.digest("SHA-256", new TextEncoder().encode(file.text));
-  const actual = Array.from(new Uint8Array(bytes), (byte) =>
-    byte.toString(16).padStart(2, "0"),
-  ).join("");
+  const actual = await sourceDigest(file.text);
   return actual === source.digest ? { side: "right", line: node.startLine } : undefined;
 }

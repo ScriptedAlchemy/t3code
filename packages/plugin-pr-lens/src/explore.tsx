@@ -7,7 +7,7 @@ import {
   codeRevision,
   codeSourcePosition,
   findCodeProvider,
-  readCode,
+  readSelectedCode,
   type CodeClient,
   type CodeNode,
   type CodeProvider,
@@ -22,22 +22,6 @@ type Target = { readonly path: string; readonly node?: CodeNode };
 type Relation = "symbols" | "incoming" | "outgoing" | "impact" | "tests";
 type ResultState = CodeReadResult | { readonly status: "idle" | "loading" };
 type Reader = { readonly client: CodeClient; readonly provider: CodeProvider };
-
-async function readSelectedCode(
-  reader: Reader,
-  query: CodeQuery,
-  signal: AbortSignal,
-): Promise<CodeReadResult> {
-  const result = await readCode(reader.client, reader.provider, query, { signal });
-  if (result.status !== "ready") return result;
-  const checked = await readCode(
-    reader.client,
-    reader.provider,
-    { operation: "freshness" },
-    { signal, baseline: result },
-  );
-  return checked.status === "ready" ? result : checked;
-}
 
 const notices = {
   idle: "Choose a changed file to explore its symbols and dependencies.",
@@ -79,7 +63,6 @@ function queryFor(
   target: Target | undefined,
   relation: Relation,
   depth: 1 | 2,
-  props: Props,
 ): CodeQuery | undefined {
   if (!target) return undefined;
   if (target.node) {
@@ -110,10 +93,7 @@ function queryFor(
       limit: 100,
     };
   }
-  const ranges = changedRanges(props, target.path);
-  return ranges?.length
-    ? { operation: "affected", filePath: target.path, lineRanges: ranges.slice(0, 200), limit: 100 }
-    : { operation: "symbols", filePath: target.path, limit: 100 };
+  return { operation: "symbols", filePath: target.path, limit: 100 };
 }
 
 export function ExplorePanel(props: Props) {
@@ -154,15 +134,31 @@ function Explorer(
   const request = useRef<AbortController | null>(null);
   const query = submittedSearch
     ? { operation: "search" as const, text: submittedSearch, limit: 100 }
-    : queryFor(target, relation, depth, props);
-  const queryKey = JSON.stringify([query, refresh]);
+    : queryFor(target, relation, depth);
+  const ranges =
+    query?.operation === "symbols" && query.filePath
+      ? changedRanges(props, query.filePath)
+      : undefined;
+  const reviewRevision = props.commitOid ?? props.headOid;
+  const queryKey = JSON.stringify([query, refresh, ranges, reviewRevision]);
   const currentClient = props.reader?.client;
 
   const loadQuery = useEffectEvent((selectedQueryKey: string, client: CodeClient | undefined) => {
     if (!props.reader || !query || props.reader.client !== client) return;
     const controller = new AbortController();
     request.current = controller;
-    void readSelectedCode(props.reader, query, controller.signal).then((state) => {
+    void readSelectedCode(props.reader.client, props.reader.provider, query, {
+      signal: controller.signal,
+      ...(ranges && typeof props.readRevisionFile === "function"
+        ? {
+            review: {
+              revision: reviewRevision,
+              lineRanges: ranges,
+              readFile: props.readRevisionFile,
+            },
+          }
+        : {}),
+    }).then((state) => {
       if (!controller.signal.aborted) setResponse({ client, key: selectedQueryKey, state });
     });
   });
@@ -203,9 +199,7 @@ function Explorer(
   const labels = target?.node
     ? { incoming: "Callers", outgoing: "Callees", impact: "Impact", tests: "Candidate tests" }
     : {
-        symbols: changedRanges(props, target?.path ?? "")?.length
-          ? "Changed symbols"
-          : "File symbols",
+        symbols: result?.operation === "affected" ? "Changed symbols" : "File symbols",
         incoming: "Dependents",
         outgoing: "Dependencies",
       };
