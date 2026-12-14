@@ -43,7 +43,7 @@ export interface FeatureCompositionSmokeEvidenceInput {
     readonly followupRunId: string;
     readonly originMessageId: string;
   };
-  readonly routing?: {
+  readonly routing: {
     readonly threadId: string;
     readonly runId: string;
     readonly messageId: string;
@@ -572,102 +572,83 @@ export function readFeatureCompositionSmokeEvidence(
       ),
     };
 
-    const routing =
-      input.routing === undefined
-        ? undefined
-        : (() => {
-            const selected = input.routing!;
-            NodeAssert.equal(
-              thread(selected.threadId).kind.pluginId,
-              threadRoutingIdentity.pluginId,
-            );
-            message(selected.threadId, selected.messageId, "test-approval");
-            const proposal = one(approvals(selected.threadId), "Routing captures one proposal.");
-            NodeAssert.ok(typeof proposal.proposal_id === "string");
-            const approved = approvalResponse(selected.threadId, proposal.proposal_id, "approved");
-            const children = database
-              .prepare(`SELECT subagent_id, run_id, child_thread_id,
+    const selected = input.routing;
+    NodeAssert.equal(thread(selected.threadId).kind.pluginId, threadRoutingIdentity.pluginId);
+    message(selected.threadId, selected.messageId, "test-approval");
+    const proposal = one(approvals(selected.threadId), "Routing captures one proposal.");
+    NodeAssert.ok(typeof proposal.proposal_id === "string");
+    const approved = approvalResponse(selected.threadId, proposal.proposal_id, "approved");
+    const children = database
+      .prepare(`SELECT subagent_id, run_id, child_thread_id,
         json_extract(payload_json, '$.policyOwnership.pluginId') AS plugin_id,
         json_extract(payload_json, '$.policyOwnership.bindingRevision') AS binding_revision,
         json_extract(payload_json, '$.policyOwnership.key') AS work_key,
         json_extract(payload_json, '$.completionDelivery.state') AS completion_state
         FROM orchestration_v2_projection_subagents WHERE thread_id = ? AND child_thread_id IS NOT NULL`)
-              .all(selected.threadId);
-            const child = one(children, "Approving routing creates exactly one owned child.");
-            NodeAssert.equal(child.child_thread_id, selected.childThreadId);
-            NodeAssert.equal(child.run_id, selected.runId);
-            NodeAssert.equal(child.plugin_id, threadRoutingIdentity.pluginId);
-            NodeAssert.equal(child.binding_revision, thread(selected.threadId).revision);
-            NodeAssert.equal(child.work_key, "review");
-            NodeAssert.equal(child.completion_state, "delivered");
-            const parentRuns = runs(selected.threadId);
-            NodeAssert.deepEqual(
-              parentRuns.map((run) => run.run_id),
-              [selected.runId, selected.completionRunId],
-            );
-            for (const run of parentRuns) NodeAssert.equal(run.status, "completed");
-            const completionMessage = message(selected.threadId, selected.completionMessageId);
-            NodeAssert.equal(completionMessage.run_id, selected.completionRunId);
-            NodeAssert.equal(completionMessage.created_by, "agent");
-            NodeAssert.equal(completionMessage.creation_source, "server");
-            NodeAssert.deepEqual(thread(selected.childThreadId), BUILTIN_CHAT_POLICY_BINDING);
-            const childRun = one(
-              runs(selected.childThreadId),
-              "The owned child starts one execution.",
-            );
-            NodeAssert.equal(childRun.status, "completed");
-            NodeAssert.ok(
-              typeof childRun.run_id === "string" && typeof childRun.message_id === "string",
-            );
-            const owned = database
-              .prepare(`SELECT json_extract(payload_json, '$.policyWork.parentThreadId') AS parent_thread_id,
+      .all(selected.threadId);
+    const child = one(children, "Approving routing creates exactly one owned child.");
+    NodeAssert.equal(child.child_thread_id, selected.childThreadId);
+    NodeAssert.equal(child.run_id, selected.runId);
+    NodeAssert.equal(child.plugin_id, threadRoutingIdentity.pluginId);
+    NodeAssert.equal(child.binding_revision, thread(selected.threadId).revision);
+    NodeAssert.equal(child.work_key, "review");
+    NodeAssert.equal(child.completion_state, "delivered");
+    const parentRuns = runs(selected.threadId);
+    NodeAssert.deepEqual(
+      parentRuns.map((run) => run.run_id),
+      [selected.runId, selected.completionRunId],
+    );
+    for (const run of parentRuns) NodeAssert.equal(run.status, "completed");
+    const completionMessage = message(selected.threadId, selected.completionMessageId);
+    NodeAssert.equal(completionMessage.run_id, selected.completionRunId);
+    NodeAssert.equal(completionMessage.created_by, "agent");
+    NodeAssert.equal(completionMessage.creation_source, "server");
+    NodeAssert.deepEqual(thread(selected.childThreadId), BUILTIN_CHAT_POLICY_BINDING);
+    const childRun = one(runs(selected.childThreadId), "The owned child starts one execution.");
+    NodeAssert.equal(childRun.status, "completed");
+    NodeAssert.ok(typeof childRun.run_id === "string" && typeof childRun.message_id === "string");
+    const owned = database
+      .prepare(`SELECT json_extract(payload_json, '$.policyWork.parentThreadId') AS parent_thread_id,
         json_extract(payload_json, '$.policyWork.parentRunId') AS parent_run_id,
         json_extract(payload_json, '$.policyWork.taskId') AS task_id,
         json_extract(payload_json, '$.policyWork.key') AS execution_key,
         json_extract(payload_json, '$.policyWork.origin') AS origin,
         json_extract(payload_json, '$.policyWork.commandId') AS source_command_id
         FROM orchestration_v2_projection_runs WHERE run_id = ?`)
-              .get(childRun.run_id);
-            NodeAssert.deepEqual(
-              { ...owned },
-              {
-                parent_thread_id: selected.threadId,
-                parent_run_id: selected.runId,
-                task_id: child.subagent_id,
-                execution_key: "initial",
-                origin: "create",
-                source_command_id: proposal.source_command_id,
-              },
-            );
-            return {
-              approved,
-              child,
-              childRun,
-              owned,
-              completionMessage,
-              completion: delivery(
-                selected.threadId,
-                selected.completionRunId,
-                selected.completionMessageId,
-                "start",
-                true,
-              ),
-              source: delivery(
-                selected.threadId,
-                selected.runId,
-                selected.messageId,
-                "start",
-                true,
-              ),
-              childDelivery: delivery(
-                selected.childThreadId,
-                childRun.run_id,
-                childRun.message_id,
-                "start",
-                true,
-              ),
-            };
-          })();
+      .get(childRun.run_id);
+    NodeAssert.deepEqual(
+      { ...owned },
+      {
+        parent_thread_id: selected.threadId,
+        parent_run_id: selected.runId,
+        task_id: child.subagent_id,
+        execution_key: "initial",
+        origin: "create",
+        source_command_id: proposal.source_command_id,
+      },
+    );
+    const routing = {
+      approved,
+      child,
+      childRun,
+      owned,
+      completionMessage,
+      completion: delivery(
+        selected.threadId,
+        selected.completionRunId,
+        selected.completionMessageId,
+        "start",
+        true,
+      ),
+      source: delivery(selected.threadId, selected.runId, selected.messageId, "start", true),
+      childDelivery: delivery(
+        selected.childThreadId,
+        childRun.run_id,
+        childRun.message_id,
+        "start",
+        true,
+      ),
+    };
     return {
       scope: { environmentId: input.environmentId, projectId: input.projectId },
       ordinary,
