@@ -156,13 +156,17 @@ export function usePluginPageRequestActions(
       reveal: (request) => {
         // Validation has finished; leaving this page now must not cancel the destination focus.
         navigation.current = null;
-        const originHref = router.latestLocation.href;
+        const origin = router.latestLocation;
         const destination = {
           to: "/$environmentId/$threadId" as const,
           params: buildThreadRouteParams(target),
         };
         const destinationHref = router.buildLocation(destination).href;
         const popout = threadPopoutWindow(target);
+        const atDestination = () =>
+          !popout &&
+          router.latestLocation.href === destinationHref &&
+          router.latestLocation.state.__TSR_index === origin.state.__TSR_index + 1;
         focusRuntimeRequest({
           target,
           request,
@@ -175,9 +179,11 @@ export function usePluginPageRequestActions(
           isAvailable: () =>
             hostScopeIsCurrent() &&
             resolveRequest() !== null &&
-            (router.latestLocation.href === originHref ||
-              router.latestLocation.href === destinationHref),
-          onUnavailable: () => toastManager.add({ type: "error", title: gt`Unavailable` }),
+            (router.latestLocation.href === origin.href || atDestination()),
+          onUnavailable: () => {
+            if (atDestination()) router.history.back();
+            toastManager.add({ type: "error", title: gt`Unavailable` });
+          },
         });
       },
     });
