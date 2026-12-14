@@ -1289,11 +1289,13 @@ try {
       );
     }
   } catch (error) {
-    NodeFS.mkdirSync(artifactsDir, { recursive: true });
     console.error(`Renderer URL: ${page.url()}`);
-    await page
-      .screenshot({ path: NodePath.join(artifactsDir, "window.png"), timeout: 10_000 })
-      .catch(() => {});
+    try {
+      NodeFS.mkdirSync(artifactsDir, { recursive: true });
+      await page.screenshot({ path: NodePath.join(artifactsDir, "window.png"), timeout: 10_000 });
+    } catch (artifactError) {
+      console.error("Could not save the smoke check screenshot.", artifactError);
+    }
     throw error;
   }
   if (checksPolicyLifecycle) {
@@ -1378,23 +1380,27 @@ try {
   console.log("Desktop launch check passed: the app opened and showed the seeded thread.");
 } catch (error) {
   console.error(`Desktop launch check failed while ${step}.`);
-  NodeFS.mkdirSync(artifactsDir, { recursive: true });
   console.error(error instanceof Error ? error.message : error);
-  if (rendererErrors.length > 0) {
-    NodeFS.writeFileSync(
-      NodePath.join(artifactsDir, "renderer-errors.log"),
-      rendererErrors.join("\n"),
-    );
-    console.error(rendererErrors.join("\n"));
-  }
-  const logs = NodePath.join(t3Home, "userdata/logs");
-  if (NodeFS.existsSync(logs)) {
-    NodeFS.cpSync(logs, NodePath.join(artifactsDir, "logs"), { recursive: true });
-    const serverLog = NodePath.join(logs, "server-child.log");
-    if (NodeFS.existsSync(serverLog)) {
-      console.error("\nLast backend output (server-child.log):");
-      console.error(NodeFS.readFileSync(serverLog, "utf8").split("\n").slice(-20).join("\n"));
+  try {
+    NodeFS.mkdirSync(artifactsDir, { recursive: true });
+    if (rendererErrors.length > 0) {
+      NodeFS.writeFileSync(
+        NodePath.join(artifactsDir, "renderer-errors.log"),
+        rendererErrors.join("\n"),
+      );
+      console.error(rendererErrors.join("\n"));
     }
+    const logs = NodePath.join(t3Home, "userdata/logs");
+    if (NodeFS.existsSync(logs)) {
+      NodeFS.cpSync(logs, NodePath.join(artifactsDir, "logs"), { recursive: true });
+      const serverLog = NodePath.join(logs, "server-child.log");
+      if (NodeFS.existsSync(serverLog)) {
+        console.error("\nLast backend output (server-child.log):");
+        console.error(NodeFS.readFileSync(serverLog, "utf8").split("\n").slice(-20).join("\n"));
+      }
+    }
+  } catch (artifactError) {
+    console.error("Could not save smoke check artifacts.", artifactError);
   }
   process.exitCode = 1;
 } finally {
