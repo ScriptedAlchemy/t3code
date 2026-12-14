@@ -85,6 +85,25 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       insert.run(...missing);
       expect(preflight().status).toBe("ready");
 
+      db.prepare("UPDATE effect_sql_migrations SET name = ? WHERE migration_id = 134").run(
+        "RefreshLinkLabelSearchText",
+      );
+      const beforeCollision = db
+        .prepare("SELECT * FROM effect_sql_migrations ORDER BY migration_id")
+        .all();
+      const collision = preflight();
+      expect(collision.status).toBe("blocked");
+      expect(collision.status === "blocked" ? collision.reason : "").toContain(
+        "134_FeaturePluginState (recorded: RefreshLinkLabelSearchText)",
+      );
+      expect(db.prepare("SELECT * FROM effect_sql_migrations ORDER BY migration_id").all()).toEqual(
+        beforeCollision,
+      );
+      db.prepare("UPDATE effect_sql_migrations SET name = ? WHERE migration_id = 134").run(
+        "FeaturePluginState",
+      );
+      expect(preflight().status).toBe("ready");
+
       // Startup reconciles this V2 preview history, so it must not block an update.
       const preview = path.join(path.dirname(databasePath), "preview.sqlite");
       const previewDb = new NodeSqlite.DatabaseSync(preview);
@@ -98,11 +117,22 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       insertPreview.run(53, "PullRequestFilesViewed");
       insertPreview.run(54, "OrchestrationV2");
       insertPreview.run(55, "RemoveRedundantProjectionIndexes");
-      previewDb.close();
       expect(
         runServicePreflight({ databasePath: preview, launcherProtocol: SERVICE_LAUNCHER_PROTOCOL })
           .status,
       ).toBe("ready");
+      previewDb.exec("DELETE FROM effect_sql_migrations WHERE migration_id = 53");
+      const beforeInvalidPreview = previewDb
+        .prepare("SELECT * FROM effect_sql_migrations ORDER BY migration_id")
+        .all();
+      expect(
+        runServicePreflight({ databasePath: preview, launcherProtocol: SERVICE_LAUNCHER_PROTOCOL })
+          .status,
+      ).toBe("blocked");
+      expect(
+        previewDb.prepare("SELECT * FROM effect_sql_migrations ORDER BY migration_id").all(),
+      ).toEqual(beforeInvalidPreview);
+      previewDb.close();
 
       const newerId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
       insert.run(newerId, "FromNightly");

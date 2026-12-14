@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off -- Observes the native draft file's atomic rename.
+// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off -- Reads the native draft file and watches for atomic renames.
 import * as NodeFS from "node:fs";
 import * as NodePath from "node:path";
 import type { OrchestrationMessageContext } from "@t3tools/contracts";
@@ -43,7 +43,13 @@ export const waitPersistedDraft = Effect.fn("nativeDevice.waitPersistedDraft")(f
       }),
   );
   check();
+  // Directory notifications can be missed when the native client replaces the file.
+  const recheck = Effect.sleep("250 millis").pipe(
+    Effect.andThen(Effect.sync(check)),
+    Effect.forever,
+  );
   yield* Deferred.await(persisted).pipe(
+    Effect.raceFirst(recheck),
     Effect.timeoutOrElse({
       duration: "15 seconds",
       orElse: () =>
