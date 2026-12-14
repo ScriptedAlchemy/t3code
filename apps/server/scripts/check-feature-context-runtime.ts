@@ -243,7 +243,7 @@ const seedEvidenceScope = Effect.gen(function* () {
 });
 
 // Seed only fixture-owned domain state through its actual pure command and store transaction.
-// Authorization and atomic host intents are exercised by the separate B3 integration proof.
+// Authorization and atomic host intents are exercised by a separate integration proof.
 const setSource = Effect.fn("ContextProof.setSource")(function* (
   pluginId: string,
   domainId: string,
