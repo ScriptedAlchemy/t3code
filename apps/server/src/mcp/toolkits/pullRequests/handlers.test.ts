@@ -26,6 +26,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Base64Url from "effect/encoding/Base64Url";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
+import * as Path from "effect/Path";
 import * as Ref from "effect/Ref";
 import * as Stream from "effect/Stream";
 import { McpSchema, type Tool } from "effect/ai";
@@ -52,6 +53,12 @@ import { PullRequestsToolkit } from "./tools.ts";
 
 const PROJECT_ID = ProjectId.make("project-1");
 const THREAD_ID = ThreadId.make("thread-1");
+
+const makeCheckout = Effect.fnUntraced(function* (root: string) {
+  const fs = yield* FileSystem.FileSystem;
+  yield* fs.makeDirectory(`${root}/.git`, { recursive: true });
+  yield* fs.writeFileString(`${root}/.git/HEAD`, "ref: refs/heads/main\n");
+});
 
 const testCrypto = SecureRandom.make((size) => new Uint8Array(size).fill(7));
 
@@ -772,14 +779,55 @@ describe("source control tools", () => {
     }),
   );
 
-  it.effect("reads and edits a named PR in a remote-less workspace by its visible link", () =>
+  it.effect.each([
+    { label: "no remote", identity: null },
+    {
+      label: "an unrecognized remote",
+      identity: {
+        ...makeProject().repositoryIdentity!,
+        canonicalKey: "git.internal/t3tools/t3code",
+        locator: {
+          source: "git-remote",
+          remoteName: "origin",
+          remoteUrl: "git@git.internal:T3Tools/T3Code.git",
+        },
+        provider: SourceControlProviderKind.make("unknown"),
+      },
+    },
+  ] as const)(
+    "reads and edits a named PR from its visible link when the root has $label",
+    ({ identity }) =>
+      Effect.gen(function* () {
+        const asked: Array<PullRequestRef> = [];
+        const harness = yield* makeHarness({
+          project: makeProject(identity),
+          thread: makeThread([
+            makeLink(43, { repository: "other/api", url: "https://github.com/other/api/pull/43" }),
+            makeLink(43, { source: "created" }),
+          ]),
+          pullRequests: {
+            detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
+            activity: () => Effect.succeed(activity),
+            update: (ref) => Effect.sync(() => void asked.push(ref)),
+          },
+        });
+        const input = { repository: "T3Tools/T3Code", number: 43 };
+        const target = { host: "github.com", repository: "t3tools/t3code", number: 43 };
+        expect(yield* harness.call("pull_request_read", input)).toMatchObject(target);
+        yield* harness.call("pull_request_update", { ...input, title: "New title" });
+        expect(asked).toMatchObject([target, { ...target, title: "New title" }]);
+      }),
+  );
+
+  it.effect("uses the root forge for a named PR when the root has a recognized remote", () =>
     Effect.gen(function* () {
       const asked: Array<PullRequestRef> = [];
       const harness = yield* makeHarness({
-        project: makeProject(null),
         thread: makeThread([
-          makeLink(43, { repository: "other/api", url: "https://github.com/other/api/pull/43" }),
-          makeLink(43, { source: "created" }),
+          makeLink(43, {
+            host: "gitlab.com",
+            url: "https://gitlab.com/t3tools/t3code/-/merge_requests/43",
+          }),
         ]),
         pullRequests: {
           detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
@@ -787,11 +835,41 @@ describe("source control tools", () => {
           update: (ref) => Effect.sync(() => void asked.push(ref)),
         },
       });
-      const input = { repository: "T3Tools/T3Code", number: 43 };
-      const target = { host: "github.com", repository: "t3tools/t3code", number: 43 };
+      const input = { repository: "t3tools/t3code", number: 43 };
+      const target = { ...input, host: "github.com" };
       expect(yield* harness.call("pull_request_read", input)).toMatchObject(target);
       yield* harness.call("pull_request_update", { ...input, title: "New title" });
       expect(asked).toMatchObject([target, { ...target, title: "New title" }]);
+    }),
+  );
+
+  it.effect("reads and updates a linked PR in a tracked repository on another forge", () =>
+    Effect.gen(function* () {
+      const asked: Array<PullRequestRef> = [];
+      const project = {
+        ...makeProject(),
+        trackedFolders: [{ name: "api", path: "/workspace/project/api", discovered: true }],
+      };
+      const target = { host: "gitlab.com", repository: "t3tools/api", number: 43 };
+      const link = makeLink(43, {
+        ...target,
+        url: "https://gitlab.com/t3tools/api/-/merge_requests/43",
+        source: "created",
+      });
+      const harness = yield* makeHarness({
+        project,
+        thread: makeThread([link]),
+        pullRequests: {
+          detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
+          activity: () => Effect.succeed(activity),
+          update: (ref) => Effect.sync(() => void asked.push(ref)),
+        },
+      });
+      const input = { repository: "T3Tools/API", number: 43 };
+      const read = yield* harness.call("pull_request_read", input);
+      yield* harness.call("pull_request_update", { ...input, title: "New title" });
+      expect(asked).toMatchObject([target, { ...target, title: "New title" }]);
+      expect(read).toMatchObject({ ...target, url: link.url });
     }),
   );
 
@@ -807,18 +885,21 @@ describe("source control tools", () => {
           }),
           makeLink(44, { source: "stack-dismissed" }),
           makeLink(46, { url: "https://github.com/other/repo/pull/46" }),
+          makeLink(47, { url: "https://github.com/t3tools/t3code/pull/48" }),
+          makeLink(49, { url: "https://gitlab.com/t3tools/t3code/-/merge_requests/49" }),
+          makeLink(50, { host: "review.example", url: "https://review.example/review/unrelated" }),
         ]),
         pullRequests: { update: () => Effect.die("must not edit") },
       });
-      const mismatch = yield* Effect.flip(
-        harness.call("pull_request_update", {
-          number: 46,
-          repository: "t3tools/t3code",
-          title: "New title",
-        }),
-      );
-      expect(mismatch.message).toContain("does not match");
-      for (const number of [43, 44, 45]) {
+      for (const [number, message] of [
+        [43, "several hosts"],
+        [44, "Link the PR"],
+        [45, "Link the PR"],
+        [46, "does not match"],
+        [47, "does not match"],
+        [49, "does not match"],
+        [50, "does not match"],
+      ] as const) {
         const error = yield* Effect.flip(
           harness.call("pull_request_update", {
             number,
@@ -826,7 +907,7 @@ describe("source control tools", () => {
             title: "New title",
           }),
         );
-        expect(error.message).toContain(number === 43 ? "several hosts" : "Link the PR");
+        expect(error.message).toContain(message);
       }
     }),
   );
@@ -1150,11 +1231,22 @@ describe("source control tools", () => {
 
   it.effect("opens a PR from the one repository inside a project folder that is not one", () =>
     Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pr-sole-" });
+      const site = `${root}/site`;
+      yield* makeCheckout(site);
+      yield* fs.makeDirectory(`${root}/broken`);
+      yield* fs.writeFileString(`${root}/broken/.git`, "not a gitdir file\n");
       const opened: Array<string> = [];
       const harness = yield* makeHarness({
         project: {
           ...makeProject(null),
-          trackedFolders: [{ path: "/workspace/project/site", name: "site", discovered: true }],
+          workspaceRoot: root,
+          trackedFolders: [
+            { path: site, name: "site", discovered: true },
+            { path: `${root}/missing`, name: "missing", discovered: true },
+            { path: `${root}/broken`, name: "broken", discovered: true },
+          ],
         },
         git: {
           createPullRequest: (input) =>
@@ -1171,15 +1263,16 @@ describe("source control tools", () => {
         },
       });
       yield* harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." });
-      expect(opened).toEqual(["/workspace/project/site"]);
-    }),
+      expect(opened).toEqual([site]);
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
-  it.effect("opens a PR from a project folder that is a repository without a remote", () =>
+  it.effect("selects a root repository without a remote by default, name, or checkout path", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
       const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pr-root-" });
-      yield* fs.makeDirectory(`${root}/.git`);
+      yield* makeCheckout(root);
       const opened: Array<string> = [];
       const harness = yield* makeHarness({
         project: {
@@ -1201,19 +1294,30 @@ describe("source control tools", () => {
             ),
         },
       });
-      yield* harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." });
-      expect(opened).toEqual([root]);
+      const input = { title: "Add tools", body: "Adds tools." };
+      yield* harness.call("pull_request_create", input);
+      yield* harness.call("pull_request_create", {
+        ...input,
+        workspaceFolder: path.basename(root),
+      });
+      yield* harness.call("pull_request_create", { ...input, workspaceFolder: root });
+      expect(opened).toEqual([root, root, root]);
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("names the repositories when a project folder that is not one holds several", () =>
     Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pr-many-" });
+      yield* makeCheckout(`${root}/site`);
+      yield* makeCheckout(`${root}/api`);
       const harness = yield* makeHarness({
         project: {
           ...makeProject(null),
+          workspaceRoot: root,
           trackedFolders: [
-            { path: "/workspace/project/site", name: "site", discovered: true },
-            { path: "/workspace/project/api", name: "api", discovered: true },
+            { path: `${root}/site`, name: "site", discovered: true },
+            { path: `${root}/api`, name: "api", discovered: true },
           ],
         },
         git: { createPullRequest: () => Effect.die("must not push") },
@@ -1222,26 +1326,45 @@ describe("source control tools", () => {
         harness.call("pull_request_create", { title: "Add tools", body: "Adds tools." }),
       );
       expect(error.message).toContain("(site, api)");
-    }),
+      expect(error.message).toContain("Pass workspaceFolder");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect("creates and links from the selected task checkout, even with a root repository", () =>
     Effect.gen(function* () {
-      const opened: Array<string> = [];
+      const fs = yield* FileSystem.FileSystem;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pr-task-" });
+      const selected = `${root}/service`;
+      for (const checkout of [root, `${root}/site`, selected]) {
+        yield* makeCheckout(checkout);
+      }
+      const opened: Array<{
+        cwd: string;
+        headBranch?: string | undefined;
+        requireHeadInCheckout?: boolean | undefined;
+        baseBranch?: string | undefined;
+      }> = [];
       const harness = yield* makeHarness({
-        thread: { ...makeThread([]), worktreePath: "/task" },
+        thread: { ...makeThread([]), worktreePath: root },
         folders: [
-          { name: "site", path: "/task/site", isGitRepository: true },
+          { name: "site", path: `${root}/site`, isGitRepository: true },
           {
             name: "api",
-            path: "/task/service",
+            path: selected,
             isGitRepository: true,
             repositoryPath: "/shared/api",
           },
         ],
         git: {
           createPullRequest: (input) =>
-            Effect.sync(() => opened.push(input.cwd)).pipe(
+            Effect.sync(() =>
+              opened.push({
+                cwd: input.cwd,
+                headBranch: input.headBranch,
+                requireHeadInCheckout: input.requireHeadInCheckout,
+                baseBranch: input.baseBranch,
+              }),
+            ).pipe(
               Effect.as({
                 status: "created" as const,
                 url: "https://github.com/t3tools/api/pull/43",
@@ -1257,31 +1380,53 @@ describe("source control tools", () => {
         title: "Add tools",
         body: "Adds tools.",
         workspaceFolder: "api",
+        head: "tools",
+        base: "main",
       });
-      expect(opened).toEqual(["/task/service"]);
+      expect(opened).toEqual([
+        { cwd: selected, headBranch: "tools", requireHeadInCheckout: true, baseBranch: "main" },
+      ]);
       expect(result).toMatchObject({ repository: "t3tools/api", number: 43 });
       expect(yield* Ref.get(harness.commands)).toMatchObject([
         { type: "thread.pull-request.link", repository: "t3tools/api", number: 43 },
       ]);
-    }),
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   it.effect(
-    "requires an exact checkout for duplicate names and rejects out-of-scope folders before pushing",
+    "requires an exact checkout for duplicate names and rejects unavailable folders before pushing",
     () =>
       Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const root = yield* fs.makeTempDirectoryScoped({ prefix: "t3-pr-folders-" });
+        const first = `${root}/a/api`;
+        const second = `${root}/b/api`;
+        const untracked = `${root}/untracked`;
+        yield* makeCheckout(first);
+        yield* makeCheckout(second);
+        yield* makeCheckout(untracked);
+        yield* fs.makeDirectory(`${root}/plain`);
+        yield* fs.makeDirectory(`${root}/broken`);
+        yield* fs.writeFileString(`${root}/broken/.git`, "not a gitdir file\n");
+        yield* fs.makeDirectory(`${root}/dangling`);
+        yield* fs.writeFileString(`${root}/dangling/.git`, "gitdir: ../missing\n");
         const opened: Array<string> = [];
         const harness = yield* makeHarness({
-          project: makeProject(null),
+          project: { ...makeProject(), workspaceRoot: root },
+          thread: { ...makeThread([]), worktreePath: root },
           folders: [
             {
               name: "api",
-              path: "/task/a/api",
+              path: first,
               isGitRepository: true,
               repositoryPath: "/shared/api",
             },
-            { name: "api", path: "/task/b/api", isGitRepository: true },
-            { name: "notes", path: "/task/notes", isGitRepository: false },
+            { name: "api", path: second, isGitRepository: true },
+            { name: "notes", path: `${root}/notes`, isGitRepository: false },
+            { name: "broken", path: `${root}/broken`, isGitRepository: true },
+            { name: "dangling", path: `${root}/dangling`, isGitRepository: true },
+            { name: "removed", path: `${root}/removed`, isGitRepository: true },
+            { name: "plain", path: `${root}/plain`, isGitRepository: true },
           ],
           git: {
             createPullRequest: (input) =>
@@ -1304,15 +1449,27 @@ describe("source control tools", () => {
             workspaceFolder,
           });
         const error = yield* Effect.flip(create("api"));
-        expect(error.message).toContain("/task/a/api, /task/b/api");
-        for (const invalid of ["notes", "/shared/api", "/task/b/api/..", "API", "missing"]) {
+        expect(error.message).toContain(`${first}, ${second}`);
+        for (const invalid of [
+          "notes",
+          "/shared/api",
+          untracked,
+          `${second}/..`,
+          "API",
+          "missing",
+          "broken",
+          "dangling",
+          "removed",
+          `${root}/plain`,
+          root,
+        ]) {
           expect((yield* Effect.flip(create(invalid))).message).toContain("workspaceFolder");
         }
         expect(opened).toEqual([]);
         expect(yield* Ref.get(harness.commands)).toEqual([]);
-        expect(yield* create("/task/b/api")).toMatchObject({ created: false, number: 44 });
-        expect(opened).toEqual(["/task/b/api"]);
-      }),
+        expect(yield* create(second)).toMatchObject({ created: false, number: 44 });
+        expect(opened).toEqual([second]);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
   describe("pull_request_create and the repository's push hooks", () => {
