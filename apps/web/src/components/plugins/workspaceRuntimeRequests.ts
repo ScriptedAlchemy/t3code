@@ -49,6 +49,7 @@ export function focusRuntimeRequest(input: {
   readonly target: ScopedThreadRef;
   readonly request: LiveRequest;
   readonly document: Document;
+  readonly otherWindow?: boolean;
   readonly inPanel?: boolean;
   readonly open: () => void;
   readonly isAvailable: () => boolean;
@@ -69,6 +70,7 @@ export function focusRuntimeRequest(input: {
       isAvailable: () =>
         appAtomRegistry.get(pendingRequestFocusAtom) === destination && input.isAvailable(),
       onSettled: (result) => {
+        const expired = result === "unavailable" && !input.isAvailable();
         release();
         if (appAtomRegistry.get(pendingRequestFocusAtom) !== destination) {
           resolve({ status: "refused", reason: "inactive" });
@@ -81,10 +83,10 @@ export function focusRuntimeRequest(input: {
           appAtomRegistry.set(pendingRequestNavigationAtom, null);
         }
         appAtomRegistry.set(pendingRequestFocusAtom, null);
-        if (result === "unavailable") input.onUnavailable();
+        if (expired) input.onUnavailable();
         resolve(
           result === "focused"
-            ? { status: "completed" }
+            ? { status: "completed", ...(input.otherWindow && { returnFocus: false as const }) }
             : { status: "refused", reason: result === "unavailable" ? "unavailable" : "inactive" },
         );
       },

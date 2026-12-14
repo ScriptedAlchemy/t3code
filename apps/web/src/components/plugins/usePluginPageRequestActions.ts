@@ -1,7 +1,12 @@
 import { useAtomValue } from "@effect/atom-react";
 import { useRouter } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
-import { AuthOrchestrationReadScope, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationReadScope,
+  RuntimeRequestId,
+  type ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
 import type {
   PluginPageProps,
   PluginPageScope,
@@ -15,6 +20,13 @@ import { useLayoutEffect, useRef } from "react";
 
 import { getUiComposition, readProjectWorkerExecutionEvidence } from "~/federation/uiComposition";
 import { useStableCallback } from "~/hooks/useStableCallback";
+import { randomUUID } from "~/lib/utils";
+import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "~/rightPanelLayout";
+import {
+  rightPanelHostRef,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readProject } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
@@ -25,7 +37,7 @@ import {
   usePreparedConnection,
 } from "~/state/session";
 import { revealThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
-import { buildThreadRouteParams, isThreadRoutePathname } from "~/threadRoutes";
+import { buildThreadRouteParams } from "~/threadRoutes";
 import { createWorkspaceSourceAction } from "./workspaceSource";
 import { toastManager } from "../ui/toast";
 import {
@@ -34,6 +46,12 @@ import {
   revealProjectRuntimeRequest,
   workspaceRuntimeRequestGeneration,
 } from "./workspaceRuntimeRequests";
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    workspaceActivation?: string;
+  }
+}
 
 const isThreadId = Schema.is(ThreadId);
 const isRequestId = Schema.is(RuntimeRequestId);
@@ -98,6 +116,28 @@ export function usePageActions(
   };
 
   const pageIsCurrent = () => isPageMounted(page.instanceId, href);
+  const threadDestination = (target: ScopedThreadRef) => {
+    const origin = router.latestLocation;
+    const activation = randomUUID();
+    const route = {
+      to: "/$environmentId/$threadId" as const,
+      params: buildThreadRouteParams(target),
+      state: { workspaceActivation: activation },
+    };
+    const href = router.buildLocation(route).href;
+    return {
+      reveal: () => router.navigate(route),
+      atOrigin: () => router.latestLocation === origin,
+      isCurrent: () =>
+        router.latestLocation.href === href &&
+        router.latestLocation.state.__TSR_index === origin.state.__TSR_index + 1 &&
+        router.latestLocation.state.workspaceActivation === activation,
+      onUnavailable: () => {
+        router.history.back();
+        toastManager.add({ type: "error", title: gt`Unavailable` });
+      },
+    };
+  };
   const { openSource } = createWorkspaceSourceAction({
     environmentId,
     projectId,
@@ -107,11 +147,7 @@ export function usePageActions(
     allowed: hostIsCurrent,
     navigation: () => navigation,
     view: window,
-    reveal: (target) =>
-      router.navigate({
-        to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(target),
-      }),
+    destination: threadDestination,
   });
   const openRuntimeRequest: NonNullable<PluginPageProps["actions"]>["openRuntimeRequest"] = async (
     owner,
@@ -150,31 +186,43 @@ export function usePageActions(
       reveal: (request, stillPending) => {
         navigation.current = null;
         const popout = threadPopoutWindow(target);
-        const originIndex = router.history.location.state.__TSR_index;
-        const atDestination = () => {
-          const location = router.history.location;
-          return (
-            location.state.__TSR_index === originIndex + 1 &&
-            isThreadRoutePathname(location.pathname, target)
-          );
-        };
+        const destination = popout
+          ? {
+              reveal: () => revealThreadPopout(target),
+              atOrigin: () => false,
+              isCurrent: () => threadPopoutWindow(target) === popout,
+              onUnavailable: () => toastManager.add({ type: "error", title: gt`Unavailable` }),
+            }
+          : threadDestination(target);
         focused = focusRuntimeRequest({
           target,
           request,
+          otherWindow: !!popout,
           document: (popout ?? window).document,
           open: () => {
-            if (popout) revealThreadPopout(target);
-            else
-              void router.navigate({
-                to: "/$environmentId/$threadId",
-                params: buildThreadRouteParams(target),
-              });
+            if (popout) {
+              destination.reveal();
+              return;
+            }
+            const panels = useRightPanelStore.getState();
+            const panel = selectThreadRightPanelState(panels.byThreadKey, target);
+            if (panel.isOpen) {
+              panels.consumeMaximizeRequest(target);
+              if (panel.maximized) panels.setMaximized(target, false);
+              // On narrow screens a restored panel is a modal sheet that still traps focus.
+              if (
+                rightPanelHostRef(target) === target &&
+                window.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches
+              ) {
+                panels.close(target);
+              }
+            }
+            void destination.reveal();
           },
           isAvailable: () =>
-            isCurrent() && stillPending() && (pageIsCurrent() || (!popout && atDestination())),
+            (destination.isCurrent() || destination.atOrigin()) && isCurrent() && stillPending(),
           onUnavailable: () => {
-            if (!popout && atDestination()) router.history.back();
-            toastManager.add({ type: "error", title: gt`Unavailable` });
+            if (destination.isCurrent()) destination.onUnavailable();
           },
         });
       },

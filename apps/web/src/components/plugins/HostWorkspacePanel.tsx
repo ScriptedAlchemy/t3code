@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
   scopedThreadKey,
   scopeProjectRef,
@@ -218,6 +218,7 @@ function WorkspacePanelInstance(props: {
       root.deletedAt === null
     );
   };
+  const router = useRouter();
   const sourceActions = createWorkspaceSourceAction({
     environmentId,
     projectId: props.projectId,
@@ -228,11 +229,31 @@ function WorkspacePanelInstance(props: {
     navigation: () => navigation,
     parent: props.threadRef,
     view,
-    reveal: (target) => {
+    destination: (target) => {
       if (target.threadId === props.threadRef.threadId) return;
       const panels = useRightPanelStore.getState();
       const origin = selectActiveRightPanelSurface(panels.byThreadKey, props.threadRef);
-      panels.openThread(props.threadRef, target.threadId, origin?.id);
+      const location = router.history.location;
+      const revision = panels.getUserActionRevision(props.threadRef) + 1;
+      return {
+        reveal: () => panels.openThread(props.threadRef, target.threadId, origin?.id),
+        isCurrent: () => {
+          const active = selectActiveRightPanelSurface(
+            useRightPanelStore.getState().byThreadKey,
+            props.threadRef,
+          );
+          return (
+            router.history.location === location &&
+            panels.getUserActionRevision(props.threadRef) === revision &&
+            active?.kind === "thread" &&
+            active.threadId === target.threadId
+          );
+        },
+        onUnavailable: () => {
+          if (origin) panels.activateSurface(props.threadRef, origin.id);
+          toastManager.add({ type: "error", title: gt`Unavailable` });
+        },
+      };
     },
   });
   const revealRequest = (
@@ -248,6 +269,7 @@ function WorkspacePanelInstance(props: {
     return focusRuntimeRequest({
       target,
       request,
+      otherWindow: !ownThread && !!popout,
       inPanel,
       document: (popout ?? (ownThread ? view : window)).document,
       open: () => {
