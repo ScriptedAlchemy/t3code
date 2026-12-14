@@ -17,10 +17,6 @@ export const FeatureServiceToken = Schema.Struct({
 export type FeatureServiceToken = typeof FeatureServiceToken.Type;
 export type FeatureServiceTarget = FeatureServiceToken["target"];
 
-/**
- * Platform policy, not missing code: React Native has no Module Federation loader, and
- * App Store guideline 2.5.2 and Google Play policy forbid downloading code that changes app behavior.
- */
 export const NATIVE_SERVICE_TARGET_REFUSAL =
   "Native-target feature services are refused: React Native has no Module Federation loader, and App Store guideline 2.5.2 and Google Play policy forbid downloading code that changes app behavior." as const;
 

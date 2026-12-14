@@ -94,7 +94,6 @@ export async function initializeFederatedUiPlugins(
     const activated = new Set<string>();
     for (const pluginId of plan.order) {
       const entry = entries.get(pluginId)!;
-      if (entry.unavailable !== undefined) continue;
       const missing = entry.services.find(
         (service) =>
           service.required && service.provider && !activated.has(service.provider.pluginId),

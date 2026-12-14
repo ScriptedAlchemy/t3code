@@ -213,7 +213,6 @@ export function createWebServiceContainer(input: {
         const scoped: ScopedWebServices = { owner, activations };
         const activate = Effect.gen(function* () {
           for (const pluginId of plan.order) {
-            if (planned.get(pluginId)?.unavailable !== undefined) continue;
             const services = new Map<string, ActivatedWebServiceHandle>();
             for (const implementation of input.implementations.get(pluginId) ?? []) {
               // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- A remote acquisition failure is wrapped at this boundary.
@@ -238,7 +237,6 @@ export function createWebServiceContainer(input: {
         // Providers register their finalizers on the owner's scope, so they outlive this acquisition.
         const acquired = yield* restore(activate).pipe(
           Scope.provide(closeable),
-          Effect.mapError(() => new FeatureServiceError({ reason: "unavailable" })),
           Effect.exit,
         );
         if (Exit.isFailure(acquired) || disposed || live.has(key)) {

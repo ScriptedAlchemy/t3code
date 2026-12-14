@@ -136,7 +136,7 @@ export function planFeatureDependencies(
     low.set(pluginId, index);
     stack.push(pluginId);
     active.add(pluginId);
-    const dependencies = (bindings.get(pluginId) ?? []).flatMap(({ provider }) =>
+    const dependencies = bindings.get(pluginId)!.flatMap(({ provider }) =>
       provider === undefined || unavailable.has(provider.pluginId) ? [] : [provider.pluginId],
     );
     for (const dependency of dependencies) {
@@ -168,7 +168,7 @@ export function planFeatureDependencies(
   );
   while (remaining.size > 0) {
     const ready = [...remaining].filter((pluginId) =>
-      (bindings.get(pluginId) ?? []).every(
+      bindings.get(pluginId)!.every(
         ({ provider }) => provider === undefined || !remaining.has(provider.pluginId),
       ),
     );
@@ -188,7 +188,7 @@ export function planFeatureDependencies(
           pluginId,
           ...(unavailable.has(pluginId) ? { unavailable: unavailable.get(pluginId)! } : {}),
           services: Object.freeze(
-            (bindings.get(pluginId) ?? []).map(({ provider, ...binding }) =>
+            bindings.get(pluginId)!.map(({ provider, ...binding }) =>
               Object.freeze({
                 ...binding,
                 ...(provider !== undefined && !unavailable.has(provider.pluginId)
