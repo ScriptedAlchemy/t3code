@@ -11,6 +11,25 @@ export function validateUiPluginIdentity(module: unknown, release: UiPluginRelea
   if (!isRecord(module) || !isRecord(module.uiPlugin))
     throw new Error("A UI remote must export uiPlugin.");
   const plugin = module.uiPlugin;
+  assertUiPluginShape(plugin, release);
+  if (plugin.providedServices !== undefined && !Array.isArray(plugin.providedServices))
+    throw new Error(`UI remote '${release.pluginId}' has invalid provided services.`);
+  const providedServices = validateFeatureServiceImplementations(
+    plugin.providedServices,
+    release.providedServices,
+    "web",
+  );
+  assertUiPluginContributions(plugin, release);
+  return { ...plugin, providedServices };
+}
+
+function assertUiPluginShape(
+  plugin: Record<string, unknown>,
+  release: UiPluginRelease,
+): asserts plugin is Record<string, unknown> &
+  Pick<UiPlugin, "pluginId" | "releaseId" | "hostApiVersion" | "target" | "activate"> & {
+    readonly contributions: ReadonlyArray<unknown>;
+  } {
   if (
     plugin.pluginId !== release.pluginId ||
     plugin.releaseId !== release.releaseId ||
@@ -26,13 +45,12 @@ export function validateUiPluginIdentity(module: unknown, release: UiPluginRelea
   ) {
     throw new Error(`UI remote '${release.pluginId}' has invalid contributions or activation.`);
   }
-  if (plugin.providedServices !== undefined && !Array.isArray(plugin.providedServices))
-    throw new Error(`UI remote '${release.pluginId}' has invalid provided services.`);
-  const providedServices = validateFeatureServiceImplementations(
-    plugin.providedServices,
-    release.providedServices,
-    "web",
-  );
+}
+
+function assertUiPluginContributions(
+  plugin: { readonly contributions: ReadonlyArray<unknown> },
+  release: UiPluginRelease,
+): asserts plugin is Pick<UiPlugin, "contributions"> {
   const localIds = new Set<string>();
   for (const contribution of plugin.contributions) {
     if (
@@ -87,5 +105,4 @@ export function validateUiPluginIdentity(module: unknown, release: UiPluginRelea
       );
     }
   }
-  return { ...(plugin as unknown as UiPlugin), providedServices };
 }
