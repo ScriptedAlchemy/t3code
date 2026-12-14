@@ -1,5 +1,11 @@
 # T3 Code
 
+## Federation work on the ScriptedAlchemy fork
+
+The federation PR stack starts at `original-base`. Trace the open PRs by their head and base branches and build on the layer you need. Use the fork’s `main` branch to check existing behavior. Keep its implementation and migration history out of this stack.
+
+Implement feature behavior in federated plugins. Extend T3’s shared APIs only where a plugin needs a host capability. For project code intelligence, memory and conversation summaries (LCM), use TraceDecay. Keep authorization, canonical records and execution in T3. If the plugin is unavailable, report that state or skip optional work. Do not add CodeGraph or a second built-in engine as a fallback.
+
 T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provider CLIs and agents (Codex, Claude Code, Cursor, Grok, OpenCode, Antigravity, Kiro, Pi, Muse Code, fx) and serves web, desktop, and mobile clients.
 
 You can think of T3 Code as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.
