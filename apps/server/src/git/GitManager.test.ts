@@ -3554,10 +3554,12 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
           { manager }: { readonly manager: GitManager.GitManager["Service"] },
           headBranch: string,
           cwd = repoDir,
+          requireHeadInCheckout = false,
         ) =>
           manager.createPullRequest({
             cwd,
             headBranch,
+            requireHeadInCheckout,
             projectId: ProjectId.make("project-1"),
             title: "Feature",
             body: "Body",
@@ -3567,6 +3569,14 @@ it.layer(layerGitManagerTest)("GitManager", (it) => {
         NodeFS.mkdirSync(NodePath.join(repoDir, "packages", "app"), { recursive: true });
         const linkedDir = NodePath.join(yield* makeTempDir("t3code-git-manager-link-"), "app");
         NodeFS.symlinkSync(NodePath.join(repoDir, "packages", "app"), linkedDir);
+        const pinned = yield* makeManager();
+        const denied = yield* open(pinned, "feature/sibling", linkedDir, true).pipe(Effect.flip);
+        expect(denied.message).toContain(
+          `feature/sibling is no longer checked out at ${linkedDir}`,
+        );
+        expect(yield* remoteHead("feature/sibling")).toBe("");
+        expect(created(pinned.providerCalls)).toEqual([]);
+
         const sibling = yield* makeManager({ providerScenario: { prListSequence: [[], []] } });
         yield* open(sibling, "feature/sibling", linkedDir);
         expect(yield* remoteHead("feature/sibling")).toBe(
