@@ -1272,15 +1272,18 @@ describe("project page request navigation", () => {
   async function installPage(owner: FakeThread, version = "2") {
     const result = vi.fn();
     const address = {
+      kind: "runtime-request" as const,
       environmentId: ENVIRONMENT_ID,
       projectId: PROJECT_ID,
       threadId: owner.id,
       requestId: owner.runtimeRequests!.at(-1)!.id,
     };
     let source: NonNullable<PluginPageProps["actions"]>["openSource"];
+    let request: NonNullable<PluginPageProps["actions"]>["openRuntimeRequest"] | undefined;
     function ProjectPage({ actions }: PluginPageProps) {
       const { openRuntimeRequest, openSource } = actions ?? {};
       source = openSource;
+      request = openRuntimeRequest;
       return (
         <button
           type="button"
@@ -1322,6 +1325,7 @@ describe("project page request navigation", () => {
       address,
       result,
       source: () => source,
+      request: () => request,
       ...installation,
       [Symbol.dispose]: installation.dispose,
     };
@@ -1779,7 +1783,7 @@ describe("project page request navigation", () => {
     ]);
   });
 
-  it("opens the exact question without a source thread and preserves the page in history", async () => {
+  it("opens the exact question without a source thread and returns on Back or resolution before focus", async () => {
     await using _viewport = await desktopViewport();
     const root = threadWithHistory("page-origin", 1);
     const owner = withRequest(
@@ -1809,18 +1813,47 @@ describe("project page request navigation", () => {
     const open = screen.getByRole("button", { name: "Open project request" });
     await expect.element(open).toBeEnabled();
     const origin = router.state.location.href;
+    const retained = project.request()!;
     await open.click();
     await vi.waitFor(() => expect(project.result).toHaveBeenCalledWith({ status: "completed" }));
     await expect.element(screen.getByText("Exact question")).toBeVisible();
+    await expect.element(screen.getByText("Other question")).not.toBeInTheDocument();
     await vi.waitFor(() =>
       expect(document.activeElement?.getAttribute("data-runtime-request-id")).toBe(
         project.address.requestId,
       ),
     );
     expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${owner.id}`);
+    expect(await retained(project.address)).toEqual({ status: "refused", reason: "inactive" });
     await act(() => router.history.back());
     await expect.element(open).toBeEnabled();
     expect(router.state.location.href).toBe(origin);
+    expect(await retained(project.address)).toEqual({ status: "refused", reason: "inactive" });
+
+    project.result.mockClear();
+    using failure = vi.spyOn(toastManager, "add").mockReturnValue("request-refused");
+    using _resolution = {
+      [Symbol.dispose]: router.subscribe("onBeforeNavigate", ({ toLocation }) => {
+        if (toLocation.pathname !== `/${ENVIRONMENT_ID}/${owner.id}`) return;
+        const request = owner.runtimeRequests![1]!;
+        updateFakeThread({
+          ...owner,
+          runtimeRequests: [
+            owner.runtimeRequests![0]!,
+            { ...request, status: "resolved", resolvedAt: request.createdAt },
+          ],
+        });
+      }),
+    };
+    (open.element() as HTMLElement).focus();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() =>
+      expect(failure).toHaveBeenCalledWith({ type: "error", title: "Unavailable" }),
+    );
+    await vi.waitFor(() => expect(router.state.location.href).toBe(origin));
+    await expect.element(open).toBeEnabled();
+    expect(project.result).toHaveBeenCalledWith({ status: "refused", reason: "unavailable" });
+    await expect.element(screen.getByText("Other question")).not.toBeInTheDocument();
     expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
   });
 
@@ -1910,6 +1943,7 @@ describe("project page request navigation", () => {
     const open = screen.getByRole("button", { name: "Open project request" });
     await expect.element(open).toBeEnabled();
     const origin = router.state.location.href;
+    const retained = project.request()!;
     await open.click();
     await started.promise;
     using _restoreGrant = {
@@ -1925,6 +1959,10 @@ describe("project page request navigation", () => {
       expect(project.result).toHaveBeenCalledWith({ status: "refused", reason: "unavailable" }),
     );
     expect(router.state.location.href).toBe(origin);
+    expect(await retained(project.address)).toEqual({
+      status: "refused",
+      reason: "permission-denied",
+    });
     expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
   });
 });

@@ -199,12 +199,17 @@ export function scopeWorkspacePanelProps(
         return snapshot;
       },
       subscribe: (listener: () => void) => {
+        if (!current()) return () => {};
         const stopActivity = props.activity.subscribe(listener);
-        const stopRegistry = registry.subscribe(listener);
-        return () => {
+        const stopRegistry = registry.subscribe(() => {
+          if (!current()) unsubscribe();
+          listener();
+        });
+        function unsubscribe() {
           stopActivity();
           stopRegistry();
-        };
+        }
+        return unsubscribe;
       },
     }),
     actions: Object.freeze({

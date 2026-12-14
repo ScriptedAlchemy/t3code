@@ -191,6 +191,7 @@ describe("workspace contribution lifetimes", () => {
     expect(scoped.activity.getSnapshot()).toBe(scoped.activity.getSnapshot());
     registry.register(release, module);
     expect(registry.getSnapshot().workspacePanels[0]!.instanceId).not.toBe(first.instanceId);
+    expect(notified).toHaveBeenCalledTimes(1);
     expect(scoped.actions.attachObservation(observation)).toEqual({
       status: "refused",
       reason: "inactive",
