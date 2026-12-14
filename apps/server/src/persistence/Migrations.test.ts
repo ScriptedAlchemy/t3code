@@ -70,7 +70,7 @@ describe("runMigrations", () => {
       assert.strictEqual("kind" in failure && failure.kind, "BadState");
       assert.deepStrictEqual(yield* history, before);
       assert.deepStrictEqual(
-        yield* sql`SELECT name FROM sqlite_master WHERE name = 't3_feature_provider_dispatches'`,
+        yield* sql`SELECT name FROM sqlite_master WHERE name = 'plugin_feature_state'`,
         [],
       );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
