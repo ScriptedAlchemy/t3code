@@ -208,6 +208,24 @@ jobs:
         with:
           distribution: temurin
           java-version: 17
+      - name: Use the installed JDK for React Native's Gradle build
+        working-directory: apps/mobile
+        run: |
+          node <<'NODE'
+          const fs = require("node:fs");
+          const path = require("node:path");
+          const plugin = require.resolve("@react-native/gradle-plugin/package.json", {
+            paths: [require.resolve("react-native/package.json")],
+          });
+          const settings = path.join(path.dirname(plugin), "settings.gradle.kts");
+          const source = fs.readFileSync(settings, "utf8");
+          // React Native 0.88 requests JDK 17. Its download plugin requires the Gradle plugin portal even when JDK 17 is present.
+          const resolver = 'plugins { id("org.gradle.toolchains.foojay-resolver-convention").version("1.0.0") }';
+          if (source.includes(resolver)) {
+            fs.writeFileSync(settings + ".ci", source.replace(resolver, ""));
+            fs.renameSync(settings + ".ci", settings);
+          }
+          NODE
       - name: Setup Gradle cache
         uses: gradle/actions/setup-gradle@0723195856401067f7a2779048b490ace7a47d7c # v5.0.2
       - name: Restore prepared Android dev clients
