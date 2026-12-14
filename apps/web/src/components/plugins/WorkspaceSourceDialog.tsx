@@ -32,20 +32,23 @@ interface Source {
   isCurrent: () => boolean;
 }
 
-type Destination = Source & { settle: (visible: boolean) => void };
+type Destination = Source & { settle: (visible: boolean | "superseded") => void };
 const useDestination = create<{ source: Destination | null }>(() => ({ source: null }));
 
 export function revealWorkspaceSource(source: Source, reveal: () => void | Promise<void>) {
   return new Promise<WorkspaceSourceResult>((resolve) => {
-    useDestination.getState().source?.settle(false);
+    useDestination.getState().source?.settle("superseded");
     const timeout = source.view.setTimeout(() => settle(false), 5000);
-    const settle = (visible: boolean) => {
+    const settle = (visible: boolean | "superseded") => {
       if (useDestination.getState().source?.settle !== settle) return;
       source.view.clearTimeout(timeout);
-      if (visible && source.isCurrent()) resolve({ status: "completed" });
+      if (visible === true && source.isCurrent()) resolve({ status: "completed" });
       else {
         useDestination.setState({ source: null });
-        resolve({ status: "refused", reason: "unavailable" });
+        resolve({
+          status: "refused",
+          reason: visible === "superseded" ? "inactive" : "unavailable",
+        });
       }
     };
     useDestination.setState({ source: { ...source, settle } });

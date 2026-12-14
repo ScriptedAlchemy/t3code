@@ -1,7 +1,12 @@
 import { useNavigate, useRouter } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { resolveWorkspaceRuntimeRequest } from "@t3tools/client-runtime/state/plugin-activity";
-import { AuthOrchestrationReadScope, RuntimeRequestId, ThreadId } from "@t3tools/contracts";
+import {
+  AuthOrchestrationReadScope,
+  RuntimeRequestId,
+  type ScopedThreadRef,
+  ThreadId,
+} from "@t3tools/contracts";
 import type {
   PluginPageProps,
   PluginPageScope,
@@ -15,6 +20,13 @@ import { useGT } from "gt-react";
 import { useLayoutEffect, useRef, useState } from "react";
 
 import { getUiComposition, readProjectWorkerExecutionEvidence } from "~/federation/uiComposition";
+import { randomUUID } from "~/lib/utils";
+import { RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY } from "~/rightPanelLayout";
+import {
+  rightPanelHostRef,
+  selectThreadRightPanelState,
+  useRightPanelStore,
+} from "~/rightPanelStore";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readProject } from "~/state/entities";
 import { serverEnvironment } from "~/state/server";
@@ -35,6 +47,12 @@ import {
   workspaceRuntimeRequestGeneration,
   type RuntimeRequestResource,
 } from "./workspaceRuntimeRequests";
+
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    workspaceActivation?: string;
+  }
+}
 
 const isThreadId = Schema.is(ThreadId);
 const isRuntimeRequestId = Schema.is(RuntimeRequestId);
@@ -90,6 +108,28 @@ export function usePluginPageRequestActions(
         () => Option.none(),
       ),
     );
+  const threadDestination = (target: ScopedThreadRef) => {
+    const origin = router.latestLocation;
+    const activation = randomUUID();
+    const route = {
+      to: "/$environmentId/$threadId" as const,
+      params: buildThreadRouteParams(target),
+      state: { workspaceActivation: activation },
+    };
+    const href = router.buildLocation(route).href;
+    return {
+      reveal: () => navigate(route),
+      atOrigin: () => router.latestLocation === origin,
+      isCurrent: () =>
+        router.latestLocation.href === href &&
+        router.latestLocation.state.__TSR_index === origin.state.__TSR_index + 1 &&
+        router.latestLocation.state.workspaceActivation === activation,
+      onUnavailable: () => {
+        router.history.back();
+        toastManager.add({ type: "error", title: gt`Unavailable` });
+      },
+    };
+  };
   const openRuntimeRequest = async (
     input: RuntimeRequestResource,
   ): Promise<WorkspaceActionResult> => {
@@ -156,39 +196,53 @@ export function usePluginPageRequestActions(
       reveal: (request) => {
         // Validation has finished; leaving this page now must not cancel the destination focus.
         navigation.current = null;
-        const origin = router.latestLocation;
-        const destination = {
-          to: "/$environmentId/$threadId" as const,
-          params: buildThreadRouteParams(target),
-        };
-        const destinationHref = router.buildLocation(destination).href;
         const popout = threadPopoutWindow(target);
-        const atDestination = () =>
-          !popout &&
-          router.latestLocation.href === destinationHref &&
-          router.latestLocation.state.__TSR_index === origin.state.__TSR_index + 1;
+        const destination = popout
+          ? {
+              reveal: () => revealThreadPopout(target),
+              atOrigin: () => false,
+              isCurrent: () => threadPopoutWindow(target) === popout,
+              onUnavailable: () => toastManager.add({ type: "error", title: gt`Unavailable` }),
+            }
+          : threadDestination(target);
         focusRuntimeRequest({
           target,
           request,
           area: request.kind === "user_input" ? "composer" : "conversation",
           document: (popout ?? window).document,
           reveal: () => {
-            if (popout) revealThreadPopout(target);
-            else void navigate(destination);
+            if (popout) {
+              destination.reveal();
+              return;
+            }
+            const panels = useRightPanelStore.getState();
+            const panel = selectThreadRightPanelState(panels.byThreadKey, target);
+            if (panel.isOpen) {
+              panels.consumeMaximizeRequest(target);
+              if (panel.maximized) panels.setMaximized(target, false);
+              // On narrow screens a restored panel is a modal sheet that still traps focus.
+              if (
+                rightPanelHostRef(target) === target &&
+                window.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches
+              ) {
+                panels.close(target);
+              }
+            }
+            void destination.reveal();
           },
           isAvailable: () =>
+            (destination.isCurrent() || destination.atOrigin()) &&
             hostScopeIsCurrent() &&
-            resolveRequest() !== null &&
-            (router.latestLocation.href === origin.href || atDestination()),
+            resolveRequest() !== null,
           onUnavailable: () => {
-            if (atDestination()) router.history.back();
-            toastManager.add({ type: "error", title: gt`Unavailable` });
+            if (destination.isCurrent()) destination.onUnavailable();
           },
         });
+        return popout ? { status: "completed", returnFocus: false } : { status: "completed" };
       },
     });
     if (navigation.current === controller) navigation.current = null;
-    if (exit._tag === "Success" && exit.value) return { status: "completed" };
+    if (exit._tag === "Success" && exit.value) return exit.value;
     return {
       status: "refused",
       reason:
@@ -208,11 +262,7 @@ export function usePluginPageRequestActions(
     allowed: projectIsAvailable,
     navigation: () => navigation,
     view: window,
-    reveal: (target) =>
-      navigate({
-        to: "/$environmentId/$threadId",
-        params: buildThreadRouteParams(target),
-      }),
+    destination: threadDestination,
   });
   return { openRuntimeRequest, openSource };
 }

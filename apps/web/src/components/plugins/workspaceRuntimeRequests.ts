@@ -12,7 +12,11 @@ import {
   type ServerConfig,
 } from "@t3tools/contracts";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
-import type { ActivityScope, WorkspaceResource } from "@t3tools/plugin-api/ui";
+import type {
+  ActivityScope,
+  WorkspaceActionResult,
+  WorkspaceResource,
+} from "@t3tools/plugin-api/ui";
 import type { RegisteredWorkspacePanel } from "@t3tools/plugin-api/ui-registry";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
@@ -58,7 +62,7 @@ export function revealProjectRuntimeRequest(input: {
   readonly isCurrent: () => boolean;
   readonly reveal: (
     request: NonNullable<ReturnType<typeof resolveWorkspaceRuntimeRequest>>,
-  ) => void;
+  ) => WorkspaceActionResult;
   readonly signal: AbortSignal;
 }) {
   const { scope, resource, root, target, signal } = input;
@@ -116,8 +120,7 @@ export function revealProjectRuntimeRequest(input: {
       ownerStatus: current.status,
     });
     if (request === null) return false;
-    input.reveal(request);
-    return true;
+    return input.reveal(request);
   });
   return Effect.runPromiseExit(Effect.scoped(resolve).pipe(Effect.timeout("5 seconds")), {
     signal,
@@ -146,9 +149,12 @@ export function focusRuntimeRequest(input: {
       isAvailable: () =>
         appAtomRegistry.get(pendingRequestFocusAtom) === destination && input.isAvailable(),
       onSettled: (result) => {
+        const current = appAtomRegistry.get(pendingRequestFocusAtom) === destination;
+        // The focus deadline can pass while the exact request is still live.
+        const expired = current && result === "unavailable" && !input.isAvailable();
         release();
-        if (appAtomRegistry.get(pendingRequestFocusAtom) !== destination) return;
-        if (result === "unavailable") {
+        if (!current) return;
+        if (expired) {
           appAtomRegistry.set(pendingRequestNavigationAtom, null);
           input.onUnavailable();
         }

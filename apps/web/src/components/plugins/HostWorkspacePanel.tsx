@@ -1,5 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
-import { useNavigate } from "@tanstack/react-router";
+import { useNavigate, useRouter } from "@tanstack/react-router";
 import {
   scopedThreadKey,
   scopeProjectRef,
@@ -214,6 +214,7 @@ function WorkspacePanelInstance(props: {
       root.deletedAt === null
     );
   };
+  const router = useRouter();
   const sourceActions = createWorkspaceSourceAction({
     environmentId,
     projectId: props.projectId,
@@ -224,18 +225,38 @@ function WorkspacePanelInstance(props: {
     navigation: () => navigation,
     parent: props.threadRef,
     view,
-    reveal: (target) => {
+    destination: (target) => {
       if (target.threadId === props.threadRef.threadId) return;
       const panels = useRightPanelStore.getState();
       const origin = selectActiveRightPanelSurface(panels.byThreadKey, props.threadRef);
-      panels.openThread(props.threadRef, target.threadId, origin?.id);
+      const location = router.history.location;
+      const revision = panels.getUserActionRevision(props.threadRef) + 1;
+      return {
+        reveal: () => panels.openThread(props.threadRef, target.threadId, origin?.id),
+        isCurrent: () => {
+          const active = selectActiveRightPanelSurface(
+            useRightPanelStore.getState().byThreadKey,
+            props.threadRef,
+          );
+          return (
+            router.history.location === location &&
+            panels.getUserActionRevision(props.threadRef) === revision &&
+            active?.kind === "thread" &&
+            active.threadId === target.threadId
+          );
+        },
+        onUnavailable: () => {
+          if (origin) panels.activateSurface(props.threadRef, origin.id);
+          toastManager.add({ type: "error", title: gt`Unavailable` });
+        },
+      };
     },
   });
   const revealRequest = (
     target: ScopedThreadRef,
     request: NonNullable<ReturnType<typeof resolveWorkspaceRuntimeRequest>>,
     projectIsCurrent?: () => boolean,
-  ) => {
+  ): WorkspaceActionResult => {
     const destination = { ...target, requestId: request.id };
     const panels = useRightPanelStore.getState();
     const origin = selectActiveRightPanelSurface(panels.byThreadKey, props.threadRef);
@@ -270,8 +291,13 @@ function WorkspacePanelInstance(props: {
         toastManager.add({ type: "error", title: gt`Unavailable` });
       },
     });
+    return !ownThread && popout
+      ? { status: "completed", returnFocus: false }
+      : { status: "completed" };
   };
-  const openRuntimeRequest = (resource: RuntimeRequestResource): WorkspaceActionResult => {
+  const openRuntimeRequest = (
+    resource: RuntimeRequestResource,
+  ): ReturnType<WorkspacePanelProps["actions"]["openResource"]> => {
     navigation.current?.abort();
     const { environmentId: requestedEnvironmentId, threadId, requestId } = resource;
     if (requestedEnvironmentId !== environmentId)
@@ -284,10 +310,7 @@ function WorkspacePanelInstance(props: {
     const destination = { kind: "runtime-request", ...target, requestId } as const;
     const inActivity = activitySources().includes(threadId);
     const request = inActivity ? resolveRequest(destination) : null;
-    if (request !== null) {
-      revealRequest(target, request);
-      return { status: "completed" };
-    }
+    if (request !== null) return revealRequest(target, request);
     if (projectEvidence === undefined || !canLoadProjectRequest(target, inActivity)) {
       return {
         status: "refused",
@@ -321,7 +344,7 @@ function WorkspacePanelInstance(props: {
       isCurrent() &&
       readEnvironmentScope(environmentId, AuthOrchestrationReadScope) &&
       projectIsCurrent();
-    void revealProjectRuntimeRequest({
+    const result = revealProjectRuntimeRequest({
       scope,
       resource: destination,
       root: props.threadRef,
@@ -330,20 +353,30 @@ function WorkspacePanelInstance(props: {
       session,
       generation,
       isCurrent: navigationIsCurrent,
-      reveal: (request) =>
-        revealRequest(
+      reveal: (request) => {
+        if (navigation.current === controller) navigation.current = null;
+        return revealRequest(
           target,
           request,
           () => projectIsCurrent() && readThread(target)?.thread.projectId === scope.projectId,
-        ),
+        );
+      },
       signal: controller.signal,
-    }).then((exit) => {
+    }).then((exit): WorkspaceActionResult => {
       if (navigation.current === controller) navigation.current = null;
-      if ((exit._tag === "Failure" || !exit.value) && navigationIsCurrent()) {
-        toastManager.add({ type: "error", title: gt`Unavailable` });
-      }
+      if (exit._tag === "Success" && exit.value) return exit.value;
+      if (navigationIsCurrent()) toastManager.add({ type: "error", title: gt`Unavailable` });
+      return {
+        status: "refused",
+        reason:
+          controller.signal.aborted || !isCurrent()
+            ? "inactive"
+            : !readEnvironmentScope(environmentId, AuthOrchestrationReadScope)
+              ? "permission-denied"
+              : "unavailable",
+      };
     });
-    return { status: "completed" };
+    return { status: "pending", result };
   };
   const attachObservation = useStableCallback(
     (observation: WorkspaceObservation): WorkspaceActionResult => {

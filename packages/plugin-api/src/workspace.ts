@@ -34,7 +34,11 @@ export type OpenWorkspaceSource = (
 ) => Promise<WorkspaceSourceResult>;
 
 export type WorkspaceActionResult =
-  | { readonly status: "completed" }
+  | {
+      readonly status: "completed";
+      /** False when a request opened in another window and the caller stayed mounted. */
+      readonly returnFocus?: false;
+    }
   | {
       readonly status: "refused";
       readonly reason:

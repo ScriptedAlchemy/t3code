@@ -54,7 +54,13 @@ export function createWorkspaceSourceAction(host: {
   navigation: () => { current: AbortController | null };
   parent?: ScopedThreadRef;
   view: Window;
-  reveal: (target: ScopedThreadRef) => void | Promise<void>;
+  destination: (target: ScopedThreadRef) =>
+    | {
+        reveal: () => void | Promise<void>;
+        isCurrent: () => boolean;
+        onUnavailable: () => void;
+      }
+    | undefined;
 }) {
   const { environmentId, projectId } = host;
   const readGeneration = () =>
@@ -105,7 +111,7 @@ export function createWorkspaceSourceAction(host: {
       appAtomRegistry.get(environmentThreadDetails.quietThreadAtom(target))?.projection.thread;
     const local = localOwner();
     let checkoutPath = local ? (local.worktreePath ?? root) : undefined;
-    const check = () => {
+    const checkAccess = () => {
       if (
         !host.hostIsCurrent() ||
         session === null ||
@@ -121,10 +127,13 @@ export function createWorkspaceSourceAction(host: {
         return refused("permission-denied");
       if (!root || readProject(projectRef)?.workspaceRoot !== root || !host.allowed(target))
         return refused("scope-mismatch");
-      if (
-        threadPopoutWindow(target) ||
-        appAtomRegistry.get(environmentThreadDetails.statusAtom(target)) === "deleted"
-      )
+      if (threadPopoutWindow(target)) return refused("unavailable");
+      return null;
+    };
+    const check = () => {
+      const denied = checkAccess();
+      if (denied) return denied;
+      if (appAtomRegistry.get(environmentThreadDetails.statusAtom(target)) === "deleted")
         return refused("unavailable");
       const local = localOwner();
       if (
@@ -191,7 +200,8 @@ export function createWorkspaceSourceAction(host: {
     if (stale) return stale;
     if (exit._tag === "Failure") return refused("unavailable");
     if ("status" in exit.value) return exit.value;
-    return revealWorkspaceSource(
+    const destination = host.destination(target);
+    const result = await revealWorkspaceSource(
       {
         ...exit.value,
         target,
@@ -200,10 +210,16 @@ export function createWorkspaceSourceAction(host: {
         line,
         view: host.view,
         parentId: host.parent?.threadId === threadId ? undefined : host.parent?.threadId,
-        isCurrent: () => (host.parent?.threadId !== threadId || host.originIsCurrent()) && !check(),
+        isCurrent: () => (destination?.isCurrent() ?? host.originIsCurrent()) && !check(),
       },
-      () => host.reveal(target),
+      () => destination?.reveal(),
     );
+    if (result.status === "refused" && result.reason === "unavailable") {
+      const denied = checkAccess();
+      if (denied) return denied;
+      if (destination?.isCurrent()) destination.onUnavailable();
+    }
+    return result;
   };
   return {
     openSource: (source: WorkspaceSourceLocation) => {
