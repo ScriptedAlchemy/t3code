@@ -292,16 +292,22 @@ jobs:
           CHANGE_BASE_SHA: ${{ github.event.pull_request.base.sha || github.sha }}
         run: |
           git diff --name-only --diff-filter=ACMR -z "$CHANGE_BASE_SHA" HEAD > "$RUNNER_TEMP/federated-changed-paths"
+          declare -A catalogs=()
           format_files=()
           lint_files=()
           while IFS= read -r -d '' source_path; do
             case "$source_path" in
+              apps/web/src/i18n/translations/*.json) catalogs[web]=1 ;;
+              apps/mobile/src/i18n/translations/*.json) catalogs[mobile]=1 ;;
               *.ts|*.tsx|*.mts|*.cts|*.js|*.jsx|*.mjs|*.cjs|*.json|*.jsonc|*.yaml|*.yml|*.md) format_files+=("$source_path") ;;
             esac
             case "$source_path" in
               *.ts|*.tsx|*.mts|*.cts|*.js|*.jsx|*.mjs|*.cjs) lint_files+=("$source_path") ;;
             esac
           done < "$RUNNER_TEMP/federated-changed-paths"
+          for app in "${!catalogs[@]}"; do
+            (cd "apps/$app" && node ../web/node_modules/gt/bin/main.js generate --check)
+          done
           if [ "${#format_files[@]}" -gt 0 ]; then
             if ! vp fmt --check "${format_files[@]}"; then
               vp fmt "${format_files[@]}"
