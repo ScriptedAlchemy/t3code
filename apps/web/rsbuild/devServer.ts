@@ -88,7 +88,7 @@ export function devServerConfig(root: string): Pick<RsbuildConfig, "dev" | "serv
           // transfer stalls with encode stalls.
           compression({
             brotli: { params: { [NodeZlib.constants.BROTLI_PARAM_QUALITY]: 5 } },
-          }) as unknown as RequestHandler,
+          }) as RequestHandler,
         );
         server.middlewares.use(desktopFrontendMiddleware(root, (message) => console.info(message)));
         server.middlewares.use(thirdPartyLicensesMiddleware());
