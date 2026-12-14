@@ -117,7 +117,7 @@ export function usePageActions(
 
   const pageIsCurrent = () => isPageMounted(page.instanceId, href);
   const threadDestination = (target: ScopedThreadRef) => {
-    const origin = router.latestLocation;
+    const origin = router.history.location;
     const activation = randomUUID();
     const route = {
       to: "/$environmentId/$threadId" as const,
@@ -127,11 +127,15 @@ export function usePageActions(
     const href = router.buildLocation(route).href;
     return {
       reveal: () => router.navigate(route),
-      atOrigin: () => router.latestLocation === origin,
-      isCurrent: () =>
-        router.latestLocation.href === href &&
-        router.latestLocation.state.__TSR_index === origin.state.__TSR_index + 1 &&
-        router.latestLocation.state.workspaceActivation === activation,
+      atOrigin: () => router.history.location === origin,
+      isCurrent: () => {
+        const location = router.history.location;
+        return (
+          location.href === href &&
+          location.state.__TSR_index === origin.state.__TSR_index + 1 &&
+          location.state.workspaceActivation === activation
+        );
+      },
       onUnavailable: () => {
         router.history.back();
         toastManager.add({ type: "error", title: gt`Unavailable` });
@@ -186,43 +190,41 @@ export function usePageActions(
       reveal: (request, stillPending) => {
         navigation.current = null;
         const popout = threadPopoutWindow(target);
-        const destination = popout
-          ? {
-              reveal: () => revealThreadPopout(target),
-              atOrigin: () => false,
-              isCurrent: () => threadPopoutWindow(target) === popout,
-              onUnavailable: () => toastManager.add({ type: "error", title: gt`Unavailable` }),
-            }
-          : threadDestination(target);
+        const destination = threadDestination(target);
         focused = focusRuntimeRequest({
           target,
           request,
           otherWindow: !!popout,
           document: (popout ?? window).document,
           open: () => {
-            if (popout) {
-              destination.reveal();
-              return;
-            }
-            const panels = useRightPanelStore.getState();
-            const panel = selectThreadRightPanelState(panels.byThreadKey, target);
-            if (panel.isOpen) {
-              panels.consumeMaximizeRequest(target);
-              if (panel.maximized) panels.setMaximized(target, false);
-              // On narrow screens a restored panel is a modal sheet that still traps focus.
-              if (
-                rightPanelHostRef(target) === target &&
-                window.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches
-              ) {
-                panels.close(target);
+            if (popout) revealThreadPopout(target);
+            else {
+              const panels = useRightPanelStore.getState();
+              const panel = selectThreadRightPanelState(panels.byThreadKey, target);
+              if (panel.isOpen) {
+                panels.consumeMaximizeRequest(target);
+                if (panel.maximized) panels.setMaximized(target, false);
+                // A restored narrow-screen panel is a modal sheet that traps focus.
+                if (
+                  rightPanelHostRef(target) === target &&
+                  window.matchMedia(RIGHT_PANEL_INLINE_LAYOUT_MEDIA_QUERY).matches
+                ) {
+                  panels.close(target);
+                }
               }
+              void destination.reveal();
             }
-            void destination.reveal();
           },
           isAvailable: () =>
-            (destination.isCurrent() || destination.atOrigin()) && isCurrent() && stillPending(),
+            isCurrent() &&
+            stillPending() &&
+            (popout
+              ? pageIsCurrent() && threadPopoutWindow(target) === popout
+              : (pageIsCurrent() && destination.atOrigin()) || destination.isCurrent()),
           onUnavailable: () => {
-            if (destination.isCurrent()) destination.onUnavailable();
+            if (!popout && destination.isCurrent()) destination.onUnavailable();
+            else if (popout && pageIsCurrent() && threadPopoutWindow(target) === popout)
+              toastManager.add({ type: "error", title: gt`Unavailable` });
           },
         });
       },

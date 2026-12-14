@@ -70,7 +70,6 @@ export function focusRuntimeRequest(input: {
       isAvailable: () =>
         appAtomRegistry.get(pendingRequestFocusAtom) === destination && input.isAvailable(),
       onSettled: (result) => {
-        const expired = result === "unavailable" && !input.isAvailable();
         release();
         if (appAtomRegistry.get(pendingRequestFocusAtom) !== destination) {
           resolve({ status: "refused", reason: "inactive" });
@@ -83,7 +82,7 @@ export function focusRuntimeRequest(input: {
           appAtomRegistry.set(pendingRequestNavigationAtom, null);
         }
         appAtomRegistry.set(pendingRequestFocusAtom, null);
-        if (expired) input.onUnavailable();
+        if (result === "unavailable") input.onUnavailable();
         resolve(
           result === "focused"
             ? { status: "completed", ...(input.otherWindow && { returnFocus: false as const }) }

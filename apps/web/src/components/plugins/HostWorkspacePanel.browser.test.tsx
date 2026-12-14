@@ -1,6 +1,7 @@
 import { createMemoryHistory } from "@tanstack/react-router";
 import { ConnectionBlockedError } from "@t3tools/client-runtime/connection";
 import { runAtomCommand } from "@t3tools/client-runtime/state/runtime";
+import { pendingRequestFocusAtom } from "@t3tools/client-runtime/state/thread-requests";
 import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import {
   authScopeResponse,
@@ -23,6 +24,7 @@ import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import type {
   PluginPageProps,
+  WorkspaceActionResult,
   WorkspaceSourceLocation,
   WorkspaceSourceResult,
   WorkspacePanelProps,
@@ -32,7 +34,6 @@ import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
-import { pendingRequestFocusAtom } from "@t3tools/client-runtime/state/thread-requests";
 import { AsyncResult } from "effect/reactivity";
 import { useLayoutEffect } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -51,7 +52,7 @@ import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentSession, readEnvironmentScope } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
-import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
+import { closeThreadPopout, openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import {
   answerRpc,
   disconnectFakeSessions,
@@ -202,6 +203,7 @@ async function installWorkspace(
   retainPresence?: (read: () => WorkspacePanelProps["operatorPresence"]) => void,
 ) {
   const results: WorkspaceSourceResult[] = [];
+  const requests: ReturnType<WorkspacePanelProps["actions"]["openResource"]>[] = [];
   function Panel(props: WorkspacePanelProps) {
     const { actions, operatorPresence, operatorActivity } = props;
     useLayoutEffect(() => {
@@ -226,6 +228,7 @@ async function installWorkspace(
                 return;
               }
               const result = actions.openResource(resource);
+              if (resource.kind === "runtime-request") requests.push(result);
               if (result.status === "pending")
                 void result.result.then((outcome) => {
                   results.push(outcome);
@@ -265,7 +268,7 @@ async function installWorkspace(
       },
     }),
   );
-  return { ...workspace, results, [Symbol.dispose]: workspace.dispose };
+  return { ...workspace, results, requests, [Symbol.dispose]: workspace.dispose };
 }
 
 function openWorkspace(root: FakeThread) {
@@ -780,6 +783,11 @@ it("opens sibling, deep and root-owned requests from a nested agent's workspace"
   await vi.waitFor(() => expect(popout.querySelector(approval)).not.toBeNull());
   await screen.getByRole("button", { name: `Open ${sibling.id}` }).click();
   await vi.waitFor(() => expect(popout.activeElement).toBe(popout.querySelector(approval)));
+  const result = _workspace.requests.at(-1);
+  expect(result?.status === "pending" ? await result.result : result).toEqual({
+    status: "completed",
+    returnFocus: false,
+  });
   await expect.element(openDeep).toBeVisible();
   expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
 });
@@ -1280,13 +1288,14 @@ async function holdSourceReveal(stack: DisposableStack, target: FakeThread, path
   );
   const contents = "first\nsecond\nthird";
   const checkoutDigest = "1".repeat(64);
+  const sha256 = "796c06772295d9604559518dc7fd2e3a2bc14970902a6fda43d636b29d6b27fc";
   stack.use(
     answerRpc(WS_METHODS.projectsReadFile, () =>
       Effect.succeed({
         relativePath: path,
         sourceIdentity: {
           checkoutDigest,
-          sha256: "796c06772295d9604559518dc7fd2e3a2bc14970902a6fda43d636b29d6b27fc",
+          sha256,
         },
         contents,
         byteLength: contents.length,
@@ -1295,7 +1304,7 @@ async function holdSourceReveal(stack: DisposableStack, target: FakeThread, path
     ),
   );
   const notice = stack.use(vi.spyOn(toastManager, "add").mockReturnValue("source-refused"));
-  return { checkoutDigest, scrolling: scrolling.promise, notice };
+  return { checkoutDigest, sha256, scrolling: scrolling.promise, notice };
 }
 
 it.each(["current", "another-tab", "reselected", "permission-revoked"] as const)(
@@ -1353,12 +1362,14 @@ it.each(["current", "another-tab", "reselected", "permission-revoked"] as const)
     }
     await act(failReveal);
     await expect.element(dialog).not.toBeInTheDocument();
-    expect(workspace.results).toEqual([
-      {
-        status: "refused",
-        reason: change === "permission-revoked" ? "permission-denied" : "unavailable",
-      },
-    ]);
+    await vi.waitFor(() =>
+      expect(workspace.results).toEqual([
+        {
+          status: "refused",
+          reason: change === "permission-revoked" ? "permission-denied" : "unavailable",
+        },
+      ]),
+    );
     if (change === "current") {
       await expect.element(open).toHaveFocus();
       expect(selected()).toMatchObject({ kind: "plugin-panel", contributionId });
@@ -1446,7 +1457,83 @@ describe("project page request navigation", () => {
     };
   }
 
-  it.each(["replacement", "keyboard", "revocation"] as const)(
+  it.each([
+    { outcome: "restores the exact project page", change: "cancel" },
+    { outcome: "returns after the owner disappears", change: "deleted" },
+    { outcome: "keeps a newer navigation to the same thread", change: "replace" },
+  ])("$outcome when a project source reveal fails after navigation", async ({ change }) => {
+    await using _viewport = await desktopViewport();
+    const root = threadWithHistory(`source-origin-${change}`, 1);
+    const target = threadWithHistory(`source-destination-${change}`, 1);
+    using workspace = await installPage(withRequest(target));
+    using _environment = installFakeEnvironment([root, target], {
+      featurePlugins: [advertisedPlugin],
+    });
+    const router = await workspaceRouter(root);
+    await using screen = await renderAppRoot(router);
+    await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
+    await act(() =>
+      router.navigate(
+        pluginPageLink(
+          { id: pluginId + "/project", kind: "navigation.page" },
+          { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID },
+          "symbol:workshop",
+        ),
+      ),
+    );
+    const open = screen.getByRole("button", { name: "Open project request" });
+    await expect.element(open).toBeEnabled();
+    const origin = router.state.location;
+    const path = "src/workshop.ts";
+    using stack = new DisposableStack();
+    const { scrolling, checkoutDigest, sha256, notice } = await holdSourceReveal(
+      stack,
+      target,
+      path,
+    );
+    const result = workspace.source()!({
+      kind: "workspace",
+      environmentId: ENVIRONMENT_ID,
+      projectId: PROJECT_ID,
+      threadId: target.id,
+      path,
+      line: 2,
+      checkoutDigest,
+      sha256,
+    });
+    const dialog = page.getByRole("dialog", { name: /workshop.ts:2/ });
+    await expect.element(dialog).toBeVisible();
+    const cancel = await scrolling;
+    const destination = router.state.location;
+    expect(destination.pathname).toBe(`/${ENVIRONMENT_ID}/${target.id}`);
+    if (change === "replace") {
+      await act(() => router.history.replace(destination.href));
+      expect(router.state.location.state.__TSR_key).not.toBe(destination.state.__TSR_key);
+    } else if (change === "deleted") {
+      await act(() => updateFakeThread({ ...target, deleted: true }));
+      const owner = environmentThreadDetails.quietThreadAtom(
+        scopeThreadRef(ENVIRONMENT_ID, target.id),
+      );
+      await vi.waitFor(() =>
+        expect(appAtomRegistry.get(owner)?.projection.thread.deletedAt).toBeTruthy(),
+      );
+    }
+    const expected = change === "replace" ? router.state.location : origin;
+    await act(cancel);
+    expect(await result).toEqual({ status: "refused", reason: "unavailable" });
+    await expect.element(dialog).not.toBeInTheDocument();
+    if (change === "replace") {
+      await expect.element(screen.getByText(`${target.id}: question 0`)).toBeVisible();
+      expect(notice).not.toHaveBeenCalledWith({ type: "error", title: "Unavailable" });
+    } else {
+      expect(notice).toHaveBeenCalledWith({ type: "error", title: "Unavailable" });
+      await expect.element(open).toBeEnabled();
+    }
+    expect(router.state.location.href).toBe(expected.href);
+    expect(router.state.location.state.__TSR_key).toBe(expected.state.__TSR_key);
+  });
+
+  it.each(["replacement", "keyboard", "revocation", "deadline"] as const)(
     "respects %s while an approval is waiting for focus",
     async (change) => {
       await using _viewport = await desktopViewport();
@@ -1454,7 +1541,7 @@ describe("project page request navigation", () => {
       const root = threadWithHistory(`approval-origin-${change}`, 1);
       const target = withRequest(threadWithHistory(`approval-owner-${change}`, 1));
       const owner = scopeThreadRef(ENVIRONMENT_ID, target.id);
-      using _workspace = await installPage(target);
+      using workspace = await installPage(target);
       let allowed = true;
       using _environment = installFakeEnvironment([root, target], {
         featurePlugins: [advertisedPlugin],
@@ -1478,10 +1565,16 @@ describe("project page request navigation", () => {
         });
         await open.click();
         await expect.element(approval).toHaveFocus();
+        await vi.waitFor(() =>
+          expect(workspace.result).toHaveBeenLastCalledWith({ status: "completed" }),
+        );
         router.history.back();
         await expect.element(open).toBeEnabled();
       }
 
+      workspace.result.mockClear();
+      const settled = Promise.withResolvers<WorkspaceActionResult>();
+      workspace.result.mockImplementationOnce(settled.resolve);
       using failure = vi.spyOn(toastManager, "add").mockReturnValue("request-refused");
       const origin = router.state.location;
       screen.container.dataset.workspaceUnavailable = "true";
@@ -1490,7 +1583,24 @@ describe("project page request navigation", () => {
       expect(appAtomRegistry.get(pendingRequestFocusAtom)?.requestId).toBe(
         target.runtimeRequests![0]!.id,
       );
+      expect(workspace.result).not.toHaveBeenCalled();
       const destination = router.state.location;
+      if (change === "deadline") {
+        expect(
+          Option.getOrNull(appAtomRegistry.get(environmentThreadDetails.stateAtom(owner)).data)
+            ?.runtimeRequests[0]?.status,
+        ).toBe("pending");
+        expect(await settled.promise).toEqual({ status: "refused", reason: "unavailable" });
+        expect(appAtomRegistry.get(pendingRequestFocusAtom)).toBeNull();
+        delete screen.container.dataset.workspaceUnavailable;
+        await expect.element(open).toBeEnabled();
+        expect(router.state.location.state.__TSR_key).toBe(origin.state.__TSR_key);
+        expect(failure).toHaveBeenCalledWith({ type: "error", title: "Unavailable" });
+        expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(
+          false,
+        );
+        return;
+      }
       if (change === "revocation") {
         const session = environmentSession.sessionStateAtom(ENVIRONMENT_ID);
         using reset = new DisposableStack();
@@ -1534,75 +1644,12 @@ describe("project page request navigation", () => {
       await expect.element(screen.getByText(`${target.id}: question 0`)).toBeVisible();
       expect(failure).not.toHaveBeenCalledWith({ type: "error", title: "Unavailable" });
       expect(router.state.location.state.__TSR_key).toBe(replacement);
+      expect(workspace.result).not.toHaveBeenCalledWith({ status: "completed" });
       expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(
         false,
       );
     },
   );
-
-  it.each([
-    { outcome: "restores the exact project page", change: "cancel" },
-    { outcome: "returns after the owner disappears", change: "deleted" },
-    { outcome: "keeps a newer navigation to the same thread", change: "replace" },
-  ])("$outcome when a project source reveal fails after navigation", async ({ change }) => {
-    await using _viewport = await desktopViewport();
-    const root = threadWithHistory(`source-origin-${change}`, 1);
-    const target = threadWithHistory(`source-destination-${change}`, 1);
-    using workspace = await installPage(withRequest(target));
-    using _environment = installFakeEnvironment([root, target], {
-      featurePlugins: [advertisedPlugin],
-    });
-    const router = await workspaceRouter(root);
-    await using screen = await renderAppRoot(router);
-    await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
-    await act(() => router.navigate(pageLink()));
-    const open = screen.getByRole("button", { name: "Open project request" });
-    await expect.element(open).toBeEnabled();
-    const origin = router.state.location;
-    const path = "src/workshop.ts";
-    using stack = new DisposableStack();
-    const { scrolling, checkoutDigest, notice } = await holdSourceReveal(stack, target, path);
-    const result = workspace.source()!({
-      kind: "workspace",
-      environmentId: ENVIRONMENT_ID,
-      projectId: PROJECT_ID,
-      threadId: target.id,
-      path,
-      line: 2,
-      checkoutDigest,
-      sha256: "796c06772295d9604559518dc7fd2e3a2bc14970902a6fda43d636b29d6b27fc",
-    });
-    const dialog = page.getByRole("dialog", { name: /workshop.ts:2/ });
-    await expect.element(dialog).toBeVisible();
-    const cancel = await scrolling;
-    const destination = router.state.location;
-    expect(destination.pathname).toBe(`/${ENVIRONMENT_ID}/${target.id}`);
-    if (change === "replace") {
-      await act(() => router.history.replace(destination.href));
-      expect(router.state.location.state.__TSR_key).not.toBe(destination.state.__TSR_key);
-    } else if (change === "deleted") {
-      await act(() => updateFakeThread({ ...target, deleted: true }));
-      const owner = environmentThreadDetails.quietThreadAtom(
-        scopeThreadRef(ENVIRONMENT_ID, target.id),
-      );
-      await vi.waitFor(() =>
-        expect(appAtomRegistry.get(owner)?.projection.thread.deletedAt).toBeTruthy(),
-      );
-    }
-    const expected = change === "replace" ? router.state.location : origin;
-    await act(cancel);
-    expect(await result).toEqual({ status: "refused", reason: "unavailable" });
-    await expect.element(dialog).not.toBeInTheDocument();
-    if (change === "replace") {
-      await expect.element(screen.getByText(`${target.id}: question 0`)).toBeVisible();
-      expect(notice).not.toHaveBeenCalledWith({ type: "error", title: "Unavailable" });
-    } else {
-      expect(notice).toHaveBeenCalledWith({ type: "error", title: "Unavailable" });
-      await expect.element(open).toBeEnabled();
-    }
-    expect(router.state.location.href).toBe(expected.href);
-    expect(router.state.location.state.__TSR_key).toBe(expected.state.__TSR_key);
-  });
 
   it("reveals only the verified linked PR base from a threadless page, including a deleted path", async () => {
     await using _viewport = await desktopViewport();
@@ -2087,6 +2134,12 @@ describe("project page request navigation", () => {
     await expect.element(open).toBeEnabled();
     const origin = router.state.location.href;
     const retained = project.request()!;
+    const target = scopeThreadRef(ENVIRONMENT_ID, owner.id);
+    await act(() => {
+      const panels = useRightPanelStore.getState();
+      panels.openFile(target, "src/math.ts", 1);
+      panels.setMaximized(target, true);
+    });
     await open.click();
     await vi.waitFor(() => expect(project.result).toHaveBeenCalledWith({ status: "completed" }));
     await expect.element(screen.getByText("Exact question")).toBeVisible();
@@ -2102,6 +2155,19 @@ describe("project page request navigation", () => {
     await expect.element(open).toBeEnabled();
     expect(router.state.location.href).toBe(origin);
     expect(await retained(project.address)).toEqual({ status: "refused", reason: "inactive" });
+
+    await openThreadPopout(target);
+    const popout = threadPopoutWindow(target)?.document;
+    if (!popout) throw new Error("The thread pop-out did not open.");
+    const selector = `[data-chat-thread-key="${CSS.escape(scopedThreadKey(target))}"] [data-runtime-request-id="${project.address.requestId}"]`;
+    await vi.waitFor(() => expect(popout.querySelector("[data-chat-thread-key]")).not.toBeNull());
+    await open.click();
+    await vi.waitFor(() => expect(popout.activeElement).toBe(popout.querySelector(selector)));
+    await vi.waitFor(() =>
+      expect(project.result).toHaveBeenLastCalledWith({ status: "completed", returnFocus: false }),
+    );
+    expect(router.state.location.href).toBe(origin);
+    await act(() => closeThreadPopout(target));
 
     project.result.mockClear();
     using failure = vi.spyOn(toastManager, "add").mockReturnValue("request-refused");
