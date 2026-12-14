@@ -45,7 +45,7 @@ export function usePluginPreviewSessionCount(environmentId: EnvironmentId, threa
 }
 
 // Hub tickets are single use, so each viewer resolves its own access, as device previews do.
-const mediaAccessAtom = Atom.family((environmentId: EnvironmentId) =>
+export const pluginPreviewMediaAccessAtom = Atom.family((environmentId: EnvironmentId) =>
   Atom.family((_viewer: string) =>
     connectionAtomRuntime
       .atom((get) => {
@@ -59,8 +59,6 @@ const mediaAccessAtom = Atom.family((environmentId: EnvironmentId) =>
       .pipe(Atom.setIdleTTL(0)),
   ),
 );
-
-export const pluginPreviewMediaAccessAtom = mediaAccessAtom;
 
 /** The frame URL for a session, or null while access is still being resolved. */
 export function pluginPreviewFrameUrl(
