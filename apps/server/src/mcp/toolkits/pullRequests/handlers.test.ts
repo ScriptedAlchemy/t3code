@@ -843,6 +843,36 @@ describe("source control tools", () => {
     }),
   );
 
+  it.effect("reads and updates a linked PR in a tracked repository on another forge", () =>
+    Effect.gen(function* () {
+      const asked: Array<PullRequestRef> = [];
+      const project = {
+        ...makeProject(),
+        trackedFolders: [{ name: "api", path: "/workspace/project/api", discovered: true }],
+      };
+      const target = { host: "gitlab.com", repository: "t3tools/api", number: 43 };
+      const link = makeLink(43, {
+        ...target,
+        url: "https://gitlab.com/t3tools/api/-/merge_requests/43",
+        source: "created",
+      });
+      const harness = yield* makeHarness({
+        project,
+        thread: makeThread([link]),
+        pullRequests: {
+          detail: (ref) => Effect.sync(() => asked.push(ref)).pipe(Effect.as(detail)),
+          activity: () => Effect.succeed(activity),
+          update: (ref) => Effect.sync(() => void asked.push(ref)),
+        },
+      });
+      const input = { repository: "T3Tools/API", number: 43 };
+      const read = yield* harness.call("pull_request_read", input);
+      yield* harness.call("pull_request_update", { ...input, title: "New title" });
+      expect(asked).toMatchObject([target, { ...target, title: "New title" }]);
+      expect(read).toMatchObject({ ...target, url: link.url });
+    }),
+  );
+
   it.effect("never guesses between hosts, across PR numbers, or from hidden links", () =>
     Effect.gen(function* () {
       const harness = yield* makeHarness({
