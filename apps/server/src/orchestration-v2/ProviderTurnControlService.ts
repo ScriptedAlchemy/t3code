@@ -33,6 +33,7 @@ import { samePolicyRunWork, type PolicyWorkStopTarget } from "./PolicyWorkStop.t
 import {
   handoffBudget,
   DEFAULT_HANDOFF_TOKEN_CAP,
+  handoffTokenCapConfig,
 } from "@t3tools/provider-core/server/handoffBudget";
 import { contextMessageFingerprint, withInlineContext } from "./ContextHandoffDelivery.ts";
 
@@ -724,6 +725,48 @@ export const layer: Layer.Layer<
                   return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
                 if (thread.deletedAt !== null)
                   return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
+                const tokenCap = yield* handoffTokenCapConfig.pipe(
+                  Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
+                );
+                const budgetBytes = Effect.gen(function* () {
+                  const current = yield* projections.getProviderControlContext(
+                    input.threadId,
+                    input,
+                  );
+                  const target = current.providerThread;
+                  const turn = current.providerTurn;
+                  if (
+                    !target ||
+                    !turn ||
+                    turn.providerThreadId !== target.id ||
+                    turn.runAttemptId !== attemptId
+                  )
+                    return 0;
+                  const usage = turn.tokenUsage;
+                  const contextUsage =
+                    usage === undefined
+                      ? target.contextUsage
+                      : {
+                          ...target.contextUsage,
+                          usedTokens: usage.usedTokens,
+                          ...(usage.maxTokens != null && usage.maxTokens > 0
+                            ? { maxTokens: usage.maxTokens }
+                            : {}),
+                          ...(usage.autoCompactThreshold === undefined
+                            ? {}
+                            : { autoCompactThreshold: usage.autoCompactThreshold }),
+                        };
+                  return Math.max(
+                    0,
+                    handoffBudget({
+                      tokenCap,
+                      userText: text,
+                      attachments: message.attachments,
+                      providerThread: { ...target, contextUsage },
+                      nativeContextEstimate: 0,
+                    }) - 32,
+                  );
+                }).pipe(Effect.orElseSucceed(() => 0));
                 return yield* featureContext.value.deliver(
                   {
                     turn: {
@@ -739,16 +782,7 @@ export const layer: Layer.Layer<
                       phase: "steer",
                       text,
                     },
-                    budgetBytes: Math.max(
-                      0,
-                      handoffBudget({
-                        tokenCap: DEFAULT_HANDOFF_TOKEN_CAP,
-                        userText: text,
-                        attachments: message.attachments,
-                        providerThread: loaded.providerThread,
-                        nativeContextEstimate: 0,
-                      }) - 32,
-                    ),
+                    budgetBytes,
                     isCurrent: Effect.gen(function* () {
                       const current = yield* projections.getProviderControlContext(
                         input.threadId,

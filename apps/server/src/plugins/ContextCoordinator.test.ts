@@ -914,6 +914,47 @@ describe("coordinated plugin context", () => {
       }).pipe(Effect.scoped),
   );
 
+  it.effect.each(["optional", "required"] as const)(
+    "checks the remaining budget after reserving %s context",
+    (policy) =>
+      Effect.gen(function* () {
+        const { coordinator, store } = yield* harness([
+          source({ pluginId: "example/policy", items: [item("rule", "Required rule.")] }),
+          source({ pluginId: "example/extra", policy, items: [item("extra", "é".repeat(100))] }),
+        ]);
+        let available = 1_024;
+        const sent: string[] = [];
+        const result = yield* coordinator
+          .deliver(
+            input("shrink", {
+              budgetBytes: Effect.sync(() => available),
+              onPrepared: () => {
+                available = 100;
+              },
+            }),
+            (text) => Effect.sync(() => sent.push(text)),
+            classifyFailure,
+          )
+          .pipe(Effect.result);
+        const receipts = yield* store.read(scope);
+        if (policy === "required") {
+          expect(result).toMatchObject({ _tag: "Failure", failure: { reason: "budget" } });
+          expect(sent).toEqual([]);
+          expect(receipts).toMatchObject([{ status: "unsent" }]);
+        } else {
+          expect(Result.isSuccess(result)).toBe(true);
+          expect(sent).toHaveLength(1);
+          expect(sent[0]).toContain("Required rule.");
+          expect(sent[0]).not.toContain("example/extra");
+          expect(receipts.map(({ status }) => status).sort()).toEqual(["accepted", "unsent"]);
+          const accepted = receipts.find(({ status }) => status === "accepted");
+          expect(
+            accepted?.plan.filter(({ items }) => items.length).map(({ pluginId }) => pluginId),
+          ).toEqual(["example/policy"]);
+        }
+      }).pipe(Effect.scoped),
+  );
+
   it.effect(
     "refuses a required contribution that cannot fit instead of sending a partial policy",
     () =>
