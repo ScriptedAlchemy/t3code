@@ -253,18 +253,24 @@ const textOf = (result: McpSchema.CallToolResult) =>
 
 const linkToken = "synthetic-peer-token";
 const remoteUrl = "https://feature-host-b.invalid";
-const fixture = (remoteTools: ReadonlyArray<FeatureToolDeclaration>) =>
+const fixture = (
+  remoteTools: ReadonlyArray<FeatureToolDeclaration>,
+  denied?: "origin" | "destination",
+) =>
   Effect.gen(function* () {
     const reads: Array<ReadResult> = [];
     const received: Array<unknown> = [];
     const dispatches: Array<Dispatch> = [];
     const settingsContext = yield* Layer.build(
-      ServerSettings.layerTest({ linkedEnvironmentsEnabled: true }),
+      ServerSettings.layerTest(
+        {},
+        denied === "destination"
+          ? { organization: "Example", lockedSettings: [], limits: { linkedEnvironments: false } }
+          : undefined,
+      ),
     );
-    const settings = Context.get(settingsContext, ServerSettings.ServerSettingsService);
     const switchboard = {
       outgoingLink: true,
-      outgoingEnabled: true,
       revoked: false,
       remoteScope: thereScope,
       caller: hereThread,
@@ -335,7 +341,7 @@ const fixture = (remoteTools: ReadonlyArray<FeatureToolDeclaration>) =>
     );
     const epoch = DateTime.makeUnsafe("2026-01-01T00:00:00.000Z");
     const links = Layer.mock(PeerLinks.PeerLinks)({
-      enabled: Effect.sync(() => switchboard.outgoingEnabled),
+      disabled: denied === "origin" ? "Disabled by policy" : undefined,
       resolve: (id) =>
         Effect.suspend(() =>
           switchboard.outgoingLink && id === there.environmentId
@@ -411,7 +417,7 @@ const fixture = (remoteTools: ReadonlyArray<FeatureToolDeclaration>) =>
         success: Schema.Unknown,
         limits: { runtimeMode: "full-access", interactionMode: "default" },
       });
-    return { call, callPeer, reads, received, dispatches, settings, switchboard, remoteLifetime };
+    return { call, callPeer, reads, received, dispatches, switchboard, remoteLifetime };
   });
 
 const linkedArgs = {
@@ -497,22 +503,23 @@ it.effect(
   () =>
     Effect.gen(function* () {
       const test = yield* fixture([linkedTool]);
-      const { call, settings, switchboard } = test;
+      const { call, switchboard } = test;
       const query = () =>
         call(linkedArgs).pipe(Effect.map((result) => failCode(textOf(result)).code));
       switchboard.outgoingLink = false;
       expect(yield* query()).toBe("invalid_request");
       switchboard.outgoingLink = true;
-      switchboard.outgoingEnabled = false;
-      expect(yield* query()).toBe("capability_denied");
-      switchboard.outgoingEnabled = true;
+      const blocked = yield* fixture([linkedTool], "origin");
+      expect(failCode(textOf(yield* blocked.call(linkedArgs))).code).toBe("capability_denied");
+      expect(blocked.received).toEqual([]);
       expect(test.received).toEqual([]);
       switchboard.revoked = true;
       expect(yield* query()).toBe("capability_denied");
       switchboard.revoked = false;
-      yield* settings.updateSettings({ linkedEnvironmentsEnabled: false });
-      expect(yield* query()).toBe("orchestration_error");
-      yield* settings.updateSettings({ linkedEnvironmentsEnabled: true });
+      const denied = yield* fixture([linkedTool], "destination");
+      expect(failCode(textOf(yield* denied.call(linkedArgs))).code).toBe("orchestration_error");
+      expect(denied.reads).toEqual([]);
+      expect(denied.dispatches).toEqual([]);
       switchboard.remoteScope = { ...thereScope, capabilities: new Set() };
       expect(yield* query()).toBe("capability_denied");
       switchboard.remoteScope = thereScope;
