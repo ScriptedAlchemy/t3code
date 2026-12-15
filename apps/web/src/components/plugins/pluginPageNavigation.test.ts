@@ -8,14 +8,38 @@ import { describe, expect, it } from "vite-plus/test";
 import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
 import type { PluginSearchQuery, PluginSearchResult } from "@t3tools/plugin-api/ui";
 import * as Schema from "effect/Schema";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts";
 import { queryPluginSource } from "./queryPluginSource";
 import {
   pluginPageLink,
+  projectNavigationDestinations,
   readPluginPageResultKey,
   validatePluginPageSearch,
 } from "./pluginPageNavigation";
 
 describe("plugin page navigation", () => {
+  it("discloses only admitted project labels and IDs from the owning environment", () => {
+    const environmentId = EnvironmentId.make("owned");
+    const projectA = { environmentId, id: ProjectId.make("a"), title: "Same label" };
+    const projectB = { ...projectA, id: ProjectId.make("b") };
+    const projects = [
+      { ...projectA, workspaceRoot: "/private/a", threadId: "private-thread" },
+      { ...projectB, workspaceRoot: "/private/b" },
+      { ...projectA, environmentId: EnvironmentId.make("elsewhere"), title: "Never disclose" },
+      { ...projectA, id: ProjectId.make("scratch"), isScratch: true as const },
+      { ...projectA, id: ProjectId.make("archived"), archivedAt: "2026-01-01T00:00:00.000Z" },
+    ];
+    expect(projectNavigationDestinations(environmentId, projects, false)).toEqual([
+      { projectId: "a", label: "Same label" },
+      { projectId: "b", label: "Same label" },
+    ]);
+    expect(projectNavigationDestinations(environmentId, projects, true)).toEqual([
+      { projectId: "a", label: "Same label" },
+      { projectId: "archived", label: "Same label" },
+      { projectId: "b", label: "Same label" },
+    ]);
+  });
+
   it("retains bounded encoded destinations without expanding search result IDs", async () => {
     // 360 UTF-16 path units occupy at most 1,080 UTF-8 bytes, or 1,440 base64url characters.
     const resultKey = "decision:9007199254740991:p:" + "55WM".repeat(360);

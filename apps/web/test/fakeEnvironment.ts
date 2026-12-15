@@ -622,7 +622,10 @@ export function installFakeEnvironment(
   options?: {
     readonly acceptCommands?: boolean;
     readonly keybindings?: ResolvedKeybindingsConfig;
-    readonly extraProjects?: ReadonlyArray<Pick<OrchestrationProjectShell, "id" | "title">>;
+    readonly extraProjects?: ReadonlyArray<
+      Pick<OrchestrationProjectShell, "id" | "title"> &
+        Partial<Pick<OrchestrationProjectShell, "workspaceRoot" | "archivedAt">>
+    >;
     /** Commands left unanswered even when accepting, until `rejectPendingCommand`. */
     readonly holdCommand?: (command: OrchestrationV2Command) => boolean;
     readonly providers?: ReadonlyArray<unknown>;
@@ -652,7 +655,7 @@ export function installFakeEnvironment(
     ...(options?.extraProjects ?? []).map((extra) => ({
       ...project,
       ...extra,
-      workspaceRoot: `/workspace/${extra.title}`,
+      workspaceRoot: extra.workspaceRoot ?? `/workspace/${extra.title}`,
     })),
   ];
   publishSnapshots();
@@ -693,6 +696,16 @@ export function installFakeEnvironment(
       publishSnapshots();
     },
   };
+}
+
+export function updateFakeProject(
+  id: ProjectId,
+  update: Partial<OrchestrationProjectShell> | null,
+): void {
+  projects = projects.flatMap((project) =>
+    project.id !== id ? [project] : update === null ? [] : [{ ...project, ...update }],
+  );
+  publishSnapshots();
 }
 
 /** Answers the oldest unanswered command with the server's rejection. */

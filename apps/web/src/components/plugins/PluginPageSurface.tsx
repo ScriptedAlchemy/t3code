@@ -8,6 +8,7 @@ import type { RegisteredPluginPage } from "@t3tools/plugin-api/ui-registry";
 import { getUiComposition } from "../../federation/uiComposition";
 import { usePageActions } from "./usePluginPageRequestActions";
 import { HostPluginScope } from "./HostPluginScope";
+import { useProjectNavigation } from "./useProjectNavigation";
 
 export function usePluginPages() {
   const registry = getUiComposition();
@@ -46,6 +47,11 @@ export function PluginPageSurface({
   const { resultKey, ...pageScope } = scope;
   const page = usePluginPages().find((entry) => entry.id === id && entry.kind === kind);
   const actions = usePageActions(page, pageScope, href);
+  const projectNavigation = useProjectNavigation({
+    entry: page,
+    scope: pageScope,
+    originIsCurrent: () => router.latestLocation.href === href,
+  });
   if (!page)
     return (
       <p role="status">
@@ -84,6 +90,7 @@ export function PluginPageSurface({
               scope={pageScope}
               openPluginView={openPluginView}
               {...(actions && { actions })}
+              {...(projectNavigation && { projectNavigation })}
               {...(resultKey && { resultKey })}
             />
           </HostPluginScope>

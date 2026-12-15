@@ -6,6 +6,7 @@ import { scopedThreadKey, scopeThreadRef } from "@t3tools/client-runtime/environ
 import {
   authScopeResponse,
   AuthFilesystemReadScope,
+  AuthOrchestrationReadScope,
   AuthStandardClientScopes,
   NodeId,
   ORCHESTRATION_V2_WS_METHODS,
@@ -24,6 +25,7 @@ import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import type {
   PluginPageProps,
+  PluginProjectNavigation,
   WorkspaceActionResult,
   WorkspaceSourceLocation,
   WorkspaceSourceResult,
@@ -35,7 +37,7 @@ import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
 import { AsyncResult } from "effect/reactivity";
-import { useLayoutEffect } from "react";
+import { useLayoutEffect, useSyncExternalStore } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
@@ -44,6 +46,7 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { toastManager } from "~/components/ui/toast";
 import { initializeFederatedFeaturePlugins } from "~/federation/featurePlugins";
+import { getUiComposition } from "~/federation/uiComposition";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import "~/index.css";
 import { startWorkspaceFocus } from "~/lib/workspaceFocus";
@@ -52,6 +55,7 @@ import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { environmentSession, readEnvironmentScope } from "~/state/session";
 import { environmentThreadDetails } from "~/state/threads";
+import { readProject } from "~/state/entities";
 import { closeThreadPopout, openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import {
   answerRpc,
@@ -62,6 +66,7 @@ import {
   PROJECT_ID,
   threadWithHistory,
   updateFakeThread,
+  updateFakeProject,
   type FakeDriver,
   type FakeThread,
 } from "../../../test/fakeEnvironment";
@@ -277,6 +282,85 @@ function openWorkspace(root: FakeThread) {
     .openPluginPanel(scopeThreadRef(ENVIRONMENT_ID, root.id), contributionId, "Requests");
 }
 
+async function installProjectTravel(releaseId = "v1", followActiveThread = false) {
+  const pageId = `${pluginId}/project`;
+  const latest = new Map<string, PluginProjectNavigation>();
+  const results: WorkspaceActionResult[] = [];
+  const noProjects: ReturnType<PluginProjectNavigation["getSnapshot"]> = [];
+  const unavailable = () => noProjects;
+  const noSubscription = () => () => {};
+  function Travel({
+    navigation,
+    projectId,
+  }: {
+    navigation: PluginProjectNavigation | undefined;
+    projectId: string | undefined;
+  }) {
+    const projects = useSyncExternalStore(
+      navigation?.subscribe ?? noSubscription,
+      navigation?.getSnapshot ?? unavailable,
+    );
+    useLayoutEffect(() => {
+      if (navigation && projectId) latest.set(projectId, navigation);
+    }, [navigation, projectId]);
+    return (
+      <section aria-label={`Project travel ${projectId}`}>
+        {projects.map((project) => (
+          <button
+            key={project.projectId}
+            type="button"
+            onClick={() =>
+              void navigation
+                ?.openProject(project.projectId, pageId)
+                .then((result) => results.push(result))
+            }
+          >{`Visit ${project.projectId}`}</button>
+        ))}
+      </section>
+    );
+  }
+  function Panel(props: WorkspacePanelProps) {
+    return (
+      <>
+        {props.followFile && <span>{props.followFile}</span>}
+        <Travel navigation={props.projectNavigation} projectId={props.scope.projectId} />
+      </>
+    );
+  }
+  function ProjectPage(props: PluginPageProps) {
+    return <Travel navigation={props.projectNavigation} projectId={props.scope.projectId} />;
+  }
+  const page = { localId: "project", kind: "navigation.page", title: "Project", order: 0 } as const;
+  const installation = await initializeFederatedFeaturePlugins(
+    undefined,
+    {
+      format: 1,
+      plugins: [
+        {
+          enabled: true,
+          release: {
+            ...feature,
+            releaseId,
+            contributions: [...feature.contributions, page],
+            projectWorkers: [{ localId: "reader", version: 1, evidence: { version: "2" } }],
+          },
+        },
+      ],
+    },
+    async (release) => ({
+      uiPlugin: {
+        ...release,
+        target: "web",
+        contributions: [
+          { localId: "requests", kind: "workspace.panel", Component: Panel, followActiveThread },
+          { ...page, Component: ProjectPage },
+        ],
+      },
+    }),
+  );
+  return { ...installation, latest, results, pageId, [Symbol.dispose]: installation.dispose };
+}
+
 async function workspaceRouter(root: FakeThread) {
   __setClientSettingsForTests({
     ...DEFAULT_CLIENT_SETTINGS,
@@ -319,6 +403,281 @@ function disconnectEnvironment(): AsyncDisposable {
     },
   };
 }
+
+it("carries an opted-in panel to the visible thread and revokes its previous actions", async () => {
+  await using _viewport = await desktopViewport();
+  const root = threadWithHistory("follow-origin", 1);
+  const next = { ...threadWithHistory("follow-next", 1), projectId: otherProject };
+  using workspace = await installProjectTravel("v1", true);
+  using _environment = installFakeEnvironment([root, next], {
+    featurePlugins: [advertisedPlugin],
+    extraProjects: [{ id: otherProject, title: "Other", workspaceRoot: "/workspace/other" }],
+  });
+  const router = await workspaceRouter(root);
+  await using screen = await renderAppRoot(router);
+  const visit = (thread: FakeThread) =>
+    act(() =>
+      router.navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: ENVIRONMENT_ID, threadId: thread.id },
+      }),
+    );
+  const directory = (projectId: string) =>
+    screen.getByRole("region", { name: `Project travel ${projectId}` });
+  await expect.element(screen.getByText("follow-origin: question 0")).toBeVisible();
+  await act(() => openWorkspace(root));
+  await expect.element(directory(PROJECT_ID)).toBeVisible();
+  const departed = workspace.latest.get(PROJECT_ID)!;
+  const panels = useRightPanelStore.getState();
+  const destination = scopeThreadRef(ENVIRONMENT_ID, next.id);
+  await act(() => panels.openFile(destination, "src/active.ts"));
+  await visit(next);
+  await expect.element(directory(otherProject)).toBeVisible();
+  await expect.element(screen.getByText("src/active.ts", { exact: true })).toBeVisible();
+  expect(departed.getSnapshot()).toEqual([]);
+  expect(await departed.openProject(otherProject, workspace.pageId)).toEqual({
+    status: "refused",
+    reason: "inactive",
+  });
+  await visit(root);
+  await expect.element(directory(PROJECT_ID)).toBeVisible();
+  await visit(next);
+  await expect.element(directory(otherProject)).toBeVisible();
+  await expect.element(screen.getByText("src/active.ts", { exact: true })).not.toBeInTheDocument();
+  await act(() => {
+    panels.close(destination);
+    panels.close(scopeThreadRef(ENVIRONMENT_ID, root.id));
+  });
+  await visit(root);
+  await expect.element(screen.getByText("follow-origin: question 0")).toBeVisible();
+  await expect.element(directory(PROJECT_ID)).not.toBeInTheDocument();
+});
+
+it.each(["page", "panel"] as const)(
+  "travels from a %s through authorized project scopes without carrying thread state",
+  async (origin) => {
+    await using _viewport = await desktopViewport();
+    const root = threadWithHistory(`travel-${origin}`, 1);
+    using workspace = await installProjectTravel();
+    using _environment = installFakeEnvironment([root], {
+      featurePlugins: [advertisedPlugin],
+      extraProjects: [
+        { id: otherProject, title: "render", workspaceRoot: "/workspace/other" },
+        {
+          id: ProjectId.make("archived-project"),
+          title: "Not admitted",
+          archivedAt: "2026-01-01T00:00:00.000Z",
+        },
+      ],
+    });
+    const router = await workspaceRouter(root);
+    await using screen = await renderAppRoot(router);
+    await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
+    await act(() =>
+      origin === "panel"
+        ? openWorkspace(root)
+        : router.navigate(
+            pluginPageLink(
+              { id: workspace.pageId, kind: "navigation.page" },
+              { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID, threadId: root.id },
+              "decision:old-result",
+            ),
+          ),
+    );
+    await expect
+      .element(screen.getByRole("button", { name: `Visit ${otherProject}` }))
+      .toBeVisible();
+    const retained = workspace.latest.get(PROJECT_ID)!;
+    const originHref = router.state.location.href;
+    expect(retained.getSnapshot()).toEqual([
+      { projectId: otherProject, label: "render" },
+      { projectId: PROJECT_ID, label: "render" },
+    ]);
+    expect(retained.getSnapshot()).toBe(retained.getSnapshot());
+    expect(await retained.openProject("foreign-environment-project", workspace.pageId)).toEqual({
+      status: "refused",
+      reason: "unavailable",
+    });
+    expect(await retained.openProject(otherProject, "unrelated/release/page")).toEqual({
+      status: "refused",
+      reason: "scope-mismatch",
+    });
+    await userEvent.click(screen.getByRole("button", { name: `Visit ${otherProject}` }));
+    await expect
+      .element(screen.getByRole("region", { name: `Project travel ${otherProject}` }))
+      .toBeVisible();
+    await vi.waitFor(() => expect(workspace.results).toEqual([{ status: "completed" }]));
+    expect(router.state.location.search).toEqual({
+      environmentId: ENVIRONMENT_ID,
+      projectId: otherProject,
+    });
+    expect(appAtomRegistry.get(pendingRequestFocusAtom)).toBeNull();
+    expect(retained.getSnapshot()).toEqual([]);
+    expect(await retained.openProject(PROJECT_ID, workspace.pageId)).toEqual({
+      status: "refused",
+      reason: "inactive",
+    });
+    await userEvent.click(screen.getByRole("button", { name: `Visit ${PROJECT_ID}` }));
+    await expect
+      .element(screen.getByRole("region", { name: `Project travel ${PROJECT_ID}` }))
+      .toBeVisible();
+    await vi.waitFor(() =>
+      expect(workspace.results).toEqual([{ status: "completed" }, { status: "completed" }]),
+    );
+    expect(router.state.location.search).toEqual({
+      environmentId: ENVIRONMENT_ID,
+      projectId: PROJECT_ID,
+    });
+    expect(await retained.openProject(otherProject, workspace.pageId)).toEqual({
+      status: "refused",
+      reason: "inactive",
+    });
+    await act(() => router.history.go(-2));
+    await vi.waitFor(() => expect(router.state.location.href).toBe(originHref));
+    await expect
+      .element(screen.getByRole("button", { name: `Visit ${otherProject}` }))
+      .toBeVisible();
+    expect(await retained.openProject(otherProject, workspace.pageId)).toEqual({
+      status: "refused",
+      reason: "inactive",
+    });
+    const current = workspace.latest.get(PROJECT_ID)!;
+    await act(() => updateFakeProject(otherProject, null));
+    await vi.waitFor(() =>
+      expect(current.getSnapshot()).toEqual([{ projectId: PROJECT_ID, label: "render" }]),
+    );
+    expect(await current.openProject(otherProject, workspace.pageId)).toEqual({
+      status: "refused",
+      reason: "unavailable",
+    });
+    expect(router.state.location.href).toBe(originHref);
+  },
+);
+
+it.each([
+  "removed",
+  "denied",
+  "release",
+  "page-withdrawn",
+  "replaced",
+  "elsewhere",
+  "redirected",
+  "recovery-failed",
+] as const)("rechecks an outstanding project travel when its destination is %s", async (change) => {
+  const root = threadWithHistory(`pending-travel-${change}`, 1);
+  let allowed = true;
+  using workspace = await installProjectTravel();
+  using _environment = installFakeEnvironment([root], {
+    featurePlugins: [advertisedPlugin],
+    extraProjects: [{ id: otherProject, title: "render", workspaceRoot: "/workspace/other" }],
+    sessionScopes: () => (allowed ? AuthStandardClientScopes : []),
+  });
+  const router = await workspaceRouter(root);
+  await using screen = await renderAppRoot(router);
+  await expect.element(screen.getByText(`${root.id}: question 0`)).toBeVisible();
+  await act(() =>
+    change === "page-withdrawn"
+      ? openWorkspace(root)
+      : router.navigate(
+          pluginPageLink(
+            { id: workspace.pageId, kind: "navigation.page" },
+            { environmentId: ENVIRONMENT_ID, projectId: PROJECT_ID },
+          ),
+        ),
+  );
+  await expect.element(page.getByRole("button", { name: `Visit ${otherProject}` })).toBeVisible();
+  const retained = workspace.latest.get(PROJECT_ID)!;
+  const committed = Promise.withResolvers<void>();
+  const settle = Promise.withResolvers<void>();
+  using _settle = { [Symbol.dispose]: () => settle.resolve() };
+  const navigate = router.navigate.bind(router);
+  using navigation = vi.spyOn(router, "navigate").mockImplementationOnce(async (options) => {
+    const result = await navigate(options);
+    committed.resolve();
+    await settle.promise;
+    return result;
+  });
+  let pending: Promise<WorkspaceActionResult> | undefined;
+  await act(() => {
+    pending = retained.openProject(otherProject, workspace.pageId);
+  });
+  await committed.promise;
+  await expect
+    .element(screen.getByRole("region", { name: `Project travel ${otherProject}` }))
+    .toBeVisible();
+  let replacement: Awaited<ReturnType<typeof installProjectTravel>> | undefined;
+  using _replacement = { [Symbol.dispose]: () => replacement?.dispose() };
+  using restore = new DisposableStack();
+  if (change === "denied") {
+    restore.defer(() => {
+      allowed = true;
+      appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID));
+    });
+    allowed = false;
+    await act(() => appAtomRegistry.refresh(environmentSession.sessionStateAtom(ENVIRONMENT_ID)));
+    await vi.waitFor(() =>
+      expect(readEnvironmentScope(ENVIRONMENT_ID, AuthOrchestrationReadScope)).toBe(false),
+    );
+  } else if (change === "release") {
+    await act(async () => {
+      replacement = await installProjectTravel("v2");
+    });
+  } else if (change === "page-withdrawn") {
+    await act(() =>
+      getUiComposition().reportRenderFailure(workspace.pageId, new Error("page unavailable")),
+    );
+  } else if (change === "elsewhere" || change === "redirected") {
+    const activation = router.history.location.state.pluginProjectNavigation;
+    if (!activation) throw new Error("project travel did not mark its destination");
+    await act(() =>
+      navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: ENVIRONMENT_ID, threadId: root.id },
+        ...(change === "redirected" && {
+          state: { pluginProjectNavigation: activation },
+        }),
+      }),
+    );
+  } else {
+    await act(() =>
+      updateFakeProject(
+        otherProject,
+        change === "replaced"
+          ? {
+              workspaceRoot: "/workspace/replacement",
+              createdAt: "2026-02-01T00:00:00.000Z",
+            }
+          : null,
+      ),
+    );
+    await vi.waitFor(() =>
+      expect(
+        readProject({ environmentId: ENVIRONMENT_ID, projectId: otherProject })?.workspaceRoot ??
+          null,
+      ).toBe(change === "replaced" ? "/workspace/replacement" : null),
+    );
+    if (change === "recovery-failed") navigation.mockRejectedValueOnce(new Error("route refused"));
+  }
+  let outcome: WorkspaceActionResult | undefined;
+  await act(async () => {
+    settle.resolve();
+    outcome = await pending;
+  });
+  expect(outcome).toEqual(
+    change === "recovery-failed" ? { status: "failed" } : { status: "refused", reason: "inactive" },
+  );
+  if (change === "elsewhere" || change === "redirected")
+    expect(router.state.location.pathname).toBe(`/${ENVIRONMENT_ID}/${root.id}`);
+  else if (change === "removed" || change === "replaced")
+    expect(router.state.location.search).toEqual({
+      environmentId: ENVIRONMENT_ID,
+      projectId: PROJECT_ID,
+    });
+  else if (change !== "recovery-failed")
+    expect(router.state.location.pathname).not.toBe(`/extensions/${workspace.pageId}`);
+  expect(retained.getSnapshot()).toEqual([]);
+  expect(dispatchedCommands().some(({ type }) => type === "runtime-request.respond")).toBe(false);
+});
 
 it("exposes recent input only while this thread owns focus in the visible window", async () => {
   await using _viewport = await desktopViewport();

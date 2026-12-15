@@ -66,7 +66,9 @@ import { revealThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
 import { buildThreadRouteParams } from "~/threadRoutes";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
+import { followedFile } from "./useFollowWorkspacePanel";
 import { useOperatorPresenceSnapshot } from "./useOperatorPresence";
+import { useProjectNavigation } from "./useProjectNavigation";
 import { createWorkspaceSourceAction } from "./workspaceSource";
 import { WorkspaceResourceView } from "./WorkspaceResourceView";
 import { WorkspaceHostContext } from "./workspaceHostContext";
@@ -100,6 +102,7 @@ function WorkspacePanelInstance(props: {
   readonly threadRef: ScopedThreadRef;
   readonly projectId: ProjectId;
   readonly composerDraftTarget: ScopedThreadRef | DraftId;
+  readonly followSession?: object | undefined;
   readonly connection: object | null;
 }) {
   const gt = useGT();
@@ -219,6 +222,15 @@ function WorkspacePanelInstance(props: {
     );
   };
   const router = useRouter();
+  const projectNavigation = useProjectNavigation({
+    entry: props.entry,
+    scope: {
+      environmentId,
+      projectId: props.projectId,
+      threadId: props.threadRef.threadId,
+    },
+    originIsCurrent: () => isCurrent() && projectRootIsLive(),
+  });
   const sourceActions = createWorkspaceSourceAction({
     environmentId,
     projectId: props.projectId,
@@ -620,7 +632,10 @@ function WorkspacePanelInstance(props: {
       props.entry,
     ) === featureGeneration;
   const panelProps: WorkspacePanelProps = {
+    ...(props.entry.followActiveThread &&
+      props.followSession && { followSession: props.followSession }),
     scope,
+    ...(projectNavigation && { projectNavigation }),
     activity: owner.controller,
     parts: { ResourceView: WorkspaceResourceView, ActionButton: WorkspaceActionButton },
     actions: {
@@ -655,6 +670,18 @@ function WorkspacePanelInstance(props: {
   };
   // Retained panel props must stop exposing signals as soon as the owner changes.
   Object.defineProperties(panelProps, {
+    followFile: {
+      enumerable: true,
+      get: () =>
+        props.entry.followActiveThread &&
+        props.followSession &&
+        canReadFiles &&
+        canReadScreens &&
+        signalsAreCurrent() &&
+        readEnvironmentScope(environmentId, AuthFilesystemReadScope)
+          ? followedFile(props.threadRef, props.entry.id)
+          : undefined,
+    },
     operatorPresence: {
       enumerable: true,
       get: () =>
@@ -714,6 +741,7 @@ export function HostWorkspacePanel(props: {
   readonly threadRef: ScopedThreadRef;
   readonly projectId: ProjectId;
   readonly composerDraftTarget: ScopedThreadRef | DraftId;
+  readonly followSession?: object | undefined;
 }) {
   const panels = useWorkspacePanels(useUiComposition());
   const entry = panels.find((candidate) => candidate.id === props.contributionId);

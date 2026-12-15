@@ -68,6 +68,24 @@ export type WorkspaceActionResult =
     }
   | { readonly status: "failed" };
 
+export interface PluginProjectDestination {
+  readonly projectId: string;
+  readonly label: string;
+}
+
+export interface PluginProjectNavigation {
+  /** Only admitted projects in the owning environment; never checkout paths or thread data. */
+  readonly getSnapshot: () => ReadonlyArray<PluginProjectDestination>;
+  readonly subscribe: (listener: () => void) => () => void;
+  /** Opens a project page from this release with a fresh project scope. */
+  readonly openProject: (
+    projectId: string,
+    qualifiedPageId: string,
+  ) => Promise<WorkspaceActionResult>;
+}
+
+const noProjectDestinations: ReadonlyArray<PluginProjectDestination> = Object.freeze([]);
+
 /** The host retains the captured content; this reference alone cannot manufacture an attachment. */
 export interface WorkspaceObservation {
   readonly id: string;
@@ -119,6 +137,11 @@ export interface WorkspaceLabels {
 }
 
 export interface WorkspacePanelProps {
+  readonly projectNavigation?: PluginProjectNavigation;
+  /** Opaque identity for visual continuity within one chat view. Grants no access to another scope. */
+  readonly followSession?: object;
+  /** Visible destination file displaced by the following panel, when authorized. */
+  readonly followFile?: string | undefined;
   /** Local focus in this thread. Composing means recent editor input. Absent when inactive or unavailable. */
   readonly operatorPresence?: "focused" | "composing" | undefined;
   /** Local activity in this workspace. Action kinds expire after a successful user action. */
@@ -177,6 +200,7 @@ export function scopeWorkspacePanelProps(
         (candidate) => candidate.id === entry.id && candidate.instanceId === entry.instanceId,
       );
   const openSource = props.actions.openSource;
+  const projectNavigation = props.projectNavigation;
   let source = props.activity.getSnapshot();
   let enabled = current();
   const unavailable = (value: ActivitySnapshot): ActivitySnapshot =>
@@ -188,9 +212,35 @@ export function scopeWorkspacePanelProps(
     });
   let snapshot = enabled ? source : unavailable(source);
   const scoped: WorkspacePanelProps = {
+    ...(entry.followActiveThread && props.followSession && { followSession: props.followSession }),
     scope: props.scope,
     parts: props.parts,
     labels: props.labels,
+    ...(projectNavigation && {
+      projectNavigation: Object.freeze({
+        getSnapshot: () => (current() ? projectNavigation.getSnapshot() : noProjectDestinations),
+        subscribe: (listener: () => void) => {
+          if (!current()) return () => {};
+          let listening = true;
+          const stopProjects = projectNavigation.subscribe(listener);
+          const stopRegistry = registry.subscribe(() => {
+            if (!current()) unsubscribe();
+            listener();
+          });
+          function unsubscribe() {
+            if (!listening) return;
+            listening = false;
+            stopProjects();
+            stopRegistry();
+          }
+          return unsubscribe;
+        },
+        openProject: (projectId: string, qualifiedPageId: string) =>
+          current()
+            ? projectNavigation.openProject(projectId, qualifiedPageId)
+            : Promise.resolve(inactive),
+      }),
+    }),
     activity: Object.freeze({
       getSnapshot: () => {
         const next = props.activity.getSnapshot();
@@ -229,6 +279,12 @@ export function scopeWorkspacePanelProps(
         current() ? props.actions.openResource(resource) : inactive,
     }),
   };
+  if (entry.followActiveThread && "followFile" in props) {
+    Object.defineProperty(scoped, "followFile", {
+      enumerable: true,
+      get: () => (current() ? props.followFile : undefined),
+    });
+  }
   if ("operatorPresence" in props) {
     Object.defineProperty(scoped, "operatorPresence", {
       enumerable: true,

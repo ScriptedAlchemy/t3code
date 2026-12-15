@@ -1,6 +1,25 @@
 import { EnvironmentId, ProjectId, ThreadId } from "@t3tools/contracts";
 import type { PluginPageScope } from "@t3tools/plugin-api/ui";
 import type { RegisteredPluginPage } from "@t3tools/plugin-api/ui-registry";
+import type { EnvironmentProject } from "@t3tools/client-runtime/state/models";
+
+export function projectNavigationDestinations(
+  environmentId: EnvironmentId,
+  projects: ReadonlyArray<
+    Pick<EnvironmentProject, "environmentId" | "id" | "title" | "archivedAt" | "isScratch">
+  >,
+  includeArchived: boolean,
+) {
+  return projects
+    .filter(
+      (project) =>
+        project.environmentId === environmentId &&
+        !project.isScratch &&
+        (project.archivedAt == null || includeArchived),
+    )
+    .map((project) => ({ projectId: project.id, label: project.title }))
+    .sort((a, b) => a.label.localeCompare(b.label) || a.projectId.localeCompare(b.projectId));
+}
 
 export const readPluginPageResultKey = (value: unknown) =>
   typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9:._~-]{0,2047}$/.test(value)
