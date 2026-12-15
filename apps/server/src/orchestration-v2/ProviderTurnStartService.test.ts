@@ -2040,7 +2040,12 @@ effectIt.effect(
           hasContributors: () => Effect.succeed(true),
           checkReplay: () => Effect.void,
           deliver: ({ budgetBytes }, send) =>
-            send(budgetBytes >= new TextEncoder().encode(context).byteLength ? context : ""),
+            Effect.gen(function* () {
+              const available = typeof budgetBytes === "number" ? budgetBytes : yield* budgetBytes;
+              return yield* send(
+                available >= new TextEncoder().encode(context).byteLength ? context : "",
+              );
+            }),
           dropped: () => Effect.void,
         });
         const harness = makeLocalCommandHarness({
@@ -2122,6 +2127,7 @@ effectIt.effect.each([
   "message-edited",
   "sender-replaced",
   "attempt-replaced",
+  "budget-exhausted",
 ] as const)("prevents provider start when federated preparation loses %s", (change) =>
   Effect.gen(function* () {
     let changeOwner = () => {};
@@ -2133,6 +2139,12 @@ effectIt.effect.each([
       deliver: (input, send) =>
         Effect.gen(function* () {
           changeOwner();
+          if (
+            (typeof input.budgetBytes === "number"
+              ? input.budgetBytes
+              : yield* input.budgetBytes) === 0
+          )
+            return yield* new ContextCoordinator.ContextPreparationError({ reason: "budget" });
           if (!(yield* input.isCurrent))
             return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
           if (change === "required-source")
@@ -2171,6 +2183,13 @@ effectIt.effect.each([
                   senderThreadId: ThreadId.make("replacement-sender"),
                 }))
               : projection.messages,
+        providerThreads:
+          change === "budget-exhausted"
+            ? projection.providerThreads.map((thread) => ({
+                ...thread,
+                contextUsage: { usedTokens: 31_500, maxTokens: 32_000 },
+              }))
+            : projection.providerThreads,
         runs:
           change === "attempt-replaced"
             ? projection.runs.map((run) => ({

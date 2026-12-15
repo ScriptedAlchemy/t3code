@@ -84,8 +84,8 @@ export interface ContextTurn extends Omit<FeatureContextRequest, "scope"> {
 }
 export interface ContextDeliveryInput {
   readonly turn: ContextTurn;
-  /** Remaining UTF-8 byte allowance after native history, built-in handoffs, prompt and attachments. */
-  readonly budgetBytes: number;
+  /** Remaining UTF-8 bytes after prompt and handoffs. A live allowance must use host database reads only. */
+  readonly budgetBytes: number | Effect.Effect<number>;
   readonly isCurrent: Effect.Effect<boolean>;
   readonly onPrepared?: (deliveryId: string) => void;
 }
@@ -341,6 +341,51 @@ export const layer = Layer.effect(
       );
     });
 
+    const selectItems = Effect.fn("ContextCoordinator.selectItems")(function* (
+      collected: ReadonlyArray<Collected>,
+      budgetBytes: number,
+    ) {
+      if (!Number.isFinite(budgetBytes) || budgetBytes < 0)
+        return yield* new ContextPreparationError({ reason: "invalid-input" });
+      // Reserve required contributors first so an optional source cannot starve mandatory policy.
+      const selected = new Map<Collected, ReadonlyArray<FeatureContextItem>>();
+      let remaining = Math.min(65_536, Math.floor(budgetBytes));
+      let remainingPlanBytes = 262_144 - collected.length * 1024;
+      for (const required of [true, false]) {
+        for (const entry of collected) {
+          if ((entry.registration.declaration.policy === "required") !== required) continue;
+          const items: FeatureContextItem[] = [];
+          let allowance = entry.registration.declaration.maxTokens * 4;
+          for (const item of entry.items) {
+            // Include separators and attribution in both per-contributor and global accounting.
+            const bytes =
+              byteLength(
+                renderItem(
+                  entry.registration.pluginId,
+                  entry.registration.declaration.localId,
+                  item,
+                ),
+              ) + 2;
+            const planBytes = byteLength(encodeItem(item)) + 2;
+            if (bytes > allowance || bytes > remaining || planBytes > remainingPlanBytes) {
+              if (required)
+                return yield* new ContextPreparationError({
+                  reason: "budget",
+                  pluginId: entry.registration.pluginId,
+                });
+              continue;
+            }
+            items.push(item);
+            remainingPlanBytes -= planBytes;
+            allowance -= bytes;
+            remaining -= bytes;
+          }
+          selected.set(entry, Object.freeze(items));
+        }
+      }
+      return selected;
+    });
+
     const prepare = Effect.fn("ContextCoordinator.prepare")(function* (
       input: ContextDeliveryInput,
     ) {
@@ -350,7 +395,10 @@ export const layer = Layer.effect(
           orElse: () => Effect.fail(new ContextPreparationError({ reason: "deadline" })),
         }),
       );
-      if (!Number.isFinite(input.budgetBytes) || input.budgetBytes < 0)
+      if (
+        typeof input.budgetBytes === "number" &&
+        (!Number.isFinite(input.budgetBytes) || input.budgetBytes < 0)
+      )
         return yield* new ContextPreparationError({ reason: "invalid-input" });
       const request = yield* makeRequest(input.turn);
       const collected: Collected[] = [];
@@ -411,42 +459,12 @@ export const layer = Layer.effect(
           });
         } else collected.push(result.success);
       }
-      // Reserve required contributors first so an optional source cannot starve mandatory policy.
-      const selected = new Map<Collected, ReadonlyArray<FeatureContextItem>>();
-      let remaining = Math.min(65_536, Math.floor(input.budgetBytes));
-      let remainingPlanBytes = 262_144 - collected.length * 1024;
-      for (const required of [true, false]) {
-        for (const entry of collected) {
-          if ((entry.registration.declaration.policy === "required") !== required) continue;
-          const items: FeatureContextItem[] = [];
-          let allowance = entry.registration.declaration.maxTokens * 4;
-          for (const item of entry.items) {
-            // Include separators and attribution in both per-contributor and global accounting.
-            const bytes =
-              byteLength(
-                renderItem(
-                  entry.registration.pluginId,
-                  entry.registration.declaration.localId,
-                  item,
-                ),
-              ) + 2;
-            const planBytes = byteLength(encodeItem(item)) + 2;
-            if (bytes > allowance || bytes > remaining || planBytes > remainingPlanBytes) {
-              if (required)
-                return yield* new ContextPreparationError({
-                  reason: "budget",
-                  pluginId: entry.registration.pluginId,
-                });
-              continue;
-            }
-            items.push(item);
-            remainingPlanBytes -= planBytes;
-            allowance -= bytes;
-            remaining -= bytes;
-          }
-          selected.set(entry, Object.freeze(items));
-        }
-      }
+      const budget =
+        typeof input.budgetBytes === "number"
+          ? Effect.succeed(input.budgetBytes)
+          : input.budgetBytes;
+      const limit = collected.some((entry) => entry.items.length > 0) ? yield* budget : 0;
+      const selected = yield* selectItems(collected, limit);
       const valid: Collected[] = [];
       for (const entry of collected) {
         const items = selected.get(entry)!;
@@ -478,7 +496,7 @@ export const layer = Layer.effect(
         valid.push({ ...entry, items });
       }
       if (!(yield* input.isCurrent)) return yield* new ContextPreparationError({ reason: "stale" });
-      return { request, valid };
+      return { request, valid, budget, limit };
     });
 
     const quietSettle = (
@@ -637,7 +655,7 @@ export const layer = Layer.effect(
               )
                 return yield* send("");
               let valid = prepared.valid;
-              // Each retry removes at least one optional entry before writing a replacement receipt.
+              // Each retry removes at least one optional item or contributor before writing a replacement receipt.
               while (true) {
                 let dispatched = false;
                 const outcome = yield* Effect.acquireUseRelease(
@@ -700,10 +718,20 @@ export const layer = Layer.effect(
                         } else admitted.push(entry);
                       }
                       // One SQLite snapshot checks the host target and every persisted source after all plugin callbacks.
+                      let available = prepared.limit;
+                      const target = Effect.gen(function* () {
+                        if (!(yield* input.isCurrent)) return false;
+                        if (
+                          typeof input.budgetBytes !== "number" &&
+                          admitted.some((entry) => entry.items.length > 0)
+                        )
+                          available = yield* prepared.budget;
+                        return Number.isFinite(available) && available >= 0;
+                      });
                       const changed = yield* deliveries
                         .checkSources(
                           admitted.flatMap(({ reads }) => [...reads.values()]),
-                          input.isCurrent,
+                          target,
                           reservation.success,
                         )
                         .pipe(
@@ -741,6 +769,15 @@ export const layer = Layer.effect(
                             reason: "stale",
                             pluginId: entry.registration.pluginId,
                           });
+                      }
+                      if (available < prepared.limit) {
+                        const selected = yield* selectItems(final, available);
+                        if (
+                          final.some((entry) => entry.items.length !== selected.get(entry)!.length)
+                        ) {
+                          valid = final.map((entry) => ({ ...entry, items: selected.get(entry)! }));
+                          return Option.none<A>();
+                        }
                       }
                       if (final.length !== valid.length) {
                         valid = final;

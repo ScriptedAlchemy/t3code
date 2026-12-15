@@ -1641,6 +1641,11 @@ export const layer: Layer.Layer<
       const tokenCap = yield* handoffTokenCapConfig.pipe(
         Effect.orElseSucceed(() => DEFAULT_HANDOFF_TOKEN_CAP),
       );
+      const handoffPrompt = {
+        tokenCap,
+        userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
+        attachments: providerMessage.attachments,
+      };
       const handoffContextForThread = (loadedProviderThread: OrchestrationV2ProviderThread) => {
         const measuredContext = latestNativeContextUsage(projection, providerThread);
         const previousSelection =
@@ -1780,12 +1785,11 @@ export const layer: Layer.Layer<
           legacyInputRunIds,
           missedRuns,
           missedRunIds,
+          modelContextWindow,
           budget: Effect.gen(function* () {
             return handoffBudget({
-              tokenCap,
+              ...handoffPrompt,
               modelContextWindow,
-              userText: restartNote === "" ? userText : `${restartNote}\n\n${userText}`,
-              attachments: providerMessage.attachments,
               providerThread: budgetProviderThread,
               nativeContextEstimate:
                 budgetProviderThread.contextUsage?.usedTokens === undefined
@@ -2958,6 +2962,7 @@ export const layer: Layer.Layer<
       // A turn recovered in a fresh native session delivers to that session instead.
       let deliveryTarget = {
         providerThread: runningProviderThread,
+        modelContextWindow: handoffContext.modelContextWindow,
         budget,
         deliveredItemIds,
         retryHandoff,
@@ -3075,67 +3080,90 @@ export const layer: Layer.Layer<
                   });
             return yield* operation;
           });
-          const operation =
-            !compact && !slashCommand && Option.isSome(featureContext)
-              ? featureContext.value.deliver(
-                  {
-                    turn: featureTurn,
-                    budgetBytes: Math.max(
+          const coordinator =
+            !compact && !slashCommand ? Option.getOrUndefined(featureContext) : undefined;
+          const originalBudget = coordinator ? yield* deliveryTarget.budget : 0;
+          const operation = coordinator
+            ? coordinator.deliver(
+                {
+                  turn: featureTurn,
+                  budgetBytes: Effect.gen(function* () {
+                    const { providerThreads } = yield* projectionStore.getThreadRecords(
+                      threadId,
+                      ["providerThreads"],
+                      { providerThreadIds: [targetThread.id] },
+                    );
+                    const current = providerThreads.find((entry) => entry.id === targetThread.id);
+                    if (!current) return 0;
+                    const available =
+                      current.contextUsage == null
+                        ? originalBudget
+                        : Math.min(
+                            originalBudget,
+                            handoffBudget({
+                              ...handoffPrompt,
+                              modelContextWindow: deliveryTarget.modelContextWindow,
+                              providerThread: current,
+                              nativeContextEstimate: 0,
+                            }),
+                          );
+                    return Math.max(
                       0,
-                      (yield* deliveryTarget.budget) -
+                      available -
                         delivery.consumedBytes -
                         Buffer.byteLength(sideChatContext) -
                         attachmentTokenAllowance(missedAttachments) -
                         32,
-                    ),
-                    isCurrent: Effect.gen(function* () {
-                      const current = yield* projectionStore.getThreadRecords(
-                        projection.thread.id,
-                        ["runs", "providerThreads", "messages"],
-                        {
-                          runIds: [run.id],
-                          providerThreadIds: [targetThread.id],
-                          messageIds: [message.id],
-                        },
-                      );
-                      const currentRun = current.runs.find((entry) => entry.id === run.id);
-                      const currentTarget = current.providerThreads.find(
-                        (entry) => entry.id === targetThread.id,
-                      );
-                      const currentMessage = current.messages.find(
-                        (entry) => entry.id === message.id,
-                      );
-                      if (currentRun?.policyWork !== undefined)
-                        yield* checkThreadPolicy({ threadId, policy, run: currentRun });
-                      return (
-                        current.thread.deletedAt === null &&
-                        sameThreadPolicyBinding(
-                          threadPolicyBindingOf(current.thread),
-                          policy.binding,
-                        ) &&
-                        policy.isCurrent() &&
-                        current.thread.projectId === projection.thread.projectId &&
-                        currentRun?.activeAttemptId === attempt.id &&
-                        currentRun.status === "running" &&
-                        currentTarget?.providerSessionId === targetThread.providerSessionId &&
-                        currentTarget?.nativeThreadRef?.nativeId ===
-                          targetThread.nativeThreadRef?.nativeId &&
-                        currentMessage?.text === message.text &&
-                        (yield* contextMessageFingerprint(currentMessage)) ===
-                          (yield* contextMessageFingerprint(message))
-                      );
-                    }).pipe(Effect.catchCause(() => Effect.succeed(false))),
-                    onPrepared: (deliveryId) => {
-                      featureDeliveryId = deliveryId;
-                    },
+                    );
+                  }).pipe(Effect.orElseSucceed(() => 0)),
+                  isCurrent: Effect.gen(function* () {
+                    const current = yield* projectionStore.getThreadRecords(
+                      projection.thread.id,
+                      ["runs", "providerThreads", "messages"],
+                      {
+                        runIds: [run.id],
+                        providerThreadIds: [targetThread.id],
+                        messageIds: [message.id],
+                      },
+                    );
+                    const currentRun = current.runs.find((entry) => entry.id === run.id);
+                    const currentTarget = current.providerThreads.find(
+                      (entry) => entry.id === targetThread.id,
+                    );
+                    const currentMessage = current.messages.find(
+                      (entry) => entry.id === message.id,
+                    );
+                    if (currentRun?.policyWork !== undefined)
+                      yield* checkThreadPolicy({ threadId, policy, run: currentRun });
+                    return (
+                      current.thread.deletedAt === null &&
+                      sameThreadPolicyBinding(
+                        threadPolicyBindingOf(current.thread),
+                        policy.binding,
+                      ) &&
+                      policy.isCurrent() &&
+                      current.thread.projectId === projection.thread.projectId &&
+                      currentRun?.activeAttemptId === attempt.id &&
+                      currentRun.status === "running" &&
+                      currentTarget?.providerSessionId === targetThread.providerSessionId &&
+                      currentTarget?.nativeThreadRef?.nativeId ===
+                        targetThread.nativeThreadRef?.nativeId &&
+                      currentMessage?.text === message.text &&
+                      (yield* contextMessageFingerprint(currentMessage)) ===
+                        (yield* contextMessageFingerprint(message))
+                    );
+                  }).pipe(Effect.catchCause(() => Effect.succeed(false))),
+                  onPrepared: (deliveryId) => {
+                    featureDeliveryId = deliveryId;
                   },
-                  sendWithContext,
-                  (error) =>
-                    refusedBeforePrompt(error) || nativeSessionLoadFailed(error)
-                      ? "unsent"
-                      : "uncertain",
-                )
-              : sendWithContext("");
+                },
+                sendWithContext,
+                (error) =>
+                  refusedBeforePrompt(error) || nativeSessionLoadFailed(error)
+                    ? "unsent"
+                    : "uncertain",
+              )
+            : sendWithContext("");
           yield* operation.pipe(
             // Clear pending handoff markers for refused prompts so the next turn retains the native session.
             Effect.tapError((error) =>
@@ -3299,6 +3327,7 @@ export const layer: Layer.Layer<
           effectiveHandoffs = withRecoveryHandoff(handoff);
           deliveryTarget = {
             providerThread: recoveredThread,
+            modelContextWindow: freshContext.modelContextWindow,
             budget: freshContext.budget,
             deliveredItemIds: freshContext.deliveredItemIds,
             retryHandoff: yield* prepareRetryHandoff(freshContext),
