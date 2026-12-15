@@ -18,10 +18,13 @@ import { useLayoutEffect, useState } from "react";
 import { shallow } from "zustand/shallow";
 
 import {
+  getWebServiceContainer,
   getUiComposition,
   readProjectWorkerExecutionEvidence,
   useUiComposition,
 } from "~/federation/uiComposition";
+import { createHostFeatureClient } from "~/federation/featureClient";
+import { createFeatureClientLifetime } from "~/federation/featureClientLifetime";
 import { randomUUID } from "~/lib/utils";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { readProject, readProjects, subscribeProjects, useProject } from "~/state/entities";
@@ -169,6 +172,52 @@ function bindProjectNavigation(
       subscriptions.add(unsubscribe);
       return unsubscribe;
     },
+    readProject: async (identity, operation, input, options) => {
+      const { scope } = options;
+      const refused = { ok: false, code: "invalid-scope", retryable: false } as const;
+      if (
+        "threadId" in scope ||
+        scope.type !== "project" ||
+        scope.environmentId !== environmentId ||
+        identity.pluginId !== entry.pluginId ||
+        identity.releaseId !== entry.releaseId ||
+        !controller.getSnapshot().some((item) => item.projectId === scope.projectId)
+      )
+        return refused;
+      const destination = eligible(scope.projectId);
+      if (!destination) return refused;
+      const current = () => {
+        const target = eligible(scope.projectId);
+        return (
+          isCurrent() &&
+          target !== null &&
+          target.createdAt === destination.createdAt &&
+          target.workspaceRoot === destination.workspaceRoot
+        );
+      };
+      const lifetime = createFeatureClientLifetime(current);
+      const stop = controller.subscribe(() => {
+        if (!current()) lifetime.dispose();
+      });
+      subscriptions.add(lifetime.dispose);
+      try {
+        const client = createHostFeatureClient(
+          { environmentId, projectId: scope.projectId, threadId: null },
+          session,
+          appAtomRegistry.get(serverEnvironment.configValueAtom(environmentId)),
+          owner.canRead,
+          false,
+          lifetime,
+          getWebServiceContainer(),
+        );
+        const result = await client.invoke(identity, operation, input, options);
+        return lifetime.isActive() ? result : refused;
+      } finally {
+        stop();
+        subscriptions.delete(lifetime.dispose);
+        lifetime.dispose();
+      }
+    },
     openProject: async (destinationId, qualifiedPageId): Promise<WorkspaceActionResult> => {
       if (!isCurrent()) return inactive;
       const destination = controller.getSnapshot().find((item) => item.projectId === destinationId);
@@ -251,6 +300,7 @@ function bindProjectNavigation(
         snapshot = empty;
         notify();
         for (const unsubscribe of subscriptions) unsubscribe();
+        subscriptions.clear();
       };
     },
   };

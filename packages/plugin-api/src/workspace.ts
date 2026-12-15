@@ -15,6 +15,7 @@ import type {
   ActivitySnapshot,
   WorkspaceResource,
 } from "./activity.ts";
+import type { FeatureClient } from "./featureClient.ts";
 import type { ComposerUiRegistry, RegisteredWorkspacePanel } from "./uiRegistry.ts";
 
 export type WorkspaceSourceLocation = ActivityScope &
@@ -77,6 +78,8 @@ export interface PluginProjectNavigation {
   /** Only admitted projects in the owning environment; never checkout paths or thread data. */
   readonly getSnapshot: () => ReadonlyArray<PluginProjectDestination>;
   readonly subscribe: (listener: () => void) => () => void;
+  /** Read this release's project operations without changing the active page or thread. */
+  readonly readProject?: FeatureClient["invoke"];
   /** Opens a project page from this release with a fresh project scope. */
   readonly openProject: (
     projectId: string,
@@ -201,6 +204,13 @@ export function scopeWorkspacePanelProps(
       );
   const openSource = props.actions.openSource;
   const projectNavigation = props.projectNavigation;
+  const read = projectNavigation?.readProject;
+  const readProject: FeatureClient["invoke"] = async (identity, operation, input, options) => {
+    const cancelled = { ok: false, code: "cancelled", retryable: false } as const;
+    if (!read || !current()) return cancelled;
+    const result = await read(identity, operation, input, options);
+    return current() ? result : cancelled;
+  };
   let source = props.activity.getSnapshot();
   let enabled = current();
   const unavailable = (value: ActivitySnapshot): ActivitySnapshot =>
@@ -235,6 +245,7 @@ export function scopeWorkspacePanelProps(
           }
           return unsubscribe;
         },
+        ...(read && { readProject }),
         openProject: (projectId: string, qualifiedPageId: string) =>
           current()
             ? projectNavigation.openProject(projectId, qualifiedPageId)

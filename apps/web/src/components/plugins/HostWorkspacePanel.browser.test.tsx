@@ -17,10 +17,13 @@ import {
   WS_METHODS,
   type OrchestrationV2RuntimeRequest,
   type OrchestrationV2Subagent,
+  type PluginOperationInput,
   type PullRequestRevisionFileInput,
   type ThreadId,
 } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { defineFeatureOperation } from "@t3tools/plugin-api/feature";
+import * as Schema from "effect/Schema";
 import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import type {
@@ -460,7 +463,14 @@ it.each(["page", "panel"] as const)(
     const root = threadWithHistory(`travel-${origin}`, 1);
     using workspace = await installProjectTravel();
     using _environment = installFakeEnvironment([root], {
-      featurePlugins: [advertisedPlugin],
+      featurePlugins: [
+        {
+          ...advertisedPlugin,
+          projectOperations: [
+            { localId: "lookup", version: "1", scope: "project", access: "read" },
+          ],
+        },
+      ],
       extraProjects: [
         { id: otherProject, title: "render", workspaceRoot: "/workspace/other" },
         {
@@ -494,6 +504,45 @@ it.each(["page", "panel"] as const)(
       { projectId: PROJECT_ID, label: "render" },
     ]);
     expect(retained.getSnapshot()).toBe(retained.getSnapshot());
+    const lookup = defineFeatureOperation({
+      localId: "lookup",
+      version: "1",
+      scope: "project",
+      access: "read",
+      input: Schema.Struct({}),
+      output: Schema.String,
+      error: Schema.Never,
+    });
+    const scope = {
+      type: "project",
+      environmentId: ENVIRONMENT_ID,
+      projectId: otherProject,
+    } as const;
+    const refused = { ok: false, code: "invalid-scope" };
+    const received: PluginOperationInput[] = [];
+    using _reads = answerRpc(WS_METHODS.pluginsInvoke, (request: PluginOperationInput) => {
+      received.push(request);
+      return Effect.succeed({ requestId: request.requestId, value: "destination" });
+    });
+    for (const denied of [
+      { ...scope, projectId: "archived-project" },
+      { ...scope, environmentId: "another-environment" },
+      { ...scope, threadId: root.id },
+    ]) {
+      expect(await retained.readProject!(feature, lookup, {}, { scope: denied })).toMatchObject(
+        refused,
+      );
+    }
+    expect(
+      await retained.readProject!({ ...feature, releaseId: "v2" }, lookup, {}, { scope }),
+    ).toMatchObject(refused);
+    expect(received).toHaveLength(0);
+    expect(await retained.readProject!(feature, lookup, {}, { scope })).toMatchObject({
+      ok: true,
+      value: "destination",
+    });
+    expect(received.map((request) => request.scope)).toEqual([scope]);
+    expect(router.state.location.href).toBe(originHref);
     expect(await retained.openProject("foreign-environment-project", workspace.pageId)).toEqual({
       status: "refused",
       reason: "unavailable",
