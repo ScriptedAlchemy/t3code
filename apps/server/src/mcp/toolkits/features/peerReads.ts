@@ -79,7 +79,7 @@ export const bindPeerReads = Effect.fn("FeatureMcpTool.bindPeerReads")(function*
       !caller.caller ||
       callerLinkOrigin(caller) ||
       !source.isCurrent() ||
-      !(yield* links.enabled)
+      links.disabled !== undefined
     )
       return yield* unavailable;
     return caller.caller;

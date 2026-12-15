@@ -108,18 +108,26 @@ export const checkProjectIndexSearch = Effect.gen(function* () {
     (browser) => Effect.promise(() => browser.close()),
   );
   yield* browserStep("Open the two project index destinations", async () => {
-    const page = await browser.newPage();
+    const context = await browser.newContext();
+    const pairingPage = await context.newPage();
     // A navigation error can include the single-use pairing token in its URL.
-    await page.goto(origin + pairing.pathname + pairing.search + pairing.hash).catch(() => {
+    await pairingPage.goto(origin + pairing.pathname + pairing.search + pairing.hash).catch(() => {
       throw new Error("Could not open the browser pairing page.");
     });
-    await page.waitForURL((url) => url.pathname !== pairing.pathname);
+    await pairingPage.waitForURL(
+      (url) => url.origin === origin && url.pathname !== pairing.pathname,
+    );
+    // Pairing can replace history before reloading. Open the destination with the same
+    // authenticated cookies without racing that reload on the original page.
+    await pairingPage.close();
+    const page = await context.newPage();
     const target = new URL(`/extensions/${release.pluginId}/details`, origin);
     target.search = new URLSearchParams({
       environmentId: scope.environmentId,
       projectId: scope.projectId,
     }).toString();
-    await page.goto(target.href);
+    // The mounted entry below proves readiness even if other assets are still loading.
+    await page.goto(target.href, { waitUntil: "commit" });
     const entry = page.getByTestId("selected-project-entry");
     await entry.waitFor({ state: "attached" });
     for (const key of keys) {
