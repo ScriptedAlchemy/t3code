@@ -22,8 +22,16 @@ const launch = {
 const TITLE = "Open in “T3 Code Dev”?";
 const alertJson = (message: string, items: ReadonlyArray<string>) =>
   JSON.stringify({ success: true, data: { message, items } });
-const ALERT_NOT_FOUND = new DeviceError({
-  message: "agent-device alert get --json failed: ALERT_NOT_FOUND alert not found",
+const noAlertJson = JSON.stringify({
+  success: true,
+  data: {
+    kind: "alertStatus",
+    platform: "ios",
+    action: "get",
+    alert: null,
+    status: "none",
+    message: "No alert visible",
+  },
 });
 const pageJson = () =>
   JSON.stringify({
@@ -62,7 +70,7 @@ const fixture = Effect.fn("device.iosLaunchFixture")(function* (
     runOnce: (args: ReadonlyArray<string>) =>
       Effect.gen(function* () {
         if (args[0] === "alert" && args[1] === "get")
-          return state.alertVisible ? yield* nodes : yield* ALERT_NOT_FOUND;
+          return state.alertVisible ? yield* nodes : noAlertJson;
         if (args[0] === "alert" && args[1] === "accept") {
           state.openPresses++;
           yield* Deferred.succeed(pressed, undefined);
@@ -99,14 +107,47 @@ it.effect("does not let the real device transport replay Open after a pool respo
   Effect.scoped(
     Effect.gen(function* () {
       const executed: ReadonlyArray<string>[] = [];
+      const acceptReply = yield* Deferred.make<() => void>();
       const execute = yield* Effect.acquireRelease(
         Effect.sync(() =>
-          vi.spyOn(NodeChildProcess, "execFileSync").mockImplementation((_file, args) => {
-            executed.push(args as ReadonlyArray<string>);
-            throw Object.assign(new Error("Unknown result"), {
-              stderr: "Daemon request timed out",
-            });
-          }),
+          vi
+            .spyOn(NodeChildProcess, "execFile")
+            .mockImplementation((_file, args, _options, done) => {
+              const command = args as ReadonlyArray<string>;
+              executed.push(command);
+              const reply = done as (
+                error: NodeChildProcess.ExecFileException | null,
+                stdout: string,
+                stderr: string,
+              ) => void;
+              if (executed.length === 1) {
+                reply(
+                  Object.assign(new Error("Command failed"), {
+                    killed: true,
+                    signal: "SIGTERM" as const,
+                    stderr: "Waiting for XCTest",
+                  }),
+                  "",
+                  "Waiting for XCTest",
+                );
+              } else if (command[1] === "get") {
+                reply(null, alertJson(TITLE, ["Cancel", "Open"]), "");
+              } else {
+                Deferred.doneUnsafe(
+                  acceptReply,
+                  Effect.succeed(() =>
+                    reply(
+                      Object.assign(new Error("Unknown result"), {
+                        stderr: "Daemon request timed out",
+                      }),
+                      "",
+                      "Daemon request timed out",
+                    ),
+                  ),
+                );
+              }
+              return new NodeChildProcess.ChildProcess();
+            }),
         ),
         (spy) => Effect.sync(() => spy.mockRestore()),
       );
@@ -120,11 +161,15 @@ it.effect("does not let the real device transport replay Open after a pool respo
         Effect.flip,
         Effect.forkScoped({ startImmediately: true }),
       );
-      yield* TestClock.adjust("25 seconds");
+      const respond = yield* Deferred.await(acceptReply);
+      expect(accepting.pollUnsafe()).toBeUndefined();
+      respond();
       expect((yield* Fiber.join(accepting)).message).toContain("Daemon request timed out");
-      expect(execute).toHaveBeenCalledTimes(1);
+      expect(execute).toHaveBeenCalledTimes(3);
       expect(executed).toEqual([
         ["alert", "get", "--json", "--platform", "ios", "--udid", "owned-simulator"],
+        ["alert", "get", "--json", "--platform", "ios", "--udid", "owned-simulator"],
+        ["alert", "accept", "--platform", "ios", "--udid", "owned-simulator"],
       ]);
     }),
   ),
@@ -260,6 +305,10 @@ const startupFixture = Effect.fn("device.nativeStartupFixture")(function* (
     afterAccept: undefined as (() => void) | undefined,
     nativeCommands: [] as ReadonlyArray<string>[],
   };
+  const open = Effect.suspend(() => {
+    state.openCalls++;
+    return state.openFailure === null ? Effect.succeed("opened") : state.openFailure;
+  });
   const observed: Parameters<typeof openNativeClient>[0]["observed"] = {
     openFailure: null,
     lastProbeFailure: null,
@@ -280,13 +329,10 @@ const startupFixture = Effect.fn("device.nativeStartupFixture")(function* (
         diagnostics,
         observed,
         device: {
-          run: () =>
-            Effect.suspend(() => {
-              state.openCalls++;
-              return state.openFailure === null ? Effect.succeed("opened") : state.openFailure;
-            }),
+          run: () => open,
           runOnce: (args) =>
             Effect.suspend(() => {
+              if (args[0] === "open") return open;
               state.nativeCommands.push(args);
               return native.runOnce(args).pipe(
                 Effect.tap(() =>
@@ -314,6 +360,9 @@ describe("native startup after an uncertain open", () => {
       Effect.gen(function* () {
         const native = yield* fixture();
         const startup = yield* startupFixture(native);
+        startup.state.openFailure = new DeviceError({
+          message: "The Simulator has not completed the launch URL. May have reached the device.",
+        });
         startup.state.probeResult = "object";
         startup.state.afterAccept = () => {
           startup.state.probeResult = "undefined";
@@ -327,8 +376,8 @@ describe("native startup after an uncertain open", () => {
         startup.state.probeResult = "object";
         yield* TestClock.adjust("2 seconds");
         yield* Fiber.join(opening);
-        expect(startup.state.openCalls).toBe(3);
-        expect(startup.observed.openFailure).toBe(startup.failure);
+        expect(startup.state.openCalls).toBe(1);
+        expect(startup.observed.openFailure).toBe(startup.state.openFailure);
         expect(startup.observed.lastProbeResult).toBe("object");
         expect(yield* startup.prompt("open-failed")).toMatchObject({ decision: "accepted" });
         expect(yield* startup.prompt("ready")).toMatchObject({ decision: "absent" });
@@ -388,7 +437,7 @@ describe("native startup after an uncertain open", () => {
           expect(error.message).toContain(
             condition === "unexpected alert" ? "unexpected iOS alert" : "response unavailable",
           );
-          expect(startup.state.openCalls).toBe(3);
+          expect(startup.state.openCalls).toBe(1);
           expect(native.state.openPresses).toBe(condition === "unexpected alert" ? 0 : 1);
           expect(startup.observed.lastProbeResult).toBeNull();
         }),
@@ -412,6 +461,22 @@ describe("native startup after an uncertain open", () => {
     ),
   );
 
+  it.effect("retries an iOS open only when the runner confirms it was not dispatched", () =>
+    Effect.gen(function* () {
+      const native = yield* fixture();
+      native.state.alertVisible = false;
+      const startup = yield* startupFixture(native);
+      startup.state.openFailure = new DeviceError({
+        message: "Worker unavailable. Not dispatched.",
+      });
+      startup.state.probeResult = "object";
+      expect(yield* startup.run().pipe(Effect.flip)).toBe(startup.state.openFailure);
+      expect(startup.state.openCalls).toBe(3);
+      expect(startup.observed.lastProbeResult).toBeNull();
+      expect(startup.state.nativeCommands).toEqual([]);
+    }),
+  );
+
   it.effect("keeps Android open failure fatal without inspecting iOS alerts", () =>
     Effect.scoped(
       Effect.gen(function* () {
@@ -425,3 +490,57 @@ describe("native startup after an uncertain open", () => {
     ),
   );
 });
+
+it.effect.each(["spawnSync agent-device ETIMEDOUT", "MAIN_THREAD_TIMEOUT"])(
+  "recovers a slow read within the original launch deadline after %s",
+  (message) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const native = yield* fixture();
+        const reads: number[] = [];
+        const device = {
+          runOnce: (args: ReadonlyArray<string>, timeoutMs = 90_000) =>
+            Effect.gen(function* () {
+              if (args[1] === "get") {
+                reads.push(timeoutMs);
+                if (reads.length === 1) {
+                  yield* Effect.sleep(timeoutMs);
+                  return yield* new DeviceError({ message });
+                }
+              }
+              return yield* native.runOnce(args);
+            }),
+        };
+        const action = yield* acceptIosOpenPrompt(device, launch).pipe(
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* TestClock.adjust("60 seconds");
+        expect((yield* Fiber.join(action)).decision).toBe("accepted");
+        expect(reads.slice(0, 2)).toEqual([30_000, 30_000]);
+        expect(native.state.openPresses).toBe(1);
+      }),
+    ),
+);
+
+it.effect("fails closed after two exhausted reads", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const calls: string[] = [];
+      const device = {
+        runOnce: (args: ReadonlyArray<string>, timeoutMs = 90_000) =>
+          Effect.gen(function* () {
+            calls.push(args.join(" "));
+            yield* Effect.sleep(timeoutMs);
+            return yield* new DeviceError({ message: "spawnSync agent-device ETIMEDOUT" });
+          }),
+      };
+      const action = yield* acceptIosOpenPrompt(device, launch).pipe(
+        Effect.flip,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* TestClock.adjust("60 seconds");
+      expect((yield* Fiber.join(action)).message).toMatch(/ETIMEDOUT|60 seconds/);
+      expect(calls).toEqual(["alert get --json", "alert get --json"]);
+    }),
+  ),
+);
