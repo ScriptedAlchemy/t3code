@@ -33,7 +33,7 @@ const readNodes = (output: string) =>
 const alertAbsent = (error: DeviceError) => error.message.includes("ALERT_NOT_FOUND");
 
 /** A ready JS route can be covered by the OS confirmation, including after a public link. */
-export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(function* (
+export const acceptIosOpenPromptOnce = Effect.fn("device.acceptIosOpenPrompt")(function* (
   device: Pick<Device, "runOnce">,
   launch: { readonly appId: string; readonly url: string },
   target?: { readonly label: string; readonly enabled: boolean },
@@ -126,3 +126,9 @@ export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(funct
     observations,
   };
 });
+
+// A required inspection gets one fresh window only if XCTest never returned an observation.
+export const acceptIosOpenPrompt = (...args: Parameters<typeof acceptIosOpenPromptOnce>) =>
+  acceptIosOpenPromptOnce(...args).pipe(
+    Effect.retry({ times: 1, while: (error) => error.nativeCode === "IOS_ALERT_READ_TIMEOUT" }),
+  );

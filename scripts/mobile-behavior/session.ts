@@ -26,7 +26,7 @@ import {
   uuid,
   type EnvironmentOptions,
 } from "./environment.ts";
-import { acceptIosOpenPrompt } from "./ios-open-prompt.ts";
+import { acceptIosOpenPrompt, acceptIosOpenPromptOnce } from "./ios-open-prompt.ts";
 import { serveReleaseBytecode } from "./release-bytecode.ts";
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../..");
@@ -181,13 +181,9 @@ export const openNativeClient = Effect.fn("session.openNativeClient")(function* 
   readonly observed: NativeStartupObservation;
 }) {
   const { device, platform, metro, launchUrl, diagnostics, observed } = input;
-  const acceptLaunch = (phase: string) =>
-    acceptIosOpenPrompt(device, { appId: APP_ID, url: launchUrl }).pipe(
-      // Give the final read one fresh inspection only when no observation or touch occurred.
-      Effect.retry({
-        times: 1,
-        while: (error) => phase === "ready" && error.nativeCode === "IOS_ALERT_READ_TIMEOUT",
-      }),
+  const acceptLaunch = (phase: string) => {
+    const inspect = phase === "ready" ? acceptIosOpenPrompt : acceptIosOpenPromptOnce;
+    return inspect(device, { appId: APP_ID, url: launchUrl }).pipe(
       Effect.tap((observation) =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
@@ -210,6 +206,7 @@ export const openNativeClient = Effect.fn("session.openNativeClient")(function* 
           ),
       ),
     );
+  };
   return yield* Effect.gen(function* () {
     const metroUrl = new URL(metro);
     // A relaunch can tear down the client while iOS is still confirming its URL.

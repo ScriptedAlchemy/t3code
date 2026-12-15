@@ -84,23 +84,44 @@ const fixture = Effect.fn("device.iosLaunchFixture")(function* (
   };
 });
 
-it.effect("accepts the launch alert before the intended native Settings control", () =>
-  Effect.scoped(
-    Effect.gen(function* () {
-      const device = yield* fixture();
-      const accepting = yield* acceptIosOpenPrompt(device, launch, {
-        label: "Federated notes",
-        enabled: true,
-      }).pipe(Effect.forkScoped({ startImmediately: true }));
-      yield* Deferred.await(device.pressed);
-      yield* TestClock.adjust("250 millis");
-      const observation = yield* Fiber.join(accepting);
-      expect(observation.decision).toBe("accepted");
-      expect(observation.observations[0]).toEqual({ message: TITLE, items: ["Cancel", "Open"] });
-      expect(yield* device.nativeSettings).toBe("Settings");
-      expect(device.state.openPresses).toBe(1);
-    }),
-  ),
+it.effect(
+  "recovers stalled Settings link reads and accepts Open once before checking the control",
+  () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const device = yield* fixture();
+        const commands: string[] = [];
+        const accepting = yield* acceptIosOpenPrompt(
+          {
+            runOnce: (args) => {
+              commands.push(args.join(" "));
+              if (commands.length <= 2)
+                return Effect.sleep("30 seconds").pipe(
+                  Effect.andThen(
+                    Effect.fail(new DeviceError({ message: "agent-device ETIMEDOUT" })),
+                  ),
+                );
+              return device.runOnce(args);
+            },
+          },
+          { appId: APP_ID, url: `${SCHEME}://settings` },
+          { label: "Federated notes", enabled: true },
+        ).pipe(Effect.forkScoped({ startImmediately: true }));
+        yield* TestClock.adjust("61 seconds");
+        const observation = yield* Fiber.join(accepting);
+        expect(commands.slice(0, 4)).toEqual([
+          "alert get --json",
+          "alert get --json",
+          "alert get --json",
+          "alert accept",
+        ]);
+        expect(commands.at(-1)).toBe("snapshot --json");
+        expect(observation.decision).toBe("accepted");
+        expect(observation.observations[0]).toEqual({ message: TITLE, items: ["Cancel", "Open"] });
+        expect(yield* device.nativeSettings).toBe("Settings");
+        expect(device.state.openPresses).toBe(1);
+      }),
+    ),
 );
 
 it.effect("does not let the real device transport replay Open after a pool response failure", () =>
@@ -211,7 +232,7 @@ it.effect("refuses to continue while the accepted launch alert is still on scree
 
 it.effect("preserves an unknown Open result without replaying the native press", () =>
   Effect.gen(function* () {
-    const failure = new DeviceError({ message: "Open dispatched; native response unavailable." });
+    const failure = new DeviceError({ message: "Open dispatched; native response ETIMEDOUT" });
     const device = yield* fixture(undefined, false, failure);
     expect(yield* acceptIosOpenPrompt(device, launch).pipe(Effect.flip)).toBe(failure);
     expect(device.state.openPresses).toBe(1);
@@ -577,7 +598,7 @@ it.effect.each(["spawnSync agent-device ETIMEDOUT", "MAIN_THREAD_TIMEOUT"])(
     ),
 );
 
-it.effect("fails closed after two exhausted reads", () =>
+it.effect("fails closed after one fresh inspection if XCTest stays unreadable", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const calls: string[] = [];
@@ -593,9 +614,9 @@ it.effect("fails closed after two exhausted reads", () =>
         Effect.flip,
         Effect.forkScoped({ startImmediately: true }),
       );
-      yield* TestClock.adjust("60 seconds");
+      yield* TestClock.adjust("120 seconds");
       expect((yield* Fiber.join(action)).message).toMatch(/ETIMEDOUT|60 seconds/);
-      expect(calls).toEqual(["alert get --json", "alert get --json"]);
+      expect(calls).toEqual(Array(4).fill("alert get --json"));
     }),
   ),
 );
