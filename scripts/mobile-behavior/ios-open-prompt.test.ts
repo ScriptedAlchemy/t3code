@@ -107,14 +107,47 @@ it.effect("does not let the real device transport replay Open after a pool respo
   Effect.scoped(
     Effect.gen(function* () {
       const executed: ReadonlyArray<string>[] = [];
+      const acceptReply = yield* Deferred.make<() => void>();
       const execute = yield* Effect.acquireRelease(
         Effect.sync(() =>
-          vi.spyOn(NodeChildProcess, "execFileSync").mockImplementation((_file, args) => {
-            executed.push(args as ReadonlyArray<string>);
-            throw Object.assign(new Error("Unknown result"), {
-              stderr: "Daemon request timed out",
-            });
-          }),
+          vi
+            .spyOn(NodeChildProcess, "execFile")
+            .mockImplementation((_file, args, _options, done) => {
+              const command = args as ReadonlyArray<string>;
+              executed.push(command);
+              const reply = done as (
+                error: NodeChildProcess.ExecFileException | null,
+                stdout: string,
+                stderr: string,
+              ) => void;
+              if (executed.length === 1) {
+                reply(
+                  Object.assign(new Error("Command failed"), {
+                    killed: true,
+                    signal: "SIGTERM" as const,
+                    stderr: "Waiting for XCTest",
+                  }),
+                  "",
+                  "Waiting for XCTest",
+                );
+              } else if (command[1] === "get") {
+                reply(null, alertJson(TITLE, ["Cancel", "Open"]), "");
+              } else {
+                Deferred.doneUnsafe(
+                  acceptReply,
+                  Effect.succeed(() =>
+                    reply(
+                      Object.assign(new Error("Unknown result"), {
+                        stderr: "Daemon request timed out",
+                      }),
+                      "",
+                      "Daemon request timed out",
+                    ),
+                  ),
+                );
+              }
+              return new NodeChildProcess.ChildProcess();
+            }),
         ),
         (spy) => Effect.sync(() => spy.mockRestore()),
       );
@@ -128,11 +161,15 @@ it.effect("does not let the real device transport replay Open after a pool respo
         Effect.flip,
         Effect.forkScoped({ startImmediately: true }),
       );
-      yield* TestClock.adjust("25 seconds");
+      const respond = yield* Deferred.await(acceptReply);
+      expect(accepting.pollUnsafe()).toBeUndefined();
+      respond();
       expect((yield* Fiber.join(accepting)).message).toContain("Daemon request timed out");
-      expect(execute).toHaveBeenCalledTimes(1);
+      expect(execute).toHaveBeenCalledTimes(3);
       expect(executed).toEqual([
         ["alert", "get", "--json", "--platform", "ios", "--udid", "owned-simulator"],
+        ["alert", "get", "--json", "--platform", "ios", "--udid", "owned-simulator"],
+        ["alert", "accept", "--platform", "ios", "--udid", "owned-simulator"],
       ]);
     }),
   ),
@@ -453,3 +490,57 @@ describe("native startup after an uncertain open", () => {
     ),
   );
 });
+
+it.effect.each(["spawnSync agent-device ETIMEDOUT", "MAIN_THREAD_TIMEOUT"])(
+  "recovers a slow read within the original launch deadline after %s",
+  (message) =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const native = yield* fixture();
+        const reads: number[] = [];
+        const device = {
+          runOnce: (args: ReadonlyArray<string>, timeoutMs = 90_000) =>
+            Effect.gen(function* () {
+              if (args[1] === "get") {
+                reads.push(timeoutMs);
+                if (reads.length === 1) {
+                  yield* Effect.sleep(timeoutMs);
+                  return yield* new DeviceError({ message });
+                }
+              }
+              return yield* native.runOnce(args);
+            }),
+        };
+        const action = yield* acceptIosOpenPrompt(device, launch).pipe(
+          Effect.forkScoped({ startImmediately: true }),
+        );
+        yield* TestClock.adjust("60 seconds");
+        expect((yield* Fiber.join(action)).decision).toBe("accepted");
+        expect(reads.slice(0, 2)).toEqual([30_000, 30_000]);
+        expect(native.state.openPresses).toBe(1);
+      }),
+    ),
+);
+
+it.effect("fails closed after two exhausted reads", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const calls: string[] = [];
+      const device = {
+        runOnce: (args: ReadonlyArray<string>, timeoutMs = 90_000) =>
+          Effect.gen(function* () {
+            calls.push(args.join(" "));
+            yield* Effect.sleep(timeoutMs);
+            return yield* new DeviceError({ message: "spawnSync agent-device ETIMEDOUT" });
+          }),
+      };
+      const action = yield* acceptIosOpenPrompt(device, launch).pipe(
+        Effect.flip,
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* TestClock.adjust("60 seconds");
+      expect((yield* Fiber.join(action)).message).toMatch(/ETIMEDOUT|60 seconds/);
+      expect(calls).toEqual(["alert get --json", "alert get --json"]);
+    }),
+  ),
+);

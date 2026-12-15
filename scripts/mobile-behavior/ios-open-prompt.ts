@@ -52,10 +52,16 @@ export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(funct
   const observations: Array<AlertReading | null> = [];
   let openRef: string | undefined;
   // SpringBoard owns the confirmation. XCTest can time out reading it while the app launches.
-  // Only repeat the read, with the time left on the original deadline.
+  // Reserve time for one more read if the synchronous CLI itself times out.
   const getAlert = remaining.pipe(
-    Effect.flatMap((timeout) => device.runOnce(["alert", "get", "--json"], timeout)),
-    Effect.retry({ times: 1, while: (error) => error.message.includes("MAIN_THREAD_TIMEOUT") }),
+    Effect.flatMap((timeout) =>
+      device.runOnce(["alert", "get", "--json"], Math.min(timeout, 30_000)),
+    ),
+    Effect.retry({
+      times: 1,
+      while: (error) =>
+        error.message.includes("MAIN_THREAD_TIMEOUT") || error.message.endsWith(" ETIMEDOUT"),
+    }),
     Effect.map(readAlert),
     Effect.catchIf(alertAbsent, () => Effect.succeed(null)),
   );
