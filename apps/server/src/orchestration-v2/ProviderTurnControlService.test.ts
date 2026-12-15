@@ -512,6 +512,8 @@ it.effect.each([
   "sender-replaced",
   "attempt-replaced",
   "provider-rebound",
+  "full-turn",
+  "budget-exhausted",
   "scope-read-failed",
   "policy-unloaded",
   "policy-rebound",
@@ -557,9 +559,13 @@ it.effect.each([
           isCurrent: () => policyLive,
         }),
     });
+    const fullTurn = {
+      ...projection.providerTurns[0]!,
+      tokenUsage: { usedTokens: 31_500, maxTokens: 32_000, updatedAt: DateTime.formatIso(now) },
+    };
     let current: ProjectionStore.ProjectionProviderControlContext = {
       providerThread,
-      providerTurn: projection.providerTurns[0],
+      providerTurn: change === "full-turn" ? fullTurn : projection.providerTurns[0],
       attempt: projection.attempts[0],
       message: {
         id: messageId,
@@ -632,6 +638,9 @@ it.effect.each([
                 },
               };
               break;
+            case "budget-exhausted":
+              current = { ...current, providerTurn: fullTurn };
+              break;
             case "scope-read-failed":
               failScopeRead = true;
               break;
@@ -648,6 +657,12 @@ it.effect.each([
             !(yield* input.isCurrent)
           )
             return yield* new ContextCoordinator.ContextPreparationError({ reason: "stale" });
+          if (
+            (typeof input.budgetBytes === "number"
+              ? input.budgetBytes
+              : yield* input.budgetBytes) === 0
+          )
+            return yield* new ContextCoordinator.ContextPreparationError({ reason: "budget" });
           if (change === "required-source")
             return yield* new ContextCoordinator.ContextPreparationError({
               reason: "unavailable",
