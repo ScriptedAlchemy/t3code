@@ -10,6 +10,14 @@ T3 Code is a minimal GUI for coding agents. A Node WebSocket server wraps provid
 
 You can think of T3 Code as an open source "bring-your-own-subscription" alternative to apps like Claude Desktop, Codex App, Cursor Glass and Conductor.
 
+### Bramblewick
+
+- Never assign visual work to a Seed model, including Doubao Seed. This covers design, layout, rendering code, animation, Blender assets, image capture and visual review. Check the resolved model before delegating, including aliases and fallbacks. Pass this rule to every subagent. Split mixed tasks first. Seed models may handle only the clearly nonvisual part.
+- TraceDecay generates one walkable world. Follow its [geometry and navigation rules](https://github.com/ScriptedAlchemy/tracedecay/blob/499811afe2b75b959b098bcb8516ff408c15cf67/dashboard/src/workspaces/agents/squad/AGENTS.md). The map, streets and interiors share the same addresses, routes and crossings. Ownership anchors places. A walking route, a verified dependency and an observed execution have distinct meanings.
+- T3 supplies authorized projects, tracked repositories and each thread’s actual checkout. A project root may have no Git repository. Keep repository identity separate from invocation authority. Revalidate the checkout, revision, path, request owner and permissions on navigation. Discard stale actions when scope changes.
+- The operator follows the active thread. Other residents represent real agent threads. Walk by default and jump only on explicit request. Keep typing in T3 uninterrupted. Leave WASD unbound. Arrival alone cannot open a file, approve a request or save changes.
+- Verify the installed plugin in a T3 dev build using the real project and thread controls. Try a multi-repository project, duplicate paths across worktrees and a project without agents. Walk to the mapped gate, inspect exact source or focus the owning request, then return to the prior location. Check keyboard, touch, cancellation and revoked access.
+
 ## What makes T3 Code special?
 
 We have over 500,000 users who love T3 Code. It's important we maintain the things they love as we continue to iterate on the product. Here's a brief list of the things we can never compromise on.
