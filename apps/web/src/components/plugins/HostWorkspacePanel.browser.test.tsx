@@ -282,7 +282,7 @@ function openWorkspace(root: FakeThread) {
     .openPluginPanel(scopeThreadRef(ENVIRONMENT_ID, root.id), contributionId, "Requests");
 }
 
-async function installProjectTravel(releaseId = "v1") {
+async function installProjectTravel(releaseId = "v1", followActiveThread = false) {
   const pageId = `${pluginId}/project`;
   const latest = new Map<string, PluginProjectNavigation>();
   const results: WorkspaceActionResult[] = [];
@@ -320,7 +320,12 @@ async function installProjectTravel(releaseId = "v1") {
     );
   }
   function Panel(props: WorkspacePanelProps) {
-    return <Travel navigation={props.projectNavigation} projectId={props.scope.projectId} />;
+    return (
+      <>
+        {props.followFile && <span>{props.followFile}</span>}
+        <Travel navigation={props.projectNavigation} projectId={props.scope.projectId} />
+      </>
+    );
   }
   function ProjectPage(props: PluginPageProps) {
     return <Travel navigation={props.projectNavigation} projectId={props.scope.projectId} />;
@@ -347,7 +352,7 @@ async function installProjectTravel(releaseId = "v1") {
         ...release,
         target: "web",
         contributions: [
-          { localId: "requests", kind: "workspace.panel", Component: Panel },
+          { localId: "requests", kind: "workspace.panel", Component: Panel, followActiveThread },
           { ...page, Component: ProjectPage },
         ],
       },
@@ -398,6 +403,55 @@ function disconnectEnvironment(): AsyncDisposable {
     },
   };
 }
+
+it("carries an opted-in panel to the visible thread and revokes its previous actions", async () => {
+  await using _viewport = await desktopViewport();
+  const root = threadWithHistory("follow-origin", 1);
+  const next = { ...threadWithHistory("follow-next", 1), projectId: otherProject };
+  using workspace = await installProjectTravel("v1", true);
+  using _environment = installFakeEnvironment([root, next], {
+    featurePlugins: [advertisedPlugin],
+    extraProjects: [{ id: otherProject, title: "Other", workspaceRoot: "/workspace/other" }],
+  });
+  const router = await workspaceRouter(root);
+  await using screen = await renderAppRoot(router);
+  const visit = (thread: FakeThread) =>
+    act(() =>
+      router.navigate({
+        to: "/$environmentId/$threadId",
+        params: { environmentId: ENVIRONMENT_ID, threadId: thread.id },
+      }),
+    );
+  const directory = (projectId: string) =>
+    screen.getByRole("region", { name: `Project travel ${projectId}` });
+  await expect.element(screen.getByText("follow-origin: question 0")).toBeVisible();
+  await act(() => openWorkspace(root));
+  await expect.element(directory(PROJECT_ID)).toBeVisible();
+  const departed = workspace.latest.get(PROJECT_ID)!;
+  const panels = useRightPanelStore.getState();
+  const destination = scopeThreadRef(ENVIRONMENT_ID, next.id);
+  await act(() => panels.openFile(destination, "src/active.ts"));
+  await visit(next);
+  await expect.element(directory(otherProject)).toBeVisible();
+  await expect.element(screen.getByText("src/active.ts", { exact: true })).toBeVisible();
+  expect(departed.getSnapshot()).toEqual([]);
+  expect(await departed.openProject(otherProject, workspace.pageId)).toEqual({
+    status: "refused",
+    reason: "inactive",
+  });
+  await visit(root);
+  await expect.element(directory(PROJECT_ID)).toBeVisible();
+  await visit(next);
+  await expect.element(directory(otherProject)).toBeVisible();
+  await expect.element(screen.getByText("src/active.ts", { exact: true })).not.toBeInTheDocument();
+  await act(() => {
+    panels.close(destination);
+    panels.close(scopeThreadRef(ENVIRONMENT_ID, root.id));
+  });
+  await visit(root);
+  await expect.element(screen.getByText("follow-origin: question 0")).toBeVisible();
+  await expect.element(directory(PROJECT_ID)).not.toBeInTheDocument();
+});
 
 it.each(["page", "panel"] as const)(
   "travels from a %s through authorized project scopes without carrying thread state",

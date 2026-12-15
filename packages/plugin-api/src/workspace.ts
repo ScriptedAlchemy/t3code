@@ -138,6 +138,10 @@ export interface WorkspaceLabels {
 
 export interface WorkspacePanelProps {
   readonly projectNavigation?: PluginProjectNavigation;
+  /** Opaque identity for visual continuity within one chat view. Grants no access to another scope. */
+  readonly followSession?: object;
+  /** Visible destination file displaced by the following panel, when authorized. */
+  readonly followFile?: string | undefined;
   /** Local focus in this thread. Composing means recent editor input. Absent when inactive or unavailable. */
   readonly operatorPresence?: "focused" | "composing" | undefined;
   /** Local activity in this workspace. Action kinds expire after a successful user action. */
@@ -208,6 +212,7 @@ export function scopeWorkspacePanelProps(
     });
   let snapshot = enabled ? source : unavailable(source);
   const scoped: WorkspacePanelProps = {
+    ...(entry.followActiveThread && props.followSession && { followSession: props.followSession }),
     scope: props.scope,
     parts: props.parts,
     labels: props.labels,
@@ -274,6 +279,12 @@ export function scopeWorkspacePanelProps(
         current() ? props.actions.openResource(resource) : inactive,
     }),
   };
+  if (entry.followActiveThread && "followFile" in props) {
+    Object.defineProperty(scoped, "followFile", {
+      enumerable: true,
+      get: () => (current() ? props.followFile : undefined),
+    });
+  }
   if ("operatorPresence" in props) {
     Object.defineProperty(scoped, "operatorPresence", {
       enumerable: true,

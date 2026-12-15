@@ -338,6 +338,8 @@ export type UiContribution =
   | {
       readonly localId: string;
       readonly kind: "workspace.panel";
+      /** Keep the active panel visible across server threads in this environment. */
+      readonly followActiveThread?: true;
       readonly Component: ComponentType<WorkspacePanelProps>;
     }
   | {
