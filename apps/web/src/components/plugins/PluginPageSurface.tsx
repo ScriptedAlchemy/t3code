@@ -1,4 +1,4 @@
-import { Component, Suspense, useSyncExternalStore, type ReactNode } from "react";
+import { Component, Suspense, useState, useSyncExternalStore, type ReactNode } from "react";
 import { useLocation, useNavigate, useRouter } from "@tanstack/react-router";
 import type { PluginPageScope } from "@t3tools/plugin-api/ui";
 import { PluginSettingsPage } from "./PluginSettingsPage";
@@ -52,6 +52,14 @@ export function PluginPageSurface({
     scope: pageScope,
     originIsCurrent: () => router.latestLocation.href === href,
   });
+  // The feature client remounts its children on every owner change. Keep only
+  // a presentation identity above it while this page can navigate projects.
+  const owner =
+    projectNavigation && page
+      ? JSON.stringify([page.instanceId, page.id, scope.environmentId, scope.threadId, resultKey])
+      : undefined;
+  const [presentation, setPresentation] = useState(() => ({ owner, identity: Object.freeze({}) }));
+  if (presentation.owner !== owner) setPresentation({ owner, identity: Object.freeze({}) });
   if (!page)
     return (
       <p role="status">
@@ -90,6 +98,7 @@ export function PluginPageSurface({
               scope={pageScope}
               openPluginView={openPluginView}
               {...(actions && { actions })}
+              {...(owner && { pageInstance: presentation.identity })}
               {...(projectNavigation && { projectNavigation })}
               {...(resultKey && { resultKey })}
             />

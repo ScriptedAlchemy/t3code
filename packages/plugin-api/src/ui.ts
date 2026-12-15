@@ -258,6 +258,9 @@ export interface PluginPageSettings {
 }
 
 export interface PluginPageProps {
+  /** Opaque identity for public presentation state across project remounts in one
+   * mounted page. Never use it to retain scoped data, clients or permissions. */
+  readonly pageInstance?: object;
   readonly projectNavigation?: PluginProjectNavigation;
   readonly settings?: PluginPageSettings;
   readonly scope: PluginPageScope;
