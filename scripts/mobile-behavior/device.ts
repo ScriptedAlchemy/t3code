@@ -28,6 +28,7 @@ const InspectorTargets = Schema.Array(
 
 export class DeviceError extends Schema.TaggedError<DeviceError>()("DeviceError", {
   message: Schema.String,
+  nativeCode: Schema.optional(Schema.String),
   cause: Schema.optional(Schema.Defect()),
 }) {}
 
@@ -210,19 +211,31 @@ export interface DeviceOptions {
 
 export function makeDevice(options: DeviceOptions) {
   const runOnce = (args: ReadonlyArray<string>, timeoutMs = 90_000) =>
-    Effect.try({
-      try: () =>
-        NodeChildProcess.execFileSync(options.agentDevice, [...args, ...options.targetArgs], {
-          encoding: "utf8",
-          timeout: timeoutMs,
-          stdio: ["ignore", "pipe", "pipe"],
+    Effect.tryPromise({
+      // Keep the harness event loop free for fixture RPC heartbeats while XCTest runs.
+      try: (signal) =>
+        new Promise<string>((resolve, reject) => {
+          const child = NodeChildProcess.execFile(
+            options.agentDevice,
+            [...args, ...options.targetArgs],
+            { encoding: "utf8", timeout: timeoutMs, signal },
+            (error, stdout, stderr) =>
+              error ? reject(Object.assign(error, { stdout, stderr })) : resolve(stdout),
+          );
+          child.stdin?.end();
         }),
       catch: (cause) => {
         // The thrown message starts with the full command line; the reason is in its output.
-        const output = cause as { readonly stdout?: string; readonly stderr?: string };
+        const output = cause as NodeChildProcess.ExecFileException & {
+          readonly stdout?: string;
+          readonly stderr?: string;
+        };
+        const timedOut = output.killed && output.signal === "SIGTERM";
         const reason = `${output.stderr ?? ""}${output.stdout ?? ""}`.trim() || String(cause);
+        const nativeCode = reason.match(/\b(TEXT_INPUT_[A-Z_]+)\b/)?.[1];
         return new DeviceError({
-          message: `agent-device ${args.join(" ")} failed: ${reason.slice(-400)}`,
+          message: `agent-device ${args.join(" ")} failed: ${reason.slice(-400)}${timedOut ? " ETIMEDOUT" : ""}`,
+          ...(nativeCode === undefined ? {} : { nativeCode }),
         });
       },
     }).pipe(Effect.withSpan("device.agentDevice", { attributes: { command: args[0] } }));
@@ -393,6 +406,49 @@ export function makeDevice(options: DeviceOptions) {
 }
 
 export type Device = ReturnType<typeof makeDevice>;
+
+// UIKit can label the menu cell, its content button, or both for the same action.
+export const pressIosMenuItem = Effect.fn("device.pressIosMenuItem")(function* (
+  device: Pick<Device, "nodes" | "press">,
+  label: string,
+) {
+  const nodes = yield* device.nodes;
+  const isCell = (node: AxNode) => node.type === "Cell" || node.kind === "cell";
+  const isAvailable = (node: AxNode) =>
+    node.enabled === true && node.hittable === true && node.ref !== undefined;
+  const items = nodes.filter((node) => node.label === label && isCell(node));
+  for (const button of nodes.filter(
+    (node) =>
+      node.label === label &&
+      (node.type === "Button" || node.kind === "button") &&
+      node.role === "_UIContextMenuCellContentView",
+  )) {
+    const parents =
+      button.parentIndex === undefined
+        ? []
+        : nodes.filter((node) => node.index === button.parentIndex);
+    const parent = parents[0];
+    if (
+      parents.length !== 1 ||
+      parent === undefined ||
+      !isCell(parent) ||
+      parent.role !== "_UIContextMenuCell" ||
+      (parent.label !== undefined && parent.label !== "" && parent.label !== label)
+    )
+      return yield* new DeviceError({
+        message: `Expected one iOS context-menu cell owning button "${label}".`,
+      });
+    const candidateIndex = items.indexOf(parent);
+    if (candidateIndex !== -1) items.splice(candidateIndex, 1);
+    if (isAvailable(parent)) items.push(button);
+  }
+  const actions = items.filter(isAvailable);
+  if (actions.length !== 1)
+    return yield* new DeviceError({
+      message: `Expected one enabled, hittable iOS menu action for "${label}"; observed ${actions.length}.`,
+    });
+  yield* device.press(`@${actions[0]!.ref}`);
+});
 
 /** The caller verifies the exact destination; identical Back chrome does not prove a failed pop. */
 export const pressIosNavigationBack = Effect.fn("device.pressIosNavigationBack")(function* (

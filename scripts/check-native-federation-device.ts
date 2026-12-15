@@ -20,8 +20,10 @@ import {
   type NativePageTarget,
 } from "@t3tools/plugin-api/native-release";
 import * as HostProcess from "@t3tools/shared/HostProcess";
+import * as Cause from "effect/Cause";
 import * as Console from "effect/Console";
 import * as Effect from "effect/Effect";
+import * as Exit from "effect/Exit";
 import { Command, Flag } from "effect/cli";
 
 import {
@@ -31,13 +33,14 @@ import {
   dismissAndroidDevMenu,
   prepareIosNativeInteraction,
   pressIosNavigationBack,
+  pressIosMenuItem,
   type Device,
   type ProbeState,
 } from "./mobile-behavior/device.ts";
 import { observeNativeFixtureStartup } from "./mobile-behavior/native-fixture.ts";
 import { acceptIosOpenPrompt } from "./mobile-behavior/ios-open-prompt.ts";
 import { waitForAndroidProcessExit } from "./mobile-behavior/android-process.ts";
-import { waitForNativeEditor } from "./mobile-behavior/native-editor.ts";
+import { reconcileNativeDraft, waitForNativeEditor } from "./mobile-behavior/native-editor.ts";
 import { waitPersistedDraft } from "./mobile-behavior/persisted-draft.ts";
 import { reverseAndroidPorts, startSession } from "./mobile-behavior/session.ts";
 
@@ -399,7 +402,7 @@ const main = Command.make(
       ],
       ...(flags.platform === "android"
         ? { androidSerial: flags.device }
-        : { developmentManifest: remote.developmentManifest }),
+        : { developmentManifest: remote.developmentManifest, prepareIosRunner: true }),
       platform: flags.platform,
       deviceName: "",
       forgetOtherEnvironments: false,
@@ -419,7 +422,7 @@ const main = Command.make(
       checkpoints.push(name);
       return receipt;
     });
-    yield* Effect.addFinalizer(() =>
+    yield* Effect.addFinalizer((exit) =>
       capture("last-state").pipe(
         Effect.ignore,
         Effect.ensuring(
@@ -437,6 +440,7 @@ const main = Command.make(
                   checkpoints,
                   lifecycle,
                   requests: remote.requests(),
+                  failureCause: Exit.isFailure(exit) ? Cause.pretty(exit.cause) : null,
                 },
                 null,
                 2,
@@ -522,11 +526,32 @@ const main = Command.make(
           state.feed?.ready === true,
       );
     });
-    const typeDraft = Effect.fn("nativeDevice.typeDraft")(function* (text: string) {
+    const typeDraft = Effect.fn("nativeDevice.typeDraft")(function* (
+      threadId: string,
+      text: string,
+    ) {
       const node = yield* waitForNativeEditor(device.options);
       const point = device.center(node);
-      yield* device.run(["fill", String(point.x), String(point.y), text]);
-      yield* device.waitFor("the native editor's draft", (state) => state.composer.draft === text);
+      yield* device.runOnce(["fill", String(point.x), String(point.y), text]).pipe(
+        Effect.catchTags({
+          DeviceError: (error) =>
+            reconcileNativeDraft(
+              device,
+              error,
+              { environmentId: env.environmentId, threadId },
+              text,
+            ),
+        }),
+      );
+      yield* device.waitFor(
+        "the native editor's draft",
+        (state) =>
+          state.route?.name === "Thread" &&
+          state.route.params.environmentId === env.environmentId &&
+          state.route.params.threadId === threadId &&
+          state.composer.key === `${env.environmentId}:${threadId}` &&
+          state.composer.draft === text,
+      );
     });
     const composerPage = Effect.fn("nativeDevice.composerPage")(function* (
       label: string,
@@ -535,7 +560,7 @@ const main = Command.make(
     ) {
       yield* press(device, "Extensions");
       yield* waitText(device, label);
-      yield* press(device, label);
+      yield* flags.platform === "ios" ? pressIosMenuItem(device, label) : press(device, label);
       yield* device.waitFor("the composer extension route", (state) =>
         isPage(state, route, pageId),
       );
@@ -574,9 +599,9 @@ const main = Command.make(
     const otherThread = yield* env.launch("Other retained native thread", "Reply. [[eval:reply]]");
     yield* env.settled(otherThread);
     yield* openThread(otherThread);
-    yield* typeDraft(OTHER);
+    yield* typeDraft(otherThread, OTHER);
     yield* openThread(longThread);
-    yield* typeDraft(ORIGINAL);
+    yield* typeDraft(longThread, ORIGINAL);
     yield* composerPage("Native note", "note", "NativePluginSheet");
     yield* waitText(device, "Native note");
     assertRoute(
