@@ -183,6 +183,11 @@ export const openNativeClient = Effect.fn("session.openNativeClient")(function* 
   const { device, platform, metro, launchUrl, diagnostics, observed } = input;
   const acceptLaunch = (phase: string) =>
     acceptIosOpenPrompt(device, { appId: APP_ID, url: launchUrl }).pipe(
+      // Give the final read one fresh inspection only when no observation or touch occurred.
+      Effect.retry({
+        times: 1,
+        while: (error) => phase === "ready" && error.nativeCode === "IOS_ALERT_READ_TIMEOUT",
+      }),
       Effect.tap((observation) =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
@@ -192,6 +197,17 @@ export const openNativeClient = Effect.fn("session.openNativeClient")(function* 
             JSON.stringify(observation, null, 2),
           );
         }),
+      ),
+      // Keep probing the same launch while XCTest starts. The final inspection is mandatory.
+      Effect.catchIf(
+        (error) =>
+          phase !== "ready" &&
+          error._tag === "DeviceError" &&
+          error.nativeCode === "IOS_ALERT_READ_TIMEOUT",
+        () =>
+          Console.error(
+            "XCTest alert read timed out. Checking the app probe before inspecting again.",
+          ),
       ),
     );
   return yield* Effect.gen(function* () {
