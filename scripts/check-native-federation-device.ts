@@ -40,7 +40,7 @@ import {
 import { observeNativeFixtureStartup } from "./mobile-behavior/native-fixture.ts";
 import { acceptIosOpenPrompt } from "./mobile-behavior/ios-open-prompt.ts";
 import { waitForAndroidProcessExit } from "./mobile-behavior/android-process.ts";
-import { waitForNativeEditor } from "./mobile-behavior/native-editor.ts";
+import { reconcileNativeDraft, waitForNativeEditor } from "./mobile-behavior/native-editor.ts";
 import { waitPersistedDraft } from "./mobile-behavior/persisted-draft.ts";
 import { reverseAndroidPorts, startSession } from "./mobile-behavior/session.ts";
 
@@ -411,7 +411,7 @@ const main = Command.make(
       ],
       ...(flags.platform === "android"
         ? { androidSerial: flags.device }
-        : { developmentManifest: remote.developmentManifest }),
+        : { developmentManifest: remote.developmentManifest, prepareIosRunner: true }),
       platform: flags.platform,
       deviceName: "",
       forgetOtherEnvironments: false,
@@ -535,11 +535,32 @@ const main = Command.make(
           state.feed?.ready === true,
       );
     });
-    const typeDraft = Effect.fn("nativeDevice.typeDraft")(function* (text: string) {
+    const typeDraft = Effect.fn("nativeDevice.typeDraft")(function* (
+      threadId: string,
+      text: string,
+    ) {
       const node = yield* waitForNativeEditor(device.options);
       const point = device.center(node);
-      yield* device.run(["fill", String(point.x), String(point.y), text]);
-      yield* device.waitFor("the native editor's draft", (state) => state.composer.draft === text);
+      yield* device.runOnce(["fill", String(point.x), String(point.y), text]).pipe(
+        Effect.catchTags({
+          DeviceError: (error) =>
+            reconcileNativeDraft(
+              device,
+              error,
+              { environmentId: env.environmentId, threadId },
+              text,
+            ),
+        }),
+      );
+      yield* device.waitFor(
+        "the native editor's draft",
+        (state) =>
+          state.route?.name === "Thread" &&
+          state.route.params.environmentId === env.environmentId &&
+          state.route.params.threadId === threadId &&
+          state.composer.key === `${env.environmentId}:${threadId}` &&
+          state.composer.draft === text,
+      );
     });
     const composerPage = Effect.fn("nativeDevice.composerPage")(function* (
       label: string,
@@ -587,9 +608,9 @@ const main = Command.make(
     const otherThread = yield* env.launch("Other retained native thread", "Reply. [[eval:reply]]");
     yield* env.settled(otherThread);
     yield* openThread(otherThread);
-    yield* typeDraft(OTHER);
+    yield* typeDraft(otherThread, OTHER);
     yield* openThread(longThread);
-    yield* typeDraft(ORIGINAL);
+    yield* typeDraft(longThread, ORIGINAL);
     yield* composerPage("Native note", "note", "NativePluginSheet");
     yield* waitText(device, "Native note");
     assertRoute(

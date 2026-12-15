@@ -1,4 +1,7 @@
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off - Executes the actual inspector expression in an isolated JS context with the pinned native CDP response contract.
+// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off - Exercises the inspector and native command transport with local fixtures.
+import * as NodeEvents from "node:events";
+import * as NodeHttp from "node:http";
+import * as NodeProcess from "node:process";
 import * as NodeVM from "node:vm";
 import { expect, it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
@@ -13,11 +16,64 @@ import {
   dismissAndroidDevMenu,
   dismissIosDevMenu,
   evaluateInspector,
+  makeDevice,
   prepareIosNativeInteraction,
   pressIosNavigationBack,
   pressIosMenuItem,
   type AxNode,
 } from "./device.ts";
+
+it.live("serves local HTTP requests while a native command is running", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const server = NodeHttp.createServer((_request, response) => response.end("fixture reply"));
+      yield* Effect.acquireRelease(
+        Effect.promise(async () => {
+          server.listen(0, "127.0.0.1");
+          await NodeEvents.EventEmitter.once(server, "listening");
+        }),
+        () => Effect.sync(() => server.close()),
+      );
+      const address = server.address();
+      if (address === null || typeof address === "string")
+        throw new Error("Expected a TCP address");
+      const metro = `http://127.0.0.1:${address.port}`;
+      const device = makeDevice({
+        agentDevice: NodeProcess.execPath,
+        targetArgs: [],
+        metro,
+        deviceName: "",
+      });
+      const result = yield* device.runOnce(
+        [
+          "--input-type=module",
+          "--eval",
+          `const response = await fetch(${JSON.stringify(metro)}); process.stdout.write(await response.text());`,
+        ],
+        2_000,
+      );
+      expect(result).toBe("fixture reply");
+    }),
+  ),
+);
+
+it.live("keeps native command diagnostics from both streams on failure", () =>
+  Effect.gen(function* () {
+    const device = makeDevice({
+      agentDevice: NodeProcess.execPath,
+      targetArgs: [],
+      metro: "",
+      deviceName: "",
+    });
+    const error = yield* Effect.flip(
+      device.runOnce([
+        "--eval",
+        "console.error('device error'); console.log('device detail'); process.exitCode = 1;",
+      ]),
+    );
+    expect(error.message).toContain("failed: device error\ndevice detail");
+  }),
+);
 
 const fixture = Effect.fn("device.inspectorFixture")(function* (
   bindingBeforeReply = false,
