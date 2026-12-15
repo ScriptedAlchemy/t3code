@@ -172,12 +172,11 @@ describe("verified project worker resources", () => {
       Effect.gen(function* () {
         const hanging = yield* Deferred.make<void>();
         const fixture = yield* prepare(
-          [
-            {
-              id: "index",
-              kind: "node-worker",
-              protocol: "query-v1",
-              bytes: encode(`
+          ["index", "lookup"].map((id) => ({
+            id,
+            kind: "node-worker" as const,
+            protocol: "query-v1" as const,
+            bytes: encode(`
           import {createInterface} from 'node:readline';
           const lines = createInterface({input:process.stdin});
           let envelope;
@@ -186,11 +185,10 @@ describe("verified project worker resources", () => {
             const {id, worktreePath, input} = JSON.parse(line);
             if (input === "hang") { process.stdout.write("{"); continue; }
             if (input === "wrong") process.stdout.write(JSON.stringify({id:id+1,value:null})+"\\n");
-            else process.stdout.write(JSON.stringify({id,value:{pid:process.pid,input,worktreePath,project:envelope.project.projectId}})+"\\n");
+            else process.stdout.write(JSON.stringify({id,value:{pid:process.pid,input,worktreePath,project:envelope.project.projectId,resource:${JSON.stringify(id)}}})+"\\n");
           }
         `),
-            },
-          ],
+          })),
           (chunk) =>
             chunk.length === 1 && chunk[0] === 123
               ? Deferred.succeed(hanging, undefined).pipe(Effect.asVoid)
@@ -208,17 +206,37 @@ describe("verified project worker resources", () => {
             input: Schema.String,
             worktreePath: Schema.NullOr(Schema.String),
             project: ProjectId,
+            resource: Schema.String,
           }),
         );
-        const read = (input: string) =>
-          resources.query("index", "/current", input).pipe(Effect.flatMap(parse));
+        const read = (input: string, resourceId = "index") =>
+          resources.query(resourceId, "/current", input).pipe(Effect.flatMap(parse));
         const first = yield* read("first");
         expect(first).toMatchObject({
           input: "first",
           project: fixture.context.project.projectId,
           worktreePath: "/current",
+          resource: "index",
         });
         expect(yield* read("second")).toEqual({ ...first, input: "second" });
+        const lookup = yield* read("other resource", "lookup");
+        expect(lookup).toMatchObject({
+          input: "other resource",
+          project: first.project,
+          worktreePath: "/current",
+          resource: "lookup",
+        });
+        expect(lookup.pid).not.toBe(first.pid);
+        expect(() => process.kill(first.pid, 0)).toThrow();
+        const returned = yield* read("back to index");
+        expect(returned).toMatchObject({
+          input: "back to index",
+          project: first.project,
+          worktreePath: "/current",
+          resource: "index",
+        });
+        expect(returned.pid).not.toBe(lookup.pid);
+        expect(() => process.kill(lookup.pid, 0)).toThrow();
         expect(
           (yield* resources.query("index", null, "x".repeat(4096)).pipe(Effect.flip)).code,
         ).toBe("invalid-input");
@@ -228,7 +246,7 @@ describe("verified project worker resources", () => {
         expect((yield* resources.query("index", null, "wrong").pipe(Effect.flip)).code).toBe(
           "invalid-output",
         );
-        expect(() => process.kill(first.pid, 0)).toThrow();
+        expect(() => process.kill(returned.pid, 0)).toThrow();
         const next = yield* read("restarted");
         const hung = yield* read("hang").pipe(Effect.forkScoped);
         yield* Deferred.await(hanging);
