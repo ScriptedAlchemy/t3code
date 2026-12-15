@@ -162,6 +162,7 @@ export interface SessionOptions {
   readonly metroEnv?: Readonly<Record<string, string>>;
   readonly build?: Build;
   readonly environment?: EnvironmentOptions;
+  readonly prepareIosRunner?: boolean;
   readonly developmentManifest?: { readonly file: string; readonly url: string };
 }
 
@@ -195,30 +196,32 @@ export const openNativeClient = Effect.fn("session.openNativeClient")(function* 
     );
   return yield* Effect.gen(function* () {
     const metroUrl = new URL(metro);
-    yield* device
-      .run(
-        [
-          "open",
-          APP_ID,
-          "--relaunch",
-          ...(platform === "android" ? ["--no-test-ime"] : []),
-          "--metro-host",
-          metroUrl.hostname,
-          "--metro-port",
-          metroUrl.port,
-          "--launch-url",
-          launchUrl,
-        ],
-        240_000,
-      )
-      .pipe(
-        Effect.retry({ times: 2 }),
-        Effect.catch((error) => {
-          if (platform !== "ios") return Effect.fail(error);
-          observed.openFailure = error;
-          return Effect.void;
-        }),
-      );
+    // A relaunch can tear down the client while iOS is still confirming its URL.
+    const open = platform === "ios" ? device.runOnce : device.run;
+    const canRetry = (error: DeviceError) =>
+      platform === "android" || error.message.includes("Not dispatched.");
+    yield* open(
+      [
+        "open",
+        APP_ID,
+        "--relaunch",
+        ...(platform === "android" ? ["--no-test-ime"] : []),
+        "--metro-host",
+        metroUrl.hostname,
+        "--metro-port",
+        metroUrl.port,
+        "--launch-url",
+        launchUrl,
+      ],
+      240_000,
+    ).pipe(
+      Effect.retry({ times: 2, while: canRetry }),
+      Effect.catch((error) => {
+        if (canRetry(error)) return Effect.fail(error);
+        observed.openFailure = error;
+        return Effect.void;
+      }),
+    );
     // iOS can deliver the link before its launch acknowledgement fails. Inspect once before
     // waiting for the same owned Metro/app probe; an absent alert is not proof of readiness.
     if (observed.openFailure !== null) yield* acceptLaunch("open-failed");
@@ -309,6 +312,15 @@ export const startSession = Effect.fn("session.start")(function* (options: Sessi
     metro,
     deviceName: options.deviceName,
   });
+  // Prepare XCTest on the same daemon after bundling, before the launch URL needs an alert response.
+  if (platform === "ios" && options.prepareIosRunner) {
+    yield* Console.error("Preparing the iOS XCTest runner...");
+    const preparation = yield* device.runOnce(
+      ["prepare", "ios-runner", "--timeout", "300000"],
+      330_000,
+    );
+    yield* Console.error(preparation.trim());
+  }
   yield* Console.error(`Opening the dev client against ${metro}...`);
   // agent-device answers iOS's "Open in" prompt; the flags keep dev-menu chrome off the app.
   const launchUrl = `${SCHEME}://expo-development-client/?url=${encodeURIComponent(manifestUrl)}&disableOnboarding=1&__expo_disable_fab=1&__expo_disable_auto_launch=1`;
