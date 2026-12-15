@@ -11,16 +11,25 @@ interface AlertReading {
   readonly items: ReadonlyArray<string>;
 }
 
-/** `alert get --json` answers `{ success, data }`; an absent alert is a refusal, not an empty reading. */
-const readAlert = (output: string): AlertReading => {
-  const parsed = JSON.parse(output) as { data?: Partial<AlertReading> };
-  return { message: parsed.data?.message ?? "", items: parsed.data?.items ?? [] };
+const readAlert = (output: string): AlertReading | null => {
+  const { success, data } = JSON.parse(output) as {
+    success?: boolean;
+    data?: Partial<AlertReading> & { kind?: string; status?: string; alert?: unknown };
+  };
+  if (
+    success === true &&
+    data?.kind === "alertStatus" &&
+    data.status === "none" &&
+    data.alert === null
+  )
+    return null;
+  return { message: data?.message ?? "", items: data?.items ?? [] };
 };
 
 const readNodes = (output: string) =>
   (JSON.parse(output) as { data: { nodes: ReadonlyArray<AxNode> } }).data.nodes;
 
-/** Only a proven absence is `null`; a pool or runner failure must still fail the launch. */
+// Older runners report an absent alert as a command failure.
 const alertAbsent = (error: DeviceError) => error.message.includes("ALERT_NOT_FOUND");
 
 /** A ready JS route can be covered by the OS confirmation, including after a public link. */
@@ -42,13 +51,22 @@ export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(funct
   );
   const observations: Array<AlertReading | null> = [];
   let openRef: string | undefined;
+  // SpringBoard owns the confirmation. XCTest can time out reading it while the app launches.
+  // Reserve time for one more read if the synchronous CLI itself times out.
+  const getAlert = remaining.pipe(
+    Effect.flatMap((timeout) =>
+      device.runOnce(["alert", "get", "--json"], Math.min(timeout, 30_000)),
+    ),
+    Effect.retry({
+      times: 1,
+      while: (error) =>
+        error.message.includes("MAIN_THREAD_TIMEOUT") || error.message.endsWith(" ETIMEDOUT"),
+    }),
+    Effect.map(readAlert),
+    Effect.catchIf(alertAbsent, () => Effect.succeed(null)),
+  );
   const inspect = Effect.fn("device.inspectIosLaunch")(function* () {
-    // The OS confirmation belongs to SpringBoard, not the stopped app, so an app-scoped snapshot
-    // answers APP_NOT_RUNNING. `alert` reads the blocking system modal instead.
-    const reading = yield* device.runOnce(["alert", "get", "--json"], yield* remaining).pipe(
-      Effect.map(readAlert),
-      Effect.catchIf(alertAbsent, () => Effect.succeed(null)),
-    );
+    const reading = yield* getAlert;
     observations.push(reading);
     if (reading !== null) {
       if (reading.message !== TITLE || reading.items.length !== 2)
@@ -67,10 +85,7 @@ export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(funct
       openRef = "Open";
       // A pool transport failure may follow a successful native touch. Never retry this mutation.
       yield* device.runOnce(["alert", "accept"], yield* remaining);
-      const after = yield* device.runOnce(["alert", "get", "--json"], yield* remaining).pipe(
-        Effect.map(readAlert),
-        Effect.catchIf(alertAbsent, () => Effect.succeed(null)),
-      );
+      const after = yield* getAlert;
       if (after?.message === TITLE)
         return yield* new DeviceError({
           message: "The accepted iOS launch alert is still on screen.",
