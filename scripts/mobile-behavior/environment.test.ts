@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- the TCP readiness regression binds an ephemeral listener.
 import * as Deferred from "effect/Deferred";
 import { ChildProcessSpawner } from "effect/process";
+import * as NodeFS from "node:fs";
 import * as NodeNet from "node:net";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
@@ -9,7 +10,12 @@ import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
+import { TestClock } from "effect/testing";
+import { vi } from "vite-plus/test";
+
 import { waitForServerReady } from "./environment.ts";
+
+vi.mock("node:fs", { spy: true });
 
 const fixture = Effect.fn("readiness.fixture")(function* (port = 5733) {
   const fs = yield* FileSystem.FileSystem;
@@ -95,6 +101,23 @@ it.layer(NodeServices.layer)("server readiness", (it) => {
           expect(ready).toBe(true);
         }),
       ),
+  );
+
+  it.effect("rechecks the owned record after a lost rename event", () =>
+    Effect.gen(function* () {
+      const state = yield* fixture();
+      const { watch } = yield* Effect.promise(() => vi.importActual<typeof NodeFS>("node:fs"));
+      vi.mocked(NodeFS.watch).mockImplementationOnce((...args) =>
+        watch(...args).removeAllListeners("change"),
+      );
+      const waiting = yield* waitForServerReady(state.child, state.baseDir, state.port).pipe(
+        Effect.forkScoped({ startImmediately: true }),
+      );
+      yield* state.publish();
+      expect(waiting.pollUnsafe()).toBeUndefined();
+      yield* TestClock.adjust("1 second");
+      yield* Fiber.join(waiting);
+    }),
   );
 
   it.effect("accepts the owned runtime record when publication precedes the watcher", () =>
