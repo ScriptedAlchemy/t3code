@@ -183,7 +183,10 @@ function queryChannel(
     if (new TextEncoder().encode(line).length > limit)
       return yield* new FeatureResourceError({ code: "invalid-input" });
     if (session?.fiber.pollUnsafe()) session = undefined;
-    if (session && session.resourceId !== resourceId) yield* Fiber.interrupt(session.fiber);
+    if (session && session.resourceId !== resourceId) {
+      yield* Fiber.interrupt(session.fiber);
+      session = undefined;
+    }
     const current = session ?? (yield* launch(resourceId));
     const reply = yield* Deferred.make<Json>();
     current.state.pending = { id, reply };
