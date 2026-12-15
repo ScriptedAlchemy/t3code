@@ -58,8 +58,11 @@ export function focusRuntimeRequest(input: {
   const { target, request } = input;
   const destination = { ...target, requestId: request.id };
   const { promise, resolve } = Promise.withResolvers<WorkspaceActionResult>();
-  // Keep unloaded owners live until the destination ChatView has taken over.
-  const release = appAtomRegistry.mount(environmentThreadDetails.stateAtom(target));
+  // A project page can navigate before any ChatView subscribes. Keep the owner
+  // and both request targets alive across that gap, including a delayed route load.
+  const releaseOwner = appAtomRegistry.mount(environmentThreadDetails.stateAtom(target));
+  const releaseFocus = appAtomRegistry.mount(pendingRequestFocusAtom);
+  const releaseNavigation = appAtomRegistry.mount(pendingRequestNavigationAtom);
   appAtomRegistry.set(pendingRequestFocusAtom, destination);
   appAtomRegistry.set(pendingRequestNavigationAtom, destination);
   input.open();
@@ -70,8 +73,11 @@ export function focusRuntimeRequest(input: {
       isAvailable: () =>
         appAtomRegistry.get(pendingRequestFocusAtom) === destination && input.isAvailable(),
       onSettled: (result) => {
-        release();
-        if (appAtomRegistry.get(pendingRequestFocusAtom) !== destination) {
+        const current = appAtomRegistry.get(pendingRequestFocusAtom) === destination;
+        releaseOwner();
+        releaseFocus();
+        releaseNavigation();
+        if (!current) {
           resolve({ status: "refused", reason: "inactive" });
           return;
         }
