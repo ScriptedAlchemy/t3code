@@ -131,6 +131,7 @@ const decode = Schema.decodeUnknownSync(
 
 const fixture = (
   options: {
+    denyOrigin?: boolean;
     version?: string;
     operationId?: string;
     optOut?: boolean;
@@ -146,7 +147,6 @@ const fixture = (
       source: hereThread,
       remote: thereThread,
       linked: true,
-      enabled: true,
       refused: false,
       retained: undefined as FeatureInvocation["Service"] | undefined,
       target,
@@ -339,7 +339,7 @@ const fixture = (
       lastError: null,
     };
     const links = Layer.mock(PeerLinks.PeerLinks)({
-      enabled: Effect.sync(() => state.enabled),
+      disabled: options.denyOrigin ? "Disabled by policy" : undefined,
       names: Effect.sync(() => (state.linked ? [link] : [])),
       get: (id) =>
         Effect.sync(() =>
@@ -407,8 +407,9 @@ it.effect("withholds the methods from a stale, linked or unrelated thread", () =
       client: { ...thereScope.client!, linked: false },
     };
     expect(decode(textOf(yield* run(outside))).value).toBe("no peer access");
-    state.enabled = false;
-    expect(decode(textOf(yield* run())).value).toBe("no peer access");
+    const denied = yield* fixture({ denyOrigin: true });
+    expect(decode(textOf(yield* denied.run())).value).toBe("no peer access");
+    expect(denied.reads).toEqual([]);
     expect(reads).toEqual([]);
   }),
 );
