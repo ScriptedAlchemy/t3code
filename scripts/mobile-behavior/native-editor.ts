@@ -4,7 +4,46 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
 
-import { DeviceError, type DeviceOptions } from "./device.ts";
+import { DeviceError, type Device, type DeviceOptions } from "./device.ts";
+
+const nativeEditors = <Node extends (typeof Snapshot.Type)["data"]["nodes"][number]>(
+  nodes: ReadonlyArray<Node>,
+) =>
+  nodes.filter(
+    (node) =>
+      node.editable === true &&
+      node.enabled === true &&
+      (node.visibleToUser === true || node.hittable === true) &&
+      node.rect !== undefined &&
+      Object.values(node.rect).every(Number.isFinite) &&
+      node.rect.width > 0 &&
+      node.rect.height > 0,
+  );
+
+export const reconcileNativeDraft = Effect.fn("nativeDevice.reconcileNativeDraft")(function* (
+  device: Pick<Device, "state" | "nodes">,
+  error: DeviceError,
+  target: { readonly environmentId: string; readonly threadId: string },
+  text: string,
+) {
+  if (error.nativeCode !== "TEXT_INPUT_COMMIT_NOT_OBSERVED") return yield* error;
+  const state = yield* device.state;
+  const key = `${target.environmentId}:${target.threadId}`;
+  if (
+    state.route?.name !== "Thread" ||
+    state.route.params.environmentId !== target.environmentId ||
+    state.route.params.threadId !== target.threadId ||
+    state.composer.key !== key ||
+    state.composer.draft !== text ||
+    state.composer.drafts[key] !== text ||
+    state.composer.error !== null
+  )
+    return yield* error;
+  // XCTest can miss an already committed fill. Reconcile from a fresh native snapshot and the
+  // exact thread's draft; never replay the input or accept only the JavaScript editor props.
+  const editors = nativeEditors(yield* device.nodes);
+  if (editors.length !== 1 || editors[0]!.value !== text) return yield* error;
+});
 
 const Snapshot = Schema.fromJsonString(
   Schema.Struct({
@@ -59,16 +98,7 @@ export const waitForNativeEditor = Effect.fn("nativeDevice.waitForNativeEditor")
           () => new DeviceError({ message: "The native editor snapshot was malformed." }),
         ),
       );
-      const editors = snapshot.data.nodes.filter(
-        (node) =>
-          node.editable === true &&
-          node.enabled === true &&
-          (node.visibleToUser === true || node.hittable === true) &&
-          node.rect !== undefined &&
-          Object.values(node.rect).every(Number.isFinite) &&
-          node.rect.width > 0 &&
-          node.rect.height > 0,
-      );
+      const editors = nativeEditors(snapshot.data.nodes);
       if (editors.length > 1)
         return yield* new DeviceError({
           message: `Expected one native composer editor; observed ${editors.length}.`,
