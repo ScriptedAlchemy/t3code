@@ -80,6 +80,8 @@ it.layer(NodeServices.layer)("native draft persistence", (it) => {
       expect(state.watches).toHaveLength(1);
       expect(state.watches[0]!.closed).toBe(false);
       yield* state.publish();
+      // macOS can coalesce rename events. Exercise the listener without advancing the fallback timer.
+      state.watches[0]!.watcher.emit("change", "rename", "drafts.json");
       yield* Fiber.join(waiting);
       expect(state.watches[0]!.closed).toBe(true);
     }),
