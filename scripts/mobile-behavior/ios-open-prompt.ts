@@ -33,7 +33,7 @@ const readNodes = (output: string) =>
 const alertAbsent = (error: DeviceError) => error.message.includes("ALERT_NOT_FOUND");
 
 /** A ready JS route can be covered by the OS confirmation, including after a public link. */
-export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(function* (
+export const acceptIosOpenPromptOnce = Effect.fn("device.acceptIosOpenPrompt")(function* (
   device: Pick<Device, "runOnce">,
   launch: { readonly appId: string; readonly url: string },
   target?: { readonly label: string; readonly enabled: boolean },
@@ -42,11 +42,14 @@ export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(funct
     return yield* new DeviceError({ message: "The iOS launch must target T3 Code Dev." });
 
   const deadline = (yield* Clock.currentTimeMillis) + 60_000;
-  const timeoutError = () =>
-    new DeviceError({ message: "The iOS launch target was not ready within 60 seconds." });
+  const timeoutError = new DeviceError({
+    message: "The iOS launch target was not ready within 60 seconds.",
+  });
+  const readTimedOut = (error: DeviceError) =>
+    error.message.includes("MAIN_THREAD_TIMEOUT") || error.message.endsWith(" ETIMEDOUT");
   const remaining = Clock.currentTimeMillis.pipe(
     Effect.flatMap((now) =>
-      now < deadline ? Effect.succeed(deadline - now) : Effect.fail(timeoutError()),
+      now < deadline ? Effect.succeed(deadline - now) : Effect.fail(timeoutError),
     ),
   );
   const observations: Array<AlertReading | null> = [];
@@ -57,11 +60,7 @@ export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(funct
     Effect.flatMap((timeout) =>
       device.runOnce(["alert", "get", "--json"], Math.min(timeout, 30_000)),
     ),
-    Effect.retry({
-      times: 1,
-      while: (error) =>
-        error.message.includes("MAIN_THREAD_TIMEOUT") || error.message.endsWith(" ETIMEDOUT"),
-    }),
+    Effect.retry({ times: 1, while: readTimedOut }),
     Effect.map(readAlert),
     Effect.catchIf(alertAbsent, () => Effect.succeed(null)),
   );
@@ -107,8 +106,18 @@ export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(funct
     Effect.repeat({ while: (ready) => !ready, schedule: Schedule.spaced("250 millis") }),
     Effect.timeoutOrElse({
       duration: "60 seconds",
-      orElse: () => Effect.fail(timeoutError()),
+      orElse: () => Effect.fail(timeoutError),
     }),
+    // Only the first read is safe to defer. A later timeout can follow a native touch.
+    Effect.mapError((error) =>
+      observations.length === 0 && (error === timeoutError || readTimedOut(error))
+        ? new DeviceError({
+            message: error.message,
+            nativeCode: "IOS_ALERT_READ_TIMEOUT",
+            cause: error,
+          })
+        : error,
+    ),
   );
   return {
     decision: openRef === undefined ? ("absent" as const) : ("accepted" as const),
@@ -117,3 +126,9 @@ export const acceptIosOpenPrompt = Effect.fn("device.acceptIosOpenPrompt")(funct
     observations,
   };
 });
+
+// A required inspection gets one fresh window only if XCTest never returned an observation.
+export const acceptIosOpenPrompt = (...args: Parameters<typeof acceptIosOpenPromptOnce>) =>
+  acceptIosOpenPromptOnce(...args).pipe(
+    Effect.retry({ times: 1, while: (error) => error.nativeCode === "IOS_ALERT_READ_TIMEOUT" }),
+  );
