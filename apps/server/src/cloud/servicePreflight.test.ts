@@ -88,24 +88,26 @@ it.layer(NodeServices.layer)("service preflight database", (it) => {
       insert.run(...missing);
       expect(preflight().status).toBe("ready");
 
-      db.prepare("UPDATE effect_sql_migrations SET name = ? WHERE migration_id = 134").run(
-        "RefreshLinkLabelSearchText",
+      db.exec("CREATE TABLE plugin_feature_state (namespace TEXT PRIMARY KEY)");
+      db.exec(
+        "UPDATE effect_sql_migrations SET name = 'FeaturePluginState' WHERE migration_id = 134",
       );
-      const beforeCollision = db
+      insert.run(135, "FeatureDomainTransactions");
+      const beforeUpgrade = db
         .prepare("SELECT * FROM effect_sql_migrations ORDER BY migration_id")
         .all();
-      const collision = preflight();
-      expect(collision.status).toBe("blocked");
-      expect(collision.status === "blocked" ? collision.reason : "").toContain(
-        "134_FeaturePluginState (recorded: RefreshLinkLabelSearchText)",
-      );
-      expect(db.prepare("SELECT * FROM effect_sql_migrations ORDER BY migration_id").all()).toEqual(
-        beforeCollision,
-      );
-      db.prepare("UPDATE effect_sql_migrations SET name = ? WHERE migration_id = 134").run(
-        "FeaturePluginState",
-      );
       expect(preflight().status).toBe("ready");
+      expect(databaseMigrationHead(databasePath)).toBe(BUILD_MIGRATION_HEAD);
+      expect(db.prepare("SELECT * FROM effect_sql_migrations ORDER BY migration_id").all()).toEqual(
+        beforeUpgrade,
+      );
+      db.exec("UPDATE effect_sql_migrations SET name = 'Unknown' WHERE migration_id = 135");
+      expect(preflight().status).toBe("blocked");
+      db.exec("DELETE FROM effect_sql_migrations WHERE migration_id = 135");
+      db.exec(
+        "UPDATE effect_sql_migrations SET name = 'RefreshLinkLabelSearchText' WHERE migration_id = 134",
+      );
+      db.exec("DROP TABLE plugin_feature_state");
 
       // Startup reconciles this V2 preview history, so it must not block an update.
       const preview = path.join(path.dirname(databasePath), "preview.sqlite");

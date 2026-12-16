@@ -8,12 +8,12 @@ import { runMigrations } from "../Migrations.ts";
 const createdAt = "2026-12-01T00:00:00.000Z";
 
 it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
-  "154_RefreshLinkLabelSearchText",
+  "134_RefreshLinkLabelSearchText",
   (it) => {
     it.effect("re-indexes messages stored before link labels decoded every escape", () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* runMigrations({ toMigrationInclusive: 153 });
+        yield* runMigrations({ toMigrationInclusive: 133 });
         // As the previous release stored them: escapes it did not decode left search_text NULL.
         const insertMessage = (messageId: string, text: string, searchText: string | null) => sql`
           INSERT INTO orchestration_v2_projection_messages (
@@ -41,7 +41,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))(
         assert.deepEqual(yield* indexed('"v1.2 #3"'), []);
         assert.deepEqual(yield* indexed('"posts.$postId_x.tsx"'), []);
 
-        yield* runMigrations({ toMigrationInclusive: 154 });
+        yield* runMigrations({ toMigrationInclusive: 134 });
 
         assert.deepEqual(yield* indexed('"v1.2 #3"'), ["escaped"]);
         assert.deepEqual(yield* indexed('"posts.$postId_x.tsx"'), ["partly-decoded"]);

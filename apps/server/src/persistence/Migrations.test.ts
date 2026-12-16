@@ -5,6 +5,7 @@ import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
+import * as Migrator from "effect/sql/Migrator";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as Ref from "effect/Ref";
 import * as Logger from "effect/Logger";
@@ -17,9 +18,14 @@ import {
 } from "@t3tools/shared/databaseMigrationLog";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
-import { migrationManifest, runMigrations } from "./Migrations.ts";
+import { federationMigrationEntries } from "./FederationMigrations.ts";
+import { federationMigrationManifest, migrationManifest, runMigrations } from "./Migrations.ts";
+import refreshSearch from "./Migrations/134_RefreshLinkLabelSearchText.ts";
 
-const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
+const v2Migrations = [
+  ...migrationManifest.filter(([id]) => id >= 55),
+  ...federationMigrationManifest,
+];
 const newerMigrationId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
 
 const history = Effect.gen(function* () {
@@ -36,6 +42,26 @@ const v2TableCount = Effect.gen(function* () {
     SELECT name FROM sqlite_master WHERE type = 'table' AND name LIKE 'orchestration_v2_%'
   `;
   return rows.length;
+});
+
+const seedLegacyStack = Effect.fn("seedLegacyStack")(function* (head: number) {
+  yield* runMigrations({ toMigrationInclusive: 133 });
+  const entries = [
+    ...federationMigrationEntries,
+    [154, "RefreshLinkLabelSearchText", refreshSearch] as const,
+  ];
+  yield* Migrator.make({})({
+    loader: Migrator.fromRecord(
+      Object.fromEntries(
+        entries
+          .filter(([id]) => id <= head)
+          .map(([id, name, migration]) => [`${id}_${name}`, migration]),
+      ),
+    ),
+  });
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`INSERT INTO plugin_feature_state (namespace, plugin_id) VALUES ('saved', 'plugin')`;
+  yield* sql`UPDATE effect_sql_migrations SET created_at = '2026-12-12' WHERE migration_id >= 134`;
 });
 
 describe("runMigrations", () => {
@@ -58,20 +84,121 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("refuses a refreshed root's search receipt in the federation state slot", () =>
+  it.effect(
+    "installs federation on an upstream database without replacing its search receipt",
+    () =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: 133 });
+        yield* sql`INSERT INTO effect_sql_migrations (migration_id, name)
+        VALUES (134, 'RefreshLinkLabelSearchText')`;
+        const before = yield* history;
+        yield* runMigrations();
+        assert.deepStrictEqual(yield* history, before);
+        assert.deepStrictEqual(
+          yield* sql`SELECT name FROM federation_sql_migrations WHERE migration_id = 134`,
+          [{ name: "FeaturePluginState" }],
+        );
+        yield* sql`INSERT INTO plugin_feature_state (namespace, plugin_id) VALUES ('saved', 'plugin')`;
+        assert.deepStrictEqual(yield* runMigrations(), []);
+        assert.deepStrictEqual(yield* sql`SELECT namespace FROM plugin_feature_state`, [
+          { namespace: "saved" },
+        ]);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("stops before federation if SQLite refuses the upstream receipt", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 133 });
-      yield* sql`INSERT INTO effect_sql_migrations (migration_id, name)
-        VALUES (134, 'RefreshLinkLabelSearchText')`;
+      yield* sql`CREATE TRIGGER stop_insert BEFORE INSERT ON effect_sql_migrations
+        WHEN NEW.migration_id = 134 BEGIN SELECT RAISE(ABORT, 'stop'); END`;
       const before = yield* history;
       const failure = yield* Effect.flip(runMigrations());
       assert.strictEqual(failure._tag, "MigrationError");
+      assert.deepStrictEqual(yield* history, before);
+      assert.deepStrictEqual(
+        yield* sql`SELECT name FROM sqlite_master WHERE name = 'federation_sql_migrations'`,
+        [],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect.each([153, 154, 155])(
+    "separates the old stack through %i without replaying receipts",
+    (head) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* seedLegacyStack(head);
+        const executed = yield* runMigrations();
+        assert.deepStrictEqual(executed, [
+          ...(head < 154 ? [[134, "RefreshLinkLabelSearchText"] as const] : []),
+          ...federationMigrationManifest.filter(([id]) => id > head),
+        ]);
+        assert.deepStrictEqual(yield* history, migrationManifest);
+        assert.deepStrictEqual(
+          yield* sql`SELECT migration_id, name FROM federation_sql_migrations
+          WHERE created_at = '2026-12-12' ORDER BY migration_id`,
+          federationMigrationManifest
+            .filter(([id]) => id <= head)
+            .map(([migration_id, name]) => ({ migration_id, name })),
+        );
+        if (head >= 154) {
+          assert.deepStrictEqual(
+            yield* sql`SELECT created_at FROM effect_sql_migrations WHERE migration_id = 134`,
+            [{ created_at: "2026-12-12" }],
+          );
+        }
+        assert.deepStrictEqual(yield* sql`SELECT namespace FROM plugin_feature_state`, [
+          { namespace: "saved" },
+        ]);
+        yield* sql`PRAGMA query_only = ON`;
+        assert.deepStrictEqual(yield* runMigrations(), []);
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect.each([
+    "DELETE FROM effect_sql_migrations WHERE migration_id = 154",
+    "UPDATE effect_sql_migrations SET name = 'OtherSearch' WHERE migration_id = 154",
+    "INSERT INTO effect_sql_migrations (migration_id, name) VALUES (156, 'FutureMigration')",
+  ])("leaves an invalid legacy stack untouched after %s", (damage) =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* seedLegacyStack(155);
+      yield* sql.unsafe(damage);
+      const before = yield* history;
+      const failure = yield* Effect.flip(runMigrations());
       assert.strictEqual("kind" in failure && failure.kind, "BadState");
       assert.deepStrictEqual(yield* history, before);
       assert.deepStrictEqual(
-        yield* sql`SELECT name FROM sqlite_master WHERE name = 'plugin_feature_state'`,
+        yield* sql`SELECT name FROM sqlite_master WHERE name = 'federation_sql_migrations'`,
         [],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("rolls the receipt move back if a missing search refresh fails", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* seedLegacyStack(134);
+      yield* sql`INSERT INTO orchestration_v2_projection_messages
+        (message_id, thread_id, role, streaming, created_at, updated_at, payload_json)
+        VALUES ('message', 'thread', 'user', 0, '2026-12-12', '2026-12-12', ${JSON.stringify({ text: String.raw`See [v1\.2](https://example.org)` })})`;
+      yield* sql`CREATE TRIGGER fail_refresh BEFORE UPDATE OF search_text ON orchestration_v2_projection_messages
+        BEGIN SELECT RAISE(ABORT, 'interrupt refresh'); END`;
+      const before = yield* history;
+      const failure = yield* Effect.flip(runMigrations());
+      assert.strictEqual(failure._tag, "MigrationError");
+      assert.deepStrictEqual(yield* history, before);
+      assert.deepStrictEqual(
+        yield* sql`SELECT name FROM sqlite_master WHERE name = 'federation_sql_migrations'`,
+        [],
+      );
+      yield* sql`DROP TRIGGER fail_refresh`;
+      yield* runMigrations();
+      assert.deepStrictEqual(
+        yield* sql`SELECT search_text FROM orchestration_v2_projection_messages`,
+        [{ search_text: "See v1.2" }],
       );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
@@ -212,7 +339,7 @@ describe("runMigrations", () => {
         yield* sql`DROP TABLE orchestration_v2_projection_turn_item_counts`;
         assert.deepStrictEqual(
           yield* runMigrations(),
-          migrationManifest.filter(([id]) => id > 84),
+          v2Migrations.filter(([id]) => id > 84),
         );
       }).pipe(Effect.provide(database));
 
@@ -298,18 +425,21 @@ describe("runMigrations", () => {
 });
 
 // The npm launcher reads the highest migration id from these file names.
-it.effect("registers every migration file", () =>
+it.effect.each([
+  ["Migrations", migrationManifest],
+  ["FederationMigrations", federationMigrationManifest],
+] as const)("registers every migration file in %s", ([directory, manifest]) =>
   Effect.gen(function* () {
     const fs = yield* FileSystem.FileSystem;
     const path = yield* Path.Path;
-    const dir = path.join(import.meta.dirname, "Migrations");
+    const dir = path.join(import.meta.dirname, directory);
     const files = (yield* fs.readDirectory(dir)).flatMap((name) => {
       const match = /^(\d+)_(\w+)\.ts$/.exec(name);
       return match ? [[Number(match[1]), match[2]] as const] : [];
     });
     assert.deepStrictEqual(
       files.toSorted(([a], [b]) => a - b),
-      migrationManifest,
+      manifest,
     );
   }).pipe(Effect.provide(NodeServices.layer)),
 );

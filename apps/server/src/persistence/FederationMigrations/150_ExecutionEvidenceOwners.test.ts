@@ -32,7 +32,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("150_ExecutionEvidenc
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* runMigrations({ toMigrationInclusive: 149 });
+        yield* runMigrations({ toFederationMigrationInclusive: 149 });
         yield* sql`INSERT INTO orchestration_v2_projection_nodes
         (node_id, thread_id, root_node_id, kind, status, payload_json)
         VALUES ('owner-node', 'node-owner', 'owner-node', 'subagent', 'completed', '{}')`;

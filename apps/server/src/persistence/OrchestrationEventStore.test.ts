@@ -511,7 +511,7 @@ it.effect("upgrades recoverable prompt references and reports lost anchors only 
   Effect.gen(function* () {
     const sql = yield* SqlClient.SqlClient;
     const store = yield* OrchestrationEventStore.OrchestrationEventStore;
-    yield* runMigrations({ toMigrationInclusive: 151 });
+    yield* runMigrations({ toFederationMigrationInclusive: 151 });
     const now = yield* DateTime.now;
     const sourceId = ThreadId.make("thread:historical-anchor");
     const threadId = ThreadId.make("thread:historical-borrower");
@@ -555,11 +555,11 @@ it.effect("upgrades recoverable prompt references and reports lost anchors only 
       WHERE stream_id IN (${unaffectedId}, ${lostId}, ${invalidId}) ORDER BY sequence
     `;
     const beforeUpgrade = yield* unchangedPayloads;
-    assert.deepEqual(yield* runMigrations({ toMigrationInclusive: 152 }), [
+    assert.deepEqual(yield* runMigrations({ toFederationMigrationInclusive: 152 }), [
       [152, "IsolateSubagentPromptAnchors"],
     ]);
     assert.deepEqual(yield* unchangedPayloads, beforeUpgrade);
-    assert.deepEqual(yield* runMigrations({ toMigrationInclusive: 152 }), []);
+    assert.deepEqual(yield* runMigrations({ toFederationMigrationInclusive: 152 }), []);
     yield* sql`DELETE FROM orchestration_events WHERE stream_id = ${sourceId}`;
 
     for (const [id, events] of [

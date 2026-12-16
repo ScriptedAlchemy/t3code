@@ -42,8 +42,11 @@ import {
   SERVICE_LAUNCHER_PROTOCOL,
   SERVICE_STOP_MARKER_FILE,
 } from "./cloud/serviceProtocol.ts";
-import { BUILD_MIGRATION_HEAD } from "./persistence/databaseMigrationHead.ts";
-import { migrationManifest, runMigrations } from "./persistence/Migrations.ts";
+import {
+  federationMigrationManifest,
+  migrationManifest,
+  runMigrations,
+} from "./persistence/Migrations.ts";
 
 const spawnedChildren = vi.hoisted((): Array<NodeChildProcess.ChildProcess> => []);
 const spawnHook = vi.hoisted(() => ({
@@ -1214,7 +1217,7 @@ if (context.update?.status === "pending") {
         // SQLite keeps -wal beside the symlink's target, so the backup must restore it there.
         yield* fs.symlink("actual.sqlite", databasePath);
         if (pilotHead !== undefined) {
-          yield* runMigrations({ toMigrationInclusive: pilotHead }).pipe(
+          yield* runMigrations({ toFederationMigrationInclusive: pilotHead }).pipe(
             Effect.provide(NodeSqliteClient.layer({ filename: databasePath })),
           );
         }
@@ -1344,9 +1347,9 @@ if (context.update?.status === "pending") {
           if (pilotHead !== undefined) {
             assert.deepEqual(
               JSON.parse(yield* fs.readFileString(`${observationsPath}.migrations`)),
-              migrationManifest.filter(([id]) => id > pilotHead),
+              federationMigrationManifest.filter(([id]) => id > pilotHead),
             );
-            assert.isAbove(BUILD_MIGRATION_HEAD, pilotHead);
+            assert.isAbove(federationMigrationManifest.at(-1)![0], pilotHead);
             assert.deepEqual(
               restored
                 .prepare(
@@ -1354,7 +1357,16 @@ if (context.update?.status === "pending") {
                 )
                 .all()
                 .map((row) => [row.migration_id, row.name] as const),
-              migrationManifest.filter(([id]) => id <= pilotHead),
+              migrationManifest,
+            );
+            assert.deepEqual(
+              restored
+                .prepare(
+                  "SELECT migration_id, name FROM federation_sql_migrations ORDER BY migration_id",
+                )
+                .all()
+                .map((row) => [row.migration_id, row.name] as const),
+              federationMigrationManifest.filter(([id]) => id <= pilotHead),
             );
           }
           assert.equal(

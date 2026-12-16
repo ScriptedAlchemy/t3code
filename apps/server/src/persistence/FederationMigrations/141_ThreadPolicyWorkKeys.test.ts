@@ -40,7 +40,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("141_ThreadPolicyWork
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* runMigrations({ toMigrationInclusive: 140 });
+        yield* runMigrations({ toFederationMigrationInclusive: 140 });
         const events = [
           ["legacy-initial", "child-a", legacyPolicyWork("initial", "task-a", "create-a")],
           ["legacy-follow-up", "child-b", legacyPolicyWork("follow-up", "task-b", "enqueue-b")],

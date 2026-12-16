@@ -373,7 +373,7 @@ const layerEvidence = FeatureEvidenceHost.layer.pipe(
   ),
   Layer.provideMerge(Layer.merge(maintenanceServices, ProjectStore.layer)),
   Layer.provideMerge(
-    Layer.effectDiscard(runMigrations({ toMigrationInclusive: 149 })).pipe(
+    Layer.effectDiscard(runMigrations({ toFederationMigrationInclusive: 149 })).pipe(
       Layer.provideMerge(NodeSqliteClient.layer({ filename: ":memory:" })),
     ),
   ),

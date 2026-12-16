@@ -10,8 +10,8 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("151_ProviderThreadMe
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       const now = "2026-12-12T00:00:00.000Z";
-      yield* runMigrations({ toMigrationInclusive: 150 });
-      const ledger = sql`SELECT migration_id, name FROM effect_sql_migrations
+      yield* runMigrations({ toFederationMigrationInclusive: 150 });
+      const ledger = sql`SELECT migration_id, name FROM federation_sql_migrations
         ORDER BY migration_id DESC LIMIT 1`;
       assert.deepEqual(yield* ledger, [{ migration_id: 150, name: "ExecutionEvidenceOwners" }]);
 
@@ -32,7 +32,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("151_ProviderThreadMe
       yield* sql`INSERT INTO orchestration_v2_execution_evidence_changes (thread_id, sequence)
         VALUES ('moved', 42)`;
 
-      const migration = runMigrations({ toMigrationInclusive: 151 });
+      const migration = runMigrations({ toFederationMigrationInclusive: 151 });
       const rollback = yield* sql
         .withTransaction(
           Effect.gen(function* () {
@@ -82,7 +82,7 @@ it.layer(NodeSqliteClient.layer({ filename: ":memory:" }))("retained provider me
     () =>
       Effect.gen(function* () {
         const sql = yield* SqlClient.SqlClient;
-        yield* runMigrations({ toMigrationInclusive: 154 });
+        yield* runMigrations({ toFederationMigrationInclusive: 153 });
         const now = "2026-12-12T00:00:00.000Z";
         for (const [id, pointer] of [
           ["a", "p"],

@@ -108,6 +108,34 @@ const latestRecordedMigrationId = Effect.gen(function* () {
 const layerT3Home = ServerConfig.layerTest(process.cwd(), { prefix: "t3-sqlite-cli-" });
 
 it.layer(NodeServices.layer)("fork database admission", (it) => {
+  it.effect.each([
+    "UPDATE federation_sql_migrations SET name = 'Wrong' WHERE migration_id = 135",
+    "DELETE FROM federation_sql_migrations WHERE migration_id = 135",
+    "INSERT INTO federation_sql_migrations (migration_id, name) VALUES (154, 'RefreshLinkLabelSearchText')",
+    "DROP TABLE federation_sql_migrations",
+    "UPDATE effect_sql_migrations SET name = 'FeaturePluginState' WHERE migration_id = 134",
+  ])("rejects conflicting federation receipts before writing after %s", (damage) =>
+    Effect.gen(function* () {
+      const { dbPath } = yield* ServerConfig.ServerConfig;
+      yield* migrateTo();
+      const db = new NodeSqlite.DatabaseSync(dbPath);
+      try {
+        db.exec(damage);
+      } finally {
+        db.close();
+      }
+      const original = NodeFS.readFileSync(dbPath);
+      assert.equal(
+        runServicePreflight({ databasePath: dbPath, launcherProtocol: SERVICE_LAUNCHER_PROTOCOL })
+          .status,
+        "blocked",
+      );
+      yield* Effect.flip(Effect.void.pipe(Effect.provide(SqlitePersistence.layerConfig)));
+      assert.deepEqual(NodeFS.readFileSync(dbPath), original);
+      assert.isFalse(NodeFS.existsSync(dbPath + "-wal"));
+    }).pipe(Effect.provide(layerT3Home)),
+  );
+
   it.effect("blocks a populated profile whose migration ledger was lost", () =>
     Effect.gen(function* () {
       const { dbPath } = yield* ServerConfig.ServerConfig;
@@ -223,23 +251,25 @@ it.layer(NodeServices.layer)("fork database admission", (it) => {
 });
 
 it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("layerCliConfig", (it) => {
-  it.effect("does not migrate a T3 home a running server owns", () =>
-    Effect.gen(function* () {
-      const recorded = Math.max(...migrationManifest.map(([id]) => id)) - 1;
-      yield* migrateTo(recorded);
-      yield* ownT3Home();
+  const head = Math.max(...migrationManifest.map(([id]) => id));
+  it.effect.each([head - 1, head])(
+    "does not migrate a T3 home a running server owns at upstream %i",
+    (recorded) =>
+      Effect.gen(function* () {
+        yield* migrateTo(recorded);
+        yield* ownT3Home();
 
-      const opened = yield* Effect.void.pipe(
-        Effect.provide(SqlitePersistence.layerCliConfig),
-        Effect.result,
-      );
+        const opened = yield* Effect.void.pipe(
+          Effect.provide(SqlitePersistence.layerCliConfig),
+          Effect.result,
+        );
 
-      assert.equal(yield* latestRecordedMigrationId, recorded);
-      assert.equal(opened._tag, "Failure");
-      if (opened._tag === "Failure") {
-        assert.instanceOf(opened.failure, SqlitePersistence.ServerOwnsDatabaseError);
-      }
-    }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
+        assert.equal(yield* latestRecordedMigrationId, recorded);
+        assert.equal(opened._tag, "Failure");
+        if (opened._tag === "Failure") {
+          assert.instanceOf(opened.failure, SqlitePersistence.ServerOwnsDatabaseError);
+        }
+      }).pipe(Effect.scoped, Effect.provide(layerT3Home)),
   );
 
   it.effect("opens a current T3 home while a running server owns it", () =>

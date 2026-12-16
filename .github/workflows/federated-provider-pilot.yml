@@ -51,26 +51,9 @@ on:
       - apps/server/src/plugins/**
       - apps/server/src/workspace/WorkspaceFileSystem*
       - apps/server/src/persistence/Migrations.ts
-      - apps/server/src/persistence/Migrations/134_FeaturePluginState.ts
-      - apps/server/src/persistence/Migrations/135_FeatureDomainTransactions.ts
-      - apps/server/src/persistence/Migrations/136_FeatureFinalizationContributions.ts
-      - apps/server/src/persistence/Migrations/137_FeatureContextDeliveries.ts
-      - apps/server/src/persistence/Migrations/138_ThreadPolicyBindings*
-      - apps/server/src/persistence/Migrations/139_ThreadPolicyCommands*
-      - apps/server/src/persistence/Migrations/140_ThreadPolicyContinuations*
-      - apps/server/src/persistence/Migrations/141_ThreadPolicyWorkKeys*
-      - apps/server/src/persistence/Migrations/142_ThreadPolicyApprovals*
-      - apps/server/src/persistence/Migrations/143_FeatureContextHistory*
-      - apps/server/src/persistence/Migrations/144_FeatureTaskScheduling*
-      - apps/server/src/persistence/Migrations/145_FeatureDomainMigrations*
-      - apps/server/src/persistence/Migrations/146_ThreadRoutingCoordinators*
-      - apps/server/src/persistence/Migrations/147_FeatureProjectCollections*
-      - apps/server/src/persistence/Migrations/148_ThreadProjectEvidenceIndex*
-      - apps/server/src/persistence/Migrations/149_ExecutionEvidenceIndexes*
-      - apps/server/src/persistence/Migrations/150_ExecutionEvidenceOwners*
-      - apps/server/src/persistence/Migrations/151_ProviderThreadMetadata*
-      - apps/server/src/persistence/Migrations/155_RestoreProviderMetadataRevisions.ts
-      - apps/server/src/persistence/Migrations/153_FeatureProviderDispatches*
+      - apps/server/src/persistence/FederationMigrations/**
+      - apps/server/src/persistence/FederationMigrations.ts
+      - apps/server/src/persistence/Migrations/134_RefreshLinkLabelSearchText*
       - apps/server/src/textGeneration/**
       - apps/server/src/persistence/OrchestrationEventStore.ts
       - apps/server/src/persistence/OrchestrationCommandReceipts*
@@ -542,10 +525,10 @@ jobs:
           src/orchestration-v2/UserFacingErrors.test.ts
           src/mcp/threadAccess.test.ts
           src/relay/AgentAwarenessRelay.test.ts
-          src/persistence/Migrations/138_ThreadPolicyBindings.test.ts
-          src/persistence/Migrations/141_ThreadPolicyWorkKeys.test.ts
-          src/persistence/Migrations/150_ExecutionEvidenceOwners.test.ts
-          src/persistence/Migrations/151_ProviderThreadMetadata.test.ts
+          src/persistence/FederationMigrations/138_ThreadPolicyBindings.test.ts
+          src/persistence/FederationMigrations/141_ThreadPolicyWorkKeys.test.ts
+          src/persistence/FederationMigrations/150_ExecutionEvidenceOwners.test.ts
+          src/persistence/FederationMigrations/151_ProviderThreadMetadata.test.ts
           src/orchestration-v2/ProviderTurnStartService.test.ts
           src/orchestration-v2/ProviderTurnControlService.test.ts
           src/orchestration-v2/RuntimeRequestService.test.ts

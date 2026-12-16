@@ -7,7 +7,10 @@ import {
   BUILD_MIGRATION_HEAD,
   recordedStartupMigrations,
 } from "../persistence/databaseMigrationHead.ts";
-import { migrationAdmissionProblems } from "../persistence/Migrations.ts";
+import {
+  isLegacyFederationHistory,
+  migrationAdmissionProblems,
+} from "../persistence/Migrations.ts";
 import type * as ProcessRunner from "../processRunner.ts";
 import {
   pinnedRuntimeCommand,
@@ -68,9 +71,7 @@ export function runServicePreflight(input: {
       reason: `Could not read this database to confirm t3@${version} supports it.`,
     };
   }
-  const incompatible = migrationAdmissionProblems(
-    recorded.filter(({ id }) => id <= BUILD_MIGRATION_HEAD),
-  );
+  const incompatible = migrationAdmissionProblems(recorded, BUILD_MIGRATION_HEAD);
   if (incompatible.length > 0) {
     return {
       status: "blocked",
@@ -78,7 +79,7 @@ export function runServicePreflight(input: {
       reason: `This database has incompatible migration history: ${incompatible.join(", ")}. Start the build that wrote it, or report this migration history so an upgrade path can be added.`,
     };
   }
-  const newer = recorded
+  const newer = (isLegacyFederationHistory(recorded) ? [] : recorded.upstream)
     .filter(({ id }) => id > BUILD_MIGRATION_HEAD)
     .map(({ id, name }) => `${id}_${name}`);
   if (newer.length > 0) {
