@@ -181,8 +181,8 @@ function verifyInventory(bytes: Uint8Array, variant: typeof Variant.Type) {
   const { release, platform, architecture } = variant;
   const { web, resources } = inventory.targets;
   if (
-    inventory.platforms.length !== 1 ||
-    inventory.architectures.length !== 1 ||
+    ((resources || release.resources?.length || release.projectWorkers?.length) &&
+      (inventory.platforms.length !== 1 || inventory.architectures.length !== 1)) ||
     (web !== undefined && release.artifacts.web === undefined)
   )
     throw new Error("The inventory does not match the selected release.");
@@ -213,6 +213,20 @@ const readMetadata = Effect.fn("PluginDistribution.readMetadata")((file: string)
   }),
 );
 
+export function distributionUrl(manifest: string) {
+  const url = URL.parse(manifest);
+  if (
+    !url ||
+    url.username ||
+    url.password ||
+    url.search ||
+    url.hash ||
+    (url.protocol !== "https:" && !/^http:\/\/(?:127\.0\.0\.1|\[::1\])(?::\d+)?\//.test(manifest))
+  )
+    return undefined;
+  return url;
+}
+
 export const installPluginDistribution = Effect.fn("PluginDistribution.install")(function* (input: {
   readonly manifest: string;
   readonly sha256: string;
@@ -220,16 +234,8 @@ export const installPluginDistribution = Effect.fn("PluginDistribution.install")
 }) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const url = URL.parse(input.manifest);
-  if (
-    !url ||
-    url.username ||
-    url.password ||
-    url.search ||
-    url.hash ||
-    (url.protocol !== "https:" &&
-      !/^http:\/\/(?:127\.0\.0\.1|\[::1\])(?::\d+)?\//.test(input.manifest))
-  )
+  const url = distributionUrl(input.manifest);
+  if (!url)
     return yield* invalid(
       "Expected a credential-free HTTPS manifest URL or literal loopback HTTP.",
     );

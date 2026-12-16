@@ -16,6 +16,7 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import * as Path from "effect/Path";
 import * as TestClock from "effect/testing/TestClock";
 
+import { packPluginDistribution } from "./pack-plugin-distribution.ts";
 import { ArtifactFiles } from "../apps/server/src/plugins/artifactFiles.ts";
 import { installPluginDistribution } from "../apps/server/src/plugins/distribution.ts";
 
@@ -164,35 +165,55 @@ const setup = Effect.gen(function* () {
 const provide = Effect.provide([NodeServices.layer, NodeCryptoLayer.layer, FetchHttpClient.layer]);
 
 describe("pinned feature distribution", () => {
-  it.live("loads a Node-only Windows feature from the published store offline", () =>
+  it.live("installs one portable feature on Windows, macOS and Linux and reopens offline", () =>
     Effect.gen(function* () {
       const f = yield* setup;
       const platform = "win32";
       const node = { ...feature, artifacts: { node: feature.artifacts.node } };
-      const bundle = {
-        ...inventory,
-        platforms: [platform],
-        targets: { node: inventory.targets.node },
-        files: inventory.files.filter((file) => file.path.startsWith("node/")),
-      };
-      const digest = sha(canonicalArtifactJson(bundle));
-      const root = `/version/plugin-artifacts/installed/${digest}/`;
+      const descriptor = f.path.join(f.parent, "release.json");
+      const directory = f.path.join(f.parent, "dist");
+      const output = f.path.join(f.parent, "upload");
+      yield* f.fs.writeFileString(descriptor, manifestBody(node));
+      yield* f.fs.makeDirectory(f.path.join(directory, "node"), { recursive: true });
+      for (const [file, bytes] of Object.entries(files)) {
+        if (file.startsWith("node/"))
+          yield* f.fs.writeFileString(f.path.join(directory, file), bytes);
+      }
+      const packed = yield* packPluginDistribution({
+        release: descriptor,
+        files: directory,
+        output,
+        platform: "portable",
+        arch: undefined,
+        libc: undefined,
+        minNapi: 8,
+      });
+      const digest = packed.inventorySha256;
       f.bodies.clear();
-      f.bodies.set(
-        manifestPath,
-        manifestBody({
-          ...manifest,
-          variants: [
-            { platform, architecture: "x64", minNapi: 8, release: node, inventorySha256: digest },
-          ],
-        }),
-      );
-      f.bodies.set(root + "inventory.json", JSON.stringify(bundle));
-      f.bodies.set(root + "files/node/mf-manifest.json", entry);
-      f.bodies.set(root + "files/node/remote.js", files["node/remote.js"]);
+      for (const file of yield* f.fs.readDirectory(output, { recursive: true })) {
+        const fullPath = f.path.join(output, file);
+        if ((yield* f.fs.stat(fullPath)).type === "File")
+          f.bodies.set(
+            "/version/" + file.split(f.path.sep).join("/"),
+            yield* f.fs.readFileString(fullPath),
+          );
+      }
+      expect(sha(f.bodies.get(manifestPath)!)).toBe(packed.sha256);
       const first = yield* f.install({ platform });
       expect(first.release).toEqual(node);
       expect(f.requests.toSorted()).toEqual([...f.bodies.keys()].toSorted());
+      for (const os of ["linux", "darwin"] as const) {
+        const next = yield* installPluginDistribution({
+          manifest: f.url,
+          sha256: packed.sha256,
+          output: f.path.join(f.parent, os),
+        }).pipe(
+          Effect.provideService(HostProcess.Platform, os),
+          Effect.provideService(HostProcess.Architecture, "arm64"),
+          Effect.provideService(HostProcess.LinuxLibc, "musl"),
+        );
+        expect(next).toEqual(first);
+      }
       yield* Effect.promise(f.close);
       expect(yield* f.install({ platform })).toEqual(first);
       expect(yield* f.fs.exists(f.path.join(f.output, "public"))).toBe(false);

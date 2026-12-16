@@ -118,16 +118,16 @@ export const exportFeatureSdk = Effect.fn("exportFeatureSdk")(function* (output:
       esbuild.build({
         // Source comments are relative to this directory; any other would name the checkout.
         absWorkingDir: root,
-        stdin: {
-          resolveDir: root,
-          contents: `export * from "./scripts/lib/plugin-artifact-staging.ts";
-                     export { ArtifactFiles, artifactSha256, pluginArtifactLock } from "./apps/server/src/plugins/artifactFiles.ts";`,
+        entryPoints: {
+          staging: "scripts/lib/plugin-artifact-staging.ts",
+          "pack-plugin-distribution": "scripts/pack-plugin-distribution.ts",
         },
+        outExtension: { ".js": ".mjs" },
         bundle: true,
         packages: "external",
         platform: "node",
         format: "esm",
-        outfile: path.join(stage, "staging.mjs"),
+        outdir: stage,
       }),
     catch: (error) => new ExportError({ message: String(error) }),
   });

@@ -5,7 +5,6 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { canonicalArtifactJson, PluginArtifactInventory } from "@t3tools/plugin-api/artifacts";
 import {
   decodeFeaturePluginSelection,
-  FEATURE_PLUGIN_API_VERSION,
   FeaturePluginRelease,
   validateFeatureReleaseCompatibility,
 } from "@t3tools/plugin-api/feature-release";
@@ -15,9 +14,10 @@ import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
-import effectPackageJson from "effect/package.json" with { type: "json" };
+import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 
-import { artifactSha256, preparePluginArtifacts } from "./lib/plugin-artifact-staging.ts";
+import { artifactSha256 } from "../apps/server/src/plugins/artifactFiles.ts";
+import { preparePluginArtifacts } from "./lib/plugin-artifact-staging.ts";
 
 const flags = {
   release: Flag.File("release", { mustExist: true }).pipe(
@@ -29,8 +29,11 @@ const flags = {
     ),
   ),
   output: Flag.Directory("output").pipe(Flag.withDescription("New directory to upload.")),
-  platform: Flag.Literals("platform", ["darwin", "linux"]),
-  arch: Flag.Literals("arch", PluginArtifactInventory.fields.architectures.value.literals),
+  platform: Flag.Literals("platform", ["darwin", "linux", "win32", "portable"]),
+  arch: Flag.Literals("arch", PluginArtifactInventory.fields.architectures.value.literals).pipe(
+    Flag.withDefault(undefined),
+    Flag.withDescription("Required for a platform-specific release."),
+  ),
   libc: Flag.Literals("libc", ["glibc", "musl"]).pipe(
     Flag.withDescription("Required only for Linux."),
     Flag.withDefault(undefined),
@@ -66,6 +69,8 @@ export const packPluginDistribution = Effect.fn("packPluginDistribution")(functi
 }: Command.Command.Config.Infer<typeof flags>) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  if ((platform === "portable") !== (arch === undefined))
+    return yield* new PluginPackError({ message: "Specify --arch unless --platform is portable." });
   if ((platform === "linux") !== (libc !== undefined))
     return yield* new PluginPackError({ message: "Specify --libc for Linux only." });
   if (yield* fs.exists(output))
@@ -73,10 +78,9 @@ export const packPluginDistribution = Effect.fn("packPluginDistribution")(functi
   const release = yield* decodeRelease(yield* fs.readFileString(descriptor));
   yield* Effect.try({
     try: () => {
-      validateFeatureReleaseCompatibility(release, {
-        hostApiVersion: FEATURE_PLUGIN_API_VERSION,
-        effectVersion: effectPackageJson.version,
-      });
+      validateFeatureReleaseCompatibility(release, featureHostCompatibility);
+      if (release.artifacts.web && release.reactVersion !== featureHostCompatibility.reactVersion)
+        throw new Error("The plugin requires a different React version.");
       decodeFeaturePluginSelection({ format: 1, plugins: [{ enabled: true, release }] });
     },
     catch: (cause) =>
@@ -89,6 +93,21 @@ export const packPluginDistribution = Effect.fn("packPluginDistribution")(functi
         "The build directory must contain only the release's node/, web/ and resources/ directories.",
     });
 
+  if (
+    platform === "portable" &&
+    (entries.includes("resources") || release.resources?.length || release.projectWorkers?.length)
+  )
+    return yield* new PluginPackError({
+      message: "Portable releases must have no workers or resources.",
+    });
+  const platforms =
+    platform === "portable"
+      ? PluginArtifactInventory.fields.platforms.value.literals
+      : ([platform] as const);
+  const architectures =
+    arch === undefined
+      ? PluginArtifactInventory.fields.architectures.value.literals
+      : ([arch] as const);
   const parent = path.dirname(path.resolve(output));
   let ancestor = parent;
   while (ancestor !== path.dirname(ancestor) && !(yield* fs.exists(ancestor)))
@@ -108,8 +127,8 @@ export const packPluginDistribution = Effect.fn("packPluginDistribution")(functi
         release,
         files,
         store,
-        platforms: [platform],
-        architectures: [arch],
+        platforms,
+        architectures,
         targets: {
           node: "node/mf-manifest.json",
           ...(release.artifacts.web && { web: "web/mf-manifest.json" }),
@@ -133,8 +152,9 @@ export const packPluginDistribution = Effect.fn("packPluginDistribution")(functi
     for (const resource of resources) {
       const file = byPath.get(`resources/${resource.path}`);
       if (
-        !resource.platforms.includes(platform) ||
-        !resource.architectures.includes(arch) ||
+        (platform === "win32" && resource.kind === "native-worker") ||
+        !resource.platforms.includes(platforms[0]) ||
+        !resource.architectures.includes(architectures[0]) ||
         file?.sha256 !== resource.sha256 ||
         (resource.kind === "node-script"
           ? file.size > 65_536
@@ -152,9 +172,18 @@ export const packPluginDistribution = Effect.fn("packPluginDistribution")(functi
     format: 1,
     pluginId,
     releaseId,
-    variants: [
-      { platform, architecture: arch, libc, minNapi, release: prepared.release, inventorySha256 },
-    ],
+    variants: platforms.flatMap((os) =>
+      architectures.flatMap((architecture) =>
+        (os === "linux" && platform === "portable" ? ["glibc", "musl"] : [libc]).map((abi) => ({
+          platform: os,
+          architecture,
+          libc: abi,
+          minNapi,
+          release: prepared.release,
+          inventorySha256,
+        })),
+      ),
+    ),
   });
   const upload = path.join(temporary, "upload");
   const artifacts = path.join(upload, "plugin-artifacts");

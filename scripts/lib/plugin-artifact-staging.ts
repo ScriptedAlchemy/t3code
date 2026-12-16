@@ -28,6 +28,8 @@ import {
   type ArtifactRelease,
 } from "../../apps/server/src/plugins/artifactFiles.ts";
 
+export { ArtifactFiles, artifactSha256, pluginArtifactLock };
+
 export async function preparePluginArtifacts<Release extends ArtifactRelease>(input: {
   readonly release: Release;
   readonly files: string;
