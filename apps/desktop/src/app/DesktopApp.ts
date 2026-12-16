@@ -1,5 +1,6 @@
 import * as Cause from "effect/Cause";
 import * as Config from "effect/Config";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
@@ -211,8 +212,22 @@ const startLocalBackend = Effect.gen(function* () {
   const settings = yield* desktopSettings.get;
   const electronProtocol = yield* ElectronProtocol.ElectronProtocol;
   const frontend = yield* DesktopCustomFrontend.DesktopCustomFrontend;
+  const primaryBackend = settings.localEnvironmentEnabled
+    ? yield* (yield* DesktopBackendPool.DesktopBackendPool).primary
+    : undefined;
+  const registryPath = (yield* HostProcess.Environment).T3CODE_PLUGIN_REGISTRY?.trim();
   yield* electronProtocol.registerDesktopProtocol({
     custom: frontend.current,
+    pluginRegistry: primaryBackend && {
+      injectLink: !!registryPath && environment.path.isAbsolute(registryPath),
+      backend: Effect.gen(function* () {
+        if (!(yield* primaryBackend.waitForReady(Duration.infinity))) return;
+        if (!(yield* desktopSettings.get).localEnvironmentEnabled) return;
+        const config = Option.getOrUndefined(yield* primaryBackend.currentConfig);
+        const secret = config?.bootstrap.desktopReadinessSecret;
+        if (config && secret) return { httpBaseUrl: config.httpBaseUrl, secret };
+      }),
+    },
     scheme: ElectronProtocol.getDesktopScheme(environment.isDevelopment),
     ...(environment.isDevelopment
       ? { targetOrigin: Option.getOrThrow(environment.devServerUrl) }
@@ -226,12 +241,11 @@ const startLocalBackend = Effect.gen(function* () {
     yield* (yield* DesktopAppIdentity.DesktopAppIdentity).resolveUserDataPath,
   );
 
-  if (!settings.localEnvironmentEnabled) {
+  if (!primaryBackend) {
     yield* logBootstrapInfo("bootstrap skipping local environment (disabled in settings)");
     return false;
   }
 
-  const primaryBackend = yield* (yield* DesktopBackendPool.DesktopBackendPool).primary;
   const serverExposure = yield* DesktopServerExposure.DesktopServerExposure;
 
   if (environment.isDevelopment && Option.isNone(environment.configuredBackendPort)) {

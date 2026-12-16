@@ -89,10 +89,135 @@ describe("ElectronProtocol", () => {
       assert.include(script.headers.get("content-type") ?? "", "javascript");
 
       assert.equal((yield* request("/missing.js")).status, 404);
+      assert.equal((yield* request("/api/plugin-registry/web.json")).status, 404);
       assert.equal((yield* request("/%2e%2e%2fsecret.txt")).status, 404);
       assert.equal((yield* request("/%invalid")).status, 400);
       assert.equal((yield* request("/", { method: "POST" })).status, 405);
       assert.equal(netFetchMock.mock.calls.length, 0);
+    }).pipe(Effect.provide(Layer.merge(layerProtocol, NodeServices.layer))),
+  );
+
+  it.effect("loads only verified registry assets from the current local backend", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const directory = yield* fs.makeTempDirectoryScoped();
+      const index = `${directory}/index.html`;
+      yield* fs.writeFileString(index, "<head></head><body>app</body>");
+      const httpBaseUrl = new URL("http://127.0.0.1:4888");
+      let secret = "this launch";
+      let custom: DesktopCustomFrontend.CustomFrontendSource | undefined;
+      let handler: ((request: Request) => Promise<Response>) | undefined;
+      handleMock.mockImplementation((_scheme, next) => {
+        handler = next;
+      });
+      yield* (yield* ElectronProtocol.ElectronProtocol).registerDesktopProtocol({
+        scheme: "t3code",
+        assetDirectory: directory,
+        custom: () => custom,
+        clerkFrontendApiHostname: undefined,
+        pluginRegistry: {
+          injectLink: true,
+          backend: Effect.sync(() => ({ httpBaseUrl, secret })),
+        },
+      });
+      const request = (path: string, init?: RequestInit) =>
+        Effect.promise(() => handler!(new Request(`t3code://app${path}`, init)));
+      const text = (response: Response) => Effect.promise(() => response.text());
+      const manifest = "/api/plugin-registry/web.json";
+      const installed = `/api/plugin-registry/installed/${"a".repeat(64)}`;
+      const entry = `${installed}/web/remoteEntry.js`;
+      const css = `${installed}/web/assets/theme.css`;
+      const html = yield* text(yield* request("/settings/plugins"));
+      assert.include(html, `<link rel="t3-feature-plugins" href="${manifest}"></head>`);
+      yield* fs.writeFileString(index, html);
+      assert.equal(yield* text(yield* request("/")), html);
+      for (const path of [
+        manifest + "?token=private",
+        "/api/plugin-registry/installed/bad/web/module.js",
+        `${installed}/node/entry.js`,
+        `${installed}/web/%2e%2e%2fnode/entry.js`,
+        `${installed}/web//other.test/entry.js`,
+      ]) {
+        assert.equal((yield* request(path)).status, 404);
+      }
+      assert.equal((yield* request(manifest, { method: "POST" })).status, 404);
+      const foreign = yield* Effect.promise(() => handler!(new Request(`t3code://other${entry}`)));
+      assert.equal(foreign.status, 404);
+      custom = { assetDirectory: directory };
+      assert.equal((yield* request(entry)).status, 404);
+      custom = undefined;
+      assert.equal(netFetchMock.mock.calls.length, 0);
+
+      const signed = (
+        path: string,
+        type: string,
+        body: string,
+        intercept: (response: Response) => Response = (response) => response,
+      ) => {
+        netFetchMock.mockImplementationOnce((url: string, init: RequestInit) => {
+          assert.equal(url, httpBaseUrl.origin + path);
+          assert.equal(init.redirect, "error");
+          assert.equal(init.credentials, "omit");
+          const headers = new Headers(init.headers);
+          const challenge = headers.get("x-t3-plugin-challenge");
+          assert.match(challenge ?? "", /^[a-f0-9]{32}$/);
+          assert.deepEqual([...headers.keys()], ["x-t3-plugin-challenge"]);
+          const digest = NodeCrypto.createHash("sha256").update(body).digest("hex");
+          const proof = NodeCrypto.createHmac("sha256", secret)
+            .update(JSON.stringify(["t3-desktop-plugin-v1", challenge, path, 200, type, digest]))
+            .digest("hex");
+          return Promise.resolve(
+            intercept(
+              new Response(body, {
+                headers: {
+                  "content-type": type,
+                  "set-cookie": "private=value",
+                  "x-t3-plugin-proof": proof,
+                },
+              }),
+            ),
+          );
+        });
+      };
+      for (const [path, type, body] of [
+        [manifest, "application/json", "[]"],
+        [entry, "text/javascript", "export const get = () => 1;"],
+        [css, "text/css", "body { color: red; }"],
+      ] as const) {
+        signed(path, type, body);
+        const response = yield* request(path, {
+          headers: { authorization: "Bearer private", cookie: "private=1" },
+        });
+        assert.equal(yield* text(response), body);
+        assert.equal(response.headers.get("content-type"), type);
+        assert.equal(response.headers.get("cache-control"), "no-store");
+        assert.isNull(response.headers.get("set-cookie"));
+        assert.isNull(response.headers.get("x-t3-plugin-proof"));
+        assert.include(response.headers.get("content-security-policy") ?? "", "script-src 'self'");
+      }
+      netFetchMock.mockResolvedValueOnce(new Response("unsigned"));
+      const unsigned = yield* request(entry);
+      assert.equal(unsigned.status, 503);
+      assert.equal(yield* text(unsigned), "");
+      signed(entry, "text/javascript", "signed", (response) => {
+        netFetchMock.mockResolvedValueOnce(response.clone());
+        return new Response("tampered", { headers: response.headers });
+      });
+      assert.equal((yield* request(entry)).status, 503, "changed content");
+      assert.equal((yield* request(entry)).status, 503, "replayed response");
+      signed(entry, "text/javascript", "stale", (response) => {
+        secret = "next launch";
+        return response;
+      });
+      assert.equal((yield* request(entry)).status, 503);
+      signed(entry, "text/javascript", "switched frontend", (response) => {
+        custom = { assetDirectory: directory };
+        return response;
+      });
+      assert.equal((yield* request(entry)).status, 404);
+      custom = undefined;
+      signed(entry, "text/javascript", "current");
+      assert.equal(yield* text(yield* request(entry)), "current");
     }).pipe(Effect.provide(Layer.merge(layerProtocol, NodeServices.layer))),
   );
 
@@ -238,6 +363,7 @@ describe("ElectronProtocol", () => {
         const entry = yield* request("/index.js");
         assert.equal(yield* Effect.promise(() => entry.text()), "verified");
         assert.equal((yield* request("/api/health")).status, 404);
+        assert.equal((yield* request("/api/plugin-registry/web.json")).status, 404);
         assert.equal((yield* request("/app.js")).status, 503);
         assert.equal(netFetchMock.mock.calls.at(-1)?.[1].redirect, "error");
 
@@ -273,6 +399,11 @@ describe("ElectronProtocol", () => {
           });
           assert.isDefined(handler);
 
+          const disabled = yield* Effect.promise(() =>
+            handler!(new Request("t3code-dev://app/api/plugin-registry/web.json")),
+          );
+          assert.equal(disabled.status, 404);
+          assert.equal(netFetchMock.mock.calls.length, 0);
           const response = yield* Effect.promise(() =>
             handler!(
               new Request("t3code-dev://app/api/health?verbose=1", {

@@ -13,7 +13,12 @@ import * as Electron from "electron";
 
 import type { CustomFrontendSource } from "../app/DesktopCustomFrontend.ts";
 import { unavailableHtml } from "../window/DesktopFrontendPages.ts";
-import { proxyRequest } from "./FrontendServer.ts";
+import {
+  fetchPluginAsset,
+  PLUGIN_REGISTRY_PATH,
+  type PluginRegistrySource,
+  proxyRequest,
+} from "./FrontendServer.ts";
 
 export const DESKTOP_HOST = "app";
 const DESKTOP_PRODUCTION_SCHEME = "t3code";
@@ -59,6 +64,7 @@ export type DesktopProtocolRegistrationInput = {
   readonly scheme: string;
   readonly clerkFrontendApiHostname: string | undefined;
   readonly custom: () => CustomFrontendSource | undefined;
+  readonly pluginRegistry?: PluginRegistrySource | undefined;
 } & ({ readonly assetDirectory: string } | { readonly targetOrigin: URL });
 
 export class ElectronProtocol extends Context.Service<
@@ -147,19 +153,21 @@ export const layerSchemePrivileges = Layer.effectDiscard(registerDesktopSchemePr
 
 const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
   request: Request,
-  assetDirectory: string,
-  local: boolean,
+  asset: {
+    readonly pathname: string;
+    readonly directory: string;
+    readonly custom: boolean;
+    readonly injectLink: boolean;
+  },
 ) {
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const url = new URL(request.url);
-  if (url.host !== DESKTOP_HOST) return new Response(null, { status: 404 });
   if (request.method !== "GET" && request.method !== "HEAD") {
     return new Response(null, { status: 405 });
   }
-  const pathname = Option.getOrNull(Option.liftThrowable(decodeURIComponent)(url.pathname));
+  const pathname = Option.getOrNull(Option.liftThrowable(decodeURIComponent)(asset.pathname));
   if (pathname === null || pathname.includes("\0")) return new Response(null, { status: 400 });
-  const root = path.resolve(assetDirectory);
+  const root = path.resolve(asset.directory);
   const assetPath = path.resolve(root, `.${pathname}`);
   if (assetPath !== root && !assetPath.startsWith(root + path.sep)) {
     return new Response(null, { status: 404 });
@@ -172,7 +180,7 @@ const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
     if (stat?.type !== "File") filePath = path.join(root, "index.html");
   }
   let readPath = filePath;
-  if (local) {
+  if (asset.custom) {
     const resolved = yield* fileSystem.realPath(filePath).pipe(Effect.orElseSucceed(() => null));
     if (resolved === null || !resolved.startsWith(root + path.sep)) {
       return new Response(null, { status: 404 });
@@ -181,6 +189,18 @@ const serveDesktopAsset = Effect.fn("desktop.protocol.serveAsset")(function* (
   }
   const contents = yield* fileSystem.readFile(readPath).pipe(Effect.orElseSucceed(() => null));
   if (contents === null) return new Response(null, { status: 404 });
+  if (asset.injectLink && filePath === path.join(root, "index.html") && request.method === "GET") {
+    const html = new TextDecoder().decode(contents);
+    if (!/<link\b[^>]*\srel\s*=\s*["']?t3-feature-plugins\b/i.test(html)) {
+      return new Response(
+        html.replace(
+          /<\/head>/i,
+          `<link rel="t3-feature-plugins" href="${PLUGIN_REGISTRY_PATH}"></head>`,
+        ),
+        { headers: { "Content-Type": "text/html; charset=utf-8" } },
+      );
+    }
+  }
   // Slice the exact view instead of copying, without exposing the rest of a pooled Buffer slab.
   const body =
     contents.buffer instanceof ArrayBuffer
@@ -216,12 +236,34 @@ export const make = Effect.gen(function* () {
         Effect.try({
           try: () => {
             Electron.protocol.handle(input.scheme, async (request) => {
+              const url = new URL(request.url);
+              if (url.protocol !== `${input.scheme}:` || url.host !== DESKTOP_HOST) {
+                return new Response(null, { status: 404 });
+              }
               const custom = input.custom();
+              const registry = custom ? undefined : input.pluginRegistry;
+              if (
+                url.pathname === "/api/plugin-registry" ||
+                url.pathname.startsWith("/api/plugin-registry/")
+              ) {
+                if (!registry || request.method !== "GET" || url.search || url.hash) {
+                  return new Response(null, { status: 404 });
+                }
+                const response = await runPromise(fetchPluginAsset(url.pathname, registry));
+                if (input.custom()) return new Response(null, { status: 404 });
+                response.headers.set("Content-Security-Policy", contentSecurityPolicy);
+                return response;
+              }
               const source = custom ?? input;
               const response = await runPromise(
                 "assetDirectory" in source
-                  ? serveDesktopAsset(request, source.assetDirectory, !!custom)
-                  : proxyRequest(request, source, DESKTOP_HOST).pipe(
+                  ? serveDesktopAsset(request, {
+                      pathname: url.pathname,
+                      directory: source.assetDirectory,
+                      custom: !!custom,
+                      injectLink: !!registry?.injectLink,
+                    })
+                  : proxyRequest(request, source, url).pipe(
                       Effect.catchTags({
                         ElectronProtocolFetchError: (error) =>
                           custom

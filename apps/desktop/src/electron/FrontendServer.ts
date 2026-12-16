@@ -1,6 +1,7 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Electron verifies signed dev server responses with Node's ML-DSA implementation.
 import * as NodeCrypto from "node:crypto";
 
+import { assertPluginArtifactPath } from "@t3tools/plugin-api/artifacts";
 import {
   DESKTOP_FRONTEND_HEADER,
   DESKTOP_FRONTEND_HEARTBEAT_MS,
@@ -15,6 +16,7 @@ import {
 } from "@t3tools/shared/devProxy";
 import { isPrivateNetworkHost, isWildcardHost } from "@t3tools/shared/hostClassification";
 import * as Effect from "effect/Effect";
+import * as Option from "effect/Option";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -76,6 +78,68 @@ const frontendRequest = {
   redirect: "error",
   cache: "no-store",
 } satisfies RequestInit;
+
+export const PLUGIN_REGISTRY_PATH = "/api/plugin-registry/web.json";
+const encodeProof = Schema.encodeSync(Schema.fromJsonString(Schema.Json));
+
+export type PluginRegistrySource = {
+  readonly injectLink: boolean;
+  readonly backend: Effect.Effect<
+    { readonly httpBaseUrl: URL; readonly secret: string } | undefined
+  >;
+};
+
+function isRegistryPath(pathname: string) {
+  if (pathname === PLUGIN_REGISTRY_PATH) return true;
+  const file = /^\/api\/plugin-registry\/installed\/[a-f0-9]{64}\/(web\/.+)$/.exec(pathname)?.[1];
+  return file !== undefined && Option.isSome(Option.liftThrowable(assertPluginArtifactPath)(file));
+}
+
+export const fetchPluginAsset = Effect.fn("desktop.protocol.fetchPluginAsset")(
+  function* (pathname: string, source: PluginRegistrySource) {
+    if (!isRegistryPath(pathname)) return new Response(null, { status: 404 });
+    const backend = yield* source.backend;
+    if (!backend) return new Response(null, { status: 503 });
+    const challenge = NodeCrypto.randomBytes(16).toString("hex");
+    const response = yield* netFetch(new URL(pathname, backend.httpBaseUrl).href, {
+      ...frontendRequest,
+      headers: { "X-T3-Plugin-Challenge": challenge },
+    });
+    const type = response.headers.get("content-type");
+    const proof = response.headers.get("X-T3-Plugin-Proof");
+    if (
+      response.redirected ||
+      response.status !== 200 ||
+      !type ||
+      !proof ||
+      !/^[a-f0-9]{64}$/.test(proof)
+    ) {
+      yield* Effect.promise(() => response.body?.cancel().catch(() => {}) ?? Promise.resolve());
+      return new Response(null, { status: 503 });
+    }
+    const bytes = yield* readLimited(response.body);
+    if (!bytes) return new Response(null, { status: 502 });
+    const digest = NodeCrypto.createHash("sha256").update(bytes).digest("hex");
+    const expected = NodeCrypto.createHmac("sha256", backend.secret)
+      .update(encodeProof(["t3-desktop-plugin-v1", challenge, pathname, 200, type, digest]))
+      .digest();
+    if (
+      !NodeCrypto.timingSafeEqual(expected, Buffer.from(proof, "hex")) ||
+      (yield* source.backend)?.secret !== backend.secret
+    ) {
+      return new Response(null, { status: 503 });
+    }
+    return new Response(bytes, {
+      headers: {
+        "Content-Type": type,
+        "Cache-Control": "no-store",
+        "X-Content-Type-Options": "nosniff",
+      },
+    });
+  },
+  withDeadline,
+  Effect.orElseSucceed(() => new Response(null, { status: 503 })),
+);
 
 function frontendOrigin(value: string) {
   if (!/^https?:\/\/[^\s\\/?#@]+\/?$/i.test(value)) return;
@@ -206,13 +270,8 @@ const proxySigned = Effect.fnUntraced(function* (
 export const proxyRequest = Effect.fn("desktop.protocol.proxyRequest")(function* (
   request: Request,
   source: ProxySource,
-  desktopHost: string,
+  requestUrl: URL,
 ) {
-  const requestUrl = new URL(request.url);
-  if (requestUrl.host !== desktopHost) {
-    return new Response(null, { status: 404 });
-  }
-
   // Assign the path so leading slashes cannot replace the configured host.
   const targetUrl = new URL(source.targetOrigin);
   targetUrl.pathname = requestUrl.pathname;

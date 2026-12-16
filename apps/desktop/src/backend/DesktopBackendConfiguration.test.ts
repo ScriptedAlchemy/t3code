@@ -260,6 +260,15 @@ describe("DesktopBackendConfiguration", () => {
         assert.equal(first.bootstrap.tailscaleServeEnabled, true);
         assert.equal(first.bootstrap.tailscaleServePort, 8443);
         assert.match(first.bootstrap.desktopBootstrapSecret ?? "", /^[0-9a-f]{64}$/i);
+        assert.match(first.bootstrap.desktopReadinessSecret ?? "", /^[0-9a-f]{64}$/);
+        assert.notEqual(
+          first.bootstrap.desktopReadinessSecret,
+          first.bootstrap.desktopBootstrapSecret,
+        );
+        assert.notEqual(
+          first.bootstrap.desktopReadinessSecret,
+          second.bootstrap.desktopReadinessSecret,
+        );
         assert.equal(
           second.bootstrap.desktopBootstrapSecret,
           first.bootstrap.desktopBootstrapSecret,
@@ -664,6 +673,11 @@ describe("DesktopBackendConfiguration", () => {
           config.env.WSLENV,
           "GOPATH/p:OPENAI_API_KEY/u:EMPTY::AZURE_DEVOPS_EXT_PAT/u:T3CODE_DESKTOP_HOST_SCOPE:ANTHROPIC_API_KEY:T3CODE_OTLP_HEADERS:T3CODE_OTLP_PROTOCOL",
         );
+        const settings = yield* DesktopAppSettings.DesktopAppSettings;
+        yield* settings.setWslBackendEnabled(true);
+        yield* settings.setWslOnly(true);
+        const primary = yield* configuration.resolvePrimary;
+        assert.include((primary.env.WSLENV ?? "").split(":"), "T3CODE_PLUGIN_REGISTRY/p");
       }).pipe(
         Effect.provide(
           layerBackendConfiguration().pipe(
@@ -682,6 +696,7 @@ describe("DesktopBackendConfiguration", () => {
         ),
         Effect.provideService(HostProcess.Environment, {
           WSLENV: "GOPATH/p:OPENAI_API_KEY/u:EMPTY::AZURE_DEVOPS_EXT_PAT/u",
+          T3CODE_PLUGIN_REGISTRY: "/plugins/registry.json",
           OPENAI_API_KEY: "openai-key",
           ANTHROPIC_API_KEY: "anthropic-key",
           T3CODE_OTLP_HEADERS: 'authorization="Bearer%20my-token"',
