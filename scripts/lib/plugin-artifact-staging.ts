@@ -1,5 +1,4 @@
 // @effect-diagnostics nodeBuiltinImport:off -- Shared by Vite lifecycle hooks and the standalone distribution artifact CLI.
-import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";
 import * as NodePath from "node:path";
 import * as NodeCryptoLayer from "@effect/platform-node/NodeCrypto";
@@ -24,28 +23,10 @@ import {
 
 import {
   ArtifactFiles,
+  artifactSha256,
+  pluginArtifactLock,
   type ArtifactRelease,
 } from "../../apps/server/src/plugins/artifactFiles.ts";
-
-export const artifactSha256 = (value: string | Uint8Array) =>
-  NodeCrypto.createHash("sha256").update(value).digest("hex");
-
-export function pluginArtifactLock(
-  release: ArtifactRelease,
-  inventorySha256: string,
-): PluginArtifactLock {
-  return {
-    format: 1,
-    plugins: [
-      {
-        pluginId: release.pluginId,
-        releaseId: release.releaseId,
-        descriptorSha256: artifactSha256(canonicalArtifactJson(release)),
-        inventorySha256,
-      },
-    ],
-  };
-}
 
 export async function preparePluginArtifacts<Release extends ArtifactRelease>(input: {
   readonly release: Release;

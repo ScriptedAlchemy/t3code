@@ -926,7 +926,7 @@ Expo fixture and production-bundle checks retain their narrower scopes.
 
 ## Installed distributions
 
-### Install a pinned project worker release
+### Install a pinned feature release
 
 Get the HTTPS URL and the SHA-256 of the exact `federation-artifacts.json` file through a trusted
 release channel. Run the installer with the Node runtime you plan to use for Node workers.
@@ -938,23 +938,25 @@ node scripts/install-plugin-artifacts.ts \
 ```
 
 Use a new output directory for each release. The installer selects one variant by the execution
-host's operating system, architecture, Linux libc, and Node-API version. It supports macOS and
-Linux on arm64 and x64. Linux publishers can supply glibc and musl variants. Each variant must
-include a `query-v1` worker.
+host's operating system, architecture, Linux libc, and Node-API version. It supports macOS,
+Linux, and Windows on arm64 and x64. Linux publishers can supply glibc and musl variants.
+Each variant needs a Node artifact. Browser artifacts, resources, and project workers are
+optional. Windows does not support native project workers.
 
 Publish `federation-artifacts.json` alongside `plugin-artifacts/`. Use direct URLs without
 credentials, query strings, or redirects. The installer downloads and verifies the selected inventory
 and files, then renames the completed directory into place.
 
-Serve `public/` to clients. Keep the manifest and `plugin-artifacts/` on the server. Set
+If the release includes browser assets, serve `public/` to clients. Keep the manifest and
+`plugin-artifacts/` on the server. Set
 `T3CODE_PACKAGED_PLUGIN_ARTIFACT_STORE` to the installed `plugin-artifacts/` directory to use
 its selection and lock. Rerun the same command offline to verify the installed release.
 
 ### Package a CLI archive with plugins
 
 Set `T3CODE_PLUGIN_ARTIFACT_STORE` to the installed store. Before building the web client, export
-the catalog strings from the `environment` object in the store's `selection.json`. A pinned project
-worker release supplies `T3CODE_FEATURE_PLUGINS`. The web build uses these strings to select its
+the catalog strings from the `environment` object in the store's `selection.json`. A pinned
+feature release supplies `T3CODE_FEATURE_PLUGINS`. The web build uses these strings to select its
 plugins at startup.
 
 Run `node scripts/build-cli-archive.ts` with the same store and selections. The archive builder

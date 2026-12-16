@@ -121,7 +121,7 @@ export const exportFeatureSdk = Effect.fn("exportFeatureSdk")(function* (output:
         stdin: {
           resolveDir: root,
           contents: `export * from "./scripts/lib/plugin-artifact-staging.ts";
-                     export { ArtifactFiles } from "./apps/server/src/plugins/artifactFiles.ts";`,
+                     export { ArtifactFiles, artifactSha256, pluginArtifactLock } from "./apps/server/src/plugins/artifactFiles.ts";`,
         },
         bundle: true,
         packages: "external",

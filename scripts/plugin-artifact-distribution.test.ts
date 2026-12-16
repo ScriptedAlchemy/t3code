@@ -12,10 +12,12 @@ import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
-import { FetchHttpClient } from "effect/http";
+import { FetchHttpClient, HttpClient } from "effect/http";
 import * as Path from "effect/Path";
+import * as TestClock from "effect/testing/TestClock";
 
-import { installPluginDistribution } from "./lib/plugin-artifact-distribution.ts";
+import { ArtifactFiles } from "../apps/server/src/plugins/artifactFiles.ts";
+import { installPluginDistribution } from "../apps/server/src/plugins/distribution.ts";
 
 const sha = (value: string) => NodeCrypto.createHash("sha256").update(value).digest("hex");
 const manifestPath = "/version/federation-artifacts.json";
@@ -49,7 +51,7 @@ const inventorySha256 = sha(canonicalArtifactJson(inventory));
 const base = `/version/plugin-artifacts/installed/${inventorySha256}/`;
 const addon = base + "files/resources/engine.node.gz";
 const limits = { ...target, maxInputBytes: 1024, maxFrameBytes: 1024 };
-const release = {
+const feature = {
   format: 27,
   ...identity,
   hostApiVersion: "1",
@@ -61,6 +63,9 @@ const release = {
     node: { entry: "https://unavailable.example.test/node/mf-manifest.json", expose: "./feature" },
     web: { entry: `/federation/installed/${inventorySha256}/web/mf-manifest.json`, expose: "./ui" },
   },
+} satisfies FeaturePluginRelease;
+const release = {
+  ...feature,
   projectWorkers: [
     {
       localId: "project",
@@ -136,14 +141,21 @@ const setup = Effect.gen(function* () {
   const parent = yield* fs.makeTempDirectoryScoped({ prefix: "t3-distribution-" });
   const output = path.join(parent, "package");
   const source = yield* Effect.acquireDisposable(Effect.promise(fixture));
-  const install = (input: { manifest?: string; sha256?: string } = {}) =>
+  const install = ({
+    platform = "linux",
+    ...input
+  }: {
+    manifest?: string;
+    sha256?: string;
+    platform?: NodeJS.Platform;
+  } = {}) =>
     installPluginDistribution({
       output,
       manifest: source.url,
       sha256: sha(source.bodies.get(manifestPath)!),
       ...input,
     }).pipe(
-      Effect.provideService(HostProcess.Platform, "linux"),
+      Effect.provideService(HostProcess.Platform, platform),
       Effect.provideService(HostProcess.Architecture, "x64"),
       Effect.provideService(HostProcess.LinuxLibc, "gnu"),
     );
@@ -152,6 +164,86 @@ const setup = Effect.gen(function* () {
 const provide = Effect.provide([NodeServices.layer, NodeCryptoLayer.layer, FetchHttpClient.layer]);
 
 describe("pinned feature distribution", () => {
+  it.live("loads a Node-only Windows feature from the published store offline", () =>
+    Effect.gen(function* () {
+      const f = yield* setup;
+      const platform = "win32";
+      const node = { ...feature, artifacts: { node: feature.artifacts.node } };
+      const bundle = {
+        ...inventory,
+        platforms: [platform],
+        targets: { node: inventory.targets.node },
+        files: inventory.files.filter((file) => file.path.startsWith("node/")),
+      };
+      const digest = sha(canonicalArtifactJson(bundle));
+      const root = `/version/plugin-artifacts/installed/${digest}/`;
+      f.bodies.clear();
+      f.bodies.set(
+        manifestPath,
+        manifestBody({
+          ...manifest,
+          variants: [
+            { platform, architecture: "x64", minNapi: 8, release: node, inventorySha256: digest },
+          ],
+        }),
+      );
+      f.bodies.set(root + "inventory.json", JSON.stringify(bundle));
+      f.bodies.set(root + "files/node/mf-manifest.json", entry);
+      f.bodies.set(root + "files/node/remote.js", files["node/remote.js"]);
+      const first = yield* f.install({ platform });
+      expect(first.release).toEqual(node);
+      expect(f.requests.toSorted()).toEqual([...f.bodies.keys()].toSorted());
+      yield* Effect.promise(f.close);
+      expect(yield* f.install({ platform })).toEqual(first);
+      expect(yield* f.fs.exists(f.path.join(f.output, "public"))).toBe(false);
+      const store = f.path.join(f.output, "plugin-artifacts");
+      const artifacts = yield* Effect.acquireRelease(
+        Effect.sync(() => new ArtifactFiles(store, first.lock, platform, "x64")),
+        (files) => Effect.promise(() => files.close()),
+      );
+      const url = yield* Effect.promise(() => artifacts.nodeEntry(first.release));
+      const client = HttpClient.withScope(yield* HttpClient.HttpClient);
+      const response = yield* client.get(url);
+      expect(yield* response.text).toBe(entry);
+      const lock = f.path.join(store, "lock.json");
+      yield* f.fs.writeFileString(lock, '{"format":1,"plugins":[]}');
+      expect(yield* f.install({ platform }).pipe(Effect.flip)).toMatchObject({ reason: "invalid" });
+      yield* f.fs.writeFileString(lock, canonicalArtifactJson(first.lock));
+      yield* f.fs.remove(f.path.join(store, "installed", digest, "files/node/remote.js"));
+      expect(yield* f.install({ platform }).pipe(Effect.flip)).toMatchObject({ reason: "invalid" });
+    }).pipe(Effect.scoped, provide),
+  );
+
+  it.live("verifies a browser feature with a helper and no project worker, even offline", () =>
+    Effect.gen(function* () {
+      const f = yield* setup;
+      const helper = {
+        ...target,
+        localId: "helper",
+        kind: "node-script",
+        path: "worker.mjs",
+        sha256: sha(worker),
+        maxInputBytes: 1024,
+        maxOutputBytes: 1024,
+        timeoutMs: 1000,
+      } as const;
+      const withHelper = { ...feature, resources: [helper] } satisfies FeaturePluginRelease;
+      const body = manifestBody({ ...manifest, variants: [{ ...variant, release: withHelper }] });
+      f.bodies.set(manifestPath, body.replace(sha(worker), "1".repeat(64)));
+      expect(yield* f.install().pipe(Effect.flip)).toMatchObject({ reason: "invalid" });
+      expect(f.requests).toEqual([manifestPath, base + "inventory.json"]);
+      f.bodies.set(manifestPath, body);
+      const first = yield* f.install();
+      expect(first.release).toEqual(withHelper);
+      yield* Effect.promise(f.close);
+      expect(yield* f.install()).toEqual(first);
+      const browser = f.path.join(f.output, "public/federation/installed", inventorySha256);
+      yield* f.fs.remove(f.path.join(browser, "web"), { recursive: true });
+      expect(yield* f.install().pipe(Effect.flip)).toMatchObject({ reason: "invalid" });
+      expect(yield* f.fs.readDirectory(browser)).toEqual([]);
+    }).pipe(Effect.scoped, provide),
+  );
+
   it.live(
     "fetches only the execution host variant once and verifies the same selection offline",
     () =>
@@ -216,15 +308,17 @@ describe("pinned feature distribution", () => {
   it.live("rejects an incompatible host share before fetching the inventory", () =>
     Effect.gen(function* () {
       const f = yield* setup;
-      f.bodies.set(
-        manifestPath,
-        manifestBody({
-          ...manifest,
-          variants: [{ ...variant, release: { ...release, effectVersion: "5.0.0" } }],
-        }),
-      );
-      expect(yield* f.install().pipe(Effect.flip)).toMatchObject({ reason: "unsupported" });
-      expect(f.requests).toEqual([manifestPath]);
+      for (const version of [{ effectVersion: "5.0.0" }, { reactVersion: "20.0.0" }]) {
+        f.bodies.set(
+          manifestPath,
+          manifestBody({
+            ...manifest,
+            variants: [{ ...variant, release: { ...release, ...version } }],
+          }),
+        );
+        expect(yield* f.install().pipe(Effect.flip)).toMatchObject({ reason: "unsupported" });
+      }
+      expect(f.requests).toEqual([manifestPath, manifestPath]);
       expect(yield* f.fs.readDirectory(f.parent)).toEqual([]);
     }).pipe(Effect.scoped, provide),
   );
@@ -299,31 +393,43 @@ describe("pinned feature distribution", () => {
       }).pipe(Effect.scoped, provide),
   );
 
-  it.live("aborts a partial response, releases the output and lets a retry finish", () =>
-    Effect.gen(function* () {
-      const f = yield* setup;
-      const started = Promise.withResolvers<void>();
-      const closed = Promise.withResolvers<void>();
-      const orphan = f.path.join(f.parent, ".plugin-install-" + sha(f.output) + "-orphan");
-      const other = f.path.join(f.parent, ".plugin-install-" + sha(f.output + "-other") + "-live");
-      yield* f.fs.makeDirectory(orphan);
-      yield* f.fs.makeDirectory(other);
-      f.handlers.set(addon, (res) => {
-        res.once("close", closed.resolve);
-        res.write("partial");
-        started.resolve();
-      });
-      const request = yield* Effect.forkChild(f.install());
-      yield* Effect.raceFirst(
-        Effect.promise(() => started.promise),
-        Fiber.join(request),
-      );
-      expect(yield* f.fs.exists(f.output)).toBe(false);
-      yield* Fiber.interrupt(request);
-      yield* Effect.promise(() => closed.promise);
-      expect(yield* f.fs.readDirectory(f.parent)).toEqual([f.path.basename(other)]);
-      f.handlers.delete(addon);
-      expect((yield* f.install()).release).toEqual(release);
-    }).pipe(Effect.scoped, provide),
+  it.effect.each(["timeout", "interruption"])(
+    "aborts a partial response on %s, releases the output and lets a retry finish",
+    (stop) =>
+      Effect.gen(function* () {
+        const f = yield* setup;
+        const started = Promise.withResolvers<void>();
+        const closed = Promise.withResolvers<void>();
+        const orphan = f.path.join(f.parent, ".plugin-install-" + sha(f.output) + "-orphan");
+        const other = f.path.join(
+          f.parent,
+          ".plugin-install-" + sha(f.output + "-other") + "-live",
+        );
+        yield* f.fs.makeDirectory(orphan);
+        yield* f.fs.makeDirectory(other);
+        f.handlers.set(addon, (res) => {
+          res.once("close", closed.resolve);
+          res.write("partial");
+          started.resolve();
+        });
+        const request = yield* Effect.forkChild(f.install());
+        yield* Effect.raceFirst(
+          Effect.promise(() => started.promise),
+          Fiber.join(request),
+        );
+        expect(yield* f.fs.exists(f.output)).toBe(false);
+        if (stop === "timeout") {
+          yield* TestClock.adjust("1 minute");
+          expect(yield* Fiber.join(request).pipe(Effect.flip)).toMatchObject({
+            reason: "unavailable",
+          });
+        } else {
+          yield* Fiber.interrupt(request);
+        }
+        yield* Effect.promise(() => closed.promise);
+        expect(yield* f.fs.readDirectory(f.parent)).toEqual([f.path.basename(other)]);
+        f.handlers.delete(addon);
+        expect((yield* f.install()).release).toEqual(release);
+      }).pipe(Effect.scoped, provide),
   );
 });

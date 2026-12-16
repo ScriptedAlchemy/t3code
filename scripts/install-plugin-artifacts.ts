@@ -14,7 +14,7 @@ import * as Schema from "effect/Schema";
 import {
   installPluginDistribution,
   PluginDistributionError,
-} from "./lib/plugin-artifact-distribution.ts";
+} from "../apps/server/src/plugins/distribution.ts";
 import { preparePluginArtifacts } from "./lib/plugin-artifact-staging.ts";
 
 const Release = Schema.Struct({

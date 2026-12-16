@@ -18,7 +18,7 @@ import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
 
 const decodeInventory = Schema.decodeUnknownSync(PluginArtifactInventory);
 const decodeLock = Schema.decodeUnknownSync(PluginArtifactLock);
-const checksum = (value: string | Uint8Array) =>
+export const artifactSha256 = (value: string | Uint8Array) =>
   NodeCrypto.createHash("sha256").update(value).digest("hex");
 const identity = (value: { readonly pluginId: string; readonly releaseId: string }) =>
   JSON.stringify([value.pluginId, value.releaseId]);
@@ -34,6 +34,23 @@ export interface ArtifactRelease {
   readonly artifacts: {
     readonly node?: { readonly entry: string };
     readonly web?: { readonly entry: string };
+  };
+}
+
+export function pluginArtifactLock(
+  release: ArtifactRelease,
+  inventorySha256: string,
+): PluginArtifactLock {
+  return {
+    format: 1,
+    plugins: [
+      {
+        pluginId: release.pluginId,
+        releaseId: release.releaseId,
+        descriptorSha256: artifactSha256(canonicalArtifactJson(release)),
+        inventorySha256,
+      },
+    ],
   };
 }
 
@@ -60,15 +77,43 @@ async function readRegular(file: string, limit: number): Promise<Buffer> {
   }
 }
 
-async function readInventory(directory: string, digest: string): Promise<PluginArtifactInventory> {
-  if (!(await NodeFSP.lstat(directory)).isDirectory())
-    throw new Error("Invalid artifact directory.");
-  const bytes = await readRegular(NodePath.join(directory, "inventory.json"), 8_388_608);
-  const raw: unknown = JSON.parse(bytes.toString("utf8"));
-  if (checksum(canonicalArtifactJson(raw)) !== digest)
+export const artifactMetadataLimit = 8_388_608;
+
+export async function readArtifactMetadata(file: string) {
+  if (!(await NodeFSP.lstat(file)).isFile()) throw new Error("Invalid artifact file.");
+  return readRegular(file, artifactMetadataLimit);
+}
+
+export function decodeArtifactInventory(
+  bytes: Uint8Array,
+  target: {
+    readonly inventorySha256: string;
+    readonly release: ArtifactRelease;
+    readonly platform: string;
+    readonly architecture: string;
+  },
+): PluginArtifactInventory {
+  const { inventorySha256, release, platform, architecture } = target;
+  const raw: unknown = JSON.parse(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
+  if (artifactSha256(canonicalArtifactJson(raw)) !== inventorySha256)
     throw new Error("Artifact inventory digest differs from the distribution lock.");
   const inventory = decodeInventory(raw, { onExcessProperty: "error" });
   validatePluginArtifactInventory(inventory);
+  if (
+    inventory.pluginId !== release.pluginId ||
+    inventory.releaseId !== release.releaseId ||
+    !inventory.platforms.some((value) => value === platform) ||
+    !inventory.architectures.some((value) => value === architecture) ||
+    (release.artifacts.node !== undefined && inventory.targets.node === undefined)
+  )
+    throw new Error("Installed artifact identity or target is incompatible.");
+  if (
+    release.artifacts.web !== undefined &&
+    (inventory.targets.web === undefined ||
+      release.artifacts.web.entry !==
+        `/federation/installed/${inventorySha256}/${inventory.targets.web}`)
+  )
+    throw new Error("Browser selection must use the immutable application-origin artifact.");
   return inventory;
 }
 
@@ -89,7 +134,7 @@ async function readVerified(
   )
     throw new Error("Artifact file modes differ from the inventory.");
   const bytes = await readRegular(pathname, file.size);
-  if (bytes.length !== file.size || checksum(bytes) !== file.sha256)
+  if (bytes.length !== file.size || artifactSha256(bytes) !== file.sha256)
     throw new Error("Artifact bytes differ from the inventory.");
   return bytes;
 }
@@ -241,15 +286,16 @@ export class ArtifactFiles {
     return operation;
   }
 
-  #validateTarget(inventory: PluginArtifactInventory, release: ArtifactRelease): void {
-    if (
-      inventory.pluginId !== release.pluginId ||
-      inventory.releaseId !== release.releaseId ||
-      !inventory.platforms.some((value) => value === this.#platform) ||
-      !inventory.architectures.some((value) => value === this.#architecture) ||
-      (release.artifacts.node !== undefined && inventory.targets.node === undefined)
-    )
-      throw new Error("Installed artifact identity or target is incompatible.");
+  async #readInventory(directory: string, digest: string, release: ArtifactRelease) {
+    if (!(await NodeFSP.lstat(directory)).isDirectory())
+      throw new Error("Invalid artifact directory.");
+    const bytes = await readArtifactMetadata(NodePath.join(directory, "inventory.json"));
+    return decodeArtifactInventory(bytes, {
+      inventorySha256: digest,
+      release,
+      platform: this.#platform,
+      architecture: this.#architecture,
+    });
   }
 
   async #install(digest: string, release: ArtifactRelease): Promise<InstalledArtifact> {
@@ -259,8 +305,7 @@ export class ArtifactFiles {
       throw new Error("Invalid installed artifact root.");
     const directory = NodePath.join(installedRoot, digest);
     try {
-      const inventory = await readInventory(directory, digest);
-      this.#validateTarget(inventory, release);
+      const inventory = await this.#readInventory(directory, digest, release);
       await verifyTree(directory, inventory, true);
       return { inventory, directory, digest };
     } catch (error) {
@@ -283,8 +328,7 @@ export class ArtifactFiles {
         : NodePath.join(this.#seedRoot, "installed", digest);
     if (!(await NodeFSP.lstat(NodePath.dirname(source))).isDirectory())
       throw new Error("Invalid staged artifact root.");
-    const inventory = await readInventory(source, digest);
-    this.#validateTarget(inventory, release);
+    const inventory = await this.#readInventory(source, digest, release);
     await verifyTree(source, inventory, false);
     const temporary = await NodeFSP.mkdtemp(NodePath.join(installedRoot, ".install-"));
     try {
@@ -315,20 +359,11 @@ export class ArtifactFiles {
 
   async acquire(release: ArtifactRelease): Promise<InstalledArtifact> {
     return this.#exclusive(async () => {
-      const descriptor = checksum(canonicalArtifactJson(release));
+      const descriptor = artifactSha256(canonicalArtifactJson(release));
       const locked = this.#lock.plugins.find((entry) => entry.descriptorSha256 === descriptor);
       if (!locked || locked.pluginId !== release.pluginId || locked.releaseId !== release.releaseId)
         throw new Error("Release is not selected by the distribution lock.");
       const installed = await this.#install(locked.inventorySha256, release);
-      const inventory = installed.inventory;
-      if (release.artifacts.node !== undefined && inventory.targets.node === undefined)
-        throw new Error("Installed release has no Node artifact.");
-      if (
-        release.artifacts.web !== undefined &&
-        release.artifacts.web.entry !==
-          `/federation/installed/${installed.digest}/${inventory.targets.web}`
-      )
-        throw new Error("Browser selection must use the immutable application-origin artifact.");
       const active = this.#active.get(identity(release));
       if (active !== undefined && active.digest !== installed.digest)
         throw new Error("A release identity cannot select different installed artifacts.");
@@ -439,17 +474,19 @@ export class ArtifactFiles {
     const parent = NodePath.join(publicRoot, "federation", "installed");
     await NodeFSP.mkdir(parent, { recursive: true });
     const destination = NodePath.join(parent, installed.digest);
+    const webRoot = NodePath.posix.dirname(installed.inventory.targets.web);
+    const files = installed.inventory.files.filter((file) =>
+      file.path.startsWith(`${webRoot}/`),
+    ) as [InventoryFile, ...InventoryFile[]];
+    const webInventory: PluginArtifactInventory = {
+      ...installed.inventory,
+      targets: { web: installed.inventory.targets.web },
+      files,
+    };
+    if (await existingDirectory(destination))
+      return verifyTree(destination, webInventory, true, "");
     const temporary = await NodeFSP.mkdtemp(NodePath.join(parent, ".stage-"));
     try {
-      const webRoot = NodePath.posix.dirname(installed.inventory.targets.web);
-      const files = installed.inventory.files.filter((file) =>
-        file.path.startsWith(`${webRoot}/`),
-      ) as [InventoryFile, ...InventoryFile[]];
-      const webInventory: PluginArtifactInventory = {
-        ...installed.inventory,
-        targets: { web: installed.inventory.targets.web },
-        files,
-      };
       for (const file of files) {
         const target = NodePath.join(temporary, file.path);
         await NodeFSP.mkdir(NodePath.dirname(target), { recursive: true });

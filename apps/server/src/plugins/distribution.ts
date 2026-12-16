@@ -2,17 +2,12 @@ import {
   prepareArtifactSelection,
   readArtifactSelection,
 } from "@t3tools/plugin-api/artifact-selection";
+import { canonicalArtifactJson, PluginArtifactLock } from "@t3tools/plugin-api/artifacts";
 import {
-  canonicalArtifactJson,
-  PluginArtifactInventory,
-  PluginArtifactLock,
-  validatePluginArtifactInventory,
-} from "@t3tools/plugin-api/artifacts";
-import {
-  FEATURE_PLUGIN_API_VERSION,
   FeaturePluginRelease,
   validateFeatureReleaseCompatibility,
 } from "@t3tools/plugin-api/feature-release";
+import { featureHostCompatibility } from "@t3tools/plugin-api/feature-sharing";
 import * as HostProcess from "@t3tools/shared/HostProcess";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -20,11 +15,16 @@ import { FetchHttpClient, HttpClient } from "effect/http";
 import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
-import effectPackageJson from "effect/package.json" with { type: "json" };
 
-import { acquireServiceSelectionLock } from "../../apps/server/src/cloud/serviceSelectionLock.ts";
-import { ArtifactFiles } from "../../apps/server/src/plugins/artifactFiles.ts";
-import { artifactSha256, pluginArtifactLock } from "./plugin-artifact-staging.ts";
+import { acquireServiceSelectionLock } from "../cloud/serviceSelectionLock.ts";
+import {
+  ArtifactFiles,
+  artifactMetadataLimit,
+  artifactSha256,
+  decodeArtifactInventory,
+  pluginArtifactLock,
+  readArtifactMetadata,
+} from "./artifactFiles.ts";
 
 const Digest = PluginArtifactLock.fields.plugins.value.fields.inventorySha256;
 const isDigest = Schema.is(Digest);
@@ -35,7 +35,7 @@ const variantFields = {
   inventorySha256: Digest,
 };
 const Variant = Schema.Union([
-  Schema.Struct({ platform: Schema.Literal("darwin"), ...variantFields }),
+  Schema.Struct({ platform: Schema.Literals(["darwin", "win32"]), ...variantFields }),
   Schema.Struct({
     platform: Schema.Literal("linux"),
     libc: Schema.Literals(["glibc", "musl"]),
@@ -49,11 +49,7 @@ const Manifest = Schema.Struct({
   variants: Schema.NonEmptyArray(Variant),
 });
 const manifestName = "federation-artifacts.json";
-const metadataLimit = 8_388_608;
 const decodeManifest = Schema.decodeSync(Schema.fromJsonString(Manifest), {
-  onExcessProperty: "error",
-});
-const decodeInventory = Schema.decodeSync(Schema.fromJsonString(PluginArtifactInventory), {
   onExcessProperty: "error",
 });
 
@@ -76,16 +72,22 @@ const download = Effect.fn("PluginDistribution.download")(
     if (response.status !== 200)
       return yield* new PluginDistributionError({
         reason: "unavailable",
-        message: `Artifact request returned HTTP ${response.status} for ${url.pathname}.`,
+        message: `Artifact request returned HTTP ${response.status}.`,
       });
     const encoding = response.headers["content-encoding"];
-    if ((encoding && encoding !== "identity") || Number(response.headers["content-length"]) > limit)
-      return yield* invalid(`Invalid artifact response for ${url.pathname}.`);
-    const bytes = new Uint8Array(limit);
+    const size = Number(response.headers["content-length"] ?? limit);
+    if (
+      (encoding && encoding !== "identity") ||
+      !Number.isSafeInteger(size) ||
+      size < 0 ||
+      size > limit
+    )
+      return yield* invalid("Invalid artifact response headers.");
+    const bytes = new Uint8Array(size);
     let length = 0;
     yield* Stream.runForEach(response.stream, (chunk) => {
-      if (length + chunk.length > limit)
-        return Effect.fail(invalid(`Artifact exceeds its size limit for ${url.pathname}.`));
+      if (length + chunk.length > size)
+        return Effect.fail(invalid("Artifact exceeds its size limit."));
       bytes.set(chunk, length);
       length += chunk.length;
       return Effect.void;
@@ -94,7 +96,16 @@ const download = Effect.fn("PluginDistribution.download")(
   },
   Effect.scoped,
   Effect.provideService(FetchHttpClient.RequestInit, { redirect: "error", credentials: "omit" }),
+  Effect.timeout("1 minute"),
   Effect.catchTags({
+    TimeoutError: (cause) =>
+      Effect.fail(
+        new PluginDistributionError({
+          reason: "unavailable",
+          message: "Artifact download timed out.",
+          cause,
+        }),
+      ),
     HttpClientError: (cause) =>
       Effect.fail(
         new PluginDistributionError({
@@ -137,58 +148,70 @@ const selectVariant = Effect.fn("PluginDistribution.selectVariant")(function* (b
       reason: "unsupported",
       message: `No compatible artifact for ${platform}/${architecture}${libc ? "/" + libc : ""}, Node-API ${napi}.`,
     });
+  if (
+    platform === "win32" &&
+    variant.release.projectWorkers?.some((worker) =>
+      worker.resources?.some((resource) => resource.kind === "native-worker"),
+    )
+  )
+    return yield* new PluginDistributionError({
+      reason: "unsupported",
+      message: "Native project workers are unavailable on Windows.",
+    });
+  const { release } = variant;
+  if (release.artifacts.web && release.reactVersion !== featureHostCompatibility.reactVersion)
+    return yield* new PluginDistributionError({
+      reason: "unsupported",
+      message: "The selected plugin requires a different React version.",
+    });
+  yield* Effect.try({
+    try: () => validateFeatureReleaseCompatibility(release, featureHostCompatibility),
+    catch: (cause) =>
+      new PluginDistributionError({
+        reason: "unsupported",
+        message: "The selected plugin requires a different T3 host API or Effect version.",
+        cause,
+      }),
+  });
   return variant;
 });
 
 function verifyInventory(bytes: Uint8Array, variant: typeof Variant.Type) {
-  const inventory = decodeInventory(new TextDecoder("utf-8", { fatal: true }).decode(bytes));
-  validatePluginArtifactInventory(inventory);
-  const { release, inventorySha256, platform, architecture } = variant;
-  const { node, web, resources } = inventory.targets;
+  const inventory = decodeArtifactInventory(bytes, variant);
+  const { release, platform, architecture } = variant;
+  const { web, resources } = inventory.targets;
   if (
-    artifactSha256(canonicalArtifactJson(inventory)) !== inventorySha256 ||
-    inventory.pluginId !== release.pluginId ||
-    inventory.releaseId !== release.releaseId ||
     inventory.platforms.length !== 1 ||
-    inventory.platforms[0] !== platform ||
     inventory.architectures.length !== 1 ||
-    inventory.architectures[0] !== architecture ||
-    !node ||
-    !resources ||
-    !web ||
-    release.artifacts.web?.entry !== `/federation/installed/${inventorySha256}/${web}`
+    (web !== undefined && release.artifacts.web === undefined)
   )
     throw new Error("The inventory does not match the selected release.");
   const files = new Map(inventory.files.map((file) => [file.path, file]));
   const workers = release.projectWorkers?.flatMap((worker) => worker.resources ?? []) ?? [];
-  if (!workers.some((resource) => resource.protocol === "query-v1"))
-    throw new Error("No compatible project query worker.");
-  for (const resource of workers) {
-    const file = files.get(`${resources}/${resource.path}`);
+  for (const resource of [...(release.resources ?? []), ...workers]) {
+    const file = resources && files.get(`${resources}/${resource.path}`);
     if (
-      resource.platforms.length !== 1 ||
-      resource.platforms[0] !== platform ||
-      resource.architectures.length !== 1 ||
-      resource.architectures[0] !== architecture ||
-      file?.sha256 !== resource.sha256 ||
-      file.size !== resource.size ||
+      !file ||
+      file.sha256 !== resource.sha256 ||
+      !resource.platforms.includes(platform) ||
+      !resource.architectures.includes(architecture) ||
+      (resource.kind !== "node-script" &&
+        (resource.platforms.length !== 1 ||
+          resource.architectures.length !== 1 ||
+          file.size !== resource.size)) ||
       (resource.kind === "native-worker" && file.mode !== 0o555)
     )
-      throw new Error("Worker resource differs from its declaration.");
+      throw new Error("Artifact resource differs from its declaration.");
   }
   return inventory;
 }
 
-const readMetadata = Effect.fn("PluginDistribution.readMetadata")(function* (file: string) {
-  const fs = yield* FileSystem.FileSystem;
-  const stat = yield* fs.lstat(file);
-  if (stat.type !== "File" || stat.size > BigInt(metadataLimit))
-    return yield* invalid("Invalid installed artifact metadata.");
-  const bytes = yield* Stream.mkUint8Array(fs.stream(file, { bytesToRead: Number(stat.size) + 1 }));
-  if (bytes.length !== Number(stat.size))
-    return yield* invalid("Installed metadata changed while reading.");
-  return bytes;
-});
+const readMetadata = Effect.fn("PluginDistribution.readMetadata")((file: string) =>
+  Effect.tryPromise({
+    try: () => readArtifactMetadata(file),
+    catch: (cause) => invalid("Invalid installed artifact metadata.", cause),
+  }),
+);
 
 export const installPluginDistribution = Effect.fn("PluginDistribution.install")(function* (input: {
   readonly manifest: string;
@@ -246,7 +269,9 @@ export const installPluginDistribution = Effect.fn("PluginDistribution.install")
       reason: "conflict",
       message: "Choose a new output directory or the same pinned installation.",
     });
-  const bytes = existing ? yield* readMetadata(savedManifest) : yield* download(url, metadataLimit);
+  const bytes = existing
+    ? yield* readMetadata(savedManifest)
+    : yield* download(url, artifactMetadataLimit);
   if (artifactSha256(bytes) !== input.sha256)
     return yield* new PluginDistributionError({
       reason: existing ? "conflict" : "invalid",
@@ -254,19 +279,6 @@ export const installPluginDistribution = Effect.fn("PluginDistribution.install")
     });
   const variant = yield* selectVariant(bytes);
   const { release, inventorySha256, platform, architecture } = variant;
-  yield* Effect.try({
-    try: () =>
-      validateFeatureReleaseCompatibility(release, {
-        hostApiVersion: FEATURE_PLUGIN_API_VERSION,
-        effectVersion: effectPackageJson.version,
-      }),
-    catch: (cause) =>
-      new PluginDistributionError({
-        reason: "unsupported",
-        message: "The selected plugin requires a different T3 host API or Effect version.",
-        cause,
-      }),
-  });
   const lock = pluginArtifactLock(release, inventorySha256);
   const selection = yield* prepareArtifactSelection(
     {
@@ -284,52 +296,57 @@ export const installPluginDistribution = Effect.fn("PluginDistribution.install")
         prefix: stagePrefix,
       });
   const store = path.join(root, "plugin-artifacts");
+  const installed = path.join(store, "installed", inventorySha256);
   const web = path.join(root, "public");
   const metadata = [
     ["lock.json", canonicalArtifactJson(lock)],
     ["selection.json", canonicalArtifactJson(selection)],
   ] as const;
   if (existing) {
-    for (const directory of [
-      store,
-      path.join(store, "installed"),
-      path.join(store, "installed", inventorySha256),
-      web,
-      path.join(web, "federation"),
-      path.join(web, "federation", "installed"),
-      path.join(web, "federation", "installed", inventorySha256),
-    ]) {
-      if ((yield* fs.lstat(directory)).type !== "Directory")
-        return yield* invalid("Invalid installed artifact directory.");
+    const directories = [store, path.join(store, "installed"), installed];
+    if (release.artifacts.web) {
+      directories.push(
+        web,
+        path.join(web, "federation"),
+        path.join(web, "federation", "installed"),
+        path.join(web, "federation", "installed", inventorySha256),
+      );
+    }
+    for (const directory of directories) {
+      const stat = yield* fs
+        .lstat(directory)
+        .pipe(Effect.mapError((cause) => invalid("Missing installed artifact directory.", cause)));
+      if (stat.type !== "Directory") return yield* invalid("Invalid installed artifact directory.");
     }
     for (const [name, value] of metadata) {
       const saved = yield* readMetadata(path.join(store, name));
-      if (new TextDecoder().decode(saved) !== value)
+      if (!saved.equals(new TextEncoder().encode(value)))
         return yield* invalid("The installed plugin selection differs from the pinned release.");
     }
   }
   const base = new URL(`plugin-artifacts/installed/${inventorySha256}/`, url);
   const data = existing
-    ? yield* readMetadata(path.join(store, "installed", inventorySha256, "inventory.json"))
-    : yield* download(new URL("inventory.json", base), metadataLimit);
+    ? yield* readMetadata(path.join(installed, "inventory.json"))
+    : yield* download(new URL("inventory.json", base), artifactMetadataLimit);
   const inventory = yield* Effect.try({
     try: () => verifyInventory(data, variant),
-    catch: (cause) => invalid("Invalid artifact inventory or worker resources.", cause),
+    catch: (cause) => invalid("Invalid artifact inventory or resources.", cause),
   });
   if (!existing) {
-    const staged = path.join(store, "staged", inventorySha256);
-    yield* fs.makeDirectory(staged, { recursive: true });
+    yield* fs.makeDirectory(installed, { recursive: true });
     yield* fs.writeFileString(
-      path.join(staged, "inventory.json"),
+      path.join(installed, "inventory.json"),
       canonicalArtifactJson(inventory),
+      { flag: "wx", mode: 0o444 },
     );
     for (const file of inventory.files) {
       const content = yield* download(new URL(`files/${file.path}`, base), file.size);
       if (content.length !== file.size || artifactSha256(content) !== file.sha256)
         return yield* invalid(`Artifact integrity check failed for ${file.path}.`);
-      const target = path.join(staged, "files", file.path);
+      const target = path.join(installed, "files", file.path);
       yield* fs.makeDirectory(path.dirname(target), { recursive: true });
       yield* fs.writeFile(target, content, { flag: "wx", mode: file.mode });
+      yield* fs.chmod(target, file.mode);
     }
   }
   yield* Effect.tryPromise({
@@ -344,7 +361,6 @@ export const installPluginDistribution = Effect.fn("PluginDistribution.install")
     catch: (cause) => invalid("Installed artifact verification failed.", cause),
   }).pipe(Effect.uninterruptible);
   if (!existing) {
-    yield* fs.remove(path.join(store, "staged"), { recursive: true });
     yield* fs.writeFile(path.join(root, manifestName), bytes);
     for (const [name, value] of metadata) yield* fs.writeFileString(path.join(store, name), value);
     yield* readArtifactSelection(store);
