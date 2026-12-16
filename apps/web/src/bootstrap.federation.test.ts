@@ -11,6 +11,7 @@ const mocks = vi.hoisted(() => ({
   showBootError: vi.fn(),
   fetch: vi.fn<(input: string, init: RequestInit) => Promise<Response>>(),
   descriptor: undefined as string | undefined,
+  registry: undefined as string | undefined,
   descriptorInHead: true,
   pageHref: "https://t3.example.test/",
 }));
@@ -23,13 +24,17 @@ async function setup() {
   mocks.loadHostRemote.mockReset();
   mocks.fetch.mockReset();
   mocks.descriptor = undefined;
+  mocks.registry = undefined;
   vi.stubGlobal("fetch", mocks.fetch);
   mocks.pageHref = "https://t3.example.test/";
   mocks.descriptorInHead = true;
-  const descriptorLink = (selector: string) =>
-    selector === 'link[rel~="t3-ui-plugins"]' && mocks.descriptor
-      ? { href: mocks.descriptor }
-      : null;
+  const descriptorLink = (selector: string) => {
+    if (selector === 'link[rel~="t3-ui-plugins"]' && mocks.descriptor)
+      return { href: mocks.descriptor };
+    if (selector === 'link[rel~="t3-feature-plugins"]' && mocks.registry)
+      return { href: mocks.registry };
+    return null;
+  };
   vi.stubGlobal("document", {
     head: {
       querySelector: (selector: string) =>
@@ -258,6 +263,7 @@ describe("runtime UI plugin selection descriptor", () => {
   it("ignores a descriptor link outside the document head", async () => {
     using _harness = await setup();
     mocks.descriptor = "/t3-ui-plugins.json";
+    mocks.registry = "/api/plugin-registry/web.json";
     mocks.descriptorInHead = false;
     mocks.fetch.mockResolvedValue(descriptorResponse(select({ enabled: true, release })));
 
@@ -425,30 +431,149 @@ describe("runtime UI plugin selection descriptor with a baked feature selection"
   const descriptorResponse = (body: unknown) =>
     ({ ok: true, status: 200, json: async () => body }) as Response;
 
-  it("merges descriptor UI with baked feature contributions like baked UI input", async () => {
+  const registryPath = "/api/plugin-registry/web.json";
+  const installed = {
+    ...uiRelease,
+    pluginId: "test/installed",
+    contributions: [{ localId: "history", kind: "workspace.panel", title: "History", order: 2 }],
+    artifacts: {
+      web: {
+        entry: `/api/plugin-registry/installed/${"a".repeat(64)}/web/dist/mf-manifest.json`,
+        expose: "./ui",
+      },
+    },
+  };
+  const registryEntry = {
+    release: installed,
+    effectVersion: featureHostCompatibility.effectVersion,
+    evidence: { includeArchived: true },
+  };
+
+  it.each(["https://t3.example.test", "t3code://app", "t3code-dev://app"])(
+    "activates installed panels and their project evidence before main on %s",
+    async (origin) => {
+      using _harness = await setup();
+      mocks.pageHref = `${origin}/settings`;
+      mocks.registry = registryPath;
+      mocks.fetch.mockResolvedValue(descriptorResponse({ format: 1, plugins: [registryEntry] }));
+      mocks.loadHostRemote.mockResolvedValue(
+        remoteFor(installed, [
+          { localId: "history", kind: "workspace.panel", Component: () => null },
+        ]),
+      );
+      const { getUiComposition, readProjectWorkerExecutionEvidence } =
+        await import("./federation/uiComposition");
+
+      const { boot } = await import("./bootstrap");
+      await boot;
+
+      expect(mocks.fetch).toHaveBeenCalledExactlyOnceWith(
+        `${origin}${registryPath}`,
+        expect.objectContaining({ redirect: "error" }),
+      );
+      expect(mocks.loadHostRemote).toHaveBeenCalledExactlyOnceWith(installed.artifacts.web);
+      const panel = getUiComposition().getSnapshot().workspacePanels[0]!;
+      expect(panel.id).toBe("test/installed/history");
+      expect(readProjectWorkerExecutionEvidence(panel.instanceId)).toEqual({
+        includeArchived: true,
+      });
+      expect(mocks.mainUi).toHaveBeenCalledOnce();
+      expect(mocks.showBootError).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    "t3code://other/api/plugin-registry/web.json",
+    "https://other.example/api/plugin-registry/web.json",
+    "/other.json",
+  ])("ignores an unexpected optional registry URL %s", async (href) => {
+    using _harness = await setup();
+    mocks.pageHref = "t3code://app/";
+    mocks.registry = href;
+    const { boot } = await import("./bootstrap");
+    await boot;
+    expect(mocks.fetch).not.toHaveBeenCalled();
+    expect(mocks.mainUi).toHaveBeenCalledExactlyOnceWith([]);
+  });
+
+  it.each(["redirect", "invalid", "conflicting", "unconfigured"])(
+    "keeps the baked UI when the optional registry is %s",
+    async (state) => {
+      using _harness = await setup();
+      mocks.registry = registryPath;
+      if (state === "redirect") mocks.fetch.mockRejectedValue(new TypeError("Failed to fetch"));
+      else if (state === "invalid")
+        mocks.fetch.mockResolvedValue(descriptorResponse({ format: 1, plugins: [{}] }));
+      else if (state === "conflicting") {
+        const release = {
+          ...installed,
+          contributions: [{ ...installed.contributions[0], after: ["test/missing/panel"] }],
+        };
+        mocks.fetch.mockResolvedValue(
+          descriptorResponse({
+            format: 1,
+            plugins: [{ ...registryEntry, release }],
+          }),
+        );
+      } else mocks.fetch.mockResolvedValue(new Response(null, { status: 404 }));
+      vi.stubEnv(
+        "VITE_T3CODE_UI_PLUGINS",
+        JSON.stringify({ format: 1, plugins: [{ enabled: true, release: uiRelease }] }),
+      );
+      mocks.loadHostRemote.mockResolvedValue(
+        remoteFor(uiRelease, [{ localId: "action", kind: "toolbar", Component: () => null }]),
+      );
+      const { boot } = await import("./bootstrap");
+      await boot;
+      expect(mocks.fetch).toHaveBeenCalledOnce();
+      expect(mocks.loadHostRemote).toHaveBeenCalledExactlyOnceWith(uiRelease.artifacts.web);
+      expect(mocks.mainUi).toHaveBeenCalledExactlyOnceWith(["test/runtime-ui/action"]);
+      expect(mocks.showBootError).not.toHaveBeenCalled();
+    },
+  );
+
+  it("merges runtime UI, baked features and installed plugins once, preserving existing owners", async () => {
     using _harness = await setup();
     mocks.descriptor = "/t3-ui-plugins.json";
-    mocks.fetch.mockResolvedValue(
-      descriptorResponse({ format: 1, plugins: [{ enabled: true, release: uiRelease }] }),
+    mocks.registry = registryPath;
+    const extra = {
+      ...installed,
+      contributions: [{ localId: "action", kind: "toolbar", order: 2 }],
+    };
+    mocks.fetch.mockImplementation(async (url) =>
+      url.endsWith(registryPath)
+        ? descriptorResponse({
+            format: 1,
+            plugins: [feature.pluginId, uiRelease.pluginId, extra.pluginId].map((pluginId) => ({
+              ...registryEntry,
+              release: { ...extra, pluginId },
+            })),
+          })
+        : descriptorResponse({ format: 1, plugins: [{ enabled: true, release: uiRelease }] }),
     );
     vi.stubEnv(
       "VITE_T3CODE_FEATURE_PLUGINS",
       JSON.stringify({ format: 1, plugins: [{ enabled: true, release: feature }] }),
     );
-    mocks.loadHostRemote.mockImplementation(async ({ entry: remoteEntry }) =>
-      remoteEntry.includes("/runtime/")
-        ? remoteFor(uiRelease, [{ localId: "action", kind: "toolbar", Component: () => null }])
-        : remoteFor(feature, [{ localId: "action", kind: "toolbar", Component: () => null }]),
+    const selections = [uiRelease, feature, extra];
+    mocks.loadHostRemote.mockImplementation(async ({ entry }) =>
+      remoteFor(
+        selections.find(({ artifacts }) => artifacts.web.entry === entry)!,
+        [{ localId: "action", kind: "toolbar", Component: () => null }],
+      ),
     );
 
     const { boot } = await import("./bootstrap");
     await boot;
 
-    expect(mocks.fetch).toHaveBeenCalledOnce();
-    expect(mocks.loadHostRemote).toHaveBeenCalledTimes(2);
+    expect(mocks.fetch).toHaveBeenCalledTimes(2);
+    expect(mocks.loadHostRemote.mock.calls.map(([request]) => request.entry)).toEqual(
+      selections.map(({ artifacts }) => artifacts.web.entry),
+    );
     expect(mocks.mainUi).toHaveBeenCalledExactlyOnceWith([
       "test/runtime-ui/action",
       "test/runtime-feature/action",
+      "test/installed/action",
     ]);
     expect(mocks.showBootError).not.toHaveBeenCalled();
   });

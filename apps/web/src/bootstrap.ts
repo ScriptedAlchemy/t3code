@@ -19,32 +19,30 @@ const providers = providerPlugins
     )
   : Promise.resolve();
 
-// Reading the opt-in link stays inline so a deployment without it never loads the descriptor module.
+// Keep the descriptor module out of startup unless the host opted in.
+const head = typeof document === "undefined" ? undefined : document.head;
 const descriptorHref =
-  typeof document === "undefined"
-    ? undefined
-    : document.head?.querySelector<HTMLLinkElement>('link[rel~="t3-ui-plugins"]')?.href;
-const descriptor = descriptorHref
-  ? () =>
-      import("./federation/runtimeSelection").then(({ loadRuntimeUiPluginSelection }) =>
-        loadRuntimeUiPluginSelection(descriptorHref, window.location.href),
-      )
-  : undefined;
+  !uiPlugins && head?.querySelector<HTMLLinkElement>('link[rel~="t3-ui-plugins"]')?.href;
+const registryHref = head?.querySelector<HTMLLinkElement>('link[rel~="t3-feature-plugins"]')?.href;
 
 const main = providers.then(async () => {
-  if (featurePlugins) {
+  let ui: unknown = uiPlugins;
+  let registry: unknown;
+  if (descriptorHref || registryHref) {
+    const { loadRuntimeUiPluginSelection, loadRuntimeFeatureRegistry } =
+      await import("./federation/runtimeSelection");
+    const page = window.location.href;
+    [ui, registry] = await Promise.all([
+      descriptorHref ? loadRuntimeUiPluginSelection(descriptorHref, page) : uiPlugins,
+      registryHref ? loadRuntimeFeatureRegistry(registryHref, page) : undefined,
+    ]);
+  }
+  if (featurePlugins || registry) {
     const { initializeFederatedFeaturePlugins } = await import("./federation/featurePlugins");
-    // A baked UI selection stays authoritative; otherwise the descriptor joins the merge as UI input.
-    await initializeFederatedFeaturePlugins(
-      uiPlugins || (descriptor ? await descriptor() : undefined),
-      featurePlugins,
-    );
-  } else if (uiPlugins) {
+    await initializeFederatedFeaturePlugins(ui, featurePlugins, undefined, registry);
+  } else if (uiPlugins || descriptorHref) {
     const { initializeFederatedUiPlugins } = await import("./federation/uiPlugins");
-    await initializeFederatedUiPlugins(uiPlugins);
-  } else if (descriptor) {
-    const { initializeFederatedUiPlugins } = await import("./federation/uiPlugins");
-    await initializeFederatedUiPlugins(await descriptor());
+    await initializeFederatedUiPlugins(ui);
   }
   return import("./main");
 });

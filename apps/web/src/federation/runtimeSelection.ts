@@ -5,6 +5,7 @@
  * requested, so the default deployment never fetches a descriptor.
  */
 const UI_PLUGIN_SELECTION_REL = "t3-ui-plugins";
+const FEATURE_REGISTRY_PATH = "/api/plugin-registry/web.json";
 
 // Electron serves the desktop app from a custom scheme whose origin is opaque ("null"), so origin
 // comparison cannot separate `t3code://app` from `t3code://other`; protocol and host can.
@@ -52,4 +53,16 @@ export async function loadRuntimeUiPluginSelection(
     );
   }
   return response.json();
+}
+
+export async function loadRuntimeFeatureRegistry(href: string, pageHref: string): Promise<unknown> {
+  try {
+    const url = resolveRuntimeUiPluginSelection(href, pageHref);
+    if (url !== new URL(FEATURE_REGISTRY_PATH, pageHref).href) return undefined;
+    const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(10_000) });
+    if (response.ok) return await response.json();
+  } catch {
+    // Registry availability must never prevent the host or its baked plugins from starting.
+  }
+  return undefined;
 }

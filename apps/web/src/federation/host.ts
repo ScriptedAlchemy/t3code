@@ -1,6 +1,8 @@
 import { getInstance } from "@module-federation/runtime";
 import { validateManifestUrl } from "@t3tools/plugin-api/release";
 
+const REGISTRY_ARTIFACTS = "/api/plugin-registry/installed/";
+
 export function resolveHostRemoteEntry(entry: string, pageHref: string): string {
   const page = new URL(pageHref);
   const remote = new URL(entry, page);
@@ -27,6 +29,17 @@ export async function loadHostRemote<T>({
   const entryUrl = resolveHostRemoteEntry(entry, pageHref);
   const federation = getInstance((instance) => instance.name === "t3_web_host");
   if (!federation) throw new Error("The web federation host has not initialized.");
+  if (entry.startsWith(REGISTRY_ARTIFACTS)) {
+    const root = new URL(REGISTRY_ARTIFACTS, pageHref).href;
+    federation.registerPlugins([
+      {
+        name: "t3-registry-manifests",
+        fetch(url, init) {
+          if (url.startsWith(root)) return fetch(url, { ...init, redirect: "error" });
+        },
+      },
+    ]);
+  }
   const name = `t3_remote_${encodeURIComponent(entryUrl)}`;
   federation.registerRemotes([{ name, entry: entryUrl }]);
 

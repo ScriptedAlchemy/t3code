@@ -80,6 +80,53 @@ const moduleFor = (release: UiPluginRelease) => ({
 });
 
 describe("feature UI startup", () => {
+  it("evaluates only compatible installed web artifacts and respects disabled and Node-only owners", async () => {
+    const base = `/api/plugin-registry/installed/${"b".repeat(64)}`;
+    const entry = `${base}/web/assets/app.js`;
+    const plugin = (pluginId: string, path: string) => ({
+      release: { ...ui, pluginId, artifacts: { web: { entry: path, expose: "./ui" } } },
+      effectVersion: featureHostCompatibility.effectVersion,
+    });
+    const loader = vi.fn(async (release: UiPluginRelease) => moduleFor(release));
+    const loaded = await initializeFederatedFeaturePlugins(
+      { format: 1, plugins: [{ enabled: false, release: ui }] },
+      select(contextFeature),
+      loader,
+      {
+        format: 1,
+        plugins: [
+          plugin(ui.pluginId, entry),
+          plugin(contextFeature.pluginId, entry),
+          ...[
+            `https://other.example${entry}`,
+            "/api/plugin-registry/installed/invalid/web/app.js",
+            `${base}/node/app.js`,
+            `${base}/web/../node/app.js`,
+            `${base}/web/%2e%2e/app.js`,
+            `${base}/web/a\\b.js`,
+            `${base}/web//app.js`,
+            `${entry}?version=1`,
+            `${entry}#hash`,
+          ].map((path, index) => plugin(`test/path${index}`, path)),
+          { ...plugin("test/effect", entry), effectVersion: "0.0.0" },
+          ...["hostApiVersion", "reactVersion"].map((key) => {
+            const item = plugin(`test/${key}`, entry);
+            return { ...item, release: { ...item.release, [key]: "0.0.0" } };
+          }),
+          plugin("test/installed", entry),
+        ],
+      },
+    );
+    try {
+      expect(loader).toHaveBeenCalledExactlyOnceWith(plugin("test/installed", entry).release);
+      expect(loaded.registry.getSnapshot().toolbar.map(({ id }) => id)).toEqual([
+        "test/installed/action",
+      ]);
+    } finally {
+      loaded.dispose();
+    }
+  });
+
   it("combines feature and UI-only contributions in the existing ordered registry", async () => {
     const loader = vi.fn(async (release: UiPluginRelease) => moduleFor(release));
     const loaded = await initializeFederatedFeaturePlugins(select(ui), select(feature), loader);

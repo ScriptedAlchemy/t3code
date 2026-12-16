@@ -12,7 +12,7 @@ const emptyServices = createWebServiceContainer({
 });
 let composition = emptyComposition;
 let services = emptyServices;
-interface ProjectWorkerExecutionEvidence {
+export interface ProjectWorkerExecutionEvidence {
   readonly includeArchived: boolean;
 }
 let projectEvidencePanels = new Map<number, ProjectWorkerExecutionEvidence>();

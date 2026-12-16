@@ -3,21 +3,22 @@ import {
   planFeatureDependencies,
 } from "@t3tools/plugin-api/feature-dependency-plan";
 import type { FeatureServiceImplementation } from "@t3tools/plugin-api/feature-services";
-import type { FeaturePluginRelease } from "@t3tools/plugin-api/feature-release";
 import { uiHostCompatibility } from "@t3tools/plugin-api/ui-sharing";
 import {
   decodeUiPluginSelection,
+  type UiPluginSelection,
   validateUiPluginIdentity,
   validateUiReleaseCompatibility,
 } from "@t3tools/plugin-api/ui-release";
 import { createComposerUiRegistry } from "@t3tools/plugin-api/ui-registry";
 
 import { loadHostRemote } from "./host";
-import { installUiComposition } from "./uiComposition";
+import { installUiComposition, type ProjectWorkerExecutionEvidence } from "./uiComposition";
 import { createWebServiceContainer } from "./webServices";
 
 type UiRelease = ReturnType<typeof decodeUiPluginSelection>["plugins"][number]["release"];
 type RemoteLoader = (release: UiRelease) => Promise<unknown>;
+type ResolveFeature = (release: UiRelease) => ProjectWorkerExecutionEvidence | undefined;
 
 let initialization = 0;
 
@@ -30,12 +31,10 @@ const loadRemoteUi: RemoteLoader = (release) =>
 async function loadUi(
   release: UiRelease,
   loadRemote: RemoteLoader,
-  resolveFeatureRelease?: (release: UiRelease) => FeaturePluginRelease | undefined,
+  resolveFeature?: ResolveFeature,
 ) {
   validateUiReleaseCompatibility(release, uiHostCompatibility);
-  const evidenceWorkers = resolveFeatureRelease?.(release)?.projectWorkers?.filter(
-    (worker) => worker.evidence?.version === "2",
-  );
+  const projectWorkerExecutionEvidence = resolveFeature?.(release);
   let timeout: ReturnType<typeof setTimeout> | undefined;
   try {
     const module = await Promise.race([
@@ -47,29 +46,34 @@ async function loadUi(
     return {
       module,
       plugin: validateUiPluginIdentity(module, release),
-      projectWorkerExecutionEvidence: evidenceWorkers?.length
-        ? { includeArchived: evidenceWorkers.some((worker) => worker.includeArchived === true) }
-        : undefined,
+      projectWorkerExecutionEvidence,
     };
   } finally {
     clearTimeout(timeout);
   }
 }
 
-export async function initializeFederatedUiPlugins(
-  input: unknown,
-  loadRemote: RemoteLoader = loadRemoteUi,
-  resolveFeatureRelease?: (release: UiRelease) => FeaturePluginRelease | undefined,
-) {
+export function prepareUiPlugins(selection: UiPluginSelection) {
+  return { selection, registry: createComposerUiRegistry(selection) };
+}
+
+export async function initializeFederatedUiPlugins(input: unknown, loadRemote?: RemoteLoader) {
   const selection = decodeUiPluginSelection(typeof input === "string" ? JSON.parse(input) : input);
-  const registry = createComposerUiRegistry(selection);
+  return activateUiPlugins(prepareUiPlugins(selection), loadRemote);
+}
+
+export async function activateUiPlugins(
+  { selection, registry }: ReturnType<typeof prepareUiPlugins>,
+  loadRemote: RemoteLoader = loadRemoteUi,
+  resolveFeature?: ResolveFeature,
+) {
   const generation = ++initialization;
   let dispose = () => registry.dispose();
   const loaded = await Promise.all(
     selection.plugins.map(async ({ enabled, release }) => {
       if (!enabled) return { release };
       try {
-        return { release, loaded: await loadUi(release, loadRemote, resolveFeatureRelease) };
+        return { release, loaded: await loadUi(release, loadRemote, resolveFeature) };
       } catch (error) {
         return { release, error };
       }
