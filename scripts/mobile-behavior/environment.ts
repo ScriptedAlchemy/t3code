@@ -36,7 +36,7 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
-import { makeEnvironmentRpcSocket } from "./environment-rpc.ts";
+import { environmentRpcProtocol, makeEnvironmentRpcSocket } from "./environment-rpc.ts";
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../..");
 export const EVAL_INSTANCE = ProviderInstanceId.make("evalbot");
@@ -350,7 +350,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
   const projectId = yield* createProject("acme-app", workspace);
   // Built into the caller's scope: `Effect.provide` would close the socket once `make` returns.
   const protocol = yield* Layer.build(
-    RpcClient.layerProtocolSocket().pipe(
+    environmentRpcProtocol.pipe(
       Layer.provide(Layer.effect(Socket.Socket, makeEnvironmentRpcSocket(origin, token))),
       Layer.provide(RpcSerialization.layerJson),
       Layer.provide(NodeWS.layerWebSocketConstructor),
