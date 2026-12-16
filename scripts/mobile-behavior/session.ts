@@ -26,7 +26,7 @@ import {
   uuid,
   type EnvironmentOptions,
 } from "./environment.ts";
-import { acceptIosOpenPrompt } from "./ios-open-prompt.ts";
+import { acceptIosOpenPrompt, acceptIosOpenPromptOnce } from "./ios-open-prompt.ts";
 import { serveReleaseBytecode } from "./release-bytecode.ts";
 
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../..");
@@ -181,8 +181,9 @@ export const openNativeClient = Effect.fn("session.openNativeClient")(function* 
   readonly observed: NativeStartupObservation;
 }) {
   const { device, platform, metro, launchUrl, diagnostics, observed } = input;
-  const acceptLaunch = (phase: string) =>
-    acceptIosOpenPrompt(device, { appId: APP_ID, url: launchUrl }).pipe(
+  const acceptLaunch = (phase: string) => {
+    const inspect = phase === "ready" ? acceptIosOpenPrompt : acceptIosOpenPromptOnce;
+    return inspect(device, { appId: APP_ID, url: launchUrl }).pipe(
       Effect.tap((observation) =>
         Effect.gen(function* () {
           const fs = yield* FileSystem.FileSystem;
@@ -193,7 +194,19 @@ export const openNativeClient = Effect.fn("session.openNativeClient")(function* 
           );
         }),
       ),
+      // Keep probing the same launch while XCTest starts. The final inspection is mandatory.
+      Effect.catchIf(
+        (error) =>
+          phase !== "ready" &&
+          error._tag === "DeviceError" &&
+          error.nativeCode === "IOS_ALERT_READ_TIMEOUT",
+        () =>
+          Console.error(
+            "XCTest alert read timed out. Checking the app probe before inspecting again.",
+          ),
+      ),
     );
+  };
   return yield* Effect.gen(function* () {
     const metroUrl = new URL(metro);
     // A relaunch can tear down the client while iOS is still confirming its URL.
