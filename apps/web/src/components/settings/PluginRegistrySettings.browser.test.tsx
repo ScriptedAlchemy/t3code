@@ -49,6 +49,7 @@ function catalog(status: PluginRegistryItem["status"]) {
       {
         pluginId: "notes",
         releaseId: "v2",
+        sha256: "a".repeat(64),
         name: "Notes",
         description: "Keep notes.",
         source: "plugins.example.org",
@@ -84,7 +85,7 @@ it("requires consent to install the selected release and lets the user undo a pe
 
   await toggle.click();
   await consent.getByRole("button", { name: "Install and enable" }).click();
-  const selection = { pluginId: "notes", releaseId: "v2" };
+  const selection = { pluginId: "notes", releaseId: "v2", sha256: "a".repeat(64) };
   expect(commands.setEnabled).toHaveBeenCalledWith({
     environmentId: "remote",
     input: { ...selection, enabled: true },
@@ -119,7 +120,7 @@ it("rechecks consent on retry and lets a failed default plugin be disabled after
   await toggle.click();
   expect(commands.setEnabled).toHaveBeenLastCalledWith({
     environmentId: "remote",
-    input: { pluginId: "notes", releaseId: "v2", enabled: false },
+    input: { pluginId: "notes", releaseId: "v2", sha256: "a".repeat(64), enabled: false },
   });
   await expect.element(toggle).not.toBeChecked();
 });

@@ -178,7 +178,7 @@ function EnvironmentPlugins({
                   checked={status !== "disabled" && status !== "pending-disable"}
                   onCheckedChange={(enabled) => {
                     if (enabled) setConfirm(plugin);
-                    else void request({ pluginId, releaseId, enabled });
+                    else void request({ pluginId, releaseId, sha256: plugin.sha256, enabled });
                   }}
                 />
               </>
@@ -214,6 +214,7 @@ function EnvironmentPlugins({
                   void request({
                     pluginId: confirm.pluginId,
                     releaseId: confirm.releaseId,
+                    sha256: confirm.sha256,
                     enabled: true,
                   });
                 }}

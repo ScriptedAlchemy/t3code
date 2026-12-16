@@ -60,9 +60,8 @@ export async function loadRuntimeFeatureRegistry(href: string, pageHref: string)
     const url = resolveRuntimeUiPluginSelection(href, pageHref);
     if (url !== new URL(FEATURE_REGISTRY_PATH, pageHref).href) return undefined;
     const response = await fetch(url, { redirect: "error", signal: AbortSignal.timeout(10_000) });
-    if (response.ok) return await response.json();
+    return response.ok ? await response.json() : undefined;
   } catch {
-    // Registry availability must never prevent the host or its baked plugins from starting.
+    return undefined;
   }
-  return undefined;
 }

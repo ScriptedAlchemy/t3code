@@ -457,6 +457,22 @@ export class ArtifactFiles {
     response.end(request.method === "HEAD" ? undefined : bytes);
   }
 
+  async webAsset(digest: string, path: string): Promise<Uint8Array> {
+    assertPluginArtifactPath(path);
+    const artifact = [...this.#active.values()].find((entry) => entry.digest === digest);
+    const web = artifact?.inventory.targets.web;
+    const file = artifact?.inventory.files.find((entry) => entry.path === path);
+    if (
+      this.#closed ||
+      !artifact ||
+      !web ||
+      !file ||
+      !path.startsWith(NodePath.posix.dirname(web) + "/")
+    )
+      throw new Error("Artifact is not leased for browser loading.");
+    return readVerified(artifact.directory, file, true);
+  }
+
   resourceRoot(release: {
     readonly pluginId: string;
     readonly releaseId: string;

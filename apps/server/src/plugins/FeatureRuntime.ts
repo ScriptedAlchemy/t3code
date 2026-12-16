@@ -94,6 +94,7 @@ import * as TaskRegistry from "./TaskRegistry.ts";
 import * as FeatureSubscriptions from "./FeatureSubscriptions.ts";
 import * as FeatureResources from "./FeatureResources.ts";
 import * as ArtifactStore from "./ArtifactStore.ts";
+import * as PluginRegistry from "./PluginRegistry.ts";
 import * as ContextRegistry from "./ContextRegistry.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
 import * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
@@ -303,7 +304,19 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const projectWorkers = Option.getOrUndefined(
     yield* Effect.serviceOption(FeatureProjectWorkers.FeatureProjectWorkers),
   );
-  yield* stateStore.reserve(selected);
+  const registry = Option.getOrUndefined(
+    yield* Effect.serviceOption(PluginRegistry.PluginRegistry),
+  );
+  yield* stateStore.reserve(
+    registry
+      ? {
+          ...selected,
+          plugins: selected.plugins.filter(
+            ({ release }) => !registry.installations.has(release.pluginId),
+          ),
+        }
+      : selected,
+  );
   const identity = yield* ServerEnvironment.ServerEnvironmentIdentity;
   const projects = yield* ProjectStore.ProjectStoreV2;
   const threads = yield* ProjectionStore.ProjectionStoreV2;
@@ -322,6 +335,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
   const isClosed = () =>
     parentScope.state._tag === "Closed" || activationScope.state._tag === "Closed";
 
+  const storeFor = yield* PluginRegistry.featureStore;
   const definitions = new Map<string, FeatureDefinition>();
   for (const { enabled, release } of selected.plugins) {
     if (!enabled || isClosed()) continue;
@@ -340,15 +354,18 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
     const loaded = yield* Effect.exit(
       Effect.gen(function* () {
         if (release.state !== undefined) {
+          if (registry?.installations.has(release.pluginId))
+            yield* stateStore.reserve({ format: 1, plugins: [{ enabled, release }] });
           const retained = yield* stateStore.inspect(release.state.namespace);
           if (retained !== null && release.state.schemaVersion < retained.minimumReaderVersion)
             return yield* new FeatureActivationError({
               cause: "The selected code is below the persisted reader compatibility floor.",
             });
         }
-        const installedRelease = yield* ArtifactStore.resolveNodeEntry(release).pipe(
-          Effect.mapError((cause) => new FeatureActivationError({ cause })),
-        );
+        const installedRelease = yield* ArtifactStore.resolveNodeEntry(
+          release,
+          storeFor(release.pluginId),
+        ).pipe(Effect.mapError((cause) => new FeatureActivationError({ cause })));
         yield* Effect.try({
           try: () => {
             validateFeatureReleaseCompatibility(release, {
@@ -1745,11 +1762,14 @@ const configuredSelection = Effect.gen(function* () {
   const environment = yield* ArtifactStore.selectedEnvironment;
   const providerCatalog = yield* ProviderDriverCatalog.ProviderDriverCatalog;
   const configured = environment.T3CODE_FEATURE_PLUGINS?.trim();
-  const selection = configured
-    ? yield* decodeSelectionJson(configured).pipe(
-        Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })),
-      )
-    : { format: 1, plugins: [] };
+  const registry = yield* Effect.serviceOption(PluginRegistry.PluginRegistry);
+  const selection = Option.isSome(registry)
+    ? registry.value.selection
+    : configured
+      ? yield* decodeSelectionJson(configured).pipe(
+          Effect.mapError((cause) => new FeaturePluginSelectionError({ cause })),
+        )
+      : { format: 1, plugins: [] };
   return { selection, providerPlugins: providerCatalog.providerPlugins ?? [] };
 });
 

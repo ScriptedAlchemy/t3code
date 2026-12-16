@@ -259,6 +259,8 @@ import * as ProjectStore from "./orchestration-v2/ProjectStore.ts";
 import * as FeaturePreviewHttp from "./plugins/FeaturePreviewHttp.ts";
 import * as FeatureProviders from "./textGeneration/FeatureProviders.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
+import * as PluginRegistry from "./plugins/PluginRegistry.ts";
+import * as PluginRegistryHttp from "./plugins/PluginRegistryHttp.ts";
 import * as DomainStore from "./plugins/DomainStore.ts";
 import * as FeatureSubscriptions from "./plugins/FeatureSubscriptions.ts";
 import * as FeatureResources from "./plugins/FeatureResources.ts";
@@ -1001,6 +1003,7 @@ const layerMakeRoutes = Layer.mergeAll(
     DeviceHubProxy.layer,
     ServerBrowserStream.routeLayer,
     FeaturePreviewHttp.layer,
+    PluginRegistryHttp.layer,
     PreviewTunnel.routeLayer,
     ServerHttp.layerStaticAndDevRoute,
     Ws.layer,
@@ -1444,6 +1447,7 @@ const layerMakeServer = Layer.unwrap(
       Layer.provideMerge(layerHttpServer),
       Layer.provide(DatabaseMigrationProgress.layer),
       Layer.provide(layerApplicationObservability),
+      Layer.provideMerge(PluginRegistry.layer),
       Layer.provideMerge(FetchHttpClient.layer),
       Layer.provide(VcsProcess.layer),
       Layer.provideMerge(AgentScopeLive.layer),

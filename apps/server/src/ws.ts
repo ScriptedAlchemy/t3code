@@ -293,10 +293,8 @@ import * as ProjectCloneTracker from "./project/ProjectCloneTracker.ts";
 import * as RepositoryIdentityResolver from "./project/RepositoryIdentityResolver.ts";
 import * as WorktreeSetupTracker from "./project/WorktreeSetupTracker.ts";
 import * as ServerEnvironment from "./environment/ServerEnvironment.ts";
-import { PluginPreviewError } from "@t3tools/contracts";
-import * as FeaturePreviews from "./plugins/FeaturePreviews.ts";
+import * as PluginRpc from "./plugins/PluginRpc.ts";
 import * as FeatureRuntime from "./plugins/FeatureRuntime.ts";
-import * as DomainCommit from "./plugins/DomainCommit.ts";
 import * as DirectEndpoints from "./environment/DirectEndpoints.ts";
 import * as RemoteOpenTargets from "./environment/RemoteOpenTargets.ts";
 import * as DefectReporter from "./observability/DefectReporter.ts";
@@ -2045,10 +2043,7 @@ export const layerWsRpc = (
         | FeatureRuntime.FeatureRuntime
         | SecureRandom.SecureRandom
       >();
-      const featurePreviews = Option.getOrUndefined(
-        yield* Effect.serviceOption(FeaturePreviews.FeaturePreviews),
-      );
-      const domainCommit = yield* DomainCommit.DomainCommit;
+      const { pluginHandlers, pluginConfig } = yield* PluginRpc.forSession(currentSession);
       const intakeContext = yield* Effect.context<
         | ThreadManagementService.ThreadManagementService
         | ThreadLaunchService.ThreadLaunchService
@@ -2540,8 +2535,7 @@ export const layerWsRpc = (
           issues: keybindingsConfig.issues,
           providers,
           ...(providerPlugins === undefined ? {} : { providerPlugins }),
-          featurePlugins: featureRuntime.catalog,
-          pluginPreviews: featurePreviews !== undefined,
+          ...pluginConfig,
           ...(featureRuntime.distributionThreadPolicyDefault === undefined
             ? {}
             : { distributionThreadPolicyDefault: featureRuntime.distributionThreadPolicyDefault }),
@@ -2726,18 +2720,7 @@ export const layerWsRpc = (
           LegacyProjectReads.search(input).pipe(Effect.provide(legacyReads)),
         [WS_METHODS.projectKnowledgeReadSource]: (input) =>
           LegacyProjectReads.readSource(input).pipe(Effect.provide(legacyReads)),
-        [WS_METHODS.pluginsInvoke]: (input) => featureRuntime.invoke(input, currentSession),
-        [WS_METHODS.pluginsPreviewWatch]: (input) =>
-          featurePreviews?.watch(input.environmentId, currentSession) ??
-          Stream.fail(new PluginPreviewError({ code: "unavailable" })),
-        [WS_METHODS.pluginsPreviewClick]: (input) =>
-          featurePreviews?.click(input, currentSession) ??
-          Effect.fail(new PluginPreviewError({ code: "unavailable" })),
-        [WS_METHODS.pluginsPreviewStop]: (input) =>
-          featurePreviews?.stop(input, currentSession) ??
-          Effect.fail(new PluginPreviewError({ code: "unavailable" })),
-        [WS_METHODS.pluginsSubscribe]: (input) => featureRuntime.subscribe(input, currentSession),
-        [WS_METHODS.pluginsCommand]: (input) => domainCommit.execute(input, currentSession),
+        ...pluginHandlers,
         [WS_METHODS.issuesList]: (input) => issues.list(input),
         [WS_METHODS.issuesDetail]: (input) => issues.detail(input),
         [WS_METHODS.issuesComments]: (input) => issues.comments(input),

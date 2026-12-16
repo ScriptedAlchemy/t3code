@@ -19,7 +19,6 @@ const providers = providerPlugins
     )
   : Promise.resolve();
 
-// Keep the descriptor module out of startup unless the host opted in.
 const head = typeof document === "undefined" ? undefined : document.head;
 const descriptorHref =
   !uiPlugins && head?.querySelector<HTMLLinkElement>('link[rel~="t3-ui-plugins"]')?.href;

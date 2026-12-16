@@ -306,10 +306,10 @@ export interface MigrationHistory {
   readonly federation: ReadonlyArray<MigrationLedgerRow> | undefined;
 }
 
-// Freeze the mixed ledger at its last published id. Later entries belong only to their own ledger.
+const LAST_MIXED_MIGRATION = 155;
 const legacyManifest = [
   ...migrationManifest.filter(([id]) => id < 134),
-  ...federationMigrationManifest.filter(([id]) => id <= 155),
+  ...federationMigrationManifest.filter(([id]) => id <= LAST_MIXED_MIGRATION),
   [154, "RefreshLinkLabelSearchText"],
 ] as const;
 
@@ -437,6 +437,10 @@ export const hasPendingMigrations = Effect.fn("hasPendingMigrations")(function* 
 
 const run = Migrator.make({});
 
+const refreshLinkLabelSearchIfMissing = run({
+  loader: Migrator.fromRecord({ "134_RefreshLinkLabelSearchText": Migration0134 }),
+});
+
 const separateFederationHistory = Effect.fn("separateFederationHistory")(function* () {
   const sql = yield* SqlClient.SqlClient;
   return yield* sql.withTransaction(
@@ -451,10 +455,7 @@ const separateFederationHistory = Effect.fn("separateFederationHistory")(functio
       `;
       yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id >= 134 AND migration_id <> 154`;
       yield* sql`UPDATE effect_sql_migrations SET migration_id = 134 WHERE migration_id = 154`;
-      // A partial upgrade may have stopped before the search refresh. Commit its receipt and work together.
-      const executed = yield* run({
-        loader: Migrator.fromRecord({ "134_RefreshLinkLabelSearchText": Migration0134 }),
-      });
+      const executed = yield* refreshLinkLabelSearchIfMissing;
       yield* assertMigrationHistoryCanRun();
       return executed;
     }),

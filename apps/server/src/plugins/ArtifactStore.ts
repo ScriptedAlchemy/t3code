@@ -32,6 +32,10 @@ export class ArtifactStore extends Context.Service<
   {
     readonly selection: SelectionEnvironment;
     readonly nodeEntry: (release: ArtifactRelease) => Effect.Effect<string, PluginArtifactError>;
+    readonly webAsset: (
+      digest: string,
+      path: string,
+    ) => Effect.Effect<Uint8Array, PluginArtifactError>;
     readonly resourceRoot: (release: {
       readonly pluginId: string;
       readonly releaseId: string;
@@ -40,7 +44,7 @@ export class ArtifactStore extends Context.Service<
   }
 >()("t3/plugins/ArtifactStore") {}
 
-const make = Effect.fn("ArtifactStore.make")(function* (
+export const make = Effect.fn("ArtifactStore.make")(function* (
   root: string,
   lock: unknown,
   seedRoot?: string,
@@ -57,6 +61,12 @@ const make = Effect.fn("ArtifactStore.make")(function* (
   );
   return ArtifactStore.of({
     selection,
+    webAsset: Effect.fn("ArtifactStore.webAsset")((digest, path) =>
+      Effect.tryPromise({
+        try: () => files.webAsset(digest, path),
+        catch: (cause) => new PluginArtifactError({ operation: "load", cause }),
+      }),
+    ),
     nodeEntry: Effect.fn("ArtifactStore.nodeEntry")((release: ArtifactRelease) =>
       Effect.tryPromise({
         try: () => files.nodeEntry(release),
@@ -86,8 +96,8 @@ export const resolveNodeEntry = Effect.fn("ArtifactStore.resolveNodeEntry")(func
   Release extends ArtifactRelease & {
     readonly artifacts: { readonly node: { readonly entry: string } };
   },
->(release: Release) {
-  const store = yield* Effect.serviceOption(ArtifactStore);
+>(release: Release, selected?: Option.Option<ArtifactStore["Service"]>) {
+  const store = selected ?? (yield* Effect.serviceOption(ArtifactStore));
   if (Option.isNone(store)) return release;
   const entry = yield* store.value.nodeEntry(release);
   return {

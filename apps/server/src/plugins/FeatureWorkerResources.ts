@@ -34,7 +34,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
 
 import * as ProcessRunner from "../processRunner.ts";
-import * as ArtifactStore from "./ArtifactStore.ts";
+import * as PluginRegistry from "./PluginRegistry.ts";
 import * as WorkerStaging from "./FeatureWorkerStaging.ts";
 import { resolvePluginNodeProcess } from "./pluginNodeProcess.ts";
 
@@ -226,7 +226,7 @@ const make = Effect.gen(function* () {
   const architecture = yield* HostProcess.Architecture;
   const environment = yield* HostProcess.Environment;
   const root = yield* ResourceRoot;
-  const artifacts = yield* Effect.serviceOption(ArtifactStore.ArtifactStore);
+  const storeFor = yield* PluginRegistry.featureStore;
   const staging = yield* WorkerStaging.makeWorkerStaging();
   const within = (parent: string, child: string) => {
     const relative = path.relative(parent, child);
@@ -255,6 +255,7 @@ const make = Effect.gen(function* () {
       { readonly declaration: FeatureProjectWorkerResource; readonly path: string }
     >();
     if (selected.length > 0) {
+      const artifacts = storeFor(release.pluginId);
       const selectedRoot = Option.isSome(artifacts)
         ? yield* artifacts.value
             .resourceRoot(release)

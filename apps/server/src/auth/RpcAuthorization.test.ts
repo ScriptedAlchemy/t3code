@@ -41,6 +41,13 @@ import {
 import * as RpcAuthorization from "./RpcAuthorization.ts";
 
 describe("RPC authorization scopes", () => {
+  it("reserves registry access and installation for environment maintainers", () => {
+    expect(requiredScopeForRpcMethod(WS_METHODS.pluginsList)).toBe(AuthEnvironmentMaintainScope);
+    expect(requiredScopeForRpcMethod(WS_METHODS.pluginsSetEnabled)).toBe(
+      AuthEnvironmentMaintainScope,
+    );
+  });
+
   it.effect(
     "allows reading approvals but gates decisions and receipt recovery before handlers",
     () =>

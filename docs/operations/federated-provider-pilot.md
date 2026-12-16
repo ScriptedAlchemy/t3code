@@ -926,6 +926,77 @@ Expo fixture and production-bundle checks retain their narrower scopes.
 
 ## Installed distributions
 
+### Offer feature plugins from a separate repository
+
+Only offer code you trust to run with T3 Code's permissions. A SHA-256 pin binds a reviewed
+release to its files. The host runs the plugin in its own process.
+
+1. [Export the SDK](#export-the-public-feature-build-inputs) for the plugin repository.
+   Build the Node remote and any browser remote with Rslib and Module Federation.
+   Use the SDK's shared dependencies and the same release ID for both targets.
+2. Put each build under `dist/node/` or `dist/web/` with its own `mf-manifest.json`.
+   Write the feature release descriptor to `release.json` outside `dist/`.
+3. For JavaScript that runs on every supported host, create one portable upload.
+
+   ```sh
+   node "$SDK/pack-plugin-distribution.mjs" \
+     --release release.json --files dist --output upload \
+     --platform portable --min-napi 8
+   ```
+
+   In the T3 checkout, use `vp run plugins:pack` with the same flags.
+   For a platform-specific build, use flags such as `--platform darwin --arch arm64`
+   or `--platform linux --arch x64 --libc glibc`. Include declared helpers and workers
+   under `dist/resources/` only in platform-specific builds. Set the minimum Node-API
+   version to the one your build requires.
+
+4. Publish the contents of `upload/` unchanged on an HTTPS server. Use a versioned directory
+   with direct links to the manifest and its sibling artifact tree. Avoid release pages that
+   redirect to a download, require credentials, or rewrite files.
+5. Add the printed plugin ID, release ID, and manifest SHA-256 to the fork's
+   [registry](../../apps/server/src/plugins/registry.json). Replace the example URL and digest
+   below with your own. Each plugin ID can appear once.
+
+   ```json
+   {
+     "format": 1,
+     "plugins": [
+       {
+         "pluginId": "example/notes",
+         "releaseId": "v1",
+         "name": "Notes",
+         "description": "Attach notes to a thread.",
+         "manifest": "https://plugins.example.org/notes/v1/federation-artifacts.json",
+         "sha256": "REPLACE_WITH_THE_64_LOWERCASE_HEX_DIGITS_FROM_THE_PACKER",
+         "enabledByDefault": false
+       }
+     ]
+   }
+   ```
+
+6. Rebuild the fork to ship the catalog. To test a different catalog without a rebuild,
+   set `T3CODE_PLUGIN_REGISTRY` to its absolute path before starting T3. For local tests,
+   the manifest can use HTTP on `127.0.0.1` or `[::1]`. Leave `T3CODE_FEATURE_PLUGINS`,
+   `T3CODE_PLUGIN_ARTIFACT_STORE`, and `T3CODE_PLUGIN_ARTIFACT_LOCK` unset.
+   Packaged selections can coexist with the registry under separate plugin IDs.
+7. As an environment maintainer, open **Settings → Maintenance → Plugins** and choose
+   **View plugins**. Confirm the release and publisher. T3 downloads and verifies the
+   selection immediately. Restart the server and reload the client to activate it.
+   To disable it, turn off the switch and restart again.
+
+Set `enabledByDefault` to `true` only for trusted releases you want the server to fetch
+on startup. An explicit opt-out survives updates. An explicit opt-in applies to one manifest
+digest. When you replace that digest, ask users to enable the new release.
+
+A verified installation works offline. Disabling it preserves cached files and plugin state.
+If a plugin prevents startup, set `T3CODE_FEATURE_PLUGINS` to an empty string for a recovery
+launch. Remove the failing registry entry before restoring the normal launch configuration.
+
+The local web origin and Electron's primary backend serve the active browser code.
+Pairing another environment does not load its JavaScript into the client. Configure the
+client's own host with a matching release for cross-environment UI. Native mobile contributions
+use the [mobile distribution process](#native-mobile-ui-releases) separately.
+
 ### Install a pinned feature release
 
 Get the HTTPS URL and the SHA-256 of the exact `federation-artifacts.json` file through a trusted
@@ -1008,7 +1079,7 @@ fresh hosts without launch selections, including a restart after removal of the 
 It requires the provider fixture's independently built Node and browser artifacts. Packaged and native targets
 still require their own runtime evidence.
 
-The deployment-owned descriptor selects UI releases only; feature and provider releases still need their server-side selection and a rebuild, although a baked feature selection does merge with a descriptor's UI releases.
+A deployment-owned descriptor selects UI releases. Use the [host registry](#offer-feature-plugins-from-a-separate-repository) for feature releases with a Node remote. Provider releases keep their own server selection.
 
 ## Export the public feature build inputs
 
@@ -1020,7 +1091,7 @@ node scripts/export-feature-sdk.ts "$OUTPUT/feature-sdk"
 ```
 
 The export includes feature contracts, the plugin API, PR review types, installed
-runtime and build dependencies and the artifact staging helper. Distribute it
+runtime and build dependencies, the artifact staging helper, and the distribution packer. Distribute it
 through a trusted channel with relative symlinks preserved. A feature producer
 can move the export and build without the host checkout. Regenerate it when
 changing the host API, runtime versions, patches or target platform. The SDK

@@ -268,16 +268,20 @@ export const ServerFeaturePlugin = Schema.Struct({
 });
 export type ServerFeaturePlugin = typeof ServerFeaturePlugin.Type;
 
-export const PluginSetEnabledInput = Schema.Struct({
+const RegistryRelease = {
   pluginId: Identifier,
   releaseId: Identifier,
+  sha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)),
+};
+
+export const PluginSetEnabledInput = Schema.Struct({
+  ...RegistryRelease,
   enabled: Schema.Boolean,
 });
 export type PluginSetEnabledInput = typeof PluginSetEnabledInput.Type;
 
 export const PluginRegistryItem = Schema.Struct({
-  pluginId: Identifier,
-  releaseId: Identifier,
+  ...RegistryRelease,
   name: Schema.String,
   description: Schema.String,
   source: Schema.String.check(

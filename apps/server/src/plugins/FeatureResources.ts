@@ -19,7 +19,7 @@ import * as Digest from "effect/crypto/Digest";
 import * as Hex from "effect/encoding/Hex";
 
 import * as ProcessRunner from "../processRunner.ts";
-import * as ArtifactStore from "./ArtifactStore.ts";
+import * as PluginRegistry from "./PluginRegistry.ts";
 import { resolvePluginNodeProcess } from "./pluginNodeProcess.ts";
 
 interface ResourceSelection extends FeaturePluginIdentity {
@@ -51,7 +51,7 @@ const make = Effect.gen(function* () {
   const architecture = yield* HostProcess.Architecture;
   const environment = yield* HostProcess.Environment;
   const root = yield* ResourceRoot;
-  const artifacts = yield* Effect.serviceOption(ArtifactStore.ArtifactStore);
+  const storeFor = yield* PluginRegistry.featureStore;
 
   const within = (parent: string, child: string) => {
     const relative = path.relative(parent, child);
@@ -62,6 +62,7 @@ const make = Effect.gen(function* () {
     release: ResourceSelection,
     declaration: FeatureResourceDeclaration,
   ) {
+    const artifacts = storeFor(release.pluginId);
     const selectedRoot = Option.isSome(artifacts)
       ? yield* artifacts.value
           .resourceRoot(release)

@@ -30,21 +30,20 @@ const decodeRegistry = Schema.decodeUnknownSync(
 );
 
 function mergeRegistry(base: UiPluginSelection, owners: ReadonlySet<string>, input: unknown) {
-  if (input !== undefined) {
-    try {
-      const installed = decodeRegistry(input).plugins.filter(
-        ({ release }) => !owners.has(release.pluginId),
-      );
-      const prepared = prepareUiPlugins({
-        ...base,
-        plugins: [...base.plugins, ...installed.map(({ release }) => ({ enabled: true, release }))],
-      });
-      return { prepared, installed };
-    } catch {
-      // Discard the optional descriptor before activating anything. The base must still validate.
-    }
+  const baked = () => ({ prepared: prepareUiPlugins(base), installed: [] });
+  if (input === undefined) return baked();
+  try {
+    const installed = decodeRegistry(input).plugins.filter(
+      ({ release }) => !owners.has(release.pluginId),
+    );
+    const prepared = prepareUiPlugins({
+      ...base,
+      plugins: [...base.plugins, ...installed.map(({ release }) => ({ enabled: true, release }))],
+    });
+    return { prepared, installed };
+  } catch {
+    return baked();
   }
-  return { prepared: prepareUiPlugins(base), installed: [] };
 }
 
 export function initializeFederatedFeaturePlugins(

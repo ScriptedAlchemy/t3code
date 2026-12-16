@@ -54,6 +54,7 @@ import * as HttpIncomingMessage from "effect/http/HttpIncomingMessage";
 import * as HttpApiBuilder from "effect/http-api/HttpApiBuilder";
 import { OtlpTracer, OtlpSerialization } from "effect/observability";
 
+import * as PluginRegistry from "./plugins/PluginRegistry.ts";
 import * as ServerConfig from "./config.ts";
 import { ASSET_ROUTE_PREFIX, readMcpAppHtml, resolveAsset } from "./assets/AssetAccess.ts";
 import { sourceControlMediaResponse } from "./assets/sourceControlMediaResponse.ts";
@@ -1035,6 +1036,19 @@ const handleStaticAndDevRequest = Effect.fn("handleStaticAndDevRequest")(
     }
 
     const contentType = isHtml ? "text/html; charset=utf-8" : mimeType;
+    if (
+      isHtml &&
+      relativePath === "index.html" &&
+      Option.isSome(yield* Effect.serviceOption(PluginRegistry.PluginRegistry))
+    ) {
+      const fs = yield* FileSystem.FileSystem;
+      const page = yield* fs.readFileString(filePath);
+      const link = '<link rel="t3-feature-plugins" href="/api/plugin-registry/web.json">';
+      const html = page.includes("t3-feature-plugins")
+        ? page
+        : page.replace("</head>", link + "</head>");
+      return HttpServerResponse.text(html, { headers, contentType });
+    }
     if (opened.file === null && request.method !== "HEAD") {
       const fileSystem = yield* FileSystem.FileSystem;
       // Complete fallback reads before success headers; stream errors arrive too late for a 500.
