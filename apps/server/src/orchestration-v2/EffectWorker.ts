@@ -4,31 +4,11 @@ import {
   threadPolicyBindingOf,
   type RunId,
 } from "@t3tools/contracts";
-import { FeatureTaskContext, type FeatureTaskClaim } from "@t3tools/plugin-api/feature-domain";
-import {
-  FeatureProjectStorage,
-  FeatureProjectStorageWriter,
-  FeatureProjectStorageError,
-} from "@t3tools/plugin-api/feature-project-storage";
-import {
-  ProjectStorageTask,
-  unavailableProjectStorage,
-} from "../plugins/FeatureProjectStorageStore.ts";
-import {
-  FeatureServiceError,
-  FeatureServiceInvocation,
-  FeatureServices,
-} from "@t3tools/plugin-api/feature-services";
-import { FeatureEvidence } from "@t3tools/plugin-api/feature-evidence";
-import { unavailableEvidence } from "../plugins/FeatureEvidenceHost.ts";
-import { FeatureGeneration, FeatureGenerationError } from "@t3tools/plugin-api/feature-generation";
-import { FeatureResources, FeatureResourceError } from "@t3tools/plugin-api/feature-resources";
 import * as Cause from "effect/Cause";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
-import * as Equal from "effect/Equal";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
@@ -46,7 +26,12 @@ import {
 } from "../observability/Metrics.ts";
 import * as RunFinalizationService from "./RunFinalizationService.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
+import {
+  OrchestrationEffectExecutionError,
+  isOrchestrationEffectExecutionError,
+} from "./EffectWorker/EffectExecutionError.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as PluginTaskExecution from "./EffectWorker/PluginTaskExecution.ts";
 import * as ProjectionMaintenance from "./ProjectionMaintenance.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
 import * as CheckpointRollbackService from "./CheckpointRollbackService.ts";
@@ -57,24 +42,12 @@ import * as RuntimeRequestService from "./RuntimeRequestService.ts";
 import * as ThreadTitleRegenerationService from "./ThreadTitleRegenerationService.ts";
 import * as ThreadManagementService from "./ThreadManagementService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as DomainCommit from "../plugins/DomainCommit.ts";
-import * as TaskRegistry from "../plugins/TaskRegistry.ts";
-import * as GenerationPort from "../plugins/GenerationPort.ts";
 import * as ThreadPolicyRegistry from "../plugins/ThreadPolicyRegistry.ts";
 import { continueRestartedRun } from "./RestartContinuation.ts";
 
+export { OrchestrationEffectExecutionError };
+
 const isProviderTurnControlError = Schema.is(ProviderTurnControlService.ProviderTurnControlError);
-
-export class OrchestrationEffectExecutionError extends Schema.TaggedError<OrchestrationEffectExecutionError>()(
-  "OrchestrationEffectExecutionError",
-  {
-    effectId: Schema.String,
-    effectType: Schema.String,
-    cause: Schema.optional(Schema.Defect()),
-  },
-) {}
-
-const isOrchestrationEffectExecutionError = Schema.is(OrchestrationEffectExecutionError);
 const isThreadPolicyResolutionError = Schema.is(ThreadPolicyRegistry.ThreadPolicyResolutionError);
 const isThreadPolicyRefusal = Schema.is(ThreadPolicyRefusal);
 
@@ -908,302 +881,6 @@ const retryWhileLocked = <A>(settlement: Effect.Effect<A, EffectOutbox.EffectOut
     Effect.retry(settlement, { schedule: lockRetrySchedule, while: isLockTimeout }),
   );
 
-class PluginTaskExecution extends Context.Service<
-  PluginTaskExecution,
-  {
-    readonly available: () => ReadonlyArray<EffectOutbox.PluginTaskEligibility>;
-    readonly awaitAvailable: Effect.Effect<void>;
-    readonly isCurrent: (effect: EffectOutbox.OrchestrationEffectV2) => boolean;
-    readonly execute: (
-      effect: EffectOutbox.OrchestrationEffectV2,
-      workerId: string,
-    ) => Effect.Effect<"settled", OrchestrationEffectExecutionError>;
-  }
->()("t3/orchestration-v2/EffectWorker/PluginTaskExecution") {}
-
-const layerWithoutPluginTasks = Layer.succeed(PluginTaskExecution, {
-  available: () => [],
-  awaitAvailable: Effect.never,
-  isCurrent: () => false,
-  execute: Effect.fn("PluginTaskExecution.execute")((effect) =>
-    Effect.fail(
-      new OrchestrationEffectExecutionError({
-        effectId: effect.id,
-        effectType: effect.request.type,
-        cause: "Plugin task execution is unavailable.",
-      }),
-    ),
-  ),
-});
-
-const layerPluginTaskExecution = Layer.effect(
-  PluginTaskExecution,
-  Effect.gen(function* () {
-    const registry = yield* TaskRegistry.TaskRegistry;
-    const commits = yield* DomainCommit.DomainCommit;
-    const outbox = yield* EffectOutbox.EffectOutboxV2;
-    const generationPort = Option.getOrUndefined(
-      yield* Effect.serviceOption(GenerationPort.GenerationPort),
-    );
-    const find = (effect: EffectOutbox.OrchestrationEffectV2) =>
-      effect.request.type !== "plugin.task" || effect.pluginTaskGeneration === undefined
-        ? undefined
-        : registry.get(effect.request, effect.pluginTaskGeneration);
-
-    return PluginTaskExecution.of({
-      available: registry.available,
-      awaitAvailable: registry.awaitAvailable,
-      isCurrent: (effect) => find(effect) !== undefined,
-      execute: Effect.fn("EffectWorker.executePluginTask")(
-        function* (effect, workerId) {
-          if (effect.request.type !== "plugin.task") {
-            return yield* new OrchestrationEffectExecutionError({
-              effectId: effect.id,
-              effectType: effect.request.type,
-            });
-          }
-          const request = effect.request;
-          const fence = { effectId: effect.id, workerId, attemptCount: effect.attemptCount };
-          const registered = find(effect);
-          if (registered === undefined) {
-            yield* outbox.deferFenced(fence);
-            return "settled" as const;
-          }
-          const claim: FeatureTaskClaim = Object.freeze({
-            taskId: effect.id,
-            commandId: effect.commandId,
-            workerId,
-            attempt: effect.attemptCount,
-            pluginId: request.pluginId,
-            domainId: request.domainId,
-            generation: registered.generation,
-            scope: Object.freeze({ ...request.scope }),
-            ...(request.task.sources === undefined
-              ? {}
-              : {
-                  sources: Object.freeze(
-                    request.task.sources.map((source) => Object.freeze({ ...source })),
-                  ),
-                }),
-          });
-          const execution = Effect.gen(function* () {
-            let closed = false;
-            const active = Effect.suspend(() =>
-              closed || !registered.isCurrent()
-                ? Effect.succeed(false)
-                : outbox.isClaimCurrent(fence).pipe(
-                    Effect.orElseSucceed(() => false),
-                    Effect.map((live) => live && !closed && registered.isCurrent()),
-                  ),
-            );
-            const preparation = yield* commits
-              .prepareTask(
-                claim,
-                request.workerCheckout === undefined
-                  ? undefined
-                  : { checkout: request.workerCheckout, active },
-              )
-              .pipe(
-                Effect.asSome,
-                Effect.catchTags({
-                  DomainError: (error) =>
-                    error.operation === "task-sources" && error.reason === "stale"
-                      ? outbox.cancelFenced(fence).pipe(Effect.as(Option.none()))
-                      : error.reason === "unavailable" || error.reason === "stale"
-                        ? outbox.deferFenced(fence).pipe(Effect.as(Option.none()))
-                        : Effect.fail(error),
-                }),
-              );
-            if (Option.isNone(preparation)) return "settled" as const;
-            if (!registered.isCurrent()) {
-              yield* outbox.deferFenced(fence);
-              return "settled" as const;
-            }
-            const payload = yield* registered.decodePayload(request.task.payload);
-            const generation =
-              generationPort === undefined
-                ? FeatureGeneration.of({
-                    capabilities: Effect.fn("FeatureGeneration.capabilities")(() =>
-                      Effect.fail(
-                        new FeatureGenerationError({ code: "unavailable", retryable: true }),
-                      ),
-                    ),
-                    generate: Effect.fn("FeatureGeneration.generate")(() =>
-                      Effect.fail(
-                        new FeatureGenerationError({ code: "unavailable", retryable: true }),
-                      ),
-                    ),
-                  })
-                : yield* generationPort.forTask({ claim, isCurrent: registered.isCurrent });
-            const original = preparation.value;
-            let settlement = original;
-            let used = false;
-            const beginThreadRevalidation = Effect.gen(function* () {
-              if (
-                used ||
-                closed ||
-                !registered.isCurrent() ||
-                original.snapshot.relations.length > 0
-              )
-                return false;
-              used = true;
-              const current = yield* commits.prepareTask(claim);
-              const { threadRevision } = current.commandScopeFence;
-              if (
-                closed ||
-                !registered.isCurrent() ||
-                current.snapshot.revision !== original.snapshot.revision ||
-                current.snapshot.stateVersion !== original.snapshot.stateVersion ||
-                current.coreRevisions.length !== 1 ||
-                current.coreRevisions[0]?.revision !== threadRevision ||
-                !Equal.equals(current.commandScopeFence, {
-                  ...original.commandScopeFence,
-                  threadRevision,
-                })
-              )
-                return false;
-              settlement = {
-                ...original,
-                commandScopeFence: current.commandScopeFence,
-                coreRevisions: current.coreRevisions,
-              };
-              return true;
-            }).pipe(Effect.orElseSucceed(() => false));
-            // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The remote task's unknown failure is wrapped at this executor boundary.
-            const plan = yield* Effect.suspend(() => registered.handler.run(payload)).pipe(
-              Effect.provideService(
-                FeatureServices,
-                registered.services ?? {
-                  resolve: () => Effect.fail(new FeatureServiceError({ reason: "undeclared" })),
-                },
-              ),
-              Effect.provideService(FeatureServiceInvocation, {
-                scope: Object.freeze({ type: "thread", ...claim.scope }),
-                principal: Object.freeze({ taskId: claim.taskId, commandId: claim.commandId }),
-                pluginId: claim.pluginId,
-                consumerPluginId: claim.pluginId,
-              }),
-              Effect.provideService(FeatureGeneration, generation),
-              Effect.provideService(
-                FeatureEvidence,
-                registered.evidence?.(claim.scope, active) ?? unavailableEvidence("undeclared"),
-              ),
-              Effect.provideService(
-                FeatureProjectStorage,
-                registered.projectStorage?.reader ?? unavailableProjectStorage.reader,
-              ),
-              Effect.provideService(
-                FeatureProjectStorageWriter,
-                registered.projectStorage?.writer ?? unavailableProjectStorage.writer,
-              ),
-              Effect.provideService(ProjectStorageTask, {
-                taskId: claim.taskId,
-                commandId: claim.commandId,
-                projectId: claim.scope.projectId,
-                isCurrent: Effect.suspend(() =>
-                  registered.isCurrent()
-                    ? outbox
-                        .isClaimCurrent(fence)
-                        .pipe(
-                          Effect.mapError(
-                            () => new FeatureProjectStorageError({ reason: "storage" }),
-                          ),
-                        )
-                    : Effect.succeed(false),
-                ),
-              }),
-              Effect.provideService(FeatureResources, {
-                run: Effect.fn("FeatureResources.runForTask")(function* (resourceId, input) {
-                  const resources = registered.domain.resources;
-                  if (resources === undefined) {
-                    return yield* new FeatureResourceError({ code: "unavailable" });
-                  }
-                  const current = outbox
-                    .isClaimCurrent(fence)
-                    .pipe(Effect.mapError(() => new FeatureResourceError({ code: "internal" })));
-                  if (!registered.isCurrent() || !(yield* current)) {
-                    return yield* new FeatureResourceError({ code: "stale" });
-                  }
-                  const result = yield* resources.run(resourceId, input);
-                  if (!registered.isCurrent() || !(yield* current)) {
-                    return yield* new FeatureResourceError({ code: "stale" });
-                  }
-                  return result;
-                }),
-              }),
-              Effect.mapError(
-                (cause) =>
-                  new OrchestrationEffectExecutionError({
-                    effectId: effect.id,
-                    effectType: effect.request.type,
-                    cause,
-                  }),
-              ),
-              Effect.provideService(
-                FeatureTaskContext,
-                Object.freeze({
-                  claim,
-                  snapshot: preparation.value.snapshot,
-                  logicalTime: preparation.value.logicalTime,
-                  allocatedIds: Object.freeze([...preparation.value.allocatedIds]),
-                  beginThreadRevalidation,
-                  ...(original.queryProjectWorker && {
-                    queryProjectWorker: original.queryProjectWorker,
-                  }),
-                }),
-              ),
-              Effect.ensuring(
-                Effect.sync(() => {
-                  closed = true;
-                }),
-              ),
-            );
-            if (settlement !== original && (plan.intents.length > 0 || plan.jobs.length > 0)) {
-              return yield* new OrchestrationEffectExecutionError({
-                effectId: effect.id,
-                effectType: effect.request.type,
-                cause:
-                  "A task that refreshed its thread evidence cannot request host actions or jobs.",
-              });
-            }
-            const completed = yield* commits.completeTask({ claim, plan, ...settlement }).pipe(
-              Effect.catchIf(
-                (error) => error.operation === "task-sources" && error.reason === "stale",
-                () => outbox.cancelFenced(fence).pipe(Effect.as(true)),
-              ),
-            );
-            if (!completed && (yield* outbox.isClaimCurrent(fence))) {
-              return yield* new OrchestrationEffectExecutionError({
-                effectId: effect.id,
-                effectType: effect.request.type,
-                cause: "The task admission changed before its outcome could commit.",
-              });
-            }
-            return "settled" as const;
-          }).pipe(Effect.scoped, Effect.timeout(request.policy.timeoutMs));
-          return yield* Effect.acquireUseRelease(
-            Effect.forkIn(execution, registered.domain.scope),
-            Fiber.join,
-            Fiber.interrupt,
-          );
-        },
-        (effect, task) =>
-          effect.pipe(
-            Effect.mapError((cause) =>
-              isOrchestrationEffectExecutionError(cause)
-                ? cause
-                : new OrchestrationEffectExecutionError({
-                    effectId: task.id,
-                    effectType: task.request.type,
-                    cause,
-                  }),
-            ),
-          ),
-      ),
-    });
-  }),
-);
-
 type ClaimFilter = Omit<Parameters<EffectOutbox.EffectOutboxV2Shape["claimNext"]>[0], "workerId">;
 
 export interface OrchestrationEffectWorkerV2Shape {
@@ -1237,14 +914,16 @@ const layerWorkerWithOptions = (
 ): Layer.Layer<
   OrchestrationEffectWorkerV2,
   never,
-  EffectOutbox.EffectOutboxV2 | OrchestrationEffectExecutorV2 | PluginTaskExecution
+  | EffectOutbox.EffectOutboxV2
+  | OrchestrationEffectExecutorV2
+  | PluginTaskExecution.PluginTaskExecution
 > =>
   Layer.effect(
     OrchestrationEffectWorkerV2,
     Effect.gen(function* () {
       const outbox = yield* EffectOutbox.EffectOutboxV2;
       const executor = yield* OrchestrationEffectExecutorV2;
-      const pluginTasks = yield* PluginTaskExecution;
+      const pluginTasks = yield* PluginTaskExecution.PluginTaskExecution;
       const workerId = options.workerId ?? `orchestration-v2:${process.pid}`;
       const maxAttempts = Math.max(1, options.maxAttempts ?? 5);
       const wasCancelled = (effectId: string) =>
@@ -1558,19 +1237,14 @@ const layerWorkerWithOptions = (
   );
 
 export const layerWithOptions = (options: OrchestrationEffectWorkerOptions = {}) =>
-  layerWorkerWithOptions(options).pipe(Layer.provide(layerWithoutPluginTasks));
+  layerWorkerWithOptions(options).pipe(Layer.provide(PluginTaskExecution.layerWithoutTasks));
 
 export const layerWithTasksAndOptions = (options: OrchestrationEffectWorkerOptions = {}) =>
-  layerWorkerWithOptions(options).pipe(Layer.provide(layerPluginTaskExecution));
+  layerWorkerWithOptions(options).pipe(Layer.provide(PluginTaskExecution.layer));
 
 export const layerWithFeaturesAndOptions = (options: OrchestrationEffectWorkerOptions = {}) =>
-  Layer.unwrap(
-    Effect.map(GenerationPort.GenerationPort, (port) =>
-      layerWithTasksAndOptions(options).pipe(
-        Layer.provide(Layer.succeed(GenerationPort.GenerationPort, port)),
-      ),
-    ),
-  );
+  layerWorkerWithOptions(options).pipe(Layer.provide(PluginTaskExecution.layerWithFeatures));
+
 export const layerWithFeatures = layerWithFeaturesAndOptions();
 export const layer = layerWithOptions();
 
