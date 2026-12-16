@@ -314,6 +314,8 @@ describe("command permissions", () => {
   );
 
   it.effect.each([
+    { method: WS_METHODS.pluginsList, scope: AuthEnvironmentMaintainScope },
+    { method: WS_METHODS.pluginsSetEnabled, scope: AuthEnvironmentMaintainScope },
     { method: WS_METHODS.serverReclaimDatabaseSpace, scope: AuthEnvironmentMaintainScope },
     { method: WS_METHODS.providerMcpSignInStart, scope: AuthProvidersManageScope },
   ])("requires the destination $scope grant for $method", ({ method, scope }) =>

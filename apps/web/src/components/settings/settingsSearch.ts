@@ -65,6 +65,7 @@ export interface SettingsSearchItem {
   readonly secretProvidersOnly?: boolean;
   /** Shown only where the Labs MCP gateway is on. */
   readonly mcpGatewayOnly?: boolean;
+  readonly pluginRegistryOnly?: boolean;
   readonly cloudOnly?: boolean;
   readonly environmentOnly?: boolean;
   readonly providerSettingsOnly?: boolean;
@@ -98,6 +99,7 @@ export interface SettingsSearchAvailability {
   readonly hasPrimaryEnvironment?: boolean;
   readonly hasSecretProvidersEnvironment?: boolean;
   readonly hasMcpGatewayEnvironment?: boolean;
+  readonly hasPluginRegistryEnvironment?: boolean;
 }
 
 export const SETTINGS_SECTION_LABELS: Readonly<Record<SettingsPath, string>> = {
@@ -283,6 +285,13 @@ const SETTINGS_SEARCH_ITEMS = [
         "any local files uncommitted changes edited tracked files ignored env build output cleanup",
       ),
     ],
+  },
+  {
+    id: "plugins",
+    title: msg("Plugins"),
+    to: "/settings/maintenance",
+    scope: "environment-defaults",
+    pluginRegistryOnly: true,
   },
   {
     id: "storage-delete-now",
@@ -1805,6 +1814,7 @@ export function filterAvailableSettingsSearchItems(
       (!item.agentFeedbackOnly || availability.hasAgentFeedbackEnvironment === true) &&
       (!item.textGeneratorsOnly || availability.hasTextGeneratorsEnvironment === true) &&
       (!item.secretProvidersOnly || availability.hasSecretProvidersEnvironment === true) &&
+      (!item.pluginRegistryOnly || availability.hasPluginRegistryEnvironment === true) &&
       (!item.mcpGatewayOnly || availability.hasMcpGatewayEnvironment === true),
   );
 }

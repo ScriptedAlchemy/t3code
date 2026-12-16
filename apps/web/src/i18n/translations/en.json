@@ -23084,5 +23084,25 @@
   "508d9feaeaa56f5a": "Composer preparation changed before dispatch. Review the draft and send again.",
   "fde8da6de897b3e0": "A composer extension could not prepare this message.",
   "f6b7991d8ed034de": ["Endpoint ", ["number"], " · Startup catalog (", ["count"], ")"],
-  "c9a9af377eff09bf": "Provider preparation"
+  "c9a9af377eff09bf": "Provider preparation",
+  "455c0b79378f28d7": "Couldn’t load plugins. Try again.",
+  "d155d80d46a267e4": "Couldn’t save this change. Refresh the list and try again.",
+  "1cb82dd45ad3c4df": "The plugin list changed. Refresh it before trying again.",
+  "43cbe9c2371c420d": "Will enable after restart",
+  "3a01cfb090c88ea3": "Will disable after restart",
+  "c4257b3f0ca27e64": "Failed to load",
+  "fd1132f9e62a99c3": "No plugins available.",
+  "339920d024c88257": "To apply changes, restart the server and reload T3 Code.",
+  "12b12254389ce08d": "View plugins",
+  "dbc2342fe53845d9": ["Install and enable ", ["name"], "?"],
+  "bf9061b9d2a6a51c": [
+    "Code from ",
+    ["source"],
+    " will run with T3 Code’s permissions on ",
+    ["environment"],
+    ". Only install plugins from publishers you trust."
+  ],
+  "68a779fdb03a676e": "Enabled by default",
+  "e66144d6693085a7": "Install and enable",
+  "60b330d6c0b5f65c": "Plugins"
 }

@@ -23390,5 +23390,25 @@
     ["count"],
     ")"
   ],
-  "c9a9af377eff09bf": "Preparación del proveedor"
+  "c9a9af377eff09bf": "Preparación del proveedor",
+  "455c0b79378f28d7": "No se pudieron cargar los complementos. Vuelve a intentarlo.",
+  "d155d80d46a267e4": "No se pudo guardar el cambio. Actualiza la lista y vuelve a intentarlo.",
+  "1cb82dd45ad3c4df": "La lista de complementos cambió. Actualízala antes de volver a intentarlo.",
+  "43cbe9c2371c420d": "Se activará al reiniciar",
+  "3a01cfb090c88ea3": "Se desactivará al reiniciar",
+  "c4257b3f0ca27e64": "Error al cargar",
+  "fd1132f9e62a99c3": "No hay complementos disponibles.",
+  "339920d024c88257": "Para aplicar los cambios, reinicia el servidor y vuelve a cargar T3 Code.",
+  "12b12254389ce08d": "Ver complementos",
+  "dbc2342fe53845d9": ["¿Instalar y activar ", ["name"], "?"],
+  "bf9061b9d2a6a51c": [
+    "El código de ",
+    ["source"],
+    " se ejecutará con los permisos de T3 Code en ",
+    ["environment"],
+    ". Instala solo complementos de editores de confianza."
+  ],
+  "68a779fdb03a676e": "Activado de forma predeterminada",
+  "e66144d6693085a7": "Instalar y activar",
+  "60b330d6c0b5f65c": "Complementos"
 }

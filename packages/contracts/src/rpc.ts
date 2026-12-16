@@ -538,6 +538,9 @@ import {
   PluginCommandError,
   PluginCommandInput,
   PluginCommandResult,
+  PluginRegistryError,
+  PluginRegistryList,
+  PluginSetEnabledInput,
   PluginSubscriptionError,
   PluginSubscriptionInput,
   PluginSubscriptionFrame,
@@ -557,6 +560,8 @@ export const WS_METHODS = {
   projectKnowledgeSearch: "projectKnowledge.search",
   projectKnowledgeReadSource: "projectKnowledge.readSource",
 
+  pluginsList: "plugins.list",
+  pluginsSetEnabled: "plugins.setEnabled",
   pluginsPreviewWatch: "plugins.preview.watch",
   pluginsPreviewClick: "plugins.preview.click",
   pluginsPreviewStop: "plugins.preview.stop",
@@ -2826,6 +2831,16 @@ export const WsRpcGroup = RpcGroup.make(
     error: Schema.Union([ProjectKnowledgeError, EnvironmentAuthorizationError]),
   }),
 
+  Rpc.make(WS_METHODS.pluginsList, {
+    payload: Schema.Struct({}),
+    success: PluginRegistryList,
+    error: Schema.Union([PluginRegistryError, EnvironmentAuthorizationError]),
+  }),
+  Rpc.make(WS_METHODS.pluginsSetEnabled, {
+    payload: PluginSetEnabledInput,
+    success: PluginRegistryList,
+    error: Schema.Union([PluginRegistryError, EnvironmentAuthorizationError]),
+  }),
   Rpc.make(WS_METHODS.pluginsPreviewWatch, {
     payload: PluginPreviewWatchInput,
     success: PluginPreviewSnapshot,

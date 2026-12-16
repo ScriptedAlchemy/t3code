@@ -25025,5 +25025,25 @@
     ["count"],
     ")"
   ],
-  "c9a9af377eff09bf": "Przygotowanie dostawcy"
+  "c9a9af377eff09bf": "Przygotowanie dostawcy",
+  "455c0b79378f28d7": "Nie udało się wczytać wtyczek. Spróbuj ponownie.",
+  "d155d80d46a267e4": "Nie udało się zapisać zmiany. Odśwież listę i spróbuj ponownie.",
+  "1cb82dd45ad3c4df": "Lista wtyczek uległa zmianie. Odśwież ją przed kolejną próbą.",
+  "43cbe9c2371c420d": "Włączy się po ponownym uruchomieniu",
+  "3a01cfb090c88ea3": "Wyłączy się po ponownym uruchomieniu",
+  "c4257b3f0ca27e64": "Nie udało się wczytać",
+  "fd1132f9e62a99c3": "Brak dostępnych wtyczek.",
+  "339920d024c88257": "Aby zastosować zmiany, uruchom ponownie serwer i odśwież T3 Code.",
+  "12b12254389ce08d": "Pokaż wtyczki",
+  "dbc2342fe53845d9": ["Zainstalować i włączyć wtyczkę ", ["name"], "?"],
+  "bf9061b9d2a6a51c": [
+    "Kod z ",
+    ["source"],
+    " będzie działać w środowisku ",
+    ["environment"],
+    " z uprawnieniami T3 Code. Instaluj tylko wtyczki od zaufanych wydawców."
+  ],
+  "68a779fdb03a676e": "Domyślnie włączona",
+  "e66144d6693085a7": "Zainstaluj i włącz",
+  "60b330d6c0b5f65c": "Wtyczki"
 }

@@ -23225,5 +23225,25 @@
   "508d9feaeaa56f5a": "Meddelandet förbereddes på ett annat sätt före sändning. Granska utkastet och skicka igen.",
   "fde8da6de897b3e0": "Ett tillägg i redigeraren kunde inte förbereda meddelandet.",
   "f6b7991d8ed034de": ["Slutpunkt ", ["number"], " · Katalog vid start (", ["count"], ")"],
-  "c9a9af377eff09bf": "Förberedelse av leverantör"
+  "c9a9af377eff09bf": "Förberedelse av leverantör",
+  "455c0b79378f28d7": "Det gick inte att läsa in tillägg. Försök igen.",
+  "d155d80d46a267e4": "Det gick inte att spara ändringen. Uppdatera listan och försök igen.",
+  "1cb82dd45ad3c4df": "Listan över tillägg har ändrats. Uppdatera den innan du försöker igen.",
+  "43cbe9c2371c420d": "Aktiveras efter omstart",
+  "3a01cfb090c88ea3": "Inaktiveras efter omstart",
+  "c4257b3f0ca27e64": "Inläsningen misslyckades",
+  "fd1132f9e62a99c3": "Inga tillägg tillgängliga.",
+  "339920d024c88257": "Starta om servern och läs in T3 Code på nytt för att tillämpa ändringarna.",
+  "12b12254389ce08d": "Visa tillägg",
+  "dbc2342fe53845d9": ["Installera och aktivera ", ["name"], "?"],
+  "bf9061b9d2a6a51c": [
+    "Kod från ",
+    ["source"],
+    " körs med samma behörigheter som T3 Code på ",
+    ["environment"],
+    ". Installera bara tillägg från utgivare du litar på."
+  ],
+  "68a779fdb03a676e": "Aktiverat som standard",
+  "e66144d6693085a7": "Installera och aktivera",
+  "60b330d6c0b5f65c": "Tillägg"
 }

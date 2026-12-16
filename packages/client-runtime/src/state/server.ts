@@ -1962,6 +1962,14 @@ export function createServerEnvironmentAtoms<R, E>(
 
   return {
     configValueAtom,
+    listPlugins: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:plugins:list",
+      tag: WS_METHODS.pluginsList,
+    }),
+    setPluginEnabled: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:plugins:set-enabled",
+      tag: WS_METHODS.pluginsSetEnabled,
+    }),
     runStorageCleanup: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:server:run-storage-cleanup",
       tag: WS_METHODS.serverRunStorageCleanup,

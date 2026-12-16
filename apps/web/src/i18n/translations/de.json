@@ -23455,5 +23455,25 @@
   "508d9feaeaa56f5a": "Die Nachricht wurde vor dem Senden geändert. Prüfe den Entwurf und sende ihn erneut.",
   "fde8da6de897b3e0": "Eine Editor-Erweiterung konnte diese Nachricht nicht vorbereiten.",
   "f6b7991d8ed034de": ["Endpunkt ", ["number"], " · Startkatalog (", ["count"], ")"],
-  "c9a9af377eff09bf": "Anbietervorbereitung"
+  "c9a9af377eff09bf": "Anbietervorbereitung",
+  "455c0b79378f28d7": "Plugins konnten nicht geladen werden. Versuche es erneut.",
+  "d155d80d46a267e4": "Die Änderung konnte nicht gespeichert werden. Aktualisiere die Liste und versuche es erneut.",
+  "1cb82dd45ad3c4df": "Die Plugin-Liste hat sich geändert. Aktualisiere sie und versuche es erneut.",
+  "43cbe9c2371c420d": "Nach Neustart aktiviert",
+  "3a01cfb090c88ea3": "Nach Neustart deaktiviert",
+  "c4257b3f0ca27e64": "Laden fehlgeschlagen",
+  "fd1132f9e62a99c3": "Keine Plugins verfügbar.",
+  "339920d024c88257": "Starte den Server neu und lade T3 Code neu, um die Änderungen anzuwenden.",
+  "12b12254389ce08d": "Plugins anzeigen",
+  "dbc2342fe53845d9": [["name"], " installieren und aktivieren?"],
+  "bf9061b9d2a6a51c": [
+    "Code von ",
+    ["source"],
+    " wird auf ",
+    ["environment"],
+    " mit den Berechtigungen von T3 Code ausgeführt. Installiere nur Plugins von Anbietern, denen du vertraust."
+  ],
+  "68a779fdb03a676e": "Standardmäßig aktiviert",
+  "e66144d6693085a7": "Installieren und aktivieren",
+  "60b330d6c0b5f65c": "Plugins"
 }

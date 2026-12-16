@@ -23392,5 +23392,25 @@
   "508d9feaeaa56f5a": "A preparação da mensagem mudou antes do envio. Revise o rascunho e envie novamente.",
   "fde8da6de897b3e0": "Uma extensão do editor não conseguiu preparar esta mensagem.",
   "f6b7991d8ed034de": ["Endpoint ", ["number"], " · Catálogo ao iniciar (", ["count"], ")"],
-  "c9a9af377eff09bf": "Preparação do provedor"
+  "c9a9af377eff09bf": "Preparação do provedor",
+  "455c0b79378f28d7": "Não foi possível carregar os plugins. Tente novamente.",
+  "d155d80d46a267e4": "Não foi possível salvar a alteração. Atualize a lista e tente novamente.",
+  "1cb82dd45ad3c4df": "A lista de plugins mudou. Atualize-a antes de tentar novamente.",
+  "43cbe9c2371c420d": "Será ativado ao reiniciar",
+  "3a01cfb090c88ea3": "Será desativado ao reiniciar",
+  "c4257b3f0ca27e64": "Falha ao carregar",
+  "fd1132f9e62a99c3": "Nenhum plugin disponível.",
+  "339920d024c88257": "Para aplicar as alterações, reinicie o servidor e recarregue o T3 Code.",
+  "12b12254389ce08d": "Ver plugins",
+  "dbc2342fe53845d9": ["Instalar e ativar ", ["name"], "?"],
+  "bf9061b9d2a6a51c": [
+    "O código de ",
+    ["source"],
+    " será executado com as permissões do T3 Code em ",
+    ["environment"],
+    ". Instale apenas plugins de fornecedores em quem você confia."
+  ],
+  "68a779fdb03a676e": "Ativado por padrão",
+  "e66144d6693085a7": "Instalar e ativar",
+  "60b330d6c0b5f65c": "Plugins"
 }

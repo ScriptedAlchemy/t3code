@@ -23497,5 +23497,25 @@
     ["count"],
     ")"
   ],
-  "c9a9af377eff09bf": "Préparation du fournisseur"
+  "c9a9af377eff09bf": "Préparation du fournisseur",
+  "455c0b79378f28d7": "Impossible de charger les extensions. Réessayez.",
+  "d155d80d46a267e4": "Impossible d’enregistrer cette modification. Actualisez la liste et réessayez.",
+  "1cb82dd45ad3c4df": "La liste des extensions a changé. Actualisez-la avant de réessayer.",
+  "43cbe9c2371c420d": "Activation au redémarrage",
+  "3a01cfb090c88ea3": "Désactivation au redémarrage",
+  "c4257b3f0ca27e64": "Échec du chargement",
+  "fd1132f9e62a99c3": "Aucune extension disponible.",
+  "339920d024c88257": "Pour appliquer les modifications, redémarrez le serveur et rechargez T3 Code.",
+  "12b12254389ce08d": "Voir les extensions",
+  "dbc2342fe53845d9": ["Installer et activer ", ["name"], " ?"],
+  "bf9061b9d2a6a51c": [
+    "Le code de ",
+    ["source"],
+    " s’exécutera avec les autorisations de T3 Code sur ",
+    ["environment"],
+    ". N’installez que des extensions d’éditeurs de confiance."
+  ],
+  "68a779fdb03a676e": "Activée par défaut",
+  "e66144d6693085a7": "Installer et activer",
+  "60b330d6c0b5f65c": "Extensions"
 }

@@ -4,9 +4,18 @@ import * as Schema from "effect/Schema";
 
 import { AssetCreateUrlResult, AttachmentCreateUploadUrlResult } from "./assets.ts";
 import { ORCHESTRATION_V2_WS_METHODS } from "./orchestrationV2.ts";
+import { PluginRegistryItem } from "./plugins.ts";
 import { WS_METHODS, WsRpcGroup } from "./rpc.ts";
 
 describe("WebSocket RPC contracts", () => {
+  it("accepts only a hostname as the plugin source shown for installation consent", () => {
+    const source = Schema.is(PluginRegistryItem.fields.source);
+    expect(source("plugins.example.org")).toBe(true);
+    expect(source("https://plugins.example.org/releases")).toBe(false);
+    expect(source("plugins.example.org@other.example.org")).toBe(false);
+    expect(source("plugins.example.org:443")).toBe(false);
+  });
+
   it("only accepts asset and upload URLs on their own server routes", () => {
     const decodeAsset = Schema.decodeUnknownExit(AssetCreateUrlResult);
     const decodeUpload = Schema.decodeUnknownExit(AttachmentCreateUploadUrlResult);

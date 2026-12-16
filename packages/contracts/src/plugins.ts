@@ -267,3 +267,47 @@ export const ServerFeaturePlugin = Schema.Struct({
   threadKinds: Schema.optionalKey(Schema.Array(ThreadKindDeclaration)),
 });
 export type ServerFeaturePlugin = typeof ServerFeaturePlugin.Type;
+
+export const PluginSetEnabledInput = Schema.Struct({
+  pluginId: Identifier,
+  releaseId: Identifier,
+  enabled: Schema.Boolean,
+});
+export type PluginSetEnabledInput = typeof PluginSetEnabledInput.Type;
+
+export const PluginRegistryItem = Schema.Struct({
+  pluginId: Identifier,
+  releaseId: Identifier,
+  name: Schema.String,
+  description: Schema.String,
+  source: Schema.String.check(
+    Schema.makeFilter((source) => {
+      try {
+        return new URL(`https://${source}`).hostname === source.toLowerCase();
+      } catch {
+        return false;
+      }
+    }),
+  ),
+  enabledByDefault: Schema.Boolean,
+  status: Schema.Literals([
+    "disabled",
+    "pending-enable",
+    "pending-disable",
+    "active",
+    "unavailable",
+  ]),
+});
+export type PluginRegistryItem = typeof PluginRegistryItem.Type;
+
+export const PluginRegistryList = Schema.Struct({
+  plugins: Schema.Array(PluginRegistryItem),
+});
+export type PluginRegistryList = typeof PluginRegistryList.Type;
+
+export class PluginRegistryError extends Schema.TaggedError<
+  PluginRegistryError,
+  { readonly brand: unique symbol }
+>()("PluginRegistryError", {
+  reason: Schema.Literals(["unavailable", "invalid", "unsupported", "conflict"]),
+}) {}
