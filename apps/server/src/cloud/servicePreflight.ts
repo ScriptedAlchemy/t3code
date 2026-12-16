@@ -7,10 +7,8 @@ import {
   BUILD_MIGRATION_HEAD,
   recordedStartupMigrations,
 } from "../persistence/databaseMigrationHead.ts";
-import {
-  isLegacyFederationHistory,
-  migrationAdmissionProblems,
-} from "../persistence/Migrations.ts";
+import { isLegacyFederationHistory } from "../persistence/MigrationHistory.ts";
+import { migrationAdmissionProblems } from "../persistence/Migrations.ts";
 import type * as ProcessRunner from "../processRunner.ts";
 import {
   pinnedRuntimeCommand,

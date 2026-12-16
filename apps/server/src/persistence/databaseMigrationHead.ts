@@ -6,10 +6,9 @@ import * as NodeSqlite from "node:sqlite";
 import {
   incompatibleSchema,
   isLegacyFederationHistory,
-  migrationAdmissionProblems,
-  migrationManifest,
   type MigrationHistory,
-} from "./Migrations.ts";
+} from "./MigrationHistory.ts";
+import { migrationAdmissionProblems, migrationManifest } from "./Migrations.ts";
 
 export const BUILD_MIGRATION_HEAD = Math.max(...migrationManifest.map(([id]) => id));
 

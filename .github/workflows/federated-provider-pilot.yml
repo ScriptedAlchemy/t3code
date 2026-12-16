@@ -53,6 +53,7 @@ on:
       - apps/server/src/persistence/Migrations.ts
       - apps/server/src/persistence/FederationMigrations/**
       - apps/server/src/persistence/FederationMigrations.ts
+      - apps/server/src/persistence/MigrationHistory.ts
       - apps/server/src/persistence/Migrations/134_RefreshLinkLabelSearchText*
       - apps/server/src/textGeneration/**
       - apps/server/src/persistence/OrchestrationEventStore.ts
