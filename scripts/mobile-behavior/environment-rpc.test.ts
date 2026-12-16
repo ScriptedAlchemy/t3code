@@ -14,7 +14,7 @@ import { Rpc, RpcClient, RpcGroup, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 import { TestClock } from "effect/testing";
 
-import { makeEnvironmentRpcSocket } from "./environment-rpc.ts";
+import { environmentRpcProtocol, makeEnvironmentRpcSocket } from "./environment-rpc.ts";
 
 const origin = "http://127.0.0.1:5733";
 const bearer = "owned-fixture-session";
@@ -27,7 +27,7 @@ const fixture = Effect.fn("environmentRpc.fixture")(function* () {
   const connected = yield* Queue.unbounded<void>();
   const disconnected = yield* Queue.unbounded<void>();
   const requests = yield* Queue.unbounded<string>();
-  const state = { validSession: true, answer: true };
+  const state = { validSession: true, answer: true, respond: () => {}, silent: false };
   const received: string[] = [];
   const tickets = new Map<string, number>();
   const http = HttpClient.make((request) => {
@@ -83,12 +83,13 @@ const fixture = Effect.fn("environmentRpc.fixture")(function* () {
           payload?: { value: string };
         };
         if (request._tag === "Ping") {
+          if (state.silent) return;
           emit("message", { data: JSON.stringify({ _tag: "Pong" }) });
         } else if (request._tag === "Request") {
           const value = request.payload!.value;
           received.push(value);
           Queue.offerUnsafe(requests, value);
-          if (state.answer)
+          state.respond = () =>
             emit("message", {
               data: JSON.stringify({
                 _tag: "Exit",
@@ -96,6 +97,7 @@ const fixture = Effect.fn("environmentRpc.fixture")(function* () {
                 exit: { _tag: "Success", value },
               }),
             });
+          if (state.answer) state.respond();
         }
       },
     };
@@ -125,7 +127,7 @@ const fixture = Effect.fn("environmentRpc.fixture")(function* () {
     Effect.provideService(Socket.WebSocketConstructor, constructor),
   );
   const context = yield* Layer.build(
-    RpcClient.layerProtocolSocket({ pingInterval: "1 hour" }).pipe(
+    environmentRpcProtocol.pipe(
       Layer.provide(Layer.succeed(Socket.Socket, socket)),
       Layer.provide(RpcSerialization.layerJson),
       Layer.provide(
@@ -211,6 +213,43 @@ it.effect("does not bypass session revocation when the socket reconnects", () =>
       expect(error._tag).toBe("RpcClientError");
       expect(error.message).not.toContain(bearer);
       expect(peer.received).toEqual(["authorized"]);
+    }),
+  ),
+);
+
+it.effect("accepts one seed reply after 12s of server silence", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const peer = yield* fixture();
+      peer.state.answer = false;
+      peer.state.silent = true;
+      const pending = yield* peer.client
+        .mutate({ value: "seed" })
+        .pipe(Effect.forkScoped({ startImmediately: true }));
+      expect(yield* Queue.take(peer.requests)).toBe("seed");
+      yield* TestClock.adjust("12 seconds");
+      peer.state.silent = false;
+      peer.state.respond();
+      expect(yield* Fiber.join(pending)).toBe("seed");
+      expect(peer.received).toEqual(["seed"]);
+    }),
+  ),
+);
+
+it.effect("reports prolonged silence without a duplicate write", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const peer = yield* fixture();
+      peer.state.answer = false;
+      peer.state.silent = true;
+      const pending = yield* peer.client
+        .mutate({ value: "seed" })
+        .pipe(Effect.flip, Effect.forkScoped({ startImmediately: true }));
+      expect(yield* Queue.take(peer.requests)).toBe("seed");
+      yield* TestClock.adjust("20 seconds");
+      const error = yield* Fiber.join(pending);
+      expect(error.reason._tag).toBe("SocketReadError");
+      expect(peer.received).toEqual(["seed"]);
     }),
   ),
 );

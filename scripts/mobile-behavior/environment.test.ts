@@ -97,6 +97,10 @@ it.layer(NodeServices.layer)("server readiness", (it) => {
           );
           expect(ready).toBe(false);
           yield* state.publish();
+          // macOS can coalesce the rename. Exercise the listener while the fallback clock is frozen.
+          const watcher = vi.mocked(NodeFS.watch).mock.results.at(-1);
+          if (watcher?.type !== "return") throw new Error("Expected a server readiness watcher.");
+          watcher.value.emit("change", "rename", "server-runtime.json");
           yield* Fiber.join(waiting);
           expect(ready).toBe(true);
         }),
