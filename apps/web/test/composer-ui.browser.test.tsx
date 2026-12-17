@@ -156,10 +156,19 @@ function installAnnotationPicker(threadId: ThreadId, annotation: PreviewAnnotati
   >;
   const previous = Object.getOwnPropertyDescriptors(bridge);
   Object.assign(bridge, picker);
-  vi.stubGlobal("desktopBridge", { preview: bridge, onMenuAction: () => () => {} });
+  vi.stubGlobal("desktopBridge", {
+    preview: bridge,
+    onMenuAction: () => () => {},
+    getLocalEnvironmentBootstraps: () => [],
+    getLocalEnvironmentEnabled: () => true,
+    getWindowZoomFactor: () => 1,
+  });
   return {
     async send() {
       await act(() => useRightPanelStore.getState().openBrowser(ref, tabId));
+      await expect
+        .element(page.getByRole("button", { name: "Add panel surface", exact: true }))
+        .toBeVisible();
       await page.getByRole("button", { name: "Annotate preview", exact: true }).click();
     },
     [Symbol.dispose]() {

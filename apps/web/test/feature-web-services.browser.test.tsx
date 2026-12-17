@@ -203,6 +203,23 @@ function ScopedViews({
   );
 }
 
+// The shared connection reads the feature catalog once, when its first session opens.
+function installViewEnvironment(
+  thread: ReturnType<typeof threadWithHistory>,
+  release: ReturnType<typeof webServiceViewsRelease>,
+) {
+  return installFakeEnvironment([thread], {
+    featurePlugins: [
+      {
+        ...webServiceViewsIdentity,
+        available: true,
+        generation: "view-generation",
+        operations: release.operations,
+      },
+    ],
+  });
+}
+
 it("invokes a thread service from workspace and attachment previews owned by that thread", async () => {
   resetEvents();
   createTestFederationHost();
@@ -216,7 +233,7 @@ it("invokes a thread service from workspace and attachment previews owned by tha
   });
   using _plugins = { [Symbol.dispose]: () => installed.dispose() };
   const thread = threadWithHistory("file-service-owner", 1);
-  using _environment = installFakeEnvironment([thread]);
+  using _environment = installViewEnvironment(thread, release);
   using _file = answerRpc(WS_METHODS.projectsReadFile, (_input) =>
     Effect.succeed({
       relativePath: "workspace.txt",
@@ -273,16 +290,7 @@ it("gives emitted views and pages scoped clients, leases shared services, and re
   });
   using _plugins = { [Symbol.dispose]: () => installed.dispose() };
   const thread = threadWithHistory("web-service-view", 1);
-  using _environment = installFakeEnvironment([thread], {
-    featurePlugins: [
-      {
-        ...webServiceViewsIdentity,
-        available: true,
-        generation: "view-generation",
-        operations: release.operations,
-      },
-    ],
-  });
+  using _environment = installViewEnvironment(thread, release);
   const requests: PluginOperationInput[] = [];
   using _queries = answerRpc(WS_METHODS.pluginsInvoke, (input: PluginOperationInput) => {
     requests.push(input);
