@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- The fixture serves partial HTTP responses and computes SHA-256 pins independently of the installer.
+// oxlint-disable effecttsgo/node-builtin-import -- The fixture serves partial HTTP responses and computes SHA-256 pins independently of the installer.
 import * as NodeHttp from "node:http";
 import * as NodeCrypto from "node:crypto";
 
