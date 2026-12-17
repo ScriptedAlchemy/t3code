@@ -35,6 +35,7 @@ import * as ToolFailures from "../mcp/ToolFailures.ts";
 import { CodexProviderCapabilities } from "../orchestration-v2/Adapters/CodexAdapterSupport.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
 import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as Threads from "../orchestration-v2/ThreadManagementService.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
@@ -291,6 +292,7 @@ const withHarness = <A, E>(
       ),
     ).pipe(Layer.provide(layerCore));
     const layerProjects = RuntimeLayer.layerProjectService.pipe(
+      Layer.provide(ServerEnvironment.layerIdentity),
       Layer.provideMerge(ProjectEnrichmentService.layer),
       Layer.provideMerge(
         Layer.succeed(WorkspacePaths.WorkspacePaths, {

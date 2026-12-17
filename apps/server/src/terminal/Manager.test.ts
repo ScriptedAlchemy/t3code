@@ -50,6 +50,7 @@ import { expect } from "vite-plus/test";
 import * as ServerConfig from "../config.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
 import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as RuntimeLayer from "../orchestration-v2/runtimeLayer.ts";
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
 import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
@@ -343,6 +344,7 @@ const layerProjectMetadata = ProjectEnrichmentService.layer.pipe(
 );
 
 const layerProjectServices = RuntimeLayer.layerProjectService.pipe(
+  Layer.provide(ServerEnvironment.layerIdentity),
   Layer.provide(layerProjectMetadata),
   Layer.provideMerge(ProjectStore.layer),
   Layer.provideMerge(ProjectionStore.layer),
@@ -583,7 +585,10 @@ it.layer(
         );
         const layerRestore = layerThreadWorktreeRestore.pipe(
           Layer.provideMerge(
-            RuntimeLayer.layerProjectService.pipe(Layer.provide(layerProjectMetadata)),
+            RuntimeLayer.layerProjectService.pipe(
+              Layer.provide(ServerEnvironment.layerIdentity),
+              Layer.provide(layerProjectMetadata),
+            ),
           ),
           Layer.provideMerge(
             TaskFolders.layer.pipe(
