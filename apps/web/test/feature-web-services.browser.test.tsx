@@ -18,7 +18,7 @@ import {
   webServiceViewsRelease,
   type WebServiceEvent,
 } from "@t3tools/plugin-thread-context/web-service-metadata";
-import { expect, it } from "vite-plus/test";
+import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 
 import { AppRoot } from "~/AppRoot";

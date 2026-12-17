@@ -40,7 +40,7 @@ export default defineConfig(() => {
         "test/composer-ui.browser.test.tsx",
         "test/secret-provider-dialog.browser.test.tsx",
       ],
-      setupFiles: ["./test/browserSetup.ts"],
+      setupFiles: ["./test/browserSetup.ts", "./test/browser-ui.setup.ts"],
       hookTimeout: 15_000,
       testTimeout: 15_000,
       browser: {

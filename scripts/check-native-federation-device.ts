@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// @effect-diagnostics nodeBuiltinImport:off globalJsonInEffect:off globalTimersInEffect:off - Owns native subprocesses; timers bound child termination, never delay an assertion.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-json-in-effect, effecttsgo/global-timers -- Owns native subprocesses; timers bound child termination, never delay an assertion.
 /**
  * Runs actual T3 mobile acceptance on an explicitly supplied disposable device with a preinstalled
  * unsigned dev client. Measured actions use native touches or public OS links; additional probe

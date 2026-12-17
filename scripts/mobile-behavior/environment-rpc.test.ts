@@ -1,4 +1,4 @@
-// @effect-diagnostics globalJsonInEffect:off -- The controlled WebSocket peer exchanges actual JSON RPC frames.
+// oxlint-disable effecttsgo/global-json-in-effect -- The controlled WebSocket peer exchanges actual JSON RPC frames.
 import { ORCHESTRATION_PROTOCOL_VERSION } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 import * as Clock from "effect/Clock";
