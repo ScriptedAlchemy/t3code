@@ -203,7 +203,7 @@ const make = Effect.gen(function* () {
         );
     }).pipe(
       Scope.provide(parent),
-      Effect.onExit((exit) => (Exit.isFailure(exit) ? Scope.close(parent, exit) : Effect.void)),
+      Effect.onError((cause) => Scope.close(parent, Exit.failCause(cause))),
     );
     if (!isLive()) return yield* new ProjectWorkersError({ reason: "unavailable" });
     const workerScope = yield* Scope.fork(parent, "parallel");
