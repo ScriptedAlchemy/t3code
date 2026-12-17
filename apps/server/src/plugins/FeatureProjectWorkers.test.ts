@@ -744,6 +744,384 @@ describe("project worker lifetimes", () => {
     }).pipe(Effect.provide(Layer.provideMerge(VcsProcess.layer, platform)), Effect.scoped),
   );
 
+  it.live("reads a listed repository without a thread until its checkout is replaced", () =>
+    Effect.gen(function* () {
+      let hold:
+        | { readonly paused: Deferred.Deferred<void>; readonly resume: Deferred.Deferred<void> }
+        | undefined;
+      let replies = 0;
+      const fixture = yield* harness({
+        onWorkerOutput: () =>
+          Effect.gen(function* () {
+            replies++;
+            if (hold === undefined) return;
+            yield* Deferred.succeed(hold.paused, undefined);
+            yield* Deferred.await(hold.resume);
+          }),
+      });
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const digest = yield* Digest.Digest;
+      const vcs = yield* VcsProcess.VcsProcess;
+      const git = (cwd: string, ...args: string[]) =>
+        vcs.run({
+          operation: "ProjectWorkers.test.git",
+          command: "git",
+          cwd,
+          args: ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.invalid", ...args],
+        });
+      const folder = (name: string) => ({ path: path.join(fixture.root, name), name });
+      const repository = Effect.fn("ProjectWorkers.test.repository")(function* (name: string) {
+        yield* fs.makeDirectory(folder(name).path);
+        yield* git(folder(name).path, "init", "-q", "--template=");
+        return { folder: folder(name), root: yield* fs.realPath(folder(name).path) };
+      });
+      const first = yield* repository("first");
+      const second = yield* repository("second");
+      const third = yield* repository("third");
+      const fourth = yield* repository("fourth");
+      yield* git(third.folder.path, "commit", "-q", "--allow-empty", "-m", "initial");
+      for (const name of ["plain", "other-plain", "pending"])
+        yield* fs.makeDirectory(folder(name).path);
+      const link = folder("link");
+      yield* fs.symlink(third.root, link.path);
+      yield* Effect.gen(function* () {
+        yield* create(projectA, folder("plain").path, [
+          first.folder,
+          second.folder,
+          folder("pending"),
+        ]);
+        yield* create(projectB, folder("other-plain").path, [
+          second.folder,
+          link,
+          { ...third.folder, name: third.root },
+        ]);
+      }).pipe(Effect.provide(fixture.infrastructure));
+      const script = new TextEncoder().encode(`
+        import { readFileSync } from "node:fs";
+        import { createInterface } from "node:readline";
+        let launched = false;
+        for await (const line of createInterface({ input: process.stdin })) {
+          if (!launched) { launched = true; continue; }
+          const { id, ...value } = JSON.parse(line);
+          try { value.marker = readFileSync(value.repositoryRoot + "/marker", "utf8"); } catch {}
+          process.stdout.write(JSON.stringify({ id, value }) + "\\n");
+        }
+      `);
+      const directory = path.join(
+        fixture.root,
+        featureResourceDirectory(identity.pluginId, identity.releaseId),
+      );
+      yield* fs.makeDirectory(directory, { recursive: true });
+      yield* fs.writeFile(path.join(directory, "read.mjs"), script, { mode: 0o444 });
+      const worker = {
+        localId: "index",
+        version: 1,
+        resources: [
+          {
+            localId: "read",
+            kind: "node-worker",
+            protocol: "query-v1",
+            path: "read.mjs",
+            sha256: Hex.encode(yield* digest.digest(Digest.sha256, script)),
+            size: script.length,
+            platforms: ["linux", "darwin", "win32"],
+            architectures: ["x64", "arm64"],
+            maxFrameBytes: 4096,
+            maxInputBytes: 4096,
+          },
+        ],
+      } satisfies FeatureProjectWorkerImplementation["declaration"];
+      const operation = defineFeatureOperation({
+        localId: "read-repository",
+        version: "1",
+        scope: "project",
+        access: "read",
+        input: Schema.Struct({
+          list: Schema.optionalKey(Schema.Boolean),
+          repositoryId: Schema.optionalKey(Schema.NullOr(Schema.String)),
+        }),
+        output: PluginOperationJson,
+        error: Schema.Never,
+      });
+      const release: FeaturePluginRelease = {
+        ...identity,
+        format: 29,
+        effectVersion: effectPackageJson.version,
+        reactVersion: "19.2.4",
+        operations: [operation],
+        contributions: [],
+        artifacts: {
+          node: { entry: "https://example.invalid/mf-manifest.json", expose: "./feature" },
+        },
+        projectWorkers: [worker],
+      };
+      const started = yield* Queue.unbounded<FeatureProjectWorker["Service"]>();
+      const layer = FeatureRuntime.layerFromSelectionWithDomains(
+        { format: 1, plugins: [{ enabled: true, release }] },
+        async () => ({
+          featurePlugin: {
+            ...identity,
+            target: "node",
+            activate: Effect.succeed([
+              implementFeatureOperation(operation, (input) =>
+                Effect.gen(function* () {
+                  const host = yield* FeatureServiceInvocation;
+                  if (input.list)
+                    return host.readProjectRepositories
+                      ? yield* host.readProjectRepositories
+                      : { refused: "no-listing" };
+                  if (!("repositoryId" in input))
+                    return host.queryProjectRoot
+                      ? yield* host.queryProjectRoot("index", "read", { probe: true })
+                      : { refused: "no-root-read" };
+                  if (!host.queryProjectRepository) return { refused: "no-repository-read" };
+                  return yield* host.queryProjectRepository(
+                    "index",
+                    "read",
+                    { probe: true },
+                    input.repositoryId as string,
+                  );
+                }).pipe(
+                  Effect.catchTags({
+                    FeatureServiceError: ({ reason }) => Effect.succeed({ refused: reason }),
+                  }),
+                ),
+              ),
+            ]),
+            projectWorkers: [
+              {
+                declaration: worker,
+                run: FeatureProjectWorker.pipe(
+                  Effect.tap((context) => Queue.offer(started, context)),
+                  Effect.andThen(Effect.never),
+                ),
+              },
+            ],
+          },
+        }),
+      ).pipe(
+        Layer.provide(
+          Layer.mergeAll(
+            DomainRegistry.layer,
+            TaskRegistry.layer,
+            DomainStore.layer,
+            FeatureStateStore.layer,
+          ),
+        ),
+        Layer.provide(Layer.succeedContext(fixture.hostContext)),
+        Layer.provide(Layer.succeedContext(fixture.infrastructure)),
+        Layer.provide(
+          Layer.succeed(ServerEnvironment.ServerEnvironmentIdentity, {
+            getEnvironmentId: Effect.succeed(environmentId),
+          }),
+        ),
+      );
+      const runtime = Context.get(yield* Layer.build(layer), FeatureRuntime.FeatureRuntime);
+      expect(runtime.catalog[0]?.available).toBe(true);
+      const full = {
+        sessionId: "full",
+        scopes: [AuthOrchestrationReadScope, AuthFilesystemReadScope],
+      };
+      const readOnly = { sessionId: "read-only", scopes: [AuthOrchestrationReadScope] };
+      const invoke = (projectId: ProjectId, input: typeof operation.input.Type, principal = full) =>
+        runtime
+          .invoke(
+            {
+              pluginId: identity.pluginId,
+              releaseId: identity.releaseId,
+              generation: runtime.catalog[0]?.generation ?? "unavailable",
+              operationId: operation.localId,
+              operationVersion: operation.version,
+              requestId: "project-repository",
+              scope: { type: "project", environmentId, projectId },
+              input,
+            },
+            principal,
+          )
+          .pipe(Effect.map(({ value }) => value));
+      const read = (projectId: ProjectId, repositoryId: string | null = null, principal = full) =>
+        invoke(projectId, { repositoryId }, principal);
+      const list = Effect.fn("ProjectWorkers.test.list")(function* (projectId: ProjectId) {
+        const listing = (yield* invoke(projectId, { list: true })) as ReadonlyArray<{
+          readonly id: string;
+          readonly name: string;
+        }>;
+        for (const row of listing)
+          expect(row).toEqual({
+            id: expect.stringMatching(/^[a-f0-9]{64}\.[a-f0-9]{64}$/),
+            name: expect.any(String),
+          });
+        expect(JSON.stringify(listing)).not.toContain(fixture.root);
+        return Object.fromEntries(listing.map(({ id, name }) => [name, id]));
+      });
+      const unselected = { input: { probe: true }, worktreePath: null };
+      const selected = (root: string, marker?: string) => ({
+        ...unselected,
+        repositoryRoot: root,
+        ...(marker === undefined ? {} : { marker }),
+      });
+      const refused = { refused: "unavailable" };
+      const late = Effect.fn("ProjectWorkers.test.late")(function* <E, R>(
+        projectId: ProjectId,
+        repositoryId: string | undefined,
+        change: Effect.Effect<unknown, E, R>,
+      ) {
+        const paused = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        hold = { paused, resume };
+        const pending = yield* read(projectId, repositoryId).pipe(Effect.forkScoped);
+        yield* Deferred.await(paused);
+        yield* change;
+        hold = undefined;
+        yield* Deferred.succeed(resume, undefined);
+        return yield* Fiber.join(pending);
+      });
+      const silent = Effect.fn("ProjectWorkers.test.silent")(function* <A, E, R>(
+        attempt: Effect.Effect<A, E, R>,
+      ) {
+        const before = replies;
+        const result = yield* attempt;
+        expect(replies).toBe(before);
+        return result;
+      });
+
+      const workers = yield* Effect.all([Queue.take(started), Queue.take(started)]);
+      const catalog = workers.find(({ project }) => project.projectId === projectA)!.project
+        .repositories;
+      expect(catalog.map(({ name }) => name)).toEqual(["first", "second"]);
+      const listedA = yield* list(projectA);
+      const listedB = yield* list(projectB);
+      expect(Object.keys(listedA)).toEqual(["first", "second"]);
+      expect(Object.keys(listedB)).toEqual(["second", "link"]);
+      expect(listedA.second).not.toBe(listedB.second);
+
+      expect(yield* invoke(projectA, {})).toEqual(unselected);
+      expect(yield* read(projectA, listedA.second)).toEqual(selected(second.root));
+      expect(yield* read(projectA, listedA.first)).toEqual(selected(first.root));
+      expect(yield* read(projectB, listedB.second)).toEqual(selected(second.root));
+      expect(yield* read(projectB, listedB.link)).toEqual(selected(third.root));
+      const threadId = ThreadId.make("shared-checkout");
+      yield* createThread(projectA, threadId, null).pipe(Effect.provide(fixture.infrastructure));
+      const threadRepositories = yield* Context.get(
+        fixture.hostContext,
+        EvidenceHost.FeatureEvidenceHost,
+      ).repositories({
+        scope: { environmentId, projectId: projectA, threadId },
+        threadCheckoutOnly: false,
+      });
+      const threadRepository = threadRepositories.find(({ root }) => root === second.root)!;
+      expect(threadRepository.id).not.toBe(listedA.second);
+      for (const repositoryId of [
+        threadRepository.id,
+        catalog[1]!.id,
+        listedB.second,
+        second.root,
+        "",
+        null,
+      ])
+        expect(yield* silent(read(projectA, repositoryId))).toEqual(refused);
+      expect(yield* silent(invoke(projectA, { list: true }, readOnly))).toEqual({
+        refused: "no-listing",
+      });
+      expect(yield* silent(read(projectA, listedA.second, readOnly))).toEqual({
+        refused: "no-repository-read",
+      });
+
+      yield* git(folder("pending").path, "init", "-q", "--template=");
+      const { pending } = yield* list(projectA);
+      expect(yield* read(projectA, pending)).toEqual(
+        selected(yield* fs.realPath(folder("pending").path)),
+      );
+      expect(catalog.map(({ name }) => name)).toEqual(["first", "second"]);
+
+      const parked = folder("parked").path;
+      expect(yield* late(projectA, listedA.second, fs.rename(second.folder.path, parked))).toEqual(
+        refused,
+      );
+      expect(Object.keys(yield* list(projectA))).toEqual(["first", "pending"]);
+      yield* fs.rename(parked, second.folder.path);
+      expect(yield* read(projectA, listedA.second)).toEqual(selected(second.root));
+
+      const retire = (name: string) => fs.rename(second.folder.path, folder(name).path);
+      const worktree = (target: string, branch: string) =>
+        git(third.folder.path, "worktree", "add", "-q", "-b", branch, target);
+      yield* worktree(folder("elsewhere").path, "elsewhere");
+      const replacements = [
+        [
+          "a new directory",
+          Effect.gen(function* () {
+            yield* retire("retired");
+            yield* fs.makeDirectory(second.folder.path);
+            yield* git(second.folder.path, "init", "-q", "--template=");
+          }),
+        ],
+        [
+          "a new .git in the same directory",
+          Effect.gen(function* () {
+            yield* fs.rename(path.join(second.folder.path, ".git"), folder("retired-git").path);
+            yield* git(second.folder.path, "init", "-q", "--template=");
+          }),
+        ],
+        [
+          "a linked worktree of another repository",
+          retire("retired-directory").pipe(Effect.andThen(worktree(second.folder.path, "linked"))),
+        ],
+        [
+          "another worktree of that repository in the same directory",
+          fs.copyFile(
+            path.join(folder("elsewhere").path, ".git"),
+            path.join(second.folder.path, ".git"),
+          ),
+        ],
+      ] as const;
+      for (const [marker, replace] of replacements) {
+        const stale = (yield* list(projectA)).second;
+        const replaced = replace.pipe(
+          Effect.andThen(fs.writeFileString(path.join(second.folder.path, "marker"), marker)),
+        );
+        expect(yield* late(projectA, stale, replaced)).toEqual(refused);
+        expect(yield* silent(read(projectA, stale))).toEqual(refused);
+        const current = (yield* list(projectA)).second;
+        expect(current).not.toBe(stale);
+        expect(yield* read(projectA, current)).toEqual(selected(second.root, marker));
+      }
+      expect(yield* silent(read(projectB, listedB.second))).toEqual(refused);
+
+      const repoint = fs.remove(link.path).pipe(Effect.andThen(fs.symlink(fourth.root, link.path)));
+      expect(yield* late(projectB, listedB.link, repoint)).toEqual(refused);
+      expect(yield* silent(read(projectB, listedB.link))).toEqual(refused);
+      const relinked = yield* list(projectB);
+      expect(Object.keys(relinked)).toEqual(["second", "link", "Repository"]);
+      expect(yield* read(projectB, relinked.link)).toEqual(selected(fourth.root));
+
+      const current = yield* list(projectA);
+      expect(
+        yield* late(
+          projectA,
+          current.first,
+          append({
+            ...base(projectA, "untrack-first"),
+            type: "project.meta-updated",
+            payload: {
+              projectId: projectA,
+              trackedFolders: [second.folder, third.folder],
+              updatedAt: now,
+            },
+          }).pipe(Effect.provide(fixture.infrastructure)),
+        ),
+      ).toEqual(refused);
+      expect((yield* Queue.take(started)).project.repositories[0]?.id).toBe(catalog[1]!.id);
+      expect(yield* silent(read(projectA, current.first))).toEqual(refused);
+      const tracked = yield* list(projectA);
+      expect(Object.keys(tracked)).toEqual(["second", "third"]);
+      expect(tracked.second).toBe(current.second);
+      expect(tracked.third).not.toBe(relinked.Repository);
+      expect(yield* read(projectA, tracked.third)).toEqual(selected(third.root));
+      expect(yield* invoke(projectA, {})).toEqual(unselected);
+    }).pipe(Effect.provide(Layer.provideMerge(VcsProcess.layer, platform)), Effect.scoped),
+  );
+
   it.effect("settles pending queries when unloaded before startup", () =>
     Effect.gen(function* () {
       const fixture = yield* harness();

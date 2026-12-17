@@ -101,6 +101,7 @@ import * as ThreadPolicyContinuationStore from "./ThreadPolicyContinuationStore.
 import { toolName } from "./featureToolNames.ts";
 import { freezeDecodedInput, freezeSnapshot, stableId } from "./DomainPlanner.ts";
 import { bindFeatureServices, type ActivatedFeatureService } from "./FeatureServiceBindings.ts";
+import { sameProjectFolders } from "../workspace/WorkspaceFolders.ts";
 import { FeatureCheckoutRead } from "../mcp/McpInvocationContext.ts";
 
 export const FEATURE_PLUGIN_STARTUP_TIMEOUT_MS = 10_000;
@@ -1111,11 +1112,23 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
               Option.isNone(latest) ||
               latest.value.archivedAt !== null ||
               latest.value.deletedAt !== null ||
+              latest.value.createdAt !== project.value.createdAt ||
               latest.value.workspaceRoot !== project.value.workspaceRoot ||
               !current()
             )
               return yield* unavailable();
+            return latest.value;
           });
+          const readRepositories =
+            evidenceHost &&
+            Effect.fn("FeatureServiceInvocation.readRepositories")(function* (id?: string) {
+              const before = yield* verifyRoot;
+              const repositories = yield* evidenceHost.projectRepositories(before, id);
+              const after = yield* verifyRoot;
+              if (!sameProjectFolders(before.trackedFolders, after.trackedFolders))
+                return yield* unavailable();
+              return repositories;
+            });
           // The erased registry also holds thread handlers. Build the complete project context here
           // so an undeclared service lookup fails even when the caller has that service in scope.
           return yield* handler.pipe(
@@ -1144,6 +1157,42 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
                           return result;
                         },
                       ),
+                      ...(readRepositories && {
+                        readProjectRepositories: readRepositories().pipe(
+                          Effect.map((repositories) =>
+                            freezeDecodedInput(
+                              repositories.map(({ id, name }) => ({
+                                id,
+                                name: /[/\\]/.test(name) ? "Repository" : name,
+                              })),
+                            ),
+                          ),
+                        ),
+                        queryProjectRepository: Effect.fn(
+                          "FeatureServiceInvocation.queryProjectRepository",
+                        )(function* (
+                          workerId: string,
+                          resourceId: string,
+                          input: typeof PluginOperationJson.Type,
+                          repositoryId: string,
+                        ) {
+                          // Without an id the host lists every repository. That selects none.
+                          if (typeof repositoryId !== "string") return yield* unavailable();
+                          const [repository] = yield* readRepositories(repositoryId);
+                          if (repository === undefined) return yield* unavailable();
+                          const result = yield* query(
+                            projectId,
+                            null,
+                            workerId,
+                            resourceId,
+                            input,
+                            repository.root,
+                          ).pipe(Effect.mapError(unavailable));
+                          if ((yield* readRepositories(repositoryId)).length === 0)
+                            return yield* unavailable();
+                          return result;
+                        }),
+                      }),
                     }),
                   ...(activation.openIssues &&
                     issueService && {

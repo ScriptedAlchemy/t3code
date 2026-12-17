@@ -135,6 +135,15 @@ const sha256 = (value: string) => NodeCrypto.createHash("sha256").update(value).
 const repositoryIdPattern = /^[a-f0-9]{64}\.[a-f0-9]{64}$/;
 const encodeRepositoryKey = Schema.encodeEffect(Schema.fromJsonString(Schema.Array(Schema.String)));
 type RepositoryBinding = NonNullable<FeatureEvidenceWorkspace["repositories"]>[number];
+const uniqueRepositories = (candidates: ReadonlyArray<RepositoryBinding | undefined>) => {
+  const seen = new Set<string>();
+  return candidates.filter((entry): entry is RepositoryBinding => {
+    if (entry === undefined || seen.has(entry.root)) return false;
+    seen.add(entry.root);
+    return true;
+  });
+};
+
 type RepositorySource = {
   readonly original: string;
   readonly name: string;
@@ -204,6 +213,10 @@ export class FeatureEvidenceHost extends Context.Service<
     readonly bindProjectRepositories: (
       project: ProjectStore.ProjectRow,
     ) => Effect.Effect<ProjectRepositoryInventory>;
+    readonly projectRepositories: (
+      project: ProjectStore.ProjectRow,
+      repositoryId?: string,
+    ) => Effect.Effect<ReadonlyArray<RepositoryBinding>>;
     readonly repositories: (input: {
       readonly scope: PluginOperationScope;
       readonly repositoryId?: string;
@@ -375,6 +388,21 @@ const make = Effect.gen(function* () {
     return target;
   });
 
+  const checkoutId = Effect.fn("FeatureEvidenceHost.checkoutId")(function* (
+    key: string,
+    source: Effect.Success<ReturnType<typeof resolveCheckout>>,
+    target: Effect.Success<ReturnType<typeof resolveCheckout>>,
+  ) {
+    const gitDirectory = yield* directory(target.gitDirectory);
+    const binding = yield* encodeCheckoutBinding([source.root, target.root, source.common]);
+    const fingerprint = yield* encodeRepositoryKey([
+      binding,
+      gitDirectory.path,
+      gitDirectory.identity,
+    ]);
+    return `${key}.${sha256(fingerprint)}`;
+  });
+
   const projectRepositoryId = (project: ProjectStore.ProjectRow, root: string) =>
     sha256(JSON.stringify([environmentId, project.projectId, project.createdAt, root]));
 
@@ -458,6 +486,43 @@ const make = Effect.gen(function* () {
       return { repositories: Object.freeze([...catalog.values()]), checkouts };
     });
 
+  const projectRepositories: FeatureEvidenceHost["Service"]["projectRepositories"] = Effect.fn(
+    "FeatureEvidenceHost.projectRepositories",
+  )(function* (project, repositoryId) {
+    if (
+      !git ||
+      !paths.isAbsolute(project.workspaceRoot) ||
+      (repositoryId !== undefined && !repositoryIdPattern.test(repositoryId))
+    )
+      return [];
+    const candidates = yield* Effect.forEach(
+      yield* repositorySources(project, true),
+      Effect.fnUntraced(
+        function* ({ original, name }) {
+          const key = sha256(
+            yield* encodeRepositoryKey([
+              "project",
+              environmentId,
+              project.projectId,
+              project.createdAt,
+              original,
+            ]),
+          );
+          // The key names one registration, so a selected read runs Git for that folder only.
+          if (repositoryId !== undefined && !repositoryId.startsWith(`${key}.`)) return undefined;
+          const source = yield* resolveCheckout(original);
+          const id = yield* checkoutId(key, source, source);
+          return repositoryId === undefined || repositoryId === id
+            ? { id, name, root: source.root.path }
+            : undefined;
+        },
+        Effect.orElseSucceed(() => undefined),
+      ),
+      { concurrency: 4 },
+    );
+    return uniqueRepositories(candidates);
+  });
+
   const repositories: FeatureEvidenceHost["Service"]["repositories"] = Effect.fn(
     "FeatureEvidenceHost.repositories",
   )(function* ({ scope, repositoryId, threadCheckoutOnly }) {
@@ -514,14 +579,7 @@ const make = Effect.gen(function* () {
           if (repositoryId !== undefined && !repositoryId.startsWith(`${key}.`)) return undefined;
           const source = yield* resolveCheckout(original);
           const target = yield* resolveTarget(original, source, checkout, taskRoot);
-          const gitDirectory = yield* directory(target.gitDirectory);
-          const binding = yield* encodeCheckoutBinding([source.root, target.root, source.common]);
-          const fingerprint = yield* encodeRepositoryKey([
-            binding,
-            gitDirectory.path,
-            gitDirectory.identity,
-          ]);
-          const id = `${key}.${sha256(fingerprint)}`;
+          const id = yield* checkoutId(key, source, target);
           return repositoryId === undefined || repositoryId === id
             ? {
                 id,
@@ -535,12 +593,7 @@ const make = Effect.gen(function* () {
       ),
       { concurrency: 4 },
     );
-    const seen = new Set<string>();
-    return candidates.filter((entry): entry is NonNullable<typeof entry> => {
-      if (entry === undefined || seen.has(entry.root)) return false;
-      seen.add(entry.root);
-      return true;
-    });
+    return uniqueRepositories(candidates);
   }, Effect.mapError(checkoutUnavailable));
 
   const readMessageMetadata = Effect.fn("FeatureEvidenceHost.readMessageMetadata")(
@@ -1043,6 +1096,7 @@ const make = Effect.gen(function* () {
   };
   return FeatureEvidenceHost.of({
     bindProjectRepositories,
+    projectRepositories,
     repositories,
     bind,
     bindProject: ({
