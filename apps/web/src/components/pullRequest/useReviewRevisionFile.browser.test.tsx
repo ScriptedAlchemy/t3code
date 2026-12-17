@@ -1,17 +1,14 @@
 import { EnvironmentId, type PullRequestRef } from "@t3tools/contracts";
 import type { PullRequestRevisionFile } from "@t3tools/plugin-api/ui";
-import { AsyncResult } from "effect/reactivity";
+import * as Effect from "effect/Effect";
+import { RpcClientError } from "effect/rpc";
+import * as Socket from "effect/socket/Socket";
+import { pullRequestEnvironment } from "~/state/pullRequests";
 import { StrictMode } from "react";
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import { render } from "../../../test/render";
 import { useReviewRevisionFile } from "./useReviewRevisionFile";
-
-const { runAtomCommand } = vi.hoisted(() => ({ runAtomCommand: vi.fn() }));
-vi.mock(import("@t3tools/client-runtime/state/runtime"), async (original) => ({
-  ...(await original()),
-  runAtomCommand: runAtomCommand as never,
-}));
 
 const commit = "a".repeat(40);
 const reference: PullRequestRef = {
@@ -37,20 +34,14 @@ function Harness({
   return null;
 }
 
-function setup() {
-  runAtomCommand.mockReset();
-}
-
 describe("useReviewRevisionFile", () => {
   it("maps the revision file result and request shape", async () => {
-    setup();
+    using run = vi.spyOn(pullRequestEnvironment.readRevisionFile, "run");
     const reads: Read[] = [];
-    const results: Array<Record<string, unknown>> = [
-      { text: "export const answer = 42;\n" },
-      { status: "unavailable" },
-      { status: "too-large" },
-    ];
-    runAtomCommand.mockImplementation(async () => AsyncResult.success(results.shift()));
+    run
+      .mockReturnValueOnce(Effect.succeed({ text: "export const answer = 42;\n" }))
+      .mockReturnValueOnce(Effect.succeed({ status: "unavailable" as const }))
+      .mockReturnValueOnce(Effect.succeed({ status: "too-large" as const }));
     await using _screen = await render(
       <Harness revision={commit} supported onRead={(read) => reads.push(read)} />,
       { router: false },
@@ -65,18 +56,16 @@ describe("useReviewRevisionFile", () => {
     await expect(read("src/answer.ts")).resolves.toEqual({ status: "unavailable" });
     await expect(read("src/answer.ts")).resolves.toEqual({ status: "too-large" });
 
-    expect(runAtomCommand).toHaveBeenCalledTimes(3);
-    const [, , value, options] = runAtomCommand.mock.calls[0]!;
+    expect(run).toHaveBeenCalledTimes(3);
+    const [, value] = run.mock.calls[0]!;
     expect(value).toEqual({
       environmentId,
       input: { ...reference, commit, path: "src/answer.ts" },
     });
-    expect(options).toMatchObject({ reportFailure: false });
-    expect(options.signal).toBeInstanceOf(AbortSignal);
   });
 
   it("rejects unsupported, unselected, and invalid requests without a call", async () => {
-    setup();
+    using run = vi.spyOn(pullRequestEnvironment.readRevisionFile, "run");
     const reads: Read[] = [];
     await using screen = await render(
       <Harness revision={commit} supported={false} onRead={(read) => reads.push(read)} />,
@@ -101,24 +90,44 @@ describe("useReviewRevisionFile", () => {
     ]) {
       await expect(reads.at(-1)!(path)).resolves.toEqual({ status: "invalid-path" });
     }
-    expect(runAtomCommand).not.toHaveBeenCalled();
+    expect(run).not.toHaveBeenCalled();
   });
 
   it("reports a failed call and treats a commit the pull request does not list as unavailable", async () => {
-    setup();
-    const { Cause } = await import("effect");
+    using run = vi.spyOn(pullRequestEnvironment.readRevisionFile, "run");
     const { PullRequestOperationError, EnvironmentAuthorizationError } =
       await import("@t3tools/contracts");
     const reads: Read[] = [];
-    const failures = [
-      new PullRequestOperationError({ operation: "readRevisionFile", detail: "boom" }),
-      new EnvironmentAuthorizationError({ message: "denied", requiredScope: "orchestration:read" }),
-      new Error("socket closed"),
-    ];
-    runAtomCommand.mockImplementation(async () => {
-      const error = failures.shift();
-      return AsyncResult.failure(Cause.fail(error));
-    });
+    run
+      .mockReturnValueOnce(
+        Effect.fail(
+          new PullRequestOperationError({ operation: "readRevisionFile", detail: "boom" }),
+        ),
+      )
+      .mockReturnValueOnce(
+        Effect.fail(
+          new EnvironmentAuthorizationError({
+            message: "denied",
+            requiredScope: "orchestration:read",
+          }),
+        ),
+      )
+      .mockReturnValueOnce(
+        Effect.fail(
+          new RpcClientError.RpcClientError({
+            reason: new Socket.SocketCloseError({ code: 1006 }),
+          }),
+        ),
+      )
+      .mockReturnValueOnce(
+        Effect.fail(
+          new PullRequestOperationError({
+            operation: "readRevisionFile",
+            detail: "This commit is not part of the change request.",
+            reason: "not-found",
+          }),
+        ),
+      );
     await using _screen = await render(
       <Harness revision={commit} supported onRead={(read) => reads.push(read)} />,
       { router: false },
@@ -128,30 +137,19 @@ describe("useReviewRevisionFile", () => {
     await expect(read("src/answer.ts")).resolves.toEqual({ status: "failed" });
     await expect(read("src/answer.ts")).resolves.toEqual({ status: "failed" });
     await expect(read("src/answer.ts")).resolves.toEqual({ status: "failed" });
-
-    runAtomCommand.mockImplementation(async () =>
-      AsyncResult.failure(
-        Cause.fail(
-          new PullRequestOperationError({
-            operation: "readRevisionFile",
-            detail: "This commit is not part of the change request.",
-            reason: "not-found",
-          }),
-        ),
-      ),
-    );
     await expect(read("src/answer.ts")).resolves.toEqual({ status: "unavailable" });
   });
 
   it("resolves inactive for a callback retained past its scope and drops its in-flight read", async () => {
-    setup();
+    using run = vi.spyOn(pullRequestEnvironment.readRevisionFile, "run");
     const reads: Read[] = [];
-    let finishRead = () => {};
-    runAtomCommand.mockImplementation(
-      () =>
-        new Promise((resolve) => {
-          finishRead = () => resolve(AsyncResult.success({ text: "late" }));
-        }),
+    const started = Promise.withResolvers<AbortSignal>();
+    const response = Promise.withResolvers<{ text: string }>();
+    run.mockReturnValue(
+      Effect.promise((signal) => {
+        started.resolve(signal);
+        return response.promise;
+      }),
     );
     await using stack = new AsyncDisposableStack();
     const screen = stack.use(
@@ -164,15 +162,13 @@ describe("useReviewRevisionFile", () => {
     );
     const retained = reads.at(-1)!;
     const pending = retained("src/answer.ts");
-    const [, , , options] = runAtomCommand.mock.calls.at(-1)!;
-    const signal = options.signal as AbortSignal;
-
+    const signal = await started.promise;
     await screen.unmount();
     expect(signal.aborted).toBe(true);
     // The transport settles after the scope is gone; the late text must not leak out.
-    finishRead();
+    response.resolve({ text: "late" });
     await expect(pending).resolves.toEqual({ status: "inactive" });
     await expect(retained("src/answer.ts")).resolves.toEqual({ status: "inactive" });
-    expect(runAtomCommand).toHaveBeenCalledTimes(1);
+    expect(run).toHaveBeenCalledTimes(1);
   });
 });

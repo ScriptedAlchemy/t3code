@@ -1,4 +1,3 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Match resolved public imports to the host's shared module identity.
 import * as NodeURL from "node:url";
 import { featureShareConfig } from "@t3tools/plugin-api/feature-sharing";
 import { uiClientShareKeys, uiShareConfig } from "@t3tools/plugin-api/ui-sharing";

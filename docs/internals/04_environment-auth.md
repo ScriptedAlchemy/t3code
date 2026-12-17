@@ -35,7 +35,9 @@ model.
   the method's scope. Clients hide the secret provider picker from sessions without it.
 - **Project scripts need `orchestration:operate`.** The host runs a saved project script itself,
   on worktree creation and on settle, so saving one needs `orchestration:operate` on top of
-  `settings:write`, whether it arrives in a settings patch or a project update.
+  `settings:write`, whether it arrives in a settings patch or a project update. A scheduled
+  task's gate script is the same kind of host command and rides on the task's
+  `orchestration:operate` save; agents cannot set one because MCP `schedule_task` omits it.
 - **Thread-policy defaults need `orchestration:operate`.** Changing an environment or project's
   selected execution policy needs it alongside `settings:write`. The settings write lock protects
   the comparison with stored defaults, including resets that reveal an inherited policy. A project
