@@ -1,3 +1,4 @@
+import * as ContextRegistry from "../src/plugins/ContextRegistry.ts";
 import * as OtelEnvironment from "@t3tools/shared/otelEnvironment";
 import { DEFAULT_SIGNAL_EXPORT } from "@t3tools/shared/observability";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -413,6 +414,10 @@ export function layerWithRegistry<Error>(
   );
   const layerReplayRuntime = Layer.mergeAll(
     RuntimeLayer.layerCore,
+    // Replay builds the provider services without starting the feature plugin host.
+    Layer.effectDiscard(ContextRegistry.ContextRegistry.use((registry) => registry.finish)).pipe(
+      Layer.provide(RuntimeLayer.layerFeatureContextRegistry),
+    ),
     RuntimeLayer.layerEventSink,
     EffectOutbox.layer,
     // The same memoized instances the orchestrator and run execution service use.

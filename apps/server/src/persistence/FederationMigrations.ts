@@ -29,6 +29,12 @@ export const federationEntries = [
     () => import("./FederationMigrations/136_FeatureFinalizationContributions.ts"),
     ["plugin_finalization_definitions", "plugin_finalization_receipts"],
   ],
+  [
+    137,
+    "FeatureContextDeliveries",
+    () => import("./FederationMigrations/137_FeatureContextDeliveries.ts"),
+    ["plugin_context_deliveries"],
+  ],
 ] as const;
 
 export const federationManifest = federationEntries.map(([id, name]) => [id, name] as const);

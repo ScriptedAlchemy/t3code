@@ -3,6 +3,10 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./feature-context": {
+      "types": "./src/featureContext.ts",
+      "import": "./src/featureContext.ts"
+    },
     "./release": {
       "types": "./src/release.ts",
       "import": "./src/release.ts"

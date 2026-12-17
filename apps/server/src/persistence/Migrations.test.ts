@@ -1,3 +1,4 @@
+import contextDeliveries from "./FederationMigrations/137_FeatureContextDeliveries.ts";
 import finalizations from "./FederationMigrations/136_FeatureFinalizationContributions.ts";
 import domainTransactions from "./FederationMigrations/135_FeatureDomainTransactions.ts";
 import featureState from "./FederationMigrations/134_FeaturePluginState.ts";
@@ -96,7 +97,7 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("preserves legacy finalization receipts when upstream also uses migration 136", () =>
+  it.effect("preserves legacy federation receipts across overlapping upstream migrations", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations({ toMigrationInclusive: 134 });
@@ -104,8 +105,12 @@ describe("runMigrations", () => {
       yield* featureState;
       yield* domainTransactions;
       yield* finalizations;
+      yield* contextDeliveries;
+      yield* sql`INSERT INTO plugin_context_deliveries VALUES
+        ('delivery','request','environment','project','thread','{}','{}','digest','accepted','created','updated')`;
       yield* sql`INSERT INTO effect_sql_migrations (migration_id,name) VALUES
-        (134,'FeaturePluginState'),(135,'FeatureDomainTransactions'),(136,'FeatureFinalizationContributions')`;
+        (134,'FeaturePluginState'),(135,'FeatureDomainTransactions'),(136,'FeatureFinalizationContributions'),
+        (137,'FeatureContextDeliveries')`;
       yield* sql`INSERT INTO plugin_finalization_definitions VALUES ('plugin','score',1,'release','{}',1)`;
       yield* sql`INSERT INTO plugin_finalization_receipts VALUES
         ('plugin','score',1,'thread','run','terminal','task','{}')`;
@@ -115,6 +120,9 @@ describe("runMigrations", () => {
         yield* sql`SELECT name FROM federation_sql_migrations WHERE migration_id=136`,
         [{ name: "FeatureFinalizationContributions" }],
       );
+      assert.deepStrictEqual(yield* sql`SELECT status FROM plugin_context_deliveries`, [
+        { status: "accepted" },
+      ]);
       assert.deepStrictEqual(yield* sql`SELECT task_id FROM plugin_finalization_receipts`, [
         { task_id: "task" },
       ]);

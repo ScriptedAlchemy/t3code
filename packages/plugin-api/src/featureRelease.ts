@@ -6,6 +6,7 @@ import { FeatureStateDeclaration, validateFeatureStateDeclaration } from "./feat
 import { FeatureDomainDeclaration, validateFeatureDomainDeclaration } from "./featureDomain.ts";
 import { FeatureFinalizationDeclaration } from "./featureFinalization.ts";
 import { FeatureResourceDeclaration, assertFeatureResourcePaths } from "./featureResources.ts";
+import { FeatureContextDeclaration } from "./featureContext.ts";
 import {
   UiContributionDeclaration,
   decodeUiPluginSelection,
@@ -28,15 +29,21 @@ export const FeatureToolDeclaration = Schema.Struct({
 export type FeatureToolDeclaration = typeof FeatureToolDeclaration.Type;
 
 export const FeaturePluginRelease = Schema.Struct({
-  format: Schema.Literals([1, 2, 3, 4, 5]),
+  format: Schema.Literals([1, 2, 3, 4, 5, 6]),
   pluginId: ProviderPluginRelease.fields.pluginId,
   releaseId: ProviderPluginRelease.fields.releaseId,
   hostApiVersion: ProviderPluginRelease.fields.hostApiVersion,
   effectVersion: ProviderPluginRelease.fields.effectVersion,
   reactVersion: ProviderPluginRelease.fields.effectVersion,
-  operations: Schema.NonEmptyArray(PluginOperationDeclaration),
-  contributions: Schema.NonEmptyArray(UiContributionDeclaration),
-  artifacts: ProviderPluginRelease.fields.artifacts,
+  operations: Schema.Array(PluginOperationDeclaration),
+  contributions: Schema.Array(UiContributionDeclaration),
+  artifacts: Schema.Struct({
+    node: ProviderPluginRelease.fields.artifacts.fields.node,
+    web: Schema.optionalKey(ProviderPluginRelease.fields.artifacts.fields.web),
+  }),
+  contexts: Schema.optionalKey(
+    Schema.NonEmptyArray(FeatureContextDeclaration).check(Schema.isMaxLength(32)),
+  ),
   state: Schema.optionalKey(FeatureStateDeclaration),
   domains: Schema.optionalKey(
     Schema.NonEmptyArray(FeatureDomainDeclaration).check(Schema.isMaxLength(32)),
@@ -65,19 +72,26 @@ export type FeaturePluginSelection = typeof FeaturePluginSelection.Type;
 const decodeSelection = Schema.decodeUnknownSync(FeaturePluginSelection);
 
 export function toFeatureUiRelease(release: FeaturePluginRelease): UiPluginRelease {
+  if (release.artifacts.web === undefined || release.contributions.length === 0)
+    throw new Error("This feature release has no browser contributions.");
   return {
     format: 1,
     pluginId: release.pluginId,
     releaseId: release.releaseId,
     hostApiVersion: release.hostApiVersion,
     reactVersion: release.reactVersion,
-    contributions: release.contributions,
+    contributions: release.contributions as UiPluginRelease["contributions"],
     artifacts: { web: release.artifacts.web },
   };
 }
 
 export function decodeFeaturePluginSelection(input: unknown): FeaturePluginSelection {
   const selection = decodeSelection(input);
+  if (
+    selection.plugins.reduce((count, { release }) => count + (release.contexts?.length ?? 0), 0) >
+    128
+  )
+    throw new Error("A feature selection exceeds the context contributor limit.");
   const pluginIds = new Set<string>();
   for (const { release } of selection.plugins) {
     validateFeatureReleaseState(release);
@@ -97,18 +111,45 @@ export function decodeFeaturePluginSelection(input: unknown): FeaturePluginSelec
   }
   decodeUiPluginSelection({
     format: 1,
-    plugins: selection.plugins.map(({ enabled, release }) => ({
-      enabled,
-      release: toFeatureUiRelease(release),
-    })),
+    plugins: selection.plugins
+      .filter(({ release }) => release.contributions.length > 0)
+      .map(({ enabled, release }) => ({
+        enabled,
+        release: toFeatureUiRelease(release),
+      })),
   });
   return selection;
 }
 
 export function validateFeatureReleaseState(release: FeaturePluginRelease): void {
+  if (
+    release.format < 6 &&
+    (release.operations.length === 0 ||
+      release.contributions.length === 0 ||
+      release.artifacts.web === undefined)
+  )
+    throw new Error("Feature manifest formats 1–5 require operations and browser contributions.");
+  if (release.contributions.length > 0 && release.artifacts.web === undefined)
+    throw new Error("Browser contributions require a browser artifact.");
+  if (
+    release.operations.length === 0 &&
+    release.contributions.length === 0 &&
+    release.domains === undefined &&
+    release.contexts === undefined
+  )
+    throw new Error("A feature must declare an executable capability.");
+  if (release.contexts !== undefined) {
+    if (release.format < 6) throw new Error("Feature context requires manifest format 6 or later.");
+    const ids = new Set<string>();
+    for (const context of release.contexts) {
+      if (ids.has(context.localId) || new Set(context.phases).size !== context.phases.length)
+        throw new Error("A feature declares a duplicate context contributor or phase.");
+      ids.add(context.localId);
+    }
+  }
   if (release.subscriptions !== undefined || release.resources !== undefined) {
-    if (release.format !== 5) {
-      throw new Error("Feature subscriptions and resources require manifest format 5.");
+    if (release.format < 5) {
+      throw new Error("Feature subscriptions and resources require manifest format 5 or later.");
     }
     const subscriptions = new Set<string>();
     for (const subscription of release.subscriptions ?? []) {
