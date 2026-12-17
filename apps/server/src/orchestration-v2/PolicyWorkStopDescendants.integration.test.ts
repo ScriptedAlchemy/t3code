@@ -1,5 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
-import { assert, it } from "@effect/vitest";
+import { assert, it, vi } from "@effect/vitest";
 import {
   CommandId,
   EnvironmentId,
@@ -24,7 +24,7 @@ import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as ProjectionStore from "./ProjectionStore.ts";
-import { makeControlledProvider } from "./testkit/ControlledProvider.ts";
+import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
 import {
   awaitRunStatus,
   layerRuntime,
@@ -32,7 +32,7 @@ import {
   seedActivePolicyExecution,
   send,
   settleRun,
-} from "./testkit/ThreadPolicyChildWorkFixture.ts";
+} from "../../testkit/ThreadPolicyChildWorkFixture.ts";
 
 const awaitProviderStart = Effect.fn("PolicyWorkStopDescendants.test.awaitProviderStart")(
   function* (threadId: ThreadId, runId: RunId) {
@@ -484,19 +484,18 @@ it.effect("ancestor Stop rejects a delegated request already planned before its 
     const release = yield* Deferred.make<void>();
     const label = "Delegation planned before ancestor Stop";
     const commandId = CommandId.make(`policy-stop-descendants:delegate:${label}`);
-    const wrapEventSink = (sink: EventSink.EventSinkV2Shape): EventSink.EventSinkV2Shape => ({
-      ...sink,
-      commitCommand: Effect.fn("PolicyWorkStopDescendants.test.pausePlannedDelegation")(
-        function* (input) {
-          if (input.commandId === commandId) {
-            yield* Deferred.succeed(planned, input);
-            yield* Deferred.await(release);
-          }
-          return yield* sink.commitCommand(input);
-        },
-      ),
-    });
     yield* Effect.gen(function* () {
+      const sink = yield* EventSink.EventSinkV2;
+      const commit = sink.commitCommand;
+      const spy = vi.spyOn(sink, "commitCommand").mockImplementation((input) =>
+        input.commandId === commandId
+          ? Deferred.succeed(planned, input).pipe(
+              Effect.andThen(Deferred.await(release)),
+              Effect.andThen(() => commit(input)),
+            )
+          : commit(input),
+      );
+      yield* Effect.addFinalizer(() => Effect.sync(() => spy.mockRestore()));
       const orchestrator = yield* Orchestrator.OrchestratorV2;
       const projections = yield* ProjectionStore.ProjectionStoreV2;
       const owned = yield* seedActivePolicyExecution(
@@ -533,10 +532,6 @@ it.effect("ancestor Stop rejects a delegated request already planned before its 
       );
       assert.isEmpty(yield* Ref.get(provider.exactCalls));
       assert.isEmpty(yield* Ref.get(provider.genericCalls));
-    }).pipe(
-      Effect.provide(
-        layerRuntime("policy-stop-commit-race", undefined, provider.layer, wrapEventSink),
-      ),
-    );
+    }).pipe(Effect.provide(layerRuntime("policy-stop-commit-race", undefined, provider.layer)));
   }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
 );

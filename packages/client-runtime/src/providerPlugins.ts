@@ -3,7 +3,7 @@ import type {
   ServerConfigStreamEvent,
   ServerProviderPlugin,
 } from "@t3tools/contracts";
-import { mFallback, msg, type M } from "gt-i18n";
+import { mSource, msg, type M } from "gt-i18n";
 
 let clientPlugins: ReadonlyArray<ServerProviderPlugin> = Object.freeze([]);
 
@@ -21,7 +21,7 @@ export function providerPluginUnavailableReason(
   driverKind: string,
   serverPlugins: ReadonlyArray<ServerProviderPlugin> | undefined,
   clients: ReadonlyArray<ServerProviderPlugin> = clientPlugins,
-  resolve: M = mFallback,
+  resolve: M = mSource,
 ): string | undefined {
   const remote = serverPlugins?.filter((plugin) =>
     plugin.driverKinds.some((driver) => driver === driverKind),

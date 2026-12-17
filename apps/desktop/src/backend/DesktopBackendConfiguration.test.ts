@@ -288,6 +288,7 @@ describe("DesktopBackendConfiguration", () => {
       });
       const resourcesPath = path.join(baseDir, "resources");
 
+      const treeCalls: string[] = [];
       const config = yield* Effect.gen(function* () {
         const configuration = yield* DesktopBackendConfiguration.DesktopBackendConfiguration;
         return yield* configuration.resolvePrimary;
@@ -301,8 +302,13 @@ describe("DesktopBackendConfiguration", () => {
               Layer.succeed(
                 DesktopWslServerTree.DesktopWslServerTree,
                 DesktopWslServerTree.DesktopWslServerTree.of({
-                  ensure: Effect.die("Windows primary must not extract the WSL server tree"),
-                  cleanupLegacy: Effect.die("Windows primary must not clean the WSL server tree"),
+                  ensure: Effect.sync(() => {
+                    treeCalls.push("ensure");
+                    return { ok: true as const, root: baseDir };
+                  }),
+                  cleanupLegacy: Effect.sync(() => {
+                    treeCalls.push("cleanup");
+                  }),
                 }),
               ),
             ),
@@ -317,6 +323,7 @@ describe("DesktopBackendConfiguration", () => {
         ),
       );
 
+      assert.deepStrictEqual(treeCalls, []);
       assert.equal(
         config.entryPath,
         path.join(resourcesPath, "server.asar/apps/server/dist/bin.mjs"),
@@ -709,6 +716,10 @@ describe("DesktopBackendConfiguration", () => {
           ),
         ),
         Layer.provideMerge(layerEnvironment("/tmp/t3-wsl-isavailable", { platform: "win32" })),
+        // A WINDIR with no wsl.exe keeps the probe off the host's real System32 on Windows.
+        Layer.provideMerge(
+          Layer.succeed(HostProcess.Environment, { WINDIR: "/tmp/t3-wsl-isavailable/Windows" }),
+        ),
         Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
       ),
     );

@@ -1,15 +1,15 @@
 import { type ExtensionContextRecord, type PluginContextScope } from "@t3tools/contracts";
 import type { ComposerContextFailure } from "@t3tools/plugin-api/ui";
 import { collectComposerContextReferences } from "@t3tools/shared/composerContextReferences";
-import { msg } from "gt-react";
+import { msg, mSource } from "gt-react";
 
 import { useComposerDraftStore, type ComposerThreadTarget } from "~/composerDraftStore";
-import { m, type MessageResolver } from "~/i18n/messages";
+import type { MessageResolver } from "~/i18n/messages";
 import { getUiComposition } from "./uiComposition";
 
 export function composerContextFailureMessage(
   failure: ComposerContextFailure,
-  resolve: MessageResolver = m,
+  resolve: MessageResolver = mSource,
 ): string {
   switch (failure.reason) {
     case "unavailable":
@@ -54,13 +54,15 @@ export function inspectComposerExtensionContext(input: {
 }
 
 export async function prepareComposerExtensionContext(input: {
+  readonly resolve?: MessageResolver;
   readonly target: ComposerThreadTarget;
   readonly prompt: string;
   readonly records: ReadonlyArray<ExtensionContextRecord>;
   readonly scope: PluginContextScope;
 }) {
   const failure = inspectComposerExtensionContext(input);
-  if (failure) return { ok: false as const, message: composerContextFailureMessage(failure) };
+  if (failure)
+    return { ok: false as const, message: composerContextFailureMessage(failure, input.resolve) };
   if (input.records.length === 0)
     return { ok: true as const, records: input.records, isCodeCurrent: () => true };
   const registry = getUiComposition();
@@ -112,7 +114,7 @@ export async function prepareComposerExtensionContext(input: {
             );
           },
         }
-      : { ok: false as const, message: composerContextFailureMessage(result) };
+      : { ok: false as const, message: composerContextFailureMessage(result, input.resolve) };
   } finally {
     unsubscribeDraft();
     unsubscribeRegistry();

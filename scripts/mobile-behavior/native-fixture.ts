@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Observes the owned Node child's IPC events, which Effect ChildProcess does not expose.
+// oxlint-disable effecttsgo/node-builtin-import -- Observes the owned Node child's IPC events, which Effect ChildProcess does not expose.
 import type * as NodeChildProcess from "node:child_process";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";

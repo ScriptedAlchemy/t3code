@@ -98,7 +98,7 @@ export const checkConsumedProviderContext = Effect.fn("ProviderContextProof.chec
     const attemptId = RunAttemptId.make("context-delivery-native-attempt");
     const messageId = MessageId.make("context-delivery-native-message");
     const rawText = `Review this exact request. ${LOST_START_ACK}`;
-    const input: ProviderAdapter.ProviderAdapterV2TurnInput = {
+    const input: ProviderAdapter.ProviderAdapterTurnInput = {
       appThread: {
         id: scope.threadId,
         projectId: scope.projectId,
@@ -163,7 +163,7 @@ export const checkConsumedProviderContext = Effect.fn("ProviderContextProof.chec
         ...input,
         message: { ...input.message, text: `${context}\n\nUser message:\n${rawText}` },
       });
-    const classify = (error: ProviderAdapter.ProviderAdapterV2Error) =>
+    const classify = (error: ProviderAdapter.ProviderAdapterError) =>
       error._tag === "ProviderAdapterTurnStartError" && error.refusedBeforePrompt === true
         ? ("unsent" as const)
         : ("uncertain" as const);
