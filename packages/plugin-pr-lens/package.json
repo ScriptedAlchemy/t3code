@@ -1,0 +1,29 @@
+{
+  "name": "@t3tools/plugin-pr-lens",
+  "private": true,
+  "type": "module",
+  "exports": {
+    "./release": {
+      "types": "./src/release.ts",
+      "import": "./src/release.ts"
+    }
+  },
+  "scripts": {
+    "typecheck": "effect-tsgo tsrs --noEmit",
+    "test": "vp test run --config ../../vite.config.ts --dir .",
+    "build:federation": "rslib build --config rslib.web.config.ts"
+  },
+  "dependencies": {
+    "@coldtea/pr-lens-renderer": "0.6.3",
+    "@coldtea/pr-lens-schema": "0.10.0",
+    "@t3tools/plugin-api": "workspace:*",
+    "react": "catalog:"
+  },
+  "devDependencies": {
+    "@module-federation/rsbuild-plugin": "2.9.4",
+    "@rslib/core": "1.1.0",
+    "@types/node": "catalog:",
+    "@types/react": "catalog:",
+    "vite-plus": "catalog:"
+  }
+}

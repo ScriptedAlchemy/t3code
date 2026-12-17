@@ -16,6 +16,7 @@ import type { ComposerUiRegistry, RegisteredBrowserComponent } from "./uiRegistr
 export type BrowserActionRefusal =
   | "inactive"
   | "stale-target"
+  | "navigation-policy"
   | "permission-denied"
   | "not-controlling"
   | "unavailable"
@@ -162,19 +163,21 @@ export function scopeBrowserController(
   registry: ComposerUiRegistry,
   entry: RegisteredBrowserComponent,
 ): BrowserController {
-  const current = () =>
-    registry
-      .getSnapshot()
-      .browserToolbar.some(
+  const current = () => {
+    const snapshot = registry.getSnapshot();
+    return [snapshot.browserToolbar, snapshot.browserMenu, snapshot.browserPanels].some((entries) =>
+      entries.some(
         (candidate) => candidate.id === entry.id && candidate.instanceId === entry.instanceId,
-      );
+      ),
+    );
+  };
   let source = controller.getSnapshot();
   let enabled = current();
   let snapshot = enabled ? source : inactiveSnapshot(source);
   return Object.freeze({
     getSnapshot: () => {
-      const next = controller.getSnapshot();
       const nextEnabled = current();
+      const next = nextEnabled ? controller.getSnapshot() : source;
       if (next !== source || nextEnabled !== enabled) {
         source = next;
         enabled = nextEnabled;
@@ -196,6 +199,73 @@ export function scopeBrowserController(
       reload: () => (current() ? controller.actions.reload() : Promise.resolve(inactive)),
     }),
   });
+}
+
+/** Latest committed preview state. Addresses, titles, and host identifiers are excluded. */
+export type BrowserTargetObservation = Readonly<
+  Pick<BrowserSnapshot, "renderer" | "control" | "loading" | "canNavigate" | "canReload">
+>;
+
+const observerCounts = new WeakMap<BrowserController, number>();
+const maxObservers = 8;
+
+/** Coalesces same-turn updates and stops delivery when the contribution loses its target. */
+export function observeBrowserTarget(
+  controller: BrowserController,
+  listener: (event: BrowserTargetObservation) => void | Promise<void>,
+): () => void {
+  let previous = controller.getSnapshot();
+  if (previous.disabledReason === "inactive") return () => {};
+  const count = observerCounts.get(controller) ?? 0;
+  if (count >= maxObservers) throw new RangeError("Browser target observer limit exceeded.");
+  observerCounts.set(controller, count + 1);
+  let active = true;
+  let scheduled = false;
+  let delivering = false;
+  const stop = () => {
+    if (!active) return;
+    active = false;
+    unwatch();
+    observerCounts.set(controller, (observerCounts.get(controller) ?? 1) - 1);
+  };
+  const deliver = () => {
+    scheduled = false;
+    if (!active) return;
+    const next = controller.getSnapshot();
+    if (next.disabledReason === "inactive") return stop();
+    const { renderer, control, loading, canNavigate, canReload } = next;
+    if (
+      renderer === previous.renderer &&
+      control === previous.control &&
+      loading === previous.loading &&
+      canNavigate === previous.canNavigate &&
+      canReload === previous.canReload
+    )
+      return;
+    previous = next;
+    try {
+      const result = listener(
+        Object.freeze({ renderer, control, loading, canNavigate, canReload }),
+      );
+      if (result !== undefined) {
+        delivering = true;
+        void result.then(() => {
+          delivering = false;
+          if (active && controller.getSnapshot() !== previous) schedule();
+        }, stop);
+      }
+    } catch {
+      stop();
+    }
+  };
+  const schedule = () => {
+    if (controller.getSnapshot().disabledReason === "inactive") return stop();
+    if (scheduled || delivering) return;
+    scheduled = true;
+    queueMicrotask(deliver);
+  };
+  const unwatch = controller.subscribe(schedule);
+  return stop;
 }
 
 /**
@@ -300,6 +370,7 @@ function BrowserContribution(props: {
 }
 
 export function BrowserExtensionSurface(props: {
+  readonly surface?: "browserToolbar" | "browserMenu" | "browserPanels";
   readonly registry: ComposerUiRegistry;
   readonly controller: BrowserController;
   readonly ActionButton: ComponentType<BrowserActionButtonProps>;
@@ -319,7 +390,7 @@ export function BrowserExtensionSurface(props: {
     createElement(
       Fragment,
       null,
-      ...snapshot.browserToolbar.map((entry) =>
+      ...snapshot[props.surface ?? "browserToolbar"].map((entry) =>
         createElement(
           BrowserContributionBoundary,
           {

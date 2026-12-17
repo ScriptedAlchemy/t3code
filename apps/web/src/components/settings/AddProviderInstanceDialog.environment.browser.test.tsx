@@ -140,7 +140,13 @@ function button(label: string) {
   expect(found, `button ${label}`).toBeDefined();
   return found!;
 }
-const click = (label: string) => act(async () => button(label).click());
+// Move focus like a pointer click; the inert backdrop blocks real pointer events here.
+const click = (label: string) =>
+  act(async () => {
+    const target = button(label);
+    target.focus();
+    target.click();
+  });
 const input = (selector: string) => {
   const found = document.querySelector<HTMLInputElement>(selector);
   expect(found, selector).not.toBeNull();

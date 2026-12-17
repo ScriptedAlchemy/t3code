@@ -3700,6 +3700,9 @@ const layerWsRpc = (
           [WS_METHODS.pluginsPreviewWatch]: (input) =>
             featurePreviews?.watch(input.environmentId, currentSession) ??
             Stream.fail(new PluginPreviewError({ code: "unavailable" })),
+          [WS_METHODS.pluginsPreviewClick]: (input) =>
+            featurePreviews?.click(input, currentSession) ??
+            Effect.fail(new PluginPreviewError({ code: "unavailable" })),
           [WS_METHODS.pluginsPreviewStop]: (input) =>
             featurePreviews?.stop(input, currentSession) ??
             Effect.fail(new PluginPreviewError({ code: "unavailable" })),
@@ -4596,6 +4599,8 @@ const layerWsRpc = (
             withPullRequestViewer(input, pullRequests.threadComments(input)),
           [WS_METHODS.pullRequestsDiffFileContents]: (input) =>
             withPullRequestViewer(input, pullRequests.diffFileContents(input)),
+          [WS_METHODS.pullRequestsReadRevisionFile]: (input) =>
+            withPullRequestViewer(input, pullRequests.readRevisionFile(input)),
           [WS_METHODS.pullRequestsFilesViewed]: (input) =>
             withPullRequestViewer(input, pullRequests.filesViewed(input)),
           [WS_METHODS.pullRequestsChangeBreakdown]: (input) =>

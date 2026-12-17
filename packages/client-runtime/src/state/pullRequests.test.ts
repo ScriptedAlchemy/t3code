@@ -1,7 +1,9 @@
-import { ProjectId } from "@t3tools/contracts";
+import { ProjectId, EnvironmentId, WS_METHODS } from "@t3tools/contracts";
 import { expect, it } from "@effect/vitest";
 
 import {
+  createPullRequestEnvironmentAtoms,
+  PullRequestRefreshes,
   advanceScopedPullRequestRefreshState,
   appendPullRequestRefreshLog,
   EMPTY_PULL_REQUEST_REFRESH_LOG,
@@ -10,6 +12,244 @@ import {
   pullRequestRefreshMatchesRef,
   pullRequestRefreshMatchesStack,
 } from "./pullRequests.ts";
+import * as PullRequestDiffLoader from "./pullRequestDiffHttp.ts";
+import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
+import * as Latch from "effect/Latch";
+import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
+import * as Stream from "effect/Stream";
+import * as SubscriptionRef from "effect/SubscriptionRef";
+import { Atom, AtomRegistry } from "effect/reactivity";
+import {
+  AVAILABLE_CONNECTION_STATE,
+  PrimaryConnectionTarget,
+  type PreparedConnection,
+  type SupervisorConnectionState,
+} from "../connection/model.ts";
+import type { ConnectionCatalogEntry } from "../connection/catalog.ts";
+import * as EnvironmentRegistry from "../connection/registry.ts";
+import * as EnvironmentSupervisor from "../connection/supervisor.ts";
+import { RpcPermissionGuard } from "../rpc/client.ts";
+import type { WsRpcProtocolClient } from "../rpc/protocol.ts";
+import type { RpcSession } from "../rpc/session.ts";
+import { EnvironmentQueryStore } from "./queryPersistence.ts";
+import { createPullRequestRouter } from "./pullRequestRouting.ts";
+import { PullRequestRoutingPermissions } from "../connection/pullRequestRoutingPermissions.ts";
+
+const trustedRouting = {
+  get: () => Effect.succeed("read-write" as const),
+  changes: Stream.empty,
+  set: () => Effect.void,
+  forget: () => Effect.void,
+};
+
+const TARGET = new PrimaryConnectionTarget({
+  environmentId: EnvironmentId.make("environment-1"),
+  label: "Test environment",
+  httpBaseUrl: "https://environment.example.test",
+  wsBaseUrl: "wss://environment.example.test",
+});
+
+function session(client: WsRpcProtocolClient): RpcSession {
+  return {
+    client: {
+      ...client,
+      [WS_METHODS.pullRequestsInvalidate]:
+        client[WS_METHODS.pullRequestsInvalidate] ?? (() => Effect.void),
+    },
+    initialConfig: client[WS_METHODS.serverGetConfig]?.({}).pipe(Effect.orDie) ?? Effect.never,
+    subscribeServerConfig: (input = {}) => client.subscribeServerConfig(input),
+    ready: Effect.void,
+    probe: Effect.void,
+    inboundFrames: Effect.succeed(0),
+    awaitingReply: Effect.succeed(false),
+    closed: Effect.never,
+  };
+}
+
+const makeTestRuntime = Effect.fn("makeTestRuntime")(function* (
+  client: WsRpcProtocolClient,
+  localClient?: WsRpcProtocolClient,
+) {
+  const originTarget = TARGET;
+  const connectionState: SupervisorConnectionState = {
+    ...AVAILABLE_CONNECTION_STATE,
+    desired: true,
+    network: "online",
+    phase: "connected",
+    attempt: 1,
+    generation: 1,
+  };
+  const supervisor = EnvironmentSupervisor.EnvironmentSupervisor.of({
+    target: originTarget,
+    state: yield* SubscriptionRef.make(connectionState),
+    session: yield* SubscriptionRef.make(Option.some(session(client))),
+    prepared: yield* SubscriptionRef.make(Option.none<PreparedConnection>()),
+    connect: Effect.void,
+    disconnect: Effect.void,
+    retryNow: Effect.void,
+  } satisfies EnvironmentSupervisor.EnvironmentSupervisor["Service"]);
+  const localTarget = new PrimaryConnectionTarget({
+    environmentId: EnvironmentId.make("local-environment"),
+    label: "Local environment",
+    httpBaseUrl: "http://localhost:3773",
+    wsBaseUrl: "ws://localhost:3773",
+  });
+  const localSupervisor = {
+    ...supervisor,
+    target: localTarget,
+    session: yield* SubscriptionRef.make(Option.some(session(localClient ?? client))),
+  };
+  const environmentRegistry = EnvironmentRegistry.EnvironmentRegistry.of({
+    entries: yield* SubscriptionRef.make<ReadonlyMap<EnvironmentId, ConnectionCatalogEntry>>(
+      new Map([
+        [
+          originTarget.environmentId,
+          { target: originTarget, profile: Option.none(), enabled: true },
+        ],
+        ...(localClient === undefined
+          ? []
+          : [
+              [
+                localTarget.environmentId,
+                { target: localTarget, profile: Option.none(), enabled: true },
+              ] as const,
+            ]),
+      ]),
+    ),
+    run: (environmentId, effect) =>
+      Effect.provideService(
+        effect,
+        EnvironmentSupervisor.EnvironmentSupervisor,
+        environmentId === localTarget.environmentId ? localSupervisor : supervisor,
+      ),
+    runStream: (_environmentId, stream) =>
+      Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+    followStream: (_environmentId, stream) =>
+      Stream.provideService(stream, EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+  } as EnvironmentRegistry.EnvironmentRegistry["Service"]);
+  const runtime = Atom.runtime(
+    Layer.mergeAll(
+      PullRequestRefreshes.layer,
+      Layer.succeed(PullRequestDiffLoader.PullRequestDiffLoader, {
+        load: () => Effect.die("unused"),
+      }),
+      Layer.succeed(EnvironmentQueryStore, null),
+    ).pipe(
+      Layer.provideMerge(
+        Layer.succeed(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+      ),
+    ),
+  );
+  const atoms = createPullRequestEnvironmentAtoms(runtime);
+  const registry = yield* Effect.acquireRelease(Effect.sync(AtomRegistry.make), (registry) =>
+    Effect.sync(() => registry.dispose()),
+  );
+  return { atoms, registry, environmentRegistry, supervisor };
+});
+
+it.effect("routes an exact revision file read only through a matching forge account", () =>
+  Effect.gen(function* () {
+    const commit = "a".repeat(40);
+    const path = ".t3/report.json";
+    let accountId = "other";
+    const clientFor = (local: boolean) =>
+      ({
+        [local ? WS_METHODS.pullRequestsRoutingIdentity : WS_METHODS.pullRequestsRouting]: () =>
+          Effect.sync(() => ({
+            host: "github.com",
+            provider: "github",
+            viewer: "reviewer",
+            accountId: local ? accountId : "123",
+          })),
+        [WS_METHODS.pullRequestsReadRevisionFile]: (input: {
+          readonly commit: string;
+          readonly path: string;
+          readonly expectedAccountId?: string;
+        }) =>
+          Effect.sync(() => {
+            expect(input).toMatchObject({ commit, path });
+            if (local) expect(input.expectedAccountId).toBe("123");
+            return { text: local ? "local report" : "origin report" };
+          }),
+      }) as unknown as WsRpcProtocolClient;
+    const { environmentRegistry, supervisor } = yield* makeTestRuntime(
+      clientFor(false),
+      clientFor(true),
+    );
+    const input = {
+      projectId: ProjectId.make("project-1"),
+      repository: "acme/web",
+      number: 7,
+      commit,
+      path,
+    };
+    const read = () =>
+      createPullRequestRouter()(WS_METHODS.pullRequestsReadRevisionFile, input).pipe(
+        Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, environmentRegistry),
+        Effect.provideService(PullRequestRoutingPermissions, trustedRouting),
+        Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
+        Effect.provideService(EnvironmentSupervisor.EnvironmentSupervisor, supervisor),
+      );
+    expect(yield* read()).toEqual({ text: "origin report" });
+    accountId = "123";
+    expect(yield* read()).toEqual({ text: "local report" });
+  }),
+);
+
+it.effect("keeps concurrent diff file reads on different hosts separate", () =>
+  Effect.gen(function* () {
+    const release = yield* Latch.make();
+    const started = yield* Latch.make();
+    const calls: string[] = [];
+    const client = {
+      [WS_METHODS.pullRequestsDiffFileContents]: (input: { readonly host: string }) =>
+        Effect.gen(function* () {
+          calls.push(input.host);
+          yield* started.open;
+          yield* release.await;
+          return { oldContents: "", newContents: input.host };
+        }),
+    } as unknown as WsRpcProtocolClient;
+    const { atoms, registry } = yield* makeTestRuntime(client);
+    const input = {
+      projectId: ProjectId.make("project-1"),
+      repository: "acme/web",
+      number: 1,
+      changeType: "change",
+      oldPath: "src/app.ts",
+      newPath: "src/app.ts",
+    } as const;
+    const first = yield* Effect.forkChild(
+      Effect.exit(
+        atoms.diffFileContents.run(registry, {
+          environmentId: TARGET.environmentId,
+          input: { ...input, host: "github.com" },
+        }),
+      ),
+      { startImmediately: true },
+    );
+    yield* started.await;
+    const second = yield* Effect.forkChild(
+      Effect.exit(
+        atoms.diffFileContents.run(registry, {
+          environmentId: TARGET.environmentId,
+          input: { ...input, host: "github.example.com" },
+        }),
+      ),
+      { startImmediately: true },
+    );
+    yield* release.open;
+
+    const results = yield* Fiber.joinAll([first, second]);
+    expect(results).toMatchObject([
+      { _tag: "Success", value: { newContents: "github.com" } },
+      { _tag: "Success", value: { newContents: "github.example.com" } },
+    ]);
+    expect(calls).toEqual(["github.com", "github.example.com"]);
+  }),
+);
 
 it("filters scoped pull request refresh events, handles reconnect gaps, and survives ring wraparound", () => {
   const p1 = ProjectId.make("project-1");

@@ -462,6 +462,7 @@ export function applyServerSettingsPatch(
     usageLimitSources: usageLimitSourcesPatch,
     textGenerators: textGeneratorsPatch,
     secretProviders: secretProvidersPatch,
+    extensionSettings: extensionSettingsPatch,
     sourceControlHosts: sourceControlHostsPatch,
     usagePriceOverrides: usagePriceOverridesPatch,
     usageModelAliases: usageModelAliasesPatch,
@@ -724,6 +725,14 @@ export function applyServerSettingsPatch(
                     : [],
               ),
             ),
+          ),
+        }
+      : {}),
+    ...(extensionSettingsPatch !== undefined
+      ? {
+          extensionSettings: mergeSettingsEntries(
+            current.extensionSettings ?? {},
+            extensionSettingsPatch,
           ),
         }
       : {}),

@@ -37,10 +37,24 @@ function CompactComposer({ parts }: ComposerSurfaceProps) {
   );
 }
 
+function PlainEditor() {
+  const { snapshot, actions } = useComposerController();
+  return (
+    <textarea
+      aria-label="Message"
+      data-testid="federated-plain-editor"
+      value={snapshot.text}
+      disabled={!snapshot.canEdit}
+      onChange={(event) => actions.replaceText(event.currentTarget.value)}
+    />
+  );
+}
+
 export const uiPlugin = {
   ...composerLayoutIdentity,
   target: "web",
   contributions: [
+    { localId: "plain-editor", kind: "composer.editor", Component: PlainEditor },
     { localId: "frame", kind: "decorator", Component: ComposerFrame },
     { localId: "compact", kind: "replacement", Component: CompactComposer },
   ],

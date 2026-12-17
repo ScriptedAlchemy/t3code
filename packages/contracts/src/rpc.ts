@@ -266,6 +266,8 @@ import {
   PullRequestChecks,
   PullRequestDiffFileContentsInput,
   PullRequestDiffFileContentsResult,
+  PullRequestRevisionFileInput,
+  PullRequestRevisionFileResult,
   PullRequestFilesViewedResult,
   PullRequestInvalidateInput,
   PullRequestRefreshSignal,
@@ -546,12 +548,14 @@ import {
 import {
   PluginPreviewWatchInput,
   PluginPreviewSnapshot,
+  PluginPreviewClickInput,
   PluginPreviewSessionInput,
   PluginPreviewError,
 } from "./pluginPreview.ts";
 
 export const WS_METHODS = {
   pluginsPreviewWatch: "plugins.preview.watch",
+  pluginsPreviewClick: "plugins.preview.click",
   pluginsPreviewStop: "plugins.preview.stop",
   pluginsInvoke: "plugins.invoke",
   pluginsCommand: "plugins.command",
@@ -765,6 +769,7 @@ export const WS_METHODS = {
   pullRequestsGenerateReviewGuide: "pullRequests.generateReviewGuide",
   pullRequestsThreadComments: "pullRequests.threadComments",
   pullRequestsDiffFileContents: "pullRequests.diffFileContents",
+  pullRequestsReadRevisionFile: "pullRequests.readRevisionFile",
   pullRequestsFilesViewed: "pullRequests.filesViewed",
   pullRequestsChangeBreakdown: "pullRequests.changeBreakdown",
   pullRequestsSetFilesViewed: "pullRequests.setFilesViewed",
@@ -1491,6 +1496,12 @@ const WsPullRequestsThreadCommentsRpc = Rpc.make(WS_METHODS.pullRequestsThreadCo
 const WsPullRequestsDiffFileContentsRpc = Rpc.make(WS_METHODS.pullRequestsDiffFileContents, {
   payload: PullRequestDiffFileContentsInput,
   success: PullRequestDiffFileContentsResult,
+  error: PullRequestRpcError,
+});
+
+const WsPullRequestsReadRevisionFileRpc = Rpc.make(WS_METHODS.pullRequestsReadRevisionFile, {
+  payload: PullRequestRevisionFileInput,
+  success: PullRequestRevisionFileResult,
   error: PullRequestRpcError,
 });
 
@@ -2833,6 +2844,11 @@ export const WsRpcGroup = RpcGroup.make(
     error: Schema.Union([PluginPreviewError, EnvironmentAuthorizationError]),
     stream: true,
   }),
+  Rpc.make(WS_METHODS.pluginsPreviewClick, {
+    payload: PluginPreviewClickInput,
+    success: Schema.Void,
+    error: Schema.Union([PluginPreviewError, EnvironmentAuthorizationError]),
+  }),
   Rpc.make(WS_METHODS.pluginsPreviewStop, {
     payload: PluginPreviewSessionInput,
     success: Schema.Void,
@@ -2985,6 +3001,7 @@ export const WsRpcGroup = RpcGroup.make(
   WsPullRequestsGenerateReviewGuideRpc,
   WsPullRequestsThreadCommentsRpc,
   WsPullRequestsDiffFileContentsRpc,
+  WsPullRequestsReadRevisionFileRpc,
   WsPullRequestsFilesViewedRpc,
   WsPullRequestsChangeBreakdownRpc,
   WsPullRequestsSetFilesViewedRpc,

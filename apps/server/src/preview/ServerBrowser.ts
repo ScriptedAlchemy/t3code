@@ -1,3 +1,4 @@
+import { browserHostPolicy } from "@t3tools/plugin-api/browser-host-policy";
 // oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-date, effecttsgo/global-timers -- Playwright callbacks run outside the Effect runtime.
 // Screencasts ignore emulated device scale; real 2x keeps captures sharp.
 // --disable-gpu uses cheaper software compositing while preserving SwiftShader WebGL.
@@ -781,6 +782,7 @@ const CLIPBOARD_SCRIPT = `(() => {
 })();`;
 
 const make = Effect.gen(function* () {
+  const originPolicy = browserHostPolicy(yield* HostProcess.Environment);
   const config = yield* ServerConfig.ServerConfig;
   const host = { platform: yield* HostProcess.Platform, arch: yield* HostProcess.Architecture };
   const manager = yield* PreviewManager.PreviewManager;
@@ -1818,6 +1820,11 @@ const make = Effect.gen(function* () {
   };
 
   const saveDownload = async (tab: ServerTab, download: Download) => {
+    if (originPolicy.denies(download.url())) {
+      await download.cancel().catch(constVoid);
+      await download.delete().catch(constVoid);
+      return;
+    }
     const id = NodeCrypto.randomUUID();
     const path = NodePath.join(downloadDir(tab), id);
     const navigation =
@@ -1993,11 +2000,25 @@ const make = Effect.gen(function* () {
         : Option.some({ path: download.path, fileName: download.fileName });
     });
 
-  const preparedContexts = new WeakSet<BrowserContext>();
-  const prepareContext = async (context: BrowserContext) => {
-    if (preparedContexts.has(context)) return;
-    preparedContexts.add(context);
-    await context.grantPermissions(["clipboard-write"]);
+  const contextPreparation = new WeakMap<BrowserContext, Promise<void>>();
+  const prepareContext = (context: BrowserContext) => {
+    const existing = contextPreparation.get(context);
+    if (existing) return existing;
+    const preparation = (async () => {
+      await context.grantPermissions(["clipboard-write"]);
+      if (originPolicy.active) {
+        await context.route("**/*", (route) =>
+          route.request().isNavigationRequest() && originPolicy.denies(route.request().url())
+            ? route.abort("blockedbyclient")
+            : route.fallback(),
+        );
+      }
+    })().catch((error: unknown) => {
+      contextPreparation.delete(context);
+      throw error;
+    });
+    contextPreparation.set(context, preparation);
+    return preparation;
   };
 
   const recordCopies = async (cdp: CDPSession) => {
@@ -2067,7 +2088,7 @@ const make = Effect.gen(function* () {
   };
 
   const adoptPopup = async (opener: ServerTab, popup: Page) => {
-    if (opener.closing) {
+    if (opener.closing || originPolicy.denies(popup.url())) {
       await popup.close().catch(constVoid);
       return;
     }
