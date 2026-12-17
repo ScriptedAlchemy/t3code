@@ -20,7 +20,7 @@ import * as SchemaGetter from "effect/SchemaGetter";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as SqlitePersistence from "../persistence/Sqlite.ts";
-import * as DomainCommit from "../plugins/DomainCommit.ts";
+import type * as DomainCommit from "../plugins/DomainCommit.ts";
 import * as DomainRegistry from "../plugins/DomainRegistry.ts";
 import * as TaskRegistry from "../plugins/TaskRegistry.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
@@ -63,13 +63,10 @@ const preparation: DomainCommit.TaskPreparation = {
   allocatedIds: [],
   coreRevisions: [],
 };
-const unusedCommits = DomainCommit.DomainCommit.of({
-  execute: () => Effect.die("Unexpected command execution."),
-  snapshot: () => Effect.succeed(preparation.snapshot),
-  readCommitted: () => Effect.succeed([]),
+const taskCommits = {
   prepareTask: () => Effect.succeed(preparation),
   completeTask: () => Effect.die("The task must not reach completion."),
-});
+};
 const layerOutbox = EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
 const layerRegistries = Layer.merge(DomainRegistry.layer, TaskRegistry.layer);
 
@@ -146,7 +143,7 @@ it.effect("keeps the new claim's cancellation signal when a deferred worker fini
       awaitAvailable: Effect.never,
       notifyAvailable: Effect.void,
     });
-    const layerWorker = EffectWorker.layerWithTasksAndOptions({ workerId }).pipe(
+    const layerWorker = EffectWorker.layerWithTaskCommits({ workerId }, taskCommits).pipe(
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(EffectOutbox.EffectOutboxV2, {
@@ -158,7 +155,6 @@ it.effect("keeps the new claim's cancellation signal when a deferred worker fini
               ),
           }),
           Layer.succeed(TaskRegistry.TaskRegistry, missingHandler),
-          Layer.succeed(DomainCommit.DomainCommit, unusedCommits),
           Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
             execute: () => Effect.die("Unexpected core work."),
           }),
@@ -228,12 +224,14 @@ it.effect("bounds payload decoding by the task timeout while core turns can proc
     });
     yield* tasks.register(registration);
     yield* outbox.enqueue([task(taskId, declaration)]);
-    const layerWorker = EffectWorker.layerWithTasksAndOptions({ workerId: "timeout-worker" }).pipe(
+    const layerWorker = EffectWorker.layerWithTaskCommits(
+      { workerId: "timeout-worker" },
+      taskCommits,
+    ).pipe(
       Layer.provide(
         Layer.mergeAll(
           Layer.succeed(EffectOutbox.EffectOutboxV2, outbox),
           Layer.succeed(TaskRegistry.TaskRegistry, tasks),
-          Layer.succeed(DomainCommit.DomainCommit, unusedCommits),
           Layer.succeed(EffectWorker.OrchestrationEffectExecutorV2, {
             execute: () =>
               Effect.sync(() => {
