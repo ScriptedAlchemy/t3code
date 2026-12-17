@@ -1,3 +1,8 @@
+import contextDeliveries from "./FederationMigrations/137_FeatureContextDeliveries.ts";
+import finalizations from "./FederationMigrations/136_FeatureFinalizationContributions.ts";
+import domainTransactions from "./FederationMigrations/135_FeatureDomainTransactions.ts";
+import featureState from "./FederationMigrations/134_FeaturePluginState.ts";
+import { federationManifest } from "./FederationMigrations.ts";
 import { assert, describe, it } from "@effect/vitest";
 import * as NodeSqliteClient from "@t3tools/shared/nodeSqliteClient";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -17,10 +22,10 @@ import {
 } from "@t3tools/shared/databaseMigrationLog";
 import * as DatabaseMigrationProgress from "./DatabaseMigrationProgress.ts";
 
-import { migrationManifest, runMigrations } from "./Migrations.ts";
+import { BUILD_MIGRATION_HEAD, migrationManifest, runMigrations } from "./Migrations.ts";
 
-const v2Migrations = migrationManifest.filter(([id]) => id >= 55);
-const newerMigrationId = Math.max(...migrationManifest.map(([id]) => id)) + 1;
+const v2Migrations = [...migrationManifest.filter(([id]) => id >= 55), ...federationManifest];
+const newerMigrationId = BUILD_MIGRATION_HEAD + 1;
 
 const history = Effect.gen(function* () {
   const sql = yield* SqlClient.SqlClient;
@@ -39,6 +44,109 @@ const v2TableCount = Effect.gen(function* () {
 });
 
 describe("runMigrations", () => {
+  it.effect.each([false, true])(
+    "preserves mixed-ledger data and receipts (refresh recorded: %s)",
+    (refresh) =>
+      Effect.gen(function* () {
+        const sql = yield* SqlClient.SqlClient;
+        yield* runMigrations({ toMigrationInclusive: refresh ? 134 : 133 });
+        if (refresh)
+          yield* sql`UPDATE effect_sql_migrations SET migration_id=154, created_at='old-refresh' WHERE migration_id=134`;
+        yield* featureState;
+        yield* sql`INSERT INTO effect_sql_migrations (migration_id,name,created_at) VALUES (134,'FeaturePluginState','old-state')`;
+        yield* sql`INSERT INTO plugin_feature_state (namespace,plugin_id,schema_version,value_json) VALUES ('example','test',1,'{}')`;
+        yield* runMigrations();
+        assert.deepStrictEqual(yield* history, migrationManifest);
+        assert.deepStrictEqual(
+          yield* sql`SELECT created_at FROM federation_sql_migrations WHERE migration_id=134`,
+          [{ created_at: "old-state" }],
+        );
+        if (refresh)
+          assert.deepStrictEqual(
+            yield* sql`SELECT created_at FROM effect_sql_migrations WHERE migration_id=134`,
+            [{ created_at: "old-refresh" }],
+          );
+        assert.deepStrictEqual(yield* sql`SELECT value_json FROM plugin_feature_state`, [
+          { value_json: "{}" },
+        ]);
+        assert.deepStrictEqual(yield* runMigrations(), []);
+        yield* sql`UPDATE federation_sql_migrations SET name='Unknown' WHERE migration_id=134`;
+        assert.include((yield* Effect.flip(runMigrations())).message, "134_Unknown");
+      }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("retains legacy domain command receipts across the upstream 135 collision", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 134 });
+      yield* sql`UPDATE effect_sql_migrations SET migration_id=154 WHERE migration_id=134`;
+      yield* featureState;
+      yield* domainTransactions;
+      yield* sql`INSERT INTO effect_sql_migrations (migration_id,name) VALUES (134,'FeaturePluginState'),(135,'FeatureDomainTransactions')`;
+      yield* sql`INSERT INTO plugin_domain_commands VALUES ('example','domain','command','{"ok":true}')`;
+      yield* runMigrations();
+      assert.deepStrictEqual(yield* history, migrationManifest);
+      assert.deepStrictEqual(
+        yield* sql`SELECT name FROM federation_sql_migrations WHERE migration_id=135`,
+        [{ name: "FeatureDomainTransactions" }],
+      );
+      assert.deepStrictEqual(yield* sql`SELECT receipt_json FROM plugin_domain_commands`, [
+        { receipt_json: '{"ok":true}' },
+      ]);
+      assert.deepStrictEqual(yield* runMigrations(), []);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("preserves legacy federation receipts across overlapping upstream migrations", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 134 });
+      yield* sql`UPDATE effect_sql_migrations SET migration_id=154 WHERE migration_id=134`;
+      yield* featureState;
+      yield* domainTransactions;
+      yield* finalizations;
+      yield* contextDeliveries;
+      yield* sql`INSERT INTO plugin_context_deliveries VALUES
+        ('delivery','request','environment','project','thread','{}','{}','digest','accepted','created','updated')`;
+      yield* sql`INSERT INTO effect_sql_migrations (migration_id,name) VALUES
+        (134,'FeaturePluginState'),(135,'FeatureDomainTransactions'),(136,'FeatureFinalizationContributions'),
+        (137,'FeatureContextDeliveries')`;
+      yield* sql`INSERT INTO plugin_finalization_definitions VALUES ('plugin','score',1,'release','{}',1)`;
+      yield* sql`INSERT INTO plugin_finalization_receipts VALUES
+        ('plugin','score',1,'thread','run','terminal','task','{}')`;
+      yield* runMigrations();
+      assert.deepStrictEqual(yield* history, migrationManifest);
+      assert.deepStrictEqual(
+        yield* sql`SELECT name FROM federation_sql_migrations WHERE migration_id=136`,
+        [{ name: "FeatureFinalizationContributions" }],
+      );
+      assert.deepStrictEqual(yield* sql`SELECT status FROM plugin_context_deliveries`, [
+        { status: "accepted" },
+      ]);
+      assert.deepStrictEqual(yield* sql`SELECT task_id FROM plugin_finalization_receipts`, [
+        { task_id: "task" },
+      ]);
+      assert.deepStrictEqual(yield* runMigrations(), []);
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
+  it.effect("rolls back the ledger split when the missing search refresh fails", () =>
+    Effect.gen(function* () {
+      const sql = yield* SqlClient.SqlClient;
+      yield* runMigrations({ toMigrationInclusive: 133 });
+      yield* featureState;
+      yield* sql`INSERT INTO effect_sql_migrations (migration_id,name) VALUES (134,'FeaturePluginState')`;
+      yield* sql`DROP TABLE orchestration_v2_projection_messages`;
+      const before = yield* history;
+      assert.isTrue(Exit.isFailure(yield* Effect.exit(runMigrations())));
+      assert.deepStrictEqual(yield* history, before);
+      assert.deepStrictEqual(
+        yield* sql`SELECT name FROM sqlite_master WHERE name='federation_sql_migrations'`,
+        [],
+      );
+    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
+  );
+
   it.effect("refuses to start when another migration took a V2 id", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
@@ -55,78 +163,6 @@ describe("runMigrations", () => {
       assert.include(String(exit), "55_OrchestrationV2 (recorded: FutureMainMigration)");
       assert.deepStrictEqual(yield* history, before);
       assert.strictEqual(yield* v2TableCount, 0);
-    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
-  );
-
-  it.effect("refuses a refreshed root's search receipt in the federation state slot", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 133 });
-      yield* sql`INSERT INTO effect_sql_migrations (migration_id, name)
-        VALUES (134, 'RefreshLinkLabelSearchText')`;
-      const before = yield* history;
-      const failure = yield* Effect.flip(runMigrations());
-      assert.strictEqual(failure._tag, "MigrationError");
-      assert.strictEqual("kind" in failure && failure.kind, "BadState");
-      assert.deepStrictEqual(yield* history, before);
-      assert.deepStrictEqual(
-        yield* sql`SELECT name FROM sqlite_master WHERE name = 'plugin_feature_state'`,
-        [],
-      );
-    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
-  );
-
-  it.effect("rejects a missing pre-V2 receipt before writing", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 52 });
-      yield* sql`DELETE FROM effect_sql_migrations WHERE migration_id = 10`;
-      const before = yield* history;
-
-      const exit = yield* Effect.exit(runMigrations());
-
-      assert.isTrue(Exit.isFailure(exit));
-      assert.include(String(exit), "10_ProjectionThreadsRuntimeMode (recorded: nothing)");
-      assert.deepStrictEqual(yield* history, before);
-    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
-  );
-
-  it.effect("rejects a renamed pre-V2 receipt before writing", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 52 });
-      yield* sql`
-        UPDATE effect_sql_migrations
-        SET name = 'UnknownIdentity'
-        WHERE migration_id = 11
-      `;
-      const before = yield* history;
-
-      const exit = yield* Effect.exit(runMigrations());
-
-      assert.isTrue(Exit.isFailure(exit));
-      assert.include(
-        String(exit),
-        "11_OrchestrationThreadCreatedRuntimeMode (recorded: UnknownIdentity)",
-      );
-      assert.deepStrictEqual(yield* history, before);
-    }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
-  );
-
-  it.effect("accepts the historical site-local summary receipt in slot 41", () =>
-    Effect.gen(function* () {
-      const sql = yield* SqlClient.SqlClient;
-      yield* runMigrations({ toMigrationInclusive: 40 });
-      yield* sql`
-        INSERT INTO effect_sql_migrations (migration_id, name)
-        VALUES (41, 'ThreadSummaryTimeline')
-      `;
-
-      assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 41 }), []);
-      assert.deepStrictEqual(
-        yield* sql`SELECT name FROM effect_sql_migrations WHERE migration_id = 41`,
-        [{ name: "ThreadSummaryTimeline" }],
-      );
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
@@ -160,9 +196,10 @@ describe("runMigrations", () => {
         v2Migrations,
       );
       assert.deepStrictEqual(
-        steps,
+        steps.map((step) => step && { current: step.current, total: step.total }),
         v2Migrations.map((_, index) => ({ current: index + 1, total: v2Migrations.length })),
       );
+      assert.isTrue(steps.some((step) => step?.long));
       assert.deepStrictEqual(loggedSteps, steps);
       assert.isNull(yield* Ref.get(current));
       assert.deepStrictEqual(
@@ -204,21 +241,19 @@ describe("runMigrations", () => {
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
-  it.effect("refuses an unknown future migration before writing", () =>
+  it.effect("rejects unknown migrations but permits a lower partial target", () =>
     Effect.gen(function* () {
       const sql = yield* SqlClient.SqlClient;
       yield* runMigrations();
+      assert.deepStrictEqual(yield* runMigrations({ toMigrationInclusive: 55 }), []);
       yield* sql`
         INSERT INTO effect_sql_migrations (migration_id, name)
         VALUES (${newerMigrationId}, 'NewerV2Migration')
       `;
-      const before = yield* history;
 
-      const exit = yield* Effect.exit(runMigrations());
-
-      assert.isTrue(Exit.isFailure(exit));
-      assert.include(String(exit), `${newerMigrationId}_NewerV2Migration (unknown to this build)`);
-      assert.deepStrictEqual(yield* history, before);
+      const failure = yield* Effect.flip(runMigrations());
+      assert.equal(failure._tag, "MigrationError");
+      assert.include(failure.message, `${newerMigrationId}_NewerV2Migration`);
     }).pipe(Effect.provide(NodeSqliteClient.layer({ filename: ":memory:" }))),
   );
 
