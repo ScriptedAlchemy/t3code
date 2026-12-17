@@ -504,6 +504,11 @@ export const layer = Layer.effect(
               registration.evidence?.(request.scope, Effect.sync(registration.isCurrent)) ??
               unavailableEvidence("undeclared");
             const workspace = yield* evidence.readWorkspace.pipe(
+              Effect.tapError((error) =>
+                Effect.logDebug("Context transition workspace unavailable", {
+                  reason: error.reason,
+                }),
+              ),
               Effect.mapError(
                 () =>
                   new ContextPreparationError({ reason: "unavailable", pluginId: entry.pluginId }),
@@ -530,6 +535,9 @@ export const layer = Layer.effect(
               inconsistent,
             ).pipe(
               Effect.flatMap(Schema.decodeEffect(FeatureContextTransition)),
+              Effect.tapError((error) =>
+                Effect.logDebug("Context transition proposal failed", { errorType: error._tag }),
+              ),
               Effect.mapError(
                 () =>
                   new ContextPreparationError({
