@@ -105,14 +105,20 @@ export const checkFeatureProviderDeliverySmoke = Effect.fn("FeatureProviderDeliv
             ? Effect.succeed(item.projection)
             : client[ORCHESTRATION_V2_WS_METHODS.getThreadProjection]({ threadId }),
         ),
+        // Wait for the asynchronous checkpoint write so replay compares against the final run.
         Stream.filter((projection) =>
-          projection.runs.some((run) => run.userMessageId === messageId && run.status === "failed"),
+          projection.runs.some(
+            (run) =>
+              run.userMessageId === messageId &&
+              run.status === "failed" &&
+              run.checkpointId !== null,
+          ),
         ),
         Stream.runHead,
         Effect.flatMap((value) =>
           Effect.fromOption(
             value,
-            () => new FeatureProviderDeliverySmokeError({ stage: "failed run" }),
+            () => new FeatureProviderDeliverySmokeError({ stage: "failed run checkpoint" }),
           ),
         ),
         Effect.timeout("60 seconds"),
