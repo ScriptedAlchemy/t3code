@@ -16,7 +16,6 @@ import { CodexSettings, ProviderInstanceId } from "@t3tools/contracts";
 
 import * as ServerConfig from "../config.ts";
 import { makeProcessProbe, processProbeSource } from "../testUtils/processProbe.ts";
-import type * as TextGeneration from "./TextGeneration.ts";
 import { makeCodexTextGeneration } from "./CodexTextGeneration.ts";
 import { writeFakeCli } from "@t3tools/provider-testing/fakeCli";
 const decodeCodexSettings = Schema.decodeSync(CodexSettings);
@@ -38,6 +37,8 @@ interface FakeCodexInput {
   mcpServers?: ReadonlyArray<{ name: string; enabled: boolean }> | number;
   requiredCwd?: string;
   requireInstructions?: string;
+  stdinMustContain?: string;
+  requireMcpServersOff?: ReadonlyArray<string>;
   requireCanonicalOutputPath?: boolean;
   requireDaybreakOff?: boolean;
   cliProbeVersion?: string | null | undefined;
@@ -50,6 +51,8 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
     mcpServers: input.mcpServers ?? [],
     requiredCwd: input.requiredCwd ?? null,
     requireInstructions: input.requireInstructions ?? null,
+    stdinMustContain: input.stdinMustContain ?? null,
+    requireMcpServersOff: input.requireMcpServersOff ?? [],
     requireCanonicalOutputPath: input.requireCanonicalOutputPath ?? false,
     requireDaybreakOff: input.requireDaybreakOff ?? false,
     cliProbeVersion: input.cliProbeVersion === undefined ? "0.174.0" : input.cliProbeVersion,
@@ -98,18 +101,23 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         "    outputPath = args[index] ?? null;",
         "  }",
         "}",
-        "for await (const _ of process.stdin) {}",
+        'let stdin = "";',
+        'process.stdin.setEncoding("utf8");',
+        "for await (const chunk of process.stdin) stdin += chunk;",
+        'if (check.stdinMustContain !== null && !stdin.includes(check.stdinMustContain)) fail("missing prompt", 12);',
         "function fail(message, code) {",
         '  process.stderr.write(message + "\\n");',
         "  process.exit(code);",
         "}",
         "// Like Codex: a later mcp_servers={...} override replaces servers earlier -c flags defined.",
         "const servers = new Map();",
+        "let disabledServers = [];",
         "for (let index = 0; index < args.length; index += 1) {",
         '  if (args[index] !== "-c" && args[index] !== "--config") continue;',
         '  const value = args[index + 1] ?? "";',
         '  if (value.startsWith("mcp_servers={")) {',
         '    const named = [...value.matchAll(/"([^"]+)"=\\{enabled=false\\}/g)].map((match) => match[1]);',
+        "    disabledServers = named;",
         "    for (const name of [...servers.keys()]) {",
         "      if (named.includes(name)) servers.set(name, false);",
         "      else servers.delete(name);",
@@ -121,6 +129,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         '    servers.set(name, servers.get(name) === true || key === "url" || key === "command");',
         "  }",
         "}",
+        'if (!check.requireMcpServersOff.every((name) => disabledServers.includes(name))) fail("MCP server still enabled", 13);',
         "for (const [name, hasTransport] of servers) {",
         '  if (!hasTransport) fail("Error loading config.toml: invalid transport in `mcp_servers." + name + "`", 12);',
         "}",

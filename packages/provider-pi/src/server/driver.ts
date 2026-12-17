@@ -12,7 +12,7 @@ import * as ProviderLatestVersions from "@t3tools/provider-core/server/ProviderL
 import * as ProviderHost from "@t3tools/provider-core/server/ProviderHost";
 import {
   makeLazyProviderAdapter,
-  makeLazyProviderTextGeneration,
+  makeLazyFeatureTextGeneration,
 } from "@t3tools/provider-core/server/lazyAdapter";
 import { turnScopedSelectionTransition } from "@t3tools/provider-core/server/selectionTransition";
 import { piUsageReader, type PiUsageReaderEnv } from "./usage.ts";
@@ -138,7 +138,7 @@ export const PiDriver: ProviderDriver<PiSettings, PiDriverEnv, PiUsageReaderEnv>
           config,
         }),
     });
-    const textGeneration = yield* makeLazyProviderTextGeneration({
+    const textGeneration = yield* makeLazyFeatureTextGeneration({
       driver: DRIVER_KIND,
       load: Effect.promise(() => import("./textGeneration.ts")).pipe(
         Effect.flatMap(({ makePiTextGeneration }) =>
