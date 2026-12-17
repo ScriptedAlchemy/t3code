@@ -60,8 +60,15 @@ function withExpoFederation(config, { entryFile, hostEntryFile }) {
       if (moduleName === "./hmr" && expoBundleLoaders.has(context.originModulePath))
         return { type: "sourceFile", filePath: expoHmrClient };
       // HTTP decodes [metro-project] before resolution, but HMR passes it through from serverRoot.
-      // Keep the exact generated host alias on MF's resolver so it registers the same virtual graph.
-      return resolve(context, hostAliases.get(moduleName) ?? moduleName, platform);
+      // Resolve the exact host alias from the actual origin so both register the same virtual graph.
+      const hostAlias = hostAliases.get(moduleName);
+      if (hostAlias !== undefined)
+        return resolve(
+          context,
+          `.${urlPath(path.dirname(context.originModulePath), path.resolve(config.projectRoot, hostAlias))}`,
+          platform,
+        );
+      return resolve(context, moduleName, platform);
     },
   };
   const entries = new Set([
