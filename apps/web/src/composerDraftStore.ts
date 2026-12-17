@@ -4952,7 +4952,11 @@ const composerDraftStore = create<ComposerDraftStoreState>()(
                   );
             if (scopedDestination === null) return state;
             const nextDestination = clearStaleFileUploadMetadata(
-              { ...destination, ...composerDraftContent(scopedDestination), movedFromDraftKey: fromKey },
+              {
+                ...destination,
+                ...composerDraftContent(scopedDestination),
+                movedFromDraftKey: fromKey,
+              },
               destinationEnvironmentId,
             );
             // Moved images still use these blob URLs at the destination; do not revoke them.

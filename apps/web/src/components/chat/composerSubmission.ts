@@ -44,16 +44,22 @@ function getComposerExtensionValidationMessage(
       !contexts.some((record) => record.contextId === reference.contextId),
   );
   if (missing)
-    return composerContextFailureMessage({
-      ok: false,
-      contextId: missing.contextId,
-      reason: "unavailable",
-    });
+    return composerContextFailureMessage(
+      {
+        ok: false,
+        contextId: missing.contextId,
+        reason: "unavailable",
+      },
+      resolve,
+    );
   if (
     !extension.registry.inspectContext &&
     contexts.some((record) => record.kind === "plugin" && "required" in record && record.required)
   )
-    return composerContextFailureMessage({ ok: false, contextId: "", reason: "unavailable" });
+    return composerContextFailureMessage(
+      { ok: false, contextId: "", reason: "unavailable" },
+      resolve,
+    );
   const contextFailure = extension.registry.inspectContext?.(
     extension.snapshot.extensionContexts ?? [],
     {
@@ -64,7 +70,7 @@ function getComposerExtensionValidationMessage(
         extension.snapshot.threadId === null ? null : ThreadId.make(extension.snapshot.threadId),
     },
   );
-  if (contextFailure) return composerContextFailureMessage(contextFailure);
+  if (contextFailure) return composerContextFailureMessage(contextFailure, resolve);
   if (input.submissionTarget === "pending-user-input") {
     return contexts.length > 0
       ? resolve(msg("Remove extension context before answering this question."))

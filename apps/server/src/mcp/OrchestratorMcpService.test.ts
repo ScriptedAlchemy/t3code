@@ -95,7 +95,6 @@ import { buildUnavailableProviderSnapshot } from "../provider/unavailableProvide
 import * as ProjectService from "../project/ProjectService.ts";
 import * as ScheduledTaskService from "../scheduledTasks/ScheduledTaskService.ts";
 import * as ServerSettings from "../serverSettings.ts";
-import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as BrowserCredentialTargets from "../preview/BrowserCredentialTargets.ts";
 import * as RemoteDelegation from "../peer/RemoteDelegation.ts";
 import type { McpInvocationScope } from "./McpInvocationContext.ts";
@@ -2055,10 +2054,10 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
         | undefined;
       let boundCard: string | undefined;
       let cancelled = false;
-      const dependencies = Layer.mergeAll(
-        NodeServices.layer,
-        NodeCrypto.layer,
-        Layer.mock(BrowserCredentialTargets.BrowserCredentialTargets)({
+      const targets = Layer.effect(
+        BrowserCredentialTargets.BrowserCredentialTargets,
+        Effect.map(BrowserCredentialTargets.make(scope.environmentId), (real) => ({
+          ...real,
           bindRequest: (caller, useId, requestId) =>
             Effect.sync(() => {
               assert.deepEqual(caller, browserScope);
@@ -2071,8 +2070,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
               assert.equal(useId, binding.useId);
               cancelled = true;
             }),
-        }),
-        Layer.mock(ThreadManagementService.ThreadManagementService)({
+        })),
+      ).pipe(Layer.provide(NodeCrypto.layer));
+      const dependencies = layerOrchestratorMcp({
+        wrapThreads: (real) => ({
+          ...real,
           getThreadRecords: () =>
             Effect.sync(
               () =>
@@ -2095,18 +2097,11 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
             if (command.type !== "secret_request.record") return Effect.die("Unexpected command");
             return Effect.sync(() => {
               card = command;
-              return {} as never;
+              return emptyDispatchResult;
             });
           },
         }),
-        ServerSettings.layerTest(),
-        providerRegistryLayer([]),
-        adapterRegistryLayer([]),
-        Layer.mock(ProjectService.ProjectService)({}),
-        Layer.mock(SecretRequests.SecretRequests)({}),
-        Layer.mock(RemoteDelegation.RemoteDelegation)({}),
-        Layer.mock(ScheduledTaskService.ScheduledTaskService)({}),
-      );
+      }).pipe(Layer.provide(targets));
       yield* Effect.gen(function* () {
         const service = yield* OrchestratorMcpService.OrchestratorMcpService;
         const input = {
@@ -2137,7 +2132,7 @@ it.layer(layerMcpSupportBase)("OrchestratorMcpService provider resolution", (it)
           (yield* service.requestSecret(scope, input).pipe(Effect.flip)).code,
           "invalid_request",
         );
-      }).pipe(Effect.provide(layerOrchestratorService.pipe(Layer.provide(dependencies))));
+      }).pipe(Effect.provide(dependencies));
     }),
   );
 

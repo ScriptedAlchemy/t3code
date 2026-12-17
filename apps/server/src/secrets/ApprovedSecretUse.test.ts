@@ -240,13 +240,20 @@ const withBroker = <A, E, R>(
           })),
         ).pipe(Layer.provide(Settings.layerTest()));
     const dependencies = Layer.mergeAll(
-      Layer.mock(BrowserCredentialTargets.BrowserCredentialTargets)({
-        validateRequest: (binding, requestId) =>
-          Effect.sync(() => {
-            assert.deepEqual(binding, options.browserUse);
-            assert.equal(requestId, turnItemId);
+      Layer.effect(
+        BrowserCredentialTargets.BrowserCredentialTargets,
+        Effect.map(
+          BrowserCredentialTargets.make(EnvironmentId.make("browser-environment")),
+          (real) => ({
+            ...real,
+            validateRequest: (binding, requestId) =>
+              Effect.sync(() => {
+                assert.deepEqual(binding, options.browserUse);
+                assert.equal(requestId, turnItemId);
+              }),
           }),
-      }),
+        ),
+      ).pipe(Layer.provide(NodeCrypto.layer)),
       settings,
       catalogLayer,
       layerGrantor(principal, {

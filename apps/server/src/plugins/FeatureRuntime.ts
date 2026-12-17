@@ -151,6 +151,7 @@ const unavailable = ({ requestId }: { readonly requestId: string }) =>
   Effect.fail(new PluginOperationError({ requestId, code: "unavailable", retryable: false }));
 
 export const layerEmpty = Layer.succeed(FeatureRuntime, {
+  distributionThreadPolicyDefault: undefined,
   catalog: [],
   tools: [],
   invoke: unavailable,
@@ -470,7 +471,7 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
       });
       const services = new Map<string, ActivatedFeatureService>();
       for (const implementation of plugin.providedServices ?? []) {
-        // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- A remote acquisition failure is wrapped at the activation boundary.
+        // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- A remote acquisition failure is wrapped at the activation boundary.
         const handle = yield* implementation.acquire.pipe(
           Effect.provideService(FeatureState, state),
           Effect.provideService(FeatureServices, serviceBindings),
@@ -580,7 +581,14 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
                   return yield* new FeatureDomainReadError({ reason: "unavailable" });
                 const page = yield* domainServices.contextDeliveries
                   .query(request.scope, release.pluginId, { limit: 100 })
-                  .pipe(Effect.mapError(() => new FeatureDomainReadError({ reason: "internal" })));
+                  .pipe(
+                    Effect.tapError((error) =>
+                      Effect.logDebug("FeatureRuntime internal", {
+                        errorType: error instanceof Error ? error.name : typeof error,
+                      }),
+                    ),
+                    Effect.mapError(() => new FeatureDomainReadError({ reason: "internal" })),
+                  );
                 if (!admitted || !live || closed)
                   return yield* new FeatureDomainReadError({ reason: "unavailable" });
                 return Object.freeze(page.items.map((item) => Object.freeze(item.receipt)));
@@ -597,6 +605,11 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
                   const page = yield* domainServices.contextDeliveries
                     .query(request.scope, release.pluginId, query)
                     .pipe(
+                      Effect.tapError((error) =>
+                        Effect.logDebug("FeatureRuntime internal", {
+                          errorType: error instanceof Error ? error.name : typeof error,
+                        }),
+                      ),
                       Effect.mapError(() => new FeatureDomainReadError({ reason: "internal" })),
                     );
                   if (!admitted || !live || closed)
@@ -611,7 +624,14 @@ const make = Effect.fn("FeatureRuntime.make")(function* (
                   return yield* new FeatureDomainReadError({ reason: "unavailable" });
                 const page = yield* domainServices.contextDeliveries
                   .observations(request.scope, release.pluginId, query)
-                  .pipe(Effect.mapError(() => new FeatureDomainReadError({ reason: "internal" })));
+                  .pipe(
+                    Effect.tapError((error) =>
+                      Effect.logDebug("FeatureRuntime internal", {
+                        errorType: error instanceof Error ? error.name : typeof error,
+                      }),
+                    ),
+                    Effect.mapError(() => new FeatureDomainReadError({ reason: "internal" })),
+                  );
                 if (!admitted || !live || closed)
                   return yield* new FeatureDomainReadError({ reason: "unavailable" });
                 return page;

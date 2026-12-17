@@ -1011,7 +1011,7 @@ const layerPluginTaskExecution = (commits: TaskCommits) =>
                       ),
                     })
                   : yield* generationPort.forTask({ claim, isCurrent: registered.isCurrent });
-              // @effect-diagnostics-next-line anyUnknownInErrorContext:off -- The remote task's unknown failure is wrapped at this executor boundary.
+              // oxlint-disable-next-line effecttsgo/any-unknown-in-error-context -- The remote task's unknown failure is wrapped at this executor boundary.
               const plan = yield* Effect.suspend(() => registered.handler.run(payload)).pipe(
                 Effect.provideService(
                   FeatureServices,
@@ -1032,9 +1032,14 @@ const layerPluginTaskExecution = (commits: TaskCommits) =>
                     if (resources === undefined) {
                       return yield* new FeatureResourceError({ code: "unavailable" });
                     }
-                    const current = outbox
-                      .isClaimCurrent(fence)
-                      .pipe(Effect.mapError(() => new FeatureResourceError({ code: "internal" })));
+                    const current = outbox.isClaimCurrent(fence).pipe(
+                      Effect.tapError((error) =>
+                        Effect.logDebug("EffectWorker internal", {
+                          errorType: error instanceof Error ? error.name : typeof error,
+                        }),
+                      ),
+                      Effect.mapError(() => new FeatureResourceError({ code: "internal" })),
+                    );
                     if (!registered.isCurrent() || !(yield* current)) {
                       return yield* new FeatureResourceError({ code: "stale" });
                     }

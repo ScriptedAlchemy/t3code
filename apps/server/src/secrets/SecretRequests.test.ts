@@ -154,13 +154,20 @@ const withService = <A, E>(
     const requestThreadId = options.threadId ?? threadId;
     const vaultProvider = options.vault ?? fakeVault();
     const layerDependencies = Layer.mergeAll(
-      Layer.mock(BrowserCredentialTargets.BrowserCredentialTargets)({
-        validateRequest: (binding, requestId) =>
-          Effect.sync(() => {
-            assert.deepEqual(binding, options.browserUse);
-            assert.equal(requestId, turnItemId);
+      Layer.effect(
+        BrowserCredentialTargets.BrowserCredentialTargets,
+        Effect.map(
+          BrowserCredentialTargets.make(EnvironmentId.make("browser-environment")),
+          (real) => ({
+            ...real,
+            validateRequest: (binding, requestId) =>
+              Effect.sync(() => {
+                assert.deepEqual(binding, options.browserUse);
+                assert.equal(requestId, turnItemId);
+              }),
           }),
-      }),
+        ),
+      ).pipe(Layer.provide(NodeCrypto.layer)),
       NodeCrypto.layer,
       NodeServices.layer,
       ThreadCommandExecutor.layer,

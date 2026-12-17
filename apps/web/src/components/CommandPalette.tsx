@@ -708,7 +708,7 @@ function OpenCommandPaletteDialog(props: {
     project: EnvironmentProject,
     pathnameAtSubmit: string,
   ): Promise<boolean> => {
-    if (addProjectDraftId === null || !moveDraftToProject(addProjectDraftId, project)) {
+    if (addProjectDraftId === null || !moveDraftToProject(addProjectDraftId, project, messages)) {
       return false;
     }
     if (router.latestLocation.pathname === pathnameAtSubmit) {

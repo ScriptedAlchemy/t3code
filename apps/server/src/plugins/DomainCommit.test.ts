@@ -1581,14 +1581,7 @@ describe("durable domain tasks", () => {
                   ],
                 },
         }),
-      ).pipe(
-        Layer.provide(
-          Layer.mergeAll(
-            SecureRandom.layerWebCrypto,
-            Layer.mock(FeatureStateStore.FeatureStateStore)({ reserve: () => Effect.void }),
-          ),
-        ),
-      );
+      ).pipe(Layer.provide(Layer.mergeAll(SecureRandom.layerWebCrypto, FeatureStateStore.layer)));
       yield* Effect.gen(function* () {
         yield* seedThreads;
         const commits = yield* DomainCommit.DomainCommit;

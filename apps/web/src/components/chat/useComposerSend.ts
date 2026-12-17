@@ -535,7 +535,7 @@ export function useComposerSend(input: ComposerSendInput) {
       },
     });
     if (extensionFailure) {
-      const message = composerContextFailureMessage(extensionFailure);
+      const message = composerContextFailureMessage(extensionFailure, m);
       if (activeThread) setThreadError(activeThread.id, message);
       else toastManager.add({ type: "error", title: message });
       return;
@@ -739,6 +739,7 @@ export function useComposerSend(input: ComposerSendInput) {
       });
       sendInFlightRef.current = true;
       const preparedContext = await prepareComposerExtensionContext({
+        resolve: m,
         target: composerDraftTarget,
         prompt,
         records: snapshot.extensionContexts,
@@ -776,7 +777,7 @@ export function useComposerSend(input: ComposerSendInput) {
         });
         if (!preparedContext.isCodeCurrent())
           throw new Error(
-            composerContextFailureMessage({ ok: false, contextId: "", reason: "changed" }),
+            composerContextFailureMessage({ ok: false, contextId: "", reason: "changed" }, m),
           );
         // `onSideChat` forks the thread on screen, which may have changed during the upload.
         if (currentRouteThreadKeyRef.current !== routeThreadKey) return false;
@@ -1222,6 +1223,7 @@ export function useComposerSend(input: ComposerSendInput) {
     }
     sendInFlightRef.current = true;
     const preparedContext = await prepareComposerExtensionContext({
+      resolve: m,
       target: composerDraftTarget,
       prompt: promptForSend,
       records: sendSnapshot.extensionContexts,
@@ -1669,7 +1671,7 @@ export function useComposerSend(input: ComposerSendInput) {
       const turnAttachments = await turnAttachmentsPromise;
       if (!preparedContext.isCodeCurrent())
         throw new Error(
-          composerContextFailureMessage({ ok: false, contextId: "", reason: "changed" }),
+          composerContextFailureMessage({ ok: false, contextId: "", reason: "changed" }, m),
         );
       const liveFileBlockReason = readLiveAttachmentCapabilities().fileBlockReason;
       if (liveFileBlockReason !== null) {
@@ -1712,7 +1714,9 @@ export function useComposerSend(input: ComposerSendInput) {
     if (failure === null && !preparedContext.isCodeCurrent()) {
       const contextFailure = await settlePromise(() =>
         Promise.reject(
-          new Error(composerContextFailureMessage({ ok: false, contextId: "", reason: "changed" })),
+          new Error(
+            composerContextFailureMessage({ ok: false, contextId: "", reason: "changed" }, m),
+          ),
         ),
       );
       if (contextFailure._tag === "Failure") failure = contextFailure;

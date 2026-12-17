@@ -172,7 +172,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
         targets.map(async (target) => {
           if (!preparedContextIsCurrent())
             throw new Error(
-              composerContextFailureMessage({ ok: false, contextId: "", reason: "changed" }),
+              composerContextFailureMessage({ ok: false, contextId: "", reason: "changed" }, m),
             );
           const started = await startFanoutThread({
             retryKey: JSON.stringify([
