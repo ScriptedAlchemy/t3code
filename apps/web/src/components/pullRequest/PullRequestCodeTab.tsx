@@ -20,6 +20,7 @@ import type {
 } from "@t3tools/plugin-api/ui";
 import type { RegisteredPullRequestCodeView } from "@t3tools/plugin-api/ui-registry";
 import { sourceControlClients } from "@t3tools/client-runtime/source-control-clients";
+import { textDirection } from "~/textDirection";
 import type {
   CodeViewItem,
   DiffLineAnnotation,
@@ -75,7 +76,7 @@ import {
   type ReactNode,
 } from "react";
 import {
-  mFallback,
+  mSource,
   msg,
   T,
   useGT,
@@ -86,8 +87,6 @@ import {
   part,
   select,
 } from "gt-react";
-
-import { m } from "~/i18n/messages";
 
 import { observeIntersection } from "~/lib/observeIntersection";
 import { getUiComposition } from "~/federation/uiComposition";
@@ -260,7 +259,7 @@ function parseSlice(slice: DiffSlice, cacheKey: string, ignoreWhitespace: boolea
     cacheKey,
     { compactPartialHunkOffsets: true, ignoreWhitespace },
     // Cached parses keep a raw patch's reason in English; the view resolves it in the UI language.
-    mFallback,
+    mSource,
   );
   parses.set(cacheKey, parsed);
   return parsed;
@@ -557,9 +556,10 @@ function newestCommitsFirst({ commits, provider }: PullRequestDetailView) {
   // GitHub already lists a PR's commits oldest first, even ones that share a timestamp.
   if (provider === "github") return commits.toReversed();
   // GitLab preserves UTC offsets, so compare instants.
-  return commits.toSorted(
-    (left, right) => Date.parse(right.committedDate) - Date.parse(left.committedDate),
-  );
+  return commits
+    .map((commit) => ({ commit, at: Date.parse(commit.committedDate) }))
+    .sort((a, b) => b.at - a.at)
+    .map(({ commit }) => commit);
 }
 
 // Session-only: switching threads unmounts the panel, and the Code tab comes back as it was left.
@@ -1118,7 +1118,7 @@ function PullRequestCodeTab({
                   (thread) =>
                     `${thread.id}:${thread.isResolved ? "r" : ""}:${
                       thread.isOutdated ? "o" : ""
-                    }:${thread.comments
+                    }:${thread.commentCount ?? ""}:${thread.nextCommentsCursor ?? ""}:${thread.comments
                       .map(
                         (comment) =>
                           `${comment.id}:${comment.author?.login ?? ""}:${comment.createdAt}:${comment.body}:${(
@@ -1343,7 +1343,7 @@ function PullRequestCodeTab({
       (sourceFile && resolveDiffReviewAnchor(sourceFile, range, rangeComments)) ??
       resolveDiffReviewAnchor(file, range, rangeComments);
     if (anchor === null) {
-      if (explainInvalidSelection) explainUnanchoredReviewSelection();
+      if (explainInvalidSelection) explainUnanchoredReviewSelection(messages);
       return;
     }
     setDraft({
@@ -1462,7 +1462,7 @@ function PullRequestCodeTab({
     loadDiffFiles: (fileDiff: FileDiffMetadata) =>
       cutFiles.has(fileDiff)
         ? Promise.reject(
-            new Error(m(msg("Unchanged lines are unavailable in a file with cut lines."))),
+            new Error(messages(msg("Unchanged lines are unavailable in a file with cut lines."))),
           )
         : loadDiffFiles(fileDiff),
     enableGutterUtility: canSelectLines && draft === null && !withheldRefetching,
@@ -1541,14 +1541,14 @@ function PullRequestCodeTab({
         if (result._tag === "Failure") {
           toastManager.add({
             type: "error",
-            title: m(msg("More comments could not be loaded")),
+            title: messages(msg("More comments could not be loaded")),
           });
           return null;
         }
         return result.value;
       }}
       onReply={(body) =>
-        runThreadCommand(m(msg("Reply could not be posted")), () =>
+        runThreadCommand(messages(msg("Reply could not be posted")), () =>
           replyToThread({
             environmentId,
             input: { ...reference, threadId: thread.id, body },
@@ -1563,7 +1563,7 @@ function PullRequestCodeTab({
         })
       }
       onEditComment={(commentId, body) =>
-        runThreadCommand(m(msg("The comment could not be saved")), () =>
+        runThreadCommand(messages(msg("The comment could not be saved")), () =>
           updateComment({
             environmentId,
             input: { ...reference, commentId, kind: "review-comment", body },
@@ -1571,7 +1571,7 @@ function PullRequestCodeTab({
         )
       }
       onToggleResolved={() =>
-        void runThreadCommand(m(msg("The conversation could not be updated")), () =>
+        void runThreadCommand(messages(msg("The conversation could not be updated")), () =>
           setThreadResolution({
             environmentId,
             input: { ...reference, threadId: thread.id, resolved: !thread.isResolved },
@@ -1709,7 +1709,10 @@ function PullRequestCodeTab({
               className="min-w-0 max-w-64 shrink-[999]"
               aria-label={gt`Diff scope: ${{ scope: scopeLabel }}`}
             >
-              <span className={cn("truncate", selectedCommit && "hidden @xl:inline")}>
+              <span
+                className={cn("truncate", selectedCommit && "hidden @xl:inline")}
+                dir={textDirection(scopeLabel)}
+              >
                 {scopeLabel}
               </span>
               {selectedCommit ? (
@@ -1733,7 +1736,14 @@ function PullRequestCodeTab({
                   <DropdownMenuRadioItem key={entry.oid} value={entry.oid} closeOnClick>
                     <span className="flex items-center gap-2">
                       <SharedTooltipTrigger
-                        render={<span className="min-w-0 truncate">{entry.messageHeadline}</span>}
+                        render={
+                          <span
+                            className="min-w-0 truncate"
+                            dir={textDirection(entry.messageHeadline)}
+                          >
+                            {entry.messageHeadline}
+                          </span>
+                        }
                         label={entry.messageHeadline}
                       />
                       <span className="ml-auto shrink-0 font-mono text-xs text-muted-foreground">

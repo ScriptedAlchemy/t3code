@@ -36,6 +36,7 @@ const requireFeatureCaller = Effect.fn("FeatureMcpTool.requireCaller")(function*
   const invocation = yield* McpInvocationContext.requireMcpCapability("orchestration").pipe(
     Effect.mapError(
       () =>
+        // oxlint-disable-next-line t3code/require-error-cause -- Only the capability denial crosses the MCP boundary.
         new OrchestratorMcpFailure({
           code: "capability_denied",
           message: "Feature tools require orchestration access.",
@@ -354,6 +355,11 @@ export const make = (bindings: ReadonlyArray<FeatureRuntime.FeatureToolBinding>)
                     return yield* new PluginPreviewError({ code: "forbidden" });
                 }).pipe(
                   Effect.provide(context),
+                  Effect.tapError((error) =>
+                    Effect.logDebug("Native preview input denied", {
+                      errorType: error instanceof Error ? error.name : typeof error,
+                    }),
+                  ),
                   Effect.mapError(() => new PluginPreviewError({ code: "forbidden" })),
                 );
                 yield* previews.value.click(

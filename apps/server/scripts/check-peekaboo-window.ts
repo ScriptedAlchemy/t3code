@@ -1,4 +1,4 @@
-// @effect-diagnostics globalConsole:off -- The CLI reports only bounded proof metadata.
+// oxlint-disable effecttsgo/global-console -- The CLI reports only bounded proof metadata.
 import {
   capturePeekabooWindow,
   provePeekabooClick,

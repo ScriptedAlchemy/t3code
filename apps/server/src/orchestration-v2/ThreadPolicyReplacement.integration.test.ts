@@ -1,4 +1,5 @@
 import * as NodeServices from "@effect/platform-node/NodeServices";
+import { vi } from "vite-plus/test";
 import { assert, it } from "@effect/vitest";
 import {
   AuthOrchestrationOperateScope,
@@ -13,6 +14,7 @@ import {
 import type { FeatureThreadRoutingInput } from "@t3tools/plugin-api/feature-thread-policy";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Layer from "effect/Layer";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -38,7 +40,7 @@ import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PolicyApproval from "./PolicyApproval.ts";
-import { makeControlledProvider } from "./testkit/ControlledProvider.ts";
+import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
 import {
   activate,
   awaitProviderTurn,
@@ -51,7 +53,7 @@ import {
   plan,
   providerInstanceId,
   send,
-} from "./testkit/ThreadPolicyChildWorkFixture.ts";
+} from "../../testkit/ThreadPolicyChildWorkFixture.ts";
 
 const routeReplacement = (input: FeatureThreadRoutingInput) => {
   const prepared = plan(decodeState(input.snapshot.state).count + 1, [
@@ -127,7 +129,7 @@ it.effect.each(["completed", "failed"] as const)(
       });
       const { parent, source } = makeSource("replace-" + status);
       const runtime = () =>
-        layerRuntime("replacement-restart", undefined, provider.layer, undefined, database);
+        layerRuntime("replacement-restart", undefined, provider.layer, database);
       const accepted = yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         yield* activate(routeReplacement, undefined, 21);
@@ -170,6 +172,7 @@ it.effect.each(["completed", "failed"] as const)(
           Effect.provide(
             ProviderRuntimeRecovery.layer.pipe(
               Layer.provide(Layer.merge(IdAllocator.layer, ServerSettings.layerTest())),
+              Layer.provide(SecureRandom.layerWebCrypto),
             ),
           ),
         );
@@ -416,6 +419,17 @@ it.effect.each(["child-first", "stop-first"] as const)(
       yield* Effect.gen(function* () {
         const orchestrator = yield* Orchestrator.OrchestratorV2;
         const sink = yield* EventSink.EventSinkV2;
+        const commit = sink.commitCommand;
+        using _pauseStop = vi
+          .spyOn(sink, "commitCommand")
+          .mockImplementation((input) =>
+            input.commandId === stopId
+              ? Deferred.succeed(stopPlanned, undefined).pipe(
+                  Effect.andThen(Deferred.await(commitStop)),
+                  Effect.andThen(commit(input)),
+                )
+              : commit(input),
+          );
         const { parent, source } = makeSource("coordinator-overlap-" + order);
         yield* activate(routeReplacement, undefined, 21);
         yield* createProject();
@@ -458,20 +472,7 @@ it.effect.each(["child-first", "stop-first"] as const)(
           retained.status,
         );
         assert.isEmpty(after.providerTurns);
-      }).pipe(
-        Effect.provide(
-          layerRuntime("race-" + order, undefined, undefined, (sink) => ({
-            ...sink,
-            commitCommand: (input) =>
-              input.commandId === stopId
-                ? Deferred.succeed(stopPlanned, undefined).pipe(
-                    Effect.andThen(Deferred.await(commitStop)),
-                    Effect.andThen(sink.commitCommand(input)),
-                  )
-                : sink.commitCommand(input),
-          })),
-        ),
-      );
+      }).pipe(Effect.provide(layerRuntime("race-" + order)));
     }).pipe(Effect.scoped),
 );
 

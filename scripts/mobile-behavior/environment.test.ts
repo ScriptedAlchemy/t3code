@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off -- the TCP readiness regression binds an ephemeral listener.
+// oxlint-disable effecttsgo/node-builtin-import -- the TCP readiness regression binds an ephemeral listener.
 import * as Deferred from "effect/Deferred";
 import { ChildProcessSpawner } from "effect/process";
 import * as NodeFS from "node:fs";
@@ -11,11 +11,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 
 import { TestClock } from "effect/testing";
-import { vi } from "vite-plus/test";
 
 import { waitForServerReady } from "./environment.ts";
-
-vi.mock("node:fs", { spy: true });
 
 const fixture = Effect.fn("readiness.fixture")(function* (port = 5733) {
   const fs = yield* FileSystem.FileSystem;
@@ -81,7 +78,19 @@ it.layer(NodeServices.layer)("server readiness", (it) => {
             throw new Error("Expected a TCP listener.");
           const state = yield* fixture(address.port);
           let ready = false;
-          const waiting = yield* waitForServerReady(state.child, state.baseDir, state.port).pipe(
+          const watchers: NodeFS.FSWatcher[] = [];
+          const watch: typeof NodeFS.watch = (directory, listener) => {
+            if (typeof listener !== "function") throw new Error("Expected a readiness listener.");
+            const watcher = NodeFS.watch(directory, listener);
+            watchers.push(watcher);
+            return watcher;
+          };
+          const waiting = yield* waitForServerReady(
+            state.child,
+            state.baseDir,
+            state.port,
+            watch,
+          ).pipe(
             Effect.tap(() => Effect.sync(() => (ready = true))),
             Effect.forkScoped({ startImmediately: true }),
           );
@@ -98,9 +107,8 @@ it.layer(NodeServices.layer)("server readiness", (it) => {
           expect(ready).toBe(false);
           yield* state.publish();
           // macOS can coalesce the rename. Exercise the listener while the fallback clock is frozen.
-          const watcher = vi.mocked(NodeFS.watch).mock.results.at(-1);
-          if (watcher?.type !== "return") throw new Error("Expected a server readiness watcher.");
-          watcher.value.emit("change", "rename", "server-runtime.json");
+          expect(watchers).toHaveLength(1);
+          watchers[0]!.emit("change", "rename", "server-runtime.json");
           yield* Fiber.join(waiting);
           expect(ready).toBe(true);
         }),
@@ -110,13 +118,12 @@ it.layer(NodeServices.layer)("server readiness", (it) => {
   it.effect("rechecks the owned record after a lost rename event", () =>
     Effect.gen(function* () {
       const state = yield* fixture();
-      const { watch } = yield* Effect.promise(() => vi.importActual<typeof NodeFS>("node:fs"));
-      vi.mocked(NodeFS.watch).mockImplementationOnce((...args) =>
-        watch(...args).removeAllListeners("change"),
-      );
-      const waiting = yield* waitForServerReady(state.child, state.baseDir, state.port).pipe(
-        Effect.forkScoped({ startImmediately: true }),
-      );
+      const waiting = yield* waitForServerReady(
+        state.child,
+        state.baseDir,
+        state.port,
+        (directory) => NodeFS.watch(directory),
+      ).pipe(Effect.forkScoped({ startImmediately: true }));
       yield* state.publish();
       expect(waiting.pollUnsafe()).toBeUndefined();
       yield* TestClock.adjust("1 second");

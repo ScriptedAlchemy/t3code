@@ -9,24 +9,7 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { browserWorkspaceMediaSource, deviceWorkspaceMediaSource } from "./workspaceMediaSources";
 import { createWorkspaceMediaSession, type WorkspaceMediaEvents } from "./workspaceMediaSession";
 
-const mocks = vi.hoisted(() => ({
-  browser: vi.fn(),
-  painter: vi.fn(),
-  device: vi.fn(),
-}));
-
-vi.mock("@t3tools/client-runtime/preview/server-browser-stream", () => ({
-  createPreviewStreamClient: mocks.browser,
-  createPreviewFramePainter: mocks.painter,
-}));
-vi.mock("@t3tools/client-runtime/device/stream", () => ({
-  createDeviceStreamClient: mocks.device,
-}));
-
 function setup() {
-  mocks.browser.mockReset();
-  mocks.painter.mockReset();
-  mocks.device.mockReset();
   return {
     access: {
       httpBase: "https://example.test/media",
@@ -95,21 +78,23 @@ describe("workspace media sources", () => {
     const painter = { paint: vi.fn(), stop: vi.fn() };
     const client = { stop: vi.fn(), send: vi.fn() };
     let remote: PreviewStreamEvents | undefined;
-    mocks.painter.mockReturnValue(painter);
-    mocks.browser.mockImplementation(
-      (_target: PreviewStreamTarget, callbacks: PreviewStreamEvents) => {
-        remote = callbacks;
-        return client;
-      },
-    );
+
+    const connect = vi.fn((_target: PreviewStreamTarget, callbacks: PreviewStreamEvents) => {
+      remote = callbacks;
+      return client;
+    });
     const canvas = {} as HTMLCanvasElement;
-    const stop = browserWorkspaceMediaSource({
-      access,
-      threadId: "source-thread",
-      tabId: "tab-a",
-      onUnauthorized,
-    })(canvas, events);
-    expect(mocks.browser.mock.calls[0]![0]).toMatchObject({
+    const stop = browserWorkspaceMediaSource(
+      {
+        access,
+        threadId: "source-thread",
+        tabId: "tab-a",
+        onUnauthorized,
+      },
+      connect,
+      () => painter,
+    )(canvas, events);
+    expect(connect.mock.calls[0]![0]).toMatchObject({
       threadId: "source-thread",
       tabId: "tab-a",
       interactive: false,
@@ -154,7 +139,7 @@ describe("workspace media sources", () => {
     };
     let sink: DeviceFrameSink | undefined;
     let remote: DeviceStreamEvents | undefined;
-    mocks.device.mockImplementation(
+    const connect = vi.fn(
       (_target: DeviceStreamTarget, output: DeviceFrameSink, callbacks: DeviceStreamEvents) => {
         sink = output;
         remote = callbacks;
@@ -174,14 +159,17 @@ describe("workspace media sources", () => {
     });
     vi.useFakeTimers();
     try {
-      const stop = deviceWorkspaceMediaSource({
-        access,
-        platform: "ios",
-        deviceId: "device-a",
-        serveSimOnly: false,
-        onUnauthorized,
-      })(canvas, events);
-      expect(mocks.device.mock.calls[0]![0]).toMatchObject({
+      const stop = deviceWorkspaceMediaSource(
+        {
+          access,
+          platform: "ios",
+          deviceId: "device-a",
+          serveSimOnly: false,
+          onUnauthorized,
+        },
+        connect,
+      )(canvas, events);
+      expect(connect.mock.calls[0]![0]).toMatchObject({
         deviceId: "device-a",
         videoOnly: true,
       });
