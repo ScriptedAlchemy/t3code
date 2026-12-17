@@ -471,8 +471,8 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
   const confirmedStopRunIds = useRef(new Set<RunId>());
   const stop = async () => {
     const runId = runControls.interruptibleRunId;
-    if (runId === null) return;
-    if (!confirmedStopRunIds.current.has(runId)) {
+    if (!runControls.canStopThread) return;
+    if (runId === null || !confirmedStopRunIds.current.has(runId)) {
       const confirmed = await confirm({
         title: m(msg("Stop agent?")),
         message: m(msg`Stop ${{ label: shell?.title ?? params.title }}?`),
@@ -480,12 +480,17 @@ export function ThreadScreen(props?: { readonly inspectorPreview?: ThreadInspect
         destructive: true,
       });
       if (!confirmed) return;
-      // The run can end, or another start, while the alert is up.
-      const current = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef));
-      const runtime = current === null ? null : deriveThreadRuntime(current.projection);
-      if (!threadRuntimeHasInterruptibleRun(runtime) || runtime?.activeRunId !== runId) return;
-      confirmedStopRunIds.current.add(runId);
     }
+    // The run can end, or another start, while the alert is up.
+    const current = appAtomRegistry.get(environmentThreadDetails.threadAtom(threadRef));
+    const runtime = current === null ? null : deriveThreadRuntime(current.projection);
+    if (
+      !readEnvironmentScope(environmentId, AuthOrchestrationOperateScope) ||
+      !threadRuntimeHasInterruptibleRun(runtime) ||
+      runtime?.activeRunId !== runId
+    )
+      return;
+    if (runId !== null) confirmedStopRunIds.current.add(runId);
     void stopThread(threadRef, runId);
   };
   const missingWorkspace = useMissingWorkspace(shell);

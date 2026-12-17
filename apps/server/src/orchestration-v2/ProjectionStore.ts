@@ -19,6 +19,7 @@ import {
   type ThreadPolicyHistoryPage,
 } from "@t3tools/contracts";
 import { applyThreadPullRequestLinkUpdate } from "../sourceControl/threadPullRequests.ts";
+import { approvalNoticeId } from "../plugins/ThreadPolicyApprovalStore.ts";
 import { projectTurnItemForWire } from "./WireProjection.ts";
 import * as Digest from "effect/crypto/Digest";
 import * as Stream from "effect/Stream";
@@ -11858,6 +11859,30 @@ export const layer: Layer.Layer<ProjectionStoreV2, never, ProjectionStoreService
                   AND item.thread_id = ${threadId}
               `,
             )).filter((item) => !retainedIds.has(item.id));
+            // Policy approvals have no provider runtime request. Use the pending index to
+            // recover their cards even when the SQL turn window already dropped the notice.
+            if (historyAnchor === undefined) {
+              const pending = yield* sql<{ readonly proposal_id: string }>`
+                SELECT proposal_id FROM plugin_thread_policy_approvals
+                WHERE thread_id = ${threadId} AND status = 'pending'
+              `;
+              const missing = pending
+                .map((row) => approvalNoticeId(row.proposal_id))
+                .filter((id) => !retainedIds.has(id));
+              if (missing.length > 0) {
+                const notices = yield* decodeRows(
+                  decodeTurnItemPayload,
+                  threadId,
+                )(
+                  yield* sql<PayloadRow>`
+                    SELECT payload_json FROM orchestration_v2_projection_turn_items
+                    WHERE thread_id = ${threadId} AND turn_item_id IN (SELECT value FROM json_each(${encodeIdList(missing)}))
+                      AND type = 'system_notice'
+                  `,
+                );
+                for (const item of notices) pendingCards.push(item);
+              }
+            }
             const windowProjection =
               pendingCards.length === 0
                 ? projection

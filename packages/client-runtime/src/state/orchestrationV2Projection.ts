@@ -255,7 +255,7 @@ function upsertVisibleTurnItem(
   ) {
     if (previous.item === item) return rows;
     if (previous.item.ordinal === item.ordinal) {
-      return replaceProjectionArrayItem(rows, index, { ...next, position: previous.position });
+      return replaceProjectionArrayItem(rows, index, { ...previous, item });
     }
   }
   if (

@@ -2488,6 +2488,8 @@ const projectedTurnItemArray = <Row extends Schema.Top, Item extends Schema.Top>
 
 export const OrchestrationV2ProjectedTurnItem = Schema.Struct({
   position: NonNegativeInt,
+  /** A card kept reachable outside the contiguous page. It cannot anchor a history cursor. */
+  outsideHistoryWindow: Schema.optionalKey(Schema.Literal(true)),
   visibility: Schema.Literals(["local", "inherited", "synthetic"]),
   sourceThreadId: ThreadId,
   sourceItemId: TurnItemId,

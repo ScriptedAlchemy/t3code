@@ -7,6 +7,7 @@ import {
   type ThreadId,
   type TurnItemId,
 } from "@t3tools/contracts";
+import { includeRetainedHistoryRows } from "@t3tools/shared/orchestrationV2Timeline";
 import {
   findTerminalTurnFoldAssistantIndex,
   selectRetainedTurnFoldAssistantIds,
@@ -1371,6 +1372,17 @@ export function boundedTimelineEncodedBytes(input: {
   return total;
 }
 
+function policyNoticeRow(item: OrchestrationV2TurnItem): OrchestrationV2ProjectedTurnItem {
+  return {
+    outsideHistoryWindow: true,
+    position: 0,
+    visibility: "local",
+    sourceThreadId: item.threadId,
+    sourceItemId: item.id,
+    item,
+  };
+}
+
 export function buildBoundedThreadProjection(input: {
   readonly projection: OrchestrationV2ThreadProjection;
   readonly snapshotSequence: number;
@@ -1407,11 +1419,20 @@ export function buildBoundedThreadProjection(input: {
   };
   const latestLocalTurnOrdinal = computeLatestLocalTurnOrdinal(input.projection.turnItems);
 
+  const pendingNotices: OrchestrationV2ProjectedTurnItem[] = [];
   const dependencyReserve = (() => {
     let reserve = 0;
     const pendingRequestIds = pendingRequestIdsOf(controlProjection);
     for (const item of controlProjection.turnItems) {
-      if (isRetainedDependency(item, pendingRequestIds)) {
+      if (
+        item.threadId === threadId &&
+        item.type === "system_notice" &&
+        item.policyApproval?.status === "pending"
+      ) {
+        const row = policyNoticeRow(item);
+        pendingNotices.push(row);
+        reserve += projectedRowBoundedSnapshotEncodedBytes(row, threadId);
+      } else if (isRetainedDependency(item, pendingRequestIds)) {
         reserve += bytesOfJson(item);
       }
     }
@@ -1464,7 +1485,9 @@ export function buildBoundedThreadProjection(input: {
     threadId,
     input.snapshotSequence,
   );
-  const visibleTurnItems = renumberPositions(window.items);
+  const visibleTurnItems = renumberPositions(
+    includeRetainedHistoryRows(pendingNotices, window.items),
+  );
   const windowTurnItems = localTurnItemsForVisibleWindow(controlProjection, visibleTurnItems);
   const dependencyTurnItems = retainedInterruptRequestTurnItems(
     controlProjection,

@@ -7,6 +7,7 @@ import {
   CommandId,
   ContextTransferId,
   EventId,
+  NodeId,
   ProjectId,
   ThreadId,
   ThreadPolicyOperationError,
@@ -21,9 +22,11 @@ import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
+import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
+import * as Stream from "effect/Stream";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
@@ -34,11 +37,18 @@ import * as ServerConfig from "../config.ts";
 import * as ServerSettings from "../serverSettings.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
 import * as EffectOutbox from "./EffectOutbox.ts";
+import * as EffectWorker from "./EffectWorker.ts";
 import * as EventSink from "./EventSink.ts";
 import * as Orchestrator from "./Orchestrator.ts";
 import * as PolicyApproval from "./PolicyApproval.ts";
 import * as ResourceCleanupService from "./ResourceCleanupService.ts";
 import * as ThreadMessageIntake from "./ThreadMessageIntake.ts";
+import {
+  buildBoundedThreadProjection,
+  THREAD_HISTORY_PAGE_POLICY,
+  THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+} from "./threadHistoryPaging.ts";
+import { makeControlledProvider } from "../../testkit/ControlledProvider.ts";
 import {
   activate,
   create,
@@ -48,6 +58,8 @@ import {
   layerRuntime,
   plan,
   providerInstanceId,
+  awaitProviderTurn,
+  awaitRunStatus,
   send,
   settleRun,
 } from "../../testkit/ThreadPolicyChildWorkFixture.ts";
@@ -135,6 +147,24 @@ const assertNoSourceWork = Effect.fn("ThreadPolicyApproval.integration.assertNoS
     assert.isEmpty(parent.runs);
     assert.isEmpty(parent.subagents);
     assert.isNull(yield* domains.inspect(identity(staged.scope.threadId)));
+  },
+);
+
+const awaitTaskCompletion = Effect.fn("ThreadPolicyApproval.integration.awaitTaskCompletion")(
+  function* (parentId: ThreadId, taskId: NodeId) {
+    const sink = yield* EventSink.EventSinkV2;
+    const completion = yield* sink
+      .stream({ threadId: parentId, afterSequence: 0, eventType: "subagent.updated" })
+      .pipe(
+        Stream.filter(
+          ({ event }) =>
+            event.type === "subagent.updated" &&
+            event.payload.id === taskId &&
+            event.payload.status === "completed",
+        ),
+        Stream.runHead,
+      );
+    assert.isTrue(Option.isSome(completion));
   },
 );
 
@@ -746,6 +776,219 @@ it.effect(
         ],
       );
     }).pipe(Effect.provide(layerRuntime("approval-later-routing")), Effect.scoped),
+);
+
+it.effect("approves a captured review delegation after an earlier review child settles", () =>
+  Effect.gen(function* () {
+    const provider = yield* makeControlledProvider(providerInstanceId);
+    yield* Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+      const review = (key: string, task: string) => ({
+        type: "related-work.create" as const,
+        key,
+        initialExecutionKey: "initial",
+        task,
+      });
+      yield* activate(
+        (input) =>
+          input.command.text === "create"
+            ? {
+                type: "augment",
+                plan: plan(decodeState(input.snapshot.state).count + 1, [
+                  review("review", "Review the first request."),
+                ]),
+              }
+            : {
+                type: "needs-approval",
+                summary: "Create a second review child.",
+                plan: plan(decodeState(input.snapshot.state).count + 1, [
+                  review("second-review", "Review the second request."),
+                ]),
+              },
+        undefined,
+        13,
+      );
+      yield* createProject();
+      const thread = create("approval-settled-sibling");
+      yield* orchestrator.dispatch(thread);
+      const first = yield* orchestrator.getThreadProjection(thread.threadId);
+      const firstTask = first.subagents[0]!;
+      assert.isDefined(firstTask.childThreadId);
+      yield* worker.drain();
+      yield* awaitProviderTurn(thread.threadId, firstTask.runId!);
+      const firstChild = yield* orchestrator.getThreadProjection(firstTask.childThreadId!);
+      const initial = firstChild.runs[0]!;
+      // The parent's first turn ends; its review child keeps working.
+      yield* provider.finish(firstTask.runId!, "completed");
+      yield* awaitRunStatus(thread.threadId, firstTask.runId!, "completed", 0);
+      yield* worker.drain();
+
+      yield* orchestrator.dispatch(
+        send(thread.threadId, "approval-settled-sibling:second", "second"),
+      );
+      yield* worker.drain();
+      yield* awaitProviderTurn(thread.threadId, first.runs.at(-1)!.id);
+      const scope = identity(thread.threadId).scope;
+      const [approval] = yield* orchestrator.listThreadPolicyApprovals({ scope }, scopes);
+      assert.isDefined(approval);
+      assert.strictEqual(approval?.status, "pending");
+
+      // The first review child settles while the second proposal waits for a person.
+      yield* provider.finish(initial.id, "completed");
+      yield* awaitRunStatus(firstTask.childThreadId!, initial.id, "completed", 0);
+      yield* worker.drain();
+      yield* awaitTaskCompletion(thread.threadId, firstTask.id);
+
+      const result = yield* orchestrator.respondThreadPolicyApproval(
+        response(approval!),
+        scopes,
+        principal,
+      );
+      assert.strictEqual(result.approval.status, "approved");
+      const parent = yield* orchestrator.getThreadProjection(thread.threadId);
+      assert.lengthOf(parent.subagents, 2);
+    }).pipe(Effect.provide(layerRuntime("approval-settled-sibling", undefined, provider.layer)));
+  }).pipe(Effect.provide(NodeServices.layer), Effect.scoped),
+);
+
+it.effect(
+  "keeps a pending policy approval reachable after later turns push it out of the window",
+  () =>
+    Effect.gen(function* () {
+      const orchestrator = yield* Orchestrator.OrchestratorV2;
+      yield* activate(
+        (input) =>
+          input.command.text === "seed"
+            ? { type: "augment", plan: plan(decodeState(input.snapshot.state).count + 1, []) }
+            : {
+                type: "needs-approval",
+                summary: "Review the captured request.",
+                plan: plan(decodeState(input.snapshot.state).count + 1, []),
+              },
+        undefined,
+        13,
+      );
+      yield* createProject();
+      const { initialMessage: _initialMessage, ...thread } = create("approval-window");
+      yield* orchestrator.dispatch(thread);
+      yield* orchestrator.dispatch(send(thread.threadId, "approval-window:seed", "seed"));
+      const initial = yield* orchestrator.getThreadProjection(thread.threadId);
+      yield* settleRun(thread.threadId, initial.runs[0]!.id);
+      yield* orchestrator.dispatch(send(thread.threadId, "approval-window:proposal", "review"));
+      const scope = identity(thread.threadId).scope;
+      const [approval] = yield* orchestrator.listThreadPolicyApprovals({ scope }, scopes);
+      assert.isDefined(approval);
+      const pending = yield* orchestrator.getThreadProjection(thread.threadId);
+      const notice = pending.visibleTurnItems.at(-1)?.item;
+      assert(notice?.type === "system_notice");
+      assert.isDefined(notice.policyApproval);
+      const proposalRunId = pending.runs.at(-1)!.id;
+      const proposalTurn = pending.visibleTurnItems.filter(
+        (row) => row.item.runId === proposalRunId,
+      );
+      assert.isNotEmpty(proposalTurn);
+
+      yield* orchestrator.dispatch(send(thread.threadId, "approval-window:other", "review"));
+      const proposals = yield* orchestrator.listThreadPolicyApprovals({ scope }, scopes);
+      assert.lengthOf(proposals, 2);
+      const { initialMessage: _foreignMessage, ...foreign } = create("approval-foreign");
+      yield* orchestrator.dispatch(foreign);
+      yield* orchestrator.dispatch(send(foreign.threadId, "approval-foreign:proposal", "review"));
+
+      assert.lengthOf(
+        yield* orchestrator.listThreadPolicyApprovals(
+          { scope: identity(foreign.threadId).scope },
+          scopes,
+        ),
+        1,
+      );
+      const inWindow = buildBoundedThreadProjection({
+        projection: yield* orchestrator.getThreadProjection(thread.threadId),
+        snapshotSequence: 1,
+      });
+      const localCards = inWindow.projection.visibleTurnItems.filter(
+        ({ item }) => item.type === "system_notice" && item.policyApproval?.status === "pending",
+      );
+      assert.lengthOf(localCards, 2);
+      assert.isFalse(localCards.some((row) => row.outsideHistoryWindow));
+      // Later turns push the notice past the newest-turns window.
+      for (let turn = 1; turn <= THREAD_HISTORY_PAGE_POLICY.maxUserTurns + 2; turn += 1) {
+        yield* orchestrator.dispatch(
+          send(thread.threadId, `approval-window:later-${turn}`, "seed"),
+        );
+        const current = yield* orchestrator.getThreadProjection(thread.threadId);
+        yield* settleRun(thread.threadId, current.runs.at(-1)!.id);
+      }
+      const snapshot = yield* orchestrator.getThreadSnapshotWindow(thread.threadId, {
+        rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+        userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+        deferWork: "turn",
+        detachPrompt: true,
+        pruneOffWindowMessages: true,
+      });
+      const bounded = buildBoundedThreadProjection({
+        projection: snapshot.projection,
+        snapshotSequence: snapshot.snapshotSequence,
+      });
+      assert.isTrue(bounded.hasMoreHistory);
+      // The proposal's own turn has scrolled away; only its pending card stays reachable.
+      const boundedIds = bounded.projection.visibleTurnItems.map((row) => String(row.sourceItemId));
+      for (const row of proposalTurn) assert.notInclude(boundedIds, String(row.sourceItemId));
+      const retained = bounded.projection.visibleTurnItems.find(
+        (row) => row.sourceItemId === notice.id,
+      )?.item;
+      assert(retained?.type === "system_notice");
+      assert.deepInclude(retained.policyApproval, { id: approval!.id, status: "pending" });
+      const tiny = buildBoundedThreadProjection({
+        ...snapshot,
+        policy: { ...THREAD_HISTORY_PAGE_POLICY, maxEncodedBytes: 1024 },
+      });
+      const cards = tiny.projection.visibleTurnItems.flatMap(({ item }) =>
+        item.type === "system_notice" && item.policyApproval ? [item.policyApproval] : [],
+      );
+      assert.sameMembers(
+        cards.map((card) => card.id),
+        proposals.map((proposal) => proposal.id),
+      );
+      assert.lengthOf(cards, 2);
+      assert.lengthOf(
+        tiny.projection.visibleTurnItems.filter((row) => row.outsideHistoryWindow),
+        2,
+      );
+      assert.lengthOf(
+        bounded.projection.visibleTurnItems.filter((row) => row.outsideHistoryWindow),
+        2,
+      );
+      const anchored = yield* orchestrator.getThreadSnapshotWindow(thread.threadId, {
+        anchorItemId: snapshot.projection.visibleTurnItems.at(-1)!.sourceItemId,
+        rowLimit: 2,
+        userTurnLimit: 1,
+      });
+      assert.isFalse(
+        anchored.projection.turnItems.some(
+          (item) => item.type === "system_notice" && item.policyApproval !== undefined,
+        ),
+      );
+      yield* orchestrator.respondThreadPolicyApproval(
+        response(approval!, "decline"),
+        scopes,
+        principal,
+      );
+      const after = yield* orchestrator.getThreadSnapshotWindow(thread.threadId, {
+        rowLimit: THREAD_HISTORY_SNAPSHOT_ROW_LIMIT,
+        userTurnLimit: THREAD_HISTORY_PAGE_POLICY.maxUserTurns,
+        deferWork: "turn",
+      });
+      const remaining = buildBoundedThreadProjection(after).projection.visibleTurnItems.flatMap(
+        ({ item }) =>
+          item.type === "system_notice" && item.policyApproval ? [item.policyApproval.id] : [],
+      );
+      assert.deepEqual(
+        remaining,
+        proposals.filter((proposal) => proposal.id !== approval!.id).map((proposal) => proposal.id),
+      );
+    }).pipe(Effect.provide(layerRuntime("approval-window")), Effect.scoped),
 );
 
 it.effect("allows a presentation-only title change before recompiling the captured plan", () =>

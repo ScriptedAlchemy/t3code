@@ -1102,23 +1102,26 @@ function ThreadRouteContent(
       !selectedThread ||
       scopedThreadKey(selectedThread.environmentId, selectedThread.id) !== threadKey ||
       !readEnvironmentScope(selectedThread.environmentId, AuthOrchestrationOperateScope) ||
-      composer.interruptibleRunId === null ||
+      !composer.canStopThread ||
       (confirmedRunId !== null && confirmedRunId !== composer.interruptibleRunId)
     ) {
       return;
     }
-    confirmedStopTargetsRef.current.add(
-      JSON.stringify([
-        selectedThread.environmentId,
-        selectedThread.id,
-        composer.interruptibleRunId,
-      ]),
-    );
+    if (composer.interruptibleRunId !== null) {
+      confirmedStopTargetsRef.current.add(
+        JSON.stringify([
+          selectedThread.environmentId,
+          selectedThread.id,
+          composer.interruptibleRunId,
+        ]),
+      );
+    }
     return interruptThreadTurn({
       environmentId: selectedThread.environmentId,
       input: {
         threadId: selectedThread.id,
-        runId: composer.interruptibleRunId,
+        // Held policy work has no run to name; the host's thread stop cancels it.
+        ...(composer.interruptibleRunId === null ? {} : { runId: composer.interruptibleRunId }),
       },
     });
   });
@@ -1354,17 +1357,17 @@ function ThreadRouteContent(
     });
   };
   const stopTarget =
-    selectedThread && (awaitingBootstrapTurn || composer.interruptibleRunId !== null)
+    selectedThread && (awaitingBootstrapTurn || composer.canStopThread)
       ? JSON.stringify([
           selectedThread.environmentId,
           selectedThread.id,
-          composer.interruptibleRunId ?? worktreeSetup?.startedAt,
+          composer.interruptibleRunId ?? (awaitingBootstrapTurn ? worktreeSetup?.startedAt : null),
         ])
       : null;
   const stopConfirmedRun = useStableCallback(async (target: string) => {
     if (!selectedThread || target !== stopTarget) return;
-    confirmedStopTargetsRef.current.add(target);
     if (awaitingBootstrapTurn) {
+      if (worktreeSetup?.startedAt !== undefined) confirmedStopTargetsRef.current.add(target);
       const result = await handleCancelWorktreeSetup();
       if (result?._tag !== "Success" || result.value.cancelled) return;
     }
