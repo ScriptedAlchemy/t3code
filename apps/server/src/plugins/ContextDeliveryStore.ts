@@ -336,6 +336,11 @@ export const layer = Layer.effect(
         input: FeatureContextDeliveryQuery,
       ) {
         const query = yield* decodeQuery(input).pipe(
+          Effect.tapError((error) =>
+            Effect.logDebug("Invalid context delivery query", {
+              errorType: error instanceof Error ? error.name : typeof error,
+            }),
+          ),
           Effect.mapError(() => new ContextDeliveryError({ reason: "invalid-query" })),
         );
         const [state] = yield* sql<{ epoch: number; watermark: number }>`SELECT epoch,
@@ -428,6 +433,11 @@ export const layer = Layer.effect(
         input: FeatureContextObservationQuery,
       ) {
         const query = yield* decodeObservationQuery(input).pipe(
+          Effect.tapError((error) =>
+            Effect.logDebug("Invalid observation query", {
+              errorType: error instanceof Error ? error.name : typeof error,
+            }),
+          ),
           Effect.mapError(() => new ContextDeliveryError({ reason: "invalid-query" })),
         );
         const [state] = yield* sql<{ epoch: number; watermark: number }>`SELECT epoch,

@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - The test reads its fixture from disk.
+// oxlint-disable effecttsgo/node-builtin-import -- The test reads its fixture from disk.
 import * as NodeFSP from "node:fs/promises";
 
 import { render } from "@coldtea/pr-lens-renderer";

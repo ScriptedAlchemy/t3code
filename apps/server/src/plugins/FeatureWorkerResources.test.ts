@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- The fixture needs a child PID and exit event independent of the worker supervisor.
 import * as NodeChildProcess from "node:child_process";
 
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -348,30 +348,21 @@ describe("verified project worker resources", () => {
         if (platform === "win32") return;
         const fs = yield* FileSystem.FileSystem;
         const path = yield* Path.Path;
-        const compilerOutput = path.join(yield* fs.makeTempDirectoryScoped(), "echo-worker");
-        const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
-        // macOS can kill staged copies of system binaries such as /bin/cat.
-        const compiler = yield* spawner.spawn(
-          ChildProcess.make("cc", ["-x", "c", "-", "-o", compilerOutput], {
-            stdin: Stream.make(
-              encode(`
-#include <stdio.h>
-int main(void) {
-  int byte;
-  while ((byte = getchar()) != EOF) {
-    if (putchar(byte) == EOF) return 1;
-  }
-  return ferror(stdin) || fflush(stdout) == EOF;
-}
-`),
-            ),
-            stdout: "inherit",
-            stderr: "inherit",
-          }),
-        );
-        expect(yield* compiler.exitCode).toBe(0);
+        let executable = "/bin/cat";
+        if (platform === "darwin") {
+          // The copied platform binary needs an ad-hoc signature to run outside its system path.
+          const directory = yield* fs.makeTempDirectoryScoped({ prefix: "worker-native-fixture-" });
+          executable = path.join(directory, "cat");
+          yield* fs.copyFile("/bin/cat", executable);
+          yield* fs.chmod(executable, 0o755);
+          const spawner = yield* ChildProcessSpawner.ChildProcessSpawner;
+          const status = yield* spawner.exitCode(
+            ChildProcess.make("/usr/bin/codesign", ["--force", "--sign", "-", executable]),
+          );
+          expect(status).toBe(0);
+        }
         const fixture = yield* prepare([
-          { id: "native", kind: "native-worker", bytes: yield* fs.readFile(compilerOutput) },
+          { id: "native", kind: "native-worker", bytes: yield* fs.readFile(executable) },
         ]);
         const resources = (yield* fixture.host.prepare(identity, fixture.declaration)).bind(
           fixture.context,

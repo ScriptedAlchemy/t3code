@@ -6,8 +6,8 @@ import * as Path from "effect/Path";
 import * as Schema from "effect/Schema";
 import * as Migrator from "effect/sql/Migrator";
 
-import { recordedMigrations } from "./databaseMigrationHead.ts";
-import { migrationHistoryError } from "./Migrations.ts";
+import { missingDatabaseError } from "./databaseMigrationHead.ts";
+import { checkDatabaseFile } from "./Migrations.ts";
 
 export class V2DatabaseImportError extends Schema.TaggedError<V2DatabaseImportError>()(
   "V2DatabaseImportError",
@@ -20,18 +20,6 @@ export class V2DatabaseImportError extends Schema.TaggedError<V2DatabaseImportEr
 }
 
 const isV2DatabaseImportError = Schema.is(V2DatabaseImportError);
-
-const validateSnapshotHistory = Effect.fnUntraced(function* (databasePath: string) {
-  const recorded = yield* Effect.sync(() => recordedMigrations(databasePath));
-  const error =
-    recorded === null
-      ? new Migrator.MigrationError({
-          kind: "BadState",
-          message: "Could not read migration history.",
-        })
-      : migrationHistoryError(recorded);
-  if (error !== undefined) return yield* error;
-});
 
 const isProcessAlive = (pid: number): boolean => {
   if (!Number.isInteger(pid) || pid <= 0) return false;
@@ -89,7 +77,8 @@ export const initializeV2Database = Effect.fn("initializeV2Database")(function* 
   yield* Effect.gen(function* () {
     if (yield* fs.exists(destinationPath)) return;
     if (!(yield* fs.exists(sourcePath))) return;
-    yield* validateSnapshotHistory(sourcePath);
+    const error = missingDatabaseError(destinationPath);
+    if (error) return yield* error;
     const temporaryDirectory = yield* fs.makeTempDirectoryScoped({
       directory,
       prefix: `.v2-import-${process.pid}-`,
@@ -109,8 +98,8 @@ export const initializeV2Database = Effect.fn("initializeV2Database")(function* 
       // Interruption waits for the worker to exit before the scope removes its directory.
       return Effect.promise(() => worker.terminate());
     });
-    // Publish only a complete snapshot, without replacing an existing V2 database.
-    yield* validateSnapshotHistory(snapshotPath);
+    // Check the exact snapshot before it can become the permanent V2 database.
+    yield* checkDatabaseFile(snapshotPath);
     yield* fs.link(snapshotPath, destinationPath).pipe(
       Effect.catchIf(
         (error) => error.reason._tag === "AlreadyExists",
@@ -120,7 +109,7 @@ export const initializeV2Database = Effect.fn("initializeV2Database")(function* 
   }).pipe(
     Effect.scoped,
     Effect.mapError((cause) =>
-      isV2DatabaseImportError(cause)
+      isV2DatabaseImportError(cause) || cause._tag === "MigrationError"
         ? cause
         : new V2DatabaseImportError({ sourcePath, destinationPath, cause }),
     ),

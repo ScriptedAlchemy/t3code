@@ -1,5 +1,5 @@
-// @effect-diagnostics nodeBuiltinImport:off -- This suite drives the standalone file/HTTP adapter with real kernel objects.
-// @effect-diagnostics globalFetch:off -- Requests exercise the actual bootstrap server without installing an application runtime.
+// oxlint-disable effecttsgo/node-builtin-import -- This suite drives the standalone file/HTTP adapter with real kernel objects.
+// oxlint-disable effecttsgo/global-fetch -- Requests exercise the actual bootstrap server without installing an application runtime.
 import * as NodeChildProcess from "node:child_process";
 import * as NodeCrypto from "node:crypto";
 import * as NodeFSP from "node:fs/promises";

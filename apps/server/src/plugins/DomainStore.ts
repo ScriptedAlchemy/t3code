@@ -1,4 +1,4 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Receipt fingerprints use a synchronous digest of canonical command identity.
+// oxlint-disable-next-line effecttsgo/node-builtin-import -- Receipt fingerprints use a synchronous digest of canonical command identity.
 import * as NodeCrypto from "node:crypto";
 import {
   PLUGIN_SUBSCRIPTION_MAX_BYTES,
