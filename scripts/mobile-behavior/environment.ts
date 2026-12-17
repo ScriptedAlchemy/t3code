@@ -35,6 +35,8 @@ import { FetchHttpClient, HttpClient, HttpClientRequest, HttpClientResponse } fr
 import { RpcClient, RpcSerialization } from "effect/rpc";
 import { Socket } from "effect/socket";
 
+import { makeEnvironmentRpcSocket } from "./environment-rpc.ts";
+
 const REPO_ROOT = NodePath.resolve(import.meta.dirname, "../..");
 export const EVAL_INSTANCE = ProviderInstanceId.make("evalbot");
 export const EVAL_MODEL = "eval/scripted";
@@ -74,17 +76,97 @@ export const freePort = () =>
     });
   });
 
-const waitForPort = Effect.fn("environment.waitForPort")(function* (port: number) {
-  for (let attempt = 0; attempt < 120; attempt++) {
-    const open = yield* Effect.callback<boolean>((resume) => {
-      const socket = NodeNet.connect(port, "127.0.0.1");
-      socket.once("connect", () => (socket.destroy(), resume(Effect.succeed(true))));
-      socket.once("error", () => resume(Effect.succeed(false)));
-    });
-    if (open) return;
-    yield* Effect.sleep("500 millis");
-  }
-  return yield* new EnvironmentError({ message: `The server never listened on ${port}.` });
+// Identity fields from the server's version-1 PersistedServerRuntimeState publication.
+const decodeServerIdentity = Schema.decodeUnknownSync(
+  Schema.fromJsonString(
+    Schema.Struct({
+      version: Schema.Literal(1),
+      pid: Schema.Int,
+      port: Schema.Int,
+      origin: Schema.String,
+    }),
+  ),
+);
+
+/** The TCP listener serves startup 503s; the runtime record is published after routes activate. */
+export const waitForServerReady = Effect.fn("environment.waitForServerReady")((
+  child: Pick<ChildProcessSpawner.ChildProcessHandle, "pid" | "exitStatus" | "isRunning">,
+  baseDir: string,
+  port: number,
+) => {
+  const directory = NodePath.join(baseDir, "userdata");
+  const statePath = NodePath.join(directory, "server-runtime.json");
+  const logPath = NodePath.join(baseDir, "server.log");
+  const origin = `http://127.0.0.1:${port}`;
+  const published = Effect.callback<void, EnvironmentError>((resume) => {
+    let finished = false;
+    let watcher: NodeFS.FSWatcher | undefined;
+    const cleanup = () => {
+      finished = true;
+      watcher?.close();
+    };
+    const finish = (result: Effect.Effect<void, EnvironmentError>) => {
+      if (finished) return;
+      cleanup();
+      resume(result);
+    };
+    const fail = (message: string) =>
+      finish(Effect.fail(new EnvironmentError({ message: `${message} See ${logPath}.` })));
+    const check = () => {
+      if (finished) return;
+      try {
+        const state = decodeServerIdentity(NodeFS.readFileSync(statePath, "utf8"));
+        if (state.pid !== child.pid || state.port !== port || state.origin !== origin) {
+          fail(`The runtime record at ${statePath} does not match the owned server.`);
+          return;
+        }
+        finish(Effect.void);
+      } catch (cause) {
+        if ((cause as NodeJS.ErrnoException).code === "ENOENT") return;
+        fail(`Reading the server readiness record failed: ${cause}.`);
+      }
+    };
+    try {
+      // Watch the directory before checking, including the server's atomic rename publication.
+      watcher = NodeFS.watch(directory, (_event, filename) => {
+        if (filename === null || filename === "server-runtime.json") check();
+      });
+      watcher.once("error", (cause) => fail(`Watching server readiness failed: ${cause.message}.`));
+      check();
+    } catch (cause) {
+      fail(`Watching server readiness failed: ${cause}.`);
+    }
+    return Effect.sync(cleanup);
+  });
+  const stopped = child.exitStatus.pipe(
+    Effect.flatMap((status) =>
+      Effect.fail(
+        new EnvironmentError({
+          message: `The server exited before readiness (${status._tag === "Exited" ? `code ${status.code}` : `signal ${status.signal}`}). See ${logPath}.`,
+        }),
+      ),
+    ),
+  );
+  return published.pipe(
+    Effect.andThen(child.isRunning),
+    Effect.flatMap((running) => (running ? Effect.void : stopped)),
+    Effect.raceFirst(stopped),
+    Effect.mapError((cause) =>
+      cause._tag === "EnvironmentError"
+        ? cause
+        : new EnvironmentError({
+            message: `Reading the server process status failed. See ${logPath}.`,
+            cause,
+          }),
+    ),
+    Effect.timeoutOrElse({
+      duration: "60 seconds",
+      orElse: () =>
+        Effect.fail(
+          new EnvironmentError({ message: `The server never became ready. See ${logPath}.` }),
+        ),
+    }),
+  );
 });
 
 /** Runs a server CLI command and returns both output streams. */
@@ -174,7 +256,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
   const home = NodePath.join(input.baseDir, "home");
   NodeFS.mkdirSync(home, { recursive: true });
   const port = yield* freePort();
-  yield* spawnLogged(
+  const child = yield* spawnLogged(
     ChildProcess.make(
       "node",
       [
@@ -206,7 +288,7 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
       (cause) => new EnvironmentError({ message: "Starting the server failed.", cause }),
     ),
   );
-  yield* waitForPort(port);
+  yield* waitForServerReady(child, input.baseDir, port);
   const origin = `http://127.0.0.1:${port}`;
   const issued = yield* runCli([
     "auth",
@@ -262,19 +344,10 @@ export const startEnvironment = Effect.fn("environment.start")(function* (
     return projectId;
   });
   const projectId = yield* createProject("acme-app", workspace);
-  const ticket = yield* http
-    .execute(HttpClientRequest.post(`${origin}/api/auth/websocket-ticket`))
-    .pipe(
-      Effect.flatMap(HttpClientResponse.schemaBodyJson(Schema.Struct({ ticket: Schema.String }))),
-    );
   // Built into the caller's scope: `Effect.provide` would close the socket once `make` returns.
   const protocol = yield* Layer.build(
     RpcClient.layerProtocolSocket().pipe(
-      Layer.provide(
-        Socket.layerWebSocket(
-          `${origin.replace(/^http/, "ws")}/ws?orchestrationProtocol=${ORCHESTRATION_PROTOCOL_VERSION}&wsTicket=${encodeURIComponent(ticket.ticket)}`,
-        ),
-      ),
+      Layer.provide(Layer.effect(Socket.Socket, makeEnvironmentRpcSocket(origin, token))),
       Layer.provide(RpcSerialization.layerJson),
       Layer.provide(NodeWS.layerWebSocketConstructor),
     ),

@@ -3,6 +3,28 @@ import reactPackageJson from "react/package.json" with { type: "json" };
 
 import { draftActionIdentity } from "./identity.ts";
 
+export function draftIntentPolicyRelease(
+  entry = "/federation/draft-action/mf-manifest.json",
+): UiPluginRelease {
+  return {
+    format: 1,
+    pluginId: "t3/draft-intent-policy",
+    releaseId: "v1",
+    hostApiVersion: "1",
+    reactVersion: reactPackageJson.version,
+    contributions: [
+      {
+        localId: "prepare",
+        kind: "composer.intent.prepare",
+        order: 0,
+        required: true,
+        fields: ["text"],
+      },
+    ],
+    artifacts: { web: { entry, expose: "./policy" } },
+  };
+}
+
 export function draftActionRelease(
   entry = "/federation/draft-action/mf-manifest.json",
 ): UiPluginRelease {
@@ -12,6 +34,15 @@ export function draftActionRelease(
     reactVersion: reactPackageJson.version,
     contributions: [
       { localId: "insert", kind: "toolbar", order: 10 },
+      {
+        localId: "insert-command",
+        kind: "command",
+        order: 10,
+        title: "Insert fixture draft",
+        scope: "composer",
+        searchTerms: ["draft", "federation", "fixture"],
+        shortcut: { code: "KeyI", shift: true, alt: true },
+      },
       { localId: "validate", kind: "composer.intent.validate", order: 10, required: true },
     ],
     artifacts: { web: { entry, expose: "./ui" } },

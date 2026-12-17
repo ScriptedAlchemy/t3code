@@ -11,6 +11,7 @@ import { type ClipboardEvent, type KeyboardEvent, useEffect, useRef, useState } 
 import { StyledDiffCodeView } from "~/components/diffs/StyledDiffCodeView";
 import { useClientSettings } from "~/hooks/useSettings";
 import { useRenderedAppearance } from "~/hooks/useTheme";
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { useDiffThemeName } from "~/lib/diffRendering";
 import { isElementOfAnyWindow } from "~/lib/ownerWindow";
 import { PREFERRED_HIGHLIGHTER } from "~/lib/syntaxHighlighting";
@@ -24,6 +25,8 @@ import {
   resolveVisibleSelectionPlacement,
 } from "./FileSelectionToolbar";
 import { SourceSelection } from "./sourceSelection";
+import { HostViewSurface } from "../plugins/HostViewSurface";
+import type { UiViewScope } from "@t3tools/plugin-api/ui";
 
 export interface ReadOnlySourceQuoteSelection {
   readonly startLine: number;
@@ -59,7 +62,7 @@ const READ_ONLY_SOURCE_UNSAFE_CSS = `${FILE_LINK_REVEAL_UNSAFE_CSS}
 }
 `;
 
-export default function ReadOnlySourcePreview(props: {
+interface ReadOnlySourcePreviewProps {
   readonly name: string;
   readonly text: string;
   readonly cacheKey?: string;
@@ -71,13 +74,32 @@ export default function ReadOnlySourcePreview(props: {
   /** Files with more lines than this render without highlighting; omitted keeps Pierre's limit. */
   readonly tokenizeMaxLength?: number;
   readonly onQuoteSelection?: (selection: ReadOnlySourceQuoteSelection) => void;
-}) {
+  readonly viewScope?: UiViewScope;
+}
+
+export default function ReadOnlySourcePreview(props: ReadOnlySourcePreviewProps) {
+  return (
+    <HostViewSurface
+      surface="file.preview"
+      scope={props.viewScope ?? {}}
+      data={{ path: props.name, text: props.text, initialLine: props.initialLine ?? null }}
+    >
+      <HostSourcePreview {...props} />
+    </HostViewSurface>
+  );
+}
+
+function HostSourcePreview(props: ReadOnlySourcePreviewProps) {
   const resolvedTheme = useRenderedAppearance();
   const diffThemeName = useDiffThemeName(resolvedTheme);
   const defaultWordWrap = useClientSettings((settings) => settings.wordWrap);
   const wordWrap = props.wordWrap ?? defaultWordWrap;
+
   const revealedLine = useRef<number | null>(null);
   const { text, onPostRender, onQuoteSelection, onSelectionChange } = props;
+  const reportSelection = useStableCallback((selectedText: string | null) =>
+    onSelectionChange?.(selectedText),
+  );
   const wrapper = useRef<HTMLDivElement>(null);
   const [scrollContainer, setScrollContainer] = useState<HTMLElement | null>(null);
   const [selection] = useState(() => new SourceSelection());
@@ -102,7 +124,7 @@ export default function ReadOnlySourcePreview(props: {
       const shadowRoot = root();
       if (shadowRoot) {
         selection.sync(shadowRoot, text);
-        onSelectionChange?.(selection.selectedText(shadowRoot, text));
+        reportSelection(selection.selectedText(shadowRoot, text));
       }
     };
     // A drag that autoscrolls is usually released outside the preview.
@@ -110,7 +132,7 @@ export default function ReadOnlySourcePreview(props: {
       const shadowRoot = root();
       if (shadowRoot) {
         selection.release(shadowRoot, text);
-        onSelectionChange?.(selection.selectedText(shadowRoot, text));
+        reportSelection(selection.selectedText(shadowRoot, text));
       }
     };
     // The preview's own document: a thread pop-out is another one.
@@ -123,8 +145,9 @@ export default function ReadOnlySourcePreview(props: {
       doc.removeEventListener("selectionchange", sync);
       view.removeEventListener("pointerup", release, true);
       view.removeEventListener("pointercancel", release, true);
+      reportSelection(null);
     };
-  }, [selection, text, onSelectionChange]);
+  }, [selection, text, reportSelection]);
   const copySelection = (event: ClipboardEvent<HTMLDivElement>) => {
     if (isEditableOrSearchTarget(event.nativeEvent)) return;
     const root =

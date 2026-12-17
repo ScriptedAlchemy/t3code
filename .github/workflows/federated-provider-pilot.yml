@@ -50,7 +50,9 @@ on:
       - apps/server/src/plugins/**
       - apps/server/src/persistence/Migrations.ts
       - apps/server/src/persistence/FederationMigrations/138_ThreadPolicyBindings*
+      - apps/server/src/persistence/Migrations/138_ThreadPolicyBindings.test.ts
       - apps/server/src/persistence/FederationMigrations/141_ThreadPolicyWorkKeys*
+      - apps/server/src/persistence/Migrations/141_ThreadPolicyWorkKeys.test.ts
       - apps/server/src/persistence/FederationMigrations/142_ThreadPolicyApprovals*
       - apps/server/src/persistence/FederationMigrations/143_FeatureContextHistory*
       - apps/server/src/persistence/FederationMigrations/144_FeatureTaskScheduling*
@@ -130,6 +132,11 @@ on:
       - apps/mobile/src/state/threadPolicyApprovals.ts
       - apps/web/src/components/chat/ComposerExtension*
       - apps/web/src/components/chat/composerSubmission*
+      - apps/web/src/components/chat/useComposerSend*
+      - apps/web/src/components/chat/useQueuedRunEdit*
+      - apps/web/src/components/chat/preparingComposerImages*
+      - apps/web/src/components/CommandPalette*
+      - apps/web/src/components/plugins/**
       - apps/web/src/components/settings/ProviderSettingsPanel*
       - apps/web/src/components/settings/AddProviderInstanceDialog*
       - apps/web/src/components/settings/ProviderInstanceCard*
@@ -140,6 +147,8 @@ on:
       - apps/web/test/federation.*
       - apps/web/test/provider-plugin*
       - apps/web/test/composer-ui*
+      - apps/web/test/host-context-ui*
+      - apps/web/test/pr-lens-ui*
       - apps/web/test/browser-ui*
       - apps/web/test/follow-ui*
       - apps/web/src/components/plugins/**
@@ -210,10 +219,12 @@ on:
       - scripts/package.json
       - scripts/tsconfig.json
       - scripts/lib/**
+      - scripts/browser/composer-layout.ts
       - scripts/build-desktop-artifact.ts
       - scripts/smoke-desktop-app.ts
       - scripts/provider-plugin-smoke-selection.ts
       - scripts/composer-plugin-smoke-selection.ts
+      - scripts/composer-plugin-smoke-selection.test.ts
       - scripts/follow-plugin-smoke-selection.ts
       - scripts/stage-composer-federation.ts
       - scripts/stage-feature-federation.ts
@@ -392,8 +403,10 @@ jobs:
       - name: Stage the complete browser artifact subtree
         run: vp run --filter @t3tools/provider-cursor --filter @t3tools/provider-fixture stage:federation
 
-      - name: Stage composer UI artifacts
-        run: node scripts/stage-composer-federation.ts
+      - name: Stage UI artifacts
+        run: |
+          node scripts/stage-composer-federation.ts
+          node scripts/stage-composer-federation.ts --pr-lens
 
       - name: Test the PR Lens plugin and verify its third-party notices
         shell: bash
@@ -484,8 +497,8 @@ jobs:
           src/orchestration-v2/UserFacingErrors.test.ts
           src/mcp/threadAccess.test.ts
           src/relay/AgentAwarenessRelay.test.ts
-          src/persistence/FederationMigrations/138_ThreadPolicyBindings.test.ts
-          src/persistence/FederationMigrations/141_ThreadPolicyWorkKeys.test.ts
+          src/persistence/Migrations/138_ThreadPolicyBindings.test.ts
+          src/persistence/Migrations/141_ThreadPolicyWorkKeys.test.ts
           src/orchestration-v2/ProviderTurnControlService.test.ts
           src/orchestration-v2/ProviderSessionManager.test.ts
           src/orchestration-v2/Adapters/CodexAdapter.test.ts
@@ -502,7 +515,6 @@ jobs:
           src/orchestration-v2/Orchestrator.control-reads.test.ts
           src/plugins/nodeArtifact.test.ts
           src/auth/RpcAuthorization.test.ts
-          src/observability/RpcInstrumentation.test.ts
           src/ws.test.ts
           src/serverSettings.test.ts
           src/policy/ManagedPolicy.test.ts
@@ -524,7 +536,6 @@ jobs:
           src/providerClients.test.ts
           src/providerPlugins.test.ts
           src/secretRequest.test.ts
-          src/rpc/session.test.ts
           src/rpc/featureOperations.test.ts
           src/rpc/featureCommands.test.ts
           src/rpc/featureSubscriptions.test.ts
@@ -543,7 +554,7 @@ jobs:
 
       - name: Test workspace ownership and third-party notices
         working-directory: scripts
-        run: vp test run --config ../vite.config.ts lib/third-party-licenses.test.ts lib/feature-resource-staging.test.ts --maxWorkers=1
+        run: vp test run --config ../vite.config.ts lib/third-party-licenses.test.ts lib/feature-resource-staging.test.ts plugin-artifact-staging.test.ts composer-plugin-smoke-selection.test.ts --maxWorkers=1
 
       - name: Retain the original command after uncertain recovery
         working-directory: packages/plugin-thread-context
@@ -551,7 +562,7 @@ jobs:
 
       - name: Resolve installed helper resources for the desktop backend
         working-directory: apps/desktop
-        run: vp test run src/backend/DesktopBackendConfiguration.test.ts --maxWorkers=1
+        run: vp test run src/backend/DesktopBackendConfiguration.test.ts src/app/DesktopPluginSelection.test.ts --maxWorkers=1
 
       - name: Test browser bootstrap and unavailable remotes
         working-directory: apps/web
@@ -564,6 +575,7 @@ jobs:
           src/federation/featureClientLifetime.test.ts
           src/federation/hostThreadPolicyClient.test.ts
           src/components/chat/composerSubmission.test.ts
+          src/components/chat/preparingComposerImages.test.ts
           src/components/preview/previewExtensionActions.test.ts
           src/components/plugins/workspaceObservations.test.ts
           src/components/plugins/workspaceMediaSources.test.ts
@@ -572,7 +584,6 @@ jobs:
           src/components/chat/MessagesTimeline.logic.test.ts
           src/components/settings/providerStatus.test.ts
           src/components/settings/SecretProviderDialog.logic.test.ts
-          src/components/settings/SecretsSettings.logic.test.ts
           src/bootstrap.test.ts
           src/main.test.ts
 
@@ -612,6 +623,7 @@ jobs:
           src/components/settings/TextGeneratorsSettings.browser.test.tsx
           src/components/plugins/WorkspaceResourceView.browser.test.tsx
           src/components/plugins/WorkspaceMediaView.browser.test.tsx
+          src/components/chat/useQueuedRunEdit.browser.test.tsx
 
       - name: Load the real browser artifact in Chromium
         working-directory: apps/web
@@ -621,6 +633,8 @@ jobs:
       - name: Compose the actual chat composer from independent UI artifacts
         working-directory: apps/web
         timeout-minutes: 5
+        env:
+          T3_FEDERATION_VIDEO: "1"
         run: vp test run --config test/composer-ui.vite.config.ts
 
       - name: Route independent browser actions through the existing preview
@@ -658,7 +672,9 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: federated-plugin-browser
-          path: apps/web/**/__screenshots__/*.png
+          path: |
+            apps/web/**/__screenshots__/*.png
+            apps/web/test/__videos__/composer/*.webm
           if-no-files-found: ignore
 
       - name: Upload the PR Lens federated remote

@@ -2,7 +2,11 @@ import { describe, expect, it } from "vite-plus/test";
 
 import { createComposerController, type ComposerIntent, type UiPlugin } from "./ui.ts";
 import { createComposerUiRegistry } from "./uiRegistry.ts";
-import type { UiPluginRelease, UiPluginSelection } from "./uiRelease.ts";
+import {
+  COMPOSER_LAYOUT_SLOTS,
+  type UiPluginRelease,
+  type UiPluginSelection,
+} from "./uiRelease.ts";
 
 const release = (overrides: Partial<UiPluginRelease> = {}): UiPluginRelease => ({
   format: 1,
@@ -69,6 +73,90 @@ const policyRelease = () =>
   });
 
 describe("composer UI composition registry", () => {
+  it("keeps view ownership, selection and ordering scoped to the declared surface", () => {
+    const views = release({
+      contributions: [
+        {
+          localId: "outer",
+          kind: "view.decorator",
+          surface: "file.preview",
+          order: 1,
+          before: ["example/action/inner"],
+        },
+        { localId: "inner", kind: "view.decorator", surface: "file.preview", order: 0 },
+        { localId: "file", kind: "view.replacement", surface: "file.preview", order: 0 },
+        { localId: "message", kind: "view.replacement", surface: "timeline.message", order: 0 },
+      ],
+    });
+    const selected: UiPluginSelection = {
+      ...selection([views]),
+      selectedViews: { "file.preview": "example/action/file" },
+    };
+    const registry = createComposerUiRegistry(selected);
+    const remote = {
+      uiPlugin: {
+        ...views,
+        target: "web",
+        contributions: views.contributions.map((entry) => ({ ...entry, Component: () => null })),
+      },
+    };
+    const unload = registry.register(views, remote);
+    expect(
+      registry
+        .getSnapshot()
+        .views.filter((entry) => entry.kind === "view.decorator")
+        .map((entry) => entry.id),
+    ).toEqual(["example/action/outer", "example/action/inner"]);
+    expect(
+      registry
+        .getSnapshot()
+        .views.filter((entry) => entry.selected)
+        .map((entry) => entry.id),
+    ).toEqual(["example/action/file"]);
+    registry.reportRenderFailure("example/action/file", new Error("view failed"));
+    expect(registry.getSnapshot().views.some((entry) => entry.id === "example/action/file")).toBe(
+      false,
+    );
+    expect(
+      registry.getSnapshot().views.some((entry) => entry.id === "example/action/message"),
+    ).toBe(true);
+    unload();
+    expect(registry.getSnapshot().views).toEqual([]);
+    const restore = registry.register(views, remote);
+    expect(registry.getSnapshot().views.some((entry) => entry.selected)).toBe(true);
+    restore();
+    expect(() =>
+      createComposerUiRegistry({
+        ...selected,
+        selectedViews: { "timeline.message": "example/action/file" },
+      }),
+    ).toThrow("selected surface");
+    const wrongSurface = release({
+      contributions: [
+        {
+          localId: "file",
+          kind: "view.decorator",
+          surface: "file.preview",
+          order: 0,
+          before: ["example/action/message"],
+        },
+        { localId: "message", kind: "view.decorator", surface: "timeline.message", order: 0 },
+      ],
+    });
+    expect(() => createComposerUiRegistry(selection([wrongSurface]))).toThrow("same surface");
+    const mismatched = {
+      uiPlugin: {
+        ...remote.uiPlugin,
+        contributions: remote.uiPlugin.contributions.map((entry) => ({
+          ...entry,
+          surface: "settings.section",
+        })),
+      },
+    };
+    expect(() => registry.register(views, mismatched)).toThrow("declared view surface");
+    registry.dispose();
+  });
+
   it("keeps the editor, PR layout and settings usable after a browser panel unloads", () => {
     const editor = release({
       pluginId: "example/editor",
@@ -123,6 +211,26 @@ describe("composer UI composition registry", () => {
     remove();
     registry.register(first, moduleFor(first))();
     expect(registry.getSnapshot().editor).toBeNull();
+  });
+
+  it("mounts only the selected complete layout and restores the original after failure or removal", () => {
+    const first = release({
+      contributions: [
+        { localId: "text", kind: "composer.layout", slots: [...COMPOSER_LAYOUT_SLOTS], order: 0 },
+      ],
+    });
+    const other = { ...first, pluginId: "example/other" };
+    const id = "example/action/text";
+    const registry = createComposerUiRegistry({ ...selection([first, other]), selectedLayout: id });
+    registry.register(other, moduleFor(other));
+    expect(registry.getSnapshot().layout).toBeNull();
+    const remove = registry.register(first, moduleFor(first));
+    expect(registry.getSnapshot().layout?.id).toBe(id);
+    registry.reportRenderFailure(id, new Error("layout failed"));
+    expect(registry.getSnapshot().layout).toBeNull();
+    remove();
+    registry.register(first, moduleFor(first))();
+    expect(registry.getSnapshot().layout).toBeNull();
   });
 
   it("resolves constraints before activation and keeps ordering independent of load completion", () => {
@@ -391,6 +499,80 @@ describe("composer intent validation", () => {
 });
 
 describe("retained composer controller", () => {
+  it("fences draft and run actions by revision and delegates mode choices to the host", () => {
+    const initial = {
+      ...intent().snapshot,
+      runId: "run-a",
+      runtimeMode: "auto" as const,
+      availableRuntimeModes: ["auto", "full-access"] as const,
+    };
+    const calls: unknown[] = [];
+    const owner = createComposerController(initial, {
+      appendText: (...args) => {
+        calls.push(["append", ...args]);
+        return true;
+      },
+      replaceText: (...args) => {
+        calls.push(["replace", ...args]);
+        return true;
+      },
+      requestSubmit: (...args) => {
+        calls.push(["submit", ...args]);
+        return true;
+      },
+      requestCancel: (...args) => {
+        calls.push(["cancel", ...args]);
+        return true;
+      },
+      requestRuntimeMode: (...args) => {
+        calls.push(["mode", ...args]);
+        return true;
+      },
+      removeContext: (...args) => {
+        calls.push(["remove", ...args]);
+        return true;
+      },
+    });
+    const { actions } = owner.controller;
+    const stale = { expectedRevision: 0 };
+    expect(actions.appendText("wrong draft", stale)).toBe(false);
+    expect(actions.replaceText("wrong draft", stale)).toBe(false);
+    expect(actions.requestSubmit({ ...stale, dispatchMode: "restart" })).toBe(false);
+    expect(actions.requestCancel(stale)).toBe(false);
+    expect(actions.requestRuntimeMode("full-access", stale)).toBe(false);
+    expect(actions.removeContext("wrong-context", stale)).toBe(false);
+    expect(calls).toEqual([]);
+
+    const current = { expectedRevision: initial.revision };
+    expect(actions.appendText(" suffix", current)).toBe(true);
+    expect(actions.replaceText("replacement", current)).toBe(true);
+    expect(actions.requestSubmit({ ...current, dispatchMode: "queue" })).toBe(true);
+    expect(actions.requestRuntimeMode("full-access", current)).toBe(true);
+    expect(actions.removeContext("context-a", current)).toBe(true);
+    expect(calls).toEqual([
+      ["append", " suffix", current],
+      ["replace", "replacement", current],
+      ["submit", { ...current, dispatchMode: "queue" }],
+      ["mode", "full-access", current],
+      ["remove", "context-a", current],
+    ]);
+    expect(() =>
+      Object.assign(owner.controller.getSnapshot().availableRuntimeModes!, {
+        0: "auto-accept-edits",
+      }),
+    ).toThrow(TypeError);
+
+    owner.publish({ ...initial, revision: 2, runId: "run-b" });
+    expect(actions.requestCancel(current)).toBe(false);
+    expect(actions.requestCancel({ expectedRevision: 2 })).toBe(true);
+    expect(calls.at(-1)).toEqual(["cancel", { expectedRevision: 2 }]);
+    owner.dispose();
+    expect(actions.requestCancel()).toBe(false);
+    expect(actions.requestRuntimeMode("auto")).toBe(false);
+    expect(actions.requestSubmit()).toBe(false);
+    expect(calls).toHaveLength(6);
+  });
+
   it("keeps immutable snapshots and rejects stale actions until the owner reconnects", () => {
     const initial = intent().snapshot;
     let text = initial.text;
@@ -404,6 +586,8 @@ describe("retained composer controller", () => {
       requestSubmit: () => true,
     });
     const firstSnapshot = owner.controller.getSnapshot();
+    expect(owner.controller.actions.requestCancel()).toBe(false);
+    expect(owner.controller.actions.requestRuntimeMode("auto")).toBe(false);
     let changes = 0;
     const unsubscribe = owner.controller.subscribe(() => {
       changes++;

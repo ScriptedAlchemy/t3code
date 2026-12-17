@@ -20,3 +20,39 @@
   opacity: 0.7;
   white-space: nowrap;
 }
+
+.layout {
+  display: grid;
+  gap: 0.5rem;
+  padding-block: 0.75rem;
+}
+
+.layoutHeader {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding-inline: 0.75rem;
+}
+
+.layoutActions {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 0.5rem;
+  padding-inline: 0.75rem;
+}
+
+.editor {
+  box-sizing: border-box;
+  display: block;
+  width: 100%;
+  min-height: 5rem;
+  padding: 0.5rem;
+  resize: vertical;
+  border: 1px solid color-mix(in srgb, currentColor 20%, transparent);
+  border-radius: 0.5rem;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+}

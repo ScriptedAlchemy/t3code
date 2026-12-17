@@ -1,4 +1,4 @@
-import type { UiPluginRelease } from "@t3tools/plugin-api/ui-release";
+import { COMPOSER_LAYOUT_SLOTS, type UiPluginRelease } from "@t3tools/plugin-api/ui-release";
 import reactPackageJson from "react/package.json" with { type: "json" };
 
 import { composerLayoutIdentity } from "./identity.ts";
@@ -11,6 +11,7 @@ export function composerLayoutRelease(
     ...composerLayoutIdentity,
     reactVersion: reactPackageJson.version,
     contributions: [
+      { localId: "complete", kind: "composer.layout", order: 0, slots: [...COMPOSER_LAYOUT_SLOTS] },
       { localId: "plain-editor", kind: "composer.editor", order: 0 },
       { localId: "frame", kind: "decorator", order: 10 },
       {

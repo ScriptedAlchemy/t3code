@@ -23,7 +23,10 @@ export default defineConfig({
     pluginModuleFederation({
       name: "t3_web_service_consumer_fixture",
       filename: "remoteEntry.js",
-      exposes: { "./web-service-consumer": "./src/webServiceConsumer.tsx" },
+      exposes: {
+        "./web-service-consumer": "./src/webServiceConsumer.tsx",
+        "./web-service-views": "./src/webServiceViews.tsx",
+      },
       dts: false,
       shared: threadContextProducerShares(featureClientShareKeys),
     }),

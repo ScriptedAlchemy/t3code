@@ -31,6 +31,9 @@ export type PullRequestRevisionFile =
   | { readonly status: "unavailable" | "inactive" | "invalid-path" | "failed" | "too-large" };
 
 export interface PullRequestCodeViewProps {
+  /** Prepare a user-reviewed request in the active environment’s composer; never auto-send. */
+  readonly prepareAgentRequest?: ((prompt: string) => void) | undefined;
+  readonly baseBranch?: string | undefined;
   /** Read a changed text file from the selected revision through the active environment. */
   readonly readRevisionFile: (path: string) => Promise<PullRequestRevisionFile>;
   readonly environmentId: string;

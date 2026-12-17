@@ -14253,5 +14253,8 @@
   "d4c04d023c4ba0cf": "Preview sessions",
   "e60c9d2ed4ebc778": "A plugin preview appears here while an agent shares one from this thread.",
   "e924b08b4c9577cc": "Distribution default",
-  "f0c47536adb7c64e": "Tap the image to retry."
+  "f0c47536adb7c64e": "Tap the image to retry.",
+  "7d5e182467672d61": "Extensions",
+  "a4dc6bddfaac15ca": "Extension unavailable",
+  "bc5adc79bb8fc653": "This extension cannot run on this device. Your saved view is preserved."
 }

@@ -10,6 +10,7 @@ import "./src/features/observability/observe";
 // Pin the splash screen and start storage/connection startup before evaluating App's UI graph.
 import { waitForEarlyStartup } from "./src/startup";
 import { registerRootComponent } from "expo";
+import { withAsyncStartup } from "./src/federation/bootstrap";
 import { createElement, useEffect, useState, type ComponentType } from "react";
 import { LogBox } from "react-native";
 
@@ -26,7 +27,10 @@ function loadApp(): ComponentType {
   const { featureFlags } = require("react-native-screens") as typeof import("react-native-screens");
   // Enables iOS FormSheet sizing for nested native stacks in non-fitToContents sheets.
   featureFlags.experiment.synchronousScreenUpdatesEnabled = true;
-  loadedApp = (require("./src/App") as typeof import("./src/App")).default;
+  const loadModule = () => require("./src/App") as typeof import("./src/App");
+  loadedApp = process.env.EXPO_PUBLIC_T3CODE_NATIVE_PLUGINS?.trim()
+    ? withAsyncStartup(loadModule)()
+    : loadModule().default;
   return loadedApp;
 }
 

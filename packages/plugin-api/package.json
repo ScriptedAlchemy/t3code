@@ -3,6 +3,25 @@
   "private": true,
   "type": "module",
   "exports": {
+    "./native": {
+      "types": "./src/native.ts",
+      "import": "./src/native.ts",
+      "default": "./src/native.ts"
+    },
+    "./native-release": {
+      "types": "./src/nativeRelease.ts",
+      "import": "./src/nativeRelease.ts",
+      "default": "./src/nativeRelease.ts"
+    },
+    "./native-registry": {
+      "types": "./src/nativeRegistry.ts",
+      "import": "./src/nativeRegistry.ts",
+      "default": "./src/nativeRegistry.ts"
+    },
+    "./artifact-selection": {
+      "types": "./src/artifactSelection.ts",
+      "import": "./src/artifactSelection.ts"
+    },
     "./artifacts": {
       "types": "./src/artifacts.ts",
       "import": "./src/artifacts.ts"

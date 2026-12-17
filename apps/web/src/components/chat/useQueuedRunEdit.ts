@@ -134,6 +134,7 @@ async function submitQueuedRunEdit(input: {
   readonly modelSelection?: ModelSelection;
   readonly editQueuedRun: ReturnType<typeof useEditQueuedRunCommand>;
   readonly draftChanged: () => boolean;
+  readonly isPreparationCurrent?: () => boolean;
 }): Promise<string | null> {
   const m = await getMessages();
   const { environmentId, draftTarget, editing, content } = input;
@@ -169,6 +170,8 @@ async function submitQueuedRunEdit(input: {
     return uploaded;
   };
   try {
+    if (input.isPreparationCurrent?.() === false)
+      return composerContextFailureMessage({ ok: false, contextId: "", reason: "changed" });
     const uploads = await prepareQueuedEditAttachments({
       existingAttachments: editing.existingAttachments,
       images: content.images,
@@ -178,6 +181,8 @@ async function submitQueuedRunEdit(input: {
     });
     if (input.draftChanged())
       return m(msg("Draft changed while preparing this message. Review it and save again."));
+    if (input.isPreparationCurrent?.() === false)
+      return composerContextFailureMessage({ ok: false, contextId: "", reason: "changed" });
     const prepared = await prepareComposerExtensionContext({
       target: draftTarget,
       prompt: content.prompt,
@@ -192,7 +197,11 @@ async function submitQueuedRunEdit(input: {
       },
     });
     if (!prepared.ok) return prepared.message;
-    if (input.draftChanged() || !prepared.isCodeCurrent()) {
+    if (
+      input.draftChanged() ||
+      !prepared.isCodeCurrent() ||
+      input.isPreparationCurrent?.() === false
+    ) {
       return composerContextFailureMessage({ ok: false, contextId: "", reason: "changed" });
     }
     // The edit draft owns these chips, so removal also removes the sent context.
@@ -569,6 +578,7 @@ export function useQueuedRunEdit(input: {
     submission?: {
       readonly dispatchMode: ComposerDispatchMode;
       readonly submissionIntent: ComposerSubmissionIntent;
+      readonly isPreparationCurrent?: () => boolean;
     },
   ) => {
     if (editing === null || isSaving) return;
@@ -618,6 +628,9 @@ export function useQueuedRunEdit(input: {
         : {}),
       editQueuedRun: editQueuedRunCommand,
       draftChanged,
+      ...(submission?.isPreparationCurrent && {
+        isPreparationCurrent: submission.isPreparationCurrent,
+      }),
     });
     const changedAfterSave = error === null && draftChanged();
     const current = finishSave(error === null && !changedAfterSave);
