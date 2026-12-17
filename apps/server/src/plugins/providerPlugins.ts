@@ -1,4 +1,4 @@
-// @effect-diagnostics nodeBuiltinImport:off - Federation host aliases identify immutable Node artifacts.
+// oxlint-disable effecttsgo/node-builtin-import -- Federation host aliases identify immutable Node artifacts.
 import * as NodeCrypto from "node:crypto";
 
 import {
