@@ -1,3 +1,5 @@
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import { assert, it } from "@effect/vitest";
 import {
   CommandId,
@@ -61,6 +63,16 @@ const request = {
   }),
   policy: { tools: "none", history: "isolated", workspace: "none" } as const,
 };
+const projectionLayer = (overrides: Partial<ProjectionStore.ProjectionStoreV2["Service"]>) =>
+  Layer.effect(
+    ProjectionStore.ProjectionStoreV2,
+    Effect.map(ProjectionStore.ProjectionStoreV2, (store) => ({ ...store, ...overrides })),
+  ).pipe(
+    Layer.provide(ProjectionStore.layer),
+    Layer.provide(NodeCrypto.layerDigest),
+    Layer.provide(SqlitePersistence.layerMemory),
+  );
+
 const layerOutbox = EffectOutbox.layer.pipe(Layer.provide(SqlitePersistence.layerMemory));
 
 const claimTask = Effect.fn("GenerationPort.test.claimTask")(function* (taskId = "scoring-task") {
@@ -106,11 +118,14 @@ const claimTask = Effect.fn("GenerationPort.test.claimTask")(function* (taskId =
   } satisfies FeatureTaskClaim;
 });
 
+const generatorLayer = (run: TextGenerationOperations.Runner) =>
+  Layer.succeed(TextGenerators.TextGenerators, {
+    runner: () => Effect.succeed(run),
+    listModels: () => Effect.succeed({ models: [] }),
+  });
+
 const mockLayer = (run: TextGenerationOperations.Runner) =>
-  GenerationPort.layer.pipe(
-    Layer.provideMerge(layerOutbox),
-    Layer.provide(Layer.mock(TextGenerators.TextGenerators)({ runner: () => Effect.succeed(run) })),
-  );
+  GenerationPort.layer.pipe(Layer.provideMerge(layerOutbox), Layer.provide(generatorLayer(run)));
 
 it.effect(
   "uses the exact configured HTTP model with only supplied evidence and structured output",
@@ -158,7 +173,11 @@ it.effect(
           }),
         ),
         Layer.provide(FetchHttpClient.layer),
-        Layer.provide(Layer.mock(SecretResolver.SecretResolver)({})),
+        Layer.provide(
+          SecretResolver.layer({ drivers: [], secretProviders: Effect.succeed({}) }).pipe(
+            Layer.provide(Layer.merge(NodeServices.layer, NodeCrypto.layer)),
+          ),
+        ),
       );
       const layer = GenerationPort.layer.pipe(
         Layer.provideMerge(layerOutbox),
@@ -352,11 +371,7 @@ it.effect(
           );
         const boundPort = yield* GenerationPort.GenerationPort.pipe(
           Effect.provide(
-            Layer.fresh(GenerationPort.layer).pipe(
-              Layer.provide(
-                Layer.mock(TextGenerators.TextGenerators)({ runner: () => Effect.succeed(never) }),
-              ),
-            ),
+            Layer.fresh(GenerationPort.layer).pipe(Layer.provide(generatorLayer(never))),
           ),
         );
         const bound = yield* boundPort
@@ -436,17 +451,14 @@ it.effect("keeps output validation inside the deadline and hides provider failur
         Effect.provide(
           Layer.fresh(GenerationPort.layer).pipe(
             Layer.provide(
-              Layer.mock(TextGenerators.TextGenerators)({
-                runner: () =>
-                  Effect.succeed(() =>
-                    Effect.fail(
-                      new TextGenerationError({
-                        operation: "generateFeature",
-                        detail: "private provider response and credential",
-                      }),
-                    ),
-                  ),
-              }),
+              generatorLayer(() =>
+                Effect.fail(
+                  new TextGenerationError({
+                    operation: "generateFeature",
+                    detail: "private provider response and credential",
+                  }),
+                ),
+              ),
             ),
           ),
         ),
@@ -492,7 +504,7 @@ it.effect(
       prompts.push(input.prompt);
       return TextGenerationOperations.decodeJsonReply(input, "fixture", '{"score":1}');
     };
-    const projection = Layer.mock(ProjectionStore.ProjectionStoreV2)({
+    const projection = projectionLayer({
       getThreadShell: (id) => {
         assert.equal(id, scope.threadId);
         return Effect.succeed({ projectId, deletedAt: null } as OrchestrationV2ThreadShell);
@@ -566,7 +578,7 @@ it.effect(
     const worktree = "/claimed-worktree";
     const id = "a".repeat(40);
     const services = Layer.mergeAll(
-      Layer.mock(ProjectionStore.ProjectionStoreV2)({
+      projectionLayer({
         getThreadShell: (id) => {
           assert.equal(id, scope.threadId);
           return Effect.succeed({
@@ -576,13 +588,17 @@ it.effect(
           } as OrchestrationV2ThreadShell);
         },
       }),
-      Layer.mock(ProjectStore.ProjectStoreV2)({
-        get: (id) => {
-          assert.equal(id, scope.projectId);
-          return Effect.succeedSome({ workspaceRoot: "/project" } as ProjectStore.ProjectRow);
-        },
-      }),
-      Layer.mock(VcsProcess.VcsProcess)({
+      Layer.effect(
+        ProjectStore.ProjectStoreV2,
+        Effect.map(ProjectStore.ProjectStoreV2, (store) => ({
+          ...store,
+          get: (id) => {
+            assert.equal(id, scope.projectId);
+            return Effect.succeedSome({ workspaceRoot: "/project" } as ProjectStore.ProjectRow);
+          },
+        })),
+      ).pipe(Layer.provide(ProjectStore.layer), Layer.provide(SqlitePersistence.layerMemory)),
+      Layer.succeed(VcsProcess.VcsProcess, {
         run: (input) => {
           assert.equal(input.cwd, worktree);
           const stdout = input.args.includes("rev-parse")
