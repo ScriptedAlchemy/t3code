@@ -14,6 +14,7 @@ import {
 import type { FeatureThreadRoutingInput } from "@t3tools/plugin-api/feature-thread-policy";
 import * as IdAllocator from "@t3tools/provider-core/server/IdAllocator";
 import * as Layer from "effect/Layer";
+import * as SecureRandom from "effect/crypto/SecureRandom";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
@@ -171,6 +172,7 @@ it.effect.each(["completed", "failed"] as const)(
           Effect.provide(
             ProviderRuntimeRecovery.layer.pipe(
               Layer.provide(Layer.merge(IdAllocator.layer, ServerSettings.layerTest())),
+              Layer.provide(SecureRandom.layerWebCrypto),
             ),
           ),
         );

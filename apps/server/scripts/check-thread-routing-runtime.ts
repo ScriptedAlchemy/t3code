@@ -509,7 +509,7 @@ export const checkThreadRoutingRuntime = Effect.gen(function* () {
       NodeAssert.equal(remote?.runtimeIdentity.effectGen, Effect.gen);
     });
     yield* seed(directory);
-    yield* Effect.gen(function* () {
+    {
       const parentId = ThreadId.make("thread-routing-proof:replacement");
       yield* createBoundThread(parentId, "Federated replacement");
       const source = {
@@ -552,7 +552,7 @@ export const checkThreadRoutingRuntime = Effect.gen(function* () {
           [{ threadId: coord.childThreadId, runId: coord.childRunId }],
         );
       });
-    });
+    }
     const accepted = yield* orchestrator.dispatch(message);
     const parent = yield* orchestrator.getThreadProjection(threadId);
     const state = yield* domains.inspect(domainIdentity);
