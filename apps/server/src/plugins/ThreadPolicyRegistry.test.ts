@@ -277,7 +277,7 @@ const continuationHarness = Effect.fn("ThreadPolicyRegistry.test.continuationHar
 });
 
 describe("selected thread policy registrations", () => {
-  it.effect.each([8, 9, 10, 11, 12, 13] as const)(
+  it.effect.each([8, 9, 10, 11, 12, 13, 14] as const)(
     "allows host approval requests only from format 13, preserving format %s routing",
     (format) =>
       Effect.gen(function* () {
@@ -301,6 +301,40 @@ describe("selected thread policy registrations", () => {
         }
         const ordinary = yield* routingHarness(augment, () => true, format);
         expect(yield* ordinary.pin.routing!.decide(request)).toEqual(augment());
+      }),
+  );
+  it.effect.each([9, 10, 11, 12, 13, 14] as const)(
+    "allows continuation approvals only from format 14, preserving format %s decisions",
+    (format) =>
+      Effect.gen(function* () {
+        for (const ready of [complete(), continueThread()]) {
+          const proposal = {
+            type: "needs-approval" as const,
+            summary: "Review the next step.",
+            decision: ready,
+          };
+          const { pin } = yield* continuationHarness(
+            () => proposal,
+            () => true,
+            3,
+            format,
+          );
+          const request = { ...continuationRequest(), relatedWork: [] };
+          if (format >= 14) {
+            expect(yield* pin.continuation!.decide(request)).toEqual(proposal);
+          } else {
+            expect(yield* pin.continuation!.decide(request).pipe(Effect.flip)).toMatchObject({
+              reason: "invalid-decision",
+            });
+          }
+          const ordinary = yield* continuationHarness(
+            () => ready,
+            () => true,
+            3,
+            format,
+          );
+          expect(yield* ordinary.pin.continuation!.decide(request)).toEqual(ready);
+        }
       }),
   );
   it.effect.each([8, 9, 10, 11, 12] as const)(
@@ -925,21 +959,28 @@ describe("selected thread policy registrations", () => {
   );
 
   it.effect.each([
-    { declared: 3, captured: 2, depth: 2 },
-    { declared: 2, captured: 3, depth: 2 },
+    { declared: 3, captured: 2, depth: 2, approval: false },
+    { declared: 2, captured: 3, depth: 2, approval: false },
+    { declared: 3, captured: 2, depth: 2, approval: true },
+    { declared: 2, captured: 3, depth: 2, approval: true },
   ])(
-    "enforces both captured and current continuation budgets ($declared/$captured)",
-    ({ declared, captured, depth }) =>
+    "enforces captured and current continuation budgets ($declared/$captured, approval $approval)",
+    ({ declared, captured, depth, approval }) =>
       Effect.gen(function* () {
         let shouldContinue = true;
         const { pin } = yield* continuationHarness(
-          () => (shouldContinue ? continueThread() : complete()),
+          () => {
+            const decision = shouldContinue ? continueThread() : complete();
+            return approval ? { type: "needs-approval", summary: "Review.", decision } : decision;
+          },
           () => true,
           declared,
+          approval ? 14 : 9,
         );
         const request = continuationRequest();
         const atLimit = {
           ...request,
+          ...(approval ? { relatedWork: [] } : {}),
           observation: {
             ...request.observation,
             lineage: { ...request.observation.lineage, maxContinuations: captured, depth },
@@ -948,7 +989,11 @@ describe("selected thread policy registrations", () => {
         const rejected = yield* Effect.result(pin.continuation!.decide(atLimit));
         expect(Result.isFailure(rejected) && rejected.failure.reason).toBe("invalid-decision");
         shouldContinue = false;
-        expect(yield* pin.continuation!.decide(atLimit)).toEqual(complete());
+        expect(yield* pin.continuation!.decide(atLimit)).toEqual(
+          approval
+            ? { type: "needs-approval", summary: "Review.", decision: complete() }
+            : complete(),
+        );
       }).pipe(Effect.scoped),
   );
 
