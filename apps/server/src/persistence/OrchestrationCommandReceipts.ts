@@ -197,7 +197,12 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
       WHERE thread.thread_id = ${scope.threadId} AND thread.project_id = ${scope.projectId}
         AND thread.deleted_at IS NULL AND project.deleted_at IS NULL
       LIMIT 1
-    `.pipe(Effect.mapError(() => new ThreadPolicyOperationError({ code: "internal" })));
+    `.pipe(
+      Effect.tapError((error) =>
+        Effect.logWarning("Thread policy receipt read failed", { errorTag: error._tag }),
+      ),
+      Effect.mapError(() => new ThreadPolicyOperationError({ code: "internal" })),
+    );
     if (matches.length !== 1)
       return yield* new ThreadPolicyOperationError({ code: "invalid-scope" });
   });
@@ -259,6 +264,9 @@ const makeOrchestrationCommandReceiptRepository = Effect.gen(function* () {
     (effect) =>
       effect.pipe(
         NodeSqliteClient.readOnly,
+        Effect.tapError((error) =>
+          Effect.logWarning("Thread policy receipt read failed", { errorTag: error._tag }),
+        ),
         Effect.mapError(() => new ThreadPolicyOperationError({ code: "internal" })),
       ),
   );

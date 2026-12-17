@@ -387,7 +387,7 @@ export function HostFeatureClientProvider(props: {
   readonly snapshot: Pick<ComposerSnapshot, "environmentId" | "projectId" | "threadId">;
   readonly children?: ReactNode;
 }) {
-  const { environmentId: ownerEnvironmentId, projectId, threadId } = props.snapshot;
+  const { environmentId: ownerEnvironmentId } = props.snapshot;
   const environmentId = EnvironmentId.make(ownerEnvironmentId);
   const connection = useAtomValue(
     environmentConnectionAtom(connectionAtomRuntime, environmentId),
@@ -397,6 +397,27 @@ export function HostFeatureClientProvider(props: {
   const canRead = useEnvironmentScope(environmentId, AuthOrchestrationReadScope);
   const canOperate = useAtomValue(featureCommandTransport.permissionAtom(environmentId));
   const session = connection?.[0].phase === "connected" ? Option.getOrNull(connection[1]) : null;
+  return (
+    <SessionFeatureClientProvider
+      {...props}
+      session={session}
+      config={config}
+      canRead={canRead}
+      canOperate={canOperate}
+    />
+  );
+}
+
+export function SessionFeatureClientProvider(props: {
+  readonly snapshot: Pick<ComposerSnapshot, "environmentId" | "projectId" | "threadId">;
+  readonly children?: ReactNode;
+  readonly session: RpcSession | null;
+  readonly config: ServerConfig | null;
+  readonly canRead: boolean;
+  readonly canOperate: boolean;
+}) {
+  const { session, config, canRead, canOperate } = props;
+  const { environmentId: ownerEnvironmentId, projectId, threadId } = props.snapshot;
   const container = getWebServiceContainer();
   const owner = { environmentId: ownerEnvironmentId, projectId, threadId };
   const [binding, setBinding] = useState(() => ({
