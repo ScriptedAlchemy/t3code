@@ -1,5 +1,17 @@
+import { Provider, Story, Thread } from "../../testkit/story/Story.ts";
+import * as Ref from "effect/Ref";
+import {
+  makeCapturingCodexAdapter,
+  type CapturedTurn,
+} from "../../testkit/CapturingCodexAdapter.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
+import * as EffectWorker from "../orchestration-v2/EffectWorker.ts";
+import * as Orchestrator from "../orchestration-v2/Orchestrator.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
 import { describe, expect, it } from "@effect/vitest";
 import {
+  CommandId,
+  ProviderInstanceId,
   EnvironmentId,
   MessageId,
   ProjectId,
@@ -32,11 +44,12 @@ import * as SqlClient from "effect/sql/SqlClient";
 import * as TestClock from "effect/testing/TestClock";
 
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
-import migrateContextDeliveries from "../persistence/Migrations/137_FeatureContextDeliveries.ts";
-import migrateDomain from "../persistence/Migrations/135_FeatureDomainTransactions.ts";
-import migrateContextHistory from "../persistence/Migrations/143_FeatureContextHistory.ts";
+import migrateContextDeliveries from "../persistence/FederationMigrations/137_FeatureContextDeliveries.ts";
+import migrateDomain from "../persistence/FederationMigrations/135_FeatureDomainTransactions.ts";
+import migrateContextHistory from "../persistence/FederationMigrations/143_FeatureContextHistory.ts";
 import * as ContextCoordinator from "./ContextCoordinator.ts";
 import * as ContextDeliveryStore from "./ContextDeliveryStore.ts";
+import * as ThreadPolicyRegistry from "./ThreadPolicyRegistry.ts";
 import * as ContextRegistry from "./ContextRegistry.ts";
 import * as DomainStore from "./DomainStore.ts";
 import { unavailableEvidence } from "./FeatureEvidenceHost.ts";
@@ -134,6 +147,30 @@ function source(options: {
   };
 }
 
+const selectionFor = (sources: ReadonlyArray<Source>): FeaturePluginSelection => ({
+  format: 1,
+  plugins: sources.map((entry) => ({
+    enabled: true,
+    release: {
+      format: 6,
+      pluginId: entry.pluginId,
+      releaseId: entry.releaseId,
+      hostApiVersion: "1",
+      effectVersion: "4.1.6",
+      reactVersion: "19.2.4",
+      contexts: [entry.declaration],
+      operations: [],
+      contributions: [],
+      artifacts: {
+        node: {
+          entry: "https://plugins.example.test/context/mf-manifest.json",
+          expose: "./context",
+        },
+      },
+    },
+  })),
+});
+
 const harness = Effect.fn("ContextCoordinator.test.harness")(function* (
   sources: ReadonlyArray<Source>,
   options: {
@@ -162,30 +199,7 @@ const harness = Effect.fn("ContextCoordinator.test.harness")(function* (
   );
   const registry = Context.get(infrastructure, ContextRegistry.ContextRegistry);
   const store = Context.get(infrastructure, ContextDeliveryStore.ContextDeliveryStore);
-  const selection: FeaturePluginSelection = {
-    format: 1,
-    plugins: sources.map((entry) => ({
-      enabled: true,
-      release: {
-        format: 6,
-        pluginId: entry.pluginId,
-        releaseId: entry.releaseId,
-        hostApiVersion: "1",
-        effectVersion: "4.1.6",
-        reactVersion: "19.2.4",
-        contexts: [entry.declaration],
-        operations: [],
-        contributions: [],
-        artifacts: {
-          node: {
-            entry: "https://plugins.example.test/context/mf-manifest.json",
-            expose: "./context",
-          },
-        },
-      },
-    })),
-  };
-  yield* registry.configure(selection);
+  yield* registry.configure(selectionFor(sources));
   const lifetime = yield* Effect.scope;
   const activations = new Map<string, Scope.Closeable>();
   for (const entry of sources) {
@@ -1281,3 +1295,230 @@ describe("coordinated plugin context", () => {
       }).pipe(Effect.scoped),
   );
 });
+
+it.effect.each(["ready", "missing", "unloaded"] as const)(
+  "checks the selected policy when delivering context at provider start: %s",
+  (change) =>
+    Effect.gen(function* () {
+      const captured = yield* Ref.make<ReadonlyArray<CapturedTurn>>([]);
+      const modelSelection = { instanceId: ProviderInstanceId.make("codex"), model: "gpt-5.4" };
+      const layer = ProviderReplayHarness.layerWithRegistry(
+        { name: "context-provider-start" },
+        ProviderAdapterRegistry.layerSingle(
+          makeCapturingCodexAdapter(captured, { response: "ok", modelSelection }),
+        ),
+        { runEffectWorker: false },
+      ).pipe(Layer.provideMerge(Layer.merge(ContextRegistry.layer, ThreadPolicyRegistry.layer)));
+      yield* Effect.gen(function* () {
+        const registry = yield* ContextRegistry.ContextRegistry;
+        const policies = yield* ThreadPolicyRegistry.ThreadPolicyRegistry;
+        let live = true;
+        const contribution = source({
+          pluginId: "example/context",
+          collect: () =>
+            Effect.sync(() => {
+              if (change === "unloaded") live = false;
+              return [item("policy", "Use approved policy.")];
+            }),
+        });
+        const declaration = {
+          localId: "review",
+          contractVersion: "1",
+          configVersion: 1,
+          routing: { type: "builtin", localId: "chat", contractVersion: "1" },
+          continuation: { type: "builtin", localId: "chat", contractVersion: "1" },
+        } as const;
+        const release = selectionFor([contribution]).plugins[0]!.release;
+        yield* policies.configure({
+          format: 1,
+          plugins: [{ enabled: true, release: { ...release, threadKinds: [declaration] } }],
+        });
+        yield* policies.register({
+          pluginId: release.pluginId,
+          releaseId: release.releaseId,
+          generation: "policy-1",
+          implementation: { declaration, config: Schema.Struct({}) },
+          isCurrent: () => live,
+        });
+        yield* policies.finish;
+        yield* registry.configure(selectionFor([contribution]));
+        yield* registry.register(contribution);
+        const orchestrator = yield* Orchestrator.OrchestratorV2;
+        const worker = yield* EffectWorker.OrchestrationEffectWorkerV2;
+        yield* orchestrator.dispatch({
+          type: "thread.create",
+          commandId: CommandId.make("command:context-create"),
+          projectId: scope.projectId,
+          threadId: scope.threadId,
+          title: "Check context",
+          policySelection: {
+            kind: {
+              pluginId: release.pluginId,
+              localId: declaration.localId,
+              contractVersion: "1",
+            },
+            configVersion: 1,
+            config: {},
+          },
+          modelSelection,
+          createdBy: "user",
+          creationSource: "web",
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          branch: null,
+          worktreePath: null,
+        });
+        yield* orchestrator.dispatch({
+          type: "message.dispatch",
+          commandId: CommandId.make("command:context-send"),
+          threadId: scope.threadId,
+          messageId: MessageId.make("message:context-send"),
+          createdBy: "user",
+          creationSource: "web",
+          text: "Review the source.",
+          attachments: [],
+          dispatchMode: { type: "start_immediately" },
+        });
+        if (change === "missing") live = false;
+        yield* worker.drain();
+        const turns = yield* Ref.get(captured);
+        if (change !== "ready") {
+          expect(turns).toHaveLength(0);
+          const projection = yield* orchestrator.getThreadProjection(scope.threadId);
+          expect(projection.thread.policyBinding?.kind.localId).toBe("review");
+          return;
+        }
+        expect(turns).toHaveLength(1);
+        expect(turns[0]?.text).toContain("Use approved policy.");
+        expect(turns[0]?.text).toContain("Review the source.");
+      }).pipe(Effect.provide(layer), Effect.scoped);
+    }),
+);
+
+it.effect.each(["ready", "retry", "pending-work", "inherited", "history-gap", "stale"] as const)(
+  "preserves native conversation history through a plugin transition: %s",
+  (mode) => {
+    const thread = Thread.ref("context-transition");
+    let proposals = 0;
+    let revision = "core:1";
+    const contribution = source({
+      pluginId: "example/summary",
+      items: [],
+      evidence: (scope) => ({
+        ...unavailableEvidence("unavailable"),
+        readWorkspace: Effect.sync(() => ({
+          scope,
+          revision,
+          watermark: 1,
+          projectTitle: "Project",
+          threadTitle: "Thread",
+          workspaceRoot: "/project",
+          cwd: "/project",
+          worktreePath: null,
+          branch: null,
+          projectDeleted: false,
+          threadDeleted: false,
+          projectArchived: false,
+          threadArchived: false,
+        })),
+      }),
+
+      transition: ({ coverage }) =>
+        Effect.sync(() => {
+          proposals++;
+          if (mode === "stale") {
+            if (proposals > 1) return { action: "continue" as const };
+            revision = "core:2";
+          }
+          return { action: "restart" as const, coverage, summary: "PRESERVED_SUMMARY" };
+        }),
+    });
+    const story = Story.make({
+      name: "context-transition",
+      providers: {
+        codex: { scriptEnsureThread: true, pendingBackgroundWork: mode === "pending-work" },
+      },
+      configureContext: (registry) =>
+        registry
+          .configure(selectionFor([contribution]))
+          .pipe(Effect.andThen(registry.register(contribution))),
+      wrapProjectionStore: (store) => ({
+        ...store,
+        getTurnStartContext: (id, runId) =>
+          store.getTurnStartContext(id, runId).pipe(
+            Effect.map((projection) => {
+              if (projection.runs.length < 2) return projection;
+              if (mode === "history-gap") return { ...projection, runs: projection.runs.slice(1) };
+              if (mode === "inherited")
+                return {
+                  ...projection,
+                  thread: {
+                    ...projection.thread,
+                    lineage: {
+                      ...projection.thread.lineage,
+                      parentThreadId: ThreadId.make("parent"),
+                    },
+                  },
+                };
+              return projection;
+            }),
+          ),
+      }),
+    });
+    const replace = mode === "ready" || mode === "retry";
+    return story(
+      Story.when(Thread.create(thread), Thread.send(thread, "Original")),
+      Story.call(Provider.ensureThread, { threadId: thread }),
+      Story.succeed(Provider.ensureThread),
+      Story.turnStarts(thread, "Original"),
+      Story.emit(Provider.turnCompleted(thread)),
+      Story.when(Thread.send(thread, "Continue.")),
+      ...(mode === "stale"
+        ? [
+            Story.projection(thread, ({ contextHandoffs, providerThreads }) => {
+              expect(proposals).toBe(1);
+              expect(contextHandoffs).toHaveLength(0);
+              expect(providerThreads[0]?.status).not.toBe("error");
+            }),
+            Story.advance("1 second"),
+          ]
+        : []),
+      ...(mode === "retry"
+        ? [
+            Story.call(Provider.ensureThread, { threadId: thread }),
+            Story.fail(
+              Provider.ensureThread,
+              Provider.ensureThreadError(new Error("Temporary opening failure")),
+            ),
+            Story.projection(thread, ({ contextHandoffs, providerThreads }) => {
+              expect(providerThreads[0]?.status).toBe("error");
+              expect(contextHandoffs[0]?.summaryText).toBe("PRESERVED_SUMMARY");
+            }),
+            Story.advance("1 second"),
+          ]
+        : []),
+      ...(replace
+        ? [
+            Story.call(Provider.ensureThread, { threadId: thread }),
+            Story.succeed(Provider.ensureThread),
+            Story.turnStarts(thread, /PRESERVED_SUMMARY/),
+          ]
+        : [Story.turnStarts(thread, "Continue.")]),
+      Story.events(thread, (events) => {
+        const handoffs = events.filter(
+          (event) =>
+            event.type === "context-handoff.updated" &&
+            event.payload.sessionTransition &&
+            !event.payload.delivery,
+        );
+        const abandoned = events.find(
+          (event) => event.type === "provider-thread.updated" && event.payload.status === "error",
+        );
+        expect(proposals).toBe(mode === "stale" ? 2 : replace ? 1 : 0);
+        expect(handoffs).toHaveLength(replace ? 1 : 0);
+        if (replace) expect(events.indexOf(handoffs[0]!)).toBeLessThan(events.indexOf(abandoned!));
+        else expect(abandoned).toBeUndefined();
+      }),
+    );
+  },
+);

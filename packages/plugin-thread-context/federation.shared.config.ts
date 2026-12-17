@@ -1,4 +1,3 @@
-// @effect-diagnostics-next-line nodeBuiltinImport:off -- Resolve public import aliases to the exact host module identity.
 import * as NodeURL from "node:url";
 
 import { featureShareConfig } from "@t3tools/plugin-api/feature-sharing";

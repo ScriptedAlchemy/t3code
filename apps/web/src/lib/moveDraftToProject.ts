@@ -1,5 +1,4 @@
-import { msg } from "gt-react";
-import { m } from "../i18n/messages";
+import { msg, mSource, type M } from "gt-react";
 import { toastManager } from "../components/ui/toast";
 import { scopeProjectRef } from "@t3tools/client-runtime/environment";
 import {
@@ -27,7 +26,11 @@ import { seedDraftModelSelection } from "./seedDraftModelSelection";
  * no active dictation, the caller should open the project's own draft to avoid replacing it
  * and stranding browser tabs on it.
  */
-export function moveDraftToProject(draftId: DraftId, project: EnvironmentProject): boolean {
+export function moveDraftToProject(
+  draftId: DraftId,
+  project: EnvironmentProject,
+  m: M = mSource,
+): boolean {
   const store = useComposerDraftStore.getState();
   const session = store.getDraftSession(draftId);
   if (

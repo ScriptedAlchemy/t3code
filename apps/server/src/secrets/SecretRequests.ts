@@ -75,7 +75,10 @@ type FieldName = string | undefined;
 const fieldNames = (item: SecretRequestItem): ReadonlyArray<FieldName> =>
   item.fields?.map((field) => field.name) ?? [undefined];
 
-/** The answer's value per field, or undefined when it does not answer exactly those fields. */
+/**
+ * The answer's value per answered field, or undefined unless it answers every required field,
+ * no unknown ones, and at least one.
+ */
 function answerValues(
   item: SecretRequestItem,
   answer: Exclude<SecretRequestAnswerInput["answer"], { readonly type: "decline" }>,
@@ -84,14 +87,13 @@ function answerValues(
     return "secret" in answer ? [[undefined, answer.secret]] : undefined;
   if (!("values" in answer)) return undefined;
   const { values } = answer;
-  if (Object.keys(values).length !== item.fields.length) return undefined;
   const entries: Array<readonly [string, string]> = [];
   for (const field of item.fields) {
     const value = Object.hasOwn(values, field.name) ? values[field.name] : undefined;
-    if (value === undefined) return undefined;
-    entries.push([field.name, value]);
+    if (value !== undefined) entries.push([field.name, value]);
+    else if (field.optional !== true) return undefined;
   }
-  return entries;
+  return entries.length > 0 && entries.length === Object.keys(values).length ? entries : undefined;
 }
 
 export interface ConsumptionInput {
@@ -653,14 +655,21 @@ const make = Effect.gen(function* () {
       }).pipe(consumeLock.withPermits(1));
     });
     const { fields } = item;
-    return yield* Effect.gen(function* () {
-      // The file stays readable for a retried request, so this card is not closed here;
-      // the sweep closes it as expired once the file is gone.
-      if (fields === undefined) return { file: yield* deliver(undefined) };
-      const files: Record<string, string> = {};
-      for (const field of fields) files[field.name] = yield* deliver(field.name);
-      return { files };
-    });
+    // The file stays readable for a retried request, so this card is not closed here;
+    // the sweep closes it as expired once the file is gone.
+    if (fields === undefined) return { file: yield* deliver(undefined) };
+    const files: Record<string, string> = {};
+    for (const field of fields) {
+      const file = yield* deliver(field.name).pipe(
+        // An optional field the user left empty was never stored.
+        Effect.catchIf(
+          (error) => field.optional === true && error.reason === "ref_unavailable",
+          () => Effect.undefined,
+        ),
+      );
+      if (file !== undefined) files[field.name] = file;
+    }
+    return { files };
   });
 
   const savePasted: SecretRequests["Service"]["savePasted"] = Effect.fn(
