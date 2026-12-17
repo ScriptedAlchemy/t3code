@@ -87,7 +87,7 @@ export const featurePlugin = {
               ...execution.active,
             },
           ];
-        } else if (config.delegate && input.parent.nodeId !== null) {
+        } else if (config.delegate && state.routed === 0 && input.parent.nodeId !== null) {
           relatedWork = [
             {
               type: "related-work.create",
