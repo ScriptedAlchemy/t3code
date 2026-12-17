@@ -104,6 +104,7 @@ const erase = defineFeatureDomainCommand({
     revision: Schema.Int,
     projectRevision: Schema.Int,
     writeCollection: Schema.optionalKey(Schema.Boolean),
+    target: Schema.optionalKey(Schema.String),
   }),
   output: Schema.Unknown,
   error: Schema.Never,
@@ -116,6 +117,12 @@ const erase = defineFeatureDomainCommand({
             collectionId: "facts",
             revision: command.revision,
             retainResultFor: [{ localId: "save", version: "2" }],
+          },
+          {
+            type: "derived-state.erase",
+            domainId: command.target ?? "summary",
+            collectionId: "facts",
+            revision: command.revision,
           },
           { type: "context-source.erase", sourceId: `facts/${command.revision}` },
         ],
@@ -175,6 +182,35 @@ const other: FeatureDomainImplementation = {
     }),
   ],
 };
+
+const summary: FeatureDomainImplementation = {
+  ...other,
+  declaration: { ...other.declaration, localId: "summary" },
+  projectDerivation: { collectionId: "facts", revisionPath: ["source", "revision"] },
+  initialState: null,
+  state: Schema.NullOr(
+    Schema.Struct({
+      source: Schema.Struct({ revision: Schema.Int }),
+      text: Schema.String,
+    }),
+  ),
+  commands: [
+    defineFeatureDomainCommand({
+      localId: "echo",
+      version: "1",
+      input: Schema.Struct({ revision: Schema.Int }),
+      output: Schema.Unknown,
+      error: Schema.Never,
+      decide: ({ command }) =>
+        Result.succeed(
+          plan({
+            state: { source: command, text: "derived from " + command.revision },
+          }),
+        ),
+    }),
+  ],
+};
+const reader = { ...scope, threadId: readerThreadId };
 
 function thread(id: ThreadId, owner: ProjectId): OrchestrationV2AppThread {
   return {
@@ -265,7 +301,7 @@ const seed = Effect.gen(function* () {
     ],
   });
   const registry = yield* DomainRegistry.DomainRegistry;
-  for (const domain of [notes, other])
+  for (const domain of [notes, other, summary])
     yield* registry.register({
       pluginId,
       releaseId: "erasure-v1",
@@ -476,6 +512,58 @@ describe("project-scoped erasure", () => {
       }).pipe(Effect.provide(makeLayer(true))),
   );
 
+  it.effect("resets only matching snapshots across threads and rejects stale completions", () =>
+    Effect.gen(function* () {
+      yield* seed;
+      const commits = yield* DomainCommit.DomainCommit;
+      const store = yield* DomainStore.DomainStore;
+      const execute = (input: PluginCommandInput) => commits.execute(input, principal);
+      const read = (target: PluginOperationScope) =>
+        commits.snapshot({ pluginId, domainId: "summary", scope: target });
+      yield* execute(command("save", "notes", "save", "2", { text: "source", projectRevision: 0 }));
+      yield* execute(command("author", "summary", "echo", "1", { revision: 2 }));
+      yield* execute(command("reader", "summary", "echo", "1", { revision: 1 }, reader));
+      yield* execute(command("foreign", "summary", "echo", "1", { revision: 1 }, otherScope));
+      const original = yield* read(reader);
+      const remove = command("remove", "notes", "erase", "1", { revision: 1, projectRevision: 1 });
+      for (const target of ["missing", "other", "notes"]) {
+        const invalid = command("bad-" + target, "notes", "erase", "1", {
+          revision: 1,
+          projectRevision: 1,
+          target,
+        });
+        expect((yield* execute(invalid).pipe(Effect.flip)).code).toBe("invalid-input");
+      }
+      expect(yield* read(reader)).toEqual(original);
+      yield* execute(remove);
+      expect((yield* execute(remove)).replayed).toBe(true);
+      expect(yield* read(reader)).toMatchObject({ revision: 2, state: null });
+      expect(yield* read(scope)).toMatchObject({ revision: 1, state: { text: "derived from 2" } });
+      expect(yield* read(otherScope)).toMatchObject({
+        revision: 1,
+        state: { text: "derived from 1" },
+      });
+      const conflict = yield* store
+        .check({
+          pluginId,
+          domainId: "summary",
+          scope: reader,
+          commandId: "late",
+          commandName: "task.complete",
+          commandVersion: "1",
+          fingerprint: "late",
+          stateVersion: 1,
+          expectedRevision: original.revision,
+          coreRevisions: [],
+          eventIds: [],
+          logicalTime: DateTime.formatIso(now),
+          plan: plan({ state: original.state }),
+        })
+        .pipe(Effect.flip);
+      expect(conflict.reason).toBe("conflict");
+    }).pipe(Effect.provide(makeLayer(true))),
+  );
+
   it.effect("refuses the whole erasure when the host has no context delivery journal", () =>
     Effect.gen(function* () {
       yield* seed;
@@ -483,6 +571,10 @@ describe("project-scoped erasure", () => {
       const sql = yield* SqlClient.SqlClient;
       const saved = command("saved", "notes", "save", "1", { text: "KEPT", projectRevision: 0 });
       yield* commits.execute(saved, principal);
+      yield* commits.execute(
+        command("reader", "summary", "echo", "1", { revision: 1 }, reader),
+        principal,
+      );
       const refused = yield* commits
         .execute(
           command("erase", "notes", "erase", "1", { revision: 1, projectRevision: 1 }),
@@ -490,6 +582,12 @@ describe("project-scoped erasure", () => {
         )
         .pipe(Effect.flip);
       expect(refused.code).toBe("unavailable");
+      expect(
+        yield* commits.snapshot({ pluginId, domainId: "summary", scope: reader }),
+      ).toMatchObject({
+        revision: 1,
+        state: { text: "derived from 1" },
+      });
       expect((yield* commits.execute(saved, principal)).value).toEqual({ text: "KEPT" });
       expect(yield* sql`SELECT revision FROM plugin_project_collections`).toEqual([
         { revision: 1 },

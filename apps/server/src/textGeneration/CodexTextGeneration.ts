@@ -6,6 +6,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { ChildProcess, ChildProcessSpawner } from "effect/process";
+import { parse as parseToml } from "smol-toml";
 
 import {
   type CodexSettings,
@@ -59,6 +60,9 @@ const CODEX_FEATURE_ARGS = [
   "notify=[]",
   "include_environment_context=false",
   'web_search="disabled"',
+  "features.goals=false",
+  "features.default_mode_request_user_input=false",
+  "features.unbounded_connection_retries=false",
   "features.shell_tool=false",
   "features.shell_snapshot=false",
   "features.unified_exec=false",
@@ -81,6 +85,44 @@ const withoutFeatureEnables = (args: ReadonlyArray<string>) =>
     (arg, index) =>
       arg !== "--enable" && !arg.startsWith("--enable=") && args[index - 1] !== "--enable",
   );
+// Only use provider table names. Never forward file contents or change the selected route.
+// Codex rejects overrides for the reserved OpenAI provider.
+const configuredProviders = (source: string): ReadonlyArray<string> => {
+  const tables = parseToml(source).model_providers;
+  return tables && typeof tables === "object" && !Array.isArray(tables)
+    ? Object.keys(tables).filter((id) => /^[a-zA-Z0-9_-]+$/.test(id))
+    : [];
+};
+const featureRetryArgs = (args: ReadonlyArray<string>, configured: ReadonlyArray<string>) => {
+  const providers = new Set(configured);
+  for (const arg of args) {
+    const id = /^(?:(?:--config|-c)=)?model_providers\.([a-zA-Z0-9_-]+)(?:\.|\s*=)/.exec(arg)?.[1];
+    if (id) providers.add(id);
+  }
+  providers.delete("openai");
+  return [...providers].flatMap((id) => [
+    "--config",
+    `model_providers.${id}.request_max_retries=0`,
+    "--config",
+    `model_providers.${id}.stream_max_retries=0`,
+  ]);
+};
+const decodeTurn = Schema.decodeUnknownOption(
+  Schema.fromJsonString(
+    Schema.Struct({
+      type: Schema.Literals(["turn.completed", "turn.failed", "error"]),
+      message: Schema.optionalKey(Schema.String),
+      usage: Schema.optionalKey(
+        Schema.Struct({
+          input_tokens: Schema.optionalKey(Schema.Unknown),
+          cached_input_tokens: Schema.optionalKey(Schema.Unknown),
+          output_tokens: Schema.optionalKey(Schema.Unknown),
+          reasoning_output_tokens: Schema.optionalKey(Schema.Unknown),
+        }),
+      ),
+    }),
+  ),
+);
 const CodexMcpServers = Schema.fromJsonString(
   Schema.Array(Schema.Struct({ name: Schema.String, enabled: Schema.Boolean })),
 );
@@ -357,7 +399,7 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
       const serviceTier =
         resolved || fellBack ? undefined : getCodexServiceTierOptionValue(modelSelection);
       const binary = effectiveConfig.binaryPath || "codex";
-      const env = {
+      const env: NodeJS.ProcessEnv = {
         ...codexAppServerEnvironment(effectiveEnvironment),
         ...(effectiveConfig.homePath
           ? {
@@ -395,6 +437,37 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           compareSemverVersions(strictConfigVersion, "0.161.0") >= 0);
       // A launch-arg mcp_servers={...} table replaces ours and can re-enable dotted names.
       const launchArgsSetMcpTable = execLaunchArgs.some((arg) => /\bmcp_servers\s*=/.test(arg));
+      const providers =
+        feature && !resolved
+          ? yield* fileSystem
+              .readFileString(
+                path.join(
+                  env.CODEX_HOME ||
+                    path.join(env.HOME || (yield* HostProcess.HomeDirectory), ".codex"),
+                  "config.toml",
+                ),
+              )
+              .pipe(
+                Effect.catchIf(
+                  (error) => error.reason._tag === "NotFound",
+                  () => Effect.succeed(""),
+                ),
+                Effect.flatMap((source) =>
+                  Effect.try({
+                    try: () => configuredProviders(source),
+                    catch: () => "invalid-provider-config" as const,
+                  }),
+                ),
+                Effect.mapError(
+                  (cause) =>
+                    new TextGenerationError({
+                      operation,
+                      cause,
+                      detail: "Could not read Codex provider settings to limit feature retries.",
+                    }),
+                ),
+              )
+          : [];
       const spawnCommand = yield* resolveSpawnCommand(
         binary,
         [
@@ -407,7 +480,9 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           ...(mcpServersOff && launchArgsSetMcpTable ? ["--config", mcpServersOff] : []),
           // After launch args, so a launch arg's enabled=true cannot turn a server back on.
           ...codexMcpServerOffFlags(enabledMcpServers),
-          ...(feature ? CODEX_FEATURE_ARGS : []),
+          ...(feature
+            ? [...CODEX_FEATURE_ARGS, ...featureRetryArgs(execLaunchArgs, providers), "--json"]
+            : []),
           "--ephemeral",
           ...codexThreadSourceArgs(snapshot, operation),
           "--skip-git-repo-check",
@@ -451,9 +526,51 @@ export const makeCodexTextGeneration = Effect.fn("makeCodexTextGeneration")(func
           ),
         );
 
+      // A single ephemeral exec produces one terminal snapshot. Persist it before
+      // waiting for process exit or reading the separate last-message file.
+      const reportUsage = yield* TextGenerationOperations.ReportUsage;
+      const featureStdout = child.stdout.pipe(
+        Stream.decodeText(),
+        Stream.splitLines,
+        Stream.mapError((cause) =>
+          normalizeCliError("codex", operation, cause, "Failed to read Codex events"),
+        ),
+        Stream.runFoldEffect(
+          () => false,
+          (reported, line) => {
+            const turn = Option.getOrUndefined(decodeTurn(line));
+            if (reported || !turn) return Effect.succeed(reported);
+            if (turn.type === "error") {
+              // Some providers retry HTTP internally before the CLI emits its first reconnect event.
+              if (!turn.message?.startsWith("Reconnecting")) return Effect.succeed(false);
+              return Effect.fail(
+                new TextGenerationError({
+                  operation,
+                  detail:
+                    "Codex lost the response. Stopped before reconnecting. Usage is uncertain.",
+                }),
+              );
+            }
+            const usage = TextGenerationOperations.featureUsage(
+              {
+                inputTokens: turn.usage?.input_tokens,
+                cachedInputTokens: turn.usage?.cached_input_tokens,
+                outputTokens: turn.usage?.output_tokens,
+                reasoningTokens: turn.usage?.reasoning_output_tokens,
+              },
+              turn.type === "turn.completed",
+            );
+            return reportUsage(usage).pipe(Effect.as(true));
+          },
+        ),
+        Effect.flatMap((reported) =>
+          reported ? Effect.void : reportUsage(TextGenerationOperations.featureUsage({}, false)),
+        ),
+        Effect.as(""),
+      );
       const [stdout, stderr, exitCode] = yield* Effect.all(
         [
-          readStreamAsString(operation, child.stdout),
+          feature ? featureStdout : readStreamAsString(operation, child.stdout),
           readStreamAsString(operation, child.stderr),
           child.exitCode.pipe(
             Effect.mapError((cause) =>

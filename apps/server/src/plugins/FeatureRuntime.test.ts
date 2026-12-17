@@ -935,6 +935,62 @@ describe("feature activation and operations", () => {
     }).pipe(Effect.scoped),
   );
 
+  it.effect.each(["permission", "deletion", "archive", "checkout"] as const)(
+    "rechecks %s after a thread read before returning its result",
+    (change) =>
+      Effect.gen(function* () {
+        const caller = { ...principal, scopes: [...principal.scopes] };
+        const started = yield* Deferred.make<void>();
+        const resume = yield* Deferred.make<void>();
+        const services = yield* Layer.build(
+          fixture({
+            activate: Effect.succeed([
+              implementFeatureOperation(definition, (input) =>
+                Effect.gen(function* () {
+                  const invocation = yield* FeatureInvocation;
+                  const context = yield* invocation.readThreadContext;
+                  yield* Deferred.succeed(started, undefined);
+                  yield* Deferred.await(resume);
+                  return {
+                    title: context.threadTitle,
+                    project: context.projectTitle,
+                    echo: input.echo,
+                    sessionId: invocation.principal.sessionId,
+                  };
+                }),
+              ),
+            ]),
+          }),
+        );
+        const runtime = Context.get(services, FeatureRuntime);
+        const result = yield* runtime
+          .invoke(request(runtime), caller)
+          .pipe(Effect.flip, Effect.forkChild);
+        yield* Deferred.await(started);
+        if (change === "permission") caller.scopes.length = 0;
+        else {
+          const store = Context.get(services, ProjectionStore.ProjectionStoreV2);
+          const thread = yield* store.getThread(threadId);
+          const event = { id: EventId.make(`event:read:${change}`), threadId, occurredAt: now };
+          yield* store.apply(
+            change === "deletion"
+              ? { ...event, type: "thread.deleted", payload: { ...thread, deletedAt: now } }
+              : change === "archive"
+                ? { ...event, type: "thread.archived", payload: { ...thread, archivedAt: now } }
+                : {
+                    ...event,
+                    type: "thread.metadata-updated",
+                    payload: { ...thread, worktreePath: "/other" },
+                  },
+          );
+        }
+        yield* Deferred.succeed(resume, undefined);
+        expect(yield* Fiber.join(result)).toMatchObject({
+          code: change === "permission" ? "forbidden" : "invalid-scope",
+        });
+      }).pipe(Effect.scoped),
+  );
+
   it.effect("publishes the distribution's declared thread policy default for clients", () =>
     Effect.gen(function* () {
       const kindRelease: FeaturePluginRelease = {
@@ -1250,9 +1306,16 @@ describe("feature activation and operations", () => {
           },
           getClient: Effect.die("Feature test does not initiate client requests"),
         });
-        const call = (invocation = caller) =>
+        const call = (invocation = caller, expectedProject?: ProjectId) =>
           server
-            .callTool({ name: binding.name, arguments: { threadId, input: { increment: "7" } } })
+            .callTool({
+              name: binding.name,
+              arguments: {
+                threadId,
+                ...(expectedProject && { projectId: expectedProject }),
+                input: { increment: "7" },
+              },
+            })
             .pipe(
               Effect.provideService(McpInvocationContext.McpInvocationContext, invocation),
               Effect.provideService(McpSchema.McpServerClient, client),
@@ -1267,6 +1330,9 @@ describe("feature activation and operations", () => {
           value: { value: 8, sessionId: "mcp:read-only" },
         });
         expect(calls).toBe(2);
+        const mismatch = yield* call(caller, otherProjectId);
+        expect(mismatch.isError).toBe(true);
+        expect(calls).toBe(2);
         const denied = yield* call({ ...caller, capabilities: new Set() });
         expect(denied.isError).toBe(true);
         expect(calls).toBe(2);
@@ -1276,10 +1342,12 @@ describe("feature activation and operations", () => {
         });
         expect(wrongEnvironment.isError).toBe(true);
         expect(calls).toBe(2);
+        expect((yield* call(caller, projectId)).isError).not.toBe(true);
+        expect(calls).toBe(3);
         yield* Scope.close(host, Exit.void);
         const unavailable = yield* call().pipe(Effect.flip);
         expect(unavailable).toBeInstanceOf(McpSchema.InvalidParams);
-        expect(calls).toBe(2);
+        expect(calls).toBe(3);
       }).pipe(Effect.scoped),
   );
 

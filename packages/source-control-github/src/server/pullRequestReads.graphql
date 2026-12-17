@@ -95,6 +95,7 @@ fragment PullRequestCoreFields on PullRequest {
   headRefName
   baseRefName
   headRefOid
+  baseRefOid
   isCrossRepository
   maintainerCanModify
   headRepositoryOwner {
@@ -168,9 +169,11 @@ fragment PullRequestCoreFields on PullRequest {
       description
     }
   }
+  # The rollup's own commit is the only revision these checks are attributed to.
   commits(last: 1) {
     nodes {
       commit {
+        oid
         statusCheckRollup {
           contexts(first: 100) {
             nodes {
@@ -287,6 +290,7 @@ query PullRequestCheckContexts(
       commits(last: 1) {
         nodes {
           commit {
+            oid
             statusCheckRollup {
               contexts(first: 100, after: $after) {
                 nodes {

@@ -85,7 +85,7 @@ const runCursorTextGenerationWithStore = <E>(input: {
       autoReview: false,
       sandboxOptions: { enabled: true },
       settingSources: [],
-      enableAgentRetries: true,
+      enableAgentRetries: !input.requireSandbox,
     },
   } satisfies AgentOptions;
 
@@ -308,6 +308,23 @@ export const makeCursorTextGeneration = Effect.fn("makeCursorTextGeneration")(fu
       }
       const request = Effect.gen(function* () {
         const promptResult = yield* executePrompt;
+        if (operation === "generateFeature") {
+          // RunResult is cumulative across turns, including a partially failed last turn.
+          const { usage } = promptResult;
+          const report = yield* TextGenerationOperations.ReportUsage;
+          yield* report(
+            TextGenerationOperations.featureUsage(
+              {
+                inputTokens: usage?.inputTokens,
+                cachedInputTokens: usage?.cacheReadTokens,
+                cacheCreationTokens: usage?.cacheWriteTokens,
+                outputTokens: usage?.outputTokens,
+                reasoningTokens: usage?.reasoningTokens,
+              },
+              promptResult.status === "finished",
+            ),
+          );
+        }
         const rawResult = promptResult.result?.trim() ?? "";
         if (promptResult.status !== "finished" || !rawResult) {
           return yield* new TextGenerationError({

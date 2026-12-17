@@ -210,7 +210,7 @@ export const layer = Layer.effect(
     });
     const compile = (input: DomainPlanner.DomainPlanInput) =>
       Effect.try({
-        try: () => DomainPlanner.compile(input),
+        try: () => DomainPlanner.compile({ ...input, lookupDomain: registry.get }),
         catch: (cause) => fail("plan", "invalid-input", cause),
       });
     const canonicalCommandKey = (request: PluginCommandInput) =>

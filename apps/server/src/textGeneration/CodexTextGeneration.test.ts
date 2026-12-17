@@ -1,6 +1,9 @@
+import { ReportUsage } from "@t3tools/provider-core/server/textGenerationOperations";
+import type { TurnTokenUsage } from "@t3tools/contracts";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { it } from "@effect/vitest";
 import * as Cause from "effect/Cause";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Fiber from "effect/Fiber";
@@ -32,6 +35,8 @@ const layerCodexTextGenerationTest = ServerConfig.ServerConfig.layerTest(process
 interface FakeCodexInput {
   output: string;
   lifecyclePort?: number;
+  exitCode?: number;
+  events?: ReadonlyArray<unknown>;
   requireArg?: string;
   forbidArg?: string;
   mcpServers?: ReadonlyArray<{ name: string; enabled: boolean }> | number;
@@ -56,6 +61,8 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
     requireCanonicalOutputPath: input.requireCanonicalOutputPath ?? false,
     requireDaybreakOff: input.requireDaybreakOff ?? false,
     cliProbeVersion: input.cliProbeVersion === undefined ? "0.174.0" : input.cliProbeVersion,
+    exitCode: input.exitCode ?? 0,
+    events: input.events,
     output: input.output,
   });
   return Effect.gen(function* () {
@@ -77,6 +84,7 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
           : [
               "if (!isMcpList) {",
               'process.on("SIGTERM", () => {});',
+              "for (const event of check.events ?? []) console.log(JSON.stringify(event));",
               processProbeSource(input.lifecyclePort),
               "await new Promise(() => {});",
               "}",
@@ -146,6 +154,9 @@ function makeFakeCodexBinary(dir: string, input: FakeCodexInput) {
         '  fail("forbidden arg: " + check.forbidArg, 9);',
         "}",
         'if (outputPath !== null) NodeFS.writeFileSync(outputPath, check.output + "\\n");',
+        'if (check.events && !args.includes("--json")) fail("missing JSON event stream", 14);',
+        "for (const event of check.events ?? []) console.log(JSON.stringify(event));",
+        "process.exitCode = check.exitCode;",
         "",
       ].join("\n"),
     });
@@ -164,6 +175,7 @@ function setTempDirectory(directory: string): () => void {
 function withFakeCodexEnv<A, E, R>(
   input: FakeCodexInput & {
     launchArgs?: string;
+    environment?: NodeJS.ProcessEnv;
     models?: ReadonlyArray<string>;
     defaultModel?: string;
     cliVersion?: string | null;
@@ -182,7 +194,7 @@ function withFakeCodexEnv<A, E, R>(
     });
     const textGeneration = yield* makeCodexTextGeneration(
       config,
-      undefined,
+      { ...process.env, CODEX_HOME: tempDir, ...input.environment },
       Effect.succeed({
         version: input.cliVersion ?? null,
         models: (input.models ?? []).map((slug) => ({
@@ -258,10 +270,21 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
       const fs = yield* FileSystem.FileSystem;
       const cwd = yield* fs.realPath(yield* fs.makeTempDirectoryScoped());
       const prompt = "Return the number of entries.";
+      const reports: TurnTokenUsage[] = [];
+      const terminal = {
+        type: "turn.completed",
+        usage: {
+          input_tokens: 70,
+          cached_input_tokens: 36,
+          output_tokens: 18,
+          reasoning_output_tokens: 7,
+        },
+      };
       const result = yield* withFakeCodexEnv(
         {
           output: JSON.stringify({ count: 3 }),
           launchArgs: "--enable shell_tool --config features.hooks=true",
+          events: [{ type: "item.completed", usage: { input_tokens: 900 } }, terminal, terminal],
           models: ["gpt-test", "other-model"],
           defaultModel: "other-model",
           requireArg: "--model openai.gpt-test",
@@ -281,9 +304,140 @@ it.layer(layerCodexTextGenerationTest)("CodexTextGeneration", (it) => {
             ),
             outputSchema: Schema.Struct({ count: Schema.Int }),
           }),
+      ).pipe(
+        Effect.provideService(ReportUsage, (usage) =>
+          Effect.sync(() => {
+            reports.push(usage);
+          }),
+        ),
       );
+      expect(reports).toEqual([
+        {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 70,
+          cachedInputTokens: 36,
+          outputTokens: 18,
+          reasoningTokens: 7,
+        },
+      ]);
       expect(result).toEqual({ count: 3 });
       expect(yield* fs.readDirectory(cwd)).toEqual([]);
+    }),
+  );
+
+  it.effect("records a terminal feature snapshot even when Stop arrives before Codex exits", () =>
+    Effect.gen(function* () {
+      const probe = yield* makeProcessProbe;
+      const reported = yield* Deferred.make<TurnTokenUsage>();
+      yield* withFakeCodexEnv(
+        {
+          output: "",
+          lifecyclePort: probe.port,
+          events: [{ type: "turn.completed", usage: { input_tokens: 18, output_tokens: 0 } }],
+        },
+        (generation) =>
+          Effect.gen(function* () {
+            const fiber = yield* generation
+              .generateFeature({
+                cwd: process.cwd(),
+                modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+                prompt: "Return a count.",
+                outputSchema: Schema.Struct({ count: Schema.Int }),
+              })
+              .pipe(
+                Effect.provideService(ReportUsage, (usage) =>
+                  Deferred.succeed(reported, usage).pipe(Effect.asVoid),
+                ),
+                Effect.forkScoped,
+              );
+            yield* probe.started;
+            expect(yield* Deferred.await(reported)).toEqual({
+              usageScope: "main_agent",
+              usageStatus: "complete",
+              hasSubagents: false,
+              inputTokens: 18,
+              outputTokens: 0,
+            });
+            yield* Fiber.interrupt(fiber);
+            yield* probe.exited;
+          }),
+      );
+    }),
+  );
+
+  it.effect("caps retries for providers defined only in the selected Codex home", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const home = yield* fs.makeTempDirectoryScoped();
+      const file = path.join(home, "config.toml");
+      const source = [
+        'model_provider = "local_test"',
+        "[model_providers.local_test]",
+        'name = "never-copy-this-value"',
+        "request_max_retries = 4",
+        "stream_max_retries = 4",
+      ].join("\n");
+      yield* fs.writeFileString(file, source);
+      const result = yield* withFakeCodexEnv(
+        {
+          output: JSON.stringify({ count: 1 }),
+          environment: { CODEX_HOME: home },
+          requireArg:
+            "--config model_providers.local_test.request_max_retries=0 --config model_providers.local_test.stream_max_retries=0",
+          forbidArg: "never-copy-this-value",
+        },
+        (generation) =>
+          generation.generateFeature({
+            cwd: home,
+            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            prompt: "Return a count.",
+            outputSchema: Schema.Struct({ count: Schema.Int }),
+          }),
+      ).pipe(Effect.provideService(ReportUsage, () => Effect.void));
+      expect(result).toEqual({ count: 1 });
+      expect(yield* fs.readFileString(file)).toEqual(source);
+    }),
+  );
+
+  it.effect("keeps only observed counters on failed Codex feature turns", () =>
+    Effect.gen(function* () {
+      const reports: TurnTokenUsage[] = [];
+      yield* withFakeCodexEnv(
+        {
+          output: "",
+          exitCode: 1,
+          launchArgs: `-c model_provider=fixture -c 'model_providers.fixture={name="fixture"}'`,
+          requireArg:
+            "--config model_providers.fixture.request_max_retries=0 --config model_providers.fixture.stream_max_retries=0",
+          events: [
+            {
+              type: "turn.failed",
+              usage: { input_tokens: 24, cached_input_tokens: 50, output_tokens: -1 },
+            },
+          ],
+        },
+        (generation) =>
+          generation.generateFeature({
+            cwd: process.cwd(),
+            modelSelection: DEFAULT_TEST_MODEL_SELECTION,
+            prompt: "Return a count.",
+            outputSchema: Schema.Struct({ count: Schema.Int }),
+          }),
+      ).pipe(
+        Effect.provideService(ReportUsage, (usage) =>
+          Effect.sync(() => {
+            reports.push(usage);
+          }),
+        ),
+        Effect.asVoid,
+        Effect.flip,
+      );
+      expect(reports).toEqual([
+        { usageScope: "main_agent", usageStatus: "partial", hasSubagents: false, inputTokens: 24 },
+      ]);
     }),
   );
 

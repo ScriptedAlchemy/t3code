@@ -1,3 +1,5 @@
+import { ReportUsage } from "@t3tools/provider-core/server/textGenerationOperations";
+import type { TurnTokenUsage } from "@t3tools/contracts";
 import type { RunResult } from "@cursor/sdk";
 import { ProviderInstanceId, TextGenerationError } from "@t3tools/contracts";
 import { CursorSettings } from "../settings.ts";
@@ -354,13 +356,42 @@ describe("CursorTextGeneration", () => {
     Effect.gen(function* () {
       cursorSdkMock.prompt.mockResolvedValueOnce({
         id: "feature",
+        usage: {
+          inputTokens: 30,
+          cacheReadTokens: 11,
+          cacheWriteTokens: 7,
+          outputTokens: 8,
+          reasoningTokens: 4,
+          totalTokens: 38,
+        },
         status: "finished",
         result: '{"name":"demo"}',
       });
       const textGeneration = yield* makeCursorTextGeneration(cursorSettings, {
         CURSOR_API_KEY: "test-cursor-key",
       });
-      expect(yield* textGeneration.generateFeature!(featureInput)).toEqual({ name: "demo" });
+      const reports: TurnTokenUsage[] = [];
+      expect(
+        yield* textGeneration.generateFeature!(featureInput).pipe(
+          Effect.provideService(ReportUsage, (usage) =>
+            Effect.sync(() => {
+              reports.push(usage);
+            }),
+          ),
+        ),
+      ).toEqual({ name: "demo" });
+      expect(reports).toEqual([
+        {
+          usageScope: "main_agent",
+          usageStatus: "complete",
+          hasSubagents: false,
+          inputTokens: 30,
+          cachedInputTokens: 11,
+          cacheCreationTokens: 7,
+          outputTokens: 8,
+          reasoningTokens: 4,
+        },
+      ]);
       expect(cursorSdkMock.prompt).toHaveBeenCalledWith(
         "Return a feature name as JSON.",
         expect.objectContaining({
@@ -369,6 +400,7 @@ describe("CursorTextGeneration", () => {
           model: expect.objectContaining({ id: "composer-2" }),
           local: expect.objectContaining({
             cwd: "/isolated-text-generation",
+            enableAgentRetries: false,
             sandboxOptions: { enabled: true },
             settingSources: [],
           }),

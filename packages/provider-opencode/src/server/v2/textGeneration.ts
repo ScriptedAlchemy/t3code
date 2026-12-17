@@ -87,6 +87,9 @@ const runOnServer = Effect.fn("Opencode2TextGeneration.runOnServer")(function* (
     const result = yield* client.generate
       .text({ model, prompt: input.prompt })
       .pipe(Effect.timeout(GENERATION_TIMEOUT));
+    // GenerateTextOutput contains only text. Never infer usage from the session service.
+    const report = yield* TextGenerationOperations.ReportUsage;
+    yield* report(TextGenerationOperations.featureUsage({}, false));
     return result.text;
   }
   const outcome = yield* Deferred.make<Outcome>();

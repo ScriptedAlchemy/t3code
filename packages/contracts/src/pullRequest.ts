@@ -654,6 +654,22 @@ export const PullRequestReportStateInput = Schema.Struct({
 });
 export type PullRequestReportStateInput = typeof PullRequestReportStateInput.Type;
 
+const PullRequestCommitSha = Schema.String.check(
+  Schema.isPattern(/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/),
+);
+export const isPullRequestCommitSha = Schema.is(PullRequestCommitSha);
+
+/**
+ * Commits named by the same host reply that listed a set of checks. `targetSha` is the commit whose
+ * checks were listed and `baseSha` the base revision that reply reported. Each is absent when that
+ * reply did not name it; a head from another read never stands in for either.
+ */
+export const PullRequestChecksRevisions = Schema.Struct({
+  targetSha: PullRequestCommitSha,
+  baseSha: Schema.optional(PullRequestCommitSha),
+});
+export type PullRequestChecksRevisions = typeof PullRequestChecksRevisions.Type;
+
 /** The host's merge queue letting go of a pull request without merging it, newest first. */
 export const PullRequestMergeQueueRemoval = Schema.Struct({
   id: TrimmedNonEmptyString,
@@ -696,6 +712,8 @@ export const PullRequestDetail = Schema.Struct({
   reviewers: Schema.Array(PullRequestActor),
   labels: Schema.Array(PullRequestLabel),
   checks: Schema.Array(PullRequestCheck),
+  /** Where `checks` came from; absent when the read that listed them named no commit. */
+  checksRevisions: Schema.optional(PullRequestChecksRevisions),
   mergeCapabilities: PullRequestMergeCapabilities,
   viewer: Schema.optional(TrimmedNonEmptyString),
   baseComparison: Schema.optional(PullRequestBaseComparison),
@@ -720,6 +738,8 @@ export const PullRequestChecks = Schema.Struct({
   observedAt: Schema.optional(Schema.Finite),
   state: PullRequestState,
   checks: Schema.Array(PullRequestCheck),
+  /** Absent when the host's checks reply named no commit, as with hosts that do not report one. */
+  revisions: Schema.optional(PullRequestChecksRevisions),
   workflowApprovalsRequired: Schema.optional(NonNegativeInt),
 });
 export type PullRequestChecks = typeof PullRequestChecks.Type;

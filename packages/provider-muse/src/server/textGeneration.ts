@@ -20,11 +20,14 @@ import {
   MuseSdkError,
   type MuseSdkHost,
 } from "./sdk.ts";
+import { MuseTurnCompleted, MuseTokenUsageEvent } from "./protocol.ts";
 import { museModelCapabilities, resolveMuseReasoningEffort } from "./modelCatalog.ts";
 import { isMuseUsageLimitFailure } from "./usageLimits.ts";
 import type { ProviderTextGeneration } from "@t3tools/provider-core/server/textGeneration";
 import {
   generatedThreadTitle,
+  featureUsage,
+  ReportUsage,
   investigationUnsupported,
   timeoutResponse,
   TranscriptionPostProcessingOutput,
@@ -83,6 +86,8 @@ const decodeItem = Schema.decodeUnknownSync(ItemNotification);
 const decodeCompleted = Schema.decodeUnknownSync(TurnCompleted);
 const decodeApproval = Schema.decodeUnknownSync(ApprovalRequested);
 const decodeUserInput = Schema.decodeUnknownSync(UserInputRequested);
+const isMuseTokenUsage = Schema.is(MuseTokenUsageEvent);
+const isMuseTurnCompleted = Schema.is(MuseTurnCompleted);
 const isMuseSdkError = Schema.is(MuseSdkError);
 const encodeJson = Schema.encodeEffect(Schema.fromJsonString(Schema.Unknown));
 const decodeJson = Schema.decodeEffect(Schema.fromJsonString(Schema.Unknown));
@@ -110,6 +115,23 @@ function museFailureDetail(cause: unknown): string {
   return "Muse Code text generation failed. Check Muse login and availability on this T3 server host.";
 }
 
+function museUsage(
+  usage: NonNullable<(typeof MuseTurnCompleted.Type)["usage"]>,
+  completed: boolean,
+  inputTokens = usage.inputTokens,
+) {
+  return featureUsage(
+    {
+      inputTokens,
+      cachedInputTokens: usage.cacheReadTokens ?? usage.cachedTokens,
+      cacheCreationTokens: usage.cacheWriteTokens,
+      outputTokens: usage.outputTokens,
+      reasoningTokens: usage.reasoningTokens,
+    },
+    completed,
+  );
+}
+
 async function generateMuseText(
   host: MuseSdkHost,
   workspaceRoot: string,
@@ -117,6 +139,7 @@ async function generateMuseText(
   modelId: string | undefined,
   reasoningEffort: string | undefined,
   signal: AbortSignal,
+  observe: (usage: ReturnType<typeof featureUsage>) => void,
 ) {
   let sessionId: string | undefined;
   const turnId = host.connection.mintCommandId();
@@ -162,9 +185,23 @@ async function generateMuseText(
           return;
         const previous = messages.get(item.itemId);
         if (!previous || item.revision > previous.revision) messages.set(item.itemId, item);
+      } else if (notification.method === "session/tokenUsage") {
+        const params = notification.params;
+        if (
+          params?.sessionId !== sessionId ||
+          !isMuseTokenUsage(params) ||
+          params.turnId !== turnId
+        )
+          return;
+        // Without an event id we cannot safely add repeated progress notifications.
+        observe(museUsage(params.usage, false, params.promptTokens));
       } else if (notification.method === "turn/completed") {
         const completed = decodeCompleted(notification.params);
         if (completed.sessionId !== sessionId || completed.turnId !== turnId) return;
+        const params = notification.params;
+        if (isMuseTurnCompleted(params) && params.usage) {
+          observe(museUsage(params.usage, completed.terminal === "completed"));
+        }
         if (completed.terminal === "completed") {
           // A turn may include commentary before its final structured answer.
           const answer = [...messages.values()].findLast((item) => !item.retracted);
@@ -312,6 +349,8 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
         (host: MuseSdkHost) => Effect.promise(() => host.close()),
         { interruptible: true },
       );
+      const report = yield* ReportUsage;
+      let observed: ReturnType<typeof featureUsage> | undefined;
       return yield* Effect.tryPromise({
         try: (signal) =>
           generateMuseText(
@@ -321,9 +360,19 @@ export const makeMuseTextGeneration = Effect.fn("makeMuseTextGeneration")(functi
             modelId,
             reasoningEffort,
             signal,
+            (usage) => {
+              if (observed?.usageStatus !== "complete" && usage.usageStatus !== "unavailable")
+                observed = usage;
+            },
           ),
         catch: (cause) => new MuseSdkError({ operation: "generate text", cause }),
-      });
+      }).pipe(
+        Effect.onExit((exit) =>
+          operation === "generateFeature" && (observed || exit._tag === "Success")
+            ? report(observed ?? featureUsage({}, false))
+            : Effect.void,
+        ),
+      );
     }).pipe(
       Effect.scoped,
       Effect.mapError(
